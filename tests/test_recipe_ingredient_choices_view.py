@@ -73,6 +73,100 @@ function updateRecipeEditorDirtyState() { dirtyUpdates += 1; }
     return json.loads(result.stdout)
 
 
+def test_standard_layout_is_a_user_preference_and_does_not_edit_the_recipe():
+    result = run_choices_javascript(r"""
+const RECIPE_EDIT_INGREDIENT_DISPLAY_PREFERENCES_STORAGE_KEY = 'ingredient-display';
+document.body = {dataset: {userId: 'user/a'}};
+const storage = new Map();
+const window = {localStorage: {
+    getItem: key => storage.get(key),
+    setItem: (key, value) => storage.set(key, value),
+}};
+const buttons = ['grid', 'list'].map(layout => ({
+    dataset: {choiceAction: 'standard-layout', layout},
+    closest() { return this; },
+    setAttribute(name, value) { this[name] = value; },
+}));
+const initial = loadStandardIngredientLayout();
+const panel = {dataset: {standardLayout: initial}, querySelectorAll: () => buttons};
+function select(button) {
+    handleRecipeChoiceAction({target: button, currentTarget: panel});
+    return [panel.dataset.standardLayout, ...buttons.map(b => b['aria-pressed'])];
+}
+const list = select(buttons[1]);
+document.body.dataset.userId = 'user/b';
+const otherUser = loadStandardIngredientLayout();
+storage.set(standardIngredientLayoutKey(), 'invalid');
+const invalid = loadStandardIngredientLayout();
+document.body.dataset.userId = 'user/a';
+const restored = loadStandardIngredientLayout();
+const grid = select(buttons[0]);
+const restoredGrid = loadStandardIngredientLayout();
+Object.defineProperty(window, 'localStorage', {get() { throw new Error('blocked'); }});
+const fallback = loadStandardIngredientLayout();
+const localOnly = select(buttons[1]);
+process.stdout.write(JSON.stringify({
+    initial, list, otherUser, invalid, restored, grid, restoredGrid, fallback, localOnly, dirtyUpdates,
+}));
+""", app_functions=("recipeEditIngredientDisplayPreferencesStorageKey",))
+
+    assert result["initial"] == result["otherUser"] == result["invalid"] == "grid"
+    assert result["list"] == result["localOnly"] == ["list", "false", "true"]
+    assert result["grid"] == ["grid", "true", "false"]
+    assert result["restored"] == "list"
+    assert result["restoredGrid"] == result["fallback"] == "grid"
+    assert result["dirtyUpdates"] == 0
+
+
+def test_standard_delete_confirms_the_named_ingredient_and_uses_its_canonical_row():
+    result = run_choices_javascript(r"""
+const group = makeRow({ingredient: 'potatoes'}, [
+    makeRow({ingredient: 'potatoes', alternative_id: 'regular', option_type: 'original'}),
+    makeRow({ingredient: 'sweet potatoes', alternative_id: 'sweet', option_type: 'recipe_choice'}),
+]);
+const onion = makeRow({ingredient: 'yellow onion'});
+const rows = [group, onion, makeRow({ingredient: 'salt'})];
+function recipeEditIngredientRows() { return rows; }
+const button = {
+    dataset: {choiceAction: 'standard-remove'},
+    closest(selector) {
+        if (selector === '[data-choice-action]') return this;
+        if (selector === '[data-choice-row]') return {dataset: {choiceRow: '1'}};
+        return null;
+    },
+};
+const prompts = [];
+let confirmed = false;
+const window = {confirm(message) { prompts.push(message); return confirmed; }};
+let focused = false;
+document.getElementById = () => ({
+    querySelectorAll: selector => selector.includes('standard-remove')
+        ? [button] : [{focus() { focused = true; }}],
+});
+onion.closest = selector => selector.includes('.recipe-edit-ingredient-row') ? onion : null;
+onion.classList = {contains: name => name === 'recipe-edit-ingredient-row'};
+onion.remove = () => rows.splice(rows.indexOf(onion), 1);
+function closeRecipeEditRowMenus() {}
+function applyRecipeIngredientColumnView() {}
+function updateRecipeEditContextPanels() {}
+function state() { return {names: rows.map(row => fieldValuesFromRow(row).ingredient), dirtyUpdates, focused}; }
+handleRecipeChoiceAction({target: button});
+const canceled = state();
+confirmed = true;
+handleRecipeChoiceAction({target: button});
+process.stdout.write(JSON.stringify({prompts, canceled, deleted: state()}));
+""", app_functions=("recipeIngredientSubstitutionDomGroups", "recipeEditActionRowFromButton",
+                    "recipeEditMovableRowSelector", "removeRecipeEditRow"))
+
+    assert result["prompts"] == ["Are you sure you want to delete yellow onion?"] * 2
+    assert result["canceled"] == {
+        "names": ["potatoes", "yellow onion", "salt"], "dirtyUpdates": 0, "focused": False,
+    }
+    assert result["deleted"] == {
+        "names": ["potatoes", "salt"], "dirtyUpdates": 1, "focused": True,
+    }
+
+
 def test_explicit_bundle_replaces_source_while_legacy_original_stays_separate():
     result = run_choices_javascript(r"""
 const source = {

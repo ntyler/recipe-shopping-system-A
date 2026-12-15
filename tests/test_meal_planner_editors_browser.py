@@ -19,7 +19,7 @@ from test_meal_prep_batches import scoped_client, sign_in
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize('script', ['meal_planner_editors.cjs', 'meal_calendar_drag.cjs', 'meal_planner_yield_split.cjs', 'meal_planner_shared_portions.cjs', 'meal_planner_recipe_portions.cjs', 'meal_planner_yield_coverage.cjs', 'meal_planner_upcoming_days.cjs', 'meal_planner_people_days.cjs', 'meal_planner_serving_preferences.cjs', 'meal_planner_servings_controls.cjs', 'meal_planner_distribution_actions.cjs', 'meal_planner_calendar_switch.cjs', 'meal_planner_auto_split.cjs', 'meal_planner_editable_yield.cjs'])
+@pytest.mark.parametrize('script', ['meal_planner_editors.cjs', 'meal_calendar_drag.cjs', 'meal_planner_yield_split.cjs', 'meal_planner_shared_portions.cjs', 'meal_planner_recipe_portions.cjs', 'meal_planner_yield_coverage.cjs', 'meal_planner_upcoming_days.cjs', 'meal_planner_people_days.cjs', 'meal_planner_serving_preferences.cjs', 'meal_planner_servings_controls.cjs', 'meal_planner_distribution_actions.cjs', 'meal_planner_calendar_switch.cjs', 'meal_planner_auto_split.cjs', 'meal_planner_editable_yield.cjs', 'meal_planner_saved_plans.cjs'])
 def test_simultaneous_meal_editors_in_chromium(scoped_client, monkeypatch, script):
     node = shutil.which('node')
     module = os.environ.get('AI_PANTRY_PLAYWRIGHT_MODULE', 'playwright')
@@ -52,6 +52,15 @@ def test_simultaneous_meal_editors_in_chromium(scoped_client, monkeypatch, scrip
             <script src="/qa-static/js/meal-plan-panel.js"></script><script src="/editor-controller.js"></script>
             <script>async function refreshMealPlannerWorkspace(){return true;}</script></body></html>''',
             meal_plan_recipe_options=recipes, recipe_edit_page_url=recipe_edit_page_url)
+
+    @app.get('/editor-qa/plan-cards')
+    def plan_cards():
+        from PushShoppingList.services.meal_plan_service import load_meal_plan
+        card = workspace[workspace.index('<article class="app-meal-card'):]
+        card = card[:card.index('</article>') + len('</article>')]
+        return render_template_string('{% for meal in meals %}' + card + '{% endfor %}',
+                                      meals=load_meal_plan()['meals'], day={'weekday': 'Mon', 'day_label': '10/5'}, meal_type='dinner',
+                                      recipe_edit_page_url=recipe_edit_page_url)
 
     @app.get('/qa-static/<path:name>')
     def assets(name):

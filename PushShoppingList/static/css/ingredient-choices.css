@@ -14,8 +14,80 @@
 .recipe-choices-section h4 { margin: 0 0 3px; font-size: 16px; font-weight: 700; }
 .recipe-choices-section h4 span { font-weight: 400; color: var(--app-muted, #9badb6); }
 .recipe-choices-symbol, .recipe-choice-number { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; border-radius: 50%; background: #22d8a2; color: #062c24; width: 33px; height: 33px; font-size: 20px; font-weight: 650; }
-.recipe-choices-standard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 32px; padding: 16px 20px; }
+.recipe-choices-section:has(> .recipe-choices-standard) {
+    container: standard-ingredients / inline-size;
+}
+.recipe-standard-layout {
+    display: inline-grid;
+    grid-template-columns: repeat(2, 1fr);
+    flex: none;
+    margin-inline-start: auto;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--app-border);
+    border-radius: 9px;
+    background: var(--app-surface-soft);
+}
+#recipeEditIngredientViewChoices .recipe-standard-layout button {
+    margin: 0;
+    padding: 4px 11px;
+    min-width: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--app-muted);
+    font-weight: 600;
+}
+.recipe-standard-layout .recipe-edit-inline-icon { width: 16px; min-width: 0; height: 16px; }
+#recipeEditIngredientViewChoices .recipe-standard-layout button:hover {
+    color: var(--app-text);
+    background: var(--app-surface);
+}
+#recipeEditIngredientViewChoices .recipe-standard-layout button[aria-pressed="true"] {
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+    border-color: var(--app-primary);
+}
+#recipeEditIngredientViewChoices .recipe-standard-layout button:focus-visible {
+    outline: 2px solid var(--app-focus);
+    outline-offset: 1px;
+}
+@container standard-ingredients (width < 27rem) {
+    .recipe-standard-layout .recipe-layout-label { display: none; }
+    #recipeEditIngredientViewChoices .recipe-standard-layout button { width: 36px; padding-inline: 0; }
+}
+@container standard-ingredients (width < 23rem) {
+    .recipe-choices-section > .recipe-standard-header { gap: 6px; padding-inline: 8px; }
+    .recipe-standard-header .recipe-choices-symbol { width: 26px; height: 26px; font-size: 16px; }
+    .recipe-standard-header h4 { font-size: 15px; }
+    .recipe-standard-header p { font-size: 12px; }
+}
+@container standard-ingredients (width < 19rem) {
+    .recipe-standard-header .recipe-choices-symbol { display: none; }
+}
+.recipe-choices-standard {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 26rem));
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 16px 20px;
+}
+@container standard-ingredients (width < 40rem) {
+    .recipe-choices-standard { grid-template-columns: minmax(0, 1fr); }
+}
+@container standard-ingredients (min-width: 72rem) {
+    .recipe-choices-standard { grid-template-columns: repeat(3, minmax(0, 26rem)); }
+}
+.recipe-choices-view[data-standard-layout="list"] .recipe-choices-standard {
+    grid-template-columns: minmax(0, 32rem);
+}
 .recipe-choices-standard-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.recipe-choices-standard-item .recipe-choice-ingredient { overflow-wrap: anywhere; }
+.recipe-choices-standard-item .recipe-choice-tools button { margin: 0; }
+.recipe-choices-standard-item button[data-choice-action="standard-remove"]:hover {
+    color: var(--app-danger, #fb7185);
+    border-color: currentColor;
+}
 .recipe-choice-ingredient { display: flex; gap: 12px; align-items: center; min-width: 0; padding: 5px 0; }
 .recipe-choice-ingredient > div { min-width: 0; }
 .recipe-choice-ingredient strong { display: block; font-weight: 600; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -27,7 +99,7 @@
 .recipe-choice-tools button { padding: 5px 8px; }
 #recipeEditIngredientViewChoices .recipe-choice-tools > button { width: auto; flex: 0 0 auto; }
 .recipe-choices-standard-item .recipe-choice-tools { opacity: .65; }
-.recipe-choices-standard-item:hover .recipe-choice-tools { opacity: 1; }
+.recipe-choices-standard-item:is(:hover, :focus-within) .recipe-choice-tools { opacity: 1; }
 .recipe-choice-group { padding: 20px; }
 .recipe-choice-group + .recipe-choice-group { border-top: 1px solid var(--app-border, #29434c); }
 .recipe-choice-group-heading { display: flex; gap: 13px; align-items: center; margin-bottom: 16px; }
@@ -56,14 +128,20 @@
 .recipe-choice-component-editor > .recipe-choice-tools { flex-direction: column; padding-top: 19px; }
 .recipe-choice-group-footer { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 0 43px; gap: 12px; font-size: 12px; color: var(--app-muted, #9badb6); }
 .recipe-choices-empty { padding: 16px; grid-column: 1 / -1; }
+@media (min-width: 1051px) {
+    .recipe-choices-standard { gap: 10px 3rem; }
+    .recipe-choices-standard .recipe-choice-ingredient { padding-block: 3px; }
+    .recipe-choices-standard .recipe-choice-image { width: 50px; height: 46px; }
+    .recipe-choices-standard .recipe-choice-ingredient strong { font-size: 14px; }
+    .recipe-choices-standard .recipe-choice-ingredient > div > span { font-size: 13px; }
+}
 @media (max-width: 1050px) {
     .recipe-choice-group.is-editing .recipe-choice-options { grid-template-columns: 1fr; }
-    .recipe-choices-standard { gap: 8px 16px; }
 }
 @media (max-width: 650px) {
     .recipe-choices-intro { align-items: flex-start; flex-direction: column; gap: 12px; }
     .recipe-choices-section > header { padding: 14px; }
-    .recipe-choices-standard { grid-template-columns: 1fr; padding: 12px 14px; }
+    .recipe-choices-standard { padding: 12px 14px; }
     .recipe-choice-group { padding: 14px; }
     .recipe-choice-group-heading { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 9px; }
     .recipe-choice-group-heading > .recipe-choice-tools { grid-column: 2; flex-wrap: wrap; }
@@ -71,4 +149,17 @@
     .recipe-choice-group-footer { margin-left: 0; align-items: flex-start; }
     .recipe-choice-option-heading { flex-wrap: wrap; }
     .recipe-choices-view button { min-height: 36px; }
+}
+@container standard-ingredients (width < 21rem) {
+    .recipe-choices-standard { padding-inline: 8px; }
+    .recipe-choices-standard-item .recipe-choice-ingredient { gap: 8px; }
+    #recipeEditIngredientViewChoices .recipe-choices-standard-item .recipe-choice-tools > button {
+        width: 36px;
+        min-width: 36px;
+        padding-inline: 0;
+    }
+}
+@container standard-ingredients (width < 17.25rem) {
+    .recipe-choices-standard-item { flex-direction: column; align-items: stretch; gap: 0; }
+    .recipe-choices-standard-item .recipe-choice-tools { justify-content: flex-end; }
 }

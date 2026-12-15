@@ -180,6 +180,8 @@ from PushShoppingList.services.meal_plan_service import list_meal_plan_members
 from PushShoppingList.services.meal_plan_service import list_meal_plan_groups
 from PushShoppingList.services.meal_plan_service import meal_plan_member_summary
 from PushShoppingList.services.meal_plan_service import meal_prep_batch_summary
+from PushShoppingList.services.meal_plan_service import saved_meal_plan_detail
+from PushShoppingList.services.meal_plan_service import update_saved_meal_plan
 from PushShoppingList.services.meal_plan_service import meal_prep_batch_detail
 from PushShoppingList.services.meal_plan_service import meal_plan_entry_detail
 from PushShoppingList.services.meal_plan_service import update_meal
@@ -6317,6 +6319,53 @@ def add_meal_prep_batch_route():
     return jsonify({"ok": True, "batch": batch, "meals": meals}), 201
 
 
+def prepare_meal_plan_entries(rows, saved=None):
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
+        raise ValueError("Add between 1 and 100 recipe plans.")
+    saved = saved or {}
+    available_recipes = {recipe["url"]: recipe for recipe in meal_plan_recipe_option_rows(recipe_url_rows())}
+    entries = []
+    for index, entry in enumerate(rows):
+        try:
+            if not isinstance(entry, dict):
+                raise ValueError("Provide a recipe and meal schedule.")
+            recipe_url = str(entry.get("recipe_url") or "").strip()
+            if entry.get("batch_id") is not None and not isinstance(entry["batch_id"], str):
+                raise ValueError("Choose a saved recipe batch from this meal plan.")
+            prior = saved.get(entry.get("batch_id"))
+            if prior and prior["recipe_url"] == recipe_url:
+                recipe_name = prior["recipe_name"]
+            elif recipe_url in available_recipes:
+                recipe_name = available_recipes[recipe_url]["name"]
+            else:
+                raise ValueError("Choose a recipe from your current recipe collection.")
+            recipe_data = load_recipe_output(recipe_url) or {}
+            resolution = resolve_ingredient_requirements(recipe_data, entry.get("ingredient_option_selections"))
+            entries.append({
+                "batch_id": entry.get("batch_id"),
+                **({"ingredient_option_selections": entry["ingredient_option_selections"]} if "ingredient_option_selections" in entry else {}),
+                "batch": {
+                    "recipe_url": recipe_url,
+                    "recipe_name": recipe_name,
+                    **({"planned_yield": entry["planned_yield"]} if "planned_yield" in entry else {}),
+                    **({"batch_servings": entry["batch_servings"]} if "batch_servings" in entry else {}),
+                    "portion_mode": entry.get("portion_mode", "household"),
+                    "prep_notes": entry.get("prep_notes"),
+                    "prep_steps": entry.get("prep_steps", []),
+                },
+                "allocations": entry.get("allocations"),
+                "ingredient_data": {
+                    "ingredient_option_selections": resolution["selected_options"],
+                    "unresolved_ingredient_requirement_ids": [item["id"] for item in resolution["unresolved_requirements"]],
+                    "ingredient_selection_needed": resolution["selection_needed"],
+                    **meal_ingredient_snapshot(recipe_data, resolution["items"]),
+                },
+            })
+        except ValueError as exc:
+            raise ValueError(f"Recipe {index + 1}: {exc}") from exc
+    return entries
+
+
 @main_bp.route("/api/meal-plan/batches/bulk", methods=["POST"])
 def add_meal_prep_batches_route():
     if not current_public_user() and not is_guest_session():
@@ -6325,41 +6374,32 @@ def add_meal_prep_batches_route():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict) or not isinstance(payload.get("batches"), list) or not 1 <= len(payload["batches"]) <= 100:
         return jsonify({"ok": False, "error": "Add between 1 and 100 recipe plans to your batch."}), 400
-    available_recipes = {recipe["url"]: recipe for recipe in meal_plan_recipe_option_rows(recipe_url_rows())}
-    entries = []
     try:
-        for index, entry in enumerate(payload["batches"]):
-            try:
-                if not isinstance(entry, dict):
-                    raise ValueError("Provide a recipe and meal schedule.")
-                recipe_url = str(entry.get("recipe_url") or "").strip()
-                if recipe_url not in available_recipes:
-                    raise ValueError("Choose a recipe from your current recipe collection.")
-                recipe_data = load_recipe_output(recipe_url) or {}
-                resolution = resolve_ingredient_requirements(recipe_data, entry.get("ingredient_option_selections"))
-                entries.append({
-                    "batch": {
-                        "recipe_url": recipe_url,
-                        "recipe_name": available_recipes[recipe_url]["name"],
-                        **({"batch_servings": entry["batch_servings"]} if "batch_servings" in entry else {}),
-                        "portion_mode": entry.get("portion_mode", "household"),
-                        "prep_notes": entry.get("prep_notes"),
-                        "prep_steps": entry.get("prep_steps", []),
-                    },
-                    "allocations": entry.get("allocations"),
-                    "ingredient_data": {
-                        "ingredient_option_selections": resolution["selected_options"],
-                        "unresolved_ingredient_requirement_ids": [item["id"] for item in resolution["unresolved_requirements"]],
-                        "ingredient_selection_needed": resolution["selection_needed"],
-                        **meal_ingredient_snapshot(recipe_data, resolution["items"]),
-                    },
-                })
-            except ValueError as exc:
-                raise ValueError(f"Recipe {index + 1}: {exc}") from exc
-        batches, meals = add_meal_prep_batches(entries)
+        entries = prepare_meal_plan_entries(payload["batches"])
+        batches, meals = add_meal_prep_batches(entries, payload.get("editor_state"))
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
-    return jsonify({"ok": True, "batches": batches, "meals": meals}), 201
+    return jsonify({"ok": True, "batches": batches, "meals": meals, "plan": saved_meal_plan_detail(batches[0]["plan_id"])["plan"]}), 201
+
+
+@main_bp.route("/api/meal-plan/plans/<plan_id>", methods=["GET", "PATCH"])
+def saved_meal_plan_route(plan_id):
+    if not current_public_user() and not is_guest_session():
+        return jsonify({"ok": False, "error": "Sign in or start a guest workspace to update meal plans."}), 403
+    validate_master_data_viewer_scope()
+    detail = saved_meal_plan_detail(plan_id)
+    if not detail:
+        return jsonify({"ok": False, "error": "That saved meal plan was not found."}), 404
+    if request.method == "PATCH":
+        data = request.get_json(silent=True)
+        try:
+            if not isinstance(data, dict):
+                raise ValueError("Provide the complete meal plan to update.")
+            entries = prepare_meal_plan_entries(data.get("batches"), {batch["id"]: batch for batch in detail["batches"]})
+            detail = update_saved_meal_plan(plan_id, entries, data.get("revision"), data.get("editor_state"))
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"ok": True, **detail})
 
 
 @main_bp.route("/api/meal-plan/batches/<batch_id>", methods=["GET", "PATCH", "DELETE"])

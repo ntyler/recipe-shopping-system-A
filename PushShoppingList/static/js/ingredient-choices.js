@@ -82,6 +82,42 @@ function recipeChoiceButton(action, label, content, disabled = false) {
     return `<button type="button" data-choice-action="${action}" aria-label="${escapeAttribute(label)}" title="${escapeAttribute(label)}" ${disabled ? 'disabled' : ''}>${content || escapeHtml(label)}</button>`;
 }
 
+function standardIngredientLayoutKey() {
+    const key = recipeEditIngredientDisplayPreferencesStorageKey();
+    return key ? `${key}:standard-layout` : '';
+}
+
+function loadStandardIngredientLayout() {
+    const key = standardIngredientLayoutKey();
+    try {
+        return key && window.localStorage.getItem(key) === 'list' ? 'list' : 'grid';
+    } catch {
+        return 'grid';
+    }
+}
+
+function standardIngredientLayoutButton(layout, label, selected) {
+    return `<button type="button" data-choice-action="standard-layout" data-layout="${layout}"
+                    aria-pressed="${layout === selected}" aria-label="${label} view" title="${label} view">
+                ${recipeEditSvgIcon(layout)}<span class="recipe-layout-label">${label}</span>
+            </button>`;
+}
+
+function setStandardIngredientLayout(panel, layout) {
+    if (panel.dataset.standardLayout === layout) return;
+    // Only change the presentation. Keep the editor rows, focus and unsaved inputs intact.
+    panel.dataset.standardLayout = layout;
+    panel.querySelectorAll('[data-choice-action="standard-layout"]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.layout === layout));
+    });
+    const key = standardIngredientLayoutKey();
+    try {
+        if (key) window.localStorage.setItem(key, layout);
+    } catch {
+        // The panel retains the selection when browser storage is unavailable.
+    }
+}
+
 function recipeChoiceMoveButtons(kind, label, index, length) {
     return recipeChoiceButton(`${kind}-up`, `Move ${label} up`, '&#8593;', index === 0)
         + recipeChoiceButton(`${kind}-down`, `Move ${label} down`, '&#8595;', index === length - 1);
@@ -119,8 +155,27 @@ function renderRecipeIngredientChoicesView() {
         const choices = rows.filter(row => recipeChoiceGroups(row).length);
         const standard = rows.filter(row => !recipeChoiceGroups(row).length
             && recipeIngredientRecipeViewHasContent(fieldValuesFromRow(row), []));
+        panel.dataset.standardLayout ||= loadStandardIngredientLayout();
         panel.innerHTML = `<div class="recipe-choices-intro"><div><h3>Ingredient Choices</h3><p>Keep everyday ingredients together. Choose one bundle for each recipe requirement.</p></div>${recipeChoiceButton('group-add', 'Add choice group', '+ Add choice group')}</div>
-            <section class="recipe-choices-section"><header><span class="recipe-choices-symbol">&#10003;</span><div><h4>Standard Ingredients <span>(${standard.length})</span></h4><p>Always included in this recipe.</p></div></header><div class="recipe-choices-standard">${standard.map(row => `<div class="recipe-choices-standard-item" data-choice-row="${rows.indexOf(row)}">${recipeChoiceIngredient(fieldValuesFromRow(row), false)}<div class="recipe-choice-tools">${recipeChoiceButton('standard-edit', 'Edit ingredient', recipeEditSvgIcon('edit'))}${recipeChoiceButton('standard-convert', 'Make ingredient a choice group', recipeEditSvgIcon('plus'))}</div></div>`).join('') || '<p class="recipe-choices-empty">No standard ingredients. Add an ingredient or create a choice group.</p>'}</div></section>
+            <section class="recipe-choices-section">
+                <header class="recipe-standard-header">
+                    <span class="recipe-choices-symbol">&#10003;</span>
+                    <div><h4>Standard Ingredients <span>(${standard.length})</span></h4><p>Always included in this recipe.</p></div>
+                    <div class="recipe-standard-layout" role="group" aria-label="Standard ingredients layout">
+                        ${standardIngredientLayoutButton('grid', 'Grid', panel.dataset.standardLayout)}
+                        ${standardIngredientLayoutButton('list', 'List', panel.dataset.standardLayout)}
+                    </div>
+                </header>
+                <div class="recipe-choices-standard">${standard.map(row => `
+                    <div class="recipe-choices-standard-item" data-choice-row="${rows.indexOf(row)}">
+                        ${recipeChoiceIngredient(fieldValuesFromRow(row), false)}
+                        <div class="recipe-choice-tools">
+                            ${recipeChoiceButton('standard-edit', 'Edit ingredient', recipeEditSvgIcon('edit'))}
+                            ${recipeChoiceButton('standard-convert', 'Make ingredient a choice group', recipeEditSvgIcon('plus'))}
+                            ${recipeChoiceButton('standard-remove', 'Delete ingredient', recipeEditSvgIcon('trash'))}
+                        </div>
+                    </div>`).join('') || '<p class="recipe-choices-empty">No standard ingredients. Add an ingredient or create a choice group.</p>'}</div>
+            </section>
             <section class="recipe-choices-section"><header><span class="recipe-choices-symbol">&#8644;</span><div><h4>Ingredient Choices <span>(${choices.length})</span></h4><p>Choose one option per group. Only the selected bundle goes to your shopping list.</p></div></header><div class="recipe-choices-groups">${choices.map((row, groupIndex) => {
                 const groups = recipeChoiceGroups(row);
                 const selected = recipeChoiceDefault(row, groups);
@@ -198,6 +253,10 @@ function handleRecipeChoiceAction(event) {
     const button = event.target.closest('[data-choice-action]');
     if (!button || button.disabled) return;
     const action = button.dataset.choiceAction;
+    if (action === 'standard-layout') {
+        setStandardIngredientLayout(event.currentTarget, button.dataset.layout);
+        return;
+    }
     const {row, groups, optionIndex, componentIndex} = recipeChoiceContext(button);
     let defaultId = row ? recipeChoiceDefault(row, groups) : '';
     const newOption = () => ({id: nextRecipeIngredientAlternativeId(), values: [{ingredient: '', quantity: '', unit: '', optional: false}]});
@@ -217,6 +276,17 @@ function handleRecipeChoiceAction(event) {
         const original = {...fieldValuesFromRow(row)};
         const options = [{id: nextRecipeIngredientAlternativeId(), values: [original]}, newOption()];
         writeRecipeChoiceGroups(row, options, options[0].id);
+    } else if (action === 'standard-remove') {
+        if (!row || groups.length) return;
+        const name = fieldValuesFromRow(row).ingredient?.trim() || 'this ingredient';
+        if (!window.confirm(`Are you sure you want to delete ${name}?`)) return;
+        const panel = document.getElementById('recipeEditIngredientViewChoices');
+        const index = [...panel.querySelectorAll('[data-choice-action="standard-remove"]')].indexOf(button);
+        removeRecipeEditRow(row);
+        // The shared delete handler rebuilds the list. Keep focus on a non-destructive action.
+        const edits = panel.querySelectorAll('[data-choice-action="standard-edit"]');
+        (edits[index] || edits[index - 1] || document.querySelector('.recipe-edit-add-ingredient-button'))?.focus({preventScroll: true});
+        return;
     } else if (action === 'group-edit') {
         row.recipeChoicesEditing = !row.recipeChoicesEditing;
         // Materialize legacy implicit originals before editing any component.

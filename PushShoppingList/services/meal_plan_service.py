@@ -1,3 +1,5 @@
+import copy
+import hashlib
 import json
 import math
 import re
@@ -451,6 +453,8 @@ def normalize_meal(meal):
             normalized["ingredient_base_servings"] = normalize_positive_servings(meal["ingredient_base_servings"], "Ingredient recipe yield")
         except ValueError:
             pass
+    if clean_text(meal.get("plan_id")):
+        normalized["plan_id"] = clean_text(meal["plan_id"])
     if clean_text(meal.get("batch_id")):
         normalized["batch_id"] = clean_text(meal.get("batch_id"))
     if meal.get("portion_mode") in ("household", "family"):
@@ -486,7 +490,7 @@ def normalize_meal_prep_batch(value):
         return None
     if not recipe_url or not recipe_name:
         return None
-    return {
+    normalized = {
         "id": clean_text(value.get("id")) or uuid.uuid4().hex,
         "recipe_url": recipe_url,
         "recipe_name": recipe_name,
@@ -502,6 +506,15 @@ def normalize_meal_prep_batch(value):
         "created_at": clean_text(value.get("created_at"))
         or datetime.utcnow().replace(microsecond=0).isoformat() + "Z",
     }
+
+    if clean_text(value.get("plan_id")):
+        normalized["plan_id"] = clean_text(value["plan_id"])
+    if value.get("planned_yield") is not None:
+        try:
+            normalized["planned_yield"] = normalize_positive_servings(value["planned_yield"], "Planned yield")
+        except ValueError:
+            pass  # An optional old yield must not make the saved meals unreadable.
+    return normalized
 
 
 def meal_prep_batch_summary(batch, meals):
@@ -572,11 +585,17 @@ def load_meal_plan():
         for meal in meals:
             for portion in meal.get("member_portions") or []:
                 portion["name"] = members_by_id.get(portion["member_id"], {}).get("name") or portion["name_snapshot"]
-        return {"meals": meals, "batches": batches, "members": members, "groups": groups}
+        plans = [
+            copy.deepcopy(plan)
+            for plan in (payload.get("plans", []) if isinstance(payload, dict) else [])
+            if isinstance(plan, dict) and plan.get("id") and plan.get("created_at")
+        ]
+        return {"meals": meals, "batches": batches, "members": members, "groups": groups, "plans": plans}
 
 
 def save_meal_plan(payload):
     normalized = {
+        "plans": copy.deepcopy(payload.get("plans", [])),
         "meals": [
             normalized_meal
             for meal in payload.get("meals", [])
@@ -792,65 +811,169 @@ def edited_prep_steps(value, previous):
 
 
 def update_meal_prep_batch(batch_id, patch):
-    allowed = {"recipe_url", "recipe_name", "batch_servings", "portion_mode", "prep_notes", "prep_steps", "allocations", "ingredient_option_selections"}
-    validate_meal_edit_fields(patch, allowed, "meal-prep batch")
     with MEAL_PLAN_LOCK:
         payload = load_meal_plan()
-        existing = next((item for item in payload["batches"] if item["id"] == clean_text(batch_id)), None)
-        if not existing:
+        result = _update_meal_prep_batch(payload, batch_id, patch)
+        if result:
+            save_meal_plan(payload)
+        return result
+
+
+def _update_meal_prep_batch(payload, batch_id, patch):
+    allowed = {"recipe_url", "recipe_name", "batch_servings", "planned_yield", "portion_mode", "prep_notes", "prep_steps", "allocations", "ingredient_option_selections"}
+    validate_meal_edit_fields(patch, allowed, "meal-prep batch")
+    existing = next((item for item in payload["batches"] if item["id"] == clean_text(batch_id)), None)
+    if not existing:
+        return None
+    if "recipe_url" in patch and patch["recipe_url"] != existing["recipe_url"]:
+        raise ValueError("The recipe cannot be changed when editing a meal-prep plan.")
+    if "recipe_name" in patch and patch["recipe_name"] != existing["recipe_name"]:
+        raise ValueError("The recipe cannot be changed when editing a meal-prep plan.")
+    old_meals = [meal for meal in payload["meals"] if meal.get("batch_id") == existing["id"]]
+    by_id = {meal["id"]: meal for meal in old_meals}
+    ingredient_base = old_meals[0] if old_meals else {}
+    if "ingredient_option_selections" in patch and not isinstance(patch["ingredient_option_selections"], dict):
+        raise ValueError("Ingredient selections must be saved ingredient choices.")
+    if "ingredient_option_selections" in patch and normalize_selection_map(patch["ingredient_option_selections"]) != normalize_selection_map(ingredient_base.get("ingredient_option_selections")):
+        raise ValueError("Edit ingredient choices separately from the meal schedule.")
+    mode = patch.get("portion_mode", existing["portion_mode"])
+    if mode not in ("household", "family"):
+        raise ValueError("Choose household totals or family member portions.")
+    allocations = patch.get("allocations") if "allocations" in patch else old_meals
+    if not isinstance(allocations, list) or not 1 <= len(allocations) <= 1000:
+        raise ValueError("Add between 1 and 1000 meals for this batch.")
+    explicit_ids = [row["id"] for row in allocations if isinstance(row, dict) and "id" in row]
+    if any(not isinstance(meal_id, str) or meal_id not in by_id for meal_id in explicit_ids) or len(set(explicit_ids)) != len(explicit_ids):
+        raise ValueError("Choose existing meal IDs from this plan, once each.")
+    members = {member["id"]: member for member in payload["members"]}
+    meals, used = [], set()
+    for allocation in allocations:
+        allocation_fields = {"id", "date", "meal_type", "planned_servings", "member_portions", "portion_mode", "prep_notes"}
+        if "allocations" in patch:
+            validate_meal_edit_fields(allocation, allocation_fields, "meal allocation")
+        prior = by_id.get(allocation.get("id"))
+        if not prior:
+            prior = next((meal for meal in old_meals if meal["id"] not in used and meal["id"] not in explicit_ids
+                          and meal["date"] == allocation.get("date") and meal["meal_type"] == allocation.get("meal_type")), None)
+        base = prior or {**{key: ingredient_base[key] for key in ("ingredients", "ingredient_base_servings", "ingredient_option_selections", "unresolved_ingredient_requirement_ids", "ingredient_selection_needed") if key in ingredient_base},
+                         "id": uuid.uuid4().hex, "recipe_url": existing["recipe_url"], "recipe_name": existing["recipe_name"], "batch_id": existing["id"], "plan_id": existing.get("plan_id", "")}
+        meal = edited_meal(base, allocation, members, allocation.get("portion_mode", mode))
+        if "planned_servings" not in meal:
+            raise ValueError("Provide servings for every meal in the batch.")
+        used.add(meal["id"])
+        meals.append(meal)
+    remaining = [meal for meal in payload["meals"] if meal.get("batch_id") != existing["id"]]
+    validate_edited_slots(meals, remaining, old_meals)
+    batch = {**existing, "portion_mode": mode}
+    if "planned_yield" in patch:
+        batch["planned_yield"] = normalize_positive_servings(patch["planned_yield"], "Planned yield")
+    if "prep_notes" in patch:
+        batch["prep_notes"] = patch["prep_notes"].strip()
+    if "prep_steps" in patch:
+        batch["prep_steps"] = edited_prep_steps(patch["prep_steps"], existing["prep_steps"])
+    allocated = allocated_batch_servings(meals)
+    batch["batch_servings"] = normalize_positive_servings(patch.get("batch_servings", servings_number(allocated) if "allocations" in patch else existing["batch_servings"]), "Batch servings")
+    if allocated > Decimal(str(batch["batch_servings"])):
+        raise ValueError("Planned meal servings cannot exceed total batch servings.")
+    payload["meals"] = remaining + meals
+    payload["batches"] = [batch if item["id"] == existing["id"] else item for item in payload["batches"]]
+    return meal_prep_batch_detail(batch["id"], payload)
+
+
+def saved_meal_plan_revision(payload, plan_id):
+    # Normalize away display-only member names added by load_meal_plan.
+    records = {
+        "batches": sorted([batch for batch in payload["batches"] if batch.get("plan_id") == plan_id], key=lambda row: row["id"]),
+        "meals": sorted([normalize_meal(meal) for meal in payload["meals"] if meal.get("plan_id") == plan_id], key=lambda row: row["id"]),
+    }
+    return hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()
+
+
+def save_plan_editor_state(plan, editor_state, batches, payload):
+    if editor_state is not None:
+        if (not isinstance(editor_state, dict) or editor_state.get("version") != 1
+                or not isinstance(editor_state.get("recipes"), list)
+                or len(editor_state["recipes"]) != len(batches)
+                or len(json.dumps(editor_state)) > 2_000_000):
+            raise ValueError("The meal-plan editor settings are incomplete or too large.")
+        plan["editor_state"] = copy.deepcopy(editor_state)
+        for row, batch in zip(plan["editor_state"]["recipes"], batches):
+            if not isinstance(row, dict):
+                raise ValueError("Provide saved recipe editor settings.")
+            row["batchId"] = batch["id"]
+    else:
+        plan.pop("editor_state", None)
+    plan["editor_revision"] = saved_meal_plan_revision(payload, plan["id"])
+
+
+def saved_meal_plan_detail(plan_id, payload=None):
+    payload = load_meal_plan() if payload is None else payload
+    plan = next((row for row in payload["plans"] if row["id"] == plan_id), None)
+    if not plan:
+        return None
+    revision = saved_meal_plan_revision(payload, plan_id)
+    active_members = {member["id"] for member in payload["members"] if not member.get("archived")}
+    historical_members = any(portion["member_id"] not in active_members
+                             for meal in payload["meals"] if meal.get("plan_id") == plan_id
+                             for portion in meal.get("member_portions", []))
+    return {
+        "plan": {"id": plan["id"], "created_at": plan["created_at"], "revision": revision},
+        "batches": [meal_prep_batch_summary(batch, payload["meals"]) for batch in payload["batches"] if batch.get("plan_id") == plan_id],
+        "editor_state": copy.deepcopy(plan.get("editor_state")) if plan.get("editor_revision") == revision and not historical_members else None,
+        "members": payload["members"], "groups": payload["groups"],
+    }
+
+
+def update_saved_meal_plan(plan_id, entries, revision, editor_state=None):
+    """Replace this saved group in one write; keep all other groups untouched."""
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
+        raise ValueError("Add between 1 and 100 recipe plans.")
+    with MEAL_PLAN_LOCK:
+        payload = load_meal_plan()
+        detail = saved_meal_plan_detail(plan_id, payload)
+        if not detail:
             return None
-        if "recipe_url" in patch and patch["recipe_url"] != existing["recipe_url"]:
-            raise ValueError("The recipe cannot be changed when editing a meal-prep plan.")
-        if "recipe_name" in patch and patch["recipe_name"] != existing["recipe_name"]:
-            raise ValueError("The recipe cannot be changed when editing a meal-prep plan.")
-        old_meals = [meal for meal in payload["meals"] if meal.get("batch_id") == existing["id"]]
-        by_id = {meal["id"]: meal for meal in old_meals}
-        ingredient_base = old_meals[0] if old_meals else {}
-        if "ingredient_option_selections" in patch and not isinstance(patch["ingredient_option_selections"], dict):
-            raise ValueError("Ingredient selections must be saved ingredient choices.")
-        if "ingredient_option_selections" in patch and normalize_selection_map(patch["ingredient_option_selections"]) != normalize_selection_map(ingredient_base.get("ingredient_option_selections")):
-            raise ValueError("Edit ingredient choices separately from the meal schedule.")
-        mode = patch.get("portion_mode", existing["portion_mode"])
-        if mode not in ("household", "family"):
-            raise ValueError("Choose household totals or family member portions.")
-        allocations = patch.get("allocations") if "allocations" in patch else old_meals
-        if not isinstance(allocations, list) or not 1 <= len(allocations) <= 1000:
-            raise ValueError("Add between 1 and 1000 meals for this batch.")
-        explicit_ids = [row["id"] for row in allocations if isinstance(row, dict) and "id" in row]
-        if any(not isinstance(meal_id, str) or meal_id not in by_id for meal_id in explicit_ids) or len(set(explicit_ids)) != len(explicit_ids):
-            raise ValueError("Choose existing meal IDs from this plan, once each.")
-        members = {member["id"]: member for member in payload["members"]}
-        meals, used = [], set()
-        for allocation in allocations:
-            allocation_fields = {"id", "date", "meal_type", "planned_servings", "member_portions", "portion_mode", "prep_notes"}
-            if "allocations" in patch:
-                validate_meal_edit_fields(allocation, allocation_fields, "meal allocation")
-            prior = by_id.get(allocation.get("id"))
-            if not prior:
-                prior = next((meal for meal in old_meals if meal["id"] not in used and meal["id"] not in explicit_ids
-                              and meal["date"] == allocation.get("date") and meal["meal_type"] == allocation.get("meal_type")), None)
-            base = prior or {**{key: ingredient_base[key] for key in ("ingredients", "ingredient_base_servings", "ingredient_option_selections", "unresolved_ingredient_requirement_ids", "ingredient_selection_needed") if key in ingredient_base},
-                             "id": uuid.uuid4().hex, "recipe_url": existing["recipe_url"], "recipe_name": existing["recipe_name"], "batch_id": existing["id"]}
-            meal = edited_meal(base, allocation, members, allocation.get("portion_mode", mode))
-            if "planned_servings" not in meal:
-                raise ValueError("Provide servings for every meal in the batch.")
-            used.add(meal["id"])
-            meals.append(meal)
-        remaining = [meal for meal in payload["meals"] if meal.get("batch_id") != existing["id"]]
-        validate_edited_slots(meals, remaining, old_meals)
-        batch = {**existing, "portion_mode": mode}
-        if "prep_notes" in patch:
-            batch["prep_notes"] = patch["prep_notes"].strip()
-        if "prep_steps" in patch:
-            batch["prep_steps"] = edited_prep_steps(patch["prep_steps"], existing["prep_steps"])
-        allocated = allocated_batch_servings(meals)
-        batch["batch_servings"] = normalize_positive_servings(patch.get("batch_servings", servings_number(allocated) if "allocations" in patch else existing["batch_servings"]), "Batch servings")
-        if allocated > Decimal(str(batch["batch_servings"])):
-            raise ValueError("Planned meal servings cannot exceed total batch servings.")
-        payload["meals"] = remaining + meals
-        payload["batches"] = [batch if item["id"] == existing["id"] else item for item in payload["batches"]]
+        if revision != detail["plan"]["revision"]:
+            raise ValueError("This meal plan changed since you opened it. Reopen it before saving your changes.")
+        existing = {row["id"]: row for row in detail["batches"]}
+        external_meals = [row for row in payload["meals"] if row.get("plan_id") != plan_id]
+        external_batches = [row for row in payload["batches"] if row.get("plan_id") != plan_id]
+        batches, meals, used = [], [], set()
+        for index, entry in enumerate(entries):
+            try:
+                if not isinstance(entry, dict) or not isinstance(entry.get("batch"), dict):
+                    raise ValueError("Provide a recipe and meal schedule.")
+                batch_id = entry.get("batch_id")
+                if batch_id is not None and (not isinstance(batch_id, str) or batch_id not in existing or batch_id in used):
+                    raise ValueError("Choose recipe batches belonging to this meal plan, once each.")
+                used.add(batch_id)
+                prior = existing.get(batch_id)
+                # Validate against other plans, allowing intentional repeated rows within this one.
+                working = {**payload, "batches": list(external_batches), "meals": list(external_meals)}
+                if prior and prior["recipe_url"] == entry["batch"]["recipe_url"]:
+                    working["batches"].append({key: value for key, value in prior.items() if key not in ("allocations", "allocated_servings", "remaining_servings", "member_totals")})
+                    working["meals"].extend(prior["allocations"])
+                    patch = {**entry["batch"], "allocations": entry["allocations"]}
+                    if "ingredient_option_selections" in entry:
+                        patch["ingredient_option_selections"] = entry["ingredient_option_selections"]
+                    result = _update_meal_prep_batch(working, batch_id, patch)
+                    batch, allocations = result["batch"], result["meals"]
+                else:
+                    batch, allocations = _append_meal_prep_batch(working, {**entry["batch"], "plan_id": plan_id}, entry["allocations"], entry.get("ingredient_data"))
+                batches.append(batch)
+                meals.extend(allocations)
+            except ValueError as exc:
+                raise ValueError(f"Recipe {index + 1}: {exc}") from exc
+        # Individual meal removal can leave a prep-only batch. The editor has no
+        # schedule to display for it; omission must not discard its prep tasks.
+        prep_only = [normalize_meal_prep_batch(batch) for batch in existing.values()
+                     if not batch["allocations"] and batch["id"] not in used]
+        payload["batches"] = external_batches + [normalize_meal_prep_batch(batch) for batch in batches] + prep_only
+        payload["meals"] = external_meals + meals
+        plan = next(row for row in payload["plans"] if row["id"] == plan_id)
+        save_plan_editor_state(plan, editor_state, batches, payload)
         save_meal_plan(payload)
-        return meal_prep_batch_detail(batch["id"], payload)
+        return saved_meal_plan_detail(plan_id, payload)
 
 
 def add_meal_prep_batch(batch, allocations, ingredient_data=None):
@@ -862,26 +985,29 @@ def add_meal_prep_batch(batch, allocations, ingredient_data=None):
         return result
 
 
-def add_meal_prep_batches(entries):
+def add_meal_prep_batches(entries, editor_state=None):
     """Save several recipe plans together, or leave the entire plan unchanged."""
     if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
         raise ValueError("Add between 1 and 100 recipe plans to your batch.")
     with MEAL_PLAN_LOCK:
         payload = load_meal_plan()
+        plan = {"id": uuid.uuid4().hex, "created_at": datetime.utcnow().isoformat() + "Z"}
+        payload["plans"].append(plan)
         existing_meals = tuple(payload["meals"])
         batches, meals = [], []
         for index, entry in enumerate(entries):
-            if not isinstance(entry, dict):
+            if not isinstance(entry, dict) or not isinstance(entry.get("batch"), dict):
                 raise ValueError(f"Recipe {index + 1}: Provide a meal plan.")
             try:
                 batch, allocations = _append_meal_prep_batch(
-                    payload, entry.get("batch"), entry.get("allocations"), entry.get("ingredient_data"),
+                    payload, {**entry.get("batch", {}), "plan_id": plan["id"]}, entry.get("allocations"), entry.get("ingredient_data"),
                     existing_meals=existing_meals,
                 )
             except ValueError as exc:
                 raise ValueError(f"Recipe {index + 1}: {exc}") from exc
             batches.append(batch)
             meals.extend(allocations)
+        save_plan_editor_state(plan, editor_state, batches, payload)
         save_meal_plan(payload)
         return batches, meals
 
@@ -892,6 +1018,8 @@ def _append_meal_prep_batch(payload, batch, allocations, ingredient_data=None, *
         raise ValueError("Choose a recipe and total batch servings.")
     batch = dict(batch)
     portion_mode = batch.get("portion_mode", "household")
+    if "planned_yield" in batch:
+        batch["planned_yield"] = normalize_positive_servings(batch["planned_yield"], "Planned yield")
     if portion_mode not in ("household", "family"):
         raise ValueError("Choose household totals or family member portions.")
     explicit_batch_servings = "batch_servings" in batch
@@ -938,6 +1066,7 @@ def _append_meal_prep_batch(payload, batch, allocations, ingredient_data=None, *
             "recipe_url": batch.get("recipe_url"),
             "recipe_name": batch.get("recipe_name"),
             "batch_id": batch["id"],
+            "plan_id": batch.get("plan_id", ""),
             "portion_mode": portion_mode,
             "member_portions": portions,
         })

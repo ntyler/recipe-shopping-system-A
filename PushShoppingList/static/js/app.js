@@ -2409,6 +2409,8 @@ function autoSplitMealPlannerSharedRecipes(dialog) {
 
 function syncMealPlannerSharedDistribution(dialog, state, busy) {
     const box = dialog.querySelector('[data-meal-shared-distribution]');
+    const help = dialog.querySelector('#mealPlannerDistributionHelp');
+    if (help) help.textContent = `Shared-plan recipes only. Preview distribution on hover or focus. Changes stay in the draft until ${state.planEdit ? 'Save Changes' : 'Save Meals'}.`;
     const shared = state.entries.filter(entry => entry.recipeUrl && !entry.panel);
     box.hidden = Boolean(state.edit);
     box.querySelector('[data-meal-shared-distribution-choices]').hidden = !shared.length;
@@ -2539,7 +2541,7 @@ function syncMealPlannerDistribution(entry, summary, state, busy, summaries) {
         : mode === 'upcoming'
         ? 'Repeats selected meals from the first scheduled day; the final portion may be smaller.'
         : 'Uses selected days, earliest meals first.';
-    box.querySelector('[data-meal-distribution-help]').textContent += ' Preview on hover or focus. Click to update the draft, then Save Meals.';
+    box.querySelector('[data-meal-distribution-help]').textContent += ` Preview on hover or focus. Click to update the draft, then ${state.planEdit ? 'Save Changes' : 'Save Meals'}.`;
     const text = box.querySelector('[data-meal-distribution-preview]');
     const list = box.querySelector('[data-meal-distribution-meals]');
     const review = box.querySelector('[data-meal-distribution-review]');
@@ -2682,7 +2684,7 @@ function syncMealPlannerBatchControls(dialog) {
         state.panel.draft.recipeYield = recipe?.yieldServings || recipe?.defaultServings || 1;
     }
     const busy = mealPlannerBusy(state);
-    const loading = state.panel?.ui.loading || state.entries.some(entry => entry.panel?.ui.loading);
+    const loading = (state.planEdit && !state.planEdit.ready) || state.panel?.ui.loading || state.entries.some(entry => entry.panel?.ui.loading);
     const recipes = state.entries.filter(entry => entry.recipeUrl);
     const multiple = recipes.length > 1;
     const servingsHeading = state.panel?.form.querySelector('[data-schedule-servings-heading]');
@@ -2701,7 +2703,7 @@ function syncMealPlannerBatchControls(dialog) {
     const recipeCount = new Set(recipes.map(entry => entry.recipeUrl).filter(Boolean)).size;
     const save = dialog.querySelector('[data-meal-batch-save]');
     save.disabled = Boolean(busy || loading || !state.entries.some(entry => entry.recipeUrl || entry.touched));
-    save.textContent = state.saving ? 'Saving meals…' : `Save ${count} ${count === 1 ? 'Meal' : 'Meals'}`;
+    save.textContent = state.saving ? 'Saving meals…' : state.planEdit ? 'Save Changes' : `Save ${count} ${count === 1 ? 'Meal' : 'Meals'}`;
     dialog.querySelector('[data-meal-batch-help]').textContent = `${recipeCount} ${recipeCount === 1 ? 'recipe' : 'recipes'} · ${count} ${count === 1 ? 'meal' : 'meals'} · ${formatMealPlannerServingNumber(servings)} ${servings === 1 ? 'serving' : 'servings'} being planned`;
     const add = dialog.querySelector('[data-meal-editor-add]');
     add.hidden = Boolean(state.edit);
@@ -2770,7 +2772,7 @@ function syncMealPlannerBatchControls(dialog) {
         const visibleMeals = new Set([...visibleSummaries.values()].flatMap(summary => summary.days.flatMap(day =>
             day.meals.map(meal => `${day.date}/${meal.meal_type}`)))).size;
         const visibleServings = MealPlanSchedule.sum([...visibleSummaries.values()].map(summary => summary.totalServings));
-        save.textContent = `Save ${visibleMeals} ${visibleMeals === 1 ? 'Meal' : 'Meals'}`;
+        save.textContent = state.planEdit ? 'Save Changes' : `Save ${visibleMeals} ${visibleMeals === 1 ? 'Meal' : 'Meals'}`;
         dialog.querySelector('[data-meal-batch-help]').textContent = `${recipeCount} ${recipeCount === 1 ? 'recipe' : 'recipes'} · ${visibleMeals} ${visibleMeals === 1 ? 'meal' : 'meals'} · ${formatMealPlannerServingNumber(visibleServings)} ${visibleServings === 1 ? 'serving' : 'servings'} being planned`;
         state.entries.forEach(entry => updateMealPlannerYieldBalance(entry, visibleSummaries, state.edit));
     }
@@ -2980,7 +2982,10 @@ function mealPlannerEditorContext(dialog, entry) {
     if (!dialog.open || document.getElementById('mealPlannerDialog') !== dialog) return null;
     if (state.edit) return state.edit.recipeUrl ? {recipe_url: state.edit.recipeUrl} : null;
     if (!state.entries.includes(entry) || !entry.recipeUrl) return null;
-    return {recipe_url: entry.recipeUrl, ingredient_option_selections: collectMealPlannerIngredientOptionSelections(entry.root)};
+    return {recipe_url: entry.recipeUrl, ingredient_option_selections: {
+        ...(entry.savedBatch?.recipe_url === entry.recipeUrl ? entry.savedBatch.allocations[0]?.ingredient_option_selections : {}),
+        ...collectMealPlannerIngredientOptionSelections(entry.root),
+    }};
 }
 
 function mealPlannerEditorError(entry, message, index) {
@@ -2990,11 +2995,22 @@ function mealPlannerEditorError(entry, message, index) {
     return error;
 }
 
+function mealPlannerSavedEditorState(state, configured) {
+    return JSON.parse(JSON.stringify({version:1, shared:state.panel.draft,
+        sharedPortionsEdited:state.sharedPortionsEdited,
+        recipes:configured.map(({entry}) => ({
+            recipeUrl:entry.recipeUrl, yieldServings:entry.yieldServings,
+            servingsPerMeal:entry.servingsPerMeal, lastServingsPerMeal:entry.lastServingsPerMeal,
+            portionsDraft:entry.portionsDraft, distributionSource:entry.distributionSource,
+            distributionDates:entry.distributionDates, customDraft:entry.panel?.draft,
+        }))}));
+}
+
 async function saveMealPlannerBatch() {
     const dialog = document.getElementById('mealPlannerDialog');
     if (!dialog?.open) return;
     const state = mealPlannerScheduleState(dialog);
-    if (state.edit || mealPlannerBusy(state) || state.panel?.ui.loading || state.entries.some(entry => entry.panel?.ui.loading)) return;
+    if (state.edit || (state.planEdit && !state.planEdit.ready) || mealPlannerBusy(state) || state.panel?.ui.loading || state.entries.some(entry => entry.panel?.ui.loading)) return;
     const configured = [];
     const sharedError = dialog.querySelector('[data-meal-shared-error]');
     sharedError.hidden = true;
@@ -3015,7 +3031,21 @@ async function saveMealPlannerBatch() {
             try { plan = MealPlanSchedule.payload(mealPlannerRecipeDraft(state, entry)); }
             catch (error) { message = error.message; plan = null; }
         }
-        const payload = plan ? {...plan, ...mealPlannerEditorContext(dialog, entry)} : null;
+        const payload = plan ? {...plan, ...mealPlannerEditorContext(dialog, entry),
+            ...(entry.yieldServings > 0 ? {planned_yield:entry.yieldServings} : {}),
+            ...(state.planEdit && entry.savedBatch ? {batch_id:entry.savedBatch.id} : {})} : null;
+        if (payload && state.planEdit && entry.savedBatch?.recipe_url === entry.recipeUrl) {
+            // Preserve task and meal identities even when their dates are edited.
+            const source = mealPlannerRecipeDraft(state, entry);
+            payload.allocations.forEach(meal => {
+                const id = source.days[meal.date]?.allocationIds?.[meal.meal_type];
+                if (entry.savedBatch.allocations.some(saved => saved.id === id)) meal.id = id;
+            });
+            payload.prep_steps.forEach((step, index) => {
+                const id = source.prepSteps[index]?.id;
+                if (entry.savedBatch.prep_steps.some(saved => saved.id === id)) step.id = id;
+            });
+        }
         if (!entry.recipeUrl) message = 'Please select a recipe.';
         else if (!payload) message ||= entry.panel?.ui.message || 'Please check the shared plan below.';
         if (message) {
@@ -3041,9 +3071,10 @@ async function saveMealPlannerBatch() {
     setMealPlannerStatus('Saving all meals…');
     let result;
     try {
-        const response = await fetch('/api/meal-plan/batches/bulk', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({batches: configured.map(item => item.payload)}),
+        const response = await fetch(state.planEdit ? `/api/meal-plan/plans/${encodeURIComponent(state.planEdit.id)}` : '/api/meal-plan/batches/bulk', {
+            method: state.planEdit ? 'PATCH' : 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({batches: configured.map(item => item.payload),
+                editor_state:mealPlannerSavedEditorState(state, configured), revision:state.planEdit?.revision}),
         });
         result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Unable to save these meals.');
@@ -3240,6 +3271,7 @@ function syncMealPlannerServingsFromRecipe(input) {
 
 function resetMealPlannerEditors(dialog) {
     const state = mealPlannerScheduleState(dialog);
+    state.planEdit = null;
     state.yieldOverrides = new Map();
     state.sharedPortionsEdited = false;
     state.activeCalendar = '';
@@ -3345,6 +3377,7 @@ function setMealPlannerActionPreview(owner, trigger, action) {
     const previews = {
         meal: {scope:"meal", style:"is-edit-preview", label:"Editing meal"},
         batch: {scope:"batch", style:"is-edit-preview", label:"Editing prep plan", tasks:true},
+        plan: {scope:"plan", style:"is-edit-preview", label:"Editing meal plan"},
         shop: {scope:"batch", style:"is-shopping-preview", label:"Shopping batch"},
         remove: {scope:"meal", style:"is-removal-preview", label:"Removal preview"},
         "remove-batch": {scope:"batch", style:"is-removal-preview", label:"Removal preview", tasks:true},
@@ -3352,13 +3385,13 @@ function setMealPlannerActionPreview(owner, trigger, action) {
     const preview = Object.hasOwn(previews, action) ? previews[action] : null;
     if (!owner || !preview) return;
     const {scope} = preview;
-    const id = scope === "batch" ? trigger?.dataset.batchId : trigger?.dataset.mealId;
+    const id = scope === "plan" ? trigger?.dataset.planId : scope === "batch" ? trigger?.dataset.batchId : trigger?.dataset.mealId;
     const panel = document.getElementById("plannerMealsPanel");
     const page = document.getElementById("mealPlannerPage");
     if (!id || !panel || panel.hidden || page?.hidden || page?.inert) return;
     // Compare saved identities directly: a recipe can have several distinct batches.
     const meals = [...panel.querySelectorAll("[data-meal-plan-id]")].filter(card => (
-        scope === "batch" ? card.dataset.mealPlanBatchId === id : card.dataset.mealPlanId === id
+        scope === "plan" ? card.dataset.mealPlanGroupId === id : scope === "batch" ? card.dataset.mealPlanBatchId === id : card.dataset.mealPlanId === id
     ));
     const tasks = preview.tasks ? [...panel.querySelectorAll("[data-meal-prep-batch-id]")].filter(card => card.dataset.mealPrepBatchId === id) : [];
     owner.mealActionPreviewCards = [...meals, ...tasks];
@@ -3480,9 +3513,10 @@ function toggleMealPlannerCardMenu(button) {
 function runMealPlannerCardAction(button, action) {
     const menu = button?.closest("[data-meal-card-menu]");
     const trigger = document.getElementById(menu?.dataset.triggerId || "");
-    if (!menu || !trigger || !['meal', 'batch', 'remove', 'remove-batch', 'shop'].includes(action)) return false;
+    if (!menu || !trigger || !['meal', 'batch', 'plan', 'remove', 'remove-batch', 'shop'].includes(action)) return false;
     if (["batch", "shop", "remove-batch"].includes(action) && !trigger.dataset.batchId) return false;
     closeMealPlannerCardMenu(menu, true);
+    if (action === "plan") return openEntireMealPlanDialog(trigger);
     if (action === "shop") return openMealPlanShopping(trigger.dataset.batchId, trigger);
     if (action === "remove-batch") return openMealPlannerDeleteDialog(trigger, "batch");
     return action === "remove" ? openMealPlannerDeleteDialog(trigger) : openMealPlannerEditDialog(trigger, action);
@@ -3492,6 +3526,150 @@ function openMealPlanShopping(batchId = "", opener = document.activeElement) {
     const selection = batchId ? {batch_ids:[batchId]} : {week_start:document.getElementById("mealPlannerPage")?.dataset.mealWeek};
     window.MealPlanShopping.open(selection, opener);
     return false;
+}
+
+function openEntireMealPlanDialog(button) {
+    const dialog = document.getElementById('mealPlannerDialog');
+    if (!button?.dataset.planId || !dialog || dialog.open) return false;
+    openMealPlannerDialog();
+    if (!dialog.open) return false;
+    const state = mealPlannerScheduleState(dialog);
+    state.planEdit = {id:button.dataset.planId, ready:false};
+    state.editOpener = button;
+    dialog.querySelector('#mealPlannerDialogTitle').textContent = 'Edit entire meal plan';
+    dialog.querySelector('[data-meal-schedule-description]').textContent = 'Edit the recipes saved together, including meals in other weeks.';
+    setMealPlannerActionPreview(dialog, button, 'plan');
+    void loadEntireMealPlan();
+    return false;
+}
+
+function retryMealPlannerEdit() {
+    const state = document.getElementById('mealPlannerDialog')?.mealPlanScheduleState;
+    if (!state?.planEdit) return loadMealPlannerEdit(state?.edit?.scope);
+    const opener = state.editOpener;
+    closeMealPlannerDialog();
+    return openEntireMealPlanDialog(opener);
+}
+
+function restoreEntireMealPlan(dialog, data) {
+    const state = mealPlannerScheduleState(dialog), panel = state.panel;
+    const copy = value => JSON.parse(JSON.stringify(value));
+    // Use the roster read with this plan and discard the fresh-dialog request.
+    // Its defaults must not replace saved family portions after hydration.
+    panel.generation += 1;
+    panel.ui.loading = false;
+    panel.ui.archivedMembers = (data.members || []).filter(member => member.archived);
+    const batches = data.batches.filter(batch => batch.allocations.length);
+    if (!batches.length) throw new Error('This meal plan no longer contains scheduled meals.');
+    const snapshot = data.editor_state;
+    const useSnapshot = snapshot?.version === 1 && snapshot.shared && snapshot.recipes?.length === batches.length
+        && snapshot.recipes.every(row => batches.some(batch => batch.id === row.batchId && batch.recipe_url === row.recipeUrl));
+    const ordered = useSnapshot ? snapshot.recipes.map(row => batches.find(batch => batch.id === row.batchId)) : batches;
+    const roster = {members:(data.members || []).filter(member => !member.archived), groups:data.groups || []};
+    const savedDrafts = ordered.map(batch => MealPlanSchedule.fromSaved({batch, meals:batch.allocations}, 'batch', roster));
+    // Build a shared calendar from the current persisted meals when individual
+    // edits have made the original editor snapshot stale. Recipe calendars retain
+    // their exact notes, people, and portions in that case.
+    const slots = new Map();
+    batches.forEach(batch => batch.allocations.forEach(meal => {
+        const key = `${meal.date}/${meal.meal_type}`;
+        const slot = slots.get(key) || {...meal, id:key, portion_mode:'household', member_portions:[], planned_servings:0};
+        slot.planned_servings = MealPlanSchedule.sum([slot.planned_servings, meal.planned_servings]);
+        slots.set(key, slot);
+    }));
+    const shared = useSnapshot ? copy(snapshot.shared) : MealPlanSchedule.fromSaved({
+        batch:{id:data.plan.id, portion_mode:'household', prep_steps:[]}, meals:[...slots.values()],
+    }, 'batch', roster);
+    if (!useSnapshot) delete shared.edit;
+    MealPlanSchedule.setMembers(shared, roster.members, {newMembersEnabled:false});
+    MealPlanSchedule.setGroups(shared, roster.groups);
+    panel.ui.refreshMemberDefaults = false;
+    panel.ui.membersLoaded = true;
+    panel.ui.memberReview = [];
+    // Populate the selectors first; selecting a recipe normally seeds defaults.
+    ordered.forEach((batch, index) => {
+        if (index) addMealPlannerEditor();
+        const entry = state.entries[index], picker = entry.root.querySelector('[name="recipe_url"]');
+        if (![...picker.options].some(option => option.value === batch.recipe_url)) {
+            const option = new Option(batch.recipe_name, batch.recipe_url);
+            option.dataset.defaultServings = batch.planned_yield || batch.batch_servings;
+            option.dataset.yieldServings = option.dataset.defaultServings;
+            picker.add(option);
+        }
+        picker.value = batch.recipe_url;
+        syncMealPlannerServingsFromRecipe(picker);
+        entry.savedBatch = copy(batch);
+        const selections = batch.allocations[0].ingredient_option_selections || {};
+        entry.root.querySelectorAll('[data-ingredient-requirement-id]').forEach(input => {
+            if (input.type === 'radio') input.checked = selections[input.dataset.ingredientRequirementId] === input.value;
+        });
+    });
+    panel.draft = shared;
+    state.sharedPortionsEdited = useSnapshot ? Boolean(snapshot.sharedPortionsEdited) : true;
+    ordered.forEach((batch, index) => {
+        const entry = state.entries[index], settings = useSnapshot ? snapshot.recipes[index] : {};
+        ['servingsPerMeal', 'lastServingsPerMeal', 'portionsDraft', 'distributionSource', 'distributionDates'].forEach(key => {
+            delete entry[key];
+            if (settings[key] !== undefined) entry[key] = copy(settings[key]);
+        });
+        entry.yieldServings = batch.planned_yield || settings.yieldServings || entry.defaultServings;
+        state.yieldOverrides.set(entry.recipeUrl, entry.yieldServings);
+        entry.touched = true;
+        if (entry.portionsDraft) MealPlanSchedule.setMembers(entry.portionsDraft, roster.members, {newMembersEnabled:false});
+        if (!useSnapshot || settings.customDraft) {
+            const draft = useSnapshot ? copy(settings.customDraft) : savedDrafts[index];
+            MealPlanSchedule.setMembers(draft, roster.members, {newMembersEnabled:false});
+            customizeMealPlannerRecipe(dialog, entry, draft);
+        }
+    });
+    state.activeCalendar = useSnapshot ? '' : state.entries[0].id;
+    state.date = [...slots.values()].map(meal => meal.date).sort()[0];
+    panel.ui.saved = false;
+    panel.render();
+    state.entries.forEach(entry => entry.panel?.render());
+    state.planEdit.revision = data.plan.revision;
+    state.planEdit.ready = true;
+    dialog.querySelector('[data-meal-schedule-description]').textContent = `Saved ${new Date(data.plan.created_at).toLocaleString()}. Changes apply to all recipes in this plan, including other weeks.`;
+}
+
+async function loadEntireMealPlan() {
+    const dialog = document.getElementById('mealPlannerDialog'), state = dialog?.mealPlanScheduleState;
+    if (!dialog?.open || !state?.planEdit || state.saving) return false;
+    state.editRequest?.abort();
+    const controller = state.editRequest = new AbortController(), edit = state.planEdit;
+    edit.ready = false;
+    const current = () => dialog.open && state.planEdit === edit && state.editRequest === controller && !controller.signal.aborted;
+    const fields = dialog.querySelector('#mealPlannerRecipeFields');
+    fields.hidden = true;
+    panelVisibility(false);
+    dialog.querySelector('[data-meal-edit-retry]').hidden = true;
+    setMealPlannerStatus('Loading the complete meal plan…');
+    function panelVisibility(visible) {
+        state.panel.form.hidden = !visible;
+        dialog.querySelector('[data-meal-batch-footer]').hidden = !visible;
+    }
+    try {
+        const response = await fetch(`/api/meal-plan/plans/${encodeURIComponent(edit.id)}`, {cache:'no-store',signal:controller.signal});
+        const data = await response.json();
+        if (!current()) return false;
+        if (!response.ok || !data.ok || data.plan?.id !== edit.id || !Array.isArray(data.batches)) throw new Error(data.error || 'Unable to load this meal plan.');
+        restoreEntireMealPlan(dialog, data);
+        fields.hidden = false;
+        panelVisibility(true);
+        syncMealPlannerBatchControls(dialog);
+        setMealPlannerStatus('');
+        dialog.scrollTop = 0;
+        state.entries[0].root.querySelector('[name="recipe_url"]').focus({preventScroll:true});
+        return true;
+    } catch (error) {
+        if (current()) {
+            setMealPlannerStatus(error.message || 'Unable to load this meal plan.', true);
+            dialog.querySelector('[data-meal-edit-retry]').hidden = false;
+        }
+        return false;
+    } finally {
+        if (state.editRequest === controller) state.editRequest = null;
+    }
 }
 
 function openMealPlannerEditDialog(button, scope = "") {
@@ -49610,6 +49788,8 @@ function recipeEditSvgIcon(name) {
         search: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg>',
         nutrition: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M12 21c4-4 8-8 8-12a8 8 0 0 0-16 0c0 4 4 8 8 12Z"></path><path d="M12 8v5"></path><path d="M9.5 10.5h5"></path></svg>',
         edit: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="m4 20 4.5-1 10-10-3.5-3.5-10 10L4 20Z"></path><path d="m13.5 6.5 3.5 3.5"></path></svg>',
+        grid: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z"></path></svg>',
+        list: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11"></path></svg>',
         copy: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></svg>',
         plus: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>',
         "arrow-right": '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M5 12h14"></path><path d="m14 7 5 5-5 5"></path></svg>',
