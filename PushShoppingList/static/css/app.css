@@ -49426,9 +49426,23 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-more-actions {
 .recipe-edit-standalone-page .recipe-edit-instructions-header,
 .recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruction-row {
     display: grid;
-    grid-template-columns: 18px 34px minmax(0, 1fr) 42px 30px 36px !important;
     gap: 5px;
     align-items: center;
+}
+
+.recipe-edit-standalone-page .recipe-edit-equipment-header,
+.recipe-edit-standalone-page #recipeEditEquipment > .recipe-edit-equipment-row {
+    grid-template-columns: 18px 44px minmax(0, 1fr) 56px 34px 48px !important;
+}
+
+.recipe-edit-standalone-page .recipe-edit-equipment-header {
+    min-height: 40px;
+    text-align: center;
+}
+
+.recipe-edit-standalone-page .recipe-edit-equipment-header > span:nth-child(3) {
+    padding-inline-start: 8px;
+    text-align: start;
 }
 
 .recipe-edit-standalone-page #recipeEditEquipment > .recipe-edit-equipment-row,
@@ -49479,7 +49493,24 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-more-actions {
     min-width: 0;
 }
 
-.recipe-edit-standalone-page #recipeEditEquipment > .recipe-edit-equipment-row > label input,
+.recipe-edit-standalone-page #recipeEditEquipment > .recipe-edit-equipment-row > label input {
+    width: 100%;
+    min-width: 0;
+    min-height: 36px;
+    height: 36px;
+    padding: 5px 8px;
+    border-color: var(--recipe-editor-border);
+    background: var(--app-surface-soft);
+    letter-spacing: inherit;
+}
+
+.recipe-edit-standalone-page #recipeEditEquipment .recipe-step-image-file-input {
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    padding: 0;
+}
+
 .recipe-edit-standalone-page #recipeEditNutrition > .recipe-edit-nutrition-row input {
     width: 100%;
     min-width: 0;
@@ -49578,6 +49609,27 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-more-actions {
     margin: 4px 0 0;
     padding: 8px;
     border-color: var(--recipe-editor-border);
+}
+
+.recipe-edit-standalone-page #recipeEditEquipment > .recipe-edit-equipment-row > :is(.recipe-edit-row-number, .recipe-edit-row-menu-wrap),
+.recipe-edit-standalone-page #recipeEditEquipment > .recipe-edit-equipment-row > .recipe-edit-compact-row-actions > button {
+    place-self: center;
+}
+
+@media (max-width: 480px) {
+    .recipe-edit-standalone-page .recipe-edit-equipment-header {
+        display: none;
+    }
+
+    .recipe-edit-standalone-page #recipeEditEquipment > .recipe-edit-equipment-row > label {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+
+    .recipe-edit-standalone-page #recipeEditEquipment > .recipe-edit-equipment-row > .recipe-equipment-image-panel.recipe-image-tools-visible {
+        grid-column: 1 / -1;
+        grid-row: 3;
+    }
 }
 
 .recipe-edit-standalone-page .recipe-edit-tabs-card :is(
@@ -52007,8 +52059,7 @@ body.recipe-edit-standalone-page .recipe-edit-substitution-view-all {
 
 .recipe-edit-standalone-page #recipeEditInstructionCount {
     color: var(--app-muted);
-    font-size: 9px;
-    font-weight: 600;
+    font-weight: 400;
 }
 
 .recipe-edit-standalone-page .instructions-toolbar > .instructions-toolbar-actions {
@@ -52028,8 +52079,6 @@ body.recipe-edit-standalone-page .recipe-edit-substitution-view-all {
     height: 36px;
     padding: 0 12px;
     border-radius: 7px;
-    font-size: 9px;
-    font-weight: 750;
 }
 
 .recipe-edit-standalone-page .instructions-toolbar .recipe-edit-add-instruction-button {
@@ -52039,11 +52088,12 @@ body.recipe-edit-standalone-page .recipe-edit-substitution-view-all {
     color: #07150d;
 }
 
-.recipe-edit-standalone-page .instructions-toolbar .recipe-edit-instruction-reorder-toggle {
-    min-width: 86px;
+body.recipe-edit-standalone-page .instructions-toolbar .recipe-edit-instruction-reorder-toggle {
     border-color: var(--recipe-editor-border);
     background: var(--app-bg-soft);
     color: var(--app-text);
+    font-size: 12px;
+    font-weight: 700;
 }
 
 .recipe-edit-standalone-page .instructions-toolbar .recipe-edit-instruction-reorder-toggle.is-active {
@@ -52105,11 +52155,16 @@ body.recipe-edit-standalone-page .recipe-edit-substitution-view-all {
     border-bottom: 1px solid var(--recipe-editor-border-soft);
     border-radius: 0;
     background: color-mix(in srgb, var(--app-bg-soft) 88%, var(--app-surface));
+}
+
+.recipe-edit-standalone-page .recipe-edit-equipment-header,
+.recipe-edit-standalone-page .recipe-edit-instructions-header {
     color: color-mix(in srgb, var(--app-text) 72%, var(--app-muted));
-    font-size: 8px;
-    font-weight: 750;
-    letter-spacing: .04em;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5;
+    letter-spacing: normal;
+    text-transform: none;
 }
 
 .recipe-edit-standalone-page .recipe-edit-instructions-header > span {
@@ -52234,8 +52289,8 @@ body.recipe-edit-standalone-page .recipe-edit-substitution-view-all {
 
 .recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruction-row > .recipe-step-image-panel:not(.recipe-image-tools-visible) .recipe-step-image-status:not(.empty)::after {
     content: "No image";
-    font-size: 8px;
-    font-weight: 650;
+    font-size: 11px;
+    font-weight: 500;
     line-height: 1.2;
 }
 
@@ -52425,7 +52480,7 @@ body.recipe-edit-standalone-page .recipe-edit-substitution-view-all {
     margin: 0;
     padding: 8px;
     color: var(--app-muted);
-    font-size: 9px;
+    font-size: 12px;
     text-align: center;
 }
 
@@ -52487,6 +52542,7 @@ body.recipe-edit-standalone-page .recipe-edit-substitution-view-all {
         padding: 6px 12px;
         gap: 8px;
         flex-direction: row;
+        flex-wrap: wrap;
         align-items: center;
     }
 
@@ -52572,10 +52628,6 @@ body.recipe-edit-standalone-page .recipe-edit-substitution-view-all {
 }
 
 @media (max-width: 360px) {
-    .recipe-edit-standalone-page .recipe-edit-instructions-section > .instructions-toolbar {
-        flex-wrap: wrap;
-    }
-
     .recipe-edit-standalone-page .instructions-toolbar > .instructions-toolbar-actions {
         width: 100%;
     }
@@ -55566,6 +55618,17 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-type-summary {
     text-overflow: ellipsis;
 }
 
+/* Match the standard ingredient names in Ingredient Choices. */
+body.recipe-edit-standalone-page :is(#recipeEditEquipment, #recipeEditInstructions) {
+    --recipe-edit-row-text-size: 13px;
+}
+
+@media (min-width: 1051px) {
+    body.recipe-edit-standalone-page :is(#recipeEditEquipment, #recipeEditInstructions) {
+        --recipe-edit-row-text-size: 14px;
+    }
+}
+
 /* Instruction editor v2: compact read-first rows with isolated inline editing. */
 body.recipe-edit-standalone-page #recipeEditInstructions {
     --recipe-edit-instruction-grid:
@@ -55627,10 +55690,13 @@ body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruct
     min-width: 48px;
 }
 
+body.recipe-edit-standalone-page #recipeEditEquipment > .recipe-edit-equipment-row > .recipe-edit-row-number,
 body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruction-row .recipe-edit-row-number {
     width: 34px;
     height: 34px;
-    font-size: 12px;
+    font-size: 15px;
+    font-weight: 650;
+    line-height: 1;
 }
 
 body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruction-row > .recipe-step-image-panel {
@@ -55648,21 +55714,26 @@ body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruct
     height: 52px;
 }
 
+body.recipe-edit-standalone-page #recipeEditEquipment > .recipe-edit-equipment-row > label input,
+body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruction-row > .recipe-edit-instruction-read-text,
+body.recipe-edit-standalone-page #recipeEditInstructions .recipe-edit-instruction-edit-body .recipe-edit-step-text textarea {
+    color: var(--app-text);
+    font-size: var(--recipe-edit-row-text-size);
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruction-row > .recipe-edit-instruction-read-text,
+body.recipe-edit-standalone-page #recipeEditInstructions .recipe-edit-instruction-edit-body .recipe-edit-step-text textarea {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruction-row > .recipe-edit-instruction-read-text {
-    display: -webkit-box;
     grid-column: 4;
     grid-row: 1;
     align-self: center;
     min-width: 0;
-    overflow: hidden;
-    color: var(--app-text);
-    font-size: 11px;
-    font-weight: 550;
-    line-height: 1.45;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
 }
 
 body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruction-row > .recipe-edit-instruction-read-text.is-empty {
@@ -55748,12 +55819,12 @@ body.recipe-edit-standalone-page #recipeEditInstructions .recipe-edit-instructio
     justify-content: space-between;
     gap: 12px;
     color: var(--app-text);
-    font-size: 10px;
+    font-size: var(--recipe-edit-row-text-size);
 }
 
 body.recipe-edit-standalone-page #recipeEditInstructions .recipe-edit-instruction-edit-heading > span {
     color: var(--app-muted);
-    font-size: 9px;
+    font-size: 12px;
 }
 
 body.recipe-edit-standalone-page #recipeEditInstructions .recipe-edit-instruction-edit-body {
@@ -55782,11 +55853,6 @@ body.recipe-edit-standalone-page #recipeEditInstructions .recipe-edit-instructio
     border: 1px solid var(--recipe-editor-border);
     border-radius: 7px;
     background: var(--app-surface);
-    color: var(--app-text);
-    font-size: 11px;
-    font-weight: 550;
-    line-height: 1.5;
-    white-space: pre-wrap;
 }
 
 body.recipe-edit-standalone-page #recipeEditInstructions .recipe-edit-instruction-edit-body .recipe-edit-step-text textarea:focus {
@@ -55809,7 +55875,7 @@ body.recipe-edit-standalone-page #recipeEditInstructions .recipe-edit-instructio
     padding: 0 14px;
     border: 1px solid var(--recipe-editor-border);
     border-radius: 7px;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
 }
 
@@ -55903,7 +55969,6 @@ body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruct
         grid-column: 2 / 5;
         grid-row: 2;
         padding: 2px 0 4px;
-        -webkit-line-clamp: 3;
     }
 
     body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruction-row > .recipe-edit-instruction-edit-panel {
@@ -55918,6 +55983,16 @@ body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruct
 }
 
 @media (max-width: 360px) {
+    body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruction-row {
+        grid-template-columns: 28px 42px 48px minmax(0, 1fr) !important;
+        column-gap: 4px;
+        padding-inline: 4px !important;
+    }
+
+    body.recipe-edit-standalone-page #recipeEditInstructions .recipe-edit-instruction-edit-footer > button {
+        padding-inline: 6px;
+    }
+
     body.recipe-edit-standalone-page #recipeEditInstructions > .recipe-edit-instruction-row > .recipe-edit-compact-row-actions {
         gap: 2px;
         width: 100px;
@@ -59189,6 +59264,10 @@ body.recipe-edit-standalone-page .recipe-edit-tabs-card .recipe-edit-section-tit
     color: var(--app-text-strong);
     font-size: 13px;
     font-weight: 750;
+}
+
+body.recipe-edit-standalone-page .recipe-edit-equipment-section .recipe-edit-section-title h3 {
+    line-height: 1.35;
 }
 
 body.recipe-edit-standalone-page .recipe-edit-tabs-card .recipe-edit-section-actions > button:first-child,
@@ -81022,6 +81101,8 @@ body.recipe-edit-standalone-page .recipe-edit-standalone-shell {
         font-size: 14px;
     }
 
+    body.recipe-edit-standalone-page .recipe-edit-equipment-section .recipe-edit-section-title h3,
+    body.recipe-edit-standalone-page .instructions-toolbar .recipe-edit-section-title h3,
     body.recipe-edit-standalone-page .ingredients-toolbar .recipe-edit-section-title h3 {
         font-size: 15px;
     }

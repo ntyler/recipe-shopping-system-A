@@ -2904,7 +2904,11 @@ def test_recipe_editor_instructions_use_read_first_step_grid_and_preserve_handle
     assert "@media (max-width: 760px)" in instructions_css
     assert "grid-template-columns: 28px 42px 56px minmax(0, 1fr) !important;" in instructions_css
     assert "grid-column: 2 / 5;" in instructions_css
-    assert "-webkit-line-clamp: 3;" in instructions_css
+    step_text_rules = [
+        rule for rule in instructions_css.split("}") if ".recipe-edit-instruction-read-text" in rule
+    ]
+    assert all("line-clamp:" not in rule for rule in step_text_rules)
+    assert any("overflow-wrap: anywhere;" in rule for rule in step_text_rules)
 
     medium_start = instructions_css.index("@media (min-width: 761px) and (max-width: 1100px)")
     medium_end = instructions_css.index("@media (max-width: 760px)", medium_start)
@@ -3059,6 +3063,26 @@ def test_recipe_editor_instructions_use_read_first_step_grid_and_preserve_handle
         "#recipeEditInstructions > .recipe-edit-instruction-row > "
         ".recipe-step-image-panel:not(:has(.recipe-step-image:not([hidden])))"
     ) not in css
+
+
+def test_recipe_equipment_matches_instruction_typography_and_fits_small_screens():
+    css = read_text("PushShoppingList/static/css/app.css")
+    name = "#recipeEditEquipment > .recipe-edit-equipment-row > label input"
+    text_rule = next(
+        rule for rule in css.split("}")
+        if name in rule and ".recipe-edit-instruction-read-text" in rule
+    )
+    assert "font-size: var(--recipe-edit-row-text-size);" in text_rule
+    assert "font-weight: 600;" in text_rule
+    assert "line-height: 1.5;" in text_rule
+    assert "--recipe-edit-row-text-size: 13px;" in css
+    assert "--recipe-edit-row-text-size: 14px;" in css
+
+    narrow = css.index(".recipe-edit-standalone-page .recipe-edit-equipment-header {\n        display: none;")
+    field = css.index("#recipeEditEquipment > .recipe-edit-equipment-row > label {", narrow)
+    field_rule = css[field:css.index("}", field)]
+    assert "grid-column: 1 / -1;" in field_rule
+    assert "grid-row: 2;" in field_rule
 
 
 def test_recipe_editor_redesign_javascript_wiring():

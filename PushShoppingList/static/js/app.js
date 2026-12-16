@@ -58593,7 +58593,11 @@ function toggleRecipeEditRowMenu(button, event = null) {
             ingredientOptionsPanel.classList.remove("show-all");
             updateRecipeIngredientSubstitutionState(row, button);
         }
-        updateRecipeIngredientRowCollapseToggle(row);
+        if (row?.classList.contains("recipe-edit-equipment-row")) {
+            updateRecipeEquipmentRowCollapseToggle(row);
+        } else {
+            updateRecipeIngredientRowCollapseToggle(row);
+        }
         updateRecipeEditRowImageMenu(row);
         updateCurrentRecipeUrlSummaryCollapseMenuToggle(row);
         updateRecipeViewCardCollapseMenuToggle(row);
