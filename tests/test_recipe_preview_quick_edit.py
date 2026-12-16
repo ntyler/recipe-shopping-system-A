@@ -119,6 +119,69 @@ def test_preview_header_stays_below_toolbar_in_both_modes(monkeypatch, tmp_path)
     """)
 
 
+def test_preview_toolbar_follows_scroll_and_reverses_in_place(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        await page.emulateMedia({reducedMotion: 'no-preference'});
+        const heading = preview.locator('.recipe-preview-heading');
+        const sample = y => heading.evaluate(async (el, y) => {
+            const content = el.closest('#appContent');
+            content.scrollTop = y;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const bar = el.getBoundingClientRect();
+            const buttons = [...el.querySelectorAll('button:not([hidden])')];
+            const boxes = buttons.map(b => b.getBoundingClientRect());
+            return {
+                height: bar.height, pinned: bar.top === content.getBoundingClientRect().top,
+                options: el.nextElementSibling.getBoundingClientRect().top - bar.top + content.scrollTop,
+                label: Number(getComputedStyle(buttons[0].querySelector('.recipe-preview-action-label')).opacity),
+                rows: boxes.at(-1).top - boxes[0].top,
+                width: boxes[0].width,
+                clear: boxes.every((a, i) => a.width >= 44 && a.height >= 38 &&
+                    a.left >= bar.left - 0.1 && a.right <= bar.right + 0.1 &&
+                    a.top >= bar.top && a.bottom <= bar.bottom &&
+                    boxes.slice(i + 1).every(b => a.right <= b.left || b.right <= a.left ||
+                        a.bottom <= b.top || b.bottom <= a.top)),
+            };
+        }, y);
+        for (const width of [320, 375, 390, 430, 600, 601, 700]) {
+            await page.setViewportSize({width, height: 780});
+            for (const action of ['Cancel', 'Quick Edit']) {
+                const start = await sample(0);
+                const quarter = await sample(24);
+                const middle = await sample(48);
+                const late = await sample(72);
+                const end = await sample(96);
+                const stages = [start, quarter, middle, late, end];
+                // Height and its compensating margin can round to different subpixels.
+                assert(stages.every(s => s.clear && s.pinned && Math.abs(s.options - start.options) < 0.1),
+                    JSON.stringify({width, stages}));
+                assert(stages.slice(1).every((s, i) => s.height < stages[i].height), width);
+                assert.equal(end.height, 57);
+                if (width <= 600) {
+                    assert(quarter.label > 0 && quarter.label < 1);
+                    assert(start.width > quarter.width && quarter.width > end.width);
+                    assert(middle.rows > late.rows && late.rows > 0 && end.rows === 0);
+                }
+                assert.deepEqual(await sample(48), middle);
+                assert.deepEqual(await sample(24), quarter);
+                await render(action, heading);
+                assert.equal((await sample(24)).height, quarter.height);
+            }
+        }
+        await page.setViewportSize({width: 390, height: 780});
+        await sample(0);
+        const middle = await sample(48);
+        const end = await sample(600);
+        assert.equal(end.height, 57);
+        assert.deepEqual(await sample(552), middle);
+        assert.deepEqual(await sample(600), end);
+        await page.setViewportSize({width: 768, height: 780});
+        assert.equal((await sample(600)).label, 1);
+        await page.setViewportSize({width: 390, height: 780});
+        assert.deepEqual(await sample(600), end);
+    """)
+
+
 def test_preview_step_details(monkeypatch, tmp_path):
     text = ("Preheat the oven to 350°F. Grease a 2 quart or 9-inch baking dish with butter. "
             "Combine the cornmeal, flour, sugar, baking powder, and salt in a small mixing bowl and whisk to combine.")

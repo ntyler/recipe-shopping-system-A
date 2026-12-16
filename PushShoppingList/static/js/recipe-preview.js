@@ -46,61 +46,133 @@ function recipePreviewDraft(collected = collectRecipeEditorPayload()) {
 
 function bindRecipePreviewHeading(content, page) {
     const heading = page.querySelector('.recipe-preview-heading');
+    const actions = heading.querySelector('.recipe-preview-actions');
+    const nav = heading.querySelector('nav');
     const mobile = window.matchMedia('(max-width: 700px)');
-    const twoRows = window.matchMedia('(max-width: 600px)');
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     const controller = new AbortController();
     const {signal} = controller;
-    const collapseAt = 80;
-    const reversal = 24;
-    let compact = false;
-    let anchor = 0;
+    const travel = 96;
+    let distance = 0;
+    let previous = 0;
     let frame = 0;
+    let width = 0;
+    let twoRows = false;
 
-    function setCompact(next) {
-        if (next === compact) return;
-        compact = next;
-        // Reserve the full height before changing layout, even at the end of the page.
-        if (compact) {
-            heading.style.setProperty('--preview-expanded-height', heading.offsetHeight + 'px');
-        } else {
-            heading.style.removeProperty('--preview-expanded-height');
-        }
-        heading.classList.toggle('is-compact', compact);
+    // Smooth each part of the fold independently, with no timer trailing the finger.
+    function ease(value) {
+        const t = Math.max(0, Math.min(1, value));
+        return t * t * (3 - 2 * t);
     }
 
-    function clampScroll(value) {
-        return Math.max(0, Math.min(value, content.scrollHeight - content.clientHeight));
+    function paint() {
+        const progress = distance / travel;
+        // The rows clear each other horizontally as the breadcrumb finishes retracting.
+        const slide = twoRows ? progress / 0.46 : progress;
+        const retract = twoRows ? progress / 0.62 : progress;
+        const crumb = 1 - ease(retract / 0.7);
+        heading.style.setProperty('--gather', ease(slide));
+        heading.style.setProperty('--retract', ease(retract));
+        heading.style.setProperty('--lift', ease((progress - 0.43) / 0.57));
+        heading.style.setProperty('--caption', 1 - ease((slide - 0.28) / 0.72));
+        heading.style.setProperty('--crumb', crumb);
+        if (!crumb && nav.contains(document.activeElement)) {
+            actions.querySelector('[data-preview-action="back"]').focus({preventScroll: true});
+        }
+        nav.inert = !crumb;
+        nav.style.visibility = crumb ? '' : 'hidden';
+        heading.classList.toggle('is-compact', progress === 1);
+    }
+
+    // Read the natural flex layout only when its width or set of actions changes.
+    function measure() {
+        heading.classList.remove('is-folding', 'is-compact');
+        nav.inert = false;
+        nav.style.visibility = '';
+        if (!mobile.matches) return;
+
+        const box = heading.getBoundingClientRect();
+        const buttons = [...actions.querySelectorAll('button:not([hidden])')];
+        const rects = buttons.map(button => ({
+            box: button.getBoundingClientRect(),
+            icon: button.firstElementChild.getBoundingClientRect().width,
+            label: button.querySelector('.recipe-preview-action-label').getBoundingClientRect().width,
+        }));
+        const first = rects[0].box;
+        const rowSpace = rects.at(-1).box.top - first.top;
+        twoRows = rowSpace > 0;
+        const gap = 6;
+        const column = (box.width - gap * (buttons.length - 1)) / buttons.length;
+        width = box.width;
+        heading.style.setProperty('--expanded-height', box.height + 'px');
+        heading.style.setProperty('--nav-space', (first.top - box.top - 6) + 'px');
+        heading.style.setProperty('--row-space', rowSpace + 'px');
+        heading.style.setProperty('--button-height', first.height + 'px');
+        heading.style.setProperty('--column', column + 'px');
+        buttons.forEach((button, index) => {
+            const {box: start, icon, label} = rects[index];
+            button.style.setProperty('--start-x', (start.left - box.left) + 'px');
+            button.style.setProperty('--end-x', (index * (column + gap)) + 'px');
+            button.style.setProperty('--row-y', (start.top - first.top) + 'px');
+            button.style.setProperty('--start-width', start.width + 'px');
+            button.style.setProperty('--start-icon', icon + 'px');
+            button.style.setProperty('--start-gap', icon ? '8px' : '0px');
+            button.style.setProperty('--icon-opacity', icon ? '1' : 'var(--gather)');
+            button.style.setProperty('--label-width', label + 'px');
+        });
+        heading.classList.add('is-folding');
+        paint();
     }
 
     function update() {
         frame = 0;
         if (!mobile.matches) return;
-        // Ignore iOS bounce and clamp the turning point when Quick Edit shortens the page.
-        const top = clampScroll(content.scrollTop);
-        if (compact) {
-            anchor = Math.max(clampScroll(anchor), top);
-            if (top > collapseAt - reversal && anchor - top < reversal) return;
+        // Clamp both samples to ignore rubber-banding and changes to the page length.
+        const max = Math.max(0, content.scrollHeight - content.clientHeight);
+        const top = Math.max(0, Math.min(content.scrollTop, max));
+        const last = Math.min(previous, max);
+        const delta = top - last;
+        let next;
+        if (reduced.matches) {
+            // Keep the original two-state behavior for reduced motion.
+            const compact = distance === travel;
+            previous = compact ? Math.max(last, top) : Math.min(last, top);
+            const shouldChange = compact ? top <= 56 || previous - top >= 24 : top >= 80 && top - previous >= 24;
+            if (!shouldChange) return;
+            next = compact ? 0 : travel;
         } else {
-            anchor = Math.min(anchor, top);
-            if (top < collapseAt || top - anchor < reversal) return;
+            // Filter tiny nudges at rest but follow every pixel during the fold.
+            if ((distance === 0 || distance === travel) && top > 0 && top < max && Math.abs(delta) < 2) return;
+            next = Math.max(0, Math.min(travel, distance + delta, top));
         }
-        setCompact(!compact);
-        anchor = top;
+        previous = top;
+        if (next === distance) return;
+        distance = next;
+        paint();
     }
 
     function resetLayout() {
-        setCompact(false);
-        anchor = clampScroll(content.scrollTop);
-        if (mobile.matches && anchor >= collapseAt) setCompact(true);
+        previous = Math.max(0, content.scrollTop);
+        distance = reduced.matches ? (previous >= 80 ? travel : 0) : Math.min(previous, travel);
+        measure();
     }
 
+    const resize = new ResizeObserver(([entry]) => {
+        if (mobile.matches && Math.abs(entry.contentRect.width - width) > 0.5) measure();
+    });
+    resize.observe(heading);
+    const changes = new MutationObserver(measure);
+    changes.observe(actions, {childList: true});
     content.addEventListener('scroll', () => {
         if (mobile.matches && !frame) frame = requestAnimationFrame(update);
     }, {passive: true, signal});
     mobile.addEventListener('change', resetLayout, {signal});
-    twoRows.addEventListener('change', resetLayout, {signal});
+    reduced.addEventListener('change', resetLayout, {signal});
+    resetLayout();
     return () => {
         controller.abort();
+        resize.disconnect();
+        changes.disconnect();
         cancelAnimationFrame(frame);
     };
 }

@@ -517,39 +517,58 @@ body.recipe-preview-active { overflow: auto; }
 }
 @media screen and (max-width: 700px) {
     .recipe-preview-page { overflow-anchor: none; }
-    .recipe-preview-heading.is-compact {
-        --preview-compact-height: 57px; /* 44px targets, padding and divider */
+    /* Reserve the expanded height in the document while only the visible bar sticks. */
+    .recipe-preview-heading.is-folding {
+        --nav: calc(var(--nav-space) * (1 - var(--retract)));
+        --target: calc(var(--button-height) * (1 - var(--retract)) + 44px * var(--retract));
+        --bar: calc(13px + var(--nav) + var(--target) + var(--row-space) * (1 - var(--lift)));
         min-height: 0;
-        height: var(--preview-compact-height);
-        margin-bottom: calc(12px + var(--preview-expanded-height) - var(--preview-compact-height));
+        height: var(--bar);
+        margin-bottom: calc(12px + var(--expanded-height) - var(--bar));
     }
-    .recipe-preview-heading.is-compact :is(nav, .recipe-preview-action-label) { display: none; }
-    .recipe-preview-heading.is-compact .recipe-preview-actions {
-        display: grid;
-        grid-auto-flow: column;
-        grid-auto-columns: minmax(44px, 1fr);
-        gap: 6px;
+    .recipe-preview-heading.is-folding nav {
+        position: absolute;
+        top: 6px;
+        left: 0;
+        opacity: var(--crumb);
+        transform: translateY(calc(-6px * (1 - var(--crumb))));
     }
-    .recipe-preview-heading.is-compact .recipe-preview-actions button {
-        min-height: 44px;
+    .recipe-preview-heading.is-folding .recipe-preview-actions button {
+        position: absolute;
+        top: 6px;
+        left: 0;
+        transform: translate(
+            calc(var(--start-x) * (1 - var(--gather)) + var(--end-x) * var(--gather)),
+            calc(var(--nav) + var(--row-y) * (1 - var(--lift)))
+        );
+        width: calc(var(--start-width) * (1 - var(--gather)) + var(--column) * var(--gather));
+        height: var(--target);
         padding: 0;
-        gap: 0;
+        gap: calc(var(--start-gap) * var(--caption));
     }
-    .recipe-preview-heading.is-compact .recipe-preview-actions button > :is(svg, .recipe-edit-inline-icon) {
+    /* Extend the 38px expanded buttons into the gap for a 44px touch area. */
+    .recipe-preview-heading.is-folding .recipe-preview-actions button::after {
+        content: "";
+        position: absolute;
+        inset: calc((var(--target) - 44px) / 2 - 1px) 0;
+    }
+    .recipe-preview-heading.is-folding .recipe-preview-actions button > :is(svg, .recipe-edit-inline-icon) {
+        --size: calc(var(--start-icon) * (1 - var(--gather)) + 20px * var(--gather));
         display: block;
-        width: 20px;
-        height: 20px;
+        opacity: var(--icon-opacity);
+        min-width: 0;
+        width: var(--size);
+        height: var(--size);
     }
-}
-@media screen and (max-width: 700px) and (prefers-reduced-motion: no-preference) {
-    .recipe-preview-heading.is-compact .recipe-preview-actions,
-    .recipe-preview-heading:not(.is-compact) :is(nav, .recipe-preview-action-label) {
-        animation: preview-toolbar-enter 170ms ease-out;
+    .recipe-preview-heading.is-folding .recipe-preview-action-label {
+        width: calc(var(--label-width) * var(--caption));
+        transform-origin: left;
+        transform: scale(var(--caption));
+        /* Fade the labels before their text becomes too small to read. */
+        opacity: clamp(0, var(--caption) * 2.5 - 1.4, 1);
+        pointer-events: none;
     }
-}
-@keyframes preview-toolbar-enter {
-    from { opacity: .55; transform: translateY(-4px); }
-    to { opacity: 1; transform: translateY(0); }
+    .recipe-preview-heading.is-compact .recipe-preview-action-label { display: none; }
 }
 /* Preview edits use the same reading size and columns as the recipe. */
 .recipe-preview-actions [data-preview-action="edit"] { color: var(--app-primary-hover); }
