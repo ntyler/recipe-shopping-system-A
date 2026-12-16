@@ -29914,7 +29914,7 @@ function updateRecipeEditServingsFromStepper(count) {
     return false;
 }
 
-function stepRecipeEditServings(delta) {
+function stepRecipeEditServings(delta, focusCount = true) {
     const count = document.getElementById("recipeEditServingsCount");
     if (!count) return false;
     const current = Number(count.value) || recipeEditServingsParts(
@@ -29922,7 +29922,7 @@ function stepRecipeEditServings(delta) {
     ).number || 1;
     count.value = String(Math.max(1, current + Number(delta || 0)));
     updateRecipeEditServingsFromStepper(count);
-    count.focus({ preventScroll: true });
+    if (focusCount) count.focus({ preventScroll: true });
     return false;
 }
 
@@ -49092,7 +49092,15 @@ function applyRecipeScaleValue(input, multiplier) {
         row.querySelectorAll("[data-substitution-option-row]").forEach(optionRow => {
             applyRecipeScaleToIngredientRow(optionRow, multiplier);
         });
+        // Refresh the table's display fields without rebuilding each list for every row.
+        if (typeof updateRecipeIngredientSummary === "function") {
+            updateRecipeIngredientSummary(row, {deferStructuralRefresh: true});
+        }
     });
+    if (typeof recipeEditIngredientView !== "undefined") {
+        if (recipeEditIngredientView === "recipe") renderRecipeIngredientRecipeView();
+        if (recipeEditIngredientView === "smart") renderRecipeIngredientSmartView();
+    }
     if (typeof renderRecipeIngredientChoicesView === "function") renderRecipeIngredientChoicesView();
 }
 

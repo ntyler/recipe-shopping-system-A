@@ -259,3 +259,88 @@ process.stdout.write(JSON.stringify({calculated, next: projection(), stored: nod
     assert result["next"]["values"]["title"]["text"] == "Next recipe with a manual total"
     assert result["next"]["values"]["time"]["text"] == "60 min"
     assert result["stored"] == "60 min"
+
+
+def test_header_edits_publish_valid_changes_only_through_the_original_fields():
+    result = run_summary_javascript(r"""
+const RECIPE_EDIT_SCALE_ERROR_MESSAGE = 'Invalid scale';
+const changes = [];
+function simulate(id, initial, values) {
+    const control = nodes[id] = {
+        id, value: initial,
+        dispatchEvent(e) { changes.push([id, this.value, e.type, e.bubbles]); },
+    };
+    const input = element();
+    input.dataset.summaryInput = id;
+    return values.map(value => {
+        input.value = value;
+        input.validity = {valid: Number(value) >= 1};
+        applyRecipeSummaryInput(input);
+        return [input.value, input.attributes['aria-invalid'], control.value];
+    });
+}
+const scale = simulate('recipeEditScaleMultiplier', '1', ['1', '1/0', '1 1/2']);
+const servings = simulate('recipeEditServingsCount', '12', ['0', '14']);
+const prep = simulate('recipeEditPrepTime', '5 min', ['-3', '1:05', '65', '']);
+process.stdout.write(JSON.stringify({scale, servings, prep, changes}));
+""", app_functions=("parseRecipeScaleMultiplier", "validateRecipeEditScaleMultiplier",
+                    "parseRecipeEditDurationMinutes", "normalizeRecipeEditDurationValue",
+                    "normalizeRecipeEditTagText", "formatRecipeEditDurationMinutes"))
+
+    assert result["scale"] == [
+        ["1", "false", "1"], ["1/0", "true", "1"], ["1 1/2", "false", "1 1/2"],
+    ]
+    assert result["servings"] == [["0", "true", "12"], ["14", "false", "14"]]
+    assert result["prep"] == [
+        ["-3", "true", "5 min"], ["1:05", "false", "1 hr 5 min"],
+        ["65", "false", "1 hr 5 min"], ["", "false", ""],
+    ]
+    assert result["changes"] == [
+        ["recipeEditScaleMultiplier", "1 1/2", "input", True],
+        ["recipeEditServingsCount", "14", "input", True],
+        ["recipeEditPrepTime", "1 hr 5 min", "input", True],
+        ["recipeEditPrepTime", "", "input", True],
+    ]
+
+
+def test_header_scale_refreshes_visible_quantities_after_scaling_all_components():
+    result = run_summary_javascript(r"""
+let recipeEditIngredientView = 'recipe';
+const log = [];
+const alt = {base: 3};
+const row = {base: 2, querySelectorAll: () => [alt]};
+function recipeEditIngredientRows() { return [row]; }
+function applyRecipeScaleToIngredientRow(item, scale) { item.quantity = item.base * scale; }
+function updateRecipeIngredientSummary(item, options) {
+    log.push(['table', item.quantity, alt.quantity, options.deferStructuralRefresh]);
+}
+function renderRecipeIngredientRecipeView() { log.push(['recipe', row.quantity]); }
+function renderRecipeIngredientSmartView() { log.push(['smart', row.quantity]); }
+const scale = element();
+applyRecipeScaleValue(scale, 2);
+recipeEditIngredientView = 'smart';
+applyRecipeScaleValue(scale, 0.5);
+process.stdout.write(JSON.stringify(log));
+""", app_functions=("applyRecipeScaleValue", "formatRecipeScaleInputValue", "parseRecipeScaleMultiplier"))
+
+    assert result == [
+        ["table", 4, 6, True], ["recipe", 4],
+        ["table", 1, 1.5, True], ["smart", 1],
+    ]
+
+
+def test_header_editor_stays_inside_the_card_and_flips_above_a_low_trigger():
+    result = run_summary_javascript(r"""
+document.documentElement = {clientWidth: 390};
+const window = {innerWidth: 390, innerHeight: 700};
+const panel = {style: {}, offsetWidth: 240, offsetHeight: 280, scrollHeight: 278};
+const trigger = {
+    getBoundingClientRect: () => ({left: 285, width: 80, top: 600, bottom: 640}),
+    closest: () => ({getBoundingClientRect: () => ({right: 370})}),
+};
+positionRecipeSummaryEditor(panel, trigger);
+process.stdout.write(JSON.stringify(panel.style));
+""")
+
+    assert result["left"] == "130px"
+    assert result["top"] == "312px"
