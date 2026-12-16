@@ -44,24 +44,26 @@ def test_preview_quick_edit_cancel_and_save(monkeypatch, tmp_path):
     assert saved["recipe_notes"][0]["items"] == ["Serve warm."]
 
 
-def test_preview_header_stays_below_toolbar_in_both_modes(monkeypatch, tmp_path):
+def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         const content = page.locator('#appContent');
         const heading = preview.locator('.recipe-preview-heading');
+        const options = preview.locator('.recipe-preview-options');
         const scrollTo = y => content.evaluate(async (el, y) => {
             el.scrollTop = y;
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         }, y);
         await page.emulateMedia({reducedMotion: 'reduce'});
-        for (const width of [1440, 1151, 820, 768, 700, 430, 390, 375, 320]) {
+        for (const width of [1920, 1440, 1151, 820, 768, 701, 700, 600, 430, 390, 375, 320]) {
             await page.setViewportSize({width, height: 720});
             await scrollTo(0);
             const top = (await content.boundingBox()).y;
             const mobile = width <= 700;
-            const checkHeader = async (compact, editing) => {
+            const checkHeader = async editing => {
                 const box = await heading.boundingBox();
                 assert.equal(box.y, top);
-                assert.equal(await heading.locator('nav').isVisible(), !compact);
+                assert.equal(await heading.locator('nav').isVisible(), !mobile);
+                assert.equal(await options.isVisible(), !mobile);
                 assert(await heading.evaluate(el => el.scrollWidth <= el.clientWidth));
                 const actions = await heading.locator('button:visible').evaluateAll(buttons => buttons.map(button => {
                     const {y, width, height} = button.getBoundingClientRect();
@@ -70,120 +72,124 @@ def test_preview_header_stays_below_toolbar_in_both_modes(monkeypatch, tmp_path)
                         label: button.querySelector('.recipe-preview-action-label').getClientRects().length > 0};
                 }));
                 assert.deepEqual(actions.map(a => a.name), ['Back to Editor',
-                    ...(editing ? ['Cancel','Save Changes'] : ['Quick Edit']), 'Download PDF', 'Print']);
-                assert(actions.every(a => a.name === a.title && a.label === !compact));
-                if (compact) {
+                    ...(editing ? ['Cancel', 'Save Changes'] : ['Quick Edit']),
+                    ...(mobile ? ['Preview Options'] : []), 'Download PDF', 'Print']);
+                assert(actions.every(a => a.name === a.title && a.label === !mobile));
+                if (mobile) {
                     assert(box.height >= 52 && box.height <= 60);
                     assert(actions.every(a => a.y === actions[0].y && a.width >= 44 && a.height >= 44 && a.icon > 0));
                 }
                 return box.height;
             };
-            const expanded = await checkHeader(false, true);
-            const options = preview.locator('.recipe-preview-options');
-            const start = (await options.boundingBox()).y;
-            if (width === 390) {
-                await scrollTo(95);
-                await checkHeader(false, true);
-                await scrollTo(96);
-                await checkHeader(true, true);
-            }
+            const height = await checkHeader(true);
             await scrollTo(300);
-            const editHeight = await checkHeader(mobile, true);
-            assert.equal((await options.boundingBox()).y, start - 300);
-            assert((await options.boundingBox()).y < top);
+            assert.equal(await checkHeader(true), height);
             await render('Cancel', heading);
-            assert.equal(await checkHeader(mobile, false), editHeight);
-            await scrollTo(150);
-            await checkHeader(mobile, false);
-            await scrollTo(96);
-            await checkHeader(mobile, false);
-            await scrollTo(95);
-            assert.equal(await checkHeader(false, false), expanded);
-            await scrollTo(310);
-            await checkHeader(mobile, false);
-            if (width === 390) await scrollTo(10000);
+            await checkHeader(false);
+            await scrollTo(0);
+            await checkHeader(false);
+            await scrollTo(10000);
+            await checkHeader(false);
             await render('Quick Edit', heading);
-            assert.equal(await checkHeader(mobile, true), editHeight);
-            if (width === 390) {
-                // Switching modes can shorten the document and clamp the scroll position.
-                await scrollTo(10000);
-                await render('Cancel', heading);
-                await checkHeader(true, false);
-                await scrollTo(0);
-                await checkHeader(false, false);
-                await render('Quick Edit', heading);
-            }
+            assert.equal(await checkHeader(true), height);
         }
         await page.emulateMedia({media:'print'});
         assert(await heading.isHidden());
+        assert(await options.isHidden());
     """)
 
 
-def test_preview_toolbar_only_unfolds_near_top_in_both_modes(monkeypatch, tmp_path):
+def test_mobile_preview_options_keep_reading_position_and_draft(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
-        await page.emulateMedia({reducedMotion: 'no-preference'});
+        await page.setViewportSize({width: 390, height: 844});
         const heading = preview.locator('.recipe-preview-heading');
-        const sample = y => heading.evaluate(async (el, y) => {
-            const content = el.closest('#appContent');
-            content.scrollTop = y;
-            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-            const bar = el.getBoundingClientRect();
-            const buttons = [...el.querySelectorAll('button:not([hidden])')];
-            const boxes = buttons.map(b => b.getBoundingClientRect());
-            return {
-                height: bar.height, pinned: bar.top === content.getBoundingClientRect().top,
-                options: el.nextElementSibling.getBoundingClientRect().top - bar.top + content.scrollTop,
-                label: Number(getComputedStyle(buttons[0].querySelector('.recipe-preview-action-label')).opacity),
-                rows: boxes.at(-1).top - boxes[0].top,
-                width: boxes[0].width,
-                clear: boxes.every((a, i) => a.width >= 44 && a.height >= 38 &&
-                    a.left >= bar.left - 0.1 && a.right <= bar.right + 0.1 &&
-                    a.top >= bar.top && a.bottom <= bar.bottom &&
-                    boxes.slice(i + 1).every(b => a.right <= b.left || b.right <= a.left ||
-                        a.bottom <= b.top || b.bottom <= a.top)),
-            };
-        }, y);
-        for (const width of [320, 375, 390, 430, 600, 601, 700]) {
-            await page.setViewportSize({width, height: 780});
-            for (const action of ['Cancel', 'Quick Edit']) {
-                const start = await sample(0);
-                const quarter = await sample(24);
-                const middle = await sample(48);
-                const late = await sample(72);
-                const end = await sample(96);
-                const stages = [start, quarter, middle, late, end];
-                // Height and its compensating margin can round to different subpixels.
-                assert(stages.every(s => s.clear && s.pinned && Math.abs(s.options - start.options) < 0.1),
-                    JSON.stringify({width, stages}));
-                assert(stages.slice(1).every((s, i) => s.height < stages[i].height), width);
-                assert.equal(end.height, 57);
-                if (width <= 600) {
-                    assert(quarter.label > 0 && quarter.label < 1);
-                    assert(start.width > quarter.width && quarter.width > end.width);
-                    assert(middle.rows > late.rows && late.rows > 0 && end.rows === 0);
-                }
-                // Reversing direction deep in the recipe must leave the controls in one row.
-                for (const y of [300, 800, 1200, 900, 600, 300, 150, 96, 800, 750, 820, 600, 700, 300, 96]) {
-                    assert.deepEqual(await sample(y), end, JSON.stringify({width, action, y}));
-                }
-                assert.deepEqual(await sample(72), late);
-                assert.deepEqual(await sample(48), middle);
-                assert.deepEqual(await sample(24), quarter);
-                assert.deepEqual(await sample(0), start);
-                await sample(24);
-                await render(action, heading);
-                assert.equal((await sample(24)).height, quarter.height);
-            }
+        const toggle = heading.getByRole('button', {name:'Preview Options'});
+        const panel = preview.locator('#recipePreviewOptions');
+        const close = panel.getByRole('button', {name:'Collapse preview options'});
+        const card = preview.locator('.recipe-preview-card');
+        const scrollTop = () => page.locator('#appContent').evaluate(el => el.scrollTop);
+        const checkClosed = async () => {
+            await panel.waitFor({state:'hidden'});
+            assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+            assert(await panel.evaluate(el => el.inert));
+        };
+        await click('Preview Options', heading);
+        assert(await panel.locator('#recipePreviewServings').isHidden());
+        assert(await panel.locator('[data-preview-scale]').first().isHidden());
+        await click('Larger text', panel);
+        await close.click();
+        await checkClosed();
+        await render('Cancel', heading);
+        await click('Back to Editor', heading);
+        await page.waitForURL(u => !u.hash);
+        await render('Preview Recipe', page);
+        await checkClosed();
+        assert.equal(await toggle.getAttribute('aria-controls'), 'recipePreviewOptions');
+        const header = await heading.boundingBox();
+        assert.equal(await scrollTop(), 0);
+        const gap = (await card.boundingBox()).y - header.y - header.height;
+        assert(gap >= 0 && gap <= 16);
+
+        await page.locator('#appContent').evaluate(el => el.scrollTop = 650);
+        const before = await scrollTop();
+        assert(before > 0);
+        await toggle.press('Enter');
+        await close.waitFor();
+        assert(await close.evaluate(el => document.activeElement === el));
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+        assert.equal(await scrollTop(), before);
+        await page.keyboard.press('Escape');
+        await checkClosed();
+        assert(await toggle.evaluate(el => document.activeElement === el));
+        assert.equal(await scrollTop(), before);
+        // Rapid reversals should settle closed, with no leftover overlay.
+        await toggle.evaluate(el => { el.click(); el.click(); el.click(); });
+        await close.waitFor();
+        await page.mouse.click(3, 450);
+        await checkClosed();
+        assert.equal(await scrollTop(), before);
+
+        await page.emulateMedia({reducedMotion: 'reduce'});
+        await page.setViewportSize({width:320, height:568});
+        const position = await scrollTop();
+        await toggle.click();
+        assert(await panel.evaluate(el => {
+            const box = el.getBoundingClientRect();
+            const nav = document.querySelector('.app-mobile-bottom-nav');
+            return box.bottom <= nav.getBoundingClientRect().top && el.scrollWidth <= el.clientWidth &&
+                el.scrollHeight > el.clientHeight && !el.getAnimations().length;
+        }));
+        assert.equal(await scrollTop(), position);
+        await click('Larger text', panel);
+        // Enlarging text reflows the recipe. Closing the panel must keep the new reading position.
+        const resizedPosition = await scrollTop();
+        assert(resizedPosition > 0);
+        await toggle.click();
+        await checkClosed();
+        assert.equal(await scrollTop(), resizedPosition);
+        await toggle.click();
+        assert.equal(await panel.getByRole('button', {name:'Larger text'}).getAttribute('aria-pressed'), 'true');
+        for (const label of ['Recipe image', 'Nutrition', 'Print Bundle Info', 'Print Notes']) {
+            const input = panel.getByLabel(label, {exact:true});
+            const initial = await input.isChecked();
+            await input.click();
+            assert.equal(await input.isChecked(), !initial);
         }
-        await page.setViewportSize({width: 390, height: 780});
-        await sample(0);
-        const end = await sample(600);
-        assert.equal(end.height, 57);
-        assert.deepEqual(await sample(552), end);
-        await page.setViewportSize({width: 768, height: 780});
-        assert.equal((await sample(600)).label, 1);
-        await page.setViewportSize({width: 390, height: 780});
-        assert.deepEqual(await sample(600), end);
+        await render('2x', panel);
+        assert.equal(await panel.locator('#recipePreviewServings').inputValue(), '24');
+        await render('Increase servings', panel);
+        assert.equal(await panel.locator('#recipePreviewServings').inputValue(), '25');
+        await page.setViewportSize({width: 1000, height: 800});
+        await toggle.waitFor({state:'hidden'});
+        assert(await panel.isVisible());
+        assert.equal(await panel.locator('#recipePreviewServings').inputValue(), '25');
+        assert(await panel.getByLabel('Print Notes').isChecked());
+        await page.setViewportSize({width: 390, height: 844});
+        await checkClosed();
+        await click('Back to Editor', heading);
+        await page.waitForURL(u => !u.hash);
+        assert.deepEqual(await snapshot(), draft);
+        assert.equal(saves, 0);
     """)
 
 

@@ -20,6 +20,8 @@ function recipePreviewWebUrl(value) {
 function recipePreviewIcon(name) {
     const paths = {
         back: '<path d="m12 5-7 7 7 7M5 12h15"/>',
+        sliders: '<path d="M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
+        chevronUp: '<path d="m6 15 6-6 6 6"/>',
         print: '<path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v7H6z"/><path d="M17 12h1"/>',
         pdf: '<path d="M14 2H5v20h14V7zM14 2v6h5M8 12h8M8 16h8"/>',
         plus: '<path d="M12 5v14M5 12h14"/>',

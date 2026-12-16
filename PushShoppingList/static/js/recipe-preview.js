@@ -44,117 +44,76 @@ function recipePreviewDraft(collected = collectRecipeEditorPayload()) {
         cookbook_name: document.getElementById('recipeEditCookbookField')?.dataset.currentCookbookName || ''};
 }
 
-function bindRecipePreviewHeading(content, page) {
-    const heading = page.querySelector('.recipe-preview-heading');
-    const actions = heading.querySelector('.recipe-preview-actions');
-    const nav = heading.querySelector('nav');
+function bindRecipePreviewOptions(content, page) {
+    const toolbar = page.querySelector('.recipe-preview-toolbar');
+    const toggle = toolbar.querySelector('[data-preview-action="options"]');
+    const panel = toolbar.querySelector('.recipe-preview-options');
+    const close = panel.querySelector('[data-preview-action="collapse-options"]');
+    const bottomNav = document.querySelector('.app-mobile-bottom-nav');
     const mobile = window.matchMedia('(max-width: 700px)');
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     const controller = new AbortController();
     const {signal} = controller;
-    const travel = 96;
-    let paintedProgress;
-    let frame = 0;
-    let width = 0;
-    let twoRows = false;
+    const isOpen = () => toggle.getAttribute('aria-expanded') === 'true';
 
-    // Smooth each part of the fold independently, with no timer trailing the finger.
-    function ease(value) {
-        const t = Math.max(0, Math.min(1, value));
-        return t * t * (3 - 2 * t);
+    // Leave room for both rows of bottom navigation on small phones and for the keyboard.
+    function fitPanel() {
+        if (!isOpen()) return;
+        const viewport = window.visualViewport;
+        const bottom = Math.min(content.getBoundingClientRect().bottom,
+            viewport ? viewport.offsetTop + viewport.height : window.innerHeight,
+            bottomNav?.getBoundingClientRect().top || Infinity);
+        const available = bottom - toolbar.getBoundingClientRect().bottom - 16;
+        panel.style.setProperty('--options-max-height', Math.max(0, available) + 'px');
     }
 
-    function scrollProgress() {
-        // Clamp iOS overscroll to the actual recipe. Only the first 96px drive the fold.
-        const top = Math.max(0, Math.min(content.scrollTop, content.scrollHeight - content.clientHeight));
-        if (reduced.matches) return top >= travel ? 1 : 0;
-        return Math.min(1, top / travel);
-    }
-
-    function paint(progress) {
-        paintedProgress = progress;
-        // The rows clear each other horizontally as the breadcrumb finishes retracting.
-        const slide = twoRows ? progress / 0.46 : progress;
-        const retract = twoRows ? progress / 0.62 : progress;
-        const crumb = 1 - ease(retract / 0.7);
-        heading.style.setProperty('--gather', ease(slide));
-        heading.style.setProperty('--retract', ease(retract));
-        heading.style.setProperty('--lift', ease((progress - 0.43) / 0.57));
-        heading.style.setProperty('--caption', 1 - ease((slide - 0.28) / 0.72));
-        heading.style.setProperty('--crumb', crumb);
-        if (!crumb && nav.contains(document.activeElement)) {
-            actions.querySelector('[data-preview-action="back"]').focus({preventScroll: true});
+    function setOpen(open) {
+        toggle.setAttribute('aria-expanded', String(open));
+        panel.inert = mobile.matches && !open;
+        if (open) {
+            fitPanel();
+            panel.scrollTop = 0;
         }
-        nav.inert = !crumb;
-        nav.style.visibility = crumb ? '' : 'hidden';
-        heading.classList.toggle('is-compact', progress === 1);
     }
 
-    // Read the natural flex layout only when its width or set of actions changes.
-    function measure() {
-        heading.classList.remove('is-folding', 'is-compact');
-        nav.inert = false;
-        nav.style.visibility = '';
-        if (!mobile.matches) return;
-
-        const box = heading.getBoundingClientRect();
-        const buttons = [...actions.querySelectorAll('button:not([hidden])')];
-        const rects = buttons.map(button => ({
-            box: button.getBoundingClientRect(),
-            icon: button.firstElementChild.getBoundingClientRect().width,
-            label: button.querySelector('.recipe-preview-action-label').getBoundingClientRect().width,
-        }));
-        const first = rects[0].box;
-        const progress = scrollProgress();
-        const rowSpace = rects.at(-1).box.top - first.top;
-        twoRows = rowSpace > 0;
-        const gap = 6;
-        const column = (box.width - gap * (buttons.length - 1)) / buttons.length;
-        width = box.width;
-        heading.style.setProperty('--expanded-height', box.height + 'px');
-        heading.style.setProperty('--nav-space', (first.top - box.top - 6) + 'px');
-        heading.style.setProperty('--row-space', rowSpace + 'px');
-        heading.style.setProperty('--button-height', first.height + 'px');
-        heading.style.setProperty('--column', column + 'px');
-        buttons.forEach((button, index) => {
-            const {box: start, icon, label} = rects[index];
-            button.style.setProperty('--start-x', (start.left - box.left) + 'px');
-            button.style.setProperty('--end-x', (index * (column + gap)) + 'px');
-            button.style.setProperty('--row-y', (start.top - first.top) + 'px');
-            button.style.setProperty('--start-width', start.width + 'px');
-            button.style.setProperty('--start-icon', icon + 'px');
-            button.style.setProperty('--start-gap', icon ? '8px' : '0px');
-            button.style.setProperty('--icon-opacity', icon ? '1' : 'var(--gather)');
-            button.style.setProperty('--label-width', label + 'px');
-        });
-        heading.classList.add('is-folding');
-        paint(progress);
+    function collapse() {
+        toggle.focus({preventScroll: true});
+        setOpen(false);
     }
 
-    function update() {
-        frame = 0;
-        if (!mobile.matches) return;
-        const progress = scrollProgress();
-        if (progress !== paintedProgress) paint(progress);
+    function syncLayout() {
+        if (mobile.matches && panel.contains(document.activeElement)) toggle.focus({preventScroll: true});
+        if (!mobile.matches && [toggle, close].includes(document.activeElement)) {
+            toolbar.querySelector('[data-preview-action="back"]').focus({preventScroll: true});
+        }
+        setOpen(false);
     }
 
-    const resize = new ResizeObserver(([entry]) => {
-        if (mobile.matches && Math.abs(entry.contentRect.width - width) > 0.5) measure();
-    });
-    resize.observe(heading);
-    const changes = new MutationObserver(measure);
-    changes.observe(actions, {childList: true});
-    content.addEventListener('scroll', () => {
-        if (mobile.matches && !frame) frame = requestAnimationFrame(update);
-    }, {passive: true, signal});
-    mobile.addEventListener('change', measure, {signal});
-    reduced.addEventListener('change', measure, {signal});
-    measure();
+    toggle.addEventListener('click', event => {
+        if (isOpen()) return collapse();
+        setOpen(true);
+        if (event.detail === 0) close.focus({preventScroll: true});
+    }, {signal});
+    close.addEventListener('click', collapse, {signal});
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !event.defaultPrevented && isOpen()) {
+            event.preventDefault();
+            collapse();
+        }
+    }, {signal});
+    function dismissOutside(event) {
+        if (isOpen() && !panel.contains(event.target) && !toggle.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', dismissOutside, {signal});
+    document.addEventListener('focusin', dismissOutside, {signal});
+    mobile.addEventListener('change', syncLayout, {signal});
+    window.visualViewport?.addEventListener('resize', fitPanel, {signal});
+    const resize = new ResizeObserver(fitPanel);
+    resize.observe(content);
+    if (bottomNav) resize.observe(bottomNav);
+    syncLayout();
     return () => {
         controller.abort();
         resize.disconnect();
-        changes.disconnect();
-        cancelAnimationFrame(frame);
     };
 }
 
@@ -190,19 +149,27 @@ async function openIntegratedRecipePreview({history = true} = {}) {
     document.body.classList.add('recipe-preview-active');
     document.title = 'Recipe Preview · AI Pantry';
     if (history) window.history.pushState({recipePreview: true}, '', '#recipe-preview');
-    page.innerHTML = `<div class="recipe-preview-heading">
-        <nav aria-label="Breadcrumb"><a href="/#currentRecipeUrlLogCard">Recipes</a><span>/</span><span data-preview-breadcrumb></span><span>/</span><strong>Recipe Preview</strong></nav>
-        <div class="recipe-preview-actions">
-            <button type="button" data-preview-action="back">${recipePreviewIcon('back')}<span class="recipe-preview-action-label">Back to Editor</span></button>
-            <button type="button" data-preview-action="pdf" disabled>${recipePreviewIcon('pdf')}<span class="recipe-preview-action-label">Download PDF</span></button>
-            <button type="button" data-preview-action="print" class="is-primary" disabled>${recipePreviewIcon('print')}<span class="recipe-preview-action-label">Print</span></button>
-        </div>
-        </div>
-        <div class="recipe-preview-options" aria-label="Preview options">
-            <div class="recipe-preview-visibility"><label><input type="checkbox" data-preview-option="show_image" checked>Recipe image</label><label><input type="checkbox" data-preview-option="show_nutrition" checked>Nutrition</label><label><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label><label><input type="checkbox" data-preview-option="print_notes">Print Notes</label></div>
-            <div class="recipe-preview-control"><label for="recipePreviewServings">Servings</label><div class="recipe-preview-segment"><button type="button" data-preview-action="less" aria-label="Decrease servings">${recipePreviewIcon('minus')}</button><input id="recipePreviewServings" type="number" min="0.01" step="any" aria-label="Servings" disabled><button type="button" data-preview-action="more" aria-label="Increase servings">${recipePreviewIcon('plus')}</button></div></div>
-            <div class="recipe-preview-control"><span>Scale</span><div class="recipe-preview-segment" role="group" aria-label="Recipe scale">${[1,2,3].map(scale => `<button type="button" data-preview-scale="${scale}" aria-pressed="false">${scale}x</button>`).join('')}</div></div>
-            <div class="recipe-preview-control"><span>Text size</span><div class="recipe-preview-segment" role="group" aria-label="Recipe text size">${['smaller','normal','larger'].map((size,index) => `<button type="button" data-preview-size="${size}" aria-label="${size[0].toUpperCase()+size.slice(1)} text" aria-pressed="${size === 'normal'}">${['A−','A','A+'][index]}</button>`).join('')}</div></div>
+    page.innerHTML = `
+        <div class="recipe-preview-toolbar">
+            <div class="recipe-preview-heading">
+                <nav aria-label="Breadcrumb"><a href="/#currentRecipeUrlLogCard">Recipes</a><span>/</span><span data-preview-breadcrumb></span><span>/</span><strong>Recipe Preview</strong></nav>
+                <div class="recipe-preview-actions">
+                    <button type="button" data-preview-action="back">${recipePreviewIcon('back')}<span class="recipe-preview-action-label">Back to Editor</span></button>
+                    <button type="button" data-preview-action="options" aria-expanded="false" aria-controls="recipePreviewOptions">${recipePreviewIcon('sliders')}<span class="recipe-preview-action-label">Preview Options</span></button>
+                    <button type="button" data-preview-action="pdf" disabled>${recipePreviewIcon('pdf')}<span class="recipe-preview-action-label">Download PDF</span></button>
+                    <button type="button" data-preview-action="print" class="is-primary" disabled>${recipePreviewIcon('print')}<span class="recipe-preview-action-label">Print</span></button>
+                </div>
+            </div>
+            <div class="recipe-preview-options" id="recipePreviewOptions" role="region" aria-label="Preview Options" inert>
+                <div class="recipe-preview-options-heading">
+                    <strong>Preview Options</strong>
+                    <button type="button" data-preview-action="collapse-options" aria-label="Collapse preview options" title="Collapse preview options">${recipePreviewIcon('chevronUp')}</button>
+                </div>
+                <div class="recipe-preview-visibility"><label><input type="checkbox" data-preview-option="show_image" checked>Recipe image</label><label><input type="checkbox" data-preview-option="show_nutrition" checked>Nutrition</label><label><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label><label><input type="checkbox" data-preview-option="print_notes">Print Notes</label></div>
+                <div class="recipe-preview-control"><label for="recipePreviewServings">Servings</label><div class="recipe-preview-segment"><button type="button" data-preview-action="less" aria-label="Decrease servings">${recipePreviewIcon('minus')}</button><input id="recipePreviewServings" type="number" min="0.01" step="any" aria-label="Servings" disabled><button type="button" data-preview-action="more" aria-label="Increase servings">${recipePreviewIcon('plus')}</button></div></div>
+                <div class="recipe-preview-control"><span>Scale</span><div class="recipe-preview-segment" role="group" aria-label="Recipe scale">${[1,2,3].map(scale => `<button type="button" data-preview-scale="${scale}" aria-pressed="false">${scale}x</button>`).join('')}</div></div>
+                <div class="recipe-preview-control"><span>Text size</span><div class="recipe-preview-segment" role="group" aria-label="Recipe text size">${['smaller','normal','larger'].map((size,index) => `<button type="button" data-preview-size="${size}" aria-label="${size[0].toUpperCase()+size.slice(1)} text" aria-pressed="${size === 'normal'}">${['A−','A','A+'][index]}</button>`).join('')}</div></div>
+            </div>
         </div>
         <form id="recipePreviewMealPanel" class="recipe-preview-meal-panel" aria-label="Add to Meal Plan" hidden></form>
         <p id="recipePreviewStatus" class="recipe-preview-status" role="status" aria-live="polite">Loading recipe preview…</p>
@@ -246,7 +213,7 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         }
     });
     content.scrollTop = 0;
-    state.disposeHeading = bindRecipePreviewHeading(content, page);
+    state.disposeOptions = bindRecipePreviewOptions(content, page);
     document.querySelector('[data-app-main-shell]')?.scrollTo(0, 0);
     page.querySelector('[data-preview-action="back"]').focus({preventScroll: true});
     await Promise.all([refreshIntegratedRecipePreview(), refreshRecipePreviewMeals(state)]);
@@ -262,7 +229,7 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     integratedRecipePreview = null;
     state.abort?.abort();
     state.mealsAbort?.abort();
-    state.disposeHeading();
+    state.disposeOptions();
     state.hidden.forEach(({node, hidden, inert}) => { node.hidden = hidden; node.inert = inert; });
     state.page.remove();
     document.body.classList.remove('recipe-preview-active');
