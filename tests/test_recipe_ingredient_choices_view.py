@@ -6,6 +6,7 @@ import shutil
 import subprocess
 
 import pytest
+from bs4 import BeautifulSoup
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,7 +74,7 @@ function updateRecipeEditorDirtyState() { dirtyUpdates += 1; }
     return json.loads(result.stdout)
 
 
-def test_standard_layout_is_a_user_preference_and_does_not_edit_the_recipe():
+def test_ingredient_layouts_are_independent_user_preferences_and_do_not_edit_the_recipe():
     result = run_choices_javascript(r"""
 const RECIPE_EDIT_INGREDIENT_DISPLAY_PREFERENCES_STORAGE_KEY = 'ingredient-display';
 document.body = {dataset: {userId: 'user/a'}};
@@ -82,39 +83,55 @@ const window = {localStorage: {
     getItem: key => storage.get(key),
     setItem: (key, value) => storage.set(key, value),
 }};
-const buttons = ['grid', 'list'].map(layout => ({
-    dataset: {choiceAction: 'standard-layout', layout},
+const sections = ['standard', 'choices'];
+const buttons = sections.flatMap(section => ['grid', 'list'].map(layout => ({
+    dataset: {choiceAction: section + '-layout', layout},
+    'aria-pressed': String(layout === 'grid'),
     closest() { return this; },
     setAttribute(name, value) { this[name] = value; },
-}));
-const initial = loadStandardIngredientLayout();
-const panel = {dataset: {standardLayout: initial}, querySelectorAll: () => buttons};
-function select(button) {
-    handleRecipeChoiceAction({target: button, currentTarget: panel});
-    return [panel.dataset.standardLayout, ...buttons.map(b => b['aria-pressed'])];
+})));
+const load = () => sections.map(loadIngredientSectionLayout);
+const initial = load();
+const panel = {
+    dataset: {standardLayout: initial[0], choicesLayout: initial[1]},
+    querySelectorAll(selector) {
+        return buttons.filter(button => selector === `[data-choice-action="${button.dataset.choiceAction}"]`);
+    },
+};
+function select(index) {
+    handleRecipeChoiceAction({target: buttons[index], currentTarget: panel});
+    const pressed = buttons.filter(b => b['aria-pressed'] === 'true').map(b => b.dataset.layout);
+    return [panel.dataset.standardLayout, panel.dataset.choicesLayout, ...pressed];
 }
-const list = select(buttons[1]);
+const standardList = select(1);
+const legacyKey = storage.get('ingredient-display:user%2Fa:standard-layout');
+const bothLists = select(3);
+const choicesList = select(0);
 document.body.dataset.userId = 'user/b';
-const otherUser = loadStandardIngredientLayout();
-storage.set(standardIngredientLayoutKey(), 'invalid');
-const invalid = loadStandardIngredientLayout();
+const otherUser = load();
+storage.set(ingredientSectionLayoutKey('choices'), 'invalid');
+const invalid = load();
 document.body.dataset.userId = 'user/a';
-const restored = loadStandardIngredientLayout();
-const grid = select(buttons[0]);
-const restoredGrid = loadStandardIngredientLayout();
+const restored = load();
+const bothGrids = select(2);
+const restoredGrid = load();
 Object.defineProperty(window, 'localStorage', {get() { throw new Error('blocked'); }});
-const fallback = loadStandardIngredientLayout();
-const localOnly = select(buttons[1]);
+const fallback = load();
+const localOnly = select(3);
 process.stdout.write(JSON.stringify({
-    initial, list, otherUser, invalid, restored, grid, restoredGrid, fallback, localOnly, dirtyUpdates,
+    initial, standardList, legacyKey, bothLists, choicesList, otherUser, invalid, restored,
+    bothGrids, restoredGrid, fallback, localOnly, dirtyUpdates,
 }));
 """, app_functions=("recipeEditIngredientDisplayPreferencesStorageKey",))
 
-    assert result["initial"] == result["otherUser"] == result["invalid"] == "grid"
-    assert result["list"] == result["localOnly"] == ["list", "false", "true"]
-    assert result["grid"] == ["grid", "true", "false"]
-    assert result["restored"] == "list"
-    assert result["restoredGrid"] == result["fallback"] == "grid"
+    assert result["initial"] == result["otherUser"] == result["invalid"] == ["grid", "grid"]
+    assert result["legacyKey"] == "list"
+    assert result["standardList"] == ["list", "grid"] * 2
+    assert result["bothLists"] == ["list"] * 4
+    assert result["choicesList"] == result["localOnly"] == ["grid", "list"] * 2
+    assert result["bothGrids"] == ["grid"] * 4
+    assert result["restored"] == ["grid", "list"]
+    assert result["restoredGrid"] == result["fallback"] == ["grid", "grid"]
     assert result["dirtyUpdates"] == 0
 
 
@@ -251,6 +268,88 @@ process.stdout.write(JSON.stringify({written, source: fieldValuesFromRow(source)
     assert result["source"]["default_option_id"] == "bundle"
     assert result["unchanged"] is True
     assert result["dirtyUpdates"] == 1
+
+
+def test_opening_choice_editor_does_not_rewrite_originals_or_select_a_default():
+    result = run_choices_javascript(r"""
+const row = makeRow({ingredient: 'butter', ingredient_image_url: '/butter.png'});
+const alternative = makeRow({ingredient: 'oil'});
+recipeChoiceContext = () => ({
+    row, groups: [
+        {id: 'original', rows: [row], values: [fieldValuesFromRow(row)]},
+        {id: 'oil', rows: [alternative], values: [fieldValuesFromRow(alternative)]},
+    ],
+});
+const button = {dataset: {choiceAction: 'group-edit'}, closest() { return this; }};
+document.getElementById = () => null;
+handleRecipeChoiceAction({target: button});
+process.stdout.write(JSON.stringify({editing: row.recipeChoicesEditing, written, row: fieldValuesFromRow(row)}));
+""")
+    assert result == {
+        "editing": True, "written": [],
+        "row": {"ingredient": "butter", "ingredient_image_url": "/butter.png"},
+    }
+
+
+def test_choice_editor_uses_each_components_view_thumbnail_and_falls_back_for_new_rows():
+    result = run_choices_javascript(r"""
+function escapeAttribute(value) { return String(value); }
+function escapeHtml(value) { return String(value); }
+function recipeIngredientViewAmount() { return ''; }
+const values = [
+    {ingredient: 'unsalted butter', ingredient_image_url: '/static/generated/butter.png'},
+    {ingredient: 'egg', ingredient_image_url: '/static/generated/egg.png'},
+    {ingredient: ''},
+];
+const render = editing => values.map((value, index) =>
+    recipeChoiceIngredient(value, editing, index, values.length)).join('');
+process.stdout.write(JSON.stringify({view: render(false), edit: render(true)}));
+""", app_functions=("recipeIngredientImageCandidateUrl", "recipeIngredientImageUrl",
+                    "recipeImageVariantUrl", "recipeEditSvgIcon"))
+
+    view = BeautifulSoup(result["view"], "html.parser")
+    edit = BeautifulSoup(result["edit"], "html.parser")
+    rows = edit.select("[data-choice-component]")
+    assert len(rows) == 3
+    assert [row.select_one('[data-choice-field="ingredient"]')["value"] for row in rows] == [
+        "unsalted butter", "egg", "",
+    ]
+    images = [row.select_one(".recipe-choice-image img")["src"] for row in rows[:2]]
+    assert images == [img["src"] for img in view.select("img")] == [
+        "/static/generated/butter__thumb.webp", "/static/generated/egg__thumb.webp",
+    ]
+    assert not rows[2].select_one("img")
+    assert rows[2].select_one(".recipe-choice-image svg")
+
+
+def test_renaming_only_clears_the_edited_components_thumbnail_and_image_metadata():
+    result = run_choices_javascript(r"""
+const butter = makeRow({ingredient: 'butter', ingredient_image_url: '/butter.png'});
+const egg = makeRow({ingredient: 'egg', ingredient_image_url: '/egg.png',
+    ingredient_image_prompt: 'egg', ingredient_image_generated_at: '2026-01-01'});
+recipeChoiceContext = () => ({
+    row: makeRow({}), groups: [{rows: [butter, egg]}], optionIndex: 0, componentIndex: 1,
+});
+let removed = 0;
+const input = {
+    dataset: {choiceField: 'notes'}, value: 'whisked', hasAttribute: () => false,
+    closest: () => ({querySelector: () => ({remove() { removed++; }})}),
+};
+handleRecipeChoiceInput({target: input});
+const before = [removed, egg.fields.ingredient_image_url.value];
+input.dataset.choiceField = 'ingredient';
+input.value = 'milk';
+handleRecipeChoiceInput({target: input});
+process.stdout.write(JSON.stringify({
+    before, removed, first: fieldValuesFromRow(butter), second: fieldValuesFromRow(egg),
+}));
+""")
+    assert result["before"] == [0, "/egg.png"]
+    assert result["removed"] == 1
+    assert result["first"]["ingredient_image_url"] == "/butter.png"
+    assert result["second"]["ingredient"] == "milk"
+    for key in ("ingredient_image_url", "ingredient_image_prompt", "ingredient_image_generated_at"):
+        assert result["second"][key] == ""
 
 
 def test_component_amount_edits_at_scale_two_save_base_values_and_allow_clearing():
