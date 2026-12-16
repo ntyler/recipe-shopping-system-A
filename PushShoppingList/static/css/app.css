@@ -41221,12 +41221,12 @@ html[data-public-auth-theme="dark"] .public-auth-privacy-art {
 }
 
 .recipe-edit-standalone-page .recipe-edit-description-count {
-    position: absolute;
-    right: 9px;
-    bottom: 7px;
+    justify-self: end;
+    text-align: right;
     color: var(--app-muted);
-    font-size: 8px;
-    font-weight: 650;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.5;
     pointer-events: none;
 }
 
@@ -52381,6 +52381,8 @@ body.recipe-edit-standalone-page .instructions-toolbar .recipe-edit-instruction-
 
 .recipe-edit-standalone-page .recipe-edit-equipment-header,
 .recipe-edit-standalone-page .recipe-edit-nutrition-header,
+.recipe-edit-standalone-page #recipeEditPanelRecipeInformation .recipe-edit-description-row > label > span:first-child,
+.recipe-edit-standalone-page #recipeEditPanelRecipeInformation .recipe-edit-metadata-heading,
 .recipe-edit-standalone-page #recipeEditPanelCookbookAssignment :is(.recipe-edit-cookbook-label, .recipe-edit-price-currency-code),
 .recipe-edit-standalone-page #recipeEditPanelSourceInformation .recipe-edit-document-identity strong,
 .recipe-edit-source-links-editor label > span,
@@ -55849,6 +55851,7 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-type-summary {
 /* Match the standard ingredient names in Ingredient Choices. */
 body.recipe-edit-standalone-page :is(
     #recipeEditEquipment, #recipeEditInstructions, #recipeEditNutrition,
+    #recipeEditPanelRecipeInformation,
     #recipeEditPanelNotes, #recipeEditPanelCookbookAssignment, #recipeEditPanelSourceInformation,
     .recipe-edit-source-documents-modal, #recipeEditAiAnalysisPanel
 ) {
@@ -55858,6 +55861,7 @@ body.recipe-edit-standalone-page :is(
 @media (min-width: 1051px) {
     body.recipe-edit-standalone-page :is(
         #recipeEditEquipment, #recipeEditInstructions, #recipeEditNutrition,
+        #recipeEditPanelRecipeInformation,
         #recipeEditPanelNotes, #recipeEditPanelCookbookAssignment, #recipeEditPanelSourceInformation,
         .recipe-edit-source-documents-modal, #recipeEditAiAnalysisPanel
     ) {
@@ -55955,6 +55959,9 @@ body.recipe-edit-standalone-page #recipeEditNutrition > .recipe-edit-nutrition-r
 body.recipe-edit-standalone-page #recipeEditPanelNotes .recipe-edit-note-section-heading input,
 body.recipe-edit-standalone-page #recipeEditPanelNotes .recipe-edit-note-section-items textarea,
 body.recipe-edit-standalone-page #recipeEditPanelNotes .recipe-edit-reflection-note-main > textarea[data-field="text"],
+body.recipe-edit-standalone-page #recipeEditPanelRecipeInformation :is(
+    #recipeEditDescription, .recipe-edit-details-primary-grid :is(input, select), .recipe-edit-classification-grid select
+),
 body.recipe-edit-standalone-page #recipeEditPanelCookbookAssignment :is(.recipe-edit-cookbook-select, .recipe-edit-price-currency, #recipeEditMenuPrice),
 body.recipe-edit-standalone-page #recipeEditPanelSourceInformation :is(
     [data-document-status], [data-recipe-edit-document-empty], [data-restaurant-field="name"], [data-restaurant-logo-fallback]
@@ -81697,7 +81704,10 @@ body.recipe-edit-standalone-page .recipe-edit-info-panel-organized .recipe-edit-
 body.recipe-edit-standalone-page .recipe-edit-info-panel-organized .recipe-edit-description-row textarea {
     width: 100%;
     min-height: 64px;
-    height: 64px;
+    height: auto;
+    field-sizing: content;
+    max-height: calc(10lh + 22px);
+    padding-block: 10px;
 }
 
 body.recipe-edit-standalone-page .recipe-edit-info-panel-organized .recipe-edit-tag-row {
@@ -82491,6 +82501,82 @@ body.recipe-edit-standalone-page .recipe-edit-custom-category-actions
 }
 
 /* Recipe details and classification: bounded responsive controls with consolidated tags. */
+body.recipe-edit-standalone-page #recipeEditPanelRecipeInformation :is(
+    .recipe-edit-tag-chip, .recipe-edit-ai-suggestion-summary,
+    .recipe-edit-ai-assistant-body > p, .recipe-edit-ai-missing-fields, .recipe-edit-ai-missing-fields strong,
+    .recipe-edit-ai-assistant-body button, .recipe-edit-ai-overwrite-toggle, .recipe-edit-ai-advanced > summary,
+    .recipe-edit-health-row, .recipe-edit-confidence-body p, #recipeEditAiAnalysisButton
+) {
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+body.recipe-edit-standalone-page #recipeEditPanelRecipeInformation :is(
+    .recipe-edit-ai-assistant-summary > span:first-child,
+    .recipe-edit-context-card-heading > span:first-child
+) {
+    font-size: 16px;
+    font-weight: 750;
+    line-height: 1.25;
+}
+
+body.recipe-edit-standalone-page #recipeEditPanelRecipeInformation :is(
+    .recipe-edit-total-time-status, .recipe-edit-health-grade, .recipe-edit-health-attention
+) {
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: normal;
+}
+
+body.recipe-edit-standalone-page #recipeEditPanelRecipeInformation .recipe-edit-ai-assistant-body button {
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+#recipeEditPanelRecipeInformation .recipe-edit-ai-assistant-body .recipe-edit-action-text {
+    font-size: inherit;
+    white-space: normal;
+}
+
+#recipeEditPanelRecipeInformation .recipe-edit-ai-assistant-body .recipe-edit-action-text::after {
+    content: none;
+}
+
+#recipeEditPanelRecipeInformation .recipe-edit-ai-overwrite-toggle {
+    flex-direction: row;
+    justify-content: flex-start;
+    background: transparent;
+    border-color: var(--app-border);
+    text-align: left;
+}
+
+#recipeEditPanelRecipeInformation #recipeEditServingsLabel {
+    display: inline-flex;
+    align-items: center;
+}
+
+@media (max-width: 480px) {
+    #recipeEditPanelRecipeInformation .recipe-edit-ai-assistant-card .recipe-edit-actions,
+    #recipeEditPanelRecipeInformation .recipe-edit-health-dashboard {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    #recipeEditPanelRecipeInformation .recipe-edit-health-card > summary {
+        grid-template-columns: minmax(0, 1fr) auto;
+        row-gap: 2px;
+    }
+
+    #recipeEditPanelRecipeInformation .recipe-edit-health-attention {
+        grid-column: 1;
+        text-align: left;
+    }
+
+    #recipeEditPanelRecipeInformation .recipe-edit-health-card .recipe-edit-context-chevron {
+        grid-area: 1 / 2 / 3;
+    }
+}
+
 body.recipe-edit-standalone-page .recipe-edit-info-panel-organized > .recipe-edit-grid {
     container: recipe-details / inline-size;
     overflow: visible;

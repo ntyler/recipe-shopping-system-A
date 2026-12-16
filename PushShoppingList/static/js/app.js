@@ -46382,7 +46382,7 @@ function updateRecipeEditorHealth() {
     if (attention) {
         const issueCount = checks.filter(([, complete]) => !complete).length;
         attention.textContent = issueCount
-            ? `${issueCount} item${issueCount === 1 ? "" : "s"} need attention`
+            ? (issueCount === 1 ? "1 item needs attention" : `${issueCount} items need attention`)
             : "All checks complete";
         attention.classList.toggle("is-clear", issueCount === 0);
     }

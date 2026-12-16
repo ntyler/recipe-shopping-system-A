@@ -3076,6 +3076,10 @@ def test_recipe_editor_tabs_share_instruction_typography():
     assert "#recipeEditPanelNotes .recipe-edit-note-section-heading input" in text_rule
     assert "#recipeEditPanelNotes .recipe-edit-note-section-items textarea" in text_rule
     assert '#recipeEditPanelNotes .recipe-edit-reflection-note-main > textarea[data-field="text"]' in text_rule
+    assert "#recipeEditPanelRecipeInformation :is(" in text_rule
+    assert "#recipeEditDescription" in text_rule
+    assert ".recipe-edit-details-primary-grid :is(input, select)" in text_rule
+    assert ".recipe-edit-classification-grid select" in text_rule
     assert "#recipeEditPanelCookbookAssignment :is(.recipe-edit-cookbook-select, .recipe-edit-price-currency, #recipeEditMenuPrice)" in text_rule
     assert "#recipeEditPanelSourceInformation" in text_rule
     assert "[data-document-status]" in text_rule
@@ -3090,9 +3094,14 @@ def test_recipe_editor_tabs_share_instruction_typography():
         size_rule = next(rule for rule in css.split("}") if f"--recipe-edit-row-text-size: {size};" in rule)
         assert "#recipeEditEquipment" in size_rule and "#recipeEditNutrition" in size_rule
         assert "#recipeEditPanelNotes" in size_rule
+        assert "#recipeEditPanelRecipeInformation" in size_rule
         assert "#recipeEditPanelCookbookAssignment" in size_rule
         assert "#recipeEditPanelSourceInformation" in size_rule
         assert ".recipe-edit-source-documents-modal" in size_rule
+
+    labels = next(rule for rule in css.split("}") if ".recipe-edit-source-links-editor label > span" in rule)
+    assert "#recipeEditPanelRecipeInformation .recipe-edit-description-row > label > span:first-child" in labels
+    assert "#recipeEditPanelRecipeInformation .recipe-edit-metadata-heading" in labels
 
 
 def test_source_dialog_labels_and_paths_stay_readable():
