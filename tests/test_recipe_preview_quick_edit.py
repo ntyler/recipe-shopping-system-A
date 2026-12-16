@@ -82,9 +82,9 @@ def test_preview_header_stays_below_toolbar_in_both_modes(monkeypatch, tmp_path)
             const options = preview.locator('.recipe-preview-options');
             const start = (await options.boundingBox()).y;
             if (width === 390) {
-                await scrollTo(79);
+                await scrollTo(95);
                 await checkHeader(false, true);
-                await scrollTo(80);
+                await scrollTo(96);
                 await checkHeader(true, true);
             }
             await scrollTo(300);
@@ -93,12 +93,12 @@ def test_preview_header_stays_below_toolbar_in_both_modes(monkeypatch, tmp_path)
             assert((await options.boundingBox()).y < top);
             await render('Cancel', heading);
             assert.equal(await checkHeader(mobile, false), editHeight);
-            await scrollTo(290);
+            await scrollTo(150);
             await checkHeader(mobile, false);
-            await scrollTo(270);
+            await scrollTo(96);
+            await checkHeader(mobile, false);
+            await scrollTo(95);
             assert.equal(await checkHeader(false, false), expanded);
-            await scrollTo(280);
-            await checkHeader(false, false);
             await scrollTo(310);
             await checkHeader(mobile, false);
             if (width === 390) await scrollTo(10000);
@@ -119,7 +119,7 @@ def test_preview_header_stays_below_toolbar_in_both_modes(monkeypatch, tmp_path)
     """)
 
 
-def test_preview_toolbar_follows_scroll_and_reverses_in_place(monkeypatch, tmp_path):
+def test_preview_toolbar_only_unfolds_near_top_in_both_modes(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         await page.emulateMedia({reducedMotion: 'no-preference'});
         const heading = preview.locator('.recipe-preview-heading');
@@ -162,19 +162,24 @@ def test_preview_toolbar_follows_scroll_and_reverses_in_place(monkeypatch, tmp_p
                     assert(start.width > quarter.width && quarter.width > end.width);
                     assert(middle.rows > late.rows && late.rows > 0 && end.rows === 0);
                 }
+                // Reversing direction deep in the recipe must leave the controls in one row.
+                for (const y of [300, 800, 1200, 900, 600, 300, 150, 96, 800, 750, 820, 600, 700, 300, 96]) {
+                    assert.deepEqual(await sample(y), end, JSON.stringify({width, action, y}));
+                }
+                assert.deepEqual(await sample(72), late);
                 assert.deepEqual(await sample(48), middle);
                 assert.deepEqual(await sample(24), quarter);
+                assert.deepEqual(await sample(0), start);
+                await sample(24);
                 await render(action, heading);
                 assert.equal((await sample(24)).height, quarter.height);
             }
         }
         await page.setViewportSize({width: 390, height: 780});
         await sample(0);
-        const middle = await sample(48);
         const end = await sample(600);
         assert.equal(end.height, 57);
-        assert.deepEqual(await sample(552), middle);
-        assert.deepEqual(await sample(600), end);
+        assert.deepEqual(await sample(552), end);
         await page.setViewportSize({width: 768, height: 780});
         assert.equal((await sample(600)).label, 1);
         await page.setViewportSize({width: 390, height: 780});

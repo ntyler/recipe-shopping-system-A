@@ -53,8 +53,7 @@ function bindRecipePreviewHeading(content, page) {
     const controller = new AbortController();
     const {signal} = controller;
     const travel = 96;
-    let distance = 0;
-    let previous = 0;
+    let paintedProgress;
     let frame = 0;
     let width = 0;
     let twoRows = false;
@@ -65,8 +64,15 @@ function bindRecipePreviewHeading(content, page) {
         return t * t * (3 - 2 * t);
     }
 
-    function paint() {
-        const progress = distance / travel;
+    function scrollProgress() {
+        // Clamp iOS overscroll to the actual recipe. Only the first 96px drive the fold.
+        const top = Math.max(0, Math.min(content.scrollTop, content.scrollHeight - content.clientHeight));
+        if (reduced.matches) return top >= travel ? 1 : 0;
+        return Math.min(1, top / travel);
+    }
+
+    function paint(progress) {
+        paintedProgress = progress;
         // The rows clear each other horizontally as the breadcrumb finishes retracting.
         const slide = twoRows ? progress / 0.46 : progress;
         const retract = twoRows ? progress / 0.62 : progress;
@@ -99,6 +105,7 @@ function bindRecipePreviewHeading(content, page) {
             label: button.querySelector('.recipe-preview-action-label').getBoundingClientRect().width,
         }));
         const first = rects[0].box;
+        const progress = scrollProgress();
         const rowSpace = rects.at(-1).box.top - first.top;
         twoRows = rowSpace > 0;
         const gap = 6;
@@ -121,40 +128,14 @@ function bindRecipePreviewHeading(content, page) {
             button.style.setProperty('--label-width', label + 'px');
         });
         heading.classList.add('is-folding');
-        paint();
+        paint(progress);
     }
 
     function update() {
         frame = 0;
         if (!mobile.matches) return;
-        // Clamp both samples to ignore rubber-banding and changes to the page length.
-        const max = Math.max(0, content.scrollHeight - content.clientHeight);
-        const top = Math.max(0, Math.min(content.scrollTop, max));
-        const last = Math.min(previous, max);
-        const delta = top - last;
-        let next;
-        if (reduced.matches) {
-            // Keep the original two-state behavior for reduced motion.
-            const compact = distance === travel;
-            previous = compact ? Math.max(last, top) : Math.min(last, top);
-            const shouldChange = compact ? top <= 56 || previous - top >= 24 : top >= 80 && top - previous >= 24;
-            if (!shouldChange) return;
-            next = compact ? 0 : travel;
-        } else {
-            // Filter tiny nudges at rest but follow every pixel during the fold.
-            if ((distance === 0 || distance === travel) && top > 0 && top < max && Math.abs(delta) < 2) return;
-            next = Math.max(0, Math.min(travel, distance + delta, top));
-        }
-        previous = top;
-        if (next === distance) return;
-        distance = next;
-        paint();
-    }
-
-    function resetLayout() {
-        previous = Math.max(0, content.scrollTop);
-        distance = reduced.matches ? (previous >= 80 ? travel : 0) : Math.min(previous, travel);
-        measure();
+        const progress = scrollProgress();
+        if (progress !== paintedProgress) paint(progress);
     }
 
     const resize = new ResizeObserver(([entry]) => {
@@ -166,9 +147,9 @@ function bindRecipePreviewHeading(content, page) {
     content.addEventListener('scroll', () => {
         if (mobile.matches && !frame) frame = requestAnimationFrame(update);
     }, {passive: true, signal});
-    mobile.addEventListener('change', resetLayout, {signal});
-    reduced.addEventListener('change', resetLayout, {signal});
-    resetLayout();
+    mobile.addEventListener('change', measure, {signal});
+    reduced.addEventListener('change', measure, {signal});
+    measure();
     return () => {
         controller.abort();
         resize.disconnect();
