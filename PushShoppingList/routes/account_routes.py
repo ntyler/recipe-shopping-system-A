@@ -1,8 +1,10 @@
 import os
+import time
 from datetime import datetime
 from datetime import timedelta
 
 from flask import Blueprint
+from flask import current_app
 from flask import flash
 from flask import jsonify
 from flask import make_response
@@ -12,6 +14,9 @@ from flask import request
 from flask import session
 from flask import url_for
 
+from PushShoppingList.services.device_session_service import SIGNED_OUT_COOKIE
+from PushShoppingList.services.device_session_service import revoke_current_login
+from PushShoppingList.services.device_session_service import signed_out_on_device
 from PushShoppingList.services.guest_session_service import GUEST_COOKIE_NAME
 from PushShoppingList.services.guest_session_service import clear_guest_cookie
 from PushShoppingList.services.guest_session_service import delete_current_guest_session
@@ -208,6 +213,7 @@ def firebase_session_route():
     return jsonify({
         "success": True,
         "authenticated": bool(user),
+        "signed_out": signed_out_on_device(),
         "pending_2fa": bool(session.get("pending_2fa_user_id")),
         "pending_2fa_provider": session.get("pending_2fa_provider", ""),
         "user": user,
@@ -234,9 +240,27 @@ def firebase_account_exists_route():
     return json_account_result(result, error_status=status)
 
 
+def finish_explicit_login(response):
+    if session.get("user_id"):
+        # Browser storage can outlast cookies. Only a completed login should
+        # release the client-side guard, including after native 2FA navigation.
+        session["_explicit_login_completed"] = True
+    if SIGNED_OUT_COOKIE in request.cookies:
+        response.delete_cookie(
+            SIGNED_OUT_COOKIE, httponly=True, samesite="Lax",
+            secure=current_app.config["SESSION_COOKIE_SECURE"] or request_is_secure(),
+        )
+    return response
+
+
 @account_bp.route("/auth/firebase-login", methods=["POST"])
 def firebase_login_route():
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify(success=False, error="Invalid sign-in request."), 400
+    interactive = payload.get("interactive") is True
+    if signed_out_on_device() and not interactive:
+        return jsonify(success=False, error="Please sign in again."), 401
     token_result = firebase_user_from_id_token(payload.get("idToken"))
 
     if not token_result.get("ok"):
@@ -248,25 +272,53 @@ def firebase_login_route():
         } else 401
         return json_account_result(token_result, error_status=status)
 
+    firebase_user = token_result.get("firebase_user") or {}
+    if SIGNED_OUT_COOKIE in request.cookies:
+        # Token refresh changes iat, but only reauthentication changes auth_time.
+        try:
+            fresh = int(firebase_user.get("auth_time", 0)) >= int(request.cookies[SIGNED_OUT_COOKIE])
+        except (TypeError, ValueError):
+            fresh = False
+        if not fresh:
+            return jsonify(success=False, error="Please sign in again."), 401
+
     result = sign_in_firebase_user(
-        token_result.get("firebase_user") or {},
+        firebase_user,
         profile=payload.get("profile") if isinstance(payload.get("profile"), dict) else {},
         trusted_device_token=request.cookies.get(TWO_FACTOR_TRUST_COOKIE, ""),
     )
     response = make_response(json_account_result(result, success_status=200, error_status=400))
     if result.get("ok"):
         clear_guest_cookie(response)
+        if interactive and not result.get("requires_2fa"):
+            finish_explicit_login(response)
+    return response
+
+
+def sign_out_current_device(*, json_response=False):
+    revoke_current_login()
+    clear_admin_support_session()
+    delete_current_guest_session()
+    session.clear()
+    flash("Signed out.", "success")
+    if json_response:
+        response = jsonify({"success": True, "authenticated": False, "user": None})
+    else:
+        response = make_response(redirect(url_for("main_bp.index")))
+    clear_guest_cookie(response)
+    # Keep this separate from Flask's cookie. A delayed response can replace
+    # that cookie after logout, but cannot undo this device's sign-out.
+    response.set_cookie(
+        SIGNED_OUT_COOKIE, str(int(time.time())), max_age=365 * 24 * 60 * 60,
+        httponly=True, samesite="Lax",
+        secure=current_app.config["SESSION_COOKIE_SECURE"] or request_is_secure(),
+    )
     return response
 
 
 @account_bp.route("/auth/logout", methods=["POST"])
 def firebase_logout_route():
-    clear_admin_support_session()
-    delete_current_guest_session()
-    sign_out_user()
-    response = jsonify({"success": True, "authenticated": False, "user": None})
-    clear_guest_cookie(response)
-    return response
+    return sign_out_current_device(json_response=True)
 
 
 @account_bp.route("/guest/start", methods=["GET"])
@@ -302,13 +354,7 @@ def guest_delete_route():
 
 @account_bp.route("/logout", methods=["GET", "POST"])
 def logout_route():
-    clear_admin_support_session()
-    delete_current_guest_session()
-    sign_out_user()
-    flash("Signed out.", "success")
-    response = make_response(redirect(url_for("main_bp.index")))
-    clear_guest_cookie(response)
-    return response
+    return sign_out_current_device()
 
 
 @account_bp.route("/account/create", methods=["POST"])
@@ -361,7 +407,7 @@ def verify_account_creation_route(token):
     if result.get("ok"):
         session.pop("account_verification_link", None)
         flash("Account verified. You are signed in.", "success")
-        return redirect(url_for("main_bp.index"))
+        return finish_explicit_login(redirect(url_for("main_bp.index")))
     else:
         flash_account_result(result, "")
 
@@ -388,6 +434,7 @@ def sign_in_route():
     response = make_response(redirect(destination))
     if result.get("ok"):
         clear_guest_cookie(response)
+        finish_explicit_login(response)
     return response
 
 
@@ -411,7 +458,7 @@ def verify_two_factor_route():
         set_two_factor_trust_cookie(response, result.get("trust_token", ""))
         clear_guest_cookie(response)
 
-        return response
+        return finish_explicit_login(response)
 
     flash_account_result(result, "")
     return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
@@ -594,13 +641,7 @@ def complete_password_reset_route():
 
 @account_bp.route("/account/sign-out", methods=["POST"])
 def sign_out_route():
-    clear_admin_support_session()
-    delete_current_guest_session()
-    sign_out_user()
-    flash("Signed out.", "success")
-    response = make_response(redirect(url_for("main_bp.index")))
-    clear_guest_cookie(response)
-    return response
+    return sign_out_current_device()
 
 
 @account_bp.route("/account/admin-support", methods=["POST"])

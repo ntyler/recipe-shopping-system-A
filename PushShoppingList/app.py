@@ -18,12 +18,15 @@ from PushShoppingList.routes.account_routes import account_bp
 from PushShoppingList.routes.feedback_routes import feedback_bp
 from PushShoppingList.routes.job_routes import job_bp
 from PushShoppingList.routes.main_routes import main_bp
+from PushShoppingList.routes.main_routes import static_asset_version
 from PushShoppingList.routes.menu_routes import menu_bp
 from PushShoppingList.routes.pantry_routes import pantry_bp
 from PushShoppingList.routes.pdf_routes import pdf_bp
 from PushShoppingList.routes.recipe_routes import recipe_bp
 from PushShoppingList.routes.store_routes import store_bp
 from PushShoppingList.routes.product_routes import product_bp
+from PushShoppingList.services.device_session_service import DeviceSessionInterface
+from PushShoppingList.services.device_session_service import signed_out_on_device
 from PushShoppingList.services.email_service import password_reset_email_configured
 from PushShoppingList.services.guest_session_service import GUEST_COOKIE_NAME
 from PushShoppingList.services.guest_session_service import clear_guest_cookie
@@ -211,6 +214,8 @@ def configure_session_security(app, supplied_config=None):
 
 
 REGISTERED_SESSION_IDENTITY_KEYS = frozenset({
+    "_login_id",
+    "_explicit_login_completed",
     "user_id",
     "firebase_uid",
     "email",
@@ -329,6 +334,7 @@ def create_app(config=None):
     if config:
         app.config.update(config)
     configure_session_security(app, config)
+    app.session_interface = DeviceSessionInterface()
     app.permanent_session_lifetime = timedelta(days=30)
     log_openai_startup_diagnostics(
         debug_mode=app.debug,
@@ -427,6 +433,9 @@ def create_app(config=None):
     def inject_current_user():
         return {
             "current_user": current_public_user(),
+            "signed_out_on_device": signed_out_on_device(),
+            "explicit_login_completed": session.pop("_explicit_login_completed", False),
+            "device_sign_out_js_version": static_asset_version("js/device-sign-out.js"),
             "recipe_edit_page_url": recipe_edit_page_url,
             "password_reset_email_configured": password_reset_email_configured(),
             "password_reset_sms_configured": password_reset_sms_configured(),

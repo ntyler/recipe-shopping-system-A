@@ -1,15 +1,15 @@
-from pathlib import Path
+import time
 from urllib.parse import urlsplit
 
 import pytest
 
 from PushShoppingList.app import create_app
+from PushShoppingList.routes import account_routes, main_routes
 from PushShoppingList.services import guest_session_service
 from PushShoppingList.services import job_service
 from PushShoppingList.services import storage_service
-
-
-ROOT = Path(__file__).resolve().parents[1]
+from PushShoppingList.services import user_account_service as accounts
+from test_public_auth_page import seeded_app
 
 
 def assert_canonical_sign_in(location):
@@ -28,50 +28,111 @@ def configure_guest_demo_paths(monkeypatch, tmp_path):
     monkeypatch.setenv("JOB_QUEUE_MODE", "inline")
 
 
-def test_every_sign_out_control_uses_success_only_canonical_navigation():
-    script = (ROOT / "PushShoppingList/static/js/firebase-auth.js").read_text(encoding="utf-8")
+@pytest.fixture
+def auth_app(monkeypatch, tmp_path):
+    app = seeded_app(monkeypatch, tmp_path)
+    monkeypatch.setattr(main_routes, "firebase_web_config", lambda: {
+        "appId": "test", "apiKey": "test", "authDomain": "example.test", "projectId": "test",
+    })
 
-    assert 'event.target.closest("[data-firebase-sign-out-form]")' in script
-    assert 'document.addEventListener("submit", async (event) =>' in script
-    assert "beginSignOutProtection();" in script
-    assert "await signOut(auth);" in script
-    assert "const result = await logoutBackend();" in script
-    assert "clearPostSignOutClientState(result);" in script
-    assert "navigateToCanonicalSignInAfterSignOut();" in script
-    assert 'const canonicalSignInUrl = new URL("/", window.location.origin);' in script
-    assert "window.history.replaceState({}, document.title, canonicalSignInUrl.pathname);" in script
-    assert "window.location.replace(canonicalSignInUrl.href);" in script
-    assert 'sessionStorage.setItem(POST_SIGN_OUT_RESET_KEY, "1");' in script
-    assert 'window.addEventListener("pageshow", (event) =>' in script
+    def verify(token):
+        if token not in {"remembered", "fresh"}:
+            return {"ok": False, "errors": ["Invalid credentials."]}
+        return {"ok": True, "firebase_user": {
+            "email": "cook@example.com", "uid": "test-cook", "email_verified": True,
+            "auth_time": int(time.time()) if token == "fresh" else 1,
+        }}
 
-    handler = script[
-        script.index("function bindSignOutForm()"):
-        script.index("function bindTwoFactorCancelButton()")
-    ]
-    assert handler.index("await signOut(auth);") < handler.index("await logoutBackend();")
-    assert handler.index("await logoutBackend();") < handler.index("navigateToCanonicalSignInAfterSignOut();")
-    assert "catch (error)" in handler
-    assert "endSignOutProtection();" in handler
-    assert "showSignOutFailure(form, error);" in handler
-    assert "reloadAccountSection" not in handler
+    monkeypatch.setattr(account_routes, "firebase_user_from_id_token", verify)
+    return app
+
+
+def test_logout_revokes_only_this_login_and_requires_explicit_reauthentication(auth_app):
+    phone = auth_app.test_client()
+    desktop = auth_app.test_client()
+    login = "/auth/firebase-login"
+    for device in (phone, desktop):
+        assert device.post(login, json={"idToken": "remembered"}).status_code == 200
+        assert device.get("/auth/session").json["authenticated"]
+
+    previous_cookie = phone.get_cookie("session").value
+    response = phone.post("/auth/logout", json={})
+    assert response.json["authenticated"] is False
+    assert phone.get_cookie("shopping_signed_out").http_only
+    assert desktop.get("/auth/session").json["authenticated"]
+    assert not desktop.get_cookie("shopping_signed_out")
+
+    # A delayed response can restore Flask's signed cookie, even after logout.
+    phone.set_cookie("session", previous_cookie)
+    assert phone.get("/sections/current-recipes").status_code == 401
+    assert phone.get("/auth/session").json["signed_out"]
+    for attempt in (
+        {"idToken": "fresh"},
+        {"idToken": "remembered", "interactive": True},
+        {"idToken": "bad", "interactive": True},
+    ):
+        assert phone.post(login, json=attempt).status_code == 401
+        assert phone.get("/auth/session").json["signed_out"]
+
+    assert phone.post(login, json={"idToken": "fresh", "interactive": True}).status_code == 200
+    assert phone.get("/auth/session").json["authenticated"]
+    assert not phone.get_cookie("shopping_signed_out")
+
+    # The old login stays invalid independently of the browser marker.
+    replay = auth_app.test_client()
+    replay.set_cookie("session", previous_cookie)
+    assert replay.get("/sections/current-recipes").status_code == 401
+    assert not replay.get("/auth/session").json["authenticated"]
+
+
+def test_sign_out_survives_pending_second_factor(auth_app):
+    client = auth_app.test_client()
+    client.post("/account/sign-out")
+    user = accounts.find_user_by_id("public-auth-user")
+    user["two_factor"] = {"enabled": True, "secret": "", "backup_codes": accounts.hash_backup_codes(["ABC123"])}
+    accounts.save_current_user_record(user)
+    response = client.post("/auth/firebase-login", json={"idToken": "fresh", "interactive": True})
+    assert response.json["requires_2fa"]
+    client.post("/account/2fa/verify", data={"code": "incorrect"})
+    state = client.get("/auth/session").json
+    assert state["pending_2fa"] and state["signed_out"] and not state["authenticated"]
+    client.post("/account/2fa/verify", data={"code": "ABC123"})
+    state = client.get("/auth/session").json
+    assert state["authenticated"] and not state["signed_out"]
+
+
+def test_upgraded_cookie_and_reissued_session_are_both_revoked(auth_app):
+    client = auth_app.test_client()
+    serializer = auth_app.session_interface.get_signing_serializer(auth_app)
+    legacy_cookie = serializer.dumps({"user_id": "public-auth-user"})
+    client.set_cookie("session", legacy_cookie)
+    assert client.get("/auth/session").json["authenticated"]
+    upgraded_cookie = client.get_cookie("session").value
+    assert legacy_cookie != upgraded_cookie
+    client.post("/auth/logout")
+
+    for old_cookie in (legacy_cookie, upgraded_cookie):
+        replay = auth_app.test_client()
+        replay.set_cookie("session", old_cookie)
+        assert replay.get("/sections/current-recipes").status_code == 401
 
 
 @pytest.mark.parametrize(
     ("method", "path"),
     (("get", "/logout"), ("post", "/account/sign-out")),
 )
-def test_native_sign_out_routes_redirect_to_clean_public_sign_in(method, path):
-    app = create_app()
-    app.config.update(TESTING=True)
+def test_native_sign_out_routes_redirect_to_clean_public_sign_in(auth_app, method, path):
+    app = auth_app
 
     with app.test_client() as client:
         with client.session_transaction() as session:
-            session["user_id"] = "signed-in-user"
+            session["user_id"] = "public-auth-user"
             session["email"] = "user@example.com"
 
         response = getattr(client, method)(path)
         assert response.status_code == 302
         assert_canonical_sign_in(response.headers["Location"])
+        assert client.post("/auth/firebase-login", json={"idToken": "remembered"}).status_code == 401
 
         login_page = client.get("/")
         assert 'data-public-auth-main' in login_page.get_data(as_text=True)
@@ -111,3 +172,157 @@ def test_json_sign_out_retains_guest_workspace_for_purge_and_clears_identity(
 
     records = guest_session_service.load_guest_sessions()["guest_sessions"]
     assert records[0]["is_active"] is False
+
+
+def test_sign_out_from_shared_menu_in_browser(auth_app, monkeypatch):
+    from test_ingredient_image_lightbox import run_browser
+
+    monkeypatch.setattr(main_routes, "global_search", lambda *args, **kwargs: {
+        "query": "corn", "total_count": 0, "groups": [], "available_groups": [],
+    })
+    assert run_browser(auth_app, BROWSER_SIGN_OUT, {}) == {"errors": []}
+
+
+BROWSER_SIGN_OUT = r"""
+const { chromium } = require(process.argv[1]);
+const assert = require('node:assert/strict');
+const base = process.argv[2];
+const errors = [];
+// Only the provider is simulated. The app code, forms and session cookies are real.
+const sdk = `
+    export const initializeApp = () => ({}), getAnalytics = () => ({});
+    export const browserLocalPersistence = {}, browserSessionPersistence = {};
+    export const setPersistence = async () => {};
+    export class GoogleAuthProvider {}
+    export const createUserWithEmailAndPassword = () => {}, sendEmailVerification = () => {};
+    export const signInWithPopup = () => {}, sendPasswordResetEmail = () => {};
+    const user = { email: 'cook@example.com', getIdToken: async () => localStorage.testCredential };
+    export const getAuth = () => ({currentUser: localStorage.testCredential ? user : null});
+    export const onAuthStateChanged = (auth, listener) => {
+        auth.listener = listener;
+        listener(auth.currentUser).finally(() => window.observerFinished = true);
+    };
+    export const signInWithEmailAndPassword = async (auth) => {
+        localStorage.testCredential = 'fresh';
+        auth.currentUser = user;
+        auth.listener(user);
+        return {user};
+    };
+    export const signOut = async (auth) => {
+        if (localStorage.failProvider) throw Error('offline provider');
+        localStorage.removeItem('testCredential');
+        auth.currentUser = null;
+        auth.listener(null);
+    };
+`;
+async function setup(browser, mobile, storageState) {
+    const context = await browser.newContext({
+        viewport: mobile ? {width: 390, height: 844} : {width: 1366, height: 900},
+        isMobile: mobile, hasTouch: mobile, serviceWorkers: 'block', storageState,
+    });
+    context.setDefaultTimeout(10000);
+    context.on('page', page => page.on('pageerror', e => errors.push(e.message)));
+    await context.route('**/*', route => {
+        const url = route.request().url();
+        if (url.startsWith(base + '/')) return route.continue();
+        if (url.startsWith('https://www.gstatic.com/firebasejs/')) {
+            return route.fulfill({contentType: 'application/javascript', body: sdk,
+                headers: {'Access-Control-Allow-Origin': '*'}});
+        }
+        return route.abort();
+    });
+    const page = await context.newPage();
+    await page.goto(base + '/');
+    await page.waitForFunction(() => window.observerFinished);
+    if (storageState) return page;
+    await page.evaluate(() => {
+        localStorage.testCredential = 'remembered';
+        localStorage['ai-pantry-public-theme'] = 'dark';
+    });
+    await page.reload({waitUntil: 'commit'});
+    await page.locator('[data-profile-menu-trigger]').waitFor();
+    return page;
+}
+async function signOut(page) {
+    await page.locator('[data-profile-menu-trigger]').click();
+    await page.locator('[data-profile-menu-panel] [data-firebase-sign-out-form] button').click();
+}
+async function signedOut(page) {
+    await page.locator('[data-public-auth-main]').waitFor();
+    await page.waitForFunction(() => window.observerFinished);
+    const state = await (await page.request.get(base + '/auth/session')).json();
+    assert.equal(state.authenticated, false);
+    assert.equal(state.signed_out, true);
+    assert.equal(await page.locator('[data-app-layout]').count(), 0);
+    assert.equal(await page.evaluate(() => localStorage['ai-pantry-public-theme']), 'dark');
+}
+async function capture(page, file) {
+    const dir = process.env.AI_PANTRY_SIGN_OUT_SCREENSHOTS;
+    if (dir) await page.screenshot({path: dir + '/' + file + '.png'});
+}
+(async () => {
+    const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
+    try {
+        const phone = await setup(browser, true);
+        const desktop = await setup(browser, false);
+        const otherTab = await phone.context().newPage();
+        const search = base + '/search?viewer_user_id=public-auth-user&q=corn';
+        await otherTab.goto(search);
+        await otherTab.locator('[data-profile-menu-trigger]').waitFor();
+        let automatic = 0;
+        phone.context().on('request', req => {
+            if (req.url().endsWith('/auth/firebase-login') && !req.postDataJSON().interactive) automatic++;
+        });
+        await phone.route('**/auth/logout', r => r.abort(), {times: 1});
+        await signOut(phone);
+        const retry = phone.getByRole('button', {name: 'Retry sign out'});
+        await retry.waitFor();
+        assert.equal(await phone.locator('[data-app-layout]').evaluate(el => el.inert), true);
+        await phone.reload();
+        await retry.waitFor();
+        await capture(phone, 'phone-retry');
+        await retry.click();
+        await signedOut(phone);
+        await signedOut(otherTab);
+        await capture(phone, 'phone-signed-out');
+        assert.equal((await (await desktop.request.get(base + '/auth/session')).json()).authenticated, true);
+        await phone.evaluate(() => localStorage.testCredential = 'remembered');
+        await phone.reload();
+        await signedOut(phone);
+        assert.equal(await phone.evaluate(() => localStorage.testCredential), undefined);
+        await phone.goto(search);
+        await signedOut(phone);
+        await phone.goBack();
+        await signedOut(phone);
+        const form = phone.locator('[data-firebase-sign-in-form]');
+        await form.locator('[name=identity]').fill('cook@example.com');
+        await form.locator('[name=password]').fill('test-only');
+        await form.locator('[type=submit]').click();
+        await phone.locator('[data-profile-menu-trigger]').waitFor();
+        assert.equal(await phone.evaluate(() => localStorage.getItem('shopping-device-sign-out')), null);
+        assert.equal(automatic, 0);
+
+        // Standalone search, like the recipe editor, has no Firebase module.
+        await desktop.goto(search);
+        assert.equal(await desktop.evaluate(() => Boolean(window.shoppingFirebaseAuth)), false);
+        await signOut(desktop);
+        await signedOut(desktop);
+        assert.equal(await desktop.evaluate(() => localStorage.testCredential), undefined);
+        await capture(desktop, 'desktop-signed-out');
+        assert.equal((await (await phone.request.get(base + '/auth/session')).json()).authenticated, true);
+
+        await phone.evaluate(() => localStorage.failProvider = '1');
+        await signOut(phone);
+        await signedOut(phone);
+        assert.equal(await phone.evaluate(() => localStorage.testCredential), 'fresh');
+        assert.equal(automatic, 0);
+        const state = await phone.context().storageState();
+        await phone.context().close();
+        const reopened = await setup(browser, true, state);
+        await signedOut(reopened);
+        console.log(JSON.stringify({errors}));
+    } finally {
+        await browser.close();
+    }
+})().catch(e => {console.error(e); process.exit(1);});
+"""

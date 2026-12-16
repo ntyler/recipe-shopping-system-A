@@ -223,11 +223,9 @@ def test_firebase_auth_requests_collapse_before_sign_in_and_sign_out_work():
         script.index('if (!firebaseUser && session.user && session.user.auth_provider === "firebase")'):
         script.index("        } catch (error) {", script.index('if (!firebaseUser && session.user && session.user.auth_provider === "firebase")'))
     ]
-    assert "requestCollapseAllBeforeAuthReload();" in external_sign_out
-    assert "beginSignOutProtection();" in external_sign_out
-    assert "const result = await logoutBackend();" in external_sign_out
-    assert "clearPostSignOutClientState(result);" in external_sign_out
-    assert "navigateToCanonicalSignInAfterSignOut();" in external_sign_out
+    assert "await deviceSignOut.start();" in external_sign_out
+    shared_logout = read_text("PushShoppingList/static/js/device-sign-out.js")
+    assert shared_logout.index("window.requestShoppingListAuthCollapseAll?.()") < shared_logout.index('fetch("/auth/logout"')
 
 
 def test_global_collapse_keeps_recipe_title_images_visible():

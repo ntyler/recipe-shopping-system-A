@@ -56,6 +56,7 @@ function isDevelopmentHost() {
 }
 
 const firebaseConfig = firebaseConfigFromPage();
+const deviceSignOut = window.shoppingDeviceSignOut;
 let app = null;
 let analytics = null;
 let auth = null;
@@ -66,18 +67,18 @@ if (missingFirebaseConfig(firebaseConfig)) {
 } else {
     try {
         const initializedApp = initializeApp(firebaseConfig);
-        const initializedAnalytics = getAnalytics(initializedApp);
         const initializedAuth = getAuth(initializedApp);
         const initializedGoogleProvider = new GoogleAuthProvider();
 
         app = initializedApp;
-        analytics = initializedAnalytics;
         auth = initializedAuth;
         googleProvider = initializedGoogleProvider;
-        setPersistence(auth, browserLocalPersistence).catch((error) => {
-            console.warn("Firebase auth persistence could not be set.", error);
-        });
         window.shoppingFirebaseAuthStatus.initialized = true;
+        try {
+            analytics = getAnalytics(app);
+        } catch {
+            // Analytics may be unavailable even when authentication works.
+        }
 
         if (isDevelopmentHost()) {
             console.log("Firebase Auth initialized.");
@@ -90,7 +91,6 @@ if (missingFirebaseConfig(firebaseConfig)) {
 let backendSession = null;
 let explicitAuthInProgress = false;
 const TWO_FACTOR_PANEL_RETURN_KEY = "shoppingTwoFactorPanelReturn";
-const POST_SIGN_OUT_RESET_KEY = "shopping-post-sign-out-reset";
 const POST_AUTH_HOME_LOCAL_STORAGE_KEYS = [
     "scrollY",
     "user-account-open-panel",
@@ -100,23 +100,9 @@ const POST_AUTH_HOME_SESSION_STORAGE_KEYS = [
     TWO_FACTOR_PANEL_RETURN_KEY,
     "recipe-edit-page-return-state",
     "recipe-edit-pending-action",
-    POST_SIGN_OUT_RESET_KEY,
 ];
 const POST_AUTH_HOME_RESET_KEY = "shopping-post-auth-home-reset";
-const POST_SIGN_OUT_LOCAL_STORAGE_KEYS = [
-    ...POST_AUTH_HOME_LOCAL_STORAGE_KEYS,
-    "shopping-auth-collapse-all-pending",
-    "store-open-panels",
-    "shopping-view",
-    "import-recipe-cookbook-destination",
-    "recipe-image-progress-event",
-];
-const POST_SIGN_OUT_LOCAL_STORAGE_PREFIXES = [
-    "extract_closed_",
-    "extract_refreshed_",
-    "item-checked:",
-    "recipe-task-checked:",
-];
+
 
 function formValue(form, name) {
     return String((form.elements[name] || {}).value || "").trim();
@@ -227,7 +213,7 @@ async function backendJson(url, options = {}) {
     });
     const payload = await response.json().catch(() => ({}));
 
-    if (!response.ok || payload.success === false) {
+    if (!response.ok || payload.success === false || (url === "/auth/firebase-login" && payload.success !== true)) {
         const message = Array.isArray(payload.errors)
             ? payload.errors.join(" ")
             : (payload.error || payload.message || "The server could not complete authentication.");
@@ -243,18 +229,15 @@ async function loadBackendSession() {
     return backendSession;
 }
 
-async function syncFirebaseUser(firebaseUser, profile = {}) {
+async function syncFirebaseUser(firebaseUser, profile, interactive = false) {
     const idToken = await firebaseUser.getIdToken();
+    if (deviceSignOut.signal.aborted || (!interactive && (explicitAuthInProgress || deviceSignOut.blocked()))) {
+        throw new Error("Authentication was interrupted.");
+    }
     return backendJson("/auth/firebase-login", {
         method: "POST",
-        body: JSON.stringify({ idToken, profile })
-    });
-}
-
-async function logoutBackend() {
-    return backendJson("/auth/logout", {
-        method: "POST",
-        body: JSON.stringify({})
+        signal: deviceSignOut.signal,
+        body: JSON.stringify({ idToken, profile, interactive })
     });
 }
 
@@ -318,141 +301,7 @@ function closePostAuthenticationTransientUi() {
     document.body.classList.remove("app-mobile-navigation-open");
 }
 
-function removeSignOutFailureNotice() {
-    const notice = document.querySelector("[data-sign-out-error]");
-    if (notice) {
-        notice.remove();
-    }
-}
 
-function beginSignOutProtection() {
-    removeSignOutFailureNotice();
-    closePostAuthenticationTransientUi();
-
-    const appLayout = document.querySelector("[data-app-layout]");
-    if (appLayout) {
-        appLayout.inert = true;
-        appLayout.setAttribute("aria-hidden", "true");
-    }
-
-    let screen = document.querySelector("[data-sign-out-protection]");
-    if (!screen) {
-        screen = document.createElement("div");
-        screen.className = "auth-sign-out-screen";
-        screen.setAttribute("data-sign-out-protection", "");
-        screen.setAttribute("role", "status");
-        screen.setAttribute("aria-live", "polite");
-
-        const spinner = document.createElement("span");
-        spinner.className = "auth-sign-out-spinner";
-        spinner.setAttribute("aria-hidden", "true");
-
-        const label = document.createElement("span");
-        label.textContent = "Signing out...";
-
-        screen.append(spinner, label);
-        document.body.append(screen);
-    }
-
-    document.body.classList.add("auth-sign-out-pending");
-}
-
-function endSignOutProtection() {
-    document.body.classList.remove("auth-sign-out-pending");
-    const screen = document.querySelector("[data-sign-out-protection]");
-    if (screen) {
-        screen.remove();
-    }
-
-    const appLayout = document.querySelector("[data-app-layout]");
-    if (appLayout) {
-        appLayout.inert = false;
-        appLayout.removeAttribute("aria-hidden");
-    }
-}
-
-function showSignOutFailure(form, error) {
-    const message = firebaseErrorMessage(error);
-    setStatus(form, message, "error");
-
-    const notice = document.createElement("div");
-    notice.className = "auth-sign-out-error";
-    notice.setAttribute("data-sign-out-error", "");
-    notice.setAttribute("role", "alert");
-    notice.textContent = message;
-    document.body.append(notice);
-}
-
-function clearPostSignOutClientState(logoutResult = {}) {
-    backendSession = {
-        ...logoutResult,
-        success: true,
-        authenticated: false,
-        pending_2fa: false,
-        user: null,
-    };
-    applyBackendSessionState(backendSession);
-
-    try {
-        const keysToRemove = [];
-        for (let index = 0; index < localStorage.length; index += 1) {
-            const key = localStorage.key(index);
-            if (key && POST_SIGN_OUT_LOCAL_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
-                keysToRemove.push(key);
-            }
-        }
-        [...POST_SIGN_OUT_LOCAL_STORAGE_KEYS, ...keysToRemove]
-            .forEach((key) => localStorage.removeItem(key));
-    } catch (error) {
-        // Authentication is already cleared even if browser storage is restricted.
-    }
-
-    try {
-        sessionStorage.clear();
-        sessionStorage.setItem(POST_SIGN_OUT_RESET_KEY, "1");
-    } catch (error) {
-        // The canonical navigation still prevents in-page state restoration.
-    }
-
-    window.shoppingFirebaseAuthStatus.backendVerified = false;
-}
-
-function navigateToCanonicalSignInAfterSignOut() {
-    const canonicalSignInUrl = new URL("/", window.location.origin);
-    if ("scrollRestoration" in window.history) {
-        window.history.scrollRestoration = "manual";
-    }
-
-    window.history.replaceState({}, document.title, canonicalSignInUrl.pathname);
-    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
-    window.location.replace(canonicalSignInUrl.href);
-}
-
-function enforcePostSignOutDestination() {
-    let shouldEnforce = false;
-    try {
-        shouldEnforce = sessionStorage.getItem(POST_SIGN_OUT_RESET_KEY) === "1";
-    } catch (error) {
-        return false;
-    }
-
-    if (!shouldEnforce) {
-        return false;
-    }
-
-    const canonicalSignInUrl = new URL("/", window.location.origin);
-    const publicSignInPage = document.querySelector("[data-public-auth-content]");
-    if (publicSignInPage) {
-        window.history.replaceState({}, document.title, canonicalSignInUrl.pathname);
-        window.scrollTo({ top: 0, left: 0, behavior: "auto" });
-        return true;
-    }
-
-    beginSignOutProtection();
-    window.history.replaceState({}, document.title, canonicalSignInUrl.pathname);
-    window.location.replace(canonicalSignInUrl.href);
-    return true;
-}
 
 function navigateToCanonicalHomeAfterAuthentication(options = {}) {
     if (options.collapseAllBeforeReload) {
@@ -529,37 +378,12 @@ function removeQueryParams(names) {
 
 async function finishPostTwoFactorDisableSignOut() {
     if (!auth || !needsPostTwoFactorDisableSignOut()) {
-        return false;
+        return;
     }
 
     explicitAuthInProgress = true;
-    requestCollapseAllBeforeAuthReload();
-    beginSignOutProtection();
-
-    try {
-        await signOut(auth);
-    } catch (error) {
-        cancelCollapseAllBeforeAuthReload();
-        explicitAuthInProgress = false;
-        endSignOutProtection();
-        showSignOutFailure(null, error);
-        return false;
-    }
-
-    try {
-        const result = await logoutBackend();
-        clearPostSignOutClientState(result);
-    } catch (error) {
-        cancelCollapseAllBeforeAuthReload();
-        explicitAuthInProgress = false;
-        endSignOutProtection();
-        showSignOutFailure(null, error);
-        return false;
-    }
-
     removeQueryParams(["two_factor_disabled"]);
-    navigateToCanonicalSignInAfterSignOut();
-    return true;
+    await deviceSignOut.start();
 }
 
 function handleFirebaseBackendLogin(result, form, successMessage) {
@@ -1303,7 +1127,7 @@ function bindCreateAccountForm() {
                 last_name: formValue(form, "last_name"),
                 username: formValue(form, "username"),
                 email
-            }));
+            }), true);
             handleFirebaseBackendLogin(result, form, "Account created. Signing you in...");
         } catch (error) {
             cancelCollapseAllBeforeAuthReload();
@@ -1335,7 +1159,7 @@ function bindSignInForm() {
                 formValue(form, "identity"),
                 String((form.elements.password || {}).value || "")
             );
-            const result = await syncFirebaseUser(credential.user, firebaseUserProfile(credential.user));
+            const result = await syncFirebaseUser(credential.user, firebaseUserProfile(credential.user), true);
             handleFirebaseBackendLogin(result, form, "Signed in. Loading your workspace...");
         } catch (error) {
             cancelCollapseAllBeforeAuthReload();
@@ -1356,7 +1180,7 @@ function bindSignInForm() {
             try {
                 await setFirebasePersistenceForForm(form);
                 const credential = await signInWithPopup(auth, googleProvider);
-                const result = await syncFirebaseUser(credential.user, firebaseUserProfile(credential.user));
+                const result = await syncFirebaseUser(credential.user, firebaseUserProfile(credential.user), true);
                 handleFirebaseBackendLogin(result, form, "Signed in with Google. Loading your workspace...");
             } catch (error) {
                 cancelCollapseAllBeforeAuthReload();
@@ -1400,38 +1224,7 @@ function bindForgotPasswordForm() {
     });
 }
 
-function bindSignOutForm() {
-    document.addEventListener("submit", async (event) => {
-        const form = event.target.closest("[data-firebase-sign-out-form]");
-        if (!form || form.dataset.firebaseSignOutPending === "1") {
-            return;
-        }
 
-        event.preventDefault();
-        form.dataset.firebaseSignOutPending = "1";
-        setStatus(form, "", "");
-        setBusy(form, true);
-        explicitAuthInProgress = true;
-        requestCollapseAllBeforeAuthReload();
-        beginSignOutProtection();
-
-        try {
-            if (auth) {
-                await signOut(auth);
-            }
-            const result = await logoutBackend();
-            clearPostSignOutClientState(result);
-            navigateToCanonicalSignInAfterSignOut();
-        } catch (error) {
-            cancelCollapseAllBeforeAuthReload();
-            explicitAuthInProgress = false;
-            endSignOutProtection();
-            setBusy(form, false);
-            delete form.dataset.firebaseSignOutPending;
-            showSignOutFailure(form, error);
-        }
-    });
-}
 
 function bindTwoFactorCancelButton() {
     const button = document.querySelector("[data-firebase-cancel-two-factor]");
@@ -1555,8 +1348,6 @@ function bindFirebaseForms() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-    enforcePostSignOutDestination();
-    bindSignOutForm();
     bindPushNotificationsPanel();
     bindTwoFactorPanel();
     bindDeleteAccountPanel();
@@ -1576,7 +1367,10 @@ document.addEventListener("DOMContentLoaded", async () => {
 });
 
 if (auth) {
+    let firstAuthState = true;
     onAuthStateChanged(auth, async (firebaseUser) => {
+        const initial = firstAuthState;
+        firstAuthState = false;
         if (explicitAuthInProgress) {
             return;
         }
@@ -1591,10 +1385,22 @@ if (auth) {
 
         try {
             const session = await loadBackendSession();
+            if (explicitAuthInProgress || deviceSignOut.signal.aborted || session.success !== true) return;
+            if (session.signed_out || deviceSignOut.blocked()) {
+                // A native form or recipe page can sign out without loading the
+                // SDK. Discard its remembered user before any automatic login.
+                // Later callbacks can be a new sign-in in another tab.
+                if (initial && firebaseUser && !session.pending_2fa && !session.authenticated
+                    && auth.currentUser === firebaseUser) {
+                    await signOut(auth);
+                }
+                return;
+            }
 
             if (firebaseUser && !session.authenticated && !session.pending_2fa) {
                 requestCollapseAllBeforeAuthReload();
                 const result = await syncFirebaseUser(firebaseUser, firebaseUserProfile(firebaseUser));
+                if (explicitAuthInProgress || deviceSignOut.blocked()) return;
                 if (result && result.requires_2fa) {
                     reloadAccountSection();
                     return;
@@ -1604,18 +1410,7 @@ if (auth) {
             }
 
             if (!firebaseUser && session.user && session.user.auth_provider === "firebase") {
-                requestCollapseAllBeforeAuthReload();
-                beginSignOutProtection();
-                try {
-                    const result = await logoutBackend();
-                    clearPostSignOutClientState(result);
-                    navigateToCanonicalSignInAfterSignOut();
-                } catch (error) {
-                    cancelCollapseAllBeforeAuthReload();
-                    endSignOutProtection();
-                    showSignOutFailure(null, error);
-                    throw error;
-                }
+                await deviceSignOut.start();
             }
         } catch (error) {
             console.warn("Firebase auth state sync failed.", error);
@@ -1623,15 +1418,10 @@ if (auth) {
     });
 }
 
-window.addEventListener("pageshow", (event) => {
-    if (event.persisted) {
-        enforcePostSignOutDestination();
-    }
-});
-
 window.shoppingFirebaseAuth = {
     app,
     analytics,
     auth,
-    googleProvider
+    googleProvider,
+    signOut: () => auth && signOut(auth)
 };

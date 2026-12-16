@@ -37,7 +37,7 @@ def test_shared_appearance_bootstrap_is_loaded_before_css_on_every_app_layout_pa
 
 
 def test_sign_out_cleanup_preserves_the_shared_appearance_preference():
-    firebase_auth = read_text("PushShoppingList/static/js/firebase-auth.js")
+    firebase_auth = read_text("PushShoppingList/static/js/device-sign-out.js")
     cleanup_start = firebase_auth.index("function clearPostSignOutClientState")
     cleanup_end = firebase_auth.index("function navigateToCanonicalSignInAfterSignOut", cleanup_start)
     cleanup = firebase_auth[cleanup_start:cleanup_end]

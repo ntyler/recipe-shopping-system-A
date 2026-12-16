@@ -229,6 +229,57 @@ def test_step_detection_draft_and_ambiguous_matches(monkeypatch, tmp_path):
     assert len(saved["instructions"]) == 2
 
 
+def test_mobile_quick_edit_ingredient_actions_stay_inline(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        const ingredients = preview.locator('.recipe-preview-ingredients');
+        const butter = ingredients.locator('.recipe-preview-choice-group').first();
+        const first = row('ingredient');
+        await page.setViewportSize({width:390, height:844});
+        await click('Edit ingredient', first);
+        await dialog.locator('[name=ingredient]').fill('Stone-ground whole grain yellow cornmeal for baking cornbread and muffins');
+        await render('Done', dialog);
+        await butter.locator('summary').click();
+        assert(await butter.locator('.recipe-task-text').isVisible());
+        assert(await butter.locator('.recipe-preview-option-text').isVisible());
+
+        for (const width of [320, 375, 390, 393, 430, 700]) {
+            await page.setViewportSize({width, height:844});
+            assert(await ingredients.evaluate(el => el.scrollWidth <= el.clientWidth));
+            const rows = await ingredients.locator('li[data-quick-kind]:visible').evaluateAll(items => items.map(li => {
+                const rect = el => el.getBoundingClientRect();
+                const center = box => box.y + box.height / 2;
+                const label = rect(li.querySelector(':scope > .recipe-task-text, :scope > .recipe-preview-option-text, :scope > details > summary'));
+                const check = li.querySelector(':scope > input');
+                const buttons = [...li.querySelectorAll(':scope > .quick-row-tools button')].map(rect);
+                return {
+                    name: li.dataset.quickKind + ' ' + li.innerText.slice(0, 30),
+                    aligned: (!check || (rect(check).right <= label.left && Math.abs(center(rect(check)) - center(label)) < 1))
+                        && buttons.every(b => Math.abs(center(b) - center(label)) < 1),
+                    fits: buttons.length === 4 && Math.abs(buttons[3].right - rect(li).right) < 1
+                        && buttons.every((b,i) => b.width >= 36 && b.height >= 44
+                            && b.left >= (i ? buttons[i-1].right : label.right)),
+                    height: label.height
+                };
+            }));
+            assert(rows[0].height > 40, 'Long ingredient should wrap');
+            for (const item of rows) {
+                assert(item.aligned && item.fits, width + 'px ' + JSON.stringify(item));
+            }
+        }
+        await page.setViewportSize({width:390, height:844});
+        await render('Move ingredient down', first);
+        assert.match(await row('ingredient', 1).innerText(), /Stone-ground/);
+        await render('Move ingredient up', row('ingredient', 1));
+        assert.match(await first.innerText(), /Stone-ground/);
+        page.once('dialog', d => d.accept());
+        await render('Delete ingredient', first);
+        assert.match(await first.innerText(), /all-purpose flour/);
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        assert.equal(await snapshot(), draft);
+        assert.equal(saves, 0);
+    """)
+
+
 def test_preview_quick_edit_bundles(monkeypatch, tmp_path):
     saved = run_quick_edit(monkeypatch, tmp_path, BUNDLES)
     butter, corn = (ingredient_requirement(saved["ingredients"][i], i) for i in (7, 9))
