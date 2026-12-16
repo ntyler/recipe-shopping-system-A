@@ -460,6 +460,12 @@ body.recipe-preview-active { overflow: auto; }
     .recipe-preview-heading { gap: 6px; padding-block: 6px; }
     .recipe-preview-heading nav a { display: flex; align-items: center; min-height: 28px; }
 }
+@media screen and (max-width: 768px) {
+    .recipe-preview-equipment li.recipe-task-row { align-items: center; }
+    .recipe-preview-equipment .recipe-task-check { margin-top: 0; transform: none; }
+    /* Center the label inside its mobile tap target, including the Quick Edit pencil. */
+    .recipe-preview-equipment .recipe-task-text { display: flex; align-items: center; }
+}
 @media (max-width: 700px) {
     .recipe-preview-batch-columns { grid-template-columns: minmax(0,1fr); gap: 20px; }
     .meal-schedule-prep-row { grid-template-columns: minmax(0,1fr); }
