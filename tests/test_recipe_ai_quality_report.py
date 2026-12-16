@@ -160,6 +160,93 @@ def test_quality_report_marks_missing_scores_unavailable_without_fabricating_val
     )
 
 
+def test_report_reads_saved_nutrition_and_editable_source_without_changing_recipe_id(monkeypatch, tmp_path):
+    from test_recipe_save_backend import configure_recipe_save_storage, seed_recipe
+
+    configure_recipe_save_storage(monkeypatch, tmp_path)
+    url = "https://example.test/original"
+    source = "https://example.test/updated"
+    seed_recipe(url, nutrition={"calories": "175 kcal"}, document_source_url=source)
+    report = recipe_ai_quality_service.build_recipe_ai_quality_report(url)
+    fields = {field["key"]: field for field in report["field_analysis"]}
+    evidence = {field["key"]: field for field in report["source_evidence"]}
+    assert fields["nutrition"]["status"] != "missing"
+    assert fields["nutrition"]["confidence"] is None
+    assert evidence["source_url"]["value"] == source
+    assert recipe_ai_quality_service.recipe_edit_service.load_recipe_output(url)["source_url"] == url
+
+    seed_recipe(url, nutrition={}, document_source_url="")
+    report = recipe_ai_quality_service.build_recipe_ai_quality_report(url)
+    assert next(field for field in report["field_analysis"] if field["key"] == "nutrition")["status"] == "missing"
+    assert next(item for item in report["source_evidence"] if item["key"] == "source_url")["status"] == "missing"
+
+
+def test_report_inline_edits_only_update_recipe_draft(monkeypatch, tmp_path):
+    from urllib.parse import urlencode
+    from flask import redirect, session
+    from test_ingredient_image_lightbox import run_browser
+    from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_save_storage, seed_recipe
+
+    configure_recipe_save_storage(monkeypatch, tmp_path)
+    url = "https://example.test/soup"
+    seed_recipe(url, ingredients=[{"ingredient": "broth", "quantity": "2", "unit": "cups"}])
+    app = create_app({"TESTING": True})
+
+    @app.get("/test-report")
+    def open_test_recipe():
+        session["user_id"] = RECIPE_SAVE_TEST_USER_ID
+        return redirect("/recipe/edit?" + urlencode({"viewer_user_id": RECIPE_SAVE_TEST_USER_ID, "url": url}))
+
+    result = run_browser(app, r"""
+    const {chromium} = require(process.argv[1]);
+    const assert = require('node:assert/strict');
+    (async () => {
+        const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
+        try {
+            const page = await browser.newPage({viewport: {width: 390, height: 844}});
+            const errors = [];
+            page.on('pageerror', error => errors.push(error.message));
+            const base = process.argv[2];
+            await page.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+            await page.goto(base + '/test-report');
+            await page.locator('#recipeEditIngredientCount').filter({hasText: /\(1\)/}).waitFor();
+            await page.locator('[data-recipe-edit-tab="recipeinformation"]').click();
+            await page.locator('#recipeEditAiAnalysisButton').click();
+            const report = page.locator('#recipeEditAiAnalysisPanel');
+            const edit = report.getByRole('button', {name: 'Edit Recipe title', exact: true});
+            const title = report.locator('input[name="title"]');
+            const save = page.locator('#recipeEditSaveButton');
+            await edit.click();
+            await title.fill('Canceled');
+            await title.press('Escape');
+            assert(await save.isDisabled());
+            await edit.click();
+            assert.equal(await title.inputValue(), 'Soup');
+            await title.fill('Vegetable Soup');
+            await title.press('Enter');
+            assert(await save.isEnabled());
+            await report.locator('[data-ai-report-field="ingredients"] summary').click();
+            await report.getByRole('button', {name: 'Edit ingredient 1', exact: true}).click();
+            await report.locator('input[name="quantity"]').fill('3');
+            await report.getByRole('button', {name: 'Apply changes to recipe draft'}).click();
+            assert(await report.evaluate(el => el.scrollWidth <= el.clientWidth));
+            await report.getByRole('button', {name: 'Close', exact: true}).click();
+            assert.deepEqual(errors, []);
+            console.log(JSON.stringify(await page.evaluate(() => {
+                const recipe = collectRecipeEditorPayload().recipe;
+                return [recipe.recipe_title, recipe.ingredients[0].quantity];
+            })));
+        } finally {
+            await browser.close();
+        }
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+    """, {})
+    assert result == ["Vegetable Soup", "3"]
+    saved = recipe_ai_quality_service.recipe_edit_service.load_recipe_output(url)
+    assert saved["recipe_title"] == "Soup"
+    assert saved["ingredients"][0]["quantity"] == "2"
+
+
 def test_safe_fixes_normalize_units_and_only_fill_missing_store_sections(monkeypatch):
     url = "https://example.com/safe-fixes"
     saved = {
@@ -311,6 +398,8 @@ def test_quality_report_modal_wiring_accessibility_layout_and_backend_routes():
     service = read_text("PushShoppingList/services/recipe_ai_quality_service.py")
     assert '"document": "recipeEditSourcePdfPath"' in service
     assert '"safe_fixes_available": bool(safe_fix_changes)' in service
+    # Scope modal layout checks to this report. The currency picker also uses a 360px width.
+    css = css[css.index("body.recipe-edit-ai-report-open {"):css.index("/* Ingredient editor v5:")]
     assert "width: clamp(520px, 42vw, 680px);" not in css
     assert "width: min(360px, calc(100vw - 32px));" not in css
     assert "width: clamp(900px, 82vw, 1120px);" in css

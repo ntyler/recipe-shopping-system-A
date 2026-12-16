@@ -534,6 +534,11 @@ globalThis.recipeSourceEditor = (() => {
     }, true);
     return {
         load, render, renderRestaurant, filename, beforeSave, beforePdf, acceptSaved, beforeModal, applyModal, beforeRestaurant,
+        links, read, invalidLink, beforeReport: () => finish(true),
+        applyLink(key, value) {
+            setLink(key, value);
+            refresh();
+        },
         hasDraft: () => !!draft && draft.input.value.trim() !== draft.initial,
         payload: () => ({ source_edits: edits, ...(regenerate ? {regenerate_pdf: true} : {}) }),
         // The preview URL uniquely identifies this upload without copying megabytes on every keystroke.

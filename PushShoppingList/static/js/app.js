@@ -46579,11 +46579,239 @@ function renderRecipeAiQualityReportCategories(categories = {}) {
     }).join("") : '<p class="recipe-edit-ai-report-empty">No saved confidence categories are available.</p>';
 }
 
+// The report describes the last save. Edit the real recipe form, never the
+// confidence, provenance or other historical data returned by the report.
+const recipeAiReportEditor = (() => {
+    const sections = {
+        ingredients: {
+            label: "ingredient", fields: { ingredient: "Ingredient", quantity: "Amount", unit: "Unit" },
+            rows: recipeEditIngredientRows, add: () => addRecipeIngredientRow(),
+        },
+        instructions: {
+            label: "step", fields: { text: "Instruction" },
+            rows: () => document.querySelectorAll("#recipeEditInstructions .recipe-edit-instruction-row"),
+            add: () => addRecipeInstructionRow(""),
+        },
+        equipment: {
+            label: "equipment", fields: { text: "Equipment" },
+            rows: () => document.querySelectorAll("#recipeEditEquipment .recipe-edit-equipment-row"),
+            add: () => addRecipeEquipmentRow(),
+        },
+        nutrition: {
+            label: "nutrient", fields: { key: "Nutrient", value: "Value" },
+            rows: () => document.querySelectorAll("#recipeEditNutrition .recipe-edit-nutrition-row"),
+            add: () => addRecipeNutritionRow(),
+        },
+    };
+    let draft = null;
+
+    function node(tag, className, text = "") {
+        const element = document.createElement(tag);
+        element.className = className;
+        element.textContent = text;
+        return element;
+    }
+
+    function button(text, label, run) {
+        const control = node("button", "recipe-edit-ai-report-action", text);
+        control.type = "button";
+        control.setAttribute("aria-label", label);
+        control.addEventListener("click", run);
+        return control;
+    }
+
+    function cancel(restoreFocus = true) {
+        if (!draft) return false;
+        const { form, trigger } = draft;
+        draft = null;
+        form.remove();
+        trigger.parentElement.hidden = false;
+        if (restoreFocus) trigger.focus();
+        return true;
+    }
+
+    function dismiss() {
+        if (!draft) return true;
+        if (draft.inputs.some(input => input.value !== input.defaultValue)
+            && !window.confirm("Discard this unfinished edit? Applied changes will stay in the recipe draft.")) {
+            draft.inputs[0].focus();
+            return false;
+        }
+        cancel(false);
+        return true;
+    }
+
+    function write(control, value) {
+        if (control.value.trim() === value) return;
+        control.value = value;
+        control.dispatchEvent(new Event("input", { bubbles: true }));
+        control.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    function edit(trigger, fields, values, apply, multiline = false) {
+        if (!dismiss()) return;
+        const form = node("form", "recipe-report-editor");
+        form.noValidate = true;
+        const error = node("span", "recipe-report-error");
+        error.setAttribute("role", "alert");
+        error.hidden = true;
+        const inputs = Object.entries(fields).map(([key, label]) => {
+            const field = node("label", "", label);
+            const input = node(multiline ? "textarea" : "input", "");
+            input.name = key;
+            input.defaultValue = values[key] || "";
+            if (multiline) input.rows = 3;
+            if (key === "unit") input.setAttribute("list", ensureRecipeIngredientUnitOption().id);
+            input.oninput = () => {
+                error.hidden = true;
+                input.removeAttribute("aria-invalid");
+            };
+            field.append(input);
+            form.append(field);
+            return input;
+        });
+        const applyButton = button("Apply", "Apply changes to recipe draft", () => form.requestSubmit());
+        const actions = node("div", "recipe-report-edit-actions");
+        actions.append(applyButton, button("Cancel", "Cancel edit", () => cancel()));
+        form.append(actions, error);
+        form.addEventListener("keydown", event => {
+            if (event.key === "Enter" && !event.isComposing
+                && (event.target.matches("input") || (multiline && (event.ctrlKey || event.metaKey)))) {
+                event.preventDefault();
+                form.requestSubmit();
+            }
+        });
+        form.addEventListener("submit", event => {
+            event.preventDefault();
+            const next = Object.fromEntries(inputs.map(input => [input.name, input.value.trim()]));
+            const fail = (field, message) => {
+                field.setAttribute("aria-invalid", "true");
+                error.textContent = message;
+                error.hidden = false;
+                field.focus();
+            };
+            for (const input of inputs) {
+                const key = input.name;
+                const value = next[key];
+                if (!value && !["quantity", "unit", "url"].includes(key)) {
+                    return fail(input, "Enter a value for " + fields[key].toLowerCase() + ".");
+                }
+                if (key === "url" && globalThis.recipeSourceEditor.invalidLink(value)) {
+                    return fail(input, "Enter a complete HTTP or HTTPS address, or leave it blank.");
+                }
+                if (key === "quantity" && recipeEditorNumericExpressionIsMalformed(value)) {
+                    return fail(input, "Enter a valid amount or leave it blank.");
+                }
+                if (key === "unit" && value && value !== values.unit) {
+                    const canonical = recipeIngredientUnitRegistry().aliases[recipeIngredientUnitKey(value)];
+                    if (!canonical) return fail(input, "Choose a listed unit or leave it blank.");
+                    next.unit = canonical;
+                }
+            }
+            const list = trigger.closest(".recipe-edit-ai-report-values");
+            const index = [...list.children].indexOf(trigger.parentElement);
+            if (apply(next) === false) return fail(inputs[0], "This row has changed. Cancel and review the current recipe.");
+            cancel(false);
+            updateRecipeEditorDirtyState();
+            render();
+            list.children[index]?.querySelector("button")?.focus({ preventScroll: true });
+        });
+        trigger.parentElement.hidden = true;
+        trigger.parentElement.after(form);
+        draft = { form, trigger, inputs };
+        inputs[0].focus();
+        inputs[0].select();
+    }
+
+    function line(list, label, value, onEdit) {
+        const row = node("div", "recipe-report-value");
+        const text = node("div", "");
+        if (label) text.append(node("span", "", label));
+        if (value) text.append(node("strong", "", value));
+        row.append(text);
+        if (onEdit) {
+            const trigger = button(value ? "Edit" : "+ Add", (value ? "Edit " : "Add ") + label, () => onEdit(trigger));
+            row.append(trigger);
+        }
+        list.append(row);
+    }
+
+    function renderRows(list, key, section) {
+        const keys = Object.keys(section.fields);
+        const control = (row, field) => key === "ingredients"
+            ? recipeIngredientDirectField(row, field) : row.querySelector('[data-field="' + field + '"]');
+        const rows = Array.from(section.rows());
+        const add = (row, index) => {
+            const values = Object.fromEntries(keys.map(field => [field, row ? control(row, field).value.trim() : ""]));
+            const label = row ? section.label + " " + (index + 1) : section.label;
+            const text = key === "ingredients" ? [
+                values.quantity || values.unit ? formatRecipeIngredientQuantityUnit(values) : "", values.ingredient,
+            ].filter(Boolean).join(" ")
+                : Object.values(values).filter(Boolean).join(" · ");
+            line(list, label, text, trigger => edit(trigger, section.fields, values, next => {
+                if (row && (!row.isConnected || keys.some(field => control(row, field).value.trim() !== values[field]))) return false;
+                const target = row || section.add();
+                for (const field of keys) write(control(target, field), next[field]);
+                if (key === "ingredients") {
+                    syncRecipeIngredientInlineEditor(target);
+                    updateRecipeIngredientSummary(target);
+                }
+                if (key === "instructions") updateRecipeInstructionReadSummary(target);
+            }, key === "instructions"));
+            return Boolean(text);
+        };
+        const filled = rows.map(add);
+        if (filled.every(Boolean)) add(null);
+    }
+
+    function render() {
+        const title = recipeEditCanonicalTitleControl();
+        const name = document.getElementById("recipeEditAiAnalysisRecipeName");
+        if (title && name) name.textContent = title.value.trim() || "Untitled Recipe";
+        const report = document.getElementById("recipeEditAiAnalysisHealth");
+        if (!report) return;
+        const dirty = recipeEditorHasUnsavedChanges();
+        const note = node("p", "recipe-report-draft-note", dirty
+            ? "Unsaved edits are shown below. Close this report and use Save Recipe to keep them. Analysis reflects the last save."
+            : "Edit recipe values here, then use Save Recipe. Analysis reflects the last save.");
+        note.setAttribute("role", "status");
+        note.classList.toggle("is-dirty", dirty);
+        report.querySelector(".recipe-report-draft-note")?.remove();
+        report.prepend(note);
+        for (const detail of report.querySelectorAll("[data-ai-report-field]")) {
+            const list = detail.querySelector(".recipe-edit-ai-report-values");
+            const key = detail.dataset.aiReportField;
+            list.replaceChildren();
+            if (key === "title" && title) {
+                line(list, "Recipe title", title.value, trigger =>
+                    edit(trigger, { title: "Recipe title" }, { title: title.value }, next => write(title, next.title)));
+            } else if (Object.hasOwn(sections, key)) {
+                renderRows(list, key, sections[key]);
+            } else if (key === "source_information" && globalThis.recipeSourceEditor) {
+                const source = globalThis.recipeSourceEditor;
+                for (const [field, [label]] of Object.entries(source.links)) {
+                    const url = source.read(field);
+                    const shown = isLegitimateWebUrl(url) ? url : "";
+                    line(list, label, shown, trigger => edit(trigger, { url: label }, { url: shown }, next => {
+                        if (shown !== next.url) source.applyLink(field, next.url);
+                    }));
+                }
+            } else if (key === "cookbook_assignment") {
+                line(list, "Cookbook", document.getElementById("recipeEditCookbookName")?.textContent.trim());
+            } else if (key === "restaurant_information") {
+                line(list, "Restaurant", recipeEditInputValue("recipeEditRestaurantName") || "No restaurant assigned");
+            }
+        }
+    }
+
+    return { render, cancel, dismiss };
+})();
+
 function renderRecipeAiQualityReportHealth(items = []) {
     const container = document.getElementById("recipeEditAiAnalysisHealth");
     if (!container) return;
     container.innerHTML = items.length ? items.map((item, index) => `
-        <details class="recipe-edit-ai-report-detail is-${escapeAttribute(item.status || "unknown")}" ${index === 0 ? "open" : ""}>
+        <details class="recipe-edit-ai-report-detail is-${escapeAttribute(item.status || "unknown")}" data-ai-report-field="${escapeAttribute(item.key)}" ${index === 0 ? "open" : ""}>
             <summary>
                 <span class="recipe-edit-ai-report-status-icon">${recipeEditAiReportStatusIcon(item.status, item.confidence)}</span>
                 <strong>${escapeHtml(item.label || "Field")}</strong>
@@ -46592,6 +46820,7 @@ function renderRecipeAiQualityReportHealth(items = []) {
                 <span class="recipe-edit-ai-report-detail-chevron">${recipeEditSvgIcon("chevron-down")}</span>
             </summary>
             <div>
+                <div class="recipe-edit-ai-report-values"></div>
                 <dl>
                     <div><dt>Current status</dt><dd>${escapeHtml(item.status_label || "Unknown")}</dd></div>
                     <div><dt>Confidence</dt><dd>${escapeHtml(recipeEditAiReportScore(item.confidence))}</dd></div>
@@ -46754,6 +46983,7 @@ function renderRecipeAiQualityReport(report = {}) {
     renderRecipeAiQualityReportRestaurant(report.restaurant_analysis || {});
     renderRecipeAiQualityReportImage(report.image_analysis || {});
     renderRecipeAiQualityReportRecommendations(report.recommendations || []);
+    recipeAiReportEditor.render();
     updateRecipeAiQualityReportSafeFixes(report);
     document.getElementById("recipeEditAiAnalysisLoading")?.setAttribute("hidden", "");
     document.getElementById("recipeEditAiAnalysisError")?.setAttribute("hidden", "");
@@ -46805,7 +47035,7 @@ async function loadRecipeAiQualityReport(options = {}) {
 
 function recipeEditAiReportFocusables() {
     const panel = document.getElementById("recipeEditAiAnalysisPanel");
-    return panel ? Array.from(panel.querySelectorAll('button:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])')).filter(element => !element.hidden && element.getClientRects().length) : [];
+    return panel ? Array.from(panel.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])')).filter(element => !element.hidden && element.getClientRects().length) : [];
 }
 
 function openRecipeEditAiAnalysis(button) {
@@ -46813,9 +47043,11 @@ function openRecipeEditAiAnalysis(button) {
     const panel = document.getElementById("recipeEditAiAnalysisPanel");
     if (!backdrop || !panel) return false;
     if (!backdrop.hidden) return closeRecipeEditAiAnalysis();
+    if (globalThis.recipeSourceEditor?.beforeReport?.() === false) return false;
     if (backdrop.parentElement !== document.body) document.body.appendChild(backdrop);
     backdrop.hidden = false;
     document.body.classList.add("recipe-edit-ai-report-open");
+    document.getElementById("recipeEditAiAnalysisActionStatus").textContent = "";
     if (button) button.setAttribute("aria-expanded", "true");
     document.getElementById("recipeEditAiAnalysisTitle")?.focus({ preventScroll: true });
     loadRecipeAiQualityReport();
@@ -46823,6 +47055,7 @@ function openRecipeEditAiAnalysis(button) {
 }
 
 function closeRecipeEditAiAnalysis(options = {}) {
+    if (!recipeAiReportEditor.dismiss()) return false;
     const backdrop = document.getElementById("recipeEditAiAnalysisBackdrop");
     const button = document.getElementById("recipeEditAiAnalysisButton");
     if (backdrop) backdrop.hidden = true;
@@ -46880,6 +47113,7 @@ function focusRecipeAiQualityIngredient(index, field = "ingredient") {
 }
 
 function runRecipeAiQualityReportAction(button) {
+    if (!recipeAiReportEditor.dismiss()) return false;
     const action = button?.dataset.aiReportAction || "";
     const target = button?.dataset.aiReportTarget || "";
     const index = button?.dataset.aiReportIndex || "0";
@@ -46887,6 +47121,9 @@ function runRecipeAiQualityReportAction(button) {
     window.setTimeout(() => {
         if (action === "switch_tab") {
             setRecipeEditActiveTab(target, { focus: true });
+        } else if (action === "focus_field" && target === "recipeEditCookbookSearch") {
+            setRecipeEditActiveTab("cookbookassignment", { focus: true });
+            document.querySelector("#recipeEditCookbookField button:not([disabled])")?.focus();
         } else if (action === "focus_field") {
             const control = document.getElementById(target);
             if (typeof revealRecipeEditControlPanel === "function") revealRecipeEditControlPanel(control);
@@ -46898,6 +47135,7 @@ function runRecipeAiQualityReportAction(button) {
         } else if (action === "add_missing_amount") {
             focusRecipeAiQualityIngredient(index, "quantity");
         } else if (action === "open_source_documents") {
+            setRecipeEditActiveTab("sourceinformation", { focus: false });
             const card = document.querySelector("[data-source-documents-card]");
             if (typeof revealRecipeEditControlPanel === "function") revealRecipeEditControlPanel(card);
             if (card) { card.open = true; card.scrollIntoView({ block: "center" }); card.querySelector("summary")?.focus(); }
@@ -46918,7 +47156,9 @@ function runRecipeAiQualityReportAction(button) {
             const promptTrigger = document.getElementById("recipeEditCoverPromptToggle");
             if (promptTrigger) openRecipeImagePromptModal(promptTrigger);
         } else if (action === "open_document") {
-            const row = document.querySelector(`[data-document-input-id="${CSS.escape(button.dataset.aiReportDocument || "")}"]`);
+            const kind = { recipeEditSourcePdfPath: "source", recipeEditGeneratedPdfPath: "generated" }[button.dataset.aiReportDocument];
+            const row = kind ? document.querySelector(`[data-recipe-edit-document-row][data-document-logical-kind="${kind}"]`)
+                : document.querySelector(`[data-document-input-id="${CSS.escape(button.dataset.aiReportDocument || "")}"]`);
             row?.querySelector("[data-document-open]")?.click();
         }
     }, 0);
@@ -46926,7 +47166,7 @@ function runRecipeAiQualityReportAction(button) {
 }
 
 async function reanalyzeRecipeAiQualityReport(button) {
-    if (button?.disabled) return false;
+    if (button?.disabled || !recipeAiReportEditor.dismiss()) return false;
     const buttons = Array.from(document.querySelectorAll("[data-ai-report-reanalyze]"));
     buttons.forEach(control => { control.disabled = true; });
     const status = document.getElementById("recipeEditAiAnalysisActionStatus");
@@ -46971,10 +47211,13 @@ function applyRecipeAiQualitySafeUpdatesToEditor(updates = []) {
 }
 
 async function applyRecipeAiQualitySafeFixes(button) {
-    if (button?.disabled) return false;
+    if (button?.disabled || !recipeAiReportEditor.dismiss()) return false;
     const url = recipeEditorCurrentUrl();
     const status = document.getElementById("recipeEditAiAnalysisActionStatus");
     if (!url) return false;
+    // The response rebuilds these rows. Don't let it replace an edit in progress.
+    const health = document.getElementById("recipeEditAiAnalysisHealth");
+    if (health) health.inert = true;
     if (button) button.disabled = true;
     if (status) status.textContent = "Applying deterministic safe fixes…";
     try {
@@ -46996,6 +47239,7 @@ async function applyRecipeAiQualitySafeFixes(button) {
     } catch (err) {
         if (status) status.textContent = err.message || "Unable to apply safe fixes.";
     } finally {
+        if (health) health.inert = false;
         updateRecipeAiQualityReportSafeFixes(recipeEditAiQualityReport || {});
     }
     return false;
@@ -47047,6 +47291,7 @@ function initRecipeEditContextPanels() {
         if (!backdrop || backdrop.hidden) return;
         if (event.key === "Escape") {
             event.preventDefault();
+            if (recipeAiReportEditor.cancel()) return;
             closeRecipeEditAiAnalysis();
             return;
         }

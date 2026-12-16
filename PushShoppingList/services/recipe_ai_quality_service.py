@@ -273,6 +273,11 @@ def _merged_recipe(url):
     """Build a read-only report projection without invoking editor backfills."""
     raw = deepcopy(recipe_edit_service.load_recipe_output(url) or {"source_url": url})
     merged = deepcopy(raw)
+    # Use the same saved fields as the editor, without introducing blank default rows.
+    if isinstance(raw.get("nutrition"), dict):
+        merged["nutrition"] = recipe_edit_service.normalize_nutrition_rows(raw["nutrition"])
+    if "document_source_url" in raw:
+        merged["source_url"] = raw["document_source_url"]
 
     supplemental = {}
     menu_metadata = recipe_edit_service.editable_recipe_menu_metadata(raw)

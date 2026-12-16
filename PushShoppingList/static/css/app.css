@@ -49871,7 +49871,8 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     inset: 0;
     z-index: var(--app-layer-modal-backdrop);
     display: grid;
-    width: 100vw;
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
     height: 100dvh;
     padding: 24px;
     place-items: center;
@@ -49889,6 +49890,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     inset: auto;
     z-index: var(--app-layer-modal-panel);
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
     width: clamp(900px, 82vw, 1120px);
     max-width: calc(100vw - 48px);
@@ -49924,7 +49926,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     display: block;
     margin-bottom: 4px;
     color: var(--app-primary-hover);
-    font-size: 9px;
+    font-size: 11px;
     font-weight: 900;
     letter-spacing: .1em;
     text-transform: uppercase;
@@ -49947,7 +49949,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     margin: 5px 0 0;
     overflow: hidden;
     color: var(--app-muted);
-    font-size: 11px;
+    font-size: var(--recipe-edit-row-text-size);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -49962,7 +49964,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 .recipe-edit-standalone-page .recipe-edit-ai-analysis-overall strong {
     color: var(--app-primary-hover);
     font-size: 24px;
-    line-height: 1;
+    line-height: 1.2;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-analysis-overall.is-unavailable strong,
@@ -49972,13 +49974,13 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 
 .recipe-edit-standalone-page .recipe-edit-ai-analysis-overall span {
     color: var(--app-text);
-    font-size: 10px;
-    font-weight: 850;
+    font-size: 13px;
+    font-weight: 700;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-analysis-overall small {
     color: var(--app-muted);
-    font-size: 8px;
+    font-size: 12px;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-analysis-header .recipe-edit-ai-analysis-close {
@@ -50015,7 +50017,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     min-height: 180px;
     place-items: center;
     color: var(--app-muted);
-    font-size: 12px;
+    font-size: var(--recipe-edit-row-text-size);
     text-align: center;
 }
 
@@ -50045,7 +50047,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 .recipe-edit-standalone-page .recipe-edit-ai-report-section > h3 {
     margin: 0 0 11px;
     color: var(--app-text-strong);
-    font-size: 14px;
+    font-size: 16px;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-summary {
@@ -50075,13 +50077,13 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-notice strong {
     color: var(--app-text-strong);
-    font-size: 11px;
+    font-size: var(--recipe-edit-row-text-size);
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-notice p {
     margin: 3px 0 0;
     color: var(--app-muted);
-    font-size: 10px;
+    font-size: 13px;
     line-height: 1.5;
 }
 
@@ -50092,7 +50094,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 .recipe-edit-standalone-page .recipe-edit-ai-report-meta {
     margin: 0;
     color: var(--app-muted);
-    font-size: 11px;
+    font-size: var(--recipe-edit-row-text-size);
     line-height: 1.5;
 }
 
@@ -50125,18 +50127,21 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 .recipe-edit-standalone-page .recipe-edit-ai-report-category-heading strong {
     min-width: 0;
     color: var(--app-text-strong);
-    font-size: 11px;
+    font-size: var(--recipe-edit-row-text-size);
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-category-heading > span:last-child {
     color: var(--app-text);
-    font-size: 11px;
+    font-size: 13px;
     font-weight: 900;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-status-icon,
+.recipe-edit-standalone-page .recipe-edit-ai-report-status-icon .recipe-edit-inline-icon,
+.recipe-edit-standalone-page .recipe-edit-ai-report-detail-chevron .recipe-edit-inline-icon,
 .recipe-edit-standalone-page .recipe-edit-ai-report-status-icon svg {
     display: inline-flex;
+    min-width: 0;
     width: 16px;
     height: 16px;
 }
@@ -50198,7 +50203,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-detail > summary {
     display: grid;
-    grid-template-columns: 18px minmax(0, 1fr) minmax(110px, auto) 72px 18px;
+    grid-template-columns: 18px minmax(0, 1fr) minmax(135px, auto) 110px 18px;
     gap: 10px;
     align-items: center;
     min-height: 46px;
@@ -50213,7 +50218,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-detail > summary strong,
 .recipe-edit-standalone-page .recipe-edit-ai-report-detail > summary span {
-    font-size: 11px;
+    font-size: var(--recipe-edit-row-text-size);
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-detail > summary > span:nth-last-child(-n+3) {
@@ -50253,10 +50258,10 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 .recipe-edit-standalone-page .recipe-edit-ai-report-detail dt,
 .recipe-edit-standalone-page .recipe-edit-ai-report-grid-list dt {
     color: var(--app-muted);
-    font-size: 9px;
-    font-weight: 850;
+    font-size: 12px;
+    font-weight: 700;
     letter-spacing: .04em;
-    text-transform: uppercase;
+    text-transform: none;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-detail dd,
@@ -50264,7 +50269,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     margin: 2px 0 0;
     overflow-wrap: anywhere;
     color: var(--app-text);
-    font-size: 11px;
+    font-size: var(--recipe-edit-row-text-size);
     line-height: 1.4;
 }
 
@@ -50313,19 +50318,18 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     display: grid;
     gap: 2px;
     min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-ingredient-heading strong {
     color: var(--app-text-strong);
-    font-size: 11px;
+    font-size: var(--recipe-edit-row-text-size);
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-ingredient-heading > div span {
-    overflow: hidden;
     color: var(--app-muted);
-    font-size: 9px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    font-size: 13px;
+    white-space: normal;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-badge {
@@ -50338,8 +50342,8 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     border-radius: 99px;
     background: var(--app-surface-soft);
     color: var(--app-muted);
-    font-size: 8px;
-    font-weight: 850;
+    font-size: 12px;
+    font-weight: 700;
     white-space: nowrap;
 }
 
@@ -50376,7 +50380,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     border-radius: 4px;
     background: var(--app-warning-soft);
     color: var(--app-warning);
-    font-size: 8px;
+    font-size: 12px;
     font-weight: 800;
 }
 
@@ -50391,7 +50395,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     border-radius: 6px;
     background: var(--app-surface-soft);
     color: var(--app-text);
-    font-size: 10px;
+    font-size: 13px;
     font-weight: 800;
     text-decoration: none;
 }
@@ -50412,7 +50416,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 .recipe-edit-standalone-page .recipe-edit-ai-report-evidence-head,
 .recipe-edit-standalone-page .recipe-edit-ai-report-evidence-row {
     display: grid;
-    grid-template-columns: minmax(120px, 1.1fr) minmax(120px, 1fr) 86px 72px 100px 54px;
+    grid-template-columns: minmax(125px, 1.1fr) minmax(126px, 1fr) 125px 100px 115px 100px;
     gap: 8px;
     align-items: center;
     min-width: 650px;
@@ -50421,9 +50425,9 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 .recipe-edit-standalone-page .recipe-edit-ai-report-evidence-head {
     padding: 0 7px 6px;
     color: var(--app-muted);
-    font-size: 8px;
-    font-weight: 850;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: none;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-evidence-row {
@@ -50431,7 +50435,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     padding: 7px;
     border-top: 1px solid var(--app-border);
     color: var(--app-text);
-    font-size: 10px;
+    font-size: var(--recipe-edit-row-text-size);
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-evidence-row > span {
@@ -50448,7 +50452,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 .recipe-edit-standalone-page .recipe-edit-ai-report-evidence-row small {
     overflow: hidden;
     color: var(--app-muted);
-    font-size: 8px;
+    font-size: 13px;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -50485,7 +50489,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-recommendation {
     display: grid;
-    grid-template-columns: 54px minmax(0, 1fr) auto;
+    grid-template-columns: 70px minmax(0, 1fr) auto;
     gap: 9px;
     align-items: center;
     padding: 9px;
@@ -50496,7 +50500,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-recommendation > span {
     color: var(--app-muted);
-    font-size: 9px;
+    font-size: 11px;
     font-weight: 900;
     text-transform: uppercase;
 }
@@ -50511,12 +50515,12 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-recommendation strong {
     color: var(--app-text-strong);
-    font-size: 11px;
+    font-size: var(--recipe-edit-row-text-size);
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-recommendation small {
     color: var(--app-muted);
-    font-size: 9px;
+    font-size: 13px;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-report-empty {
@@ -50525,7 +50529,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     border: 1px dashed var(--app-border);
     border-radius: 8px;
     color: var(--app-muted);
-    font-size: 10px;
+    font-size: var(--recipe-edit-row-text-size);
     text-align: center;
 }
 
@@ -50546,7 +50550,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
 .recipe-edit-standalone-page .recipe-edit-ai-analysis-footer > span {
     min-width: 0;
     color: var(--app-muted);
-    font-size: 10px;
+    font-size: 13px;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-analysis-footer > div {
@@ -50562,8 +50566,8 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     border-radius: 7px;
     background: var(--app-bg-soft);
     color: var(--app-text);
-    font-size: 10px;
-    font-weight: 850;
+    font-size: 13px;
+    font-weight: 700;
 }
 
 .recipe-edit-standalone-page .recipe-edit-ai-analysis-footer button.outlined {
@@ -50621,8 +50625,8 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     }
 
     .recipe-edit-standalone-page .recipe-edit-ai-analysis-panel {
-        width: 100vw;
-        max-width: 100vw;
+        width: 100%;
+        max-width: 100%;
         height: 100dvh;
         max-height: 100dvh;
         border: 0;
@@ -50662,7 +50666,7 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
     }
 
     .recipe-edit-standalone-page .recipe-edit-ai-report-recommendation {
-        grid-template-columns: 48px minmax(0, 1fr);
+        grid-template-columns: 62px minmax(0, 1fr);
     }
 
     .recipe-edit-standalone-page .recipe-edit-ai-report-notice {
@@ -50716,6 +50720,204 @@ body.recipe-edit-ai-report-open :is(.app-content, .app-sidebar) {
         min-width: 0;
         padding-inline: 5px;
     }
+}
+
+/* Quick edits use the same type scale as the recipe tabs. */
+#recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-heading h2 {
+    text-align: left;
+}
+
+#recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-body {
+    scroll-padding-block: 12px;
+}
+
+#recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-footer button {
+    width: auto;
+    min-width: 0;
+    flex: none;
+    margin: 0;
+    white-space: nowrap;
+    line-height: 1.35;
+}
+
+#recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-footer button:disabled {
+    background: var(--app-bg-soft);
+    color: var(--app-muted);
+    border-color: var(--app-border);
+}
+
+#recipeEditAiAnalysisPanel .recipe-edit-ai-report-action {
+    min-height: 34px;
+    max-width: 100%;
+    margin: 0;
+    line-height: 1.4;
+}
+
+.recipe-report-draft-note {
+    margin: 0 0 7px;
+    color: var(--app-muted);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.recipe-report-draft-note.is-dirty {
+    color: var(--app-primary-hover);
+}
+
+.recipe-edit-ai-report-values:not(:empty) {
+    padding-block: 6px;
+    border-bottom: 1px solid var(--app-border);
+}
+
+.recipe-report-value:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-block: 6px;
+}
+
+.recipe-report-value + .recipe-report-value {
+    border-top: 1px solid var(--app-border);
+}
+
+.recipe-report-value > div {
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+}
+
+.recipe-report-value strong {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--app-text-strong);
+    font-size: var(--recipe-edit-row-text-size);
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+.recipe-report-value span,
+.recipe-report-editor label {
+    color: var(--app-muted);
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1.45;
+}
+
+.recipe-report-value span::first-letter {
+    text-transform: uppercase;
+}
+
+.recipe-report-editor {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 10px;
+    padding-block: 10px;
+    margin: 0;
+}
+
+.recipe-report-editor label {
+    display: grid;
+    min-width: 0;
+    flex: 1 1 120px;
+    gap: 5px;
+}
+
+.recipe-report-editor label:first-child {
+    flex: 2 1 220px;
+}
+
+#recipeEditAiAnalysisPanel .recipe-report-editor :is(input, textarea) {
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    min-height: 38px;
+    padding: 7px 10px;
+    border: 1px solid var(--app-border-strong);
+    border-radius: 6px;
+    background: var(--app-surface);
+    color: var(--app-text-strong);
+    font: inherit;
+    font-size: var(--recipe-edit-row-text-size);
+    resize: vertical;
+}
+
+#recipeEditAiAnalysisPanel .recipe-report-editor :is(input, textarea):focus {
+    outline: 2px solid var(--app-primary);
+    outline-offset: 1px;
+}
+
+.recipe-report-edit-actions {
+    display: flex;
+    gap: 8px;
+}
+
+#recipeEditAiAnalysisPanel :is(.recipe-report-value button, .recipe-report-edit-actions button:first-child) {
+    flex: none;
+    color: var(--app-primary-hover);
+    border-color: var(--app-border-strong);
+    padding-inline: 12px;
+}
+
+.recipe-report-error {
+    flex-basis: 100%;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--app-danger, #e66666);
+}
+
+@media (max-width: 900px) {
+    .recipe-edit-standalone-page .recipe-edit-ai-report-evidence-head { display: none; }
+    .recipe-edit-standalone-page .recipe-edit-ai-report-evidence-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        min-width: 0;
+        gap: 8px 14px;
+        padding: 12px 0;
+    }
+    .recipe-edit-standalone-page .recipe-edit-ai-report-evidence-row small {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+}
+
+@media (max-width: 720px) {
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-header {
+        gap: 8px;
+        padding: 12px 14px;
+    }
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-heading h2,
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-overall strong { font-size: 20px; }
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-overall { display: flex; flex-wrap: wrap; grid-column: 1 / -1; }
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-body { padding: 12px; }
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-report-section { padding: 12px; }
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-report-detail > summary {
+        gap: 3px 8px;
+        padding-inline: 10px;
+    }
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-report-detail > summary > span:nth-child(4) { font-size: 12px; }
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-report-detail dl { gap: 12px; }
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-footer { padding: 10px 12px; gap: 6px; min-height: 0; }
+    #recipeEditAiAnalysisActionStatus:empty { display: none; }
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-footer > div {
+        min-width: 0;
+        grid-template-columns: auto minmax(0,1fr) minmax(0,1fr);
+        gap: 6px;
+    }
+    #recipeEditAiAnalysisPanel .recipe-edit-ai-analysis-footer button {
+        width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        padding: 7px;
+    }
+    #recipeEditAiAnalysisPanel .recipe-report-editor :is(input, textarea) { font-size: 16px; }
+    .recipe-report-editor label:first-child { flex-basis: 100%; }
+    .recipe-report-editor label { flex-basis: 40%; }
+    .recipe-report-edit-actions { justify-content: end; width: 100%; }
+    .recipe-edit-standalone-page .recipe-edit-ai-report-ingredient-heading {
+        grid-template-columns: 36px minmax(0, 1fr);
+    }
+    .recipe-edit-standalone-page .recipe-edit-ai-report-ingredient-heading .recipe-edit-ai-report-badge { grid-column: 2; }
 }
 
 /* Ingredient editor v5: aligned summary rows with compact secondary details. */
@@ -55648,7 +55850,7 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-type-summary {
 body.recipe-edit-standalone-page :is(
     #recipeEditEquipment, #recipeEditInstructions, #recipeEditNutrition,
     #recipeEditPanelNotes, #recipeEditPanelCookbookAssignment, #recipeEditPanelSourceInformation,
-    .recipe-edit-source-documents-modal
+    .recipe-edit-source-documents-modal, #recipeEditAiAnalysisPanel
 ) {
     --recipe-edit-row-text-size: 13px;
 }
@@ -55657,7 +55859,7 @@ body.recipe-edit-standalone-page :is(
     body.recipe-edit-standalone-page :is(
         #recipeEditEquipment, #recipeEditInstructions, #recipeEditNutrition,
         #recipeEditPanelNotes, #recipeEditPanelCookbookAssignment, #recipeEditPanelSourceInformation,
-        .recipe-edit-source-documents-modal
+        .recipe-edit-source-documents-modal, #recipeEditAiAnalysisPanel
     ) {
         --recipe-edit-row-text-size: 14px;
     }
