@@ -47038,12 +47038,13 @@ function recipeEditAiReportFocusables() {
     return panel ? Array.from(panel.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])')).filter(element => !element.hidden && element.getClientRects().length) : [];
 }
 
-function openRecipeEditAiAnalysis(button) {
+function openRecipeEditAiAnalysis(button, returnFocus = button) {
     const backdrop = document.getElementById("recipeEditAiAnalysisBackdrop");
     const panel = document.getElementById("recipeEditAiAnalysisPanel");
     if (!backdrop || !panel) return false;
     if (!backdrop.hidden) return closeRecipeEditAiAnalysis();
     if (globalThis.recipeSourceEditor?.beforeReport?.() === false) return false;
+    backdrop.returnFocus = returnFocus;
     if (backdrop.parentElement !== document.body) document.body.appendChild(backdrop);
     backdrop.hidden = false;
     document.body.classList.add("recipe-edit-ai-report-open");
@@ -47062,7 +47063,10 @@ function closeRecipeEditAiAnalysis(options = {}) {
     document.body.classList.remove("recipe-edit-ai-report-open");
     if (button) {
         button.setAttribute("aria-expanded", "false");
-        if (options.restoreFocus !== false) button.focus({ preventScroll: true });
+        if (options.restoreFocus !== false) {
+            const target = backdrop?.returnFocus || button;
+            target.focus({ preventScroll: true });
+        }
     }
     return false;
 }
@@ -47545,6 +47549,9 @@ function setRecipeEditStatus(message, isError = false) {
     status.classList.toggle("error", Boolean(isError));
     status.setAttribute("role", isError ? "alert" : "status");
     status.setAttribute("aria-live", isError ? "assertive" : "polite");
+    if (isError && recipeAiGenerationPending) {
+        showRecipeQuantityUpdatedMessage("", "", "", message);
+    }
 }
 
 function recipeEditorCurrentSaveSnapshot(form = document.getElementById("recipeEditForm")) {
@@ -50031,6 +50038,7 @@ function setRowFieldValue(row, field, value, options = {}) {
 
 function recipeEditSvgIcon(name) {
     const icons = {
+        settings: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"></path><circle cx="8" cy="7" r="2"></circle><circle cx="16" cy="17" r="2"></circle></svg>',
         drag: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><circle cx="9" cy="5" r="1.5"></circle><circle cx="15" cy="5" r="1.5"></circle><circle cx="9" cy="12" r="1.5"></circle><circle cx="15" cy="12" r="1.5"></circle><circle cx="9" cy="19" r="1.5"></circle><circle cx="15" cy="19" r="1.5"></circle></svg>',
         leaf: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M5 19c8 0 14-6 14-14C11 5 5 11 5 19Z"></path><path d="M5 19c3-4 7-7 12-10"></path></svg>',
         dairy: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M8 3h7l1 4 2 2v12H6V9l2-2Z"></path><path d="M8 7h8"></path><path d="M9 11h6v6H9Z"></path></svg>',
@@ -58904,8 +58912,9 @@ function positionRecipeEditPopupMenu(menu, button) {
     }
 
     const isIngredientOptionsMenu = menu.classList.contains("recipe-edit-ingredient-row-menu");
+    const isAiTools = menu.id === "recipeEditAiToolsMenu";
     const alignMenuToAnchorStart = menu.matches(
-        ".recipe-edit-unit-menu, .recipe-edit-type-menu, .recipe-edit-image-change-actions"
+        ".recipe-edit-unit-menu, .recipe-edit-type-menu, .recipe-edit-image-change-actions, #recipeEditAiToolsMenu"
     )
         || menu.classList.contains("recipe-edit-ingredient-column-view-menu")
         || menu.classList.contains("recipe-edit-ingredient-master-menu");
@@ -58953,11 +58962,17 @@ function positionRecipeEditPopupMenu(menu, button) {
     } else if (menu.classList.contains("recipe-edit-ingredient-column-view-menu")) {
         menu.style.minWidth = `${Math.max(300, Math.ceil(buttonRect.width))}px`;
     }
+    if (isAiTools) {
+        // A short landscape viewport may only fit part of the menu on either side.
+        const above = buttonRect.top - gap - margin;
+        const below = window.innerHeight - margin - buttonRect.bottom - gap;
+        menu.style.maxHeight = Math.floor(Math.max(above, below)) + "px";
+    }
     const menuRect = menu.getBoundingClientRect();
     const menuWidth = menuRect.width;
     const menuHeight = menuRect.height;
-    const topLimit = Math.max(margin, dialogRect.top + margin);
-    const bottomLimit = Math.min(window.innerHeight - margin, dialogRect.bottom - margin);
+    const topLimit = isAiTools ? margin : Math.max(margin, dialogRect.top + margin);
+    const bottomLimit = isAiTools ? window.innerHeight - margin : Math.min(window.innerHeight - margin, dialogRect.bottom - margin);
     const rightLimit = horizontalRightLimit;
 
     let left = alignMenuToAnchorStart ? buttonRect.left : buttonRect.right - menuWidth;
@@ -62952,6 +62967,31 @@ function setRecipeDescriptionReviewError(message = "") {
     error.hidden = !error.textContent;
 }
 
+// Both the toolbar and the assistant operate on the same recipe draft.
+let recipeAiGenerationPending = false;
+
+function setRecipeAiGenerationBusy(busy) {
+    recipeAiGenerationPending = busy;
+    const trigger = document.getElementById("recipeEditAiToolsButton");
+    if (trigger) {
+        trigger.setAttribute("aria-busy", String(busy));
+        trigger.querySelector("span:not([aria-hidden])").textContent = busy ? "Working…" : "AI Tools";
+    }
+    document.querySelectorAll(`
+        .recipe-edit-ai-infer, .recipe-edit-ai-secondary, [data-recipe-description-ai-action],
+        [data-recipe-ai-action], [data-ai-tool]:not([data-ai-tool="settings"], [data-ai-tool="report"])
+    `)
+        .forEach(control => {
+            if (busy && !control.disabled) {
+                control.dataset.aiPending = "true";
+                control.disabled = true;
+            } else if (!busy && control.dataset.aiPending) {
+                delete control.dataset.aiPending;
+                control.disabled = false;
+            }
+        });
+}
+
 function setRecipeDescriptionActionsBusy(isBusy) {
     recipeEditDescriptionRequestPending = Boolean(isBusy);
     document.querySelectorAll("[data-recipe-description-ai-action]").forEach(action => {
@@ -63033,7 +63073,7 @@ function closeRecipeDescriptionReviewFromBackdrop(event) {
 }
 
 async function regenerateRecipeDescription(button) {
-    if (recipeEditDescriptionRequestPending) return false;
+    if (recipeEditDescriptionRequestPending || recipeAiGenerationPending) return false;
     const recipeUrl = recipeEditorCurrentUrl();
     const description = document.getElementById("recipeEditDescription");
     const currentDescription = String(description ? description.value : "").trim();
@@ -63047,6 +63087,7 @@ async function regenerateRecipeDescription(button) {
 
     if (!modal || modal.hidden) recipeEditDescriptionReviewTrigger = button;
     setRecipeDescriptionReviewError();
+    setRecipeAiGenerationBusy(true);
     setRecipeDescriptionActionsBusy(true);
     setRecipeEditStatus(currentDescription ? "Regenerating recipe description..." : "Generating recipe description...");
 
@@ -63078,7 +63119,7 @@ async function regenerateRecipeDescription(button) {
         if (!proposed || proposed.length > 1200) {
             throw new Error("Description generation returned an invalid proposal.");
         }
-        openRecipeDescriptionReview(currentDescription, proposed, recipeEditDescriptionReviewTrigger || button);
+        openRecipeDescriptionReview(description?.value, proposed, recipeEditDescriptionReviewTrigger || button);
         setRecipeEditStatus("Description proposal ready for review.");
     } catch (err) {
         console.warn("Unable to generate recipe description.", err);
@@ -63087,6 +63128,7 @@ async function regenerateRecipeDescription(button) {
         setRecipeEditStatus(message, true);
     } finally {
         setRecipeDescriptionActionsBusy(false);
+        setRecipeAiGenerationBusy(false);
     }
     return false;
 }
@@ -63103,14 +63145,47 @@ function replaceRecipeDescriptionProposal(button) {
     updateRecipeDescriptionAiActionLabel();
     closeRecipeDescriptionReview({ restoreFocus: false });
     setRecipeEditStatus("Description replaced in the editor. Save Recipe to keep this change.");
+    if (typeof revealRecipeEditControlPanel === "function") revealRecipeEditControlPanel(description);
     description.focus();
     return false;
 }
 
+function recipeAiProtectedIngredient(item) {
+    return item.substitutions?.length || recipeIngredientImageUrl(item);
+}
+
+function recipeAiHasIllustratedSection(recipe, field) {
+    return (field === "instructions" && recipe.instructions.some(step => step.step_image_url))
+        || (field === "equipment" && recipe.equipment.some(tool => tool.equipment_image_url));
+}
+
+// Generated rows don't carry the editor's choice bundles or image metadata.
+// Match each protected row at most once, including repeated ingredient names.
+function keepRecipeAiIngredientDetails(generated, current) {
+    if (!Array.isArray(generated) || !generated.length) {
+        throw new Error("No ingredients were returned. Your ingredients are unchanged.");
+    }
+    const name = item => String(item.ingredient || "").trim().toLowerCase();
+    const remaining = current.filter(recipeAiProtectedIngredient);
+    const result = generated.map(item => {
+        const index = remaining.findIndex(row => name(row) === name(item));
+        if (index < 0) return item;
+        const [original] = remaining.splice(index, 1);
+        if (original.substitutions?.length) return original;
+        return {
+            ...item,
+            ingredient_image_url: recipeIngredientImageUrl(original),
+            ingredient_image_prompt: original.ingredient_image_prompt,
+            ingredient_image_generated_at: original.ingredient_image_generated_at,
+        };
+    });
+    return result.concat(remaining);
+}
+
 async function regenerateRecipeIngredientsSection(button) {
+    if (recipeAiGenerationPending) return false;
     const recipeUrl = recipeEditorCurrentUrl();
-    const originalText = button ? button.textContent : "";
-    const previewOnly = recipeInferPreviewEnabled();
+    const originalContent = button ? Array.from(button.childNodes) : [];
 
     closeRecipeEditRowMenus();
 
@@ -63119,15 +63194,17 @@ async function regenerateRecipeIngredientsSection(button) {
         return false;
     }
 
-    if (!previewOnly) {
-        const shouldContinue = window.confirm(
-            "Regenerate and save the Ingredients section? Current ingredient rows will be replaced."
-        );
-        if (!shouldContinue) {
-            return false;
-        }
-    }
+    const payload = collectRecipeEditorPayload();
+    const current = payload.recipe.ingredients;
+    // The non-preview endpoint saves the entire submitted recipe.
+    const previewOnly = recipeInferPreviewEnabled() || recipeEditorHasUnsavedChanges()
+        || current.some(recipeAiProtectedIngredient);
+    if (!window.confirm(previewOnly
+        ? "Regenerate ingredients in this draft? Standard ingredients will be replaced. Choices and images will be kept. Review the result before saving."
+        : "Regenerate and save the Ingredients section? Current ingredient rows will be replaced.")) return false;
 
+    const snapshot = recipeEditorCurrentSaveSnapshot();
+    setRecipeAiGenerationBusy(true);
     try {
         if (button) {
             button.disabled = true;
@@ -63135,7 +63212,6 @@ async function regenerateRecipeIngredientsSection(button) {
         }
         setRecipeEditStatus(`${previewOnly ? "Previewing" : "Regenerating"} ingredients...`);
 
-        const payload = collectRecipeEditorPayload();
         const response = await fetch("/api/recipe/regenerate_ingredients", {
             method: "POST",
             headers: {
@@ -63158,8 +63234,15 @@ async function regenerateRecipeIngredientsSection(button) {
             throw new Error((data && data.error) || "Unable to regenerate ingredients.");
         }
 
+        if (recipeEditorCurrentSaveSnapshot() !== snapshot) {
+            setRecipeEditStatus(previewOnly
+                ? "The draft changed during generation. Your edits were kept. Try again to preview ingredients."
+                : "Ingredients saved. The editor kept your newer changes. Review them before saving.", true);
+            return false;
+        }
         if (previewOnly) {
-            replaceRecipeEditorIngredients(data.ingredients || (data.recipe ? data.recipe.ingredients : []));
+            data.ingredients = keepRecipeAiIngredientDetails(data.ingredients || data.recipe?.ingredients, current);
+            replaceRecipeEditorIngredients(data.ingredients);
         } else {
             invalidateRecipeEditorCache(recipeUrl);
             if (data.recipe) {
@@ -63183,9 +63266,10 @@ async function regenerateRecipeIngredientsSection(button) {
         console.warn("Unable to regenerate recipe ingredients.", err);
         setRecipeEditStatus(err.message || "Unable to regenerate ingredients.", true);
     } finally {
+        setRecipeAiGenerationBusy(false);
         if (button && button.isConnected) {
             button.disabled = false;
-            button.textContent = originalText || "Regenerate Ingredients";
+            button.replaceChildren(...originalContent);
         }
     }
 
@@ -63340,14 +63424,14 @@ async function runRecipeEditorInferenceFollowups() {
 }
 
 async function inferMissingRecipeDetails(button, options = {}) {
+    if (recipeAiGenerationPending) return false;
     const recipeUrl = recipeEditorCurrentUrl();
-    const originalText = button ? button.textContent : "";
+    const originalContent = button ? Array.from(button.childNodes) : [];
     const optionObject = options && typeof options === "object" ? options : {};
-    const previewOnly = recipeInferenceOptionEnabled(optionObject, "previewOnly", recipeInferPreviewEnabled());
+    const requestedPreview = recipeInferenceOptionEnabled(optionObject, "previewOnly", recipeInferPreviewEnabled());
     const overwriteAiFields = recipeInferenceOptionEnabled(optionObject, "overwriteAiFields", recipeInferOverwriteEnabled());
     const statusSubject = String(optionObject.statusSubject || "missing recipe details").trim() || "missing recipe details";
     const restoreText = String(optionObject.restoreText || "Infer Missing Details").trim() || "Infer Missing Details";
-    const applyPreviewToEditor = Boolean(optionObject.applyPreviewToEditor);
     const forceFields = Array.isArray(optionObject.forceFields) ? optionObject.forceFields : [];
 
     if (!recipeUrl) {
@@ -63355,6 +63439,20 @@ async function inferMissingRecipeDetails(button, options = {}) {
         return false;
     }
 
+    if (globalThis.recipeSourceEditor?.beforeSave?.() === false) return false;
+    const payload = collectRecipeEditorPayload();
+    const previewOnly = requestedPreview || recipeEditorHasUnsavedChanges()
+        || (overwriteAiFields && (payload.recipe.ingredients.some(recipeAiProtectedIngredient)
+            || recipeAiHasIllustratedSection(payload.recipe, "instructions")
+            || recipeAiHasIllustratedSection(payload.recipe, "equipment")));
+    const applyPreviewToEditor = Boolean(optionObject.applyPreviewToEditor) || (previewOnly && !requestedPreview);
+    if (overwriteAiFields && !optionObject.forceRecipeNotes && (!previewOnly || applyPreviewToEditor)
+        && !window.confirm(previewOnly
+            ? "Replace existing AI-inferred fields in this draft as well as filling missing details?"
+            : "Fill missing details and save replacements for existing AI-inferred fields?")) return false;
+
+    const snapshot = recipeEditorCurrentSaveSnapshot();
+    setRecipeAiGenerationBusy(true);
     try {
         if (button) {
             button.disabled = true;
@@ -63362,7 +63460,6 @@ async function inferMissingRecipeDetails(button, options = {}) {
         }
         setRecipeEditStatus(`${previewOnly ? "Previewing" : "Inferring"} ${statusSubject}...`);
 
-        const payload = collectRecipeEditorPayload();
         const response = await fetch("/api/recipe/infer_missing_details", {
             method: "POST",
             headers: {
@@ -63398,9 +63495,28 @@ async function inferMissingRecipeDetails(button, options = {}) {
         }
 
         syncOpenAiUsageDashboardFromResponse(data);
+        if ((!previewOnly || applyPreviewToEditor) && recipeEditorCurrentSaveSnapshot() !== snapshot) {
+            setRecipeEditStatus(previewOnly
+                ? "The draft changed during generation. Your edits were kept. Try again to preview changes."
+                : "Inferred details saved. The editor kept your newer changes. Review them before saving.", true);
+            return false;
+        }
+        const keptSections = [];
         if (previewOnly && applyPreviewToEditor && data.recipe) {
+            // Apply only the fields the server inferred, keeping unrelated local edits.
+            const preview = { ...data.recipe, ...payload.recipe, ...collectRecipeEditorCategoryValues() };
+            for (const field of data.would_update_fields || data.updated_fields || []) {
+                if (!Object.hasOwn(data.recipe, field)) continue;
+                if (recipeAiHasIllustratedSection(payload.recipe, field)) {
+                    keptSections.push(field);
+                    continue;
+                }
+                preview[field] = field === "ingredients"
+                    ? keepRecipeAiIngredientDetails(data.recipe.ingredients, payload.recipe.ingredients)
+                    : data.recipe[field];
+            }
             populateRecipeEditor(
-                data.recipe,
+                preview,
                 data.recipe.source_url || data.recipe_url || recipeUrl,
                 { preserveSavedState: true },
             );
@@ -63417,6 +63533,7 @@ async function inferMissingRecipeDetails(button, options = {}) {
         const followupResult = previewOnly ? null : await runRecipeEditorInferenceFollowups();
         const message = [
             recipeInferenceSummary(data),
+            keptSections.length ? "Kept the existing " + keptSections.join(" and ") + " to preserve images." : "",
             previewOnly && applyPreviewToEditor && data.recipe ? "Preview loaded in the editor. Save Recipe to keep it." : "",
             followupResult ? recipeEditorInferenceFollowupSummary(followupResult) : "",
         ].filter(Boolean).join(" ");
@@ -63426,9 +63543,11 @@ async function inferMissingRecipeDetails(button, options = {}) {
         console.warn("Unable to infer missing recipe details.", err);
         setRecipeEditStatus(err.message || "Unable to infer missing recipe details.", true);
     } finally {
+        setRecipeAiGenerationBusy(false);
         if (button) {
             button.disabled = false;
-            button.textContent = originalText || restoreText;
+            if (originalContent.length) button.replaceChildren(...originalContent);
+            else button.textContent = restoreText;
         }
     }
 
@@ -63436,10 +63555,9 @@ async function inferMissingRecipeDetails(button, options = {}) {
 }
 
 function rerunRecipePredictionFromMenu(button) {
-    applyRecipeEditorInferenceOptions({
-        overwriteAiFields: true,
-        previewOnly: true,
-    });
+    if (recipeAiGenerationPending || !window.confirm(
+        "Regenerate this recipe in the editor? This replaces recipe notes and AI-inferred details and fills missing fields. Review the result before saving."
+    )) return false;
     closeRecipeEditRowMenus();
     return inferMissingRecipeDetails(button, {
         overwriteAiFields: true,

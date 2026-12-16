@@ -18,6 +18,108 @@ body[data-recipe-edit-compact="true"] .recipe-edit-header-actions :is(.recipe-ed
 body[data-recipe-edit-compact="true"] .recipe-edit-header-actions .recipe-edit-header-save:not(:disabled) {
     border-color: var(--app-primary); background: var(--app-primary-soft); color: var(--app-primary-hover);
 }
+body[data-recipe-edit-compact="true"] .recipe-edit-ai-tools {
+    display: flex;
+    flex: none;
+    margin: 0;
+}
+#recipeEditAiToolsButton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 38px;
+    padding: 0 12px;
+    margin: 0;
+    background: var(--recipe-editor-surface);
+    border: 1px solid var(--recipe-editor-border);
+    border-radius: 7px;
+    color: var(--app-primary-hover);
+    font-size: 12px;
+    font-weight: 750;
+    white-space: nowrap;
+}
+#recipeEditAiToolsButton:is(:hover, [aria-expanded="true"], [aria-busy="true"]) {
+    background: var(--app-primary-soft);
+    border-color: var(--app-primary);
+}
+#recipeEditAiToolsButton :is(.app-icon-svg, .recipe-edit-inline-icon) { width: 16px; min-width: 0; height: 16px; }
+#recipeEditAiToolsButton :is(.app-icon-svg, .recipe-edit-inline-icon):last-child { width: 12px; height: 12px; }
+#recipeEditAiToolsButton[aria-expanded="true"] > :last-child { transform: rotate(180deg); }
+#recipeEditAiToolsMenu:not([hidden]) {
+    display: grid;
+    position: fixed;
+    width: min(282px, calc(100vw - 16px));
+    min-width: 0;
+    max-height: calc(100dvh - 16px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
+    gap: 2px;
+    padding: 6px;
+    border: 1px solid var(--app-border-strong);
+    border-radius: 10px;
+    background: var(--app-surface);
+    box-shadow: 0 10px 30px rgb(0 0 0 / 20%);
+}
+#recipeEditAiToolsMenu [role="separator"] {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--app-border);
+}
+#recipeEditAiToolsMenu button {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    width: 100%;
+    height: auto;
+    min-height: 40px;
+    margin: 0;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 6px;
+    color: var(--app-text);
+    background: transparent;
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+    line-height: 1.4;
+    white-space: normal;
+}
+#recipeEditAiToolsMenu :is(.app-icon-svg, .recipe-edit-inline-icon) {
+    width: 17px; min-width: 0; height: 17px; flex: none; color: var(--app-primary-hover);
+}
+#recipeEditAiToolsMenu button:enabled:is(:hover, :focus-visible) { background: var(--app-primary-soft); }
+#recipeEditAiToolsMenu button:disabled { opacity: .55; cursor: wait; }
+#recipeEditAiToolsButton:focus-visible, #recipeEditAiToolsMenu button:focus-visible {
+    outline: 2px solid var(--app-focus);
+    outline-offset: -2px;
+}
+
+@media (max-width: 767px) {
+    #recipeEditAiToolsButton { min-height: 42px; }
+}
+@media (max-width: 732px) {
+    #recipeEditForm .recipe-edit-header-actions { gap: 4px; }
+    #recipeEditForm .recipe-edit-header-actions :is(.recipe-edit-preview-button, .recipe-edit-header-pdf-button),
+    #recipeEditAiToolsButton { width: 40px; padding-inline: 0; gap: 0; }
+    #recipeEditForm .recipe-edit-header-actions :is(.recipe-edit-preview-button, .recipe-edit-header-pdf-button) span,
+    #recipeEditAiToolsButton > :not(:first-child) { display: none; }
+    #recipeEditForm .recipe-edit-header-actions :is(.recipe-edit-header-cancel, .recipe-edit-header-save) {
+        min-width: 0; padding-inline: 7px;
+    }
+}
+@media (min-width: 375px) and (max-width: 420px) {
+    #recipeEditSaveButton > svg { display: none; }
+}
+@media (max-width: 374px) {
+    #recipeEditForm .recipe-edit-header-actions { gap: 3px; }
+    #recipeEditForm .recipe-edit-header-actions .recipe-edit-header-save { width: 40px; }
+    #recipeEditSaveButton [data-recipe-edit-save-label] {
+        position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
+    }
+}
 body[data-recipe-edit-compact="true"] .recipe-edit-compact-summary {
     display: grid; grid-template-columns: 140px minmax(240px, 1fr) auto;
     align-items: center; gap: 18px; min-height: 168px; padding: 12px;

@@ -575,6 +575,7 @@
                 <div class="recipe-edit-header-actions">
                     <button type="button"
                             class="recipe-edit-preview-button"
+                            aria-label="Preview Recipe" title="Preview Recipe"
                             onclick="return previewRecipeFromEditor(this)">
                         {{ shell.svg_icon("eye") }}
                         <span>Preview Recipe</span>
@@ -1911,6 +1912,7 @@
                                 <div class="overflow-menu-section">
                                     <div class="overflow-menu-section-title">Ingredients</div>
                                     <button type="button"
+                                            data-recipe-ai-action="ingredients"
                                             onclick="return regenerateRecipeIngredientsSection(this)">
                                         Regenerate Ingredients
                                     </button>

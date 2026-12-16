@@ -5,6 +5,108 @@ function revealRecipeEditControlPanel(control) {
     if (panel) setRecipeEditActiveTab(panel.dataset.recipeEditTabPanel);
 }
 
+function initRecipeEditAiTools() {
+    const preview = document.querySelector(".recipe-edit-header-actions .recipe-edit-preview-button");
+    const assistant = document.querySelector(".recipe-edit-ai-assistant-card");
+    if (!preview || !assistant) return;
+
+    // Build the tools with the standalone editor so cached page templates work too.
+    if (!document.querySelector("#recipeEditAiToolsButton")) {
+        const tools = [
+            ["infer", "sparkles", "Infer Missing Details"],
+            ["recipe", "pot", "Regenerate Recipe"],
+            ["ingredients", "basket", "Regenerate Ingredients"],
+            ["description", "document", "Regenerate Description"],
+            ["report", "chart", "AI Quality Report"],
+            ["settings", "settings", "Advanced AI Settings"],
+        ];
+        preview.setAttribute("aria-label", "Preview Recipe");
+        preview.insertAdjacentHTML("beforebegin", `
+            <div class="recipe-edit-section-menu-wrap recipe-edit-ai-tools">
+                <button type="button" id="recipeEditAiToolsButton"
+                        aria-label="AI Tools" title="AI Tools" aria-haspopup="menu"
+                        aria-controls="recipeEditAiToolsMenu" aria-expanded="false">
+                    ${recipeEditSvgIcon("sparkles")}
+                    <span>AI Tools</span>
+                    ${recipeEditSvgIcon("chevron-down")}
+                </button>
+                <div id="recipeEditAiToolsMenu" class="recipe-edit-row-menu recipe-edit-section-menu"
+                     role="menu" aria-labelledby="recipeEditAiToolsButton" hidden>
+                    ${tools.map(([action, icon, label]) => `
+                        ${action === "report" ? '<div role="separator"></div>' : ''}
+                        <button type="button" role="menuitem" tabindex="-1" data-ai-tool="${action}">
+                            ${recipeEditSvgIcon(icon)}
+                            <span${action === "description" ? " data-recipe-description-ai-label" : ""}>${label}</span>
+                        </button>
+                    `).join("")}
+                </div>
+            </div>`);
+    }
+    const trigger = document.querySelector("#recipeEditAiToolsButton");
+    const menu = document.querySelector("#recipeEditAiToolsMenu");
+
+    const items = () => Array.from(menu.querySelectorAll('[role="menuitem"]:enabled'));
+    const show = (event, last = false) => {
+        if (menu.hidden) toggleRecipeEditSectionMenu(trigger, event);
+        const options = items();
+        options[last ? options.length - 1 : 0]?.focus();
+    };
+    const close = () => {
+        closeRecipeEditRowMenus();
+        trigger.focus({ preventScroll: true });
+    };
+    trigger.addEventListener("click", event => menu.hidden ? show(event) : close());
+    trigger.addEventListener("keydown", event => {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") show(event, event.key === "ArrowUp");
+    });
+    menu.addEventListener("keydown", event => {
+        // The floating menu is portaled to the body. Resume tab order at its trigger.
+        if (event.key === "Tab" || event.key === "Escape") {
+            if (event.key === "Escape") event.preventDefault();
+            event.stopPropagation();
+            close();
+            return;
+        }
+        const options = items();
+        const index = options.indexOf(document.activeElement);
+        const next = {
+            ArrowDown: (index + 1) % options.length,
+            ArrowUp: (index + options.length - 1) % options.length,
+            Home: 0,
+            End: options.length - 1,
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        options[next]?.focus();
+    });
+    menu.addEventListener("click", event => {
+        const item = event.target.closest("[data-ai-tool]");
+        if (!item || item.disabled) return;
+        close();
+        const action = item.dataset.aiTool;
+        if (action === "settings") {
+            setRecipeEditActiveTab("recipeinformation");
+            assistant.open = true;
+            assistant.querySelector(".recipe-edit-ai-advanced").open = true;
+            const firstSetting = assistant.querySelector(".recipe-edit-ai-overwrite-toggle input");
+            requestAnimationFrame(() => {
+                firstSetting.focus({ preventScroll: true });
+                firstSetting.scrollIntoView({ block: "center", behavior: "instant" });
+            });
+        } else if (action === "report") {
+            openRecipeEditAiAnalysis(document.getElementById("recipeEditAiAnalysisButton"), trigger);
+        } else if (action === "description") {
+            regenerateRecipeDescription(trigger);
+        } else if (action === "infer") {
+            inferMissingRecipeDetails(item);
+        } else if (action === "recipe") {
+            rerunRecipePredictionFromMenu(item);
+        } else if (action === "ingredients") {
+            regenerateRecipeIngredientsSection(item);
+        }
+    });
+}
+
 function organizeRecipeEditCompactSections() {
     if (!recipeEditorStandalonePageIsActive()
         || document.body.dataset.recipeEditCompactSectionsOrganized === "1") return false;
@@ -106,6 +208,7 @@ function organizeRecipeEditCompactSections() {
         sidebar.hidden = true;
     }
     document.body.dataset.recipeEditCompactSectionsOrganized = "1";
+    initRecipeEditAiTools();
     initRecipeEditTabs();
     return true;
 }
