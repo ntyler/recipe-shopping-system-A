@@ -7933,7 +7933,8 @@ def save_editable_recipe(original_url, payload, require_existing=False):
             parent_item=item,
         )
     recipe_data = migrate_recipe_ingredient_options(recipe_data)
-    normalize_extracted_equipment_fields(recipe_data)
+    # An empty equipment list from the editor can be a deliberate deletion.
+    normalize_extracted_equipment_fields(recipe_data, infer_missing="equipment" not in payload)
     log_recipe_pdf_fields("save_editable_recipe:before_write", recipe_data)
     with recipe_source_edits.save_documents(recipe_data, source_edits, recipe_archive_pdf_path(source_url)) as upload:
         recipe_data = save_recipe_output_with_requirements(

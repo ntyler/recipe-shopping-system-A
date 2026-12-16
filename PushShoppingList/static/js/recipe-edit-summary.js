@@ -80,7 +80,7 @@ function syncRecipeEditCompactSummary() {
 
 function positionRecipeSummaryEditor(panel, trigger) {
     const anchor = trigger.getBoundingClientRect();
-    const header = trigger.closest(".recipe-edit-compact-summary").getBoundingClientRect();
+    const header = trigger.closest(".recipe-edit-compact-summary, .recipe-preview-metrics").getBoundingClientRect();
     const viewport = window.visualViewport;
     const x = viewport?.offsetLeft || 0;
     const y = viewport?.offsetTop || 0;
@@ -158,7 +158,7 @@ function recipeSummaryEditorBody(key) {
     return '<div class="summary-difficulties"></div>';
 }
 
-function openRecipeSummaryEditor(trigger, key, label, fieldId) {
+function openRecipeSummaryEditor(trigger, key, label, fieldId, onClose) {
     const field = document.getElementById(fieldId);
     const form = document.getElementById("recipeEditForm");
     if (!field || !form || form.dataset.saving === "true") return;
@@ -261,6 +261,7 @@ function openRecipeSummaryEditor(trigger, key, label, fieldId) {
         trigger.setAttribute("aria-expanded", "false");
         trigger.removeAttribute("aria-controls");
         if (restoreFocus) trigger.focus({preventScroll: true});
+        onClose?.(cancel);
         return true;
     }
 

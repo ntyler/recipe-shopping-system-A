@@ -47849,6 +47849,7 @@ function showRecipeEditorValidationErrors(errors, options = {}) {
     }));
     summary.hidden = false;
 
+    if (typeof integratedRecipePreview !== "undefined" && integratedRecipePreview?.quick) return;
     const firstErrorControl = safeErrors.map(error => error.control).find(Boolean);
     if (typeof revealRecipeEditControlPanel === "function") revealRecipeEditControlPanel(firstErrorControl);
     const optionRow = firstErrorControl && firstErrorControl.closest
@@ -48174,7 +48175,8 @@ function updateRecipeEditorSavedIdentity(identity = {}, submittedPayload = {}, o
         }
         if (recipeEditorStandalonePageIsActive()) {
             document.body.dataset.recipeEditUrl = savedSourceUrl;
-            window.history.replaceState(window.history.state, "", recipeEditPageUrl(savedSourceUrl));
+            const previewHash = window.history.state?.recipePreview ? "#recipe-preview" : "";
+            window.history.replaceState(window.history.state, "", recipeEditPageUrl(savedSourceUrl) + previewHash);
         }
     }
     if (savedRecipeId) {
@@ -48938,6 +48940,7 @@ async function uploadRecipeCoverImage(input) {
         rememberRecipeEditorCoverImageAsSaved();
         setRecipeEditStatus("Title image updated. Save Recipe to keep any other edits.");
         showRecipeQuantityUpdatedMessage("", "", "", "Recipe title image updated.");
+        return true;
     } catch (err) {
         console.warn("Unable to upload recipe title image.", err);
         setRecipeEditStatus(err.message || "Unable to upload title image.", true);
@@ -49054,6 +49057,7 @@ async function generateRecipeCoverImage(button) {
         rememberRecipeEditorCoverImageAsSaved();
         setRecipeEditStatus("Title image generated. Save Recipe to keep any other edits.");
         showRecipeQuantityUpdatedMessage("", "", "", "Recipe title image generated.");
+        return true;
     } catch (err) {
         const timedOut = err && err.name === "AbortError";
         const message = timedOut
@@ -49128,6 +49132,7 @@ async function removeRecipeCoverImage(button) {
         }
         setRecipeEditStatus("Title image removed.");
         showRecipeQuantityUpdatedMessage("", "", "", "Recipe title image removed.");
+        return true;
     } catch (err) {
         console.warn("Unable to remove recipe title image.", err);
         setRecipeEditStatus(err.message || "Unable to remove title image.", true);
@@ -61442,6 +61447,8 @@ function addRecipeInstructionRow(value = "", stepNumber = null) {
     const recipeUrl = recipeEditorCurrentUrl();
     const row = document.createElement("div");
     row.className = "recipe-edit-text-row recipe-edit-instruction-row";
+    // Keep step metadata attached to the row across text edits and reordering.
+    row.recipeStepMetadata = typeof value === "object" && value ? {...value} : {};
     if (isNewBlankRow) {
         row.dataset.recipeInstructionNew = "true";
     }
@@ -62633,7 +62640,8 @@ async function saveRecipeEditor(event) {
         }
 
         submittedSnapshot = recipeEditorCurrentSaveSnapshot(form);
-        const shouldSaveCategories = recipeEditCategoryValuesChanged();
+        const cookbookMove = form.dataset.pendingCookbookId;
+        const shouldSaveCategories = recipeEditCategoryValuesChanged() || Boolean(cookbookMove);
         const pdfSaveChoice = await recipePdfSaveChoiceForPayload(payload.recipe);
         if (pdfSaveChoice === "cancel") {
             setRecipeEditStatus("Save canceled. Your changes are still on this page.");
@@ -62755,6 +62763,11 @@ async function saveRecipeEditor(event) {
             throw new Error("Estimate per serving basis is required before creating the recipe PDF.");
         }
 
+        if (cookbookMove) {
+            followUpStage = "moving the recipe to its cookbook";
+            await moveRecipeUrlToCookbook(sourceUrl, cookbookMove);
+            delete form.dataset.pendingCookbookId;
+        }
         if (shouldSaveCategories) {
             followUpStage = "saving cookbook categories";
             updateRecipeSaveProgressItem(categoryProgressIndex, "running", "Saving...");
@@ -62869,6 +62882,8 @@ async function saveRecipeEditor(event) {
         setRecipeEditorSavingState(currentForm, false);
     }
 
+    // Programmatic saves need to distinguish validation/cancel from a committed write.
+    if (!event && coreSaveSucceeded) return {sourceUrl: savedIdentity.source_url, recipe: recipeForEditor};
     return false;
 }
 
@@ -64677,6 +64692,7 @@ function collectRecipeInstructionRows() {
             const stepNumber = Math.max(1, parseFloat(stepInput ? stepInput.value : "") || index + 1);
 
             return {
+                metadata: row.recipeStepMetadata,
                 id: values.id || "",
                 instruction_id: values.instruction_id || "",
                 step_id: values.step_id || "",
@@ -64692,6 +64708,8 @@ function collectRecipeInstructionRows() {
         .filter(item => item.text)
         .sort((a, b) => (a.stepNumber - b.stepNumber) || (a.originalIndex - b.originalIndex))
         .map(item => ({
+            ...item.metadata,
+            text: item.text,
             id: item.id,
             instruction_id: item.instruction_id,
             step_id: item.step_id,
@@ -66601,6 +66619,7 @@ async function uploadRecipeDetailImage(input) {
         applyRecipeImageProgressItem(doneItem);
         publishRecipeImageProgressItem(doneItem);
         showRecipeQuantityUpdatedMessage("", "", "", "Recipe image updated.");
+        return true;
     } catch (err) {
         const failedItem = recipeImageProgressItemFromPanel(panel, kind, "failed", {
             message: err.message || "Unable to upload this image.",
@@ -66666,6 +66685,7 @@ async function removeRecipeDetailImage(button) {
 
         setRecipeImagePanelRemoved(panel, kind);
         showRecipeQuantityUpdatedMessage("", "", "", "Recipe image removed.");
+        return true;
     } catch (err) {
         setRecipeImagePanelFailed(panel, err.message || "Unable to remove this image.");
     }
@@ -66728,6 +66748,7 @@ async function generateRecipeStepImage(button) {
         });
         applyRecipeImageProgressItem(doneItem);
         publishRecipeImageProgressItem(doneItem);
+        return true;
     } catch (err) {
         const timedOut = err && err.name === "AbortError";
         const message = timedOut
@@ -66804,6 +66825,7 @@ async function generateRecipeEquipmentImage(button) {
         });
         applyRecipeImageProgressItem(doneItem);
         publishRecipeImageProgressItem(doneItem);
+        return true;
     } catch (err) {
         const timedOut = err && err.name === "AbortError";
         const message = timedOut
@@ -68282,7 +68304,8 @@ function bindRecipeTaskChecks() {
             });
         }
 
-        if (text && text.dataset.recipeTaskTextToggleBound !== "1") {
+        // In Quick Edit the text edits the row. Only its checkbox tracks prep.
+        if (text && !taskRow.dataset.quickKind && text.dataset.recipeTaskTextToggleBound !== "1") {
             text.dataset.recipeTaskTextToggleBound = "1";
             text.tabIndex = 0;
             text.setAttribute("role", "button");
@@ -68305,7 +68328,9 @@ function bindRecipeTaskChecks() {
 function syncRecipeTaskCheckedState(checkbox, text) {
     if (text) {
         text.classList.toggle("checked-item-text", checkbox.checked);
-        text.setAttribute("aria-pressed", checkbox.checked ? "true" : "false");
+        if (!text.closest("[data-quick-kind]") || text.getAttribute("role") === "button") {
+            text.setAttribute("aria-pressed", checkbox.checked ? "true" : "false");
+        }
     }
 }
 

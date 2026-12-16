@@ -3317,6 +3317,12 @@ def add_equipment_used_to_instructions(instructions, equipment):
         if not isinstance(step, dict):
             continue
 
+        # A user's explicit selection (including none) takes precedence over
+        # matches in the instruction text. Drop references to removed tools.
+        if step.get("equipment_used_manual") is True and isinstance(step.get("equipment_used"), list):
+            step["equipment_used"] = [name for name in equipment_names if name in step["equipment_used"]]
+            continue
+
         instruction = step.get("instruction", "")
         used = []
 
@@ -10932,7 +10938,7 @@ def normalize_extracted_recipe_identity(json_data):
         json_data["display_name"] = recipe_title
 
 
-def normalize_extracted_equipment_fields(json_data):
+def normalize_extracted_equipment_fields(json_data, *, infer_missing=True):
     instructions = json_data.get("instructions", [])
 
     if not isinstance(instructions, list):
@@ -10940,7 +10946,7 @@ def normalize_extracted_equipment_fields(json_data):
 
     existing_equipment = json_data.get("equipment", [])
 
-    if not existing_equipment:
+    if infer_missing and not existing_equipment:
         json_data["equipment"] = infer_equipment_from_instructions(instructions)
 
     add_equipment_used_to_instructions(instructions, json_data.get("equipment", []))

@@ -36,6 +36,14 @@ function recipePreviewStatus(message, error = false) {
     target.setAttribute('role', error ? 'alert' : 'status');
 }
 
+function recipePreviewDraft(collected = collectRecipeEditorPayload()) {
+    const categories = collectRecipeEditorCategoryValues();
+    return {...(recipeEditOriginalSnapshot || {}), ...collected.recipe, ...categories,
+        recipe_categories: categories, course: categories.meal_type,
+        source_url: globalThis.recipeSourceEditor?.read('document_source_url') ?? collected.recipe.source_url,
+        cookbook_name: document.getElementById('recipeEditCookbookField')?.dataset.currentCookbookName || ''};
+}
+
 async function openIntegratedRecipePreview({history = true} = {}) {
     if (integratedRecipePreview) return;
     const form = document.getElementById('recipeEditForm');
@@ -55,9 +63,7 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         .map(node => ({node, hidden: node.hidden, inert: node.inert}));
     const state = integratedRecipePreview = {
         url: collected.original_url,
-        draft: {...(recipeEditOriginalSnapshot || {}), ...collected.recipe,
-            ...collectRecipeEditorCategoryValues(),
-            cookbook_name: document.getElementById('recipeEditCookbookField')?.dataset.currentCookbookName || ''},
+        draft: recipePreviewDraft(collected),
         options: {scale: currentRecipeEditScaleMultiplier(), ...loadRecipePreviewPreferences(), text_size: 'normal', nutrition_mode: 'per_serving'},
         hidden, page, trigger: document.activeElement, title: document.title,
         contentLabel: content.getAttribute('aria-label'), scroll: content.scrollTop,
@@ -91,6 +97,15 @@ async function openIntegratedRecipePreview({history = true} = {}) {
             <p class="recipe-preview-status" data-preview-plans-status role="status" aria-live="polite"></p>
             <div data-preview-planned-meals></div>
         </section>`;
+    if (recipeEditorStandalonePageIsActive() && document.body.dataset.isGuestDemo !== 'true'
+        && form.querySelector('[data-recipe-edit-save]') && !form.matches('[aria-readonly="true"], [data-read-only="true"]')) {
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.dataset.previewAction = 'edit';
+        edit.innerHTML = recipeEditSvgIcon('edit') + 'Quick Edit';
+        edit.disabled = true;
+        page.querySelector('[data-preview-action="back"]').after(edit);
+    }
     syncRecipePreviewOptions();
     page.querySelector('[data-preview-breadcrumb]').textContent = state.draft.display_name || state.draft.recipe_title || 'Recipe';
     page.addEventListener('click', handleRecipePreviewClick);
@@ -117,6 +132,10 @@ async function openIntegratedRecipePreview({history = true} = {}) {
 function closeIntegratedRecipePreview({history = true} = {}) {
     const state = integratedRecipePreview;
     if (!state) return;
+    if (state.quick && !state.quick.leave()) {
+        if (!history) window.history.pushState({recipePreview: true}, '', '#recipe-preview');
+        return;
+    }
     integratedRecipePreview = null;
     state.abort?.abort();
     state.mealsAbort?.abort();
@@ -140,7 +159,7 @@ async function refreshIntegratedRecipePreview() {
     const requestId = ++state.requestId;
     state.projectionReady = false;
     state.page.querySelector('.recipe-preview-card').setAttribute('aria-busy', 'true');
-    state.page.querySelectorAll('[data-preview-action="pdf"], [data-preview-action="print"], [data-preview-action="shopping"]').forEach(button => { button.disabled = true; });
+    state.page.querySelectorAll('[data-preview-action="pdf"], [data-preview-action="print"], [data-preview-action="shopping"], [data-preview-action="edit"]').forEach(button => { button.disabled = true; });
     try {
         const response = await fetch('/api/recipe_preview', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(recipePreviewRequest(state)), signal: state.abort.signal});
         const data = await response.json();
@@ -158,6 +177,8 @@ async function refreshIntegratedRecipePreview() {
         state.page.querySelector('[data-preview-action="pdf"]').disabled = Boolean(state.pdfBusy);
         state.page.querySelector('[data-preview-action="print"]').disabled = false;
         state.page.querySelector('[data-preview-action="shopping"]').disabled = Boolean(state.shoppingBusy);
+        const edit = state.page.querySelector('[data-preview-action="edit"]');
+        if (edit) edit.disabled = false;
     } catch (error) {
         if (error.name !== 'AbortError' && integratedRecipePreview === state) recipePreviewStatus(error.message, true);
     } finally {
@@ -189,6 +210,7 @@ function renderIntegratedRecipePreview(state) {
     updateSharedRatingControl(state.page.querySelector('[data-shared-rating-control]'), currentRecipeRating());
     setRecipeFavoriteButtonState(state.page.querySelector('[data-recipe-favorite]'), favorite);
     syncRecipePreviewOptions();
+    state.quick?.decorate();
     bindRecipeTaskChecks();
     syncRecipePreviewChoiceChecks(state.page);
 }
@@ -412,10 +434,11 @@ async function handleRecipePreviewChange(event) {
             const values = fieldValuesFromRow(row);
             return values.ingredient || values.original_text;
         });
-        const row = rows.find(row => {
+        let row = rows.find(row => {
             const values = fieldValuesFromRow(row);
             return String(values.ingredient_requirement_id || values.recipe_ingredient_id || values.row_id || values.id || '') === requirementId;
         }) || rows[state.model.ingredient_groups.findIndex(group => group.requirement_id === requirementId)];
+        if (state.quick && row) row = state.quick.editableIngredient(row);
         // Reuse the editor handler so parent/default/preferred flags and all
         // ingredient views agree, including legacy rows without explicit IDs.
         if (!applyRecipeIngredientOptionSelection(row, optionId)) {
@@ -426,7 +449,9 @@ async function handleRecipePreviewChange(event) {
         state.draft.ingredients = collectRecipeIngredientRows();
         state.selections = {...state.selections, [requirementId]: optionId};
         await refreshIntegratedRecipePreview();
-        if (integratedRecipePreview === state && state.projectionReady) recipePreviewStatus('Default bundle updated. Use Back to Editor, then Save Recipe to keep this change.');
+        if (integratedRecipePreview === state && state.projectionReady) recipePreviewStatus(state.quick
+            ? 'Default bundle updated. Save Changes to keep it.'
+            : 'Default bundle updated. Use Back to Editor, then Save Recipe to keep this change.');
         return;
     }
     if (event.target.matches('[data-preview-choice-check]')) {
@@ -485,6 +510,18 @@ async function handleRecipePreviewClick(event) {
     }
     switch (button.dataset.previewAction) {
         case 'back': return closeIntegratedRecipePreview();
+        case 'edit':
+            if (state.quick || state.notesBusy || !state.projectionReady) return;
+            button.disabled = true;
+            try {
+                const {startQuickEdit} = await import('./recipe-preview-edit.js');
+                if (integratedRecipePreview === state) await startQuickEdit(state);
+            } catch (error) {
+                recipePreviewStatus(error.message || 'Could not open Quick Edit.', true);
+            } finally {
+                button.disabled = false;
+            }
+            return;
         case 'meal-plan': return openRecipePreviewMealPanel();
         case 'remove-batch': return removeRecipePreviewBatch(button);
         case 'refresh-meals': return refreshRecipePreviewMeals();
@@ -496,7 +533,7 @@ async function handleRecipePreviewClick(event) {
             button.closest('[data-preview-note-row]').remove();
             syncRecipePreviewNotesDraft();
             break;
-        case 'save-notes': return saveRecipePreviewNotes();
+        case 'save-notes': if (!state.quick) return saveRecipePreviewNotes(); break;
         case 'favorite': return toggleRecipeFavorite(button, event);
         case 'less': case 'more': {
             const input = state.page.querySelector('#recipePreviewServings');

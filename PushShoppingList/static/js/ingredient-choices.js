@@ -52,6 +52,11 @@ function writeRecipeChoiceGroups(row, groups, defaultId) {
     const list = container?.querySelector('[data-ingredient-substitution-list]');
     if (!list) return;
     defaultId = groups.some(group => group.id === defaultId) ? defaultId : groups[0]?.id;
+    // The resolver maps legacy original:<requirement> IDs to the original
+    // option. Moving that option must not transfer its identity to another.
+    const original = groups.find(group => group.values.some(value => value.option_type === 'original')) || groups[0];
+    const originalId = row.querySelector('[data-original-option-id]');
+    if (originalId && original) originalId.value = original.id;
     const source = recipeIngredientDirectField(row, 'source_text');
     if (source && !source.value) source.value = recipeChoiceLabel(row);
     recipeChoiceSetField(row, 'default_option_id', defaultId);
@@ -63,7 +68,7 @@ function writeRecipeChoiceGroups(row, groups, defaultId) {
             alternative_id: group.id,
             alternative_order: groupIndex,
             alternative_component_order: componentIndex,
-            option_type: groupIndex === 0 ? 'original' : 'recipe_choice',
+            option_type: group === original ? 'original' : 'recipe_choice',
             recipe_authored: true,
             is_default: group.id === defaultId,
             preferred: group.id === defaultId,
@@ -167,7 +172,7 @@ function renderRecipeIngredientChoicesView() {
     recipeChoicesRendering = true;
     try {
         const rows = recipeEditIngredientRows();
-        const choices = rows.filter(row => recipeChoiceGroups(row).length);
+        const choices = panel.previewChoiceRow ? [panel.previewChoiceRow] : rows.filter(row => recipeChoiceGroups(row).length);
         const standard = rows.filter(row => !recipeChoiceGroups(row).length
             && recipeIngredientRecipeViewHasContent(fieldValuesFromRow(row), []));
         panel.dataset.standardLayout ||= loadIngredientSectionLayout('standard');
