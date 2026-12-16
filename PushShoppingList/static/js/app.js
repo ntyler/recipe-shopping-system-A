@@ -4017,6 +4017,9 @@ function globalAppSearchOptionUrl(form, result) {
             }
             if (url.pathname === "/recipe/edit") {
                 url.searchParams.delete("user_id");
+                if (result.trackingGroup === "recipes" && !url.hash) {
+                    url.hash = "recipe-preview";
+                }
             }
         }
         return url.origin === window.location.origin
@@ -4450,7 +4453,14 @@ function globalAppSearchOpenResult(form, index) {
             return false;
         }
     }
-    window.location.assign(globalAppSearchOptionUrl(form, result));
+    const destination = globalAppSearchOptionUrl(form, result);
+    if (destination === window.location.pathname + window.location.search + "#recipe-preview"
+        && recipeEditorStandalonePageIsActive() && typeof openIntegratedRecipePreview === "function") {
+        // A fragment-only navigation would skip the recipe page's startup handler.
+        openIntegratedRecipePreview();
+    } else {
+        window.location.assign(destination);
+    }
     return false;
 }
 
@@ -26184,14 +26194,23 @@ async function openRecipeEditor(button, options = {}) {
     initRecipeEditContextPanels();
     rememberRecipeEditorReturnState(button, url);
     recipeEditInferenceContext = {};
+    // Direct previews need the editor's draft, but should never flash the editor.
+    let previewLoading;
+    if (recipeEditorStandalonePageIsActive() && window.location.hash === "#recipe-preview") {
+        previewLoading = document.createElement("p");
+        previewLoading.className = "recipe-preview-status";
+        previewLoading.setAttribute("role", "status");
+        previewLoading.textContent = "Loading recipe preview…";
+        modal.before(previewLoading);
+        modal.classList.add("is-loading-preview");
+    }
     setRecipeEditStatus("Loading recipe...");
     modal.classList.add("open");
     modal.setAttribute("aria-hidden", "false");
     document.body.classList.add("modal-open");
     document.body.classList.add("recipe-editor-open");
-    await waitForNextPaint();
-
     try {
+        await waitForNextPaint();
         const recipe = await fetchRecipeEditorData(url);
         populateRecipeEditor(recipe, url);
         requestAnimationFrame(updateRecipeEditStickyOffsets);
@@ -26231,6 +26250,11 @@ async function openRecipeEditor(button, options = {}) {
         console.warn("Unable to open recipe editor.", err);
         setRecipeEditStatus("Unable to load recipe.", true);
         return false;
+    } finally {
+        if (previewLoading) {
+            previewLoading.remove();
+            modal.classList.remove("is-loading-preview");
+        }
     }
 }
 

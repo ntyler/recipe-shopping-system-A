@@ -1,4 +1,5 @@
 /* Integrated recipe reading surface; UI sizes stay fixed when reading text changes. */
+#recipeEditModal.is-loading-preview { visibility: hidden; }
 body.recipe-preview-active #appContent > [hidden], body.recipe-preview-active #recipeEditModal { display: none !important; }
 body.recipe-preview-active { overflow: auto; }
 .recipe-preview-page { width: 100%; min-width: 0; color: var(--app-text); padding-bottom: 24px; }

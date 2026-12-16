@@ -735,6 +735,66 @@ def seed_search_recipe_output(root, slug, *, favorite=False, **fields):
     return url, path
 
 
+def test_recipe_search_opens_preview_before_showing_the_editor(monkeypatch, tmp_path):
+    from test_ingredient_image_lightbox import run_browser
+
+    monkeypatch.setenv("SHOPPING_APP_DURABLE_DATA_BACKEND", "json")
+    app, user_data = configured_app(monkeypatch, tmp_path)
+    url, _ = seed_search_recipe_output(user_data / "user-one", "tomato-soup", favorite=True,
+                                       ingredients=[{"ingredient": "Tomato"}], instructions=[{"instruction": "Stir."}])
+    with app.test_client() as client:
+        sign_in(client, "user-one")
+        cookie = client.get_cookie(app.config["SESSION_COOKIE_NAME"])
+    scenario = r"""
+const {chromium} = require(process.argv[1]);
+const assert = require('node:assert/strict');
+const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+(async () => {
+    const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
+    try {
+        const base = process.argv[2], page = await browser.newPage(), errors = [];
+        page.on('pageerror', e => errors.push(e.message));
+        await page.context().addCookies([{...cookie, url:base}]);
+        await page.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+        await page.goto(base + '/search?viewer_user_id=user-one&q=tomato&type=recipes');
+        const link = page.locator('.global-search-result-row').filter({hasText:'Tomato Soup'}).first();
+        const target = new URL(await link.getAttribute('href'), base);
+        assert.equal(target.hash, '#recipe-preview');
+        assert.equal(target.searchParams.get('url'), url);
+        const search = page.locator('[data-app-global-search]');
+        await search.fill('Tomato Soup');
+        const result = page.locator('[data-global-search-result]').filter({hasText:'Tomato Soup'}).first();
+        assert.equal(new URL(await result.getAttribute('href'), base).href, target.href);
+        let release;
+        const loading = new Promise(resolve => release = resolve);
+        await page.route('**/api/recipe?*', async route => {await loading; await route.continue();}, {times:1});
+        await result.click();
+        await page.getByText('Loading recipe preview…', {exact:true}).waitFor();
+        const editor = page.locator('#recipeEditModal');
+        assert(await editor.isHidden());
+        release();
+        const preview = page.locator('#recipePreviewPage');
+        const ready = () => preview.locator('.recipe-preview-card[aria-busy=false] h1').filter({hasText:'Tomato Soup'}).waitFor();
+        await ready();
+        assert(await editor.isHidden());
+        assert(await preview.getByRole('button', {name:'Quick Edit'}).isVisible());
+        assert.equal(await page.locator('#appContent').evaluate(el => el.scrollTop), 0);
+        await preview.getByRole('button', {name:'Back to Editor'}).click();
+        await page.waitForURL(u => !u.hash);
+        assert(await editor.isVisible());
+        await search.fill('Tomato Soup');
+        await result.waitFor();
+        await search.press('ArrowDown');
+        await search.press('Enter');
+        await ready();
+        assert.equal(page.url(), target.href);
+        console.log(JSON.stringify(errors));
+    } finally { await browser.close(); }
+})().catch(e => {console.error(e); process.exit(1);});
+"""
+    assert run_browser(app, scenario, {"cookie": {"name": cookie.key, "value": cookie.value}, "url": url}) == []
+
+
 def test_favorite_search_browses_only_canonical_saved_favorites_without_unrelated_entities(monkeypatch, tmp_path):
     from PushShoppingList.services import global_search_service
 
