@@ -585,8 +585,15 @@ export async function startQuickEdit(state) {
     const {signal} = controller;
     let saving = false;
     const activeDialog = () => document.querySelector('dialog.preview-edit-dialog[open]');
-    const cancel = action('Cancel', () => { if (!saving) finish(false); });
-    const save = action('Save Changes', commit, 'check', 'Save Changes');
+    function actionLabel(text) {
+        const label = document.createElement('span');
+        label.className = 'recipe-preview-action-label';
+        label.textContent = text;
+        return label;
+    }
+    const cancel = action('Cancel', () => { if (!saving) finish(false); }, 'x', actionLabel('Cancel'));
+    const saveLabel = actionLabel('Save Changes');
+    const save = action('Save Changes', commit, 'check', saveLabel);
     save.classList.add('is-primary');
     trigger.hidden = true;
     trigger.after(cancel,save);
@@ -652,7 +659,7 @@ export async function startQuickEdit(state) {
             .filter(change => change.index >= 0);
         saving = true;
         page.inert = true;
-        save.textContent = 'Saving…';
+        saveLabel.textContent = 'Saving…';
         let saved = false;
         let message = '';
         try {
@@ -686,7 +693,7 @@ export async function startQuickEdit(state) {
             if (saved) await finish(true, message);
             else {
                 hideRecipeSaveProgressOverlay();
-                save.innerHTML = recipeEditSvgIcon('check') + 'Save Changes';
+                saveLabel.textContent = 'Save Changes';
                 status.scrollIntoView({block:'nearest'});
             }
         }

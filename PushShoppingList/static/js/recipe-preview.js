@@ -44,6 +44,67 @@ function recipePreviewDraft(collected = collectRecipeEditorPayload()) {
         cookbook_name: document.getElementById('recipeEditCookbookField')?.dataset.currentCookbookName || ''};
 }
 
+function bindRecipePreviewHeading(content, page) {
+    const heading = page.querySelector('.recipe-preview-heading');
+    const mobile = window.matchMedia('(max-width: 700px)');
+    const twoRows = window.matchMedia('(max-width: 600px)');
+    const controller = new AbortController();
+    const {signal} = controller;
+    const collapseAt = 80;
+    const reversal = 24;
+    let compact = false;
+    let anchor = 0;
+    let frame = 0;
+
+    function setCompact(next) {
+        if (next === compact) return;
+        compact = next;
+        // Reserve the full height before changing layout, even at the end of the page.
+        if (compact) {
+            heading.style.setProperty('--preview-expanded-height', heading.offsetHeight + 'px');
+        } else {
+            heading.style.removeProperty('--preview-expanded-height');
+        }
+        heading.classList.toggle('is-compact', compact);
+    }
+
+    function clampScroll(value) {
+        return Math.max(0, Math.min(value, content.scrollHeight - content.clientHeight));
+    }
+
+    function update() {
+        frame = 0;
+        if (!mobile.matches) return;
+        // Ignore iOS bounce and clamp the turning point when Quick Edit shortens the page.
+        const top = clampScroll(content.scrollTop);
+        if (compact) {
+            anchor = Math.max(clampScroll(anchor), top);
+            if (top > collapseAt - reversal && anchor - top < reversal) return;
+        } else {
+            anchor = Math.min(anchor, top);
+            if (top < collapseAt || top - anchor < reversal) return;
+        }
+        setCompact(!compact);
+        anchor = top;
+    }
+
+    function resetLayout() {
+        setCompact(false);
+        anchor = clampScroll(content.scrollTop);
+        if (mobile.matches && anchor >= collapseAt) setCompact(true);
+    }
+
+    content.addEventListener('scroll', () => {
+        if (mobile.matches && !frame) frame = requestAnimationFrame(update);
+    }, {passive: true, signal});
+    mobile.addEventListener('change', resetLayout, {signal});
+    twoRows.addEventListener('change', resetLayout, {signal});
+    return () => {
+        controller.abort();
+        cancelAnimationFrame(frame);
+    };
+}
+
 async function openIntegratedRecipePreview({history = true} = {}) {
     if (integratedRecipePreview) return;
     const form = document.getElementById('recipeEditForm');
@@ -78,7 +139,11 @@ async function openIntegratedRecipePreview({history = true} = {}) {
     if (history) window.history.pushState({recipePreview: true}, '', '#recipe-preview');
     page.innerHTML = `<div class="recipe-preview-heading">
         <nav aria-label="Breadcrumb"><a href="/#currentRecipeUrlLogCard">Recipes</a><span>/</span><span data-preview-breadcrumb></span><span>/</span><strong>Recipe Preview</strong></nav>
-        <div class="recipe-preview-actions"><button type="button" data-preview-action="back">${recipePreviewIcon('back')}Back to Editor</button><button type="button" data-preview-action="pdf" disabled>${recipePreviewIcon('pdf')}Download PDF</button><button type="button" data-preview-action="print" class="is-primary" disabled>${recipePreviewIcon('print')}Print</button></div>
+        <div class="recipe-preview-actions">
+            <button type="button" data-preview-action="back">${recipePreviewIcon('back')}<span class="recipe-preview-action-label">Back to Editor</span></button>
+            <button type="button" data-preview-action="pdf" disabled>${recipePreviewIcon('pdf')}<span class="recipe-preview-action-label">Download PDF</span></button>
+            <button type="button" data-preview-action="print" class="is-primary" disabled>${recipePreviewIcon('print')}<span class="recipe-preview-action-label">Print</span></button>
+        </div>
         </div>
         <div class="recipe-preview-options" aria-label="Preview options">
             <div class="recipe-preview-visibility"><label><input type="checkbox" data-preview-option="show_image" checked>Recipe image</label><label><input type="checkbox" data-preview-option="show_nutrition" checked>Nutrition</label><label><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label><label><input type="checkbox" data-preview-option="print_notes">Print Notes</label></div>
@@ -102,10 +167,14 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         const edit = document.createElement('button');
         edit.type = 'button';
         edit.dataset.previewAction = 'edit';
-        edit.innerHTML = recipeEditSvgIcon('edit') + 'Quick Edit';
+        edit.innerHTML = recipeEditSvgIcon('edit') + '<span class="recipe-preview-action-label">Quick Edit</span>';
         edit.disabled = true;
         page.querySelector('[data-preview-action="back"]').after(edit);
     }
+    page.querySelectorAll('.recipe-preview-actions button').forEach(button => {
+        button.title = button.querySelector('.recipe-preview-action-label').textContent;
+        button.setAttribute('aria-label', button.title);
+    });
     syncRecipePreviewOptions();
     page.querySelector('[data-preview-breadcrumb]').textContent = state.draft.display_name || state.draft.recipe_title || 'Recipe';
     page.addEventListener('click', handleRecipePreviewClick);
@@ -124,6 +193,7 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         }
     });
     content.scrollTop = 0;
+    state.disposeHeading = bindRecipePreviewHeading(content, page);
     document.querySelector('[data-app-main-shell]')?.scrollTo(0, 0);
     page.querySelector('[data-preview-action="back"]').focus({preventScroll: true});
     await Promise.all([refreshIntegratedRecipePreview(), refreshRecipePreviewMeals(state)]);
@@ -139,6 +209,7 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     integratedRecipePreview = null;
     state.abort?.abort();
     state.mealsAbort?.abort();
+    state.disposeHeading();
     state.hidden.forEach(({node, hidden, inert}) => { node.hidden = hidden; node.inert = inert; });
     state.page.remove();
     document.body.classList.remove('recipe-preview-active');

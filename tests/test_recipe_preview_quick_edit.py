@@ -48,23 +48,71 @@ def test_preview_header_stays_below_toolbar_in_both_modes(monkeypatch, tmp_path)
     run_quick_edit(monkeypatch, tmp_path, r"""
         const content = page.locator('#appContent');
         const heading = preview.locator('.recipe-preview-heading');
-        for (const width of [1440, 1151, 820, 500, 390, 320]) {
+        const scrollTo = y => content.evaluate(async (el, y) => {
+            el.scrollTop = y;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }, y);
+        await page.emulateMedia({reducedMotion: 'reduce'});
+        for (const width of [1440, 1151, 820, 768, 700, 430, 390, 375, 320]) {
             await page.setViewportSize({width, height: 720});
-            await content.evaluate(el => el.scrollTop = 300);
+            await scrollTo(0);
             const top = (await content.boundingBox()).y;
-            const checkHeader = async () => {
+            const mobile = width <= 700;
+            const checkHeader = async (compact, editing) => {
                 const box = await heading.boundingBox();
                 assert.equal(box.y, top);
-                assert(await heading.locator('nav').isVisible());
+                assert.equal(await heading.locator('nav').isVisible(), !compact);
                 assert(await heading.evaluate(el => el.scrollWidth <= el.clientWidth));
-                assert((await preview.locator('.recipe-preview-options').boundingBox()).y < top);
+                const actions = await heading.locator('button:visible').evaluateAll(buttons => buttons.map(button => {
+                    const {y, width, height} = button.getBoundingClientRect();
+                    return {name: button.getAttribute('aria-label'), title: button.title, y, width, height,
+                        icon: button.querySelector('svg')?.getBoundingClientRect().width,
+                        label: button.querySelector('.recipe-preview-action-label').getClientRects().length > 0};
+                }));
+                assert.deepEqual(actions.map(a => a.name), ['Back to Editor',
+                    ...(editing ? ['Cancel','Save Changes'] : ['Quick Edit']), 'Download PDF', 'Print']);
+                assert(actions.every(a => a.name === a.title && a.label === !compact));
+                if (compact) {
+                    assert(box.height >= 52 && box.height <= 60);
+                    assert(actions.every(a => a.y === actions[0].y && a.width >= 44 && a.height >= 44 && a.icon > 0));
+                }
                 return box.height;
             };
-            const editHeight = await checkHeader();
+            const expanded = await checkHeader(false, true);
+            const options = preview.locator('.recipe-preview-options');
+            const start = (await options.boundingBox()).y;
+            if (width === 390) {
+                await scrollTo(79);
+                await checkHeader(false, true);
+                await scrollTo(80);
+                await checkHeader(true, true);
+            }
+            await scrollTo(300);
+            const editHeight = await checkHeader(mobile, true);
+            assert.equal((await options.boundingBox()).y, start - 300);
+            assert((await options.boundingBox()).y < top);
             await render('Cancel', heading);
-            assert.equal(await checkHeader(), editHeight);
+            assert.equal(await checkHeader(mobile, false), editHeight);
+            await scrollTo(290);
+            await checkHeader(mobile, false);
+            await scrollTo(270);
+            assert.equal(await checkHeader(false, false), expanded);
+            await scrollTo(280);
+            await checkHeader(false, false);
+            await scrollTo(310);
+            await checkHeader(mobile, false);
+            if (width === 390) await scrollTo(10000);
             await render('Quick Edit', heading);
-            assert.equal(await checkHeader(), editHeight);
+            assert.equal(await checkHeader(mobile, true), editHeight);
+            if (width === 390) {
+                // Switching modes can shorten the document and clamp the scroll position.
+                await scrollTo(10000);
+                await render('Cancel', heading);
+                await checkHeader(true, false);
+                await scrollTo(0);
+                await checkHeader(false, false);
+                await render('Quick Edit', heading);
+            }
         }
         await page.emulateMedia({media:'print'});
         assert(await heading.isHidden());
