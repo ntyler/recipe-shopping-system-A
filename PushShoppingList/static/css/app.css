@@ -82251,7 +82251,7 @@ body.recipe-edit-standalone-page .recipe-edit-info-panel-organized
 body.recipe-edit-standalone-page .recipe-edit-info-panel-organized
     [data-recipe-edit-category-field="custom_categories"] {
     --recipe-edit-compact-multiselect-min-width: 0;
-    --recipe-edit-compact-multiselect-max-width: 320px;
+    --recipe-edit-compact-multiselect-max-width: 100%;
 }
 
 body.recipe-edit-standalone-page .recipe-edit-info-panel-organized
@@ -82792,6 +82792,12 @@ body.recipe-edit-standalone-page .recipe-edit-info-panel-organized .recipe-edit-
     background: transparent !important;
     color: var(--app-text);
     box-shadow: none;
+}
+
+body.recipe-edit-standalone-page .recipe-edit-info-panel-organized
+    .recipe-edit-custom-categories-field .recipe-edit-multiselect-control {
+    gap: 8px 10px;
+    padding: 8px;
 }
 
 body.recipe-edit-standalone-page .recipe-edit-multiselect-chips {
