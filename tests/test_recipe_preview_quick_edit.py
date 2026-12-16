@@ -12,15 +12,16 @@ from test_ingredient_image_lightbox import run_browser
 from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_save_storage, seed_recipe
 
 
-def run_quick_edit(monkeypatch, tmp_path, scenario):
+def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
+                   instructions=None, equipment=None):
     configure_recipe_save_storage(monkeypatch, tmp_path)
-    url = "https://example.test/quick-edit"
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
     ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
     seed_recipe(url, recipe_title="Corn Spoon Bread", description="Original", servings="12 servings",
-                ingredients=ingredients, equipment=[{"equipment": "oven"}, {"equipment": "whisk"}],
-                instructions=[{"instruction": "Preheat oven.", "time": "5 min", "equipment_used": ["oven"]},
-                              {"instruction": "Mix ingredients."}], prep_time="5 min", cook_time="40 min")
+                ingredients=ingredients, nutrition=nutrition or {},
+                equipment=equipment or [{"equipment": "oven"}, {"equipment": "whisk"}],
+                instructions=instructions or [{"instruction": "Preheat oven.", "time": "5 min", "equipment_used": ["oven"]},
+                                              {"instruction": "Mix ingredients."}], prep_time="5 min", cook_time="40 min")
     app = create_app({"TESTING": True})
 
     @app.get("/test-quick-edit")
@@ -43,6 +44,69 @@ def test_preview_quick_edit_cancel_and_save(monkeypatch, tmp_path):
     assert saved["recipe_notes"][0]["items"] == ["Serve warm."]
 
 
+def test_preview_header_stays_below_toolbar_in_both_modes(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        const content = page.locator('#appContent');
+        const heading = preview.locator('.recipe-preview-heading');
+        for (const width of [1440, 1151, 820, 500, 390, 320]) {
+            await page.setViewportSize({width, height: 720});
+            await content.evaluate(el => el.scrollTop = 300);
+            const top = (await content.boundingBox()).y;
+            const checkHeader = async () => {
+                const box = await heading.boundingBox();
+                assert.equal(box.y, top);
+                assert(await heading.locator('nav').isVisible());
+                assert(await heading.evaluate(el => el.scrollWidth <= el.clientWidth));
+                assert((await preview.locator('.recipe-preview-options').boundingBox()).y < top);
+                return box.height;
+            };
+            const editHeight = await checkHeader();
+            await render('Cancel', heading);
+            assert.equal(await checkHeader(), editHeight);
+            await render('Quick Edit', heading);
+            assert.equal(await checkHeader(), editHeight);
+        }
+        await page.emulateMedia({media:'print'});
+        assert(await heading.isHidden());
+    """)
+
+
+def test_preview_step_details(monkeypatch, tmp_path):
+    text = ("Preheat the oven to 350°F. Grease a 2 quart or 9-inch baking dish with butter. "
+            "Combine the cornmeal, flour, sugar, baking powder, and salt in a small mixing bowl and whisk to combine.")
+    saved = run_quick_edit(monkeypatch, tmp_path, STEP_DETAILS, equipment=[
+        {"equipment": "mixing bowl"}, {"equipment": "oven", "equipment_id": "oven-1"}, {"equipment": "whisk"},
+    ], instructions=[
+        {"instruction": text, "instruction_id": "prep-1", "equipment_used": ["oven"], "source_note": "retain"},
+        {"instruction": "Bake for 36–40 minutes.", "section": "Finish", "temperature": "medium heat"},
+    ])
+    bake, prep = saved["instructions"]
+    assert prep["instruction"] == text
+    assert prep["instruction_id"] == "prep-1"
+    assert prep["source_note"] == "retain"
+    assert prep["section"] == "Prep the pan"
+    assert prep["temperature"] == "350°F"
+    assert not prep.get("time")
+    assert set(prep["ingredients_used"]) == {"butter", "yellow cornmeal", "all-purpose flour", "sugar",
+                                             "baking powder", "kosher salt"}
+    assert set(prep["equipment_used"]) == {"oven", "mixing bowl", "whisk", "baking dish"}
+    assert prep["equipment_used_manual"]
+    assert bake["time"] == "36–40 min"
+    assert bake["temperature"] == "medium heat"
+    assert bake["section"] == "Finish"
+    assert len(saved["ingredients"]) == 10
+    assert any(item.get("equipment_id") == "oven-1" for item in saved["equipment"])
+    assert len(ingredient_requirement(saved["ingredients"][7], 7)["options"]) == 2
+
+
+def test_step_detection_draft_and_ambiguous_matches(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, STEP_DRAFT,
+                           equipment=[{"equipment": "oven", "equipment_image_url": "/static/images/menu-order-icon.svg"},
+                                      {"equipment": "whisk"}])
+    assert len(saved["ingredients"]) == 10
+    assert len(saved["instructions"]) == 2
+
+
 def test_preview_quick_edit_bundles(monkeypatch, tmp_path):
     saved = run_quick_edit(monkeypatch, tmp_path, BUNDLES)
     butter, corn = (ingredient_requirement(saved["ingredients"][i], i) for i in (7, 9))
@@ -62,6 +126,44 @@ def test_preview_quick_edit_bundles(monkeypatch, tmp_path):
     assert butter["options"][2]["items"][0]["unit"] == "tablespoon"
     assert not butter["options"][2]["items"][0]["optional"]
     assert [item["ingredient"] for item in corn["options"][0]["items"]] == ["onion", "corn"]
+
+
+def test_quick_nutrition_round_trip(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, NUTRITION, {
+        "serving_basis": "per serving", "calories": "240 kcal", "carbohydrates": "32 g", "protein": "4 g",
+        "fat": "12 g", "sodium": "330 mg", "saturated_fat": "7 g", "sugar": 0,
+        "_row_metadata": {"calories": {"nutrition_id": "energy-row", "origin": "imported"}},
+        "other": [{"label": "My custom amount", "value": "0.123456789123456 mg", "id": "other-1"}],
+    })["nutrition"]
+    assert saved["serving_basis"] == "per serving"
+    assert saved["calories"] == "260 kcal"
+    assert saved["protein"] == "6.25 g"
+    assert saved["carbohydrates"] == "30 g"
+    assert saved["fat"] == "11.5 g"
+    assert saved["sugar"] == "0"
+    assert saved["sodium"] == "0.31 g"
+    assert "saturated_fat" not in saved
+    assert saved["_row_metadata"]["calories"]["nutrition_id"] == "energy-row"
+    assert saved["_row_metadata"]["calories"]["origin"] == "imported"
+    extra = {item["label"]: item for item in saved["other"]}
+    assert extra["My custom amount"]["id"] == "other-1"
+    assert extra["My custom amount"]["value"] == "0.123456789123456 mg"
+    assert extra["Custom mineral"]["value"] == "5 mg"
+    assert extra["Custom mineral"]["nutrition_group"] == "Vitamins & minerals"
+
+
+def test_quick_nutrition_empty_and_whole_recipe_basis(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, EMPTY_NUTRITION)["nutrition"]
+    assert saved["serving_basis"] == "whole recipe"
+    assert saved["calories"] == "3000 kcal"
+    assert saved["fiber"] == "0.6 g"
+
+
+def test_quick_nutrition_manual_recipe(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, MANUAL_NUTRITION, url="manual://quick-edit")["nutrition"]
+    assert saved["calories"] == "240 kcal"
+    assert saved["protein"] == "0 g"
+    assert "fat" not in saved
 
 
 START = r"""
@@ -178,6 +280,296 @@ SCENARIO = r"""
         await click('Back to Editor');
         await preview.waitFor({state:'detached'});
         assert.equal(await page.locator('#recipeEditDisplayName').inputValue(), 'Updated spoon bread');
+"""
+
+STEP_DRAFT = r"""
+        page.setDefaultTimeout(8000);
+        await click('Add step');
+        const step = page.locator('.step-dialog[open]');
+        const nested = page.locator('dialog.preview-edit-dialog[open]:not(.step-dialog)');
+        const check = name => step.getByRole('checkbox',{name,exact:true});
+        const field = name => step.locator('[name="'+name+'"]');
+        assert.equal(await step.locator('h2').innerText(),'Step 3 Details');
+        await step.locator('.step-thumbnail img').first().waitFor();
+        assert(await step.locator('.step-thumbnail img').first().evaluate(img=>img.naturalWidth>0));
+        await field('instruction').fill('Whisk eggs, flour and milk. Bake at 350 degrees Fahrenheit for 10 minutes.');
+        await click('Add Ingredient',step);
+        await nested.locator('[name=ingredient]').fill('rice flour');
+        await click('Done',nested);
+        await check('rice flour').uncheck();
+        await click('Detect Step Details',step);
+        await click('Accept All',step);
+        assert(await check('egg').isChecked());
+        assert.equal(await check('all-purpose flour').isChecked(),false);
+        assert.equal(await check('rice flour').isChecked(),false);
+        assert.equal(await field('temperature').inputValue(),'350');
+        assert.equal(await field('time').inputValue(),'10');
+        await field('timeUnit').selectOption('sec');
+        assert.equal(await field('time').inputValue(),'600');
+        await click('Detect Step Details',step);
+        await click('Use rice flour',step);
+        await click('Add milk',step);
+        assert.equal(await nested.locator('[name=quantity]').inputValue(),'');
+        await click('Done',nested);
+        await render('Done',step);
+        const added = row('step',2);
+        assert.match(await added.innerText(), /egg, rice flour, milk/);
+        await render('Move ingredient down',row('ingredient',0));
+        assert.match(await added.innerText(), /egg, rice flour, milk/);
+        await click('Edit step temperature',added);
+        const inline = added.locator('.step-inline-editor');
+        await inline.locator('[name=temperature]').fill('400');
+        await click('Confirm step temperature',added);
+        assert.match(await added.innerText(),/400°F/);
+        page.once('dialog',d=>d.accept());
+        await render('Delete equipment',row('equipment',1));
+        assert.match(await added.innerText(),/Add equipment/);
+        await render('Cancel');
+        assert.equal(await snapshot(),draft);
+        assert.equal(saves,0);
+"""
+
+STEP_DETAILS = r"""
+        page.setDefaultTimeout(8000);
+        const modal = page.locator('dialog.step-dialog[open]');
+        const nested = page.locator('dialog.preview-edit-dialog[open]:not(.step-dialog)');
+        const check = name => modal.getByRole('checkbox',{name,exact:true});
+        const measure = key => modal.locator('[name="'+key+'"]');
+        const edit = (n=0) => click('Edit step',row('step',n));
+        const detect = () => click('Detect Step Details',modal);
+        await edit();
+        assert.equal(await modal.locator('h2').innerText(),'Step 1 Details');
+        const text = await measure('instruction').inputValue();
+        assert(await check('oven').isChecked());
+        assert.equal(await modal.locator('[name=ingredients_used]').count(),10);
+        assert.match(await modal.innerText(),/3\/4 cup/);
+        assert.match(await modal.innerText(),/Ingredient choice/);
+        for (const width of [1920,820,390,320,1440]) {
+            await page.setViewportSize({width,height:900});
+            assert(await modal.evaluate(el=>el.scrollWidth <= el.clientWidth && el.querySelector('footer').getBoundingClientRect().bottom <= innerHeight));
+        }
+        await measure('temperature').fill('375');
+        await detect();
+        await click('Accept All',modal);
+        assert.equal(await measure('temperature').inputValue(),'375');
+        await click('Replace Temperature',modal);
+        assert.equal(await measure('temperature').inputValue(),'350');
+        await measure('temperatureUnit').selectOption('°C');
+        assert(Math.abs(Number(await measure('temperature').inputValue())-176.67)<0.01);
+        await measure('temperatureUnit').selectOption('°F');
+        assert.equal(await measure('temperature').inputValue(),'350');
+        await click('Add Ingredient',modal);
+        await nested.locator('[name=ingredient]').fill('vanilla');
+        await click('Done',nested);
+        assert(await check('vanilla').isChecked());
+        await click('Cancel',modal);
+        assert.equal(await snapshot(),draft);
+        await edit();
+        await measure('instruction').fill('Discard with Escape');
+        await measure('instruction').press('Escape');
+        await modal.waitFor({state:'hidden'});
+        await edit();
+        assert.equal(await measure('instruction').inputValue(),text);
+        await click('Close',modal);
+        assert.equal(await snapshot(),draft);
+        await edit();
+        await detect();
+        await click('Accept butter',modal);
+        assert(await check('butter').isChecked());
+        await click('Accept All',modal);
+        assert.equal(await measure('time').inputValue(),'');
+        assert.equal(await measure('section').inputValue(),'Preparation');
+        assert.equal(await modal.locator('[name=ingredients_used]:checked').count(),6);
+        assert.equal(await modal.locator('[name=equipment_used]:checked').count(),3);
+        assert.equal(await check('baking dish').count(),0);
+        await click('Add baking dish',modal);
+        assert.equal(await nested.getByLabel('Equipment').inputValue(),'baking dish');
+        await click('Done',nested);
+        assert(await check('baking dish').isChecked());
+        await render('Done',modal);
+        assert.match(await row('step').innerText(),/350°F/);
+        await click('Edit step section',row('step'));
+        await row('step').locator('[name=section]').fill('Prep the pan');
+        await row('step').locator('[name=section]').press('Enter');
+        await click('Edit step time',row('step'));
+        await row('step').locator('[name=time]').fill('5');
+        await row('step').locator('[name=time]').press('Escape');
+        await click('Edit step ingredients',row('step'));
+        await dialog.getByRole('searchbox').fill('egg');
+        await click('Select All',dialog);
+        assert.equal(await dialog.locator('[name=ingredients_used]:checked').count(),7);
+        await click('Clear All',dialog);
+        await render('Done',dialog);
+        await edit(1);
+        await detect();
+        await click('Accept All',modal);
+        assert.equal(await measure('section').inputValue(),'Finish');
+        assert.equal(await measure('time').inputValue(),'36–40');
+        await click('Dismiss All',modal);
+        await render('Done',modal);
+        await render('Move step down',row('step'));
+        await page.emulateMedia({media:'print'});
+        assert.equal(await preview.locator('.step-quick-details:visible').count(),0);
+        assert.match(await row('step',1).innerText(), /350°F/);
+        await page.emulateMedia({media:'screen'});
+        assert.equal(saves,0);
+        await click('Save Changes');
+        await click('Save Without PDF',page);
+        await preview.locator('[data-preview-action="edit"]:visible').waitFor();
+        await ready();
+        assert.equal(saves,1);
+        await page.reload();
+        await ready();
+        assert.match(await preview.locator('.recipe-preview-instructions').innerText(),/Prep the pan/);
+        assert.equal(await preview.locator('.step-quick-details').count(),0);
+        await render('Quick Edit');
+        await edit(1);
+        assert(await check('baking dish').isChecked());
+        assert(await check('yellow cornmeal').isChecked());
+        await click('Cancel',modal);
+        await render('Cancel');
+"""
+
+
+NUTRITION_CONTROLS = r"""
+        page.setDefaultTimeout(10000);
+        const section = preview.locator('.recipe-preview-nutrition');
+        const form = section.locator('.quick-nutrient-editor');
+        const amount = form.locator('[name=amount]');
+        const tile = label => section.locator('.recipe-preview-nutrient-grid > div').filter({hasText:label});
+        const value = label => tile(label).locator('strong').innerText();
+        const setAmount = async (label, number, unit) => {
+            await click('Edit ' + label);
+            await amount.fill(number);
+            if (unit) await form.locator('select').selectOption(unit);
+            await Promise.all([page.waitForResponse(r => r.url() === base + '/api/recipe_preview'), amount.press('Enter')]);
+            await ready();
+        };
+        const commit = async () => {
+            await click('Save Changes');
+            await click('Save Without PDF', page);
+            await preview.locator('[data-preview-action="edit"]:visible').waitFor();
+            await ready();
+            assert.equal(saves, 1);
+            assert.equal(await section.locator('.quick-action').count(), 0);
+        };
+"""
+
+NUTRITION = NUTRITION_CONTROLS + r"""
+        assert.equal(await value('Calories'), '240 kcal');
+        await tile('Calories').locator('strong').click();
+        for (const invalid of ['-8','1..3','NaN','']) {
+            await amount.fill(invalid);
+            await amount.press('Enter');
+            assert(await form.locator('[role=alert]').isVisible());
+        }
+        await amount.press('Escape');
+        assert.equal(await snapshot(), draft);
+        await setAmount('Protein','4.75');
+        await render('Whole recipe');
+        assert.equal(await value('Protein'), '57 g');
+        await click('Edit Servings');
+        await preview.locator('[data-summary-input="recipeEditServingsCount"]').fill('6');
+        await render('Done');
+        assert.equal(await value('Protein'), '28.5 g');
+        await render('Cancel');
+        assert.equal(await snapshot(), draft);
+        assert.equal(saves, 0);
+
+        await render('Quick Edit');
+        await render('Whole recipe');
+        assert.equal(await value('Calories'), '2880 kcal');
+        await setAmount('Calories','3120');
+        await click('Edit My custom amount');
+        await amount.press('Enter');
+        await render('Per serving');
+        assert.equal(await value('Calories'), '260 kcal');
+        await setAmount('Carbohydrates','30');
+        await setAmount('Total fat','11.5');
+        await setAmount('Sodium','0.31','g');
+        await click('Edit nutrition');
+        const bulk = dialog.locator('.quick-grid');
+        const entry = key => bulk.filter({has:page.locator('input[name=name][value="' + key + '"]')}).locator('[name=value]');
+        assert.equal(await entry('calories').inputValue(), '260 kcal');
+        await entry('protein').fill('6.25 g');
+        await render('Done',dialog);
+        assert.equal(await value('Protein'), '6.25 g');
+        await click('Add nutrient to Vitamins & minerals');
+        await dialog.locator('[name=nutrient]').fill('TOTAL-fat');
+        await dialog.locator('[name=amount]').fill('5');
+        await click('Done',dialog);
+        assert.match(await dialog.locator('[role=alert]').innerText(),/already exists/);
+        await dialog.locator('[name=category]').selectOption('Vitamins & minerals');
+        await dialog.locator('[name=nutrient]').fill('Custom mineral');
+        await dialog.locator('[name=unit]').selectOption('mg');
+        await render('Done',dialog);
+        const minerals = section.locator('.recipe-preview-nutrient-group').filter({hasText:'Vitamins & minerals'});
+        assert.match(await minerals.innerText(), /Custom mineral/);
+        page.once('dialog', d => d.dismiss());
+        await click('Delete Saturated fat');
+        assert.match(await section.innerText(), /Saturated fat/);
+        page.once('dialog', d => d.accept());
+        await render('Delete Saturated fat');
+        assert.doesNotMatch(await section.innerText(), /Saturated fat/);
+        for (const width of [320,390,820,1440,1920]) {
+            await page.setViewportSize({width,height:940});
+            await click('Edit Sodium');
+            assert(await section.evaluate(el => el.scrollWidth <= el.clientWidth));
+            await amount.press('Escape');
+        }
+        await page.emulateMedia({media:'print'});
+        assert.equal(await section.locator('.quick-action:visible').count(),0);
+        assert.match(await section.locator('.recipe-preview-print-nutrition').innerText(), /260 kcal/);
+        await page.emulateMedia({media:'screen'});
+        assert.equal(saves,0);
+        await commit();
+        assert.equal(await value('Calories'), '260 kcal');
+        await render('Whole recipe');
+        assert.equal(await value('Calories'), '6240 kcal');
+        await page.reload();
+        await ready();
+        assert.equal(await value('Calories'), '260 kcal');
+        assert.match(await minerals.innerText(), /Custom mineral/);
+        assert.doesNotMatch(await section.innerText(), /Saturated fat/);
+"""
+
+MANUAL_NUTRITION = NUTRITION_CONTROLS + r"""
+        assert.equal(await value('Protein'), 'Not provided');
+        await setAmount('Calories','240');
+        await click('Edit nutrition');
+        await render('Done',dialog);
+        await click('Edit Protein');
+        await amount.fill('0');
+        await page.evaluate(() => {
+            window.print = () => {
+                window.printedNutrition = document.querySelector('.recipe-preview-print-nutrition').textContent;
+            };
+        });
+        await click('Print');
+        await page.waitForFunction(() => window.printedNutrition?.includes('Protein: 0 g'));
+        await commit();
+"""
+
+EMPTY_NUTRITION = NUTRITION_CONTROLS + r"""
+        assert.equal(await value('Calories'), 'Not provided');
+        assert(await section.getByRole('button',{name:'Whole recipe'}).isDisabled());
+        await setAmount('Calories','2880');
+        await click('Edit nutrition');
+        await click('Add serving basis',dialog);
+        await dialog.locator('[name=value]').last().fill('whole recipe');
+        await render('Done',dialog);
+        await render('Per serving');
+        assert.equal(await value('Calories'), '240 kcal');
+        await click('Add nutrient');
+        await dialog.locator('[name=nutrient]').fill('Fiber');
+        await dialog.locator('[name=amount]').fill('.05');
+        await render('Done',dialog);
+        await render('Whole recipe');
+        assert.match(await section.innerText(),/0.6 g/);
+        await render('Per serving');
+        await click('Edit Calories');
+        await amount.fill('250');
+        await commit();
 """
 
 BUNDLES = r"""

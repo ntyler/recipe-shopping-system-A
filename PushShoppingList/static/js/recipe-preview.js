@@ -166,6 +166,7 @@ async function refreshIntegratedRecipePreview() {
         if (!response.ok || !data.ok) throw new Error(data.error || 'Unable to load recipe preview.');
         if (integratedRecipePreview !== state || requestId !== state.requestId) return;
         state.model = data.recipe;
+        applyNutritionGroups(state.model.nutrition_summary, state.draft.nutrition);
         state.selections = data.ingredient_option_selections;
         state.projectionReady = true;
         const nutritionFocus = document.activeElement?.dataset.previewNutritionMode;
@@ -186,6 +187,20 @@ async function refreshIntegratedRecipePreview() {
     }
 }
 
+// Use the server's suggested groups unless the author picked a category.
+// Category overrides travel with the normal nutrition row metadata.
+const recipeNutritionGroups = ['Fats & cholesterol', 'Carbohydrate details', 'Vitamins & minerals', 'Other nutrients'];
+function applyNutritionGroups(summary, rows) {
+    if (!summary || !Array.isArray(rows)) return;
+    const groups = new Map(recipeNutritionGroups.map(label => [label, []]));
+    const custom = new Map(rows.filter(row => groups.has(row.nutrition_group)).map(row => [row.key, row.nutrition_group]));
+    if (!custom.size) return;
+    for (const group of summary.groups) {
+        for (const row of group.rows) groups.get(custom.get(row.key) || group.label).push(row);
+    }
+    summary.groups = [...groups].filter(([,items]) => items.length).map(([label,rows]) => ({label,rows}));
+}
+
 function renderIntegratedRecipePreview(state) {
     const r = state.model;
     const notesOpen = state.page.querySelector('[data-preview-notes]')?.open;
@@ -195,7 +210,7 @@ function renderIntegratedRecipePreview(state) {
     const favorite = document.getElementById('recipeEditFavoriteButton')?.getAttribute('aria-pressed') === 'true';
     state.page.querySelector('.recipe-preview-card').innerHTML = recipePreviewCardHtml(r, {
         url: state.url, notesOpen, expandedChoices, favorite, rating: currentRecipeRating(),
-        recipeNotes: state.draft.recipe_notes, notesBusy: state.notesBusy,
+        recipeNotes: state.draft.recipe_notes, notesBusy: state.notesBusy, editing: Boolean(state.quick),
     });
     const input = state.page.querySelector('#recipePreviewServings');
     const title = state.page.querySelector('.recipe-preview-summary h1');

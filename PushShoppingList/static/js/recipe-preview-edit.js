@@ -1,3 +1,7 @@
+import {action, setInput, dialog, input, area, select, suggestions} from './recipe-preview-edit-controls.js';
+import {setupNutritionEditing} from './recipe-preview-nutrition.js';
+import {createStepEditor} from './recipe-preview-step-editor.js';
+
 /* Quick Edit is an alternate view of the mounted recipe form. Only the
  * unscaled editor rows are writable. The preview projection is for display. */
 const byId = id => document.getElementById(id);
@@ -14,7 +18,6 @@ const rows = kind => {
         recipeIngredientDirectField(row, 'ingredient')?.value.trim() || recipeIngredientDirectField(row, 'original_text')?.value.trim());
     const selector = kind === 'step' ? 'instruction' : kind === 'reflection' ? 'reflection-note' : kind;
     const result = [...byId(lists[kind]).querySelectorAll(`.recipe-edit-${selector}-row`)];
-    if (kind === 'nutrition') return result.filter(row => field(row, 'key').value || field(row, 'value').value);
     return result.filter(row => textField(row)?.value.trim());
 };
 
@@ -82,25 +85,6 @@ function checkpoint(form) {
     };
 }
 
-function action(label, run, icon = '', caption = '') {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'quick-action';
-    button.title = label;
-    button.setAttribute('aria-label', label);
-    if (icon) button.innerHTML = recipeEditSvgIcon(icon);
-    if (!icon || caption) button.append(caption || label);
-    button.addEventListener('click', run);
-    return button;
-}
-
-function setInput(control, value) {
-    if (control.value === value) return;
-    control.value = value;
-    control.dispatchEvent(new Event('input', {bubbles: true}));
-    control.dispatchEvent(new Event('change', {bubbles: true}));
-}
-
 function inlineText(element, control, label, changed, multi = false) {
     const button = action('Edit ' + label, edit, 'edit');
     button.classList.add('quick-pencil');
@@ -151,44 +135,6 @@ function inlineText(element, control, label, changed, multi = false) {
     element.classList.add('quick-text');
     show();
 }
-
-function dialog(title, html, apply, setup) {
-    const box = document.createElement('dialog');
-    box.className = 'preview-edit-dialog';
-    box.setAttribute('aria-labelledby', 'quick-dialog-title');
-    box.innerHTML = `<form><header><h2 id="quick-dialog-title">${esc(title)}</h2>
-        <button type="button" aria-label="Close" data-dismiss>×</button></header>
-        <div class="quick-fields">${html}</div><p role="alert"></p>
-        <footer><button type="button" data-dismiss>Cancel</button><button type="submit" class="is-primary">Done</button></footer></form>`;
-    document.body.append(box);
-    const form = box.querySelector('form');
-    form.querySelectorAll('[data-dismiss]').forEach(button => button.onclick = () => box.close());
-    box.addEventListener('close', () => box.remove(), {once: true});
-    box.addEventListener('keydown', event => {
-        if (event.key === 'Escape') event.stopPropagation();
-    });
-    form.onsubmit = event => {
-        event.preventDefault();
-        const error = apply(Object.fromEntries(new FormData(form)), form);
-        if (error) box.querySelector('[role="alert"]').textContent = error;
-        else box.close();
-    };
-    setup?.(form);
-    box.showModal();
-    form.querySelector('.quick-fields :is(input:not([type=hidden]),textarea,select)')?.focus();
-    return box;
-}
-
-const input = (label, name, value = '', attributes = '') =>
-    `<label>${esc(label)}<input name="${name}" value="${attr(value)}" ${attributes}></label>`;
-const area = (label, name, value = '') =>
-    `<label>${esc(label)}<textarea name="${name}" required rows="3">${esc(value)}</textarea></label>`;
-const select = (label, name, selected, options) =>
-    `<label>${esc(label)}<select name="${name}">${options.map(([key, text]) =>
-        `<option value="${attr(key)}" ${key === selected ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
-const suggestions = (id, options) =>
-    `<datalist id="${id}">${options.map(item => `<option value="${attr(item)}"></option>`).join('')}</datalist>`;
-
 
 function classifications(refresh) {
     const form = byId('recipeEditForm');
@@ -264,46 +210,6 @@ function editAssignment(original, refresh) {
             .map(row => new Option(row.dataset.menuSection)));
         form.elements.book.onchange = update;
         update();
-    });
-}
-
-function editNutrition(refresh) {
-    const html = `<div class="quick-nutrients"></div><button type="button" data-add>Add nutrient</button>`;
-    dialog('Nutrition per original recipe', html, (data, form) => {
-        const pending = [...form.querySelectorAll('.quick-grid')].map(line => ({
-            row: line.sourceRow, key: line.querySelector('input').value.trim(), value: line.querySelectorAll('input')[1].value.trim(),
-        }));
-        if (pending.some(item => !item.key || !item.value)) return 'Enter a name and value for each nutrient.';
-        for (const row of rows('nutrition')) if (!pending.some(item => item.row === row)) row.remove();
-        for (const {row,key,value} of pending) {
-            if (!row) addRecipeNutritionRow({key,value});
-            else {
-                setInput(field(row,'key'), key);
-                setInput(field(row,'value'), value);
-            }
-        }
-        refresh();
-    }, form => {
-        const add = (row, key = '') => {
-            const line = document.createElement('div');
-            line.className = 'quick-grid';
-            line.sourceRow = row;
-            line.innerHTML = input('Nutrient','name',row ? field(row,'key').value : key,'required')
-                + input('Value','value',row ? field(row,'value').value : '', 'required list="quick-basis"');
-            line.append(action('Remove nutrient', () => line.remove(), 'trash'));
-            form.querySelector('.quick-nutrients').append(line);
-            return line;
-        };
-        const list = rows('nutrition');
-        list.forEach(row => add(row));
-        if (!list.some(row => field(row,'key').value === 'serving_basis')) {
-            form.querySelector('[data-add]').after(action('Add serving basis', event => {
-                add(null, 'serving_basis').querySelector('[name=value]').focus();
-                event.currentTarget.remove();
-            }));
-        }
-        form.insertAdjacentHTML('beforeend',suggestions('quick-basis',['per serving','whole recipe']));
-        form.querySelector('[data-add]').onclick = () => add().querySelector('input').focus();
     });
 }
 
@@ -412,8 +318,11 @@ function editChoices(original, refresh, newChoice) {
     return box;
 }
 
-function updateStepReferences(kind, previous, next) {
+function updateStepReferences(kind, previous, next, sourceRow) {
     if (!previous || previous === next || !['equipment','ingredient'].includes(kind)) return;
+    // The saved references are names. A second row may still use this name.
+    if (rows(kind).some(row => row !== sourceRow && (kind === 'equipment'
+        ? textField(row).value : recipeIngredientDirectField(row,'ingredient')?.value) === previous)) return;
     const key = kind === 'equipment' ? 'equipment_used' : 'ingredients_used';
     for (const step of rows('step')) {
         const meta = step.recipeStepMetadata;
@@ -429,7 +338,7 @@ function editIngredient(row, refresh) {
     if (row && recipeChoiceGroups(row).length) return editChoices(row, refresh);
     const item = row ? collectRecipeIngredientRows()[rows('ingredient').indexOf(row)] : {};
     return ingredientDialog(row ? 'Edit ingredient' : 'Add ingredient', item, data => {
-        if (row) updateStepReferences('ingredient', recipeIngredientDirectField(row,'ingredient').value, item.ingredient);
+        if (row) updateStepReferences('ingredient', recipeIngredientDirectField(row,'ingredient').value, item.ingredient,row);
         const result = row ? editableIngredient(row,item) : addRecipeIngredientRow(item);
         if (data.choices) editChoices(result, refresh, item);
         else refresh();
@@ -466,7 +375,7 @@ function ingredientDialog(title, item, apply, {component = false, bundleName = '
             if (item.optional !== optional) item.section = item.optional ? 'optional' : 'main';
             canonicalRecipeIngredientAmountForSave(item);
         }
-        apply(data);
+        return apply(data);
     }, form => {
         const control = form.elements.ingredient;
         let timer;
@@ -612,55 +521,26 @@ function decorateBundles(line, row, refresh, url, orders) {
     }, 'plus', 'Add Bundle'));
 }
 
-function editStep(row, refresh) {
-    const meta = row?.recipeStepMetadata || {};
-    const references = (name,label,items) => {
-        const current = Array.isArray(meta[name]) ? meta[name] : [];
-        const values = [...new Set([...items,...current.filter(v => typeof v === 'string')].filter(Boolean))];
-        if (!values.length) return '';
-        return `<fieldset class="quick-references"><legend>${label}</legend>${values.map(value =>
-            `<label class="quick-check"><input type="checkbox" name="${name}" value="${attr(value)}" ${current.includes(value) ? 'checked' : ''}>${esc(value)}</label>`).join('')}</fieldset>`;
-    };
-    return dialog(row ? 'Step details' : 'Add step',
-        area('Instruction','instruction',row ? textField(row).value : '')
-        + input('Section','section',meta.section || '')
-        + '<div class="quick-grid">' + input('Time','time',meta.time || '')
-        + input('Temperature','temperature',meta.temperature || '') + '</div>'
-        + references('equipment_used','Equipment',collectRecipeEquipmentRows().map(item => item.equipment))
-        + references('ingredients_used','Ingredients',collectRecipeIngredientRows().map(item => item.ingredient)),
-    (data,form) => {
-        const text = data.instruction.trim();
-        if (!text) return 'Enter an instruction.';
-        const target = row || addRecipeInstructionRow(text);
-        setInput(textField(target), text);
-        const updated = {...meta};
-        for (const key of ['section','time','temperature']) {
-            if (data[key].trim() !== String(meta[key] || '')) updated[key] = data[key].trim() || null;
-        }
-        for (const key of ['equipment_used','ingredients_used']) {
-            const previous = Array.isArray(meta[key]) ? meta[key] : [];
-            const selected = new FormData(form).getAll(key);
-            if (key === 'equipment_used' && (selected.some(v => !previous.includes(v)) || previous.some(v => !selected.includes(v)))) {
-                updated.equipment_used_manual = true;
-            }
-            if (selected.length || previous.length) updated[key] = [...previous.filter(v => typeof v !== 'string'), ...selected];
-        }
-        target.recipeStepMetadata = updated;
-        reindex('step');
-        refresh();
+function addStepItem(kind,name,apply) {
+    if (kind === 'ingredient') {
+        const item = {ingredient:name};
+        return ingredientDialog('Add ingredient',item,() => apply(item),{component:true});
+    }
+    return dialog('Add equipment',input('Equipment','value',name,'required'),data => {
+        const equipment = data.value.trim();
+        return equipment ? apply({equipment}) : 'Enter equipment.';
     });
 }
 
 function addSimpleRow(kind,refresh) {
-    const note = kind === 'reflection';
-    const name = note ? 'reflection note' : 'equipment';
-    return dialog('Add ' + name,
-        (note ? area : input)(note ? 'Reflection note' : 'Equipment', 'value', '', 'required'),
-    data => {
+    if (kind === 'equipment') return addStepItem(kind,'',({equipment}) => {
+        addRecipeEquipmentRow(equipment);
+        refresh();
+    });
+    return dialog('Add reflection note', area('Reflection note', 'value'), data => {
         const value = data.value.trim();
-        if (!value) return 'Enter ' + name + '.';
-        if (note) addRecipeReflectionNoteRow({text:value});
-        else addRecipeEquipmentRow(value);
+        if (!value) return 'Enter a reflection note.';
+        addRecipeReflectionNoteRow({text:value});
         refresh();
     });
 }
@@ -728,13 +608,15 @@ export async function startQuickEdit(state) {
             return refreshIntegratedRecipePreview();
         }
     }
+    const nutrition = setupNutritionEditing(state, {sync, refresh, cancel, save, signal});
+    const steps = createStepEditor({rows,reindex,refresh,sync,addItem:addStepItem,page,signal,cancel});
     function dirty() {
         return Boolean(images.size || form.dataset.pendingCookbookId || baseline.snapshot !== recipeEditorCurrentSaveSnapshot(form)
-            || page.querySelector('.quick-inline') || activeDialog());
+            || page.querySelector('.quick-inline, .quick-nutrient-editor, .step-inline-editor') || activeDialog());
     }
     function exit(saved) {
         controller.abort();
-        activeDialog()?.close();
+        document.querySelectorAll('dialog.preview-edit-dialog[open]').forEach(box => box.close());
         byId('recipeSummaryEditor')?.querySelector('[data-summary-cancel]')?.click();
         delete state.quick;
         finishBundleChecks(bundleChecks, saved);
@@ -812,7 +694,7 @@ export async function startQuickEdit(state) {
 
     function editRow(kind,row) {
         if (kind === 'ingredient') editIngredient(row,refresh);
-        else if (kind === 'step') editStep(row,refresh);
+        else if (kind === 'step') steps.open(row);
         else addSimpleRow(kind,refresh);
     }
 
@@ -836,8 +718,8 @@ export async function startQuickEdit(state) {
         strip.append(action('Delete ' + name, () => {
             if (!window.confirm(`Delete this ${name} from the recipe?`)) return;
             images.delete(row);
-            if (kind === 'ingredient') updateStepReferences(kind, recipeIngredientDirectField(row,'ingredient')?.value, '');
-            if (kind === 'equipment') updateStepReferences(kind, textField(row).value, '');
+            if (kind === 'ingredient') updateStepReferences(kind, recipeIngredientDirectField(row,'ingredient')?.value, '',row);
+            if (kind === 'equipment') updateStepReferences(kind, textField(row).value, '',row);
             row.remove();
             reindex(kind);
             refresh();
@@ -864,16 +746,22 @@ export async function startQuickEdit(state) {
                 const content = document.createElement('span');
                 body.childNodes.forEach(node => { if (node.nodeType === Node.TEXT_NODE) node.replaceWith(content); });
                 if (!content.isConnected) body.prepend(content);
-                inlineText(content,textField(row),'Instruction ' + (i+1),() => {updateRecipeInstructionReadSummary(row);sync();},true);
+                inlineText(content,textField(row),'Instruction ' + (i+1),() => {
+                    if (Array.isArray(row.recipeStepMetadata.equipment_used)) {
+                        row.recipeStepMetadata = {...row.recipeStepMetadata,equipment_used_manual:true};
+                    }
+                    updateRecipeInstructionReadSummary(row);
+                    sync();
+                },true);
+                steps.decorate(body,row);
             } else if (kind === 'equipment') {
                 inlineText(copy,textField(row),'Equipment',(previous,next) => {
-                    updateStepReferences(kind,previous,next);
+                    updateStepReferences(kind,previous,next,row);
                     sync();
                     // Update the step captions without replacing the next focus target.
                     rows('step').forEach((step,index) => {
                         const body = page.querySelector(`[data-quick-kind="step"][data-quick-index="${index}"] > div`);
-                        body?.querySelector('.recipe-preview-step-meta')?.remove();
-                        if (body) body.insertAdjacentHTML('beforeend', recipePreviewInstructionMetadata(step.recipeStepMetadata));
+                        if (body) steps.decorate(body,step);
                     });
                 });
             } else inlineText(copy,textField(row),'Reflection note',sync,true);
@@ -947,7 +835,7 @@ export async function startQuickEdit(state) {
         decorateRows('ingredient',one('.recipe-preview-ingredients'),':scope > ul > li');
         decorateRows('equipment',one('.recipe-preview-equipment'),':scope > ul > li');
         decorateRows('step',one('.recipe-preview-instructions'),':scope > ol > li');
-        one('.recipe-preview-nutrition .recipe-preview-section-heading').append(action('Edit nutrition',() => editNutrition(refresh),'edit','Edit nutrition'));
+        nutrition.decorate(one('.recipe-preview-nutrition'));
         const notes = one('[data-preview-notes]');
         notes.querySelector('p').textContent = 'Recipe notes will be saved with your changes.';
         notes.querySelector('[data-preview-action="save-notes"]').hidden = true;

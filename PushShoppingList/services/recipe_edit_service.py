@@ -12136,24 +12136,28 @@ def normalize_nutrition_rows(nutrition, include_defaults=False):
     row_metadata = nutrition.get("_row_metadata")
     row_metadata = row_metadata if isinstance(row_metadata, dict) else {}
 
+    def amount(value, fallback=""):
+        # A measured zero is meaningful in both the editor and the preview.
+        return str(value if value or (value == 0 and not isinstance(value, bool)) else fallback)
+
     if include_defaults:
         for key in DEFAULT_MANUAL_NUTRITION_FIELDS:
             fallback = "per serving" if key == "serving_basis" else ""
             rows.append({
                 **(row_metadata.get(key) if isinstance(row_metadata.get(key), dict) else {}),
                 "key": key,
-                "value": str(nutrition.get(key) or fallback),
+                "value": amount(nutrition.get(key), fallback),
             })
             included.add(key)
 
     for key in NUTRITION_FIELDS:
-        if key in included or not nutrition.get(key):
+        if key in included or not amount(nutrition.get(key)):
             continue
 
         rows.append({
             **(row_metadata.get(key) if isinstance(row_metadata.get(key), dict) else {}),
             "key": key,
-            "value": str(nutrition.get(key) or ""),
+            "value": amount(nutrition.get(key)),
         })
         included.add(key)
 
@@ -12162,7 +12166,7 @@ def normalize_nutrition_rows(nutrition, include_defaults=False):
         for item in other:
             if isinstance(item, dict):
                 key = str(item.get("label") or item.get("name") or "").strip()
-                value = str(item.get("value") or item.get("amount") or "").strip()
+                value = (amount(item.get("value")) or amount(item.get("amount"))).strip()
                 if key or value:
                     rows.append({
                         **item,

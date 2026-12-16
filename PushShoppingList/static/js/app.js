@@ -48078,6 +48078,7 @@ function validateRecipeEditor(form, payload) {
     });
 
     document.querySelectorAll("#recipeEditNutrition .recipe-edit-nutrition-row").forEach((row, index) => {
+        if (isUnusedNutritionPlaceholder(row)) return;
         const key = row.querySelector('[data-field="key"]');
         const value = row.querySelector('[data-field="value"]');
         const keyText = String(key ? key.value : "").trim();
@@ -61951,6 +61952,7 @@ function addRecipeNutritionRow(item = {}) {
         </div>
         <input type="hidden" data-field="id" value="${escapeAttribute(item.id || "")}">
         <input type="hidden" data-field="nutrition_id" value="${escapeAttribute(item.nutrition_id || "")}">
+        ${item.nutrition_group ? `<input type="hidden" data-field="nutrition_group" value="${escapeAttribute(item.nutrition_group)}">` : ''}
     `;
     wrap.appendChild(row);
     organizeRecipeEditCompactRowActions(row, '[data-field="key"]', "nutrition row");
@@ -64677,8 +64679,16 @@ function canonicalRecipeIngredientAmountForSave(item) {
     return item;
 }
 
+// Manual recipes start with named, empty fields. They are optional until filled.
+function isUnusedNutritionPlaceholder(row) {
+    const key = row.querySelector('[data-field="key"]');
+    const value = row.querySelector('[data-field="value"]');
+    return Boolean(key.defaultValue && key.value === key.defaultValue && !value.defaultValue && !value.value.trim());
+}
+
 function collectRecipeNutritionRows() {
     return [...document.querySelectorAll("#recipeEditNutrition .recipe-edit-nutrition-row")]
+        .filter(row => !isUnusedNutritionPlaceholder(row))
         .map(row => fieldValuesFromRow(row))
         .filter(item => item.key || item.value);
 }

@@ -181,10 +181,6 @@ def preview_nutrition(recipe, scale, requested_mode):
         ]
     else:
         rows = recipe_edit_service.normalize_nutrition_rows(source)
-        if isinstance(source, dict):
-            present = {row["key"] for row in rows}
-            rows.extend({"key": key, "value": "0"} for key in recipe_edit_service.NUTRITION_FIELDS
-                        if key not in present and source.get(key) == 0 and not isinstance(source.get(key), bool))
     basis = next((text(row.get("value")) for row in rows if row.get("key") == "serving_basis"), "")
     basis = basis or text(recipe.get("nutrition_serving_basis"))
     normalized_basis = basis.lower().strip()
@@ -220,7 +216,7 @@ def preview_nutrition(recipe, scale, requested_mode):
                 value = f"Not converted (saved: {value})"
         result.append({"key": key, "value": value})
     label = {"per_serving": "Per serving", "whole_recipe": "Whole recipe"}.get(mode, basis or "Serving basis not specified")
-    return result, label, mode, modes, notice
+    return result, label, mode, modes, notice, source_mode
 
 
 def preview_nutrition_summary(rows):
@@ -230,7 +226,8 @@ def preview_nutrition_summary(rows):
                                        ("carbohydrates", "Carbohydrates", "carbs"),
                                        ("protein", "Protein", "protein"), ("fat", "Total fat", "fat"))}
     groups = {label: [] for label in ("Fats & cholesterol", "Carbohydrate details", "Vitamins & minerals", "Other nutrients")}
-    aliases = {"energy": "calories", "carbs": "carbohydrates", "carbohydrate": "carbohydrates", "totalfat": "fat"}
+    aliases = {"energy": "calories", "carbs": "carbohydrates", "carbohydrate": "carbohydrates",
+               "totalcarbohydrate": "carbohydrates", "totalcarbohydrates": "carbohydrates", "totalfat": "fat"}
     for row in rows:
         key = re.sub(r"[^a-z0-9]", "", row["key"].lower()).removesuffix("content")
         key = aliases.get(key, key)
@@ -378,7 +375,9 @@ def prepare_recipe_preview(payload):
     options = preview_options(payload.get("options"), recipe)
     type_registry = ingredient_type_service.ingredient_type_registry_payload()
     resolved, selected = resolve_preview_recipe(recipe, options["scale"], payload.get("ingredient_option_selections"), type_registry)
-    nutrition, basis, nutrition_mode, nutrition_modes, nutrition_notice = preview_nutrition(recipe, options["scale"], options["nutrition_mode"])
+    nutrition, basis, nutrition_mode, nutrition_modes, nutrition_notice, source_mode = preview_nutrition(
+        recipe, options["scale"], options["nutrition_mode"]
+    )
     cover = saved.get("cover_image") if isinstance(saved.get("cover_image"), dict) else {}
     image_url = recipe_cover_image_url(url) if cover.get("path") else text(cover.get("url") or cover.get("src"))
     author = recipe.get("author") or recipe.get("author_name") or recipe.get("recipe_author")
@@ -436,6 +435,7 @@ def prepare_recipe_preview(payload):
         "nutrition_summary": preview_nutrition_summary(nutrition),
         "nutrition_basis": basis,
         "nutrition_mode": nutrition_mode,
+        "nutrition_source_mode": source_mode,
         "nutrition_modes": nutrition_modes,
         "nutrition_notice": nutrition_notice,
         "nutrition_context": (("Total for " if nutrition_mode == "whole_recipe" else "Per serving · Makes " if nutrition_mode == "per_serving" else "Recipe yield: ")
