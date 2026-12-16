@@ -1,0 +1,159 @@
+/* Inline source changes stay inside the existing document and restaurant cards. */
+#recipeEditPanelSourceInformation .source-control,
+#recipeEditPanelSourceInformation .source-download {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: var(--app-primary-hover);
+    width: auto;
+    min-width: 28px;
+    min-height: 30px;
+    margin: 0;
+    padding: 4px 7px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.45;
+    text-decoration: none;
+    cursor: pointer;
+}
+#recipeEditPanelSourceInformation :is(.source-control,.source-download):is(:focus-visible,:hover,[aria-expanded="true"]) {
+    background: var(--app-primary-soft);
+    border-color: var(--app-border);
+}
+#recipeEditPanelSourceInformation :is(.source-control,.source-download):focus-visible {
+    outline: 2px solid var(--app-primary);
+    outline-offset: 1px;
+}
+#recipeEditPanelSourceInformation .recipe-edit-document-identity strong {
+    display: flex;
+    align-items: center;
+    overflow: visible;
+    gap: 4px;
+}
+#recipeEditPanelSourceInformation .source-pencil {
+    color: var(--app-muted);
+    min-height: 24px;
+    padding: 2px;
+}
+@media (min-width: 768px) and (hover:hover) and (pointer:fine) {
+    #recipeEditPanelSourceInformation .recipe-edit-document-row:not(:hover,:focus-within) .source-pencil {
+        opacity: 0;
+    }
+}
+#recipeEditPanelSourceInformation .recipe-edit-document-identity [data-copy-value] { cursor: copy; }
+#recipeEditPanelSourceInformation .source-file-actions,
+#recipeEditPanelSourceInformation .source-restaurant-tools,
+#recipeEditPanelSourceInformation .source-pending {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+#recipeEditPanelSourceInformation .source-file-actions { justify-content: flex-end; }
+#recipeEditPanelSourceInformation .source-restaurant-tools {
+    margin: 6px 0 0 46px;
+}
+#recipeEditPanelSourceInformation .source-more {
+    font-size: 18px;
+    line-height: 1;
+    color: var(--app-text);
+    border-color: var(--app-border);
+}
+#recipeEditPanelSourceInformation .source-actions-list {
+    grid-column: 1 / -1;
+    justify-self: end;
+    display: flex;
+    flex-wrap: wrap;
+    background: var(--app-bg-soft);
+    border: 1px solid var(--app-border);
+    border-radius: 8px;
+    padding: 4px;
+    gap: 4px;
+}
+#recipeEditPanelSourceInformation .source-actions-list button:last-child { color: var(--app-danger, #e66666); }
+#recipeEditPanelSourceInformation .source-inline-editor,
+#recipeEditPanelSourceInformation .source-picker {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto auto;
+    align-items: center;
+    gap: 6px;
+    margin-top: 5px;
+    max-width: 700px;
+}
+#recipeEditPanelSourceInformation .source-picker { grid-template-columns: minmax(0,1fr) auto; }
+#recipeEditPanelSourceInformation .recipe-edit-document-identity:has(.source-inline-editor) :is([data-document-status],.source-pending,.source-edit),
+#recipeEditPanelSourceInformation .recipe-edit-document-row:has(.source-inline-editor) > :is(.source-file-actions, .recipe-edit-document-open),
+#recipeEditPanelSourceInformation [hidden] { display: none !important; }
+#recipeEditPanelSourceInformation .recipe-edit-document-row:has(.source-inline-editor) .recipe-edit-document-identity { grid-column: 2 / -1; }
+#recipeEditPanelSourceInformation :is(.source-picker, .source-inline-editor) input {
+    min-width: 0;
+    width: 100%;
+    min-height: 38px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    color: var(--app-text);
+    background: var(--app-bg-soft);
+    border: 1px solid var(--app-border-strong);
+    font: inherit;
+    font-size: var(--recipe-edit-row-text-size);
+}
+#recipeEditPanelSourceInformation :is(.source-picker, .source-inline-editor) input:focus {
+    outline: 2px solid var(--app-primary);
+    outline-offset: 1px;
+}
+#recipeEditPanelSourceInformation .source-inline-editor button {
+    border-color: var(--app-border);
+    min-height: 36px;
+    min-width: 36px;
+    font-size: 18px;
+}
+#recipeEditPanelSourceInformation .source-results {
+    grid-column: 1 / -1;
+    display: grid;
+    max-height: 245px;
+    overflow-y: auto;
+    background: var(--app-bg-soft);
+    padding: 4px;
+    border: 1px solid var(--app-border);
+    border-radius: 7px;
+}
+#recipeEditPanelSourceInformation .source-results button {
+    display: grid;
+    justify-content: stretch;
+    gap: 2px;
+    text-align: left;
+    padding: 8px;
+    overflow-wrap: anywhere;
+    color: var(--app-text);
+}
+#recipeEditPanelSourceInformation .source-results small,
+#recipeEditPanelSourceInformation .source-pending,
+#recipeEditPanelSourceInformation .source-restaurant-tools span,
+#recipeEditPanelSourceInformation .source-inline-message,
+#recipeEditPanelSourceInformation .source-inline-error {
+    grid-column: 1 / -1;
+    color: var(--app-muted);
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: normal;
+}
+#recipeEditPanelSourceInformation .source-inline-error { color: var(--app-danger, #e66666); }
+@media (max-width: 767px) {
+    #recipeEditPanelSourceInformation :is(.source-picker, .source-inline-editor) input { font-size: 16px; }
+}
+@media (max-width: 620px) {
+    #recipeEditPanelSourceInformation .source-file-actions { grid-column: 1 / -1; justify-content: flex-start; }
+    #recipeEditPanelSourceInformation .source-restaurant-tools { margin-left: 0; }
+    #recipeEditPanelSourceInformation .recipe-edit-document-row:has(.source-file-actions) .recipe-edit-document-identity { grid-column: 2 / -1; }
+    #recipeEditPanelSourceInformation .source-control { min-height: 34px; }
+}
+@media (max-width: 480px) {
+    #recipeEditPanelSourceInformation .recipe-edit-document-row:has(.source-file-actions) strong { grid-column: 2 / -1; }
+    #recipeEditPanelSourceInformation .source-edit { margin-left: 0; }
+}

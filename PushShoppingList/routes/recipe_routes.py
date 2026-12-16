@@ -110,6 +110,7 @@ from PushShoppingList.services.cookbook_service import update_cookbook_recipe_ca
 from PushShoppingList.services.food_rules_service import load_food_rules
 from PushShoppingList.services.food_rules_service import shopping_item_food_rule_status
 from PushShoppingList.services.food_review_alternative_service import suggest_food_review_alternatives
+from PushShoppingList.services import recipe_source_edits
 from PushShoppingList.services.recipe_edit_service import create_new_recipe
 from PushShoppingList.services.recipe_edit_service import create_editable_recipe_pdf
 from PushShoppingList.services.recipe_edit_service import delete_editable_recipe_pdf
@@ -123,6 +124,7 @@ from PushShoppingList.services.recipe_edit_service import generate_recipe_ingred
 from PushShoppingList.services.recipe_edit_service import generate_recipe_step_image
 from PushShoppingList.services.recipe_edit_service import load_editable_recipe
 from PushShoppingList.services.recipe_edit_service import load_recipe_output
+from PushShoppingList.services.recipe_edit_service import is_shareable_pdf_public_url
 from PushShoppingList.services.recipe_edit_service import log_recipe_pdf_timing
 from PushShoppingList.services.recipe_edit_service import recipe_note_feedback
 from PushShoppingList.services.recipe_edit_service import remove_recipe_cover_image
@@ -4753,7 +4755,11 @@ def api_recipe_preview_pdf_route():
 def api_recipe_pdf_route():
     data = request.get_json(silent=True) or {}
     url = str(data.get("url", "") or "").strip()
-    result = create_recipe_pdf_from_url(url)
+    result = (
+        create_recipe_pdf_from_url(url, overwrite_r2=True)
+        if data.get("overwrite_r2") is True
+        else create_recipe_pdf_from_url(url)
+    )
     status = 200 if result.get("ok") else 400
 
     return jsonify(result), status
@@ -4899,12 +4905,18 @@ def recipe_archive_pdf_route():
     if not url:
         abort(404)
 
+    recipe = load_recipe_output(url) or {}
+    slot = "generated" if kind == "generated_recipe" else "source"
+    if recipe.get(f"{slot}_pdf_detached"):
+        abort(404)
+    name = recipe.get(f"{slot}_pdf_name")
+    replacement = recipe_source_edits.uploaded_path(recipe, recipe_pdf_path(url, kind)) if slot == "source" else None
     if wants_download:
         user = current_user()
         if not is_admin_user(user):
             return Response("Admin access is required to download local recipe PDFs.", status=403)
 
-        pdf_path = recipe_pdf_path(url, kind)
+        pdf_path = replacement or recipe_pdf_path(url, kind)
 
         if not pdf_path.exists():
             abort(404)
@@ -4927,8 +4939,15 @@ def recipe_archive_pdf_route():
             pdf_path,
             mimetype="application/pdf",
             as_attachment=True,
-            download_name=pdf_path.name,
+            download_name=name or pdf_path.name,
         )
+
+    if replacement:
+        if replacement.is_file():
+            return send_file(replacement, mimetype="application/pdf", download_name=name or "source.pdf")
+        if is_shareable_pdf_public_url(recipe.get("source_cloudflare_pdf_url")):
+            return redirect(recipe["source_cloudflare_pdf_url"])
+        abort(404)
 
     result = ensure_recipe_pdf_cloudflare_link(url, allow_local_fallback=True, pdf_kind=kind)
     public_url = str(result.get("public_url") or result.get("pdf_public_url") or "").strip()
@@ -4971,7 +4990,7 @@ def recipe_archive_pdf_route():
             pdf_path,
             mimetype="application/pdf",
             as_attachment=False,
-            download_name=pdf_path.name,
+            download_name=name or pdf_path.name,
         )
 
     abort(404)

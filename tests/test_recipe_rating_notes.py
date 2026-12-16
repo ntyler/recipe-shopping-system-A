@@ -210,8 +210,9 @@ def test_recipe_notes_are_editable_between_instructions_and_nutrition():
     assert "/* Notes editor v2:" in css
     assert "grid-template-columns: minmax(0, 1.45fr) minmax(320px, .8fr);" in css
     assert ".recipe-edit-tabs-card .recipe-edit-notes-card .recipe-edit-section-title p" in css
-    assert ".recipe-edit-section.recipe-edit-notes-card > .recipe-edit-notes-card-header" in css
-    assert "grid-template-columns: minmax(0, 1fr) auto;" in css
+    notes_header = css.split(".recipe-edit-notes-card > .recipe-edit-notes-card-header {", 1)[1].split("}", 1)[0]
+    assert "display: grid;" in notes_header
+    assert "grid-template-columns: minmax(0, 1fr) auto;" in notes_header
     assert ".recipe-edit-section-title > div" in css
     assert "overflow-wrap: anywhere;" in css
     assert "#recipeEditReflectionNotes:empty::before" in css

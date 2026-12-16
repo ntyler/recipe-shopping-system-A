@@ -29,6 +29,7 @@ from flask import g
 from flask import has_request_context
 
 from PushShoppingList.services import cloudflare_r2_storage
+from PushShoppingList.services import recipe_source_edits
 from PushShoppingList.services import durable_document_runtime_service as durable_runtime
 from PushShoppingList.services import menu_store_service
 from PushShoppingList.services.currency_catalog_service import get_currency_by_alphabetic_code
@@ -2280,7 +2281,7 @@ def linked_recipe_menu_records(recipe_data, payload=None):
     if menu_item_id:
         item = menu_store_service.find_menu_item(payload, menu_item_id) or {}
 
-    if not item:
+    if not item and not recipe_data.get("explicit_restaurant_association"):
         item = find_recipe_menu_item_by_url(payload, recipe_data)
 
     menu_id = first_recipe_menu_text(
@@ -3391,6 +3392,9 @@ def assign_editable_restaurant_to_recipe(recipe_url, restaurant_id, menu_id="", 
     previous_restaurant_id = clean_recipe_menu_text(recipe_menu_relation_value(recipe_data, "restaurant_id"))
     previous_menu_id = clean_recipe_menu_text(recipe_menu_relation_value(recipe_data, "menu_id"))
     association_changed = previous_restaurant_id != restaurant_id or (menu_id and menu_id != previous_menu_id)
+    if association_changed:
+        recipe_data["explicit_restaurant_association"] = True
+        recipe_data.pop("source_menu_url_override", None)
     recipe_data["restaurant_id"] = restaurant_id
     metadata = recipe_menu_source_metadata(recipe_data)
     if metadata:
@@ -3493,11 +3497,8 @@ def update_editable_source_documents(recipe_url, values):
     if not isinstance(recipe_data, dict):
         return {"ok": False, "error": "Recipe source was not found."}
     stored_source_url = clean_recipe_menu_text(recipe_data.get("source_url")) or recipe_url
-    for field, value in fields.items():
-        if value:
-            recipe_data[field] = value
-        else:
-            recipe_data.pop(field, None)
+    recipe_data.update(fields)
+    recipe_data["source_menu_url_override"] = True
 
     menu_id = clean_recipe_menu_text(recipe_menu_relation_value(recipe_data, "menu_id"))
     restaurant_id = clean_recipe_menu_text(recipe_menu_relation_value(recipe_data, "restaurant_id"))
@@ -4451,6 +4452,13 @@ def editable_recipe_menu_metadata(recipe_data):
             snapshot_item_fields.get("menu_description"),
         ),
     }
+    if recipe_data.get("explicit_restaurant_association"):
+        selected = editable_menu_source_option_from_records(restaurant, menu)
+        for key in RESTAURANT_MENU_METADATA_FIELDS:
+            if key.startswith("restaurant_") or key == "source_menu_url":
+                fields[key] = selected.get(key, "")
+    if recipe_data.get("source_menu_url_override"):
+        fields["source_menu_url"] = recipe_data.get("source_menu_url", "")
     has_metadata = recipe_has_menu_metadata({**recipe_data, **fields})
     is_menu_derived = recipe_is_menu_derived({**recipe_data, **fields})
 
@@ -4732,6 +4740,8 @@ def embedded_restaurant_values_for_backfill(recipe_data):
 def lazy_backfill_editable_recipe_restaurant(recipe_url, recipe_data):
     """Attach one legacy embedded recipe to a normalized record without deleting snapshots."""
     recipe_data = recipe_data if isinstance(recipe_data, dict) else {}
+    if recipe_data.get("explicit_restaurant_association"):
+        return recipe_data
     restaurant_id = clean_recipe_menu_text(recipe_menu_relation_value(recipe_data, "restaurant_id"))
     menu_id = clean_recipe_menu_text(recipe_menu_relation_value(recipe_data, "menu_id"))
     with menu_store_service.MENU_STORE_LOCK:
@@ -4902,8 +4912,10 @@ def load_editable_recipe(url):
     menu_metadata = editable_recipe_menu_metadata(recipe_data)
     menu_source_options = editable_menu_source_options()
     menu_source_option = editable_menu_source_option_for_recipe(menu_metadata, menu_source_options)
-    if menu_source_option:
+    if menu_source_option and not recipe_data.get("explicit_restaurant_association"):
         menu_metadata = apply_editable_menu_source_option(menu_metadata, menu_source_option)
+    if recipe_data.get("source_menu_url_override"):
+        menu_metadata["source_menu_url"] = recipe_data.get("source_menu_url", "")
     menu_source_value = editable_menu_source_option_value(
         menu_metadata.get("restaurant_id"),
         menu_metadata.get("menu_id"),
@@ -4959,8 +4971,10 @@ def load_editable_recipe(url):
             "created_at": recipe_data.get("created_at") or "",
             "updated_at": recipe_data.get("updated_at") or "",
             "source_url": recipe_data.get("source_url") or url,
-            "document_source_url": recipe_data.get("document_source_url") or recipe_data.get("source_url") or url,
-            "menu_item_url": recipe_data.get("menu_item_url") or recipe_data.get("source_url") or url,
+            "document_source_url": recipe_data.get("document_source_url", source_url),
+            "menu_item_url": recipe_data.get("menu_item_url", source_url),
+            "source_pdf_name": recipe_data.get("source_pdf_name", ""),
+            "generated_pdf_name": recipe_data.get("generated_pdf_name", ""),
             "source_display_url": editable_recipe_source_display_url(recipe_data.get("source_url") or url),
             "type": recipe_url_type(url),
             "display_name": meta.get("name") or recipe_data.get("display_name") or recipe_data.get("recipe_title") or "",
@@ -5144,7 +5158,14 @@ def pdf_status_label(local_available, public_url):
 def editable_recipe_pdf_kind_info(url, recipe_data=None, pdf_kind=PDF_KIND_GENERATED_RECIPE):
     pdf_kind = normalize_pdf_kind(pdf_kind)
     default_pdf_path = recipe_pdf_path(url, pdf_kind)
-    metadata = normalize_recipe_pdf_storage_metadata(recipe_data or load_recipe_output(url) or {}, pdf_kind)
+    recipe_data = recipe_data or load_recipe_output(url) or {}
+    is_source = pdf_kind == PDF_KIND_WEBPAGE_BACKUP
+    if recipe_data.get("source_pdf_detached" if is_source else "generated_pdf_detached"):
+        return {"path": "", "available": False, "local_available": False, "public_url": "",
+                "object_key": "", "uploaded_at": "", "cloud_status": "", "status": pdf_status_label(False, "")}
+    if is_source:
+        default_pdf_path = recipe_source_edits.uploaded_path(recipe_data, default_pdf_path) or default_pdf_path
+    metadata = normalize_recipe_pdf_storage_metadata(recipe_data, pdf_kind)
     public_url = metadata.get("public_url", "")
     if not is_shareable_pdf_public_url(public_url):
         public_url = ""
@@ -5269,7 +5290,7 @@ def hydrate_source_pdf_assets_from_url(recipe_data, source_url=None):
     recipe_data = recipe_data if isinstance(recipe_data, dict) else {}
     source_url = str(source_url or recipe_data.get("source_url") or "").strip()
 
-    if not source_url:
+    if not source_url or recipe_data.get("source_pdf_detached") or recipe_data.get("source_upload_id"):
         return recipe_data
 
     apply_recipe_pdf_asset_aliases(recipe_data)
@@ -6160,6 +6181,8 @@ def cached_recipe_pdf_cloudflare_result(url, timings=None, pdf_kind=PDF_KIND_WEB
         return None
 
     default_pdf_path = recipe_pdf_path(url, pdf_kind)
+    if pdf_kind == PDF_KIND_WEBPAGE_BACKUP:
+        default_pdf_path = recipe_source_edits.uploaded_path(recipe_data, default_pdf_path) or default_pdf_path
     stored_pdf_path = Path(metadata.get("local_path") or default_pdf_path)
     pdf_path = stored_pdf_path if stored_pdf_path.exists() else default_pdf_path
     remote = cloudflare_r2_storage.head_pdf_object(metadata.get("object_key"))
@@ -6708,6 +6731,12 @@ def upload_recipe_pdf_to_cloudflare(
 
     pdf_path = recipe_pdf_path(url, pdf_kind)
     recipe_data = load_recipe_output(url) or {}
+    is_source = pdf_kind == PDF_KIND_WEBPAGE_BACKUP
+    if recipe_data.get("source_pdf_detached" if is_source else "generated_pdf_detached"):
+        return {"ok": False, "error": "This document was removed from the recipe."}
+    replacement = recipe_source_edits.uploaded_path(recipe_data, pdf_path) if is_source else None
+    if replacement:
+        pdf_path = replacement
     existing_metadata = normalize_recipe_pdf_storage_metadata(recipe_data, pdf_kind)
 
     if not pdf_path.exists():
@@ -6743,18 +6772,26 @@ def upload_recipe_pdf_to_cloudflare(
         url=url,
         pdf_kind=pdf_kind,
         overwrite=overwrite,
+        **({"object_key": cloudflare_r2_storage.object_key_for_pdf(replacement)} if replacement else {}),
     )
 
 
 def upload_all_recipe_pdfs_to_cloudflare(url):
     results = {}
+    recipe = load_recipe_output(url) or {}
 
     for pdf_kind in (PDF_KIND_WEBPAGE_BACKUP, PDF_KIND_GENERATED_RECIPE):
+        is_source = pdf_kind == PDF_KIND_WEBPAGE_BACKUP
+        if recipe.get("source_pdf_detached" if is_source else "generated_pdf_detached"):
+            results[pdf_kind] = {"ok": True, "skipped": True}
+            continue
         pdf_path = recipe_pdf_path(url, pdf_kind)
+        if is_source:
+            pdf_path = recipe_source_edits.uploaded_path(recipe, pdf_path) or pdf_path
         if not pdf_path.exists():
             if pdf_kind == PDF_KIND_GENERATED_RECIPE:
                 generate_editable_recipe_pdf_file(url)
-            elif is_web_source_url(url):
+            elif not recipe.get("source_upload_id") and is_web_source_url(url):
                 generate_source_url_pdf_file(url)
 
         results[pdf_kind] = upload_recipe_pdf_to_cloudflare(url, pdf_kind=pdf_kind)
@@ -6934,8 +6971,11 @@ def generate_editable_recipe_pdf_file(url, pdf_kind=PDF_KIND_GENERATED_RECIPE):
     local_path = str(saved_path)
     recipe_data[f"{prefix}_path"] = local_path
     if pdf_kind == PDF_KIND_GENERATED_RECIPE:
+        recipe_data.pop("generated_pdf_detached", None)
         recipe_data["generated_pdf_path"] = local_path
     else:
+        recipe_data.pop("source_pdf_detached", None)
+        recipe_data.pop("source_upload_id", None)
         recipe_data["source_pdf_path"] = local_path
         recipe_data["pdf_path"] = local_path
     apply_recipe_pdf_asset_aliases(recipe_data)
@@ -7036,6 +7076,14 @@ def ensure_recipe_pdf_cloudflare_link(
             "timings": timings,
         }
 
+    # A detached document must not be restored by probing the legacy URL-based
+    # object key. A replacement has its own local file and cloud identity.
+    recipe = load_recipe_output(url) or {}
+    is_source = pdf_kind == PDF_KIND_WEBPAGE_BACKUP
+    if recipe.get("source_pdf_detached" if is_source else "generated_pdf_detached") and not force_regenerate:
+        return {"ok": False, "success": False, "pdf_available": False,
+                "error": "This document was removed from the recipe.", "timings": timings}
+    replacement = recipe_source_edits.uploaded_path(recipe, recipe_pdf_path(url, pdf_kind)) if is_source else None
     cache_start = perf_counter()
     cached_result = None if force_regenerate else cached_recipe_pdf_cloudflare_result(
         url,
@@ -7050,7 +7098,7 @@ def ensure_recipe_pdf_cloudflare_link(
         return cached_result
 
     r2_probe_start = perf_counter()
-    existing_r2_result = None if force_regenerate else existing_r2_recipe_pdf_result(
+    existing_r2_result = None if force_regenerate or replacement else existing_r2_recipe_pdf_result(
         url,
         timings=timings,
         pdf_kind=pdf_kind,
@@ -7062,7 +7110,10 @@ def ensure_recipe_pdf_cloudflare_link(
         log_recipe_pdf_timing("r2_object_hit", url, timings)
         return existing_r2_result
 
-    pdf_path = recipe_pdf_path(url, pdf_kind)
+    pdf_path = replacement or recipe_pdf_path(url, pdf_kind)
+    if replacement and not replacement.is_file():
+        return {"ok": False, "success": False, "pdf_available": False,
+                "error": "The source PDF is unavailable.", "timings": timings}
     local_result = {
         "ok": True,
         "url": url,
@@ -7132,6 +7183,7 @@ def ensure_recipe_pdf_cloudflare_link(
             url=url,
             pdf_kind=pdf_kind,
             overwrite=bool(overwrite_r2),
+            **({"object_key": cloudflare_r2_storage.object_key_for_pdf(replacement)} if replacement else {}),
         )
         timings["r2_upload_ms"] = recipe_pdf_timing_ms(upload_start)
         upload_result["cached"] = upload_result.get("already_exists", False)
@@ -7688,6 +7740,10 @@ def save_editable_recipe(original_url, payload, require_existing=False):
     if not source_url:
         source_url = original_url
 
+    try:
+        source_edits = recipe_source_edits.prepare(payload.get("source_edits", {}))
+    except ValueError as exc:
+        return recipe_save_error("validation_error", str(exc), {"source_edits": str(exc)}, status_code=422)
     identity_changed = normalize_recipe_url_key(source_url) != normalize_recipe_url_key(original_url)
     target_data_before = load_recipe_output(source_url) if identity_changed else None
     if require_existing and identity_changed:
@@ -7816,8 +7872,37 @@ def save_editable_recipe(original_url, payload, require_existing=False):
             or ""
         ).strip(),
     }
+    if "source_edits" in payload:
+        # Standalone source controls edit references, never shared restaurant
+        # fields or browser-supplied storage paths. Keep the legacy API intact.
+        payload = {key: value for key, value in payload.items()
+                   if not key.startswith("restaurant_") and key not in RESTAURANT_MENU_RELATION_FIELDS
+                   and key != "source_menu_url" and key not in RECIPE_PDF_ASSET_FIELDS
+                   and key not in ("source_cloudflare_pdf_path", "generated_cloudflare_pdf_path")}
     apply_recipe_pdf_asset_payload(recipe_data, payload)
     hydrate_source_pdf_assets_from_url(recipe_data, source_url)
+    if "association" in source_edits:
+        # Do not re-link the previous menu item by its original URL on reload.
+        recipe_data["explicit_restaurant_association"] = True
+        metadata = deepcopy(recipe_menu_source_metadata(recipe_data))
+        for key in RESTAURANT_MENU_RELATION_FIELDS:
+            recipe_data.pop(key, None)
+            metadata.pop(key, None)
+        if "source_metadata" in recipe_data and isinstance(recipe_data["source_metadata"], dict):
+            recipe_data["source_metadata"] = metadata
+        for key in RESTAURANT_MENU_METADATA_FIELDS:
+            if key.startswith("restaurant_"):
+                recipe_data.pop(key, None)
+        recipe_data.update(source_edits["association"])
+        recipe_data.pop("source_menu_url_override", None)
+        recipe_data.pop("source_menu_url", None)
+        recipe_data.pop("menu_source_url", None)
+    for key in recipe_source_edits.LINKS:
+        if key in source_edits:
+            recipe_data[key] = source_edits[key]
+    if "source_menu_url" in source_edits:
+        recipe_data["source_menu_url_override"] = True
+        recipe_data["menu_source_url"] = source_edits["source_menu_url"]
     apply_recipe_menu_metadata_payload(recipe_data, payload)
     if cover_image:
         if cover_image_prompt:
@@ -7850,14 +7935,16 @@ def save_editable_recipe(original_url, payload, require_existing=False):
     recipe_data = migrate_recipe_ingredient_options(recipe_data)
     normalize_extracted_equipment_fields(recipe_data)
     log_recipe_pdf_fields("save_editable_recipe:before_write", recipe_data)
-    recipe_data = save_recipe_output_with_requirements(
-        source_url,
-        recipe_data,
-        previous_recipe_url=original_url if identity_changed else None,
-        previous_recipe_data=existing_data,
-        destination_previous_data=target_data_before,
-        force_store_sections_from_recipe=True,
-    )
+    with recipe_source_edits.save_documents(recipe_data, source_edits, recipe_archive_pdf_path(source_url)) as upload:
+        recipe_data = save_recipe_output_with_requirements(
+            source_url,
+            recipe_data,
+            previous_recipe_url=original_url if identity_changed else None,
+            previous_recipe_data=existing_data,
+            destination_previous_data=target_data_before,
+            force_store_sections_from_recipe=True,
+            **(new_artifact_write_kwargs(upload) if upload else {}),
+        )
 
     if identity_changed:
         try:

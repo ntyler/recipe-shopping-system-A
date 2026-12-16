@@ -6905,7 +6905,9 @@ async function startBackgroundJob(endpoint, options = {}) {
         const data = await response.json();
 
         if (!response.ok || !data.ok) {
-            throw new Error((data && data.error) || "Unable to start job.");
+            const error = new Error(data?.error || data?.queue?.error || "Unable to start job.");
+            if (response.status === 503) error.queueReason = data?.queue?.reason;
+            throw error;
         }
 
         if (data.job) {
@@ -26886,8 +26888,9 @@ function populateRecipeEditor(recipe, originalUrl, options = {}) {
     updateRecipeEditDescriptionCount();
     updateRecipeDescriptionAiActionLabel();
     setRecipeEditorSourceUrlField(recipe, originalUrl);
-    setValue("recipeEditMenuItemUrl", recipe.menu_item_url || recipe.source_url || originalUrl);
-    setValue("recipeEditDocumentSourceUrl", recipe.document_source_url || recipe.source_url || originalUrl);
+    setValue("recipeEditMenuItemUrl", recipe.menu_item_url ?? (recipe.source_url || originalUrl));
+    setValue("recipeEditDocumentSourceUrl", recipe.document_source_url ?? (recipe.source_url || originalUrl));
+    globalThis.recipeSourceEditor?.load(recipe, preserveSavedState);
     setValue("recipeEditQuantity", recipe.quantity || "1");
     setValue("recipeEditServings", recipe.servings || "");
     syncRecipeEditServingsStepper();
@@ -26976,6 +26979,7 @@ function populateRecipeEditor(recipe, originalUrl, options = {}) {
     setRecipeEditActiveTab("ingredients");
     updateRecipeEditAiConfidenceCard(recipe);
     updateRecipeEditContextPanels();
+    globalThis.recipeSourceEditor?.render();
     initializeRecipeEditTotalTimeCalculation();
     updateRecipeEditStickyOffsets();
     if (typeof syncRecipeEditCompactSummary === "function") syncRecipeEditCompactSummary();
@@ -42638,7 +42642,8 @@ function recipeEditLogicalDocumentViewModels() {
             available,
             hasLocal,
             hasCloudBackup,
-            filename: available ? recipeEditDocumentDisplayValue(filenameSource, definition.localInputId) : "Unavailable",
+            filename: available ? (globalThis.recipeSourceEditor?.filename(definition.key)
+                || recipeEditDocumentDisplayValue(filenameSource, definition.localInputId)) : "Unavailable",
             availability,
             openHref: cloudHref || localHref,
             downloadHref: localHref || cloudHref,
@@ -42714,6 +42719,7 @@ function syncRecipeEditDocumentRows() {
         }
         empty.hidden = rows.some(row => !row.hidden);
     }
+    globalThis.recipeSourceEditor?.render();
     syncRecipeSourceDocumentModalRows();
 }
 
@@ -42835,9 +42841,10 @@ function editRecipeSourceDocuments(button, event = null) {
     const modal = document.querySelector("[data-source-documents-edit-modal]");
     const form = recipeSourceDocumentsForm();
     if (!modal || !form) return false;
+    if (globalThis.recipeSourceEditor && !globalThis.recipeSourceEditor.beforeModal(form)) return false;
     const userFacingUrl = value => isLegitimateWebUrl(value) ? String(value || "").trim() : "";
     const initial = {
-        document_source_url: userFacingUrl(recipeEditInputValue("recipeEditDocumentSourceUrl") || recipeEditorSourceUrlForOpen()),
+        document_source_url: userFacingUrl(recipeEditInputValue("recipeEditDocumentSourceUrl")),
         source_menu_url: userFacingUrl(recipeEditInputValue("recipeEditSourceMenuUrl")),
         menu_item_url: userFacingUrl(recipeEditInputValue("recipeEditMenuItemUrl")),
     };
@@ -42886,6 +42893,9 @@ async function saveRecipeSourceDocuments(form) {
         error.hidden = false;
         invalid.focus();
         return false;
+    }
+    if (globalThis.recipeSourceEditor) {
+        return globalThis.recipeSourceEditor.applyModal(form, recipeSourceDocumentsValues(form));
     }
     form.dataset.saving = "1";
     save.disabled = true;
@@ -43156,6 +43166,7 @@ function updateRecipeEditRestaurantCard() {
     setAction("website", isLegitimateWebUrl(website) ? website : "");
     setAction("menu", isLegitimateWebUrl(menu) ? menu : "");
     setAction("map", address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : "");
+    globalThis.recipeSourceEditor?.renderRestaurant();
 }
 
 let recipeRestaurantEditSnapshot = "";
@@ -45642,6 +45653,7 @@ function editRecipeRestaurantSource(button, event = null) {
         event.preventDefault();
         event.stopPropagation();
     }
+    if (globalThis.recipeSourceEditor && !globalThis.recipeSourceEditor.beforeRestaurant()) return false;
     const modal = recipeRestaurantEditModal();
     const form = recipeRestaurantEditForm();
     const linkedSource = currentRecipeRestaurantSourceOption();
@@ -47296,11 +47308,13 @@ function recipeEditorCurrentSaveSnapshot(form = document.getElementById("recipeE
     }
 
     try {
+        const payload = collectRecipeEditorPayload();
+        Object.assign(payload.recipe, globalThis.recipeSourceEditor?.payload());
         return JSON.stringify({
-            payload: collectRecipeEditorPayload(),
+            payload,
             category_values: collectRecipeEditorCategoryValues(),
             category_sources: collectRecipeEditorCategorySources(),
-        });
+        }, globalThis.recipeSourceEditor?.snapshotValue);
     } catch (err) {
         return "";
     }
@@ -47412,7 +47426,8 @@ function updateRecipeEditorDirtyState(form = document.getElementById("recipeEdit
     }
 
     const snapshot = recipeEditorCurrentSaveSnapshot(form);
-    const dirty = Boolean(snapshot && snapshot !== recipeEditSavedFormSnapshots.get(form));
+    const dirty = Boolean(globalThis.recipeSourceEditor?.hasDraft()
+        || (snapshot && snapshot !== recipeEditSavedFormSnapshots.get(form)));
     form.dataset.recipeEditDirty = dirty ? "true" : "false";
     form.querySelectorAll("[data-recipe-edit-save]").forEach(button => {
         button.dataset.dirty = dirty ? "true" : "false";
@@ -62243,6 +62258,8 @@ function recipeHasGeneratedCloudflarePdf(recipe = {}) {
 }
 
 async function recipePdfSaveChoiceForPayload(recipe = {}) {
+    if (recipe.regenerate_pdf) return "create";
+    if (recipe.source_edits?.generated?.remove) return "save_without_pdf";
     if (recipeHasGeneratedCloudflarePdf(recipe)) {
         return "save_without_pdf";
     }
@@ -62326,6 +62343,7 @@ async function saveRecipeEditor(event) {
         return false;
     }
 
+    if (globalThis.recipeSourceEditor && !globalThis.recipeSourceEditor.beforeSave()) return false;
     form.dataset.saving = "true";
     setRecipeEditorSavingState(form, true);
     setRecipeEditStatus("Validating recipe...");
@@ -62334,6 +62352,7 @@ async function saveRecipeEditor(event) {
     let submittedSnapshot = "";
     let coreSaveSucceeded = false;
     let followUpStage = "saving the recipe";
+    let recipeForEditor = null;
     let savedIdentity = null;
     let savedIdentityApplied = false;
     let savedBaselineSnapshot = "";
@@ -62342,6 +62361,7 @@ async function saveRecipeEditor(event) {
 
     try {
         payload = collectRecipeEditorPayload();
+        Object.assign(payload.recipe, globalThis.recipeSourceEditor?.payload());
         const validation = validateRecipeEditor(form, payload);
         recipeEditorSaveDebug("validation", {
             valid: validation.valid,
@@ -62361,7 +62381,7 @@ async function saveRecipeEditor(event) {
         }
 
         const shouldCreatePdf = pdfSaveChoice === "create";
-        const pdfCreationReason = shouldCreatePdf ? "missing_pdf" : "";
+        const pdfCreationReason = payload.recipe.regenerate_pdf ? "regenerate" : shouldCreatePdf ? "missing_pdf" : "";
         const progressItems = buildRecipeSaveProgressItems(payload.recipe);
         let refreshProgressIndex = progressItems.length - 1;
         let categoryProgressIndex = null;
@@ -62378,8 +62398,8 @@ async function saveRecipeEditor(event) {
             pdfProgressIndex = refreshProgressIndex;
             progressItems.splice(refreshProgressIndex, 0, {
                 label: "Recipe PDF",
-                detail: pdfCreationReason === "manual_edits"
-                    ? "Regenerating the manual recipe PDF from the saved edits."
+                detail: pdfCreationReason === "regenerate"
+                    ? "Regenerating the recipe PDF from your saved edits."
                     : "Creating the PDF archive because this recipe does not have one yet.",
             });
             refreshProgressIndex += 1;
@@ -62461,7 +62481,7 @@ async function saveRecipeEditor(event) {
         updateRecipeSaveProgressItem(0, "done", "Saved");
         updateRecipeSaveProgressItem(1, "done", "Updated");
 
-        let recipeForEditor = data.recipe || {
+        recipeForEditor = data.recipe || {
             ...payload.recipe,
             recipe_id: savedRecipeId,
             source_url: savedSourceUrl,
@@ -62495,7 +62515,10 @@ async function saveRecipeEditor(event) {
             followUpStage = "creating the recipe PDF";
             updateRecipeSaveProgressItem(pdfProgressIndex, "running", "Generating...");
             setRecipeEditStatus("Generating PDF...");
-            const pdfData = await createRecipePdfAndUploadForSource(sourceUrl);
+            const pdfData = await createRecipePdfAndUploadForSource(sourceUrl, {
+                overwriteR2: !!payload.recipe.regenerate_pdf,
+                allowDirectGeneration: !!payload.recipe.regenerate_pdf,
+            });
             createdPdfPublicUrl = recipePdfDataCloudflareUrl(pdfData);
             createdPdfUploadError = pdfData.upload_error || "";
             recipeForEditor = {
@@ -62514,6 +62537,7 @@ async function saveRecipeEditor(event) {
 
         const changedDuringSave = recipeEditorCurrentSaveSnapshot(form) !== savedBaselineSnapshot;
         if (changedDuringSave) {
+            globalThis.recipeSourceEditor?.acceptSaved(recipeForEditor);
             updateRecipeSaveProgressItem(refreshProgressIndex, "done", "New edits kept");
         } else {
             followUpStage = "refreshing the saved page values";
@@ -62561,6 +62585,7 @@ async function saveRecipeEditor(event) {
         );
     } catch (err) {
         console.warn("Unable to save recipe.", err);
+        if (coreSaveSucceeded) globalThis.recipeSourceEditor?.acceptSaved(recipeForEditor);
         recipeEditorSaveDebug("caught exception", { error: err });
         const safeMessage = String(err && err.message || "").trim();
         const message = coreSaveSucceeded
@@ -63232,6 +63257,7 @@ async function createRecipeEditorPdf(button) {
         return false;
     }
 
+    if (globalThis.recipeSourceEditor && !globalThis.recipeSourceEditor.beforePdf(button)) return false;
     form.dataset.saving = "true";
     setRecipeEditorSavingState(form, true);
 
@@ -63244,6 +63270,7 @@ async function createRecipeEditorPdf(button) {
     try {
         setRecipeEditStatus("Validating recipe before PDF creation...");
         const payload = collectRecipeEditorPayload();
+        Object.assign(payload.recipe, globalThis.recipeSourceEditor?.payload());
         const validation = validateRecipeEditor(form, payload);
         if (!validation.valid) {
             setRecipeEditStatus("Some fields need attention before the recipe PDF can be created.", true);
@@ -63308,6 +63335,8 @@ async function createRecipeEditorPdf(button) {
             populateRecipeEditor(responseRecipe, sourceUrl, {
                 scaleInputText: submittedScaleText,
             });
+        } else if (saveData.recipe) {
+            globalThis.recipeSourceEditor?.acceptSaved(responseRecipe);
         }
 
         setRecipeEditStatus("Generating PDF...");
@@ -63412,11 +63441,14 @@ function recipePdfDataCloudflareUrl(data = {}) {
     ).trim();
 }
 
-async function createRecipePdfAndUploadForSource(sourceUrl) {
-    let pdfData = await createRecipePdfForSource(sourceUrl);
+async function createRecipePdfAndUploadForSource(sourceUrl, options = {}) {
+    let pdfData = await createRecipePdfForSource(sourceUrl, options);
 
     if (recipePdfDataCloudflareUrl(pdfData)) {
         return pdfData;
+    }
+    if (options.allowDirectGeneration && pdfData.cloud_status === "local_only" && !pdfData.cloudflare_upload) {
+        return { ...pdfData, upload_error: "Recipe saved. The PDF is available locally without a cloud backup." };
     }
 
     try {
@@ -63484,12 +63516,23 @@ async function createRecipePdfFromSourceUrl(sourceUrl) {
 }
 
 async function createRecipePdfFromSavedRecipe(sourceUrl, options = {}) {
-    const startData = await startBackgroundJob("/api/jobs/create-recipe-pdf", {
-        payload: {
-            url: sourceUrl,
-            overwrite_r2: options.overwriteR2 === true,
-        },
-    });
+    const payload = { url: sourceUrl, overwrite_r2: options.overwriteR2 === true };
+    let startData;
+    try {
+        startData = await startBackgroundJob("/api/jobs/create-recipe-pdf", { payload });
+    } catch (error) {
+        // Only use the synchronous renderer when the server explicitly confirms
+        // no job was queued. A timeout could mean the original job is running.
+        if (!options.allowDirectGeneration || error.queueReason !== "redis_not_configured") throw error;
+        const response = await fetch("/api/recipe_pdf", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+        });
+        const result = await recipeEditorJsonResponse(response);
+        if (!response.ok || !result.ok) throw new Error(result.error || "Unable to create PDF.");
+        return result;
+    }
     const finishedJob = await waitForJobCompletion(startData.job_id, {
         onUpdate(job) {
             if (typeof setRecipeEditStatus === "function") {

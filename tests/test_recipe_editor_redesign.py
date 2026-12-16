@@ -3065,19 +3065,55 @@ def test_recipe_editor_instructions_use_read_first_step_grid_and_preserve_handle
     ) not in css
 
 
-def test_recipe_equipment_matches_instruction_typography_and_fits_small_screens():
+def test_recipe_editor_tabs_share_instruction_typography():
     css = read_text("PushShoppingList/static/css/app.css")
     name = "#recipeEditEquipment > .recipe-edit-equipment-row > label input"
     text_rule = next(
         rule for rule in css.split("}")
         if name in rule and ".recipe-edit-instruction-read-text" in rule
     )
+    assert "#recipeEditNutrition > .recipe-edit-nutrition-row > label input" in text_rule
+    assert "#recipeEditPanelNotes .recipe-edit-note-section-heading input" in text_rule
+    assert "#recipeEditPanelNotes .recipe-edit-note-section-items textarea" in text_rule
+    assert '#recipeEditPanelNotes .recipe-edit-reflection-note-main > textarea[data-field="text"]' in text_rule
+    assert "#recipeEditPanelCookbookAssignment :is(.recipe-edit-cookbook-select, .recipe-edit-price-currency, #recipeEditMenuPrice)" in text_rule
+    assert "#recipeEditPanelSourceInformation" in text_rule
+    assert "[data-document-status]" in text_rule
+    assert '[data-restaurant-field="name"]' in text_rule
+    assert ".recipe-edit-source-documents-modal" in text_rule
+    assert ".recipe-edit-source-links-editor input" in text_rule
+    assert "[data-source-document-modal-filename]" in text_rule
     assert "font-size: var(--recipe-edit-row-text-size);" in text_rule
     assert "font-weight: 600;" in text_rule
     assert "line-height: 1.5;" in text_rule
-    assert "--recipe-edit-row-text-size: 13px;" in css
-    assert "--recipe-edit-row-text-size: 14px;" in css
+    for size in ("13px", "14px"):
+        size_rule = next(rule for rule in css.split("}") if f"--recipe-edit-row-text-size: {size};" in rule)
+        assert "#recipeEditEquipment" in size_rule and "#recipeEditNutrition" in size_rule
+        assert "#recipeEditPanelNotes" in size_rule
+        assert "#recipeEditPanelCookbookAssignment" in size_rule
+        assert "#recipeEditPanelSourceInformation" in size_rule
+        assert ".recipe-edit-source-documents-modal" in size_rule
 
+
+def test_source_dialog_labels_and_paths_stay_readable():
+    css = read_text("PushShoppingList/static/css/app.css")
+    rules = css.split("}")
+    labels = next(rule for rule in rules if ".recipe-edit-source-links-editor label > span" in rule)
+    assert ".recipe-edit-document-identity strong" in labels
+    assert ".recipe-edit-source-document-record strong" in labels
+    assert ".recipe-edit-source-documents-technical-row > span" in labels
+    assert "font-size: 12px;" in labels
+    for selector in (
+        ".recipe-edit-source-document-record > div:not(.recipe-edit-source-document-actions)",
+        ".recipe-edit-source-documents-technical-row code",
+    ):
+        rule = next(rule for rule in rules if selector + " {" in rule)
+        assert "overflow-wrap: anywhere;" in rule
+        assert "white-space: nowrap;" not in rule
+
+
+def test_recipe_equipment_name_fits_small_screens():
+    css = read_text("PushShoppingList/static/css/app.css")
     narrow = css.index(".recipe-edit-standalone-page .recipe-edit-equipment-header {\n        display: none;")
     field = css.index("#recipeEditEquipment > .recipe-edit-equipment-row > label {", narrow)
     field_rule = css[field:css.index("}", field)]
