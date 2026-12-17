@@ -128,6 +128,20 @@ def test_duplicate_aliases_are_normalized_and_readding_preserves_identity(equipm
         assert connection.execute("SELECT id FROM equipment_aliases WHERE status='active'").fetchone()[0] == alias_id
 
 
+def test_recipe_equipment_includes_only_active_aliases_for_each_link(equipment):
+    _, _, ids = equipment
+    url = "https://example.com/soup"
+    md.sync_recipe_master_records(url, user_id="user-a", recipe_data={
+        "equipment": [{"equipment": "Pot"}, {"equipment": "Tray"}],
+    })
+    for aliases in (["Soup kettle", "Stock pot"], ["Soup kettle"]):
+        assert registry.update_equipment_master_record(ids["Pot"], {"aliases": aliases}, user_id="user-a")["ok"]
+    pot, tray = md.recipe_master_rows("recipe_equipment", url, user_id="user-a")
+    assert pot["aliases"] == ["Soup kettle"]
+    assert tray["aliases"] == []
+    assert md.recipe_master_rows("recipe_equipment", url, user_id="user-b") == []
+
+
 def test_delete_requires_confirmation_and_blocks_legacy_or_foreign_references(equipment):
     _, database, ids = equipment
     assert registry.delete_equipment_master_record(ids["Pot"], user_id="user-a")["status"] == 400

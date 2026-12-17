@@ -32,6 +32,11 @@ export function bindViewer(box) {
     }, {once:true, capture:true});
 }
 
+export function openPhoto(button, image) {
+    openRecipeImageLightbox(image);
+    document.getElementById('recipeImageLightbox').recipeImageLightboxTrigger = button;
+}
+
 export function showPhoto(container, url, alt, empty = 'No image available') {
     const status = document.createElement('span');
     status.className = 'quick-photo-status';
@@ -61,10 +66,7 @@ export function showPhoto(container, url, alt, empty = 'No image available') {
     const caption = document.createElement('span');
     caption.textContent = 'View full size';
     button.append(caption);
-    button.onclick = () => {
-        openRecipeImageLightbox(image);
-        document.getElementById('recipeImageLightbox').recipeImageLightboxTrigger = button;
-    };
+    button.onclick = () => openPhoto(button, image);
     container.append(button);
     image.src = url;
 }

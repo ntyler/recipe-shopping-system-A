@@ -515,7 +515,7 @@ export async function startQuickEdit(state, initialChange = null) {
         const row = addRecipeEquipmentRow(item);
         if (item.imageChange) images.set(row,item.imageChange);
     }
-    const steps = createStepEditor({rows,reindex,refresh,sync,addItem:addStepItem,appendEquipment,page,signal,cancel});
+    const steps = createStepEditor({rows,reindex,refresh,sync,addItem:addStepItem,appendEquipment,images,page,signal,cancel});
     function dirty() {
         return Boolean(images.size || form.dataset.pendingCookbookId || baseline.snapshot !== recipeEditorCurrentSaveSnapshot(form)
             || page.querySelector('.quick-inline, .quick-nutrient-editor, .step-inline-editor') || activeDialog());

@@ -6,6 +6,11 @@ const attr = recipePreviewEscapeAttribute;
 const registry = '/admin/master-data/equipment';
 let nextId = 0;
 
+export function openEquipmentMaster(id) {
+    if (!id) return;
+    window.open(masterDataViewerUrl(registry, {edit_equipment_id:id}), '_blank', 'noopener,noreferrer');
+}
+
 function category(record) {
     return String(record.equipment_section || record.equipment_type || '').replaceAll('_', ' ')
         .toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
@@ -59,7 +64,7 @@ function bindPicker(host, initial, signal, onSelection) {
         if (!selected) return;
         close();
         returning = true;
-        window.open(masterDataViewerUrl(registry, {edit_equipment_id:selected.id}), '_blank', 'noopener,noreferrer');
+        openEquipmentMaster(selected.id);
     }, 'external', 'Open Master');
     open.classList.add('quick-open-master');
     field.closest('label').after(open);

@@ -1,4 +1,7 @@
-import {action, area, dialog, input, select, setInput, suggestions} from './recipe-preview-edit-controls.js';
+import {action, area, dialog, fitDialog, input, select, setInput, suggestions} from './recipe-preview-edit-controls.js';
+import {bindViewer, imageUrl, openPhoto} from './recipe-preview-image.js';
+import {masterId, openIngredientMaster} from './recipe-preview-ingredient.js';
+import {openEquipmentMaster} from './recipe-preview-equipment.js';
 import {sections, units, readMeasure, convertMeasure, formatMeasure, detectStepDetails, normalizedName} from './recipe-preview-step-detection.js';
 
 const esc = recipePreviewEscapeHtml;
@@ -87,36 +90,105 @@ function bindFields(form,meta) {
     };
 }
 
-function referenceRows(kind,meta) {
-    const ingredients = kind === 'ingredient';
-    const source = ingredients ? collectRecipeIngredientRows() : collectRecipeEquipmentRows();
-    const selected = names(meta,kind);
-    // Step references identify the parent requirement. Its alternative bundles
-    // stay intact and are never expanded into separate selectable ingredients.
-    const rows = new Map();
-    for (const item of source) {
-        const name = item[kind] || item.original_text;
-        if (!name || rows.has(name)) continue;
-        rows.set(name,{name,item,checked:selected.includes(name)});
-    }
-    for (const name of selected) if (!rows.has(name)) rows.set(name,{name,checked:true,missing:true});
-    return [...rows.values()];
+function reference(kind, item, row, change) {
+    const name = item[kind] || item.original_text;
+    // Use verified workspace records or explicit picker selections. Recipe
+    // row IDs and display text alone cannot identify a master record.
+    let master;
+    if (kind === 'ingredient') {
+        master = document.getElementById('recipeEditIngredients').ingredientMasters?.get(masterId(item));
+    } else if (!row) master = item.equipment_master;
+    else if (row.recipeEquipmentLinkedText === name) master = row.recipeEquipmentMaster;
+    return {name,item,master:master?.id ? master : null,change};
 }
 
-function referenceHtml(kind,ref) {
-    const {name,item = {},checked,missing,pending} = ref;
+function referenceRows(kind,meta,rows,images) {
+    const source = kind === 'ingredient' ? collectRecipeIngredientRows() : collectRecipeEquipmentRows();
+    const elements = rows(kind);
+    const selected = names(meta,kind);
+    // References identify parent requirements. Keep the bundles intact.
+    const unique = new Map();
+    source.forEach((item,index) => {
+        const row = elements[index];
+        const ref = reference(kind,item,row,images.get(row));
+        if (!ref.name || unique.has(ref.name)) return;
+        ref.checked = selected.includes(ref.name);
+        unique.set(ref.name,ref);
+    });
+    for (const name of selected) if (!unique.has(name)) unique.set(name,{name,checked:true,missing:true});
+    return [...unique.values()];
+}
+
+function bindThumbnail(box,button,kind,ref) {
+    const {item = {},master,change,name} = ref;
+    const sources = new Set();
+    if (change?.mode === 'upload' && change.file) {
+        const url = URL.createObjectURL(change.file);
+        sources.add(url);
+        box.addEventListener('close', () => URL.revokeObjectURL(url), {once:true});
+    }
+    const local = imageUrl(kind === 'ingredient' ? recipeIngredientImageUrl(item) : item.equipment_image_url);
+    if (change?.mode !== 'remove' && local) sources.add(local);
+    const inherited = imageUrl(master?.image_url);
+    if (inherited) sources.add(inherited);
+    if (!sources.size) return;
+
+    const image = new Image();
+    image.alt = name;
+    image.loading = 'lazy';
+    image.referrerPolicy = 'no-referrer';
+    const candidates = [...sources].flatMap(full => {
+        const thumb = recipeImageVariantUrl(full,'thumb');
+        return thumb === full ? [[full,full]] : [[thumb,full],[full,full]];
+    });
+    function loadNext() {
+        const next = candidates.shift();
+        if (!next) return image.remove();
+        image.dataset.fullSrc = next[1];
+        image.src = next[0];
+    }
+    image.onerror = loadNext;
+    image.onload = () => {
+        button.disabled = false;
+        button.title = 'View full size';
+        button.setAttribute('aria-label', 'View full size — ' + name);
+        button.onclick = () => openPhoto(button,image);
+    };
+    button.prepend(image);
+    loadNext();
+}
+
+let nextReferenceId = 0;
+
+function referenceElement(box,kind,ref) {
+    const {name,item = {},checked,missing,pending,master} = ref;
     const food = kind === 'ingredient';
-    const url = food ? recipeIngredientImageUrl(item) : item.equipment_image_url;
-    const image = url ? `<img src="${attr(recipeImageVariantUrl(url,'thumb'))}" alt="" loading="lazy" onerror="this.hidden=true">` : '';
     const info = food ? [recipeIngredientViewAmount(item),item.preparation,
         recipeIngredientIsOptional(item) && 'Optional',item.substitutions?.length && 'Ingredient choice'] : [item.notes || item.category];
     if (missing) info.push('Missing from recipe');
     if (pending) info.push('New');
     const detail = info.filter(Boolean).join(' · ');
-    return `<label class="step-choice"><input type="checkbox" name="${keys[kind]}" value="${attr(name)}"
+    const id = 'step-reference-' + ++nextReferenceId;
+    const row = document.createElement('div');
+    row.className = 'step-choice';
+    row.innerHTML = `<input type="checkbox" id="${id}" name="${keys[kind]}" value="${attr(name)}"
         aria-label="${attr(name)}" ${checked ? 'checked' : ''}>
-        <span class="step-thumbnail">${image}${recipeEditSvgIcon(food ? 'basket' : 'whisk')}</span>
-        <span><strong>${esc(name)}</strong>${detail ? `<small>${esc(detail)}</small>` : ''}</span></label>`;
+        <button type="button" class="step-thumbnail" disabled aria-label="No image for ${attr(name)}">
+            ${recipeEditSvgIcon(food ? 'basket' : 'whisk')}</button>
+        <label for="${id}"><strong>${esc(name)}</strong>${detail ? `<small id="${id}-detail">${esc(detail)}</small>` : ''}</label>`;
+    if (detail) row.querySelector('input').setAttribute('aria-describedby', id + '-detail');
+    bindThumbnail(box,row.querySelector('.step-thumbnail'),kind,ref);
+    if (master) {
+        const caption = 'Open master ' + kind;
+        const open = action(caption + ' — ' + name, () => {
+            if (food) openIngredientMaster(master.id,master.name || name);
+            else openEquipmentMaster(master.id);
+        }, 'external');
+        open.title = caption;
+        open.classList.add('step-master');
+        row.append(open);
+    }
+    return row;
 }
 
 function referencePanel(kind) {
@@ -125,34 +197,48 @@ function referencePanel(kind) {
         <div class="step-list-actions"><button type="button" data-all>Select All</button>
             <button type="button" data-clear>Clear All</button>
             <button type="button" data-add>${recipeEditSvgIcon('plus')} Add ${kind === 'ingredient' ? 'Ingredient' : 'Equipment'}</button></div>
-        <input type="search" placeholder="Search ${kind === 'ingredient' ? 'ingredients' : 'equipment'}" aria-label="Search ${label[kind]}">
-        <div class="step-options"></div><small class="step-no-results">No matches</small></fieldset>`;
+        <div class="step-search" hidden><input type="search" placeholder="Search ${label[kind].toLowerCase()}…" aria-label="Search ${label[kind]}">
+            <button type="button" data-reset aria-label="Clear search" hidden>×</button></div>
+        <div class="step-options">
+            <small class="step-filter-hint" role="status" hidden></small>
+            <div class="step-rows"></div>
+            <small class="step-no-results" role="status" hidden></small>
+        </div></fieldset>`;
 }
 
 // Keep pending items outside the editor until Done. Closing this dialog discards
 // them along with the checkbox changes, including after a nested Add dialog.
-function bindReferences(form,kind,meta,addItem,appendEquipment) {
+function bindReferences(form,kind,meta,{addItem,appendEquipment,rows,images}) {
+    const box = form.closest('dialog');
     const panel = form.querySelector(`[data-kind="${kind}"]`);
     const search = panel.querySelector('[type=search]');
-    const list = panel.querySelector('.step-options');
-    const items = referenceRows(kind,meta);
+    const results = panel.querySelector('.step-options');
+    const list = results.querySelector('.step-rows');
+    const reset = panel.querySelector('[data-reset]');
+    const hint = panel.querySelector('.step-filter-hint');
+    const items = referenceRows(kind,meta,rows,images);
     function update() {
         const term = search.value.toLowerCase().trim();
+        // Keep the centered dialog and search field still as matches disappear.
+        if (term && !results.style.height) results.style.height = results.getBoundingClientRect().height + 'px';
+        if (!term) results.style.height = '';
         let shown = 0;
         items.forEach((ref,i) => {
-            const show = ref.name.toLowerCase().includes(term);
+            const terms = [ref.name,ref.item?.purchasable_item,ref.master?.name,...(ref.master?.aliases || [])];
+            const show = !term || terms.some(value => value?.toLowerCase().includes(term));
             list.children[i].hidden = !show;
             if (show) shown++;
         });
         panel.querySelector('legend span').textContent = `(${items.filter(item => item.checked).length} of ${items.length})`;
         const empty = panel.querySelector('.step-no-results');
         empty.hidden = Boolean(shown);
-        empty.textContent = items.length ? 'No matches' : 'None added yet';
-        search.hidden = items.length < 6;
-    }
-    function draw() {
-        list.innerHTML = items.map(ref=>referenceHtml(kind,ref)).join('');
-        update();
+        empty.textContent = items.length ? 'No ' + label[kind].toLowerCase() + ' match your search.' : 'None added yet';
+        search.parentElement.hidden = items.length < 6;
+        reset.hidden = !search.value;
+        hint.hidden = !term || !shown;
+        hint.textContent = hint.hidden ? '' : 'Select All and Clear All apply to matching items only.';
+        panel.querySelector('[data-all]').disabled = !shown;
+        panel.querySelector('[data-clear]').disabled = !shown;
     }
     function toggle(checked) {
         items.forEach((ref,i) => {
@@ -164,29 +250,43 @@ function bindReferences(form,kind,meta,addItem,appendEquipment) {
     }
     function add(name = '', after) {
         addItem(kind,name,item => {
-            const value = item[kind];
-            const match = items.find(ref => normalizedName(ref.name) === normalizedName(value));
+            const ref = reference(kind,item,null,item.imageChange);
+            const match = items.find(other => normalizedName(other.name) === normalizedName(ref.name)
+                || (ref.master && String(ref.master.id) === String(other.master?.id)));
             if (match && !match.missing) return 'This item is already in the recipe. Select it from the list.';
-            const ref = {name:value,item,checked:true,pending:true};
-            if (match) Object.assign(match,ref,{missing:false});
-            else items.push(ref);
+            ref.checked = ref.pending = true;
+            const element = referenceElement(box,kind,ref);
+            if (match) {
+                const index = items.indexOf(match);
+                items[index] = ref;
+                list.children[index].replaceWith(element);
+            } else {
+                items.push(ref);
+                list.append(element);
+            }
             search.value = '';
-            draw();
-            list.scrollTop = list.scrollHeight;
+            update();
+            element.scrollIntoView({block:'nearest'});
             after?.();
         });
     }
     panel.querySelector('[data-all]').onclick = () => toggle(true);
     panel.querySelector('[data-clear]').onclick = () => toggle(false);
     panel.querySelector('[data-add]').onclick = () => add();
-    search.oninput = update;
+    search.oninput = () => { update(); results.scrollTop = 0; };
+    reset.onclick = () => {
+        search.value = '';
+        search.oninput();
+        search.focus({preventScroll:true});
+    };
     search.onkeydown = event => { if (event.key === 'Enter') event.preventDefault(); };
     list.onchange = event => {
         const ref = items.find(ref => ref.name === event.target.value);
         ref.checked = event.target.checked;
         update();
     };
-    draw();
+    list.replaceChildren(...items.map(ref=>referenceElement(box,kind,ref)));
+    update();
     return {
         items,add,
         select(name) {
@@ -296,7 +396,7 @@ function bindDetection(form,fields,panels) {
     });
 }
 
-export function createStepEditor({rows,reindex,refresh,sync,addItem,appendEquipment,page,signal,cancel}) {
+export function createStepEditor({rows,reindex,refresh,sync,addItem,appendEquipment,images,page,signal,cancel}) {
     let active;
 
     function open(row, only) {
@@ -326,9 +426,13 @@ export function createStepEditor({rows,reindex,refresh,sync,addItem,appendEquipm
             reindex('step');
             refresh();
         }, form => {
-            form.closest('dialog').classList.add(only ? 'step-picker' : 'step-dialog');
+            const box = form.closest('dialog');
+            box.classList.add(only ? 'step-picker' : 'step-dialog');
+            if (only) form.querySelector('[data-dismiss]').autofocus = true;
+            fitDialog(box);
+            bindViewer(box);
             editor = bindFields(form,meta);
-            for (const kind of include) panels[kind] = bindReferences(form,kind,meta,addItem,appendEquipment);
+            for (const kind of include) panels[kind] = bindReferences(form,kind,meta,{addItem,appendEquipment,rows,images});
             if (!only) bindDetection(form,editor.fields,panels);
         });
     }

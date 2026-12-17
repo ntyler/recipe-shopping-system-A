@@ -1677,6 +1677,7 @@ def test_merge_ingredient_master_records_relinks_usage_and_preserves_alias(monke
         user_id="user-a",
     )
     assert lookup["by_normalized_name"]["potatoes"]["id"] == target["id"]
+    assert lookup["by_id"][target["id"]]["aliases"] == ["potatoes"]
 
 
 def test_undo_last_ingredient_merge_restores_records_aliases_metadata_and_references(monkeypatch, tmp_path):

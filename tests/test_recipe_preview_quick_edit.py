@@ -1648,6 +1648,126 @@ def test_mobile_preview_options_keep_reading_position_and_draft(monkeypatch, tmp
     """)
 
 
+def test_step_picker_equipment_photos_and_master_links(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
+        page.setDefaultTimeout(8000);
+        await page.route('**/static/test-broken.png', route => route.fulfill({contentType:'image/png',body:'invalid'}));
+        const open = () => click('Edit step equipment',row('step',1));
+        const bowl = dialog.locator('.step-choice').filter({hasText:'mixing bowl'});
+        const photo = bowl.locator('.step-thumbnail');
+        const selected = () => dialog.locator('input:checked').evaluateAll(xs => xs.map(x => x.value));
+        await open();
+        await dialog.locator('.step-thumbnail:enabled').nth(2).waitFor();
+        assert.deepEqual(await dialog.locator('.step-thumbnail img').evaluateAll(xs => xs.map(x => x.dataset.fullSrc)),
+            ['/static/test-bowl.png','/static/test-local.png','/static/test-whisk.png']);
+        assert.deepEqual(await selected(),['mixing bowl','whisk']);
+        await photo.click();
+        await dialog.locator('#recipeImageLightbox.open').waitFor();
+        await page.keyboard.press('Escape');
+        assert(await photo.evaluate(el => el === document.activeElement));
+        const [tab] = await Promise.all([page.waitForEvent('popup'),bowl.locator('.step-master').click()]);
+        const record = tab.locator('[data-equipment-master-row]');
+        await record.waitFor();
+        assert.equal(await record.getAttribute('data-master-record-id'),new URL(tab.url()).searchParams.get('edit_equipment_id'));
+        assert.equal(await record.locator('[data-equipment-row-name]').inputValue(),'mixing bowl');
+        await tab.close();
+        assert.deepEqual(await selected(),['mixing bowl','whisk']);
+        await bowl.locator('label').click();
+        assert.deepEqual(await selected(),['whisk']);
+        await click('Cancel',dialog);
+        assert.equal(await snapshot(),draft);
+
+        await click('Edit equipment image',row('equipment'));
+        await dialog.locator('select[name=mode]').selectOption('upload');
+        await dialog.locator('input[type=file]').setInputFiles({name:'bowl.png',mimeType:'image/png',buffer:png});
+        await dialog.locator('[data-replacement] img').waitFor();
+        await render('Done',dialog);
+        await open();
+        await bowl.locator('.step-thumbnail:enabled').waitFor();
+        assert.match(await photo.locator('img').getAttribute('src'), /^blob:/);
+        assert.deepEqual(await selected(),['mixing bowl','whisk']);
+        await click('Close',dialog);
+        assert.equal(saves,0);
+    """, equipment=[
+        {"equipment": "mixing bowl"}, {"equipment": "oven", "equipment_image_url": "/static/test-local.png"},
+        {"equipment": "whisk", "equipment_image_url": "/static/test-broken.png"},
+    ], master_equipment=[
+        {"equipment": "mixing bowl", "equipment_image_url": "/static/test-bowl.png"},
+        {"equipment": "oven", "equipment_image_url": "/static/test-oven.png"},
+        {"equipment": "whisk", "equipment_image_url": "/static/test-whisk.png"},
+    ], instructions=[{"instruction": "Preheat.", "equipment_used": ["oven"]},
+                     {"instruction": "Mix.", "equipment_used": ["mixing bowl", "whisk"]}])
+
+
+def test_step_picker_ingredient_filter_and_pending_add(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
+        page.setDefaultTimeout(8000);
+        const step = page.locator('dialog.step-picker[open]');
+        const open = () => click('Edit step ingredients',row('step',1));
+        const search = step.getByRole('searchbox');
+        const check = name => step.getByRole('checkbox',{name,exact:true});
+        const corn = step.locator('.step-choice').filter({hasText:'yellow cornmeal'});
+        await page.setViewportSize({width:390,height:844});
+        await open();
+        assert.equal(await step.locator('.step-thumbnail:disabled[aria-label="No image for sugar"]').count(),1);
+        assert.equal(await step.locator('.step-choice').filter({hasText:'sugar'}).locator('.step-master').count(),0);
+        await corn.locator('.step-thumbnail:enabled').click();
+        await step.locator('#recipeImageLightbox.open').waitFor();
+        await page.keyboard.press('Escape');
+        const [tab] = await Promise.all([page.waitForEvent('popup'),corn.locator('.step-master').click()]);
+        const record = tab.locator('[data-ingredient-master-row]');
+        await record.waitFor();
+        assert.equal(await record.getAttribute('data-master-record-id'),new URL(tab.url()).searchParams.get('edit_ingredient_id'));
+        assert.equal(await record.locator('[data-ingredient-row-name]').inputValue(),'yellow cornmeal');
+        await tab.close();
+        assert(!await check('yellow cornmeal').isChecked());
+        const before = await search.boundingBox();
+        await search.fill('CORN');
+        await click('Select All',step);
+        assert(await check('yellow cornmeal').isChecked());
+        await search.fill('no such match');
+        assert.match(await step.innerText(),/match your search/);
+        assert.deepEqual(await search.boundingBox(),before);
+        await click('Clear search',step);
+        assert(await check('egg').isChecked());
+        await search.fill('corn');
+        await click('Clear All',step);
+        await click('Clear search',step);
+        assert(!await check('yellow cornmeal').isChecked());
+        assert(await check('egg').isChecked());
+        const add = async () => {
+            await click('Add Ingredient',step);
+            const nested = page.locator('dialog.quick-ingredient[open]');
+            await nested.locator('[name=ingredient]').fill('papri');
+            await nested.getByRole('option',{name:/paprika/i}).click();
+            await click('Done',nested);
+            assert(await check('paprika').isChecked());
+            const added = step.locator('.step-choice').filter({hasText:'paprika'});
+            await added.locator('.step-thumbnail:enabled').waitFor();
+            assert(await added.locator('.step-master').isVisible());
+        };
+        await add();
+        await click('Cancel',step);
+        assert.equal(await snapshot(),draft);
+        await open();
+        assert.equal(await check('paprika').count(),0);
+        await add();
+        await render('Done',step);
+        assert.equal(saves,0);
+        await click('Save Changes');
+        await click('Save Without PDF',page);
+        await preview.locator('[data-preview-action=edit]:visible').waitFor();
+        await ready();
+        assert.equal(saves,1);
+    """, master_ingredients=[
+        {"ingredient": "yellow cornmeal", "ingredient_image_url": "/static/test-cornmeal.png"},
+        {"ingredient": "paprika", "ingredient_image_url": "/static/test-paprika.png"},
+    ], instructions=[{"instruction": "Preheat."}, {"instruction": "Mix.", "ingredients_used": ["egg"]}])
+    assert saved["instructions"][1]["ingredients_used"] == ["egg", "paprika"]
+    assert len(saved["ingredients"]) == 11
+    assert len(ingredient_requirement(saved["ingredients"][7], 7)["options"]) == 2
+
+
 def test_preview_step_details(monkeypatch, tmp_path):
     text = ("Preheat the oven to 350°F. Grease a 2 quart or 9-inch baking dish with butter. "
             "Combine the cornmeal, flour, sugar, baking powder, and salt in a small mixing bowl and whisk to combine.")

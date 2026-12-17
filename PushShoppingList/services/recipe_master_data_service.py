@@ -7926,7 +7926,9 @@ def ingredient_master_records_for_items(items, user_id=None):
     for alias_row in alias_rows:
         ingredient = by_id.get(int(alias_row["ingredient_id"]))
         if ingredient:
-            by_normalized_name[clean_text(alias_row["normalized_alias"])] = ingredient
+            alias = clean_text(alias_row["normalized_alias"])
+            ingredient.setdefault("aliases", []).append(alias)
+            by_normalized_name[alias] = ingredient
 
     return {"by_id": by_id, "by_normalized_name": by_normalized_name}
 
@@ -9783,4 +9785,20 @@ def recipe_master_rows(table_name, recipe_url, user_id=None):
             """,
             (user_id, recipe_id),
         ).fetchall()
-    return [dict(row) for row in rows]
+        records = [dict(row) for row in rows]
+        if table_name == "recipe_equipment" and records and recipe_master_table_exists(connection, "equipment_aliases"):
+            aliases = {}
+            for alias in connection.execute(
+                """
+                SELECT equipment_id, alias_name FROM equipment_aliases
+                 WHERE user_id = ? AND status = 'active'
+                   AND equipment_id IN (
+                       SELECT equipment_id FROM recipe_equipment WHERE user_id = ? AND recipe_id = ?
+                   )
+                """,
+                (user_id, user_id, recipe_id),
+            ):
+                aliases.setdefault(alias["equipment_id"], []).append(alias["alias_name"])
+            for record in records:
+                record["aliases"] = aliases.get(record["equipment_id"], [])
+    return records

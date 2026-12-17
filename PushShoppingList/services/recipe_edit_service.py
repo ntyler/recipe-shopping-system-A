@@ -11641,6 +11641,7 @@ def recipe_edit_add_master_record_to_lookup(lookup, row):
         return
 
     record = {
+        "aliases": lookup["by_id"].get(ingredient_id, {}).get("aliases", []),
         **row,
         "id": ingredient_id or row.get("id"),
         "ingredient_id": ingredient_id,
@@ -11931,11 +11932,23 @@ def normalize_edit_ingredients(ingredients, recipe_url=None):
         else:
             ingredient_id = recipe_edit_ingredient_master_id(item)
         ingredient_image_url = recipe_edit_master_image_url(item, master_record)
+        # The editor can display legacy IDs even when the record is gone. Only
+        # expose a navigable master when the workspace lookup verified it.
+        linked_id = recipe_edit_ingredient_master_id(item)
+        verified = master_record and ingredient_id and (
+            linked_id == ingredient_id if linked_id else not truthy(item.get("multiple_matches"))
+        )
         rows.append(apply_purchase_mapping_to_ingredient({
             "id": item.get("id") or "",
             "recipe_ingredient_id": item.get("recipe_ingredient_id") or "",
             "row_id": item.get("row_id") or "",
             "ingredient_id": str(ingredient_id) if ingredient_id else "",
+            "ingredient_master": {
+                "id": ingredient_id,
+                "name": master_record.get("name") or master_record.get("normalized_name"),
+                "image_url": master_record.get("image_url") or "",
+                "aliases": master_record.get("aliases", []),
+            } if verified else None,
             "section": recipe_ingredient_type_value(item),
             "original_text": item.get("original_text") or "",
             "source_text": item.get("source_text") or item.get("original_text") or "",
@@ -12113,6 +12126,7 @@ def editable_equipment_records(source_url, value):
         item["equipment_master"] = {
             "id": record["equipment_id"], "name": record.get("display_name_override") or record["name"],
             "equipment_section": record["master_equipment_section"], "image_url": record["image_url"] or "",
+            "aliases": record.get("aliases", []),
         }
     return items
 

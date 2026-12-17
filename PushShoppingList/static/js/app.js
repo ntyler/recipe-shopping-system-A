@@ -26944,6 +26944,7 @@ function populateRecipeEditor(recipe, originalUrl, options = {}) {
 
     if (ingredientWrap) {
         ingredientWrap.innerHTML = "";
+        ingredientWrap.ingredientMasters = new Map();
         const hasIngredients = Boolean(recipe.ingredients && recipe.ingredients.length);
         if (hasIngredients) {
             (recipe.ingredients || []).forEach((item, index) => {
@@ -27046,6 +27047,7 @@ function replaceRecipeEditorIngredients(ingredients = []) {
 
     const ingredientChoiceExpansionState = captureRecipeIngredientChoiceExpansionState();
     ingredientWrap.innerHTML = "";
+    ingredientWrap.ingredientMasters = new Map();
     const hasIngredients = Boolean(Array.isArray(ingredients) && ingredients.length);
     (hasIngredients ? ingredients : []).forEach(item => addRecipeIngredientRow(item, {
         deferChoiceInitialization: true,
@@ -54552,6 +54554,7 @@ function renderRecipeIngredientMasterMenu(menu, input, data = {}, options = {}) 
     }
 
     const ingredients = Array.isArray(data.ingredients) ? data.ingredients : [];
+    menu.recipeIngredientOptions = ingredients;
     const targetRow = recipeIngredientMasterTargetRow(input);
     const selectedOptionIndex = recipeIngredientMasterSelectedIndex(ingredients, targetRow, input);
     const query = String(options.query || "").trim();
@@ -54734,6 +54737,8 @@ function chooseRecipeIngredientMasterOption(button) {
     }
 
     const targetField = String(input.dataset.recipeIngredientMasterField || "ingredient");
+    const selectedMaster = menu.recipeIngredientOptions?.find(item =>
+        String(item.ingredient_id || item.id) === button.dataset.masterIngredientId);
     // Settle the combobox blur before regrouping can move its projected row.
     // Otherwise the blur handler can mutate the same placeholders mid-reconcile.
     closeRecipeEditRowMenus();
@@ -54819,6 +54824,13 @@ function chooseRecipeIngredientMasterOption(button) {
         review_match: false,
         multiple_matches: false,
     };
+    // Cache the confirmed picker record, independently of recipe save fields.
+    const masters = document.getElementById("recipeEditIngredients")?.ingredientMasters;
+    if (ingredientId && masters) {
+        masters.set(String(ingredientId), {
+            id: ingredientId, name, image_url: imageUrl, aliases: selectedMaster?.aliases || [],
+        });
+    }
     if (input.recipeIngredientDraft) {
         input.recipeIngredientDraft.pick(masterFieldValues, match);
         return false;
@@ -54980,6 +54992,9 @@ function addRecipeIngredientRow(item = {}, options = {}) {
         ? options.persistedIndex
         : -1;
     const isNewIngredient = persistedIndex < 0;
+    if (item.ingredient_master?.id) {
+        wrap.ingredientMasters?.set(String(item.ingredient_master.id), item.ingredient_master);
+    }
     if (isNewIngredient) {
         item = {
             ...item,
