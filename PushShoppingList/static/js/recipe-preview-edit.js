@@ -1,4 +1,5 @@
 import {ingredientDialog} from './recipe-preview-ingredient.js';
+import {editImage} from './recipe-preview-image.js';
 import {action, setInput, dialog, input, area, select, suggestions} from './recipe-preview-edit-controls.js';
 import {setupNutritionEditing} from './recipe-preview-nutrition.js';
 import {assignment, editAssignment} from './recipe-preview-cookbook.js';
@@ -180,41 +181,6 @@ function classifications(refresh) {
 
 // Image endpoints persist immediately. Defer requests until the recipe has
 // saved and resolve the final position of each row before the form is rebuilt.
-function editImage(images, row, kind, refresh) {
-    const cover = kind === 'cover';
-    const existing = cover ? byId('recipeEditCoverImage').getAttribute('src') : field(row, kind + '_image_url').value;
-    const name = cover ? 'Recipe' : kind === 'step' ? 'Step' : 'Equipment';
-    const pending = images.get(row);
-    const choices = [['keep','Keep current image'],['upload','Upload an image'],['generate',existing ? 'Regenerate image' : 'Generate image']];
-    if (existing) choices.push(['remove','Remove image']);
-    const current = pending?.file ? URL.createObjectURL(pending.file) : existing;
-    const box = dialog(name + ' image', `<img class="quick-image" alt="" hidden>`
-        + select('Image action','mode',pending?.mode || 'keep',choices)
-        + input('Image file','image','', 'type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif"')
-        + '<small>Image changes run when you save the recipe.</small>', data => {
-        const file = data.image?.size ? data.image : pending?.file;
-        if (data.mode === 'upload' && !file) return 'Choose an image to upload.';
-        if (data.mode === 'keep') images.delete(row);
-        else images.set(row, {kind, mode: data.mode, file: data.mode === 'upload' ? file : null});
-        refresh();
-    }, form => {
-        const img = form.querySelector('img');
-        if (current) { img.src = current; img.hidden = false; }
-        const file = form.elements.image;
-        const mode = form.elements.mode;
-        mode.onchange = () => { file.parentNode.hidden = mode.value !== 'upload'; };
-        mode.onchange();
-        file.onchange = () => {
-            if (!file.files[0]) return;
-            const url = URL.createObjectURL(file.files[0]);
-            img.src = url;
-            img.hidden = false;
-            form.closest('dialog').addEventListener('close', () => URL.revokeObjectURL(url), {once:true});
-        };
-    });
-    if (pending?.file) box.addEventListener('close', () => URL.revokeObjectURL(current), {once:true});
-}
-
 async function saveImage({kind, mode, file, index}) {
     const cover = kind === 'cover';
     const row = cover ? null : rows(kind)[index];
@@ -302,6 +268,7 @@ function updateStepReferences(kind, previous, next, sourceRow) {
 function editIngredient(row, refresh) {
     if (row && recipeChoiceGroups(row).length) return editChoices(row, refresh);
     const item = row ? collectRecipeIngredientRows()[rows('ingredient').indexOf(row)] : {};
+    if (row?.dataset.imageSource) item.ingredient_image_source = row.dataset.imageSource;
     return ingredientDialog(row ? 'Edit ingredient' : 'Add ingredient', item, data => {
         if (row) updateStepReferences('ingredient', recipeIngredientDirectField(row,'ingredient').value, item.ingredient,row);
         const result = row ? editableIngredient(row,item) : addRecipeIngredientRow(item);

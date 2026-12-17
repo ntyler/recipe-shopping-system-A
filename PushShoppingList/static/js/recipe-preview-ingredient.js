@@ -1,4 +1,5 @@
 import {action, dialog, input, suggestions} from './recipe-preview-edit-controls.js';
+import {ingredientPhoto} from './recipe-preview-image.js';
 
 function masterId(item) {
     const id = String(item.ingredient_id || item.master_ingredient_id || '');
@@ -11,7 +12,7 @@ function rename(item, name) {
     if (item.ingredient === name) return;
     for (const key of [...Object.keys(recipeIngredientMatchSnapshot(item)), 'ingredient_id',
         'master_ingredient_id', 'canonical_ingredient', 'form', 'purchase_group', 'ingredient_image_url',
-        'ingredient_image_generated_at', 'ingredient_image_prompt', 'food_review', 'confidence']) {
+        'ingredient_image_generated_at', 'ingredient_image_prompt', 'ingredient_image_source', 'food_review', 'confidence']) {
         delete item[key];
     }
     Object.assign(item, {ingredient:name, parsed_name:name, normalized_name:name,
@@ -103,8 +104,12 @@ function bindIngredientPicker(form, draft) {
     open.classList.add('quick-open-master');
     field.closest('label').after(open);
     const hint = form.querySelector('[data-ingredient-hint]');
+    const controller = new AbortController();
+    const {signal} = controller;
+    const showPhoto = ingredientPhoto(form, signal);
     const currentId = () => field.value.trim() === draft.ingredient ? masterId(draft) : '';
     const update = () => {
+        showPhoto(field.value.trim() === draft.ingredient ? draft : null, currentId());
         open.disabled = !currentId();
         open.title = open.disabled ? 'Select a master ingredient to open its record' : 'Open master ingredient';
         hint.textContent = open.disabled ? 'Select a match to open its master record, or keep a custom name.' : '';
@@ -112,6 +117,8 @@ function bindIngredientPicker(form, draft) {
     const pick = (fields, match) => {
         if (fields.ingredient_id !== masterId(draft)) {
             for (const key of Object.keys(recipeIngredientMatchSnapshot(draft))) delete draft[key];
+            delete draft.ingredient_image_url;
+            delete draft.ingredient_image_source;
             delete draft.purchase_group;
         }
         delete draft.master_ingredient_id;
@@ -129,8 +136,6 @@ function bindIngredientPicker(form, draft) {
     // Opening the modal focuses this field automatically. Wait for an
     // intentional click, keystroke, or subsequent focus to show the popup.
     queueMicrotask(() => field.addEventListener('focus', () => openRecipeIngredientMasterPicker(field, {immediate:true})));
-    const controller = new AbortController();
-    const {signal} = controller;
     const closePicker = () => {
         const menu = document.getElementById('recipeIngredientMasterMenu');
         if (menu?.recipeEditAnchorButton === field) closeRecipeEditRowMenus();

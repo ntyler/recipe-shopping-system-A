@@ -14,12 +14,19 @@ from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_
 
 def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
                    instructions=None, equipment=None, ingredients=None, initial_cookbook=None, master_ingredients=None,
-                   cover_image=None):
+                   cover_image=None, master_equipment=None):
     configure_recipe_save_storage(monkeypatch, tmp_path)
+    if master_equipment:
+        recipe_master_data_service.sync_recipe_master_records(
+            url, user_id=RECIPE_SAVE_TEST_USER_ID, recipe_data={"equipment": master_equipment},
+        )
     if master_ingredients:
         recipe_master_data_service.sync_recipe_master_records(
             "https://example.test/ingredient-options", user_id=RECIPE_SAVE_TEST_USER_ID,
-            recipe_data={"ingredients": [{"ingredient": name, "store_section": "Produce"} for name in master_ingredients]},
+            recipe_data={"ingredients": [
+                item if isinstance(item, dict) else {"ingredient": item, "store_section": "Produce"}
+                for item in master_ingredients
+            ]},
         )
     if initial_cookbook:
         monkeypatch.setattr(cookbook_service, "COOKBOOKS_FILE", tmp_path / "cookbooks.json")
@@ -44,6 +51,136 @@ def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https:/
 
     assert run_browser(app, START + scenario + END, {}) == []
     return recipe_edit_service.load_recipe_output(url)
+
+
+IMAGE_FIXTURE = r"""
+        const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+        await page.route('**/static/test-*.png', route => route.fulfill({contentType:'image/png',body:png}));
+"""
+
+
+def test_quick_equipment_source_and_pending_images(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
+        page.setDefaultTimeout(5500);
+        const open = (n = 0) => click('Edit equipment image', row('equipment',n));
+        const image = dialog.locator('[data-current] img');
+        const mode = dialog.locator('select[name=mode]');
+        const master = dialog.getByRole('link', {name:/View source record/});
+        await open();
+        await image.waitFor();
+        assert.equal(await dialog.locator('.quick-image-heading strong').innerText(), 'mixing bowl');
+        assert.match(await dialog.innerText(), /Source · Master equipment/i);
+        assert.equal(await image.getAttribute('src'), '/static/test-master.png');
+        assert.equal(await mode.locator('option[value=remove]').count(), 0);
+        await image.click();
+        await page.locator('#recipeImageLightbox.open').waitFor();
+        await page.keyboard.press('Escape');
+        assert(await dialog.isVisible());
+        assert(await dialog.locator('[data-current] button').evaluate(el => document.activeElement === el));
+        const [tab] = await Promise.all([page.waitForEvent('popup'), master.click()]);
+        const record = tab.locator('[data-equipment-master-row]');
+        await record.waitFor();
+        assert.equal(await record.getAttribute('data-master-record-id'), new URL(tab.url()).searchParams.get('edit_equipment_id'));
+        assert.equal(await record.locator('[data-equipment-row-name]').inputValue(), 'mixing bowl');
+        await tab.setViewportSize({width:390, height:844});
+        await tab.reload();
+        await record.locator('[data-equipment-row-name]').waitFor({timeout:5500});
+        assert.equal(await record.locator('[data-equipment-mobile-toggle]').getAttribute('aria-expanded'), 'true');
+        await tab.close();
+        await mode.selectOption('upload');
+        await dialog.locator('input[type=file]').setInputFiles({name:'bowl.png', mimeType:'image/png', buffer:png});
+        await dialog.locator('[data-replacement] img').waitFor();
+        assert(await image.isVisible());
+        await render('Done', dialog);
+        await open();
+        await dialog.locator('[data-replacement] img').waitFor();
+        assert.equal(await mode.inputValue(), 'upload');
+        await mode.selectOption('generate');
+        assert.match(await dialog.innerText(), /generated when you save/);
+        await click('Cancel', dialog);
+        await open();
+        assert.equal(await mode.inputValue(), 'upload');
+        await mode.selectOption('keep');
+        await render('Done', dialog);
+        await open(1);
+        await master.waitFor();
+        assert.equal(await image.getAttribute('src'), '/static/test-local.png');
+        await dialog.locator('summary').click();
+        await dialog.locator('[data-master] img').waitFor();
+        await mode.selectOption('remove');
+        assert.match(await dialog.innerText(), /show the master image/);
+        await click('Close', dialog);
+        await open(2);
+        await dialog.getByText('No image available').waitFor();
+        assert.equal(await master.isVisible(), false);
+        await page.keyboard.press('Escape');
+        await open(3);
+        await dialog.getByText('Image could not be loaded.').waitFor();
+        await click('Cancel', dialog);
+        await click('Edit step image', row('step'));
+        await image.waitFor();
+        assert.match(await dialog.innerText(), /Step 1/);
+        await click('Cancel', dialog);
+        await click('Edit recipe image');
+        await image.waitFor();
+        assert.match(await dialog.innerText(), /Corn Spoon Bread/);
+        await click('Cancel', dialog);
+        assert.equal(saves, 0);
+        await render('Cancel');
+        assert.deepEqual(await snapshot(), draft);
+    """, equipment=[{"equipment": "mixing bowl"}, {"equipment": "oven", "equipment_image_url": "/static/test-local.png"},
+                    {"equipment": "whisk"}, {"equipment": "pan", "equipment_image_url": "/static/missing.png"}],
+        master_equipment=[{"equipment": "mixing bowl", "equipment_image_url": "/static/test-master.png"},
+                          {"equipment": "oven", "equipment_image_url": "/static/test-oven.png"}],
+        instructions=[{"instruction": "Stir.", "step_image_url": "/static/test-step.png"}],
+        cover_image={"url": "/static/test-cover.png", "source": "structured_data"})
+    assert not saved["equipment"][0].get("equipment_image_url")
+
+
+def test_quick_image_save_follows_reordered_equipment(monkeypatch, tmp_path):
+    monkeypatch.setattr(recipe_edit_service, "save_uploaded_recipe_detail_image_file",
+                        lambda *_args: "/static/test-override.png")
+    saved = run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
+        page.setDefaultTimeout(8000);
+        const writes = [];
+        await page.route('**/api/recipe_detail_image', route => {
+            writes.push(route.request().method());
+            return route.continue();
+        });
+        await click('Edit equipment image', row('equipment'));
+        await dialog.locator('select[name=mode]').selectOption('upload');
+        const file = dialog.locator('input[type=file]');
+        await file.setInputFiles({name:'bad.png', mimeType:'image/png', buffer:Buffer.from('broken')});
+        await dialog.getByText('Image could not be loaded.').waitFor();
+        await click('Done',dialog);
+        assert.match(await dialog.locator('[role=alert]').innerText(), /valid image/);
+        await file.setInputFiles({name:'oven.png', mimeType:'image/png', buffer:png});
+        await dialog.locator('[data-replacement] img').waitFor();
+        await render('Done',dialog);
+        await render('Move equipment down',row('equipment'));
+        const open = () => click('Edit equipment image', row('equipment',1));
+        await open();
+        const current = dialog.locator('[data-current] img');
+        await current.waitFor();
+        assert.equal(await current.getAttribute('src'),'/static/test-master.png');
+        await dialog.locator('[data-replacement] img').waitFor();
+        await click('Cancel',dialog);
+        assert.deepEqual(writes,[]);
+        await click('Save Changes');
+        await click('Save Without PDF', page);
+        await preview.locator('[data-preview-action="edit"]:visible').waitFor();
+        await ready();
+        assert.deepEqual(writes,['POST']);
+        await render('Quick Edit');
+        await open();
+        await current.waitFor();
+        await dialog.locator('summary').waitFor();
+        assert.equal(await current.getAttribute('src'),'/static/test-override.png');
+        assert.match(await dialog.innerText(), /Uploaded image/);
+        await click('Cancel',dialog);
+    """, master_equipment=[{"equipment": "oven", "equipment_image_url": "/static/test-master.png"}])
+    assert [row["equipment"] for row in saved["equipment"]] == ["whisk", "oven"]
+    assert saved["equipment"][1]["equipment_image_url"] == "/static/test-override.png"
 
 
 def test_preview_quick_edit_cancel_and_save(monkeypatch, tmp_path):
@@ -122,7 +259,7 @@ def test_quick_ingredient_master_link_and_advanced_draft(monkeypatch, tmp_path):
 
 
 def test_phone_ingredient_picker_and_advanced_cancel(monkeypatch, tmp_path):
-    run_quick_edit(monkeypatch, tmp_path, r"""
+    run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
         page.setDefaultTimeout(6000);
         await page.setViewportSize({width:375, height:812});
         await click('Edit ingredient', row('ingredient'));
@@ -136,6 +273,13 @@ def test_phone_ingredient_picker_and_advanced_cancel(monkeypatch, tmp_path):
         assert(box.x >= 0 && box.x + box.width <= 375);
         await choice.click();
         assert(await open.isEnabled());
+        const photo = dialog.locator('.quick-ingredient-photo');
+        await photo.locator('img').waitFor();
+        assert.match(await photo.innerText(), /Master ingredient/);
+        await photo.locator('button').click();
+        await page.locator('#recipeImageLightbox.open').waitFor();
+        await page.keyboard.press('Escape');
+        assert(await dialog.isVisible());
         await click('Advanced Edit', dialog);
         const advanced = page.locator('.quick-ingredient-stage [data-recipe-ingredient-edit-panel][open]');
         await advanced.locator('[data-field=notes]').first().fill('Discard me');
@@ -146,13 +290,14 @@ def test_phone_ingredient_picker_and_advanced_cancel(monkeypatch, tmp_path):
         assert.equal(await dialog.locator('[name=notes]').inputValue(), '');
         await name.fill('unlisted ingredient');
         assert(await open.isDisabled());
+        assert(await photo.isHidden());
         await name.press('Escape');
         assert(await dialog.isVisible());
         await click('Cancel', dialog);
         assert.match(await row('ingredient').innerText(), /yellow cornmeal/);
         assert.deepEqual(await snapshot(), draft);
         assert.equal(saves, 0);
-    """, master_ingredients=['yellow cornmeal', 'white cornmeal'])
+    """, master_ingredients=['yellow cornmeal', {"ingredient": "white cornmeal", "ingredient_image_url": "/static/test-white.png"}])
 
 
 def test_legacy_desktop_bundle_flag_is_not_an_account_opt_out(monkeypatch, tmp_path):

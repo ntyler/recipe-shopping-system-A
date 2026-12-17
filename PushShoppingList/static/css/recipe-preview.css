@@ -963,7 +963,41 @@ body.recipe-preview-active { overflow: auto; }
 .preview-edit-dialog textarea { resize: vertical; field-sizing: content; min-height: 80px; }
 .preview-edit-dialog .quick-check { display: flex; align-items: center; gap: 7px; margin: 6px 0; color: var(--app-text); overflow-wrap: anywhere; }
 .preview-edit-dialog .quick-check input { width: 17px; height: 17px; margin: 0; flex: none; accent-color: var(--app-primary); }
-.preview-edit-dialog .quick-image { max-width: 100%; max-height: 200px; margin: auto; border-radius: 8px; }
+.quick-image-heading, .quick-ingredient-photo {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; overflow-wrap: anywhere;
+}
+.quick-image-heading { justify-content: space-between; }
+.quick-image-heading strong { font-size: 16px; color: var(--app-text-strong); }
+.quick-image-heading a, .quick-image-dialog summary, .quick-photo-view span {
+    font-size: 13px; font-weight: 600; color: var(--app-primary-hover); cursor: pointer;
+}
+.quick-image-heading a { text-underline-offset: 3px; }
+.quick-image-dialog summary { padding-block: 6px; }
+.quick-image-dialog small, .quick-ingredient-photo small, .quick-photo-status {
+    color: var(--app-muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
+}
+.quick-image-dialog [data-origin] { margin-top: -7px; }
+.quick-image-dialog [data-origin]:empty, .quick-ingredient-photo:empty { display: none; }
+.quick-photos { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 12px; }
+.quick-photos figure { margin: 0; }
+.quick-photos figcaption { color: var(--app-muted); font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.preview-edit-dialog .quick-photo-view, .quick-photo-status {
+    display: grid; place-items: center; gap: 7px; width: 100%; padding: 9px;
+    border: 1px solid var(--app-border); border-radius: 8px; background: var(--app-surface-soft);
+}
+.preview-edit-dialog .quick-photo-view { cursor: zoom-in; }
+.quick-photo-view img { display: block; width: 100%; height: clamp(112px, 24dvh, 200px); object-fit: contain; }
+.quick-photo-status { min-height: 96px; text-align: center; }
+.quick-ingredient-photo .quick-photo-view { display: flex; gap: 10px; width: auto; padding: 5px 10px 5px 5px; }
+.quick-ingredient-photo .quick-photo-view img { width: 48px; height: 48px; border-radius: 4px; }
+.quick-image-dialog .quick-fields { overscroll-behavior: contain; }
+@media (max-width: 560px) {
+    .quick-image-dialog .quick-fields { padding: 14px; gap: 12px; }
+    .quick-image-dialog .quick-photo-view img { height: clamp(100px, 21dvh, 164px); }
+    .quick-image-dialog :is(input[name=image], select[name=mode]) { font-size: 16px; min-height: 44px; }
+    .quick-image-dialog :is(header,footer) button { min-width: 44px; min-height: 44px; }
+    .quick-image-heading a, .quick-image-dialog summary { padding-block: 9px; }
+}
 .preview-edit-dialog button {
     width: auto; margin: 0; padding: 8px 13px; min-height: 36px; font-size: 13px; font-weight: 650;
     color: var(--app-text); background: var(--app-surface-soft); border: 1px solid var(--app-border-strong); border-radius: 6px; cursor: pointer;

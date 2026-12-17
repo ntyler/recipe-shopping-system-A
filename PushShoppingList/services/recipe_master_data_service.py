@@ -8889,6 +8889,7 @@ def _sync_recipe_master_records_with_connection(
     recipe_data=None,
     user_id=None,
     force_store_sections_from_recipe=False,
+    sync_master_images=True,
 ):
     """Synchronize compatibility rows inside the caller-owned transaction."""
     user_id = scoped_recipe_user_id(user_id)
@@ -8905,6 +8906,12 @@ def _sync_recipe_master_records_with_connection(
         connection=connection,
     )
     equipment_rows = equipment_rows_from_recipe_data(recipe_data)
+    # Imports can seed the registry. A recipe edit only changes the recipe's
+    # own images, including when rebuilding its links after a row reorder.
+    if not sync_master_images:
+        for row in ingredient_rows + equipment_rows:
+            row.pop("image_url", None)
+            row.pop("image_path", None)
 
     with nullcontext(connection) as connection:
         connection.execute(

@@ -21,6 +21,7 @@ from PushShoppingList.services import cuisine_category_service
 from PushShoppingList.services import ingredient_type_service
 from PushShoppingList.services import recipe_edit_service
 from PushShoppingList.services import recipe_extract_service
+from PushShoppingList.services import recipe_master_data_service as master_data
 from PushShoppingList.services.recipe_ingredient_totals import combined_ingredients
 from PushShoppingList.services.ingredient_option_service import (
     IngredientOptionSelectionRequired,
@@ -457,6 +458,29 @@ def prepare_recipe_preview(payload):
 
 def build_recipe_preview(payload):
     return prepare_recipe_preview(payload)[0]
+
+
+def equipment_image_source(url, position):
+    """Resolve a saved usage, never a name search or an editor row's equipment_id."""
+    if not url or not position or position < 1:
+        raise RecipePreviewError("A recipe and equipment position are required.")
+    saved = recipe_edit_service.load_recipe_output(url)
+    if not saved:
+        raise RecipePreviewError("Recipe was not found.", 404)
+    equipment = recipe_edit_service.normalize_equipment_records(saved.get("equipment"))
+    if position > len(equipment):
+        return None
+    item = equipment[position - 1]
+    # The registry uses the original one-based position. Require the authored
+    # text to agree as well, so a stale relationship cannot link another tool.
+    original = master_data.clean_text(item.get("original_recipe_text") or item.get("original_text") or item["text"])
+    matches = [row for row in master_data.recipe_master_rows("recipe_equipment", saved.get("source_url") or url)
+               if row["sort_order"] == position]
+    if len(matches) != 1 or matches[0]["original_recipe_text"] != original:
+        return None
+    record = matches[0]
+    return {"id": record["equipment_id"], "equipment": item["equipment"],
+            "name": record["name"], "image_url": record["image_url"] or ""}
 
 
 def build_recipe_preview_pdf_html(view, resolved, options):

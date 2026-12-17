@@ -4716,6 +4716,16 @@ def api_recipe_preview_route():
         return jsonify({"ok": False, "error": str(exc), **exc.details}), exc.status
 
 
+@recipe_bp.get("/api/recipe_preview/equipment-image")
+def api_preview_equipment_image_route():
+    from PushShoppingList.services.recipe_preview_service import RecipePreviewError, equipment_image_source
+    try:
+        source = equipment_image_source(request.args.get("url", "").strip(), request.args.get("position", type=int))
+    except RecipePreviewError as exc:
+        return jsonify(ok=False, error=str(exc)), exc.status
+    return jsonify(ok=True, source=source), 200, {"Cache-Control": "private, no-store"}
+
+
 @recipe_bp.route("/api/recipe/notes", methods=["PATCH"])
 def api_recipe_notes_route():
     from PushShoppingList.services.recipe_edit_service import save_recipe_notes

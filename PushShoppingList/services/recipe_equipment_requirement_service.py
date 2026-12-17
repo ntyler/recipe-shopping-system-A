@@ -619,7 +619,7 @@ def compare_legacy_and_structured_rows(
     }
     image_keys = {
         "equipment_image_url", "equipment_image_path", "equipment_image_generated_at",
-        "equipment_image_prompt", "image_url", "image_path",
+        "equipment_image_prompt", "equipment_image_source", "image_url", "image_path",
     }
     for legacy, projected in zip(legacy_rows, projected_rows):
         if equipment_source_text(legacy) != equipment_source_text(projected):
@@ -1549,7 +1549,7 @@ def reconcile_recipe_requirements(
                 )
                 recipe_image_keys = {
                     "equipment_image_url", "equipment_image_path",
-                    "equipment_image_generated_at", "equipment_image_prompt",
+                    "equipment_image_generated_at", "equipment_image_prompt", "equipment_image_source",
                     "image_url", "image_path",
                 }
                 preserved_metadata = {

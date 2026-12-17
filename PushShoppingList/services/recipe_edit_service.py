@@ -7323,6 +7323,7 @@ def restore_recipe_requirement_sql_after_output_failure(
                 original_recipe_data,
                 previous_recipe_url=failed_url if identity_changed else None,
                 sync_compatibility=True,
+                sync_master_images=False,
                 force_store_sections_from_recipe=True,
             )
         else:
@@ -7343,6 +7344,7 @@ def restore_recipe_requirement_sql_after_output_failure(
                 failed_url,
                 failed_url_previous_data,
                 sync_compatibility=True,
+                sync_master_images=False,
                 force_store_sections_from_recipe=True,
             )
         except Exception:
@@ -7373,6 +7375,7 @@ def save_recipe_output_with_requirements(
         recipe_data,
         previous_recipe_url=previous_recipe_url,
         sync_compatibility=True,
+        sync_master_images=False,
         force_store_sections_from_recipe=force_store_sections_from_recipe,
     )
     try:
@@ -9022,6 +9025,7 @@ def save_recipe_detail_image_upload(original_url, kind, target, uploaded_file):
             or ""
         ).strip()
         target_equipment["equipment_image_url"] = image_url
+        target_equipment["equipment_image_source"] = "uploaded_image"
         target_equipment["equipment_image_generated_at"] = generated_at
         target_equipment["equipment_image_prompt"] = ""
         equipment_items[target_index] = {
@@ -9081,6 +9085,7 @@ def save_recipe_detail_image_upload(original_url, kind, target, uploaded_file):
             or ""
         ).strip()
         target_ingredient["ingredient_image_url"] = image_url
+        target_ingredient["ingredient_image_source"] = "uploaded_image"
         target_ingredient["ingredient_image_generated_at"] = generated_at
         target_ingredient["ingredient_image_prompt"] = ""
         ingredients[target_index] = {
@@ -9132,6 +9137,7 @@ def save_recipe_detail_image_upload(original_url, kind, target, uploaded_file):
     )
     instruction_text = str(target_instruction.get("instruction") or target_instruction.get("text") or "").strip()
     target_instruction["step_image_url"] = image_url
+    target_instruction["step_image_source"] = "uploaded_image"
     target_instruction["step_image_generated_at"] = generated_at
     instructions[target_index] = {
         **target_instruction,
@@ -9193,6 +9199,7 @@ def remove_recipe_detail_image(original_url, kind, target):
         target_equipment.pop("image_url", None)
         target_equipment.pop("image_generated_at", None)
         target_equipment["equipment_image_url"] = ""
+        target_equipment.pop("equipment_image_source", None)
         target_equipment["equipment_image_generated_at"] = ""
         target_equipment["equipment_image_prompt"] = ""
         equipment_items[target_index] = {
@@ -9239,6 +9246,7 @@ def remove_recipe_detail_image(original_url, kind, target):
         target_ingredient.pop("image_url", None)
         target_ingredient.pop("image_generated_at", None)
         target_ingredient["ingredient_image_url"] = ""
+        target_ingredient.pop("ingredient_image_source", None)
         target_ingredient["ingredient_image_generated_at"] = ""
         target_ingredient["ingredient_image_prompt"] = ""
         ingredients[target_index] = {
@@ -9277,6 +9285,7 @@ def remove_recipe_detail_image(original_url, kind, target):
     target_instruction.pop("image_url", None)
     target_instruction.pop("image_generated_at", None)
     target_instruction["step_image_url"] = ""
+    target_instruction.pop("step_image_source", None)
     target_instruction["step_image_generated_at"] = ""
     instructions[target_index] = {
         **target_instruction,
@@ -10039,6 +10048,7 @@ def generate_recipe_step_image(payload):
         print(f"[TitleImage] generated_local_image_path={generated_recipe_detail_image_local_path(step_image_url)}")
     generated_at = datetime.now(timezone.utc).isoformat()
     target_instruction["step_image_url"] = step_image_url
+    target_instruction["step_image_source"] = "ai_generated_image"
     target_instruction["step_image_generated_at"] = generated_at
 
     instructions[target_index] = {
@@ -10196,6 +10206,7 @@ def generate_recipe_equipment_image(payload):
         print(f"[TitleImage] generated_local_image_path={generated_recipe_detail_image_local_path(equipment_image_url)}")
     generated_at = datetime.now(timezone.utc).isoformat()
     target_equipment["equipment_image_url"] = equipment_image_url
+    target_equipment["equipment_image_source"] = "ai_generated_image"
     target_equipment["equipment_image_generated_at"] = generated_at
     target_equipment["equipment_image_prompt"] = image_prompt
 
@@ -10356,6 +10367,7 @@ def generate_recipe_ingredient_image(payload):
         print(f"[TitleImage] generated_local_image_path={generated_recipe_detail_image_local_path(ingredient_image_url)}")
     generated_at = datetime.now(timezone.utc).isoformat()
     target_ingredient["ingredient_image_url"] = ingredient_image_url
+    target_ingredient["ingredient_image_source"] = "ai_generated_image"
     target_ingredient["ingredient_image_generated_at"] = generated_at
     target_ingredient["ingredient_image_prompt"] = image_prompt
 

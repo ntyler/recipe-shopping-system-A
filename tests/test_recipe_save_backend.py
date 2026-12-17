@@ -1,6 +1,7 @@
 import hashlib
 import sqlite3
 from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
 
@@ -101,6 +102,44 @@ def seed_recipe(url, **overrides):
     recipe.update(overrides)
     recipe_edit_service.save_recipe_output(url, recipe)
     return recipe
+
+
+def test_equipment_image_source_is_scoped_and_recipe_overrides_stay_local(monkeypatch, tmp_path):
+    configure_recipe_save_storage(monkeypatch, tmp_path)
+    url = "https://example.test/recipe-image"
+    seed_recipe(url, equipment=[{"equipment": "oven"}, {"equipment": "bowl"}])
+    for owner in [RECIPE_SAVE_TEST_USER_ID, "another-user"]:
+        master_data.sync_recipe_master_records(url, user_id=owner, recipe_data={"equipment": [
+            {"equipment": "oven", "equipment_image_url": f"/static/{owner}.png"},
+            {"equipment": "whisk"},
+        ]})
+    client = recipe_route_client()
+    endpoint = "/api/recipe_preview/equipment-image"
+    query = {"url": url, "position": 1, "user_id": "another-user"}
+    response = client.get(endpoint, query_string=query)
+    assert response.status_code == 200
+    assert response.cache_control.no_store
+    source = response.get_json()["source"]
+    assert source["image_url"] == f"/static/{RECIPE_SAVE_TEST_USER_ID}.png"
+    assert source["equipment"] == "oven"
+    for position in (2, 3):
+        assert client.get(endpoint, query_string={**query, "position": position}).get_json()["source"] is None
+    assert client.get(endpoint, query_string={"url": url}).status_code == 400
+    assert client.get(endpoint, query_string={**query, "url": url + "-missing"}).status_code == 404
+
+    monkeypatch.setattr(recipe_edit_service, "save_uploaded_recipe_detail_image_file",
+                        lambda *_args: "/static/recipe-oven.png")
+    action = {"url": url, "kind": "equipment", "target": "1"}
+    result = client.post("/api/recipe_detail_image", data={**action, "image": (BytesIO(b"image"), "oven.png")})
+    assert result.status_code == 200
+    local = recipe_edit_service.load_recipe_output(url)["equipment"][0]
+    assert local["equipment_image_url"] == "/static/recipe-oven.png"
+    assert local["equipment_image_source"] == "uploaded_image"
+    assert client.get(endpoint, query_string=query).get_json()["source"] == source
+    assert client.delete("/api/recipe_detail_image", json=action).status_code == 200
+    local = recipe_edit_service.load_recipe_output(url)["equipment"][0]
+    assert not local.get("equipment_image_url") and not local.get("equipment_image_source")
+    assert client.get(endpoint, query_string=query).get_json()["source"] == source
 
 
 def test_recipe_save_route_round_trips_encoded_source_url(monkeypatch, tmp_path):

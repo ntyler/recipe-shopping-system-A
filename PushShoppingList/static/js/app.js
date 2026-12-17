@@ -27023,7 +27023,7 @@ function replaceRecipeEditorEquipment(equipment) {
     const wrap = document.getElementById("recipeEditEquipment");
     if (!wrap) return;
     wrap.innerHTML = recipeEquipmentHeaderHtml();
-    (equipment || []).forEach(item => addRecipeEquipmentRow(item));
+    (equipment || []).forEach((item, index) => addRecipeEquipmentRow(item, {sourcePosition: index + 1}));
     setRecipeEquipmentCollapsed(true);
     if (!equipment?.length) addRecipeEquipmentRow("", { expanded: false });
 }
@@ -55159,6 +55159,7 @@ function addRecipeIngredientRow(item = {}, options = {}) {
                 <input type="hidden" data-field="ingredient_image_prompt" value="${escapeAttribute(ingredientImagePrompt)}">
             </div>`;
     row.className = "recipe-edit-ingredient-row";
+    row.dataset.imageSource = item.ingredient_image_source || "";
     row.dataset.recipeIngredientNew = isNewIngredient ? "true" : "false";
     if (!isNewIngredient) {
         row.dataset.recipeIngredientPersistedIndex = String(persistedIndex);
@@ -61384,6 +61385,9 @@ function addRecipeEquipmentRow(value = "", options = {}) {
     const recipeUrl = recipeEditorCurrentUrl();
     const row = document.createElement("div");
     row.className = "recipe-edit-text-row recipe-edit-equipment-row";
+    // Keep the saved position with the row when Quick Edit reorders the draft.
+    if (options.sourcePosition) row.dataset.sourcePosition = options.sourcePosition;
+    row.dataset.imageSource = value?.equipment_image_source || "";
     row.innerHTML = `
         <span class="recipe-edit-row-handle" aria-hidden="true">${recipeEditSvgIcon("drag")}</span>
         <span class="recipe-edit-row-number" data-equipment-row-number></span>
@@ -61608,6 +61612,7 @@ function addRecipeInstructionRow(value = "", stepNumber = null) {
     const recipeUrl = recipeEditorCurrentUrl();
     const row = document.createElement("div");
     row.className = "recipe-edit-text-row recipe-edit-instruction-row";
+    row.dataset.imageSource = value?.step_image_source || "";
     // Keep step metadata attached to the row across text edits and reordering.
     row.recipeStepMetadata = typeof value === "object" && value ? {...value} : {};
     if (isNewBlankRow) {
@@ -66157,6 +66162,7 @@ function recipeImageProgressItemFromPanel(panel, kind, state, values = {}) {
         state,
         message: values.message || defaultRecipeImageProgressMessage(normalizedKind, state),
         image_url: values.image_url || values.step_image_url || values.equipment_image_url || values.ingredient_image_url || "",
+        image_source: values.image_source || "",
         generated_at: values.generated_at || values.step_image_generated_at || values.equipment_image_generated_at || values.ingredient_image_generated_at || "",
         image_prompt: values.image_prompt || "",
         updated_at: Date.now() / 1000,
@@ -66591,6 +66597,8 @@ function setRecipeImagePanelGenerating(panel, message, imagePrompt = "") {
 
 function setRecipeImagePanelComplete(panel, item) {
     const kind = normalizeRecipeImageProgressKind(item.kind);
+    const row = panel.closest('.recipe-edit-text-row, .recipe-edit-ingredient-row');
+    if (row && item.image_source) row.dataset.imageSource = item.image_source;
     const imageUrl = item.image_url ||
         (kind === "equipment"
             ? item.equipment_image_url
@@ -66845,6 +66853,7 @@ async function uploadRecipeDetailImage(input) {
         }
 
         const doneItem = recipeImageProgressItemFromPanel(panel, kind, "done", {
+            image_source: "uploaded_image",
             image_url: imageUrl,
             generated_at: generatedAt,
             image_prompt: "",
@@ -66980,6 +66989,7 @@ async function generateRecipeStepImage(button) {
         }
 
         const doneItem = recipeImageProgressItemFromPanel(panel, "step", "done", {
+            image_source: "ai_generated_image",
             step_image_url: responseData.step_image_url,
             step_image_generated_at: responseData.step_image_generated_at || "",
             image_url: responseData.step_image_url,
@@ -67056,6 +67066,7 @@ async function generateRecipeEquipmentImage(button) {
         }
 
         const doneItem = recipeImageProgressItemFromPanel(panel, "equipment", "done", {
+            image_source: "ai_generated_image",
             equipment_image_url: responseData.equipment_image_url,
             equipment_image_generated_at: responseData.equipment_image_generated_at || "",
             image_url: responseData.equipment_image_url,
@@ -67133,6 +67144,7 @@ async function generateRecipeIngredientImage(button) {
         }
 
         const doneItem = recipeImageProgressItemFromPanel(panel, "ingredient", "done", {
+            image_source: "ai_generated_image",
             ingredient_image_url: responseData.ingredient_image_url,
             ingredient_image_generated_at: responseData.ingredient_image_generated_at || "",
             image_url: responseData.ingredient_image_url,

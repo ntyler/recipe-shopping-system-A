@@ -837,7 +837,7 @@ def legacy_ingredients_from_requirements(requirements):
     return legacy
 
 
-def _normalized_option_item(connection, user_id, item, sort_order):
+def _normalized_option_item(connection, user_id, item, sort_order, *, sync_master_images=True):
     item = item if isinstance(item, dict) else {"ingredient": ingredient_name(item)}
     candidate_rows = master_data.ingredient_rows_from_sources(
         recipe_data={"ingredients": [deepcopy(item)]},
@@ -849,6 +849,9 @@ def _normalized_option_item(connection, user_id, item, sort_order):
     ingredient_id = None
 
     if row:
+        if not sync_master_images:
+            row.pop("image_url", None)
+            row.pop("image_path", None)
         ingredient_result = master_data.update_ingredient_master_record_from_recipe_row(
             connection,
             user_id,
@@ -966,6 +969,7 @@ def _save_requirements_with_connection(
     user_id,
     previous_recipe_url=None,
     sync_compatibility=True,
+    sync_master_images=True,
     force_store_sections_from_recipe=False,
 ):
     recipe_id = master_data.recipe_id_for_url(recipe_url)
@@ -1074,6 +1078,7 @@ def _save_requirements_with_connection(
                     user_id,
                     item,
                     component_index,
+                    sync_master_images=sync_master_images,
                 )
                 connection.execute(
                     """
@@ -1165,6 +1170,7 @@ def _save_requirements_with_connection(
             ingredients=None,
             recipe_data=recipe_data,
             user_id=user_id,
+            sync_master_images=sync_master_images,
             force_store_sections_from_recipe=force_store_sections_from_recipe,
         )
 
@@ -1189,6 +1195,7 @@ def save_normalized_recipe_ingredient_requirements(
     previous_recipe_url=None,
     connection=None,
     sync_compatibility=True,
+    sync_master_images=True,
     force_store_sections_from_recipe=False,
 ):
     """Atomically save an already-normalized requirement domain hierarchy."""
@@ -1216,6 +1223,7 @@ def save_normalized_recipe_ingredient_requirements(
             user_id=user_id,
             previous_recipe_url=previous_recipe_url,
             sync_compatibility=sync_compatibility,
+            sync_master_images=sync_master_images,
             force_store_sections_from_recipe=force_store_sections_from_recipe,
         )
     with master_data.recipe_master_connection(user_id=user_id) as managed_connection:
@@ -1227,6 +1235,7 @@ def save_normalized_recipe_ingredient_requirements(
             user_id=user_id,
             previous_recipe_url=previous_recipe_url,
             sync_compatibility=sync_compatibility,
+            sync_master_images=sync_master_images,
             force_store_sections_from_recipe=force_store_sections_from_recipe,
         )
 
@@ -1239,6 +1248,7 @@ def save_recipe_ingredient_requirements(
     previous_recipe_url=None,
     connection=None,
     sync_compatibility=True,
+    sync_master_images=True,
     force_store_sections_from_recipe=False,
 ):
     """Atomically replace one recipe's hierarchy and compatibility SQL rows."""
@@ -1262,6 +1272,7 @@ def save_recipe_ingredient_requirements(
         previous_recipe_url=previous_recipe_url,
         connection=connection,
         sync_compatibility=sync_compatibility,
+        sync_master_images=sync_master_images,
         force_store_sections_from_recipe=force_store_sections_from_recipe,
     )
     return {**result, **diagnostics}

@@ -719,4 +719,15 @@
         },
     };
     sync(); root.classList.add('has-mobile-equipment-rows', 'has-mobile-ingredient-rows');
+    const editId = new URLSearchParams(location.search).get('edit_equipment_id');
+    if (editId) {
+        const row = rows().find(item => item.dataset.masterRecordId === editId);
+        if (row) {
+            const state = rowStates.get(editId);
+            if (state) state.expanded = true;
+            if (!edit(row)) syncMobile(row);
+            row.scrollIntoView({block:'center'});
+            field(row)?.focus({preventScroll:true});
+        }
+    }
 })();
