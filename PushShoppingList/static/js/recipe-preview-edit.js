@@ -821,6 +821,7 @@ export async function startQuickEdit(state, initialChange = null) {
         }
         const metrics = one('.recipe-preview-metrics');
         const difficulty = document.createElement('div');
+        difficulty.dataset.previewMetric = 'level';
         const level = byId('recipeEditLevel');
         difficulty.innerHTML = recipeEditSvgIcon('chart') + `<span><span>Difficulty</span><strong>${esc(level.selectedOptions[0]?.text || 'Not set')}</strong></span>`;
         metrics.append(difficulty);

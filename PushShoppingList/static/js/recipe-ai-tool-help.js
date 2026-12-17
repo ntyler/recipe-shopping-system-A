@@ -1,5 +1,5 @@
 /* Read-only help for the shared editor and recipe preview toolbar. */
-function recipeAiToolExplanation(action) {
+function recipeAiToolExplanation(action, scope) {
     const preview = Boolean(recipeAiPreview());
     const save = preview ? "Save Changes" : "Save Recipe";
     const usage = "May use your AI allowance";
@@ -8,13 +8,10 @@ function recipeAiToolExplanation(action) {
     const noUsage = "No AI usage";
     const overwriteAiFields = recipeInferOverwriteEnabled();
     const previewOnly = recipeInferPreviewEnabled();
-    const draftOnly = () => preview || previewOnly || recipeAiRequiresDraft(collectRecipeEditorPayload().recipe, {
-        ingredientsOnly: action === "ingredients", overwriteAiFields, readOnly: true,
-    });
 
     switch (action) {
     case "infer": {
-        const summary = "Fills gaps in servings, times, difficulty, ingredients, equipment, instructions and notes.";
+        const summary = "Checks for missing recipe details.";
         const overwrite = overwriteAiFields
             ? "Overwrite is on. Previously inferred values can also change."
             : "Keeps existing values in those fields.";
@@ -24,7 +21,7 @@ function recipeAiToolExplanation(action) {
                 ? "Overwrite is on, so the preview includes previously inferred fields."
                 : "Only missing fields are considered."),
         };
-        if (draftOnly()) return {
+        if (scope.draft) return {
             impact: draft, summary, usage,
             detail: overwrite + " Review before choosing " + save + ".",
         };
@@ -40,7 +37,7 @@ function recipeAiToolExplanation(action) {
             detail: "Asks for confirmation first. Review the draft before choosing " + save + ".",
         };
     case "ingredients": {
-        const inDraft = draftOnly();
+        const inDraft = scope.draft;
         return {
             impact: inDraft ? draft : immediate, usage,
             summary: "Rebuilds the ingredient list, including quantities and units, after you confirm.",
@@ -58,8 +55,8 @@ function recipeAiToolExplanation(action) {
     case "steps":
         return {
             impact: "Review first", usage: "Checking just times and temperatures uses no AI. Other checks may use your AI allowance.",
-            summary: "Suggests sections, times, temperatures, ingredients and equipment from your instructions.",
-            detail: "Fills gaps by default. Review suggestions before applying them to your draft.",
+            summary: "Suggests sections, times, temperatures and links to ingredients and equipment.",
+            detail: "Fills gaps by default. Review before applying. Instruction text stays intact.",
         };
     case "report":
         return {
@@ -91,6 +88,13 @@ function positionRecipeAiToolHelp(panel, menu, anchor) {
     const box = panel.getBoundingClientRect();
     let x = bounds.right + margin;
     let y = row.top;
+    if (panel.classList.contains("is-inspecting")) {
+        // Dock the compact control just below the sticky toolbar. The original
+        // menu keeps its dimensions and scroll position while it's tucked away.
+        panel.style.left = Math.round(Math.max(left, Math.min(bounds.left, left + width - box.width))) + "px";
+        panel.style.top = Math.round(Math.max(top, Math.min(bounds.top, top + height - box.height))) + "px";
+        return;
+    }
     if (x + box.width > left + width) x = bounds.left - margin - box.width;
     if (x < left) {
         // On narrow screens keep the selected control available for a second tap.
@@ -119,8 +123,10 @@ function initRecipeAiToolHelp(menu) {
             <span class="ai-help-impact"></span>
             <p class="ai-help-summary"></p>
             <p class="ai-help-detail"></p>
+            <div class="ai-help-targets" hidden></div>
             <div class="ai-help-usage"></div>
-        </div>`;
+        </div>
+        <button type="button" class="ai-inspect" hidden>View highlights</button>`;
     const backdrop = document.createElement("div");
     backdrop.className = "recipe-ai-help-backdrop";
     backdrop.hidden = true;
@@ -131,7 +137,49 @@ function initRecipeAiToolHelp(menu) {
     const summary = panel.querySelector(".ai-help-summary");
     const detail = panel.querySelector(".ai-help-detail");
     const usage = panel.querySelector(".ai-help-usage");
-    let anchor, pinned, timer, frame, restoring;
+    const targets = panel.querySelector(".ai-help-targets");
+    const toggle = panel.querySelector(".ai-inspect");
+    const hint = document.getElementById("recipeAiHelpHint");
+    const navigationHint = hint.textContent;
+    let anchor, pinned, timer, frame, restoring, clearImpact, activeAction;
+    const observer = new MutationObserver(() => dismiss());
+
+    function guardRecipe(event) {
+        if (panel.contains(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.type === "click") dismiss(true);
+    }
+
+    function inspectionMode(active) {
+        menu.inert = active;
+        menu.classList.toggle("is-inspecting", active);
+        panel.classList.toggle("is-inspecting", active);
+        toggle.textContent = active ? "Back to help" : "View highlights";
+        // Let native swipe/wheel gestures reach the actual recipe scroll area.
+        // A tap outside still dismisses help without activating recipe controls.
+        backdrop.hidden = active || panel.hidden;
+        for (const type of ["pointerdown", "click"]) {
+            if (active) document.addEventListener(type, guardRecipe, true);
+            else document.removeEventListener(type, guardRecipe, true);
+        }
+    }
+    toggle.addEventListener("click", () => {
+        inspectionMode(!panel.classList.contains("is-inspecting"));
+        panel.scrollTop = 0;
+        positionRecipeAiToolHelp(panel, menu, anchor);
+    });
+
+    function inspect(action) {
+        const scope = recipeAiImpact.resolve(action);
+        clearImpact = recipeAiImpact.highlight(scope);
+        recipeAiImpact.describe(scope, targets);
+        // A projection refresh replaces the card contents. Discard the old
+        // highlights even when an unrelated control initiated that refresh.
+        const root = document.querySelector(recipeAiPreview() ? "#recipePreviewPage .recipe-preview-card" : ".recipe-edit-tab-panels");
+        if (root) observer.observe(root, {childList: true, subtree: true});
+        return scope;
+    }
 
     function syncLabels() {
         for (const button of buttons) {
@@ -146,6 +194,14 @@ function initRecipeAiToolHelp(menu) {
     function dismiss(restore = false) {
         clearTimeout(timer);
         cancelAnimationFrame(frame);
+        observer.disconnect();
+        clearImpact?.();
+        clearImpact = null;
+        if (activeAction) {
+            activeAction.removeAttribute("aria-describedby");
+            hint.textContent = navigationHint;
+            activeAction = null;
+        }
         if (!anchor) return;
         const previous = anchor;
         anchor = null;
@@ -154,6 +210,7 @@ function initRecipeAiToolHelp(menu) {
         previous.setAttribute("aria-expanded", "false");
         panel.hidden = true;
         backdrop.hidden = true;
+        if (menu.inert) inspectionMode(false);
         if (restore) {
             restoring = true;
             previous.focus({preventScroll: true});
@@ -177,7 +234,10 @@ function initRecipeAiToolHelp(menu) {
     function show(button, pin = false) {
         if (menu.hidden) return;
         dismiss();
-        const info = recipeAiToolExplanation(button.dataset.aiHelp);
+        const action = button.dataset.aiHelp;
+        const scope = inspect(action);
+        const info = recipeAiToolExplanation(action, scope);
+        toggle.hidden = !pin || !scope.targets.length;
         anchor = button;
         pinned = pin;
         title.textContent = button.dataset.label;
@@ -210,6 +270,33 @@ function initRecipeAiToolHelp(menu) {
             timer = setTimeout(() => dismiss(), 280);
         }
     }
+    for (const item of menu.querySelectorAll("[data-ai-tool]")) {
+        const highlight = () => {
+            if (menu.hidden || pinned || item.disabled) return;
+            dismiss();
+            inspect(item.dataset.aiTool);
+            activeAction = item;
+            hint.textContent = [navigationHint, ...Array.from(targets.childNodes, node => node.textContent)].join(". ");
+            item.setAttribute("aria-describedby", hint.id);
+        };
+        item.addEventListener("focus", () => {
+            if (item.matches(":focus-visible")) highlight();
+        });
+        item.addEventListener("pointerenter", event => {
+            if (event.pointerType !== "mouse" || pinned) return;
+            clearTimeout(timer);
+            // Let the pointer cross the row on its way to a left-hand tooltip.
+            if (anchor) timer = setTimeout(highlight, 280);
+            else highlight();
+        });
+        item.addEventListener("pointerleave", () => {
+            if (activeAction === item) dismiss();
+            else leave();
+        });
+        item.addEventListener("blur", () => {
+            if (activeAction === item) dismiss();
+        });
+    }
     for (const button of buttons) {
         button.addEventListener("pointerenter", event => {
             if (event.pointerType !== "mouse" || pinned) return;
@@ -239,6 +326,7 @@ function initRecipeAiToolHelp(menu) {
     close.addEventListener("click", () => dismiss(true));
     panel.addEventListener("keydown", event => {
         if (event.key === "Tab") {
+            if (!toggle.hidden && (event.shiftKey ? event.target === toggle : event.target === close)) return;
             event.preventDefault();
             dismiss(true);
         }

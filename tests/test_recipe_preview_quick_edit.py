@@ -1367,9 +1367,14 @@ def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
         const panel = page.locator('#recipeAiToolHelp');
         const help = key => menu.locator('[data-ai-help="' + key + '"]');
         const action = key => menu.locator('[data-ai-tool="' + key + '"]');
+        const impact = page.locator('[data-ai-impact]');
         const focused = el => el.evaluate(node => node === document.activeElement);
         const press = key => page.keyboard.press(key);
         const before = await snapshot();
+        // Reading the full save payload would quietly normalize bundle order.
+        const order = page.locator('#recipeEditForm [data-field="alternative_order"]').first();
+        const originalOrder = await order.inputValue();
+        await order.evaluate(node => node.value = '87');
         const requests = [];
         page.on('request', request => {
             if (request.url().startsWith(base + '/api/recipe/')) requests.push(request.url());
@@ -1383,11 +1388,16 @@ def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
         await help('infer').hover();
         await panel.waitFor();
         assert.equal(await panel.getAttribute('role'), 'tooltip');
+        assert.equal(await preview.locator('[data-preview-metric="level"]').getAttribute('data-ai-impact'), 'fill');
+        assert.equal(await preview.locator('[data-preview-metric="cook_time"]').getAttribute('data-ai-impact'), null);
+        assert.equal(await preview.locator('[data-preview-notes] > summary').getAttribute('data-ai-impact'), 'fill');
+        assert.equal(await preview.locator('[data-preview-notes]').getAttribute('open'), null);
         await panel.hover();
         await page.waitForTimeout(350);
         assert(await panel.isVisible());
         await page.mouse.move(1, 1);
         await panel.waitFor({state:'hidden'});
+        assert.equal(await impact.count(), 0);
         await press('ArrowRight');
         assert(await focused(help('infer')));
         assert.equal(await help('infer').getAttribute('aria-describedby'), 'recipeAiToolHelp');
@@ -1401,6 +1411,7 @@ def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
         assert(await focused(help('recipe')) && await panel.isHidden());
         await press('ArrowLeft');
         assert(await focused(action('recipe')));
+        assert(await impact.count());
         await press('Tab');
         await press('Enter');
         assert(await panel.isVisible());
@@ -1410,18 +1421,39 @@ def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
             description:'Review first', steps:'Review first', report:'Read only', settings:'Settings only',
         })) {
             await help(id).click();
-            assert.equal(await panel.locator('strong').innerText(), await action(id).innerText());
+            assert.equal(await panel.locator('#recipeAiHelpTitle').innerText(), await action(id).innerText());
             assert.equal(await panel.locator('.ai-help-impact').innerText(), effect);
+            const kinds = await impact.evaluateAll(nodes => [...new Set(nodes.map(n => n.dataset.aiImpact))]);
+            if (['settings','report'].includes(id)) {
+                assert.deepEqual(kinds, []);
+                assert(await panel.locator('.ai-help-targets').isHidden());
+            } else {
+                assert(await panel.locator('.ai-help-targets').isVisible());
+                assert.deepEqual(kinds, [id === 'ingredients' ? 'replace' : effect === 'Review first' ? 'review' : 'fill']);
+            }
+            if (id === 'ingredients') {
+                assert.equal(await preview.locator('.recipe-preview-choice-group [data-ai-impact]').count(), 0);
+                assert.match(await panel.innerText(), /Standard ingredients/);
+            }
+            if (id === 'steps') {
+                assert(await preview.locator('[data-step-field="temperature"][data-ai-impact]').count());
+                assert.equal(await row('step').locator('[data-step-field="time"][data-ai-impact]').count(), 0);
+                assert.equal(await preview.locator('.recipe-preview-instructions li[data-ai-impact]').count(), 0);
+            }
             assert.equal(await menu.locator('[data-ai-help][aria-expanded=true]').count(), 1);
             assert.deepEqual(await menu.boundingBox(), layout);
         }
         await help('settings').click();
         assert(await panel.isHidden() && await menu.isVisible());
+        await action('description').hover();
+        assert.equal(await preview.locator('.recipe-preview-description').getAttribute('data-ai-impact'), 'review');
         await help('steps').click();
         await page.mouse.click(2, 550);
         assert(await panel.isHidden() && await focused(help('steps')));
         await press('Escape');
         assert(await menu.isHidden() && await focused(trigger));
+        assert.equal(await order.inputValue(), '87');
+        await order.evaluate((node, value) => node.value = value, originalOrder);
         assert.equal(await snapshot(), before);
         assert.equal(saves, 0);
         assert.deepEqual(requests, []);
@@ -1429,8 +1461,18 @@ def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
         // A floating explanation must remain reachable even in a short viewport.
         await render('Cancel', preview.locator('.recipe-preview-heading'));
         await page.setViewportSize({width:320, height:568});
-        await trigger.click();
+        const content = page.locator('#appContent');
+        await content.evaluate(node => node.scrollTop = 320);
+        await page.waitForFunction(() => document.querySelector('#appContent').scrollTop === 320);
+        const button = await trigger.boundingBox();
+        await page.mouse.click(button.x + 15, button.y + 15);
         await help('ingredients').click();
+        const inspect = panel.getByRole('button', {name:'View highlights'});
+        await inspect.click();
+        assert(await menu.isHidden() && await impact.count() > 0);
+        await panel.getByRole('button', {name:'Back to help'}).click();
+        assert(await menu.isVisible());
+        assert.equal(await content.evaluate(node => node.scrollTop), 320);
         await page.setViewportSize({width:768, height:390});
         await page.waitForFunction(() => {
             const box = document.querySelector('#recipeAiToolHelp').getBoundingClientRect();
@@ -1439,6 +1481,7 @@ def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
         await panel.getByRole('button', {name:'Close help'}).click();
         assert(await focused(help('ingredients')));
         await press('Escape');
+        assert.equal(await impact.count(), 0);
         assert.equal(saves, 0);
     """)
 
@@ -2219,7 +2262,16 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         assert(await sources.last().isChecked());
         assert.match(await total.innerText(), /Standard ingredient/);
         assert.match(await total.innerText(), /unsalted butter bundle/i);
+        // A mixed total includes a protected choice. Only the standard source can change.
+        await page.locator('#recipeEditAiToolsButton').click();
+        await page.locator('[data-ai-help="ingredients"]').click();
+        const marked = total.locator('[data-preview-source-index][data-ai-impact="replace"]');
+        assert.equal(await marked.count(), 1);
+        assert.match(await marked.innerText(), /Standard ingredient/);
+        assert.equal(await summary.getAttribute('data-ai-impact'), null);
         await page.emulateMedia({media:'print'});
+        assert(await page.locator('#recipeAiToolHelp').isHidden());
+        assert.equal(await marked.evaluate(el => getComputedStyle(el).boxShadow), 'none');
         const printed = await total.evaluate(group => {
             const title = getComputedStyle(group.querySelector('.recipe-preview-choice-title'));
             const child = getComputedStyle(group.querySelector('ul li'));
@@ -2230,6 +2282,9 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         assert.equal(printed.bullet, 'circle');
         assert(printed.ratio >= .9 && printed.ratio <= .95);
         await page.emulateMedia({media:'screen'});
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        assert.equal(await marked.count(), 0);
         await check.check();
         assert.equal(await total.locator('.recipe-task-check:checked').count(), 2);
         await mode('Detailed');

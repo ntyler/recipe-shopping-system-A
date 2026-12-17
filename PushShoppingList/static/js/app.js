@@ -47789,8 +47789,8 @@ function rememberRecipeEditorCoverImageAsSaved(form = document.getElementById("r
     updateRecipeEditorDirtyState(form);
 }
 
-function updateRecipeEditorDirtyState(form = document.getElementById("recipeEditForm"), readOnly = false) {
-    if (!readOnly && typeof syncRecipeEditCompactSummary === "function") syncRecipeEditCompactSummary();
+function updateRecipeEditorDirtyState(form = document.getElementById("recipeEditForm")) {
+    if (typeof syncRecipeEditCompactSummary === "function") syncRecipeEditCompactSummary();
     if (!form || !recipeEditSavedFormSnapshots.has(form)) {
         return false;
     }
@@ -47798,7 +47798,6 @@ function updateRecipeEditorDirtyState(form = document.getElementById("recipeEdit
     const snapshot = recipeEditorCurrentSaveSnapshot(form);
     const dirty = Boolean(globalThis.recipeSourceEditor?.hasDraft()
         || (snapshot && snapshot !== recipeEditSavedFormSnapshots.get(form)));
-    if (readOnly) return dirty;
     form.dataset.recipeEditDirty = dirty ? "true" : "false";
     form.querySelectorAll("[data-recipe-edit-save]").forEach(button => {
         button.dataset.dirty = dirty ? "true" : "false";
@@ -63447,7 +63446,10 @@ function recipeAiHasIllustratedSection(recipe, field) {
 // The menu explains the same save decision the two generation actions use.
 // Reading help must never refresh the form or toggle the Save button.
 function recipeAiRequiresDraft(recipe, { ingredientsOnly = false, overwriteAiFields = false, readOnly = false }) {
-    if (readOnly ? updateRecipeEditorDirtyState(undefined, true) : recipeEditorHasUnsavedChanges()) return true;
+    const dirty = readOnly
+        ? document.getElementById("recipeEditForm")?.dataset.recipeEditDirty === "true" || globalThis.recipeSourceEditor?.hasDraft()
+        : recipeEditorHasUnsavedChanges();
+    if (dirty) return true;
     if (ingredientsOnly) return recipe.ingredients.some(recipeAiProtectedIngredient);
     return overwriteAiFields && (recipe.ingredients.some(recipeAiProtectedIngredient)
         || recipeAiHasIllustratedSection(recipe, "instructions")
@@ -63529,6 +63531,7 @@ async function regenerateRecipeIngredientsSection(button) {
         if (!response.ok || !data.ok) {
             throw new Error((data && data.error) || "Unable to regenerate ingredients.");
         }
+        if (!previewOnly && typeof recipeAiImpact !== "undefined") recipeAiImpact.recordSaved(["ingredients"]);
 
         if (recipeEditorCurrentSaveSnapshot() !== snapshot) {
             setRecipeEditStatus(previewOnly
@@ -63814,6 +63817,7 @@ async function inferMissingRecipeDetails(button, options = {}) {
             throw new Error((data && data.error) || "Unable to infer missing recipe details.");
         }
         if (!previewOnly) {
+            if (typeof recipeAiImpact !== "undefined") recipeAiImpact.recordSaved(data.updated_fields);
             invalidateRecipeEditorCache(recipeUrl);
             if (data.recipe) {
                 rememberRecipeEditorData(data.recipe.source_url || data.recipe_url || recipeUrl, {

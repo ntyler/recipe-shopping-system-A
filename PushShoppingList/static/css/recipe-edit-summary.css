@@ -1,3 +1,60 @@
+/* AI Tools previews are screen decorations. No padding, border or DOM rows. */
+@media screen {
+    :root { --recipe-impact-review: #91c5ff; }
+    :root[data-app-resolved-theme="light"] { --recipe-impact-review: #195fae; }
+    [data-ai-impact="fill"], [data-ai-impact-kind="fill"] {
+        --impact-color: var(--app-primary-hover);
+        --impact-style: dashed;
+    }
+    [data-ai-impact="replace"], [data-ai-impact-kind="replace"] {
+        --impact-color: var(--app-warning);
+        --impact-style: solid;
+    }
+    [data-ai-impact="review"], [data-ai-impact="preview"],
+    [data-ai-impact-kind="review"], [data-ai-impact-kind="preview"] {
+        --impact-color: var(--recipe-impact-review);
+        --impact-style: dotted;
+    }
+    :is(#recipePreviewPage, #recipeEditForm) [data-ai-impact] {
+        background-color: color-mix(in srgb, var(--impact-color) 9%, transparent);
+        outline: 2px var(--impact-style) color-mix(in srgb, var(--impact-color) 80%, transparent);
+        outline-offset: 2px;
+        border-radius: 6px;
+    }
+    :is(#recipePreviewPage, #recipeEditForm) [data-ai-impact]:is(section, .recipe-edit-tab, .recipe-edit-summary-metric, [data-preview-metric], .recipe-choices-standard) {
+        outline-offset: -1px;
+    }
+    :is(#recipePreviewPage, #recipeEditForm) [data-ai-impact]:is(.recipe-task-row, .recipe-edit-ingredient-row, [data-step-field]) {
+        outline: 0;
+        box-shadow: inset 0 -2px color-mix(in srgb, var(--impact-color) 55%, transparent);
+    }
+    #recipePreviewPage [data-ai-impact].recipe-preview-step-number {
+        color: var(--impact-color);
+        outline-style: solid;
+        border-radius: 50%;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        :is(#recipePreviewPage, #recipeEditForm) [data-ai-impact] {
+            transition: background-color 160ms ease, outline-color 160ms ease;
+        }
+    }
+    #recipeAiToolHelp .ai-help-targets {
+        margin-top: 12px;
+        font-size: 13px;
+        line-height: 1.45;
+    }
+    #recipeAiToolHelp .ai-help-targets strong { display: block; margin-bottom: 5px; }
+    #recipeAiToolHelp [data-ai-impact-kind] {
+        margin: 5px 0;
+        border-inline-start: 3px var(--impact-style) var(--impact-color);
+        padding-inline-start: 8px;
+    }
+    #recipeAiToolHelp [data-ai-impact-kind] b {
+        display: block;
+        color: var(--impact-color);
+    }
+}
+
 /* Standalone Edit Recipe: compact summary and full-width editing sections. */
 body.recipe-edit-standalone-page[data-recipe-edit-compact="true"] {
     --recipe-summary-border: var(--app-border, #263d45);
@@ -179,6 +236,18 @@ body[data-recipe-edit-compact="true"] .recipe-edit-ai-tools {
     font-size: 12px;
     font-weight: 600;
 }
+#recipeAiToolHelp .ai-inspect:not([hidden]) {
+    width: 100%;
+    margin: 10px 0 0;
+    background: var(--app-primary-soft);
+    color: var(--app-primary-hover);
+    font-weight: 700;
+    font-size: 13px;
+}
+#recipeEditAiToolsMenu.is-inspecting { visibility: hidden; }
+#recipeAiToolHelp.is-inspecting #recipeAiHelpBody { display: none; }
+#recipeAiToolHelp.is-inspecting { padding: 12px 16px; }
+#recipeAiToolHelp.is-inspecting .ai-help-heading { font-size: 14px; }
 @media (pointer: coarse), (max-width: 767px) {
     #recipeEditAiToolsMenu:not([hidden]) { grid-template-columns: minmax(0, 1fr) 44px; }
     #recipeEditAiToolsMenu button { min-height: 44px; }

@@ -195,7 +195,7 @@ function recipePreviewCardHtml(r, context = {}) {
                 ${author || source ? `<p class="recipe-preview-source${source ? '' : ' recipe-preview-author-only'}">${author ? `<span class="recipe-preview-source-author">By ${esc(author)}${source ? ' · ' : ''}</span>` : ''}${source ? `<a href="${recipePreviewEscapeAttribute(source)}" target="_blank" rel="noopener noreferrer">${esc(sourceLabel)}</a>` : ''}</p>` : ''}
                 ${r.description ? `<p class="recipe-preview-description">${esc(r.description)}</p>` : ''}</div>
         </header>
-        <div class="recipe-preview-metrics">${metrics.map(([key,label,icon]) => `<div>${recipePreviewIcon(icon)}<span><span>${label}</span><strong>${esc(String(r[key] || 'Not specified'))}</strong></span></div>`).join('')}</div>
+        <div class="recipe-preview-metrics">${metrics.map(([key,label,icon]) => `<div data-preview-metric="${key}">${recipePreviewIcon(icon)}<span><span>${label}</span><strong>${esc(String(r[key] || 'Not specified'))}</strong></span></div>`).join('')}</div>
         ${printMetadata ? `<div class="recipe-preview-print-metadata">${printMetadata}</div>` : ''}
         <div class="recipe-preview-columns">
             <section class="recipe-preview-ingredients">

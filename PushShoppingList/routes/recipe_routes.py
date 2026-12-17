@@ -170,6 +170,7 @@ from PushShoppingList.services.restaurant_recipe_duplicate_service import restau
 from PushShoppingList.services.restaurant_recipe_duplicate_service import restaurant_recipe_merge_preview
 from PushShoppingList.services.restaurant_recipe_duplicate_service import set_restaurant_recipe_duplicate_disposition
 from PushShoppingList.services.cookbook_item_inference_service import infer_missing_details_for_recipe
+from PushShoppingList.services import cookbook_item_inference_service as recipe_inference
 from PushShoppingList.services.cookbook_item_inference_service import regenerate_recipe_description_for_recipe
 from PushShoppingList.services.cookbook_item_inference_service import regenerate_ingredients_for_recipe
 from PushShoppingList.services.cookbook_item_inference_service import regenerate_recipe_notes_for_recipe
@@ -3678,8 +3679,19 @@ def edit_recipe_page_route():
     if not _request_matches_canonical_url(canonical_url):
         return redirect(canonical_url)
 
+    # Only pass eligibility metadata that the editable projection omits. The
+    # current field values come from the live draft, never this saved snapshot.
+    saved = load_recipe_output(recipe_url) or {}
+    impact = {
+        "inferred": sorted(recipe_inference.inferred_fields_for_recipe(saved)),
+        "placeholders": sorted(recipe_inference.PLACEHOLDER_TEXT_VALUES),
+        "menuStub": recipe_inference.recipe_needs_menu_recipe_generation(saved),
+        "missingYield": [field for field in ("recipe_amount", "yield")
+                         if not recipe_inference.field_has_real_value(saved, field)],
+    }
     return render_template(
         "recipe_edit_page.html",
+        recipe_ai_impact=impact,
         recipe_url=recipe_url,
         current_user=current_public_user(),
         is_guest_demo=is_guest_session(),

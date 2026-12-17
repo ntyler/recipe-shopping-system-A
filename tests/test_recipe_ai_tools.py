@@ -16,7 +16,8 @@ def test_recipe_ai_tools_share_assistant_state_and_protect_drafts(monkeypatch, t
     url = "https://example.test/ai-tools"
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
     ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
-    seed_recipe(url, ingredients=ingredients, recipe_title="Corn Spoon Bread", description="Original")
+    seed_recipe(url, ingredients=ingredients, recipe_title="Corn Spoon Bread", description="Original",
+                prep_time="10 min", cook_time="20 min", cookbook_item_inferred_fields=["prep_time"])
     app = create_app({"TESTING": True})
 
     @app.get("/test-ai-tools")
@@ -80,8 +81,21 @@ const assert = require('node:assert/strict');
             await trigger.click();
             await menu.locator('[data-ai-help="' + key + '"]').click();
             const text = await panel.innerText();
+            if (key === 'infer') {
+                const overwrite = await page.locator('#recipeEditInferOverwriteAiFields').isChecked();
+                const preview = await page.locator('#recipeEditInferPreviewOnly').isChecked();
+                const marked = name => page.locator('[data-ai-impact-target="'+name+'"]');
+                assert.equal(await marked('cook_time').count(), 0);
+                if (overwrite) assert.equal(await marked('prep_time').first().getAttribute('data-ai-impact'),
+                    preview ? 'preview' : 'replace');
+                else assert.equal(await marked('prep_time').count(), 0);
+                const direct = text.includes('Saves immediately');
+                assert.equal((await marked('nutrition').count()) > 0, direct);
+                assert.equal((await marked('categories').count()) > 0, direct);
+            }
             await page.keyboard.press('Escape');
             await page.keyboard.press('Escape');
+            assert.equal(await page.locator('[data-ai-impact]').count(), 0);
             assert(await focused(trigger));
             return text;
         };
