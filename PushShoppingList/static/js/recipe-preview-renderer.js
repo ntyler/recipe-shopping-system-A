@@ -79,12 +79,18 @@ function recipePreviewTotalsHtml(recipe, ingredientRow) {
         const split = total.optional_amount
             ? `<small class="recipe-total-split">${esc(total.required_amount)} required + ${esc(total.optional_amount)} optional</small>` : '';
         const optional = total.optional ? '<span class="recipe-preview-ingredient-type">Optional</span>' : '';
-        const buyAs = total.buy_as_label ? `<small class="recipe-preview-buy-as">Buy as: ${esc(total.buy_as_label)}</small>` : '';
+        const sourceLabels = new Set();
+        const labelKey = label => label.trim().toLowerCase().replace(/\s+/g, ' ');
         const sources = total.sources.map(source => {
             const item = {...recipe.ingredients[source.index], ...source};
+            if (item.buy_as_label) sourceLabels.add(labelKey(item.buy_as_label));
             const section = !['main', 'optional'].includes(item.ingredient_type_key) && item.ingredient_type_label;
             return ingredientRow(item, source.index, true, origins.get(item.requirement_id) || section || 'Standard ingredient');
         }).join('');
+        // A total can carry its own guidance. Only suppress an exact recap when printing its sources.
+        const repeated = total.buy_as_label && labelKey(total.buy_as_label) === [...sourceLabels].join(' / ');
+        const buyAs = total.buy_as_label
+            ? `<small class="recipe-preview-buy-as"${repeated ? ' data-repeated-in-sources' : ''}>Buy as: ${esc(total.buy_as_label)}</small>` : '';
         return `<li class="recipe-preview-choice-group recipe-preview-total">
             <input type="checkbox" data-preview-choice-check aria-label="Mark all ${recipePreviewEscapeAttribute(amount)} as prepared">
             <details data-preview-total>

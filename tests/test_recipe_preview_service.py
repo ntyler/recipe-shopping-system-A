@@ -22,7 +22,7 @@ URL = "https://example.test/preview-fixture"
 STATIC = Path(__file__).resolve().parents[1] / "PushShoppingList" / "static"
 
 
-def shared_preview_card(view):
+def shared_preview_card(view, *, combined=False):
     """Exercise the shipped template without starting or automating a browser."""
     node = shutil.which("node")
     if not node:
@@ -31,12 +31,12 @@ def shared_preview_card(view):
         const fs = require('fs');
         const vm = require('vm');
         vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));
-        const model = JSON.parse(fs.readFileSync(0, 'utf8'));
-        process.stdout.write(recipePreviewCardHtml(model));
+        const {model, combined} = JSON.parse(fs.readFileSync(0, 'utf8'));
+        process.stdout.write(recipePreviewCardHtml(model, {combined}));
     """
     rendered = subprocess.run(
         [node, "-e", script, str(STATIC / "js" / "recipe-preview-renderer.js")],
-        input=json.dumps(view), text=True, encoding="utf-8", capture_output=True, check=True,
+        input=json.dumps({"model": view, "combined": combined}), text=True, encoding="utf-8", capture_output=True, check=True,
     ).stdout
     return BeautifulSoup(rendered, "html.parser")
 
@@ -216,6 +216,24 @@ def test_buy_as_label_omits_blank_and_matching_names_without_replacing_ingredien
     if expected:
         assert first.select_one(".recipe-preview-buy-as").get_text() == f"(Buy as: {expected})"
     assert recipe == original
+
+
+def test_combined_buy_as_marks_only_repeated_guidance_for_print(recipe):
+    recipe["ingredients"][0]["purchasable_item"] = "large egg"
+    recipe["ingredients"][1]["substitutions"][1].update(quantity="4", purchasable_item="medium egg")
+    view = preview.build_recipe_preview({"url": URL})["recipe"]
+    group = shared_preview_card(view, combined=True).select_one(".recipe-preview-total")
+    parent = group.select_one("summary .recipe-preview-buy-as")
+    assert parent.get_text() == "Buy as: large egg / medium egg"
+    assert parent.has_attr("data-repeated-in-sources")
+    assert [label.get_text() for label in group.select("details > ul .recipe-preview-buy-as")] == [
+        "(Buy as: large egg)", "(Buy as: medium egg)",
+    ]
+    view["combined_ingredients"][0]["buy_as_label"] = "mixed-size carton"
+    card = shared_preview_card(view, combined=True)
+    unique = card.select_one(".recipe-preview-total summary .recipe-preview-buy-as")
+    assert unique.get_text() == "Buy as: mixed-size carton"
+    assert not unique.has_attr("data-repeated-in-sources")
 
 
 def test_buy_as_labels_follow_selected_bundle_and_escape_pdf_text(recipe):
@@ -808,7 +826,7 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
         assert label in text
     # PDF extraction may join adjacent quantity, ingredient and preparation spans.
     ingredients = "".join(text.split("Ingredients", 1)[1].split("Equipment", 1)[0].split())
-    assert "Buyas:largeegg" in ingredients
+    assert ingredients.count("Buyas:largeegg") == 1
     if combined and details:
         assert len(source_markers) == 6
         assert max(source_markers) - min(source_markers) < 0.5
@@ -818,7 +836,8 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
         assert not source_markers
         assert "bundle" not in ingredients
     if combined:
-        assert "6eggs2required+4optional" in ingredients
+        assert "6eggs(2required+4optional)" in ingredients
+        assert ("2eggs(Buyas:largeegg)" in ingredients) == details
         assert ("Standardingredient" in ingredients) == details
         assert ("4eggs(Optional)" in ingredients) == details
         assert "1/2cupbutter(melted)" not in ingredients

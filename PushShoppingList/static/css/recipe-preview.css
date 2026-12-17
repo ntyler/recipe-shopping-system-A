@@ -1303,8 +1303,8 @@ body.recipe-preview-active { overflow: auto; }
     #recipePreviewPage .recipe-preview-ingredients .recipe-task-text { display: block; min-height: 0; padding: 0; margin: 0; text-decoration: none; color: #333; opacity: 1; }
     #recipePreviewPage .recipe-preview-ingredients small { font-size: .9em; }
     #recipePreviewPage .recipe-preview-ingredient-type { padding: 0; border: 0; font-size: .85em; }
-    #recipePreviewPage .recipe-preview-ingredient-type::before { content: '('; }
-    #recipePreviewPage .recipe-preview-ingredient-type::after { content: ')'; }
+    #recipePreviewPage :is(.recipe-preview-ingredient-type, .recipe-total-split)::before { content: '('; }
+    #recipePreviewPage :is(.recipe-preview-ingredient-type, .recipe-total-split)::after { content: ')'; }
     #recipePreviewPage .recipe-preview-choice-count, #recipePreviewPage .recipe-preview-choice-chevron, #recipePreviewPage .recipe-preview-option-heading { display: none; }
     #recipePreviewPage li.recipe-preview-choice-group { display: list-item; margin-left: 0; break-inside: avoid; }
     #recipePreviewPage .recipe-preview-choice-group summary { display: block; min-height: 0; margin: 0 0 .4mm; font-size: 1em; font-weight: 400; break-after: avoid; }
@@ -1312,7 +1312,12 @@ body.recipe-preview-active { overflow: auto; }
     #recipePreviewPage .recipe-preview-choice-options { display: block; margin: 0; }
     #recipePreviewPage .recipe-ingredient-toggle,
     #recipePreviewPage .recipe-preview-card[data-print-bundle-info="false"] :is(.recipe-preview-total ul, .recipe-total-source) { display: none; }
+    #recipePreviewPage li.recipe-preview-total { padding-block: 1mm; }
+    #recipePreviewPage .recipe-preview-total .recipe-preview-choice-title { font-weight: 700; }
+    #recipePreviewPage .recipe-preview-total summary :is(small, .recipe-preview-ingredient-type) { font-weight: 400; }
     #recipePreviewPage .recipe-preview-total summary small { display: inline; margin-left: .5em; }
+    #recipePreviewPage [data-print-bundle-info="true"] details[open] [data-repeated-in-sources] { display: none; }
+    #recipePreviewPage .recipe-preview-total details > ul { list-style-type: circle; font-size: .93em; }
     /* The inline amount and name form the first cell. Size the source cell
        against Ingredients so a nested row's indent only narrows the first cell. */
     #recipePreviewPage [data-print-bundle-info="true"] .recipe-task-text:has(> .recipe-total-source) {
@@ -1323,6 +1328,8 @@ body.recipe-preview-active { overflow: auto; }
     #recipePreviewPage .recipe-task-text small.recipe-total-source {
         display: table-cell;
         width: 42cqi;
+        /* Keep the source inset identical for regular and smaller child rows. */
+        font-size: calc(var(--recipe-reading-size) * .9);
         padding-left: 1.5em;
         vertical-align: baseline;
         font-style: normal;

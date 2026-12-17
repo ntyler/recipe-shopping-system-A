@@ -1083,6 +1083,17 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         assert(await sources.last().isChecked());
         assert.match(await total.innerText(), /Standard ingredient/);
         assert.match(await total.innerText(), /unsalted butter bundle/i);
+        await page.emulateMedia({media:'print'});
+        const printed = await total.evaluate(group => {
+            const title = getComputedStyle(group.querySelector('.recipe-preview-choice-title'));
+            const child = getComputedStyle(group.querySelector('ul li'));
+            return {weight: title.fontWeight, bullet: child.listStyleType,
+                    ratio: parseFloat(child.fontSize) / parseFloat(title.fontSize)};
+        });
+        assert.equal(printed.weight, '700');
+        assert.equal(printed.bullet, 'circle');
+        assert(printed.ratio >= .9 && printed.ratio <= .95);
+        await page.emulateMedia({media:'screen'});
         await check.check();
         assert.equal(await total.locator('.recipe-task-check:checked').count(), 2);
         await mode('Detailed');
