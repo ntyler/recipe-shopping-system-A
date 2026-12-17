@@ -733,9 +733,13 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
     page, = PdfReader(stream).pages
     assert (page.mediabox.width, page.mediabox.height) == (612, 792)
     text = page.extract_text()
-    for label in ("Ingredients", "unsalted butter", "Optional", "cumin", "Equipment", "Instructions",
-                  "Nutrition", "330 mg"):
+    for label in ("Ingredients", "Equipment", "Instructions", "Nutrition", "330 mg"):
         assert label in text
+    # PDF extraction may join adjacent quantity, ingredient and preparation spans.
+    ingredients = "".join(text.split("Ingredients", 1)[1].split("Equipment", 1)[0].split())
+    assert "1/2cupbutter(melted)unsaltedbutter4egg(Optional)" in ingredients
+    assert "1cupfreshorfrozencorn1cupcornfreshcuminonion" in ingredients
+    assert ingredients.count("unsaltedbutter") == ingredients.count("cumin") == 1
     assert recipe == original
 
 
@@ -805,6 +809,7 @@ def test_routes_return_projection_and_pdf_and_validation_errors(recipe, monkeypa
     exported = client.post("/api/recipe_preview/pdf", json={"url": URL})
     assert exported.status_code == 200
     assert exported.mimetype == "application/pdf"
+    assert exported.cache_control.private and exported.cache_control.no_store
     assert "attachment" in exported.headers["Content-Disposition"]
     assert 'filename="Preview fixture - AI Pantry.pdf"' in exported.headers["Content-Disposition"]
     assert exported.data.startswith(b"%PDF-")

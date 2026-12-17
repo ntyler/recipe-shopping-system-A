@@ -44,6 +44,48 @@ def test_preview_quick_edit_cancel_and_save(monkeypatch, tmp_path):
     assert saved["recipe_notes"][0]["items"] == ["Serve warm."]
 
 
+def test_legacy_desktop_bundle_flag_is_not_an_account_opt_out(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        await click('Back to Editor');
+        await preview.waitFor({state:'detached'});
+        const pattern = base + '/api/account/recipe-pdf-preferences?*';
+        const bundle = preview.locator('[data-preview-option=print_bundle_info]');
+        const notice = preview.locator('[data-pdf-sync-status]');
+        await page.evaluate(() => localStorage.setItem('recipe-preview-options:' + document.body.dataset.viewerUserId,
+            JSON.stringify({show_image:true, show_nutrition:true, print_bundle_info:false, print_notes:false})));
+        // Older Python processes can serve the new JS while the settings route still returns 404.
+        await page.route(pattern, route => route.fulfill({status:404, body:'Not Found'}));
+        await render('Preview Recipe', page);
+        await notice.waitFor();
+        assert(await bundle.isChecked());
+        const exports = [];
+        await page.route(base + '/api/recipe_preview/pdf', route => {
+            exports.push(route.request().postDataJSON());
+            return route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
+        });
+        const download = () => Promise.all([page.waitForEvent('download'), click('Download PDF')]);
+        await download();
+        await preview.locator('details[data-preview-choice] summary').first().click();
+        await download();
+        assert.equal(exports[0].options.print_bundle_info, true);
+        assert.deepEqual(exports[0], exports[1]);
+        assert(Object.keys(exports[0].ingredient_option_selections).length);
+        await page.unroute(pattern);
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await notice.waitFor({state:'hidden'});
+        assert(await bundle.isChecked());
+        const saved = page.waitForResponse(r => r.url().includes('/recipe-pdf-preferences?')
+            && r.request().method() === 'PATCH' && r.ok());
+        await bundle.uncheck();
+        await saved;
+        await download();
+        assert.equal(exports[2].options.print_bundle_info, false);
+        assert.match(await preview.locator('#recipePreviewStatus').textContent(), /without bundle details/);
+        assert.equal(saves, 0);
+    """)
+
+
 def test_preview_pdf_options_sync_before_download_and_after_reconnection(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         await render('Cancel', preview.locator('.recipe-preview-heading'));
@@ -60,6 +102,8 @@ def test_preview_pdf_options_sync_before_download_and_after_reconnection(monkeyp
             if (pathname === '/api/device-status') return route.fulfill({json:{ok:true}});
             return route.continue();
         });
+        await phone.addInitScript(() => localStorage.setItem('recipe-preview-options:recipe-save-test-user',
+            JSON.stringify({print_bundle_info:false})));
         await phone.goto(base + '/test-quick-edit#recipe-preview');
         await phone.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
         assert(await option(phone, 'print_bundle_info').isChecked());
@@ -79,10 +123,11 @@ def test_preview_pdf_options_sync_before_download_and_after_reconnection(monkeyp
         await phone.locator('[data-preview-action=options]').click();
         await phone.route(pattern, route => route.abort());
         await option(phone, 'print_notes').check();
-        await phone.locator('#recipePreviewStatus').filter({hasText:'sync will retry'}).waitFor({state:'attached'});
+        await phone.locator('[data-pdf-sync-status]').filter({hasText:'sync will retry'}).waitFor({state:'attached'});
         assert(await option(phone, 'print_notes').isChecked());
         await phone.unroute(pattern);
         await Promise.all([saved(phone), phone.evaluate(() => window.dispatchEvent(new Event('online')))]);
+        await phone.locator('[data-pdf-sync-status]').waitFor({state:'hidden'});
         await page.evaluate(() => window.dispatchEvent(new Event('online')));
         await page.waitForFunction(() => document.querySelector('[data-preview-option=print_notes]').checked);
         assert.equal(await option(page, 'print_bundle_info').isChecked(), false);

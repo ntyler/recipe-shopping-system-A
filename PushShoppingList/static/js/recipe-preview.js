@@ -11,7 +11,16 @@ function recipePreviewPreferencesKey() {
 
 function cachedRecipePreviewPreferences() {
     try {
-        return JSON.parse(localStorage.getItem(recipePreviewPreferencesKey())) || {};
+        const saved = JSON.parse(localStorage.getItem(recipePreviewPreferencesKey()));
+        if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+        // Old browsers saved a snapshot of every checkbox, even when only an
+        // unrelated option changed. That snapshot is not an account opt-out.
+        // Keep confirmed settings and explicit edits queued during an outage.
+        const {viewerUserId, isGuestDemo} = document.body.dataset;
+        if (viewerUserId && isGuestDemo !== 'true' && !Number.isInteger(saved.revision)) {
+            delete saved.print_bundle_info;
+        }
+        return saved;
     } catch (_) { return {}; }
 }
 
@@ -34,10 +43,10 @@ function bindRecipePdfPreferences(state) {
     const url = '/api/account/recipe-pdf-preferences?viewer_user_id=' + encodeURIComponent(viewer);
     const cached = cachedRecipePreviewPreferences();
     let revision = Number.isInteger(cached.revision) ? cached.revision : 0;
-    // The first browser with existing user choices seeds an unconfigured account.
+    // Never send defaults from a legacy snapshot as edits to the account.
     const pending = new Set(RECIPE_PREVIEW_SAVED_OPTIONS.filter(key =>
         cached.revision == null
-            ? typeof cached[key] === 'boolean'
+            ? typeof cached[key] === 'boolean' && cached[key] !== RECIPE_PDF_DEFAULTS[key]
             : Array.isArray(cached.pending) && cached.pending.includes(key)));
     const cache = () => saveRecipePreviewPreferences(state.options, {revision, pending: [...pending]});
     let queue = Promise.resolve();
@@ -72,9 +81,6 @@ function bindRecipePdfPreferences(state) {
                 cache();
                 syncRecipePreviewOptions();
                 if (response.status === 409) recipePreviewStatus('PDF options changed elsewhere. Review the updated settings.');
-                else if (!pending.size && document.getElementById('recipePreviewStatus')?.textContent === retryMessage) {
-                    recipePreviewStatus('');
-                }
             }
         } finally {
             clearTimeout(timer);
@@ -82,15 +88,16 @@ function bindRecipePdfPreferences(state) {
     }
 
     // Serialize rapid changes and recheck the account before exporting from a long-lived tab.
-    const retryMessage = 'PDF options are in use here. Account sync will retry.';
+    const notice = state.page.querySelector('[data-pdf-sync-status]');
     function sync(read = true) {
         queue = queue.then(async () => {
             if (read) await request();
             if (pending.size) await request(Object.fromEntries([...pending].map(key => [key, state.options[key]])));
+            notice.textContent = '';
         }).catch(() => {
-            if (integratedRecipePreview === state && pending.size) {
-                recipePreviewStatus(retryMessage, true);
-            }
+            notice.textContent = state.accountChanged
+                ? 'Account changed. Reload this recipe before downloading.'
+                : 'Using PDF options from this browser. Account sync will retry.';
         });
         return queue;
     }
@@ -348,6 +355,7 @@ async function openIntegratedRecipePreview({history = true} = {}) {
             </div>
         </div>
         <form id="recipePreviewMealPanel" class="recipe-preview-meal-panel" aria-label="Add to Meal Plan" hidden></form>
+        <p data-pdf-sync-status class="recipe-preview-status" role="status"></p>
         <p id="recipePreviewStatus" class="recipe-preview-status" role="status" aria-live="polite">Loading recipe preview…</p>
         <article class="recipe-preview-card" aria-label="Recipe" aria-busy="true"></article>
         <section class="recipe-preview-meal-planning" aria-labelledby="recipePreviewMealHeading">
@@ -854,7 +862,11 @@ async function performRecipePreviewAction(button) {
             if (integratedRecipePreview !== state) return;
             if (state.accountChanged) throw new Error('Account changed. Reload this recipe before downloading.');
         }
-        const response = await fetch(pdf ? '/api/recipe_preview/pdf' : '/api/recipe_preview/shopping-list', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(recipePreviewRequest(state))});
+        const payload = recipePreviewRequest(state);
+        const response = await fetch(pdf ? '/api/recipe_preview/pdf' : '/api/recipe_preview/shopping-list', {
+            method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload),
+            ...(pdf && {cache: 'no-store'}),
+        });
         if (!response.ok) {
             const data = await response.json();
             throw new Error(data.error || 'Unable to complete this action.');
@@ -866,7 +878,12 @@ async function performRecipePreviewAction(button) {
             anchor.download = `${state.model.title.replace(/[<>:"/\\|?*]/g, '') || 'Recipe'} - AI Pantry.pdf`;
             anchor.click();
             setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
-            if (integratedRecipePreview === state) recipePreviewStatus('PDF downloaded.');
+            if (integratedRecipePreview === state) {
+                const omitted = !payload.options.print_bundle_info && state.model.ingredient_groups?.some(group => group.is_choice);
+                recipePreviewStatus(omitted
+                    ? 'PDF downloaded without bundle details. Select Print Bundle Info to include them.'
+                    : 'PDF downloaded.');
+            }
         } else {
             const data = await response.json();
             if (!data.ok) throw new Error(data.error || 'Unable to add ingredients.');

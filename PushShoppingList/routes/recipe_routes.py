@@ -4746,10 +4746,12 @@ def api_recipe_preview_pdf_route():
             "error": "The recipe PDF could not be generated. Try Print to save a PDF from your browser.",
         }), 503
     filename_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", str(title or "")).strip(" .") or "Recipe"
-    return send_file(
+    response = send_file(
         content, mimetype="application/pdf", as_attachment=True,
         download_name=f"{filename_title} - AI Pantry.pdf", max_age=0,
     )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @recipe_bp.route("/api/recipe_pdf", methods=["POST"])

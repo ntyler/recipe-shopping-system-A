@@ -67,6 +67,7 @@ pdfButton.dataset.previewAction='pdf';
             assert.equal(ctx.loadRecipePreviewPreferences().print_notes,options.print_notes);
             await ctx.performRecipePreviewAction(pdfButton);
             assert.equal(request.url,'/api/recipe_preview/pdf');
+            assert.equal(request.cache,'no-store');
             const payload=JSON.parse(request.body);
             assert.deepEqual(payload.options,options);
             assert.deepEqual(payload.ingredient_option_selections,{butter:'selected-bundle'});
