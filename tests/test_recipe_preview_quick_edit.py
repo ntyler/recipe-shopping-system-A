@@ -141,6 +141,161 @@ def test_preview_pdf_options_sync_before_download_and_after_reconnection(monkeyp
     """)
 
 
+def test_preview_native_print_and_mobile_pdf_handoff(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(6000);
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        const help = preview.getByRole('button', {name:'Print via PDF'});
+        const sheet = page.getByRole('dialog', {name:'Print via PDF'});
+        const share = sheet.getByRole('button', {name:'Share PDF'});
+        const viewer = sheet.getByRole('link', {name:'Open Printable PDF'});
+        const requests = [], downloads = [];
+        page.on('download', download => downloads.push(download));
+        await page.route(base + '/api/recipe_preview/pdf', route => {
+            requests.push(route.request().postDataJSON());
+            return route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
+        });
+        await page.evaluate(() => {
+            window.printCalls = [];
+            window.print = () => {
+                printCalls.push(navigator.userActivation.isActive);
+                dispatchEvent(new Event('beforeprint'));
+                dispatchEvent(new Event('afterprint'));
+            };
+        });
+        await click('Print');
+        assert(await help.isHidden(), 'Normal desktop printing stays unchanged');
+        await page.setViewportSize({width:768, height:1024});
+        await click('Print');
+        assert(await help.isVisible(), 'Keep an alternative available on tablets');
+        await click('Dismiss print options');
+        assert(await help.isHidden());
+        await page.evaluate(()=>{window.print = () => {throw new DOMException('Canceled','AbortError')}});
+        await click('Print');
+        assert(await help.isHidden());
+        assert(await sheet.isHidden());
+        assert.equal(requests.length, 0);
+
+        await click('Combined');
+        await preview.getByLabel('Print Notes').check();
+        await preview.getByLabel('Recipe image').uncheck();
+        await click('Larger text');
+        await page.setViewportSize({width:390, height:844});
+        await page.evaluate(() => {
+            // A web view can silently ignore print without reporting any events.
+            window.print = () => printCalls.push(navigator.userActivation.isActive);
+            window.shares = [];
+            Object.defineProperties(navigator, {
+                canShare: {value: ({files}) => files.length === 1 && files[0].type === 'application/pdf'},
+                share: {value: async ({files:[file]}) => {
+                    shares.push([navigator.userActivation.isActive, file.name, file.type, await file.text()]);
+                    if (shares.length === 1) throw new DOMException('Canceled','AbortError');
+                    if (shares.length === 2) throw new DOMException('Unavailable','NotAllowedError');
+                }},
+            });
+        });
+        await click('Print');
+        assert.deepEqual(await page.evaluate(()=>printCalls), [true,true,true]);
+        assert(await help.isVisible());
+        assert.equal(requests.length, 0, 'A silent return must not auto-generate or share anything');
+        await page.emulateMedia({media:'print'});
+        assert(await help.isHidden());
+        await page.emulateMedia({media:'screen'});
+        await help.click();
+        await share.waitFor();
+        assert.match(await viewer.getAttribute('href'), /^blob:/);
+        assert.equal(await viewer.getAttribute('target'), '_blank');
+        assert.equal(await viewer.getAttribute('download'), null);
+        assert.deepEqual(await page.evaluate(()=>shares), []);
+        assert.equal(requests.length, 1);
+        assert(requests[0].options.combine_ingredients);
+        assert(requests[0].options.print_notes);
+        assert(!requests[0].options.show_image);
+        assert.equal(requests[0].options.text_size, 'larger');
+        assert.equal(requests[0].options.scale, 2);
+        assert(Object.keys(requests[0].ingredient_option_selections).length);
+        await share.click();
+        await page.waitForFunction(()=>shares.length === 1);
+        assert.deepEqual(await page.evaluate(()=>shares[0]), [true,'Corn Spoon Bread - AI Pantry.pdf','application/pdf','%PDF-test']);
+        assert.match(await sheet.innerText(), /AirPrint/);
+        await share.click();
+        await sheet.getByText(/Sharing is unavailable/).waitFor();
+        assert(await viewer.isVisible());
+        assert.equal(requests.length, 1);
+        assert.equal(downloads.length, 0);
+        await page.keyboard.press('Escape');
+        await sheet.waitFor({state:'hidden'});
+        await Promise.all([page.waitForEvent('download'), click('Download PDF')]);
+        assert.deepEqual(requests[1], requests[0], 'Printing and downloading use the same recipe projection');
+        assert.equal(saves, 0);
+    """)
+
+
+def test_preview_print_without_native_support_retries_and_cancels(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(6000);
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        await page.setViewportSize({width:320, height:568});
+        const sheet = page.getByRole('dialog', {name:'Print via PDF'});
+        const viewer = sheet.getByRole('link', {name:'Open Printable PDF'});
+        let requests = 0, release, notifyStarted;
+        const blocked = new Promise(resolve => {release = resolve});
+        const started = new Promise(resolve => {notifyStarted = resolve});
+        await page.route(base + '/api/recipe_preview/pdf', async route => {
+            requests++;
+            assert(!route.request().postDataJSON().options.combine_ingredients);
+            if (requests === 1) return route.fulfill({status:503, json:{error:'PDF unavailable'}});
+            if (requests === 3) {
+                // Wait for interception, not just the earlier browser request event.
+                notifyStarted();
+                await blocked;
+            }
+            return route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
+        });
+        await page.evaluate(() => {
+            window.print = undefined;
+            Object.defineProperties(navigator, {
+                share:{configurable:true, value:()=>{throw new Error('unexpected share')}},
+                canShare:{value:()=>false},
+            });
+            window.revoked = [];
+            const revoke = URL.revokeObjectURL;
+            URL.revokeObjectURL = url => { revoked.push(url); revoke(url); };
+        });
+        await click('Print');
+        await sheet.getByText('PDF unavailable').waitFor();
+        assert(await viewer.isHidden());
+        await click('Try again',sheet);
+        await viewer.waitFor();
+        const url = await viewer.getAttribute('href');
+        assert.equal(requests, 2);
+        assert(await sheet.getByText('Share PDF').isHidden());
+        await click('Cancel',sheet);
+        assert.deepEqual(await page.evaluate(()=>revoked), [url]);
+        assert(await preview.locator('[data-preview-action=print]').isEnabled());
+        await page.evaluate(() => {
+            window.print = () => { throw new Error('Printing disabled'); };
+            Object.defineProperty(navigator, 'share', {value:undefined});
+            const trigger = document.querySelector('[data-preview-action=print]');
+            trigger.click();
+            trigger.click();
+        });
+        await sheet.getByText('Preparing recipe for printing…').waitFor();
+        await started;
+        assert.equal(requests, 3);
+        assert.equal(await sheet.count(), 1);
+        await click('Cancel',sheet);
+        release();
+        await click('Print');
+        await viewer.waitFor();
+        assert(await sheet.getByText('Share PDF').isHidden());
+        assert.equal(requests, 4);
+        await click('Cancel',sheet);
+        assert.equal(await snapshot(), draft);
+        assert.equal(saves, 0);
+    """)
+
+
 def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         const content = page.locator('#appContent');

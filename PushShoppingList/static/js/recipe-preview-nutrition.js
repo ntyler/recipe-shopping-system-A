@@ -274,7 +274,7 @@ export function setupNutritionEditing(state, {sync, refresh, cancel, save, signa
             event.preventDefault();
             event.stopImmediatePropagation();
             applied.then(() => {
-                if (!signal.aborted && state.projectionReady) window.print();
+                if (!signal.aborted && state.projectionReady) printRecipePreview(state);
             });
         }
     }, {capture:true, signal});

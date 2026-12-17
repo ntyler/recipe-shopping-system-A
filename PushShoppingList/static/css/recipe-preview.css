@@ -54,6 +54,44 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-preview-segment input::-webkit-inner-spin-button, .recipe-preview-segment input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .recipe-preview-status { font-size: 13px; margin: 0 0 12px; color: var(--app-muted); }
 .recipe-preview-status:empty { display: none; }
+.recipe-print-help, .recipe-print-dialog {
+    background: var(--app-surface); color: var(--app-text); border: 1px solid var(--app-border-strong);
+    border-radius: 12px; box-shadow: 0 12px 32px #0003; font-size: 14px;
+}
+.recipe-print-help {
+    position: absolute; right: 0; top: calc(100% + 4px); z-index: 1;
+    display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 6px 6px 12px;
+}
+.recipe-print-help span { min-width: 0; }
+.recipe-print-help button { flex: none; min-height: 44px; padding: 8px; }
+.recipe-print-help [data-preview-action="dismiss-print"] { width: 44px; font-size: 20px; border-color: transparent; }
+.recipe-print-dialog {
+    position: fixed; inset: 0; z-index: 13; margin: auto; width: min(360px, calc(100% - 32px));
+    height: fit-content; max-height: 90vh;
+    max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow: auto; overscroll-behavior: contain; padding: 20px;
+}
+.recipe-print-dialog::backdrop { background: #02080cb3; backdrop-filter: blur(3px); }
+.recipe-print-dialog h2 { font-size: 19px; margin: 0; }
+.recipe-print-dialog p { color: var(--app-muted); line-height: 1.5; margin: 10px 0 16px; }
+.recipe-print-dialog p[aria-busy] { display: flex; align-items: center; gap: 10px; }
+.recipe-print-dialog p[aria-busy]::before {
+    content: ""; flex: none; width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid var(--app-border-strong); border-top-color: var(--app-primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+    .recipe-print-dialog p[aria-busy]::before { animation: recipe-print-spin .8s linear infinite; }
+}
+@keyframes recipe-print-spin { to { transform: rotate(360deg); } }
+.recipe-print-dialog :is(button,a) {
+    display: flex; align-items: center; justify-content: center; min-height: 46px; width: 100%;
+    margin-top: 8px; font-size: 14px; font-weight: 600; text-decoration: none; color: var(--app-text);
+    border: 1px solid var(--app-border-strong); border-radius: 8px;
+}
+.recipe-print-help [data-preview-action="print-pdf"], .recipe-print-dialog :is([data-share],[data-retry]),
+.recipe-print-dialog [data-share][hidden] + a {
+    background: var(--app-primary); border-color: var(--app-primary); color: var(--app-on-primary, #06251b);
+}
 .recipe-preview-meal-planning { margin-top: 18px; padding: 18px; border: 1px solid var(--app-border); border-radius: 12px; background: var(--app-surface); scroll-margin-top: 18px; }
 .recipe-preview-meal-planning h2 { margin: 0; font-size: 20px; }
 .recipe-preview-meal-planning a { color: var(--app-primary-hover); font-size: 13px; }
@@ -1044,6 +1082,7 @@ body.recipe-preview-active { overflow: auto; }
     .preview-edit-dialog .quick-grid:not(:has(button)) { grid-template-columns: minmax(0,1fr); }
 }
 @media print {
+    .recipe-print-dialog, .recipe-print-dialog::backdrop, .recipe-print-help { display: none !important; }
     #recipePreviewPage :is(.quick-action,.quick-row-tools,.quick-banner,.quick-empty,#recipeSummaryEditor),
     #recipePreviewPage.is-quick-editing .recipe-preview-metrics > div:nth-child(5), .preview-edit-dialog { display: none !important; }
     #recipePreviewPage .quick-inline { padding: 0; border: none; outline: none; }
