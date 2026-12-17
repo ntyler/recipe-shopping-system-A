@@ -1297,7 +1297,7 @@ body.recipe-preview-active { overflow: auto; }
     #recipePreviewPage .recipe-preview-columns { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 0 6mm; clear: both; }
     #recipePreviewPage h2 { font-size: 1.2em; margin: 0 0 1.5mm; break-after: avoid; }
     #recipePreviewPage .recipe-preview-section-heading { display: block; margin: 0; break-after: avoid; }
-    #recipePreviewPage .recipe-preview-ingredients { border: 0; padding: 0; margin: 0 0 3.5mm; }
+    #recipePreviewPage .recipe-preview-ingredients { container-type: inline-size; border: 0; padding: 0; margin: 0 0 3.5mm; }
     #recipePreviewPage .recipe-preview-ingredients ul { display: block; list-style: disc outside; margin: 0; padding: 0 0 0 5mm; }
     #recipePreviewPage .recipe-preview-ingredients li { display: list-item; min-height: 0; padding: 0; margin: 0 0 .4mm; line-height: 1.28; break-inside: avoid; }
     #recipePreviewPage .recipe-preview-ingredients .recipe-task-text { display: block; min-height: 0; padding: 0; margin: 0; text-decoration: none; color: #333; opacity: 1; }
@@ -1313,8 +1313,27 @@ body.recipe-preview-active { overflow: auto; }
     #recipePreviewPage .recipe-ingredient-toggle,
     #recipePreviewPage .recipe-preview-card[data-print-bundle-info="false"] :is(.recipe-preview-total ul, .recipe-total-source) { display: none; }
     #recipePreviewPage .recipe-preview-total summary small { display: inline; margin-left: .5em; }
-    #recipePreviewPage .recipe-task-text small.recipe-total-source { font-style: normal; }
-    #recipePreviewPage .recipe-total-source::before { content: "· "; }
+    /* The inline amount and name form the first cell. Size the source cell
+       against Ingredients so a nested row's indent only narrows the first cell. */
+    #recipePreviewPage [data-print-bundle-info="true"] .recipe-task-text:has(> .recipe-total-source) {
+        display: table;
+        table-layout: fixed;
+        width: 100%;
+    }
+    #recipePreviewPage .recipe-task-text small.recipe-total-source {
+        display: table-cell;
+        width: 42cqi;
+        padding-left: 1.5em;
+        vertical-align: baseline;
+        font-style: normal;
+    }
+    #recipePreviewPage .recipe-total-source::before {
+        content: "·";
+        font-size: var(--recipe-reading-size);
+        display: inline-block;
+        width: .8em;
+        margin-left: -.8em;
+    }
     #recipePreviewPage .recipe-preview-card[data-print-bundle-info="false"] :is(.recipe-preview-choice-options, .recipe-preview-choice-group > ul) { display: none; }
     #recipePreviewPage .recipe-preview-choice-option[data-selected="false"] { display: none; }
     #recipePreviewPage .recipe-preview-choice-option { border: 0; padding: 0; background: transparent; }

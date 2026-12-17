@@ -758,7 +758,7 @@ def test_pdf_executes_only_repository_renderer_with_authoritative_projection(rec
 
 
 @pytest.mark.skipif(os.getenv("AI_PANTRY_TEST_PDF") != "1", reason="Requires the Chrome PDF renderer")
-@pytest.mark.parametrize("combined,details", [(False, True), (True, True), (True, False)])
+@pytest.mark.parametrize("combined,details", [(False, True), (False, False), (True, True), (True, False)])
 def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp_path, combined, details):
     from PyPDF2 import PdfReader
 
@@ -766,6 +766,8 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
     recipe.clear()
     recipe.update(json.loads(fixture.read_text(encoding="utf-8")))
+    egg = next(item for item in recipe["ingredients"] if item["ingredient"] == "egg")
+    egg["purchasable_item"] = "large egg"
     butter = next(item for item in recipe["ingredients"] if item["ingredient"] == "butter")
     choice = butter["substitutions"][0]
     butter["default_option_id"] = choice["alternative_id"]
@@ -794,22 +796,42 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
         "combine_ingredients": combined, "print_bundle_info": details}})
     page, = PdfReader(stream).pages
     assert (page.mediabox.width, page.mediabox.height) == (612, 792)
-    text = page.extract_text()
+    # Check the actual printed tab stop across nested eggs and top-level items.
+    source_markers = []
+
+    def track_markers(fragment, cm, tm, _font, _size):
+        if fragment.strip() == "·":
+            source_markers.append(tm[4] * cm[0] + tm[5] * cm[2] + cm[4])
+
+    text = page.extract_text(visitor_text=track_markers)
     for label in ("Ingredients", "Equipment", "Instructions", "Nutrition", "330 mg"):
         assert label in text
     # PDF extraction may join adjacent quantity, ingredient and preparation spans.
     ingredients = "".join(text.split("Ingredients", 1)[1].split("Equipment", 1)[0].split())
+    assert "Buyas:largeegg" in ingredients
+    if combined and details:
+        assert len(source_markers) == 6
+        assert max(source_markers) - min(source_markers) < 0.5
+        assert ingredients.count("unsaltedbutterbundle") == 2
+        assert ingredients.count("cornbundle") == 3
+    else:
+        assert not source_markers
+        assert "bundle" not in ingredients
     if combined:
         assert "6eggs2required+4optional" in ingredients
         assert ("Standardingredient" in ingredients) == details
         assert ("4eggs(Optional)" in ingredients) == details
         assert "1/2cupbutter(melted)" not in ingredients
         assert "unsaltedbutter" in ingredients
-    else:
+    elif details:
         assert "1/2cupbutter(melted)unsaltedbutter4egg(Optional)" in ingredients
         assert "1cupfreshorfrozencorn1cupcornfreshcuminonion" in ingredients
         assert ingredients.count("unsaltedbutter") == 1
-    assert ingredients.count("cumin") == 1
+    else:
+        assert "1/2cupbutter(melted)" in ingredients
+        assert "1cupfreshorfrozencorn" in ingredients
+        assert "unsaltedbutter" not in ingredients
+    assert ingredients.count("cumin") == int(combined or details)
     assert recipe == original
 
 
