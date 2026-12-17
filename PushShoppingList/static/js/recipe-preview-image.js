@@ -8,7 +8,7 @@ export function imageUrl(value) {
     return '';
 }
 
-function sourceName(source) {
+export function sourceName(source) {
     switch (source) {
         case 'uploaded_image': return 'Uploaded image';
         case 'ai_generated_image': return 'AI-generated image';
@@ -103,137 +103,105 @@ export function ingredientPhoto(form, signal) {
     };
 }
 
-async function equipmentSource(row, signal) {
-    const position = row.dataset.sourcePosition;
-    const field = row.querySelector('[data-field=text]');
-    const name = field.value.trim();
-    if (row.recipeEquipmentMaster && row.recipeEquipmentLinkedText === name) {
-        return row.recipeEquipmentMaster;
+// Image actions are staged until the containing dialog accepts its draft.
+// Replacement URLs belong to one dialog, even when the File survives reopening.
+export function imageFields(local, pending) {
+    const choices = [['keep',local ? 'Keep current image' : 'No change'],['upload','Upload an image'],
+        ['generate',local ? 'Regenerate image' : 'Generate image']];
+    if (local) choices.push(['remove','Remove recipe image']);
+    return select('Image action','mode',pending?.mode || 'keep',choices)
+        + input('Image file','image','', 'type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif"')
+        + '<small data-message role="status"></small>';
+}
+
+export function bindImageFields(form, {kind, name, local, pending, onChange}) {
+    const mode = form.elements.mode;
+    const upload = form.elements.image;
+    const replacement = form.querySelector('[data-replacement]');
+    const message = form.querySelector('[data-message]');
+    let file = pending?.file;
+    let objectUrl, inherited;
+    function updateAction() {
+        const uploading = mode.value === 'upload';
+        upload.parentNode.hidden = !uploading;
+        replacement.parentElement.hidden = !(uploading && file);
+        let text = 'Image changes apply when you save the recipe.';
+        if (mode.value === 'generate') text = 'A new image will be generated when you save the recipe.';
+        if (mode.value === 'remove') text = inherited
+            ? 'Saving will remove the recipe image and show the master image.'
+            : 'Saving will remove the image from this recipe.';
+        if (uploading && file) text = file.name + ' will be applied when you save the recipe.';
+        message.textContent = text;
+        onChange?.(mode.value);
     }
-    if (!position || !name || name !== field.defaultValue.trim()) return null;
-    const response = await fetch(masterDataViewerUrl('/api/recipe_preview/equipment-image',
-        {url:recipeEditorCurrentUrl(), position}), {signal});
-    if (!response.ok) throw new Error('Could not load equipment record');
-    const {source} = await response.json();
-    return source?.id && source.equipment === name ? source : null;
+    function updateFile() {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        if (file) {
+            objectUrl = URL.createObjectURL(file);
+            showPhoto(replacement, objectUrl, 'Replacement for ' + (name || kind));
+        }
+        updateAction();
+    }
+    mode.onchange = () => {
+        form.querySelector('[role=alert]').textContent = '';
+        updateAction();
+    };
+    upload.onchange = () => {
+        form.querySelector('[role=alert]').textContent = '';
+        file = upload.files[0] || pending?.file;
+        updateFile();
+    };
+    form.closest('dialog').addEventListener('close', () => {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+    }, {once:true});
+    updateFile();
+    return {
+        setMaster(url) {
+            inherited = url;
+            mode.options[0].text = local || inherited ? 'Keep current image' : 'No change';
+            updateAction();
+        },
+        read() {
+            if (mode.value === 'upload') {
+                if (!file) return {error:'Choose an image to upload.'};
+                const preview = replacement.querySelector('img');
+                if (!preview?.complete) return {error:'Wait for the replacement preview to load.'};
+                if (!preview.naturalWidth) return {error:'Choose a valid image file.'};
+            }
+            const change = mode.value === 'keep' ? null : {kind, mode:mode.value, file:mode.value === 'upload' ? file : null};
+            return {change};
+        },
+    };
 }
 
 export function editImage(images, row, kind, refresh) {
     const cover = kind === 'cover';
-    const equipment = kind === 'equipment';
-    const title = cover ? 'Recipe' : equipment ? 'Equipment' : 'Step';
+    const title = cover ? 'Recipe' : 'Step';
     const name = cover ? document.getElementById('recipeEditDisplayName').value
-        : equipment ? row.querySelector('[data-field=text]').value
         : 'Step ' + row.querySelector('[data-field=step_number]').value;
     const coverImage = cover && document.getElementById('recipeEditCoverImage');
     const local = cover ? coverImage.dataset.fullSrc || coverImage.getAttribute('src')
-        : row.querySelector('[data-field="' + kind + '_image_url"]').value;
+        : row.querySelector('[data-field=step_image_url]').value;
     const source = cover ? collectRecipeEditorCoverImage()?.source : row.dataset.imageSource;
     const pending = images.get(row);
-    const choices = [['keep',local ? 'Keep current image' : 'No change'],['upload','Upload an image'],
-        ['generate',local ? 'Regenerate image' : 'Generate image']];
-    if (local) choices.push(['remove','Remove recipe image']);
-    let file = pending?.file;
-    const html = '<div class="quick-image-heading"><strong></strong><a hidden target="_blank" rel="noopener noreferrer">View source record ↗</a></div>'
+    const html = '<div class="quick-image-heading"><strong></strong></div>'
         + '<div class="quick-photos"><figure><figcaption>Current image</figcaption><div data-current></div></figure>'
         + '<figure hidden><figcaption>Replacement</figcaption><div data-replacement></div></figure></div>'
-        + '<small data-origin role="status"></small>'
-        + '<details hidden><summary>View master image</summary><div data-master></div></details>'
-        + select('Image action','mode',pending?.mode || 'keep',choices)
-        + input('Image file','image','', 'type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif"')
-        + '<small data-message role="status"></small>';
-
-    dialog(title + ' image', html, (data, form) => {
-        if (data.mode === 'upload') {
-            if (!file) return 'Choose an image to upload.';
-            const preview = form.querySelector('[data-replacement] img');
-            if (!preview?.complete) return 'Wait for the replacement preview to load.';
-            if (!preview.naturalWidth) return 'Choose a valid image file.';
-        }
-        if (data.mode === 'keep') images.delete(row);
-        else images.set(row, {kind, mode:data.mode, file:data.mode === 'upload' ? file : null});
+        + '<small data-origin role="status"></small>' + imageFields(local,pending);
+    let fields;
+    dialog(title + ' image', html, () => {
+        const {change,error} = fields.read();
+        if (error) return error;
+        if (change) images.set(row,change);
+        else images.delete(row);
         refresh();
     }, form => {
         const box = form.closest('dialog');
         box.classList.add('quick-image-dialog');
         bindViewer(box);
-        const controller = new AbortController();
-        const find = selector => form.querySelector(selector);
-        find('.quick-image-heading strong').textContent = name || title;
-        const current = find('[data-current]');
-        const replacement = find('[data-replacement]');
-        const origin = find('[data-origin]');
-        const mode = form.elements.mode;
-        const upload = form.elements.image;
-        let objectUrl, inherited;
-        box.addEventListener('close', () => {
-            controller.abort();
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
-        }, {once:true});
-
-        function updateAction() {
-            const uploading = mode.value === 'upload';
-            upload.parentNode.hidden = !uploading;
-            replacement.parentElement.hidden = !(uploading && file);
-            let message = 'Image changes apply when you save the recipe.';
-            if (mode.value === 'generate') message = 'A new image will be generated when you save the recipe.';
-            if (mode.value === 'remove') message = inherited
-                ? 'Saving will remove the recipe image and show the master image.'
-                : 'Saving will remove the image from this recipe.';
-            if (uploading && file) message = file.name + ' will be applied when you save the recipe.';
-            find('[data-message]').textContent = message;
-        }
-        function updateFile() {
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
-            if (file) {
-                objectUrl = URL.createObjectURL(file);
-                showPhoto(replacement, objectUrl, 'Replacement for ' + name);
-            }
-            updateAction();
-        }
-        mode.onchange = () => {
-            find('[role=alert]').textContent = '';
-            updateAction();
-        };
-        upload.onchange = () => {
-            find('[role=alert]').textContent = '';
-            file = upload.files[0] || pending?.file;
-            updateFile();
-        };
-        updateFile();
-        if (local) {
-            showPhoto(current, imageUrl(local), name, 'Image unavailable');
-            origin.textContent = 'Source · ' + sourceName(source);
-        } else {
-            showPhoto(current, '', name, equipment ? 'Checking for a master image…' : 'No image available');
-        }
-        if (!equipment) return;
-        equipmentSource(row, controller.signal).then(record => {
-            if (controller.signal.aborted) return;
-            if (!record) {
-                if (!local) showPhoto(current, '', name);
-                return;
-            }
-            const link = find('.quick-image-heading a');
-            link.href = masterDataViewerUrl('/admin/master-data/equipment', {edit_equipment_id:record.id});
-            link.hidden = false;
-            inherited = imageUrl(record.image_url);
-            if (!local) {
-                showPhoto(current, inherited, name, record.image_url ? 'Image unavailable' : 'No image available');
-                if (inherited) {
-                    mode.options[0].text = 'Keep current image';
-                    origin.textContent = 'Source · Master equipment' + (record.name === name ? '' : ' · ' + record.name);
-                }
-            } else if (inherited && local !== inherited) {
-                origin.textContent = source ? 'Recipe override · ' + sourceName(source) : 'Source · Recipe override';
-                find('details').hidden = false;
-                showPhoto(find('[data-master]'), inherited, 'Master image for ' + record.name);
-            }
-            updateAction();
-        }).catch(() => {
-            if (controller.signal.aborted) return;
-            if (!local) showPhoto(current, '', name, 'Master image unavailable');
-            origin.textContent = (local ? sourceName(source) + ' · ' : '') + 'Could not check the master record.';
-        });
+        fields = bindImageFields(form, {kind,name,local,pending});
+        form.querySelector('.quick-image-heading strong').textContent = name || title;
+        showPhoto(form.querySelector('[data-current]'), imageUrl(local), name, local ? 'Image unavailable' : 'No image available');
+        if (local) form.querySelector('[data-origin]').textContent = 'Source · ' + sourceName(source);
     });
 }

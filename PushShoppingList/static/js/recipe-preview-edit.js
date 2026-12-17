@@ -1,6 +1,6 @@
 import {ingredientDialog} from './recipe-preview-ingredient.js';
 import {editImage} from './recipe-preview-image.js';
-import {addEquipment, editEquipment} from './recipe-preview-equipment.js';
+import {equipmentDialog} from './recipe-preview-equipment.js';
 import {action, setInput, dialog, input, area, select, suggestions} from './recipe-preview-edit-controls.js';
 import {setupNutritionEditing} from './recipe-preview-nutrition.js';
 import {assignment, editAssignment} from './recipe-preview-cookbook.js';
@@ -412,14 +412,10 @@ function addStepItem(kind,name,apply) {
         const item = {ingredient:name};
         return ingredientDialog('Add ingredient',item,() => apply(item),{component:true});
     }
-    return addEquipment(name, apply);
+    return equipmentDialog({name}, apply);
 }
 
-function addSimpleRow(kind,refresh) {
-    if (kind === 'equipment') return addStepItem(kind,'',item => {
-        addRecipeEquipmentRow(item);
-        refresh();
-    });
+function addReflection(refresh) {
     return dialog('Add reflection note', area('Reflection note', 'value'), data => {
         const value = data.value.trim();
         if (!value) return 'Enter a reflection note.';
@@ -524,7 +520,11 @@ export async function startQuickEdit(state, initialChange = null) {
         }
     }
     const nutrition = setupNutritionEditing(state, {sync, refresh, cancel, save, signal});
-    const steps = createStepEditor({rows,reindex,refresh,sync,addItem:addStepItem,page,signal,cancel});
+    function appendEquipment(item) {
+        const row = addRecipeEquipmentRow(item);
+        if (item.imageChange) images.set(row,item.imageChange);
+    }
+    const steps = createStepEditor({rows,reindex,refresh,sync,addItem:addStepItem,appendEquipment,page,signal,cancel});
     function dirty() {
         return Boolean(images.size || form.dataset.pendingCookbookId || baseline.snapshot !== recipeEditorCurrentSaveSnapshot(form)
             || page.querySelector('.quick-inline, .quick-nutrient-editor, .step-inline-editor') || activeDialog());
@@ -604,10 +604,26 @@ export async function startQuickEdit(state, initialChange = null) {
         }
     }
 
+    function openEquipment(row, expanded = false) {
+        const name = row ? textField(row).value : '';
+        equipmentDialog({row,name,expanded,pending:images.get(row)}, item => {
+            if (row) {
+                row.recipeEquipmentMaster = item.equipment_master;
+                row.recipeEquipmentLinkedText = item.equipment_master ? item.equipment : '';
+                setInput(textField(row),item.equipment);
+                updateStepReferences('equipment',name,item.equipment,row);
+                if (item.imageChange) images.set(row,item.imageChange);
+                else images.delete(row);
+            } else appendEquipment(item);
+            refresh();
+        });
+    }
+
     function editRow(kind,row) {
         if (kind === 'ingredient') editIngredient(row,refresh);
         else if (kind === 'step') steps.open(row);
-        else addSimpleRow(kind,refresh);
+        else if (kind === 'equipment') openEquipment(row);
+        else addReflection(refresh);
     }
 
     function tools(kind,row,index,count) {
@@ -618,7 +634,10 @@ export async function startQuickEdit(state, initialChange = null) {
             strip.append(action('Edit ' + name, () => editRow(kind,row), kind === 'step' ? 'settings' : 'edit'));
         }
         if (kind === 'equipment' || kind === 'step') {
-            const image = action('Edit ' + name + ' image', () => editImage(images,row,kind,refresh), 'image');
+            const image = action('Edit ' + name + ' image', () => {
+                if (kind === 'equipment') openEquipment(row,true);
+                else editImage(images,row,kind,refresh);
+            }, 'image');
             image.classList.toggle('has-change',images.has(row));
             strip.append(image);
         }
@@ -668,15 +687,17 @@ export async function startQuickEdit(state, initialChange = null) {
                 },true);
                 steps.decorate(body,row);
             } else if (kind === 'equipment') {
-                editEquipment(copy,row,(previous,next) => {
-                    updateStepReferences(kind,previous,next,row);
-                    sync();
-                    // Update the step captions without replacing the next focus target.
-                    rows('step').forEach((step,index) => {
-                        const body = page.querySelector(`[data-quick-kind="step"][data-quick-index="${index}"] > div`);
-                        if (body) steps.decorate(body,step);
-                    });
-                },signal);
+                const display = document.createElement('span');
+                display.textContent = textField(row).value;
+                const pencil = action('Edit Equipment', () => openEquipment(row), 'edit');
+                pencil.classList.add('quick-pencil');
+                copy.classList.add('quick-text');
+                copy.replaceChildren(display,pencil);
+                copy.onclick = event => event.stopPropagation();
+                display.onclick = () => {
+                    pencil.focus({preventScroll:true});
+                    openEquipment(row);
+                };
             } else inlineText(copy,textField(row),'Reflection note',sync,true);
             line.append(tools(kind,row,i,list.length));
         });

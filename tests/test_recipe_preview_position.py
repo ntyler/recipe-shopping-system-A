@@ -63,9 +63,16 @@ READING = r"""
 
 def test_preview_reading_position_enter_cancel_and_save(monkeypatch, tmp_path):
     saved = run_quick_edit(monkeypatch, tmp_path, READING + r"""
-        await click('Edit Equipment', row('equipment'));
-        await row('equipment').locator('input.quick-inline').fill('Draft oven');
-        await row('equipment').locator('input.quick-inline').press('Enter');
+        await read(equipment);
+        await track(equipment, async () => {
+            await click('Edit equipment image', row('equipment'));
+            await click('Close',dialog);
+            assert(await row('equipment').getByRole('button',{name:'Edit equipment image'})
+                .evaluate(button => document.activeElement === button));
+            await click('Edit Equipment', row('equipment'));
+            await dialog.getByRole('combobox',{name:'Equipment',exact:true}).fill('Draft oven');
+            await render('Done',dialog);
+        });
         await read(equipment);
         await track(equipment, () => transition('Cancel'));
         assert.doesNotMatch(await preview.locator(equipment).innerText(), /Draft oven/);

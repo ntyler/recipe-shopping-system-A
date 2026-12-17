@@ -131,7 +131,7 @@ function referencePanel(kind) {
 
 // Keep pending items outside the editor until Done. Closing this dialog discards
 // them along with the checkbox changes, including after a nested Add dialog.
-function bindReferences(form,kind,meta,addItem) {
+function bindReferences(form,kind,meta,addItem,appendEquipment) {
     const panel = form.querySelector(`[data-kind="${kind}"]`);
     const search = panel.querySelector('[type=search]');
     const list = panel.querySelector('.step-options');
@@ -208,7 +208,7 @@ function bindReferences(form,kind,meta,addItem) {
             }
             for (const ref of items.filter(ref => ref.pending && ref.checked)) {
                 if (kind === 'ingredient') addRecipeIngredientRow(ref.item);
-                else addRecipeEquipmentRow(ref.item);
+                else appendEquipment(ref.item);
             }
         },
     };
@@ -296,7 +296,7 @@ function bindDetection(form,fields,panels) {
     });
 }
 
-export function createStepEditor({rows,reindex,refresh,sync,addItem,page,signal,cancel}) {
+export function createStepEditor({rows,reindex,refresh,sync,addItem,appendEquipment,page,signal,cancel}) {
     let active;
 
     function open(row, only) {
@@ -328,7 +328,7 @@ export function createStepEditor({rows,reindex,refresh,sync,addItem,page,signal,
         }, form => {
             form.closest('dialog').classList.add(only ? 'step-picker' : 'step-dialog');
             editor = bindFields(form,meta);
-            for (const kind of include) panels[kind] = bindReferences(form,kind,meta,addItem);
+            for (const kind of include) panels[kind] = bindReferences(form,kind,meta,addItem,appendEquipment);
             if (!only) bindDetection(form,editor.fields,panels);
         });
     }

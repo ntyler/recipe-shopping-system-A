@@ -968,12 +968,11 @@ body.recipe-preview-active { overflow: auto; }
 }
 .quick-image-heading { justify-content: space-between; }
 .quick-image-heading strong { font-size: 16px; color: var(--app-text-strong); }
-.quick-image-heading a, .quick-image-dialog summary, .quick-photo-view span {
+.quick-equipment-images summary, .quick-photo-view span {
     font-size: 13px; font-weight: 600; color: var(--app-primary-hover); cursor: pointer;
 }
-.quick-image-heading a { text-underline-offset: 3px; }
-.quick-image-dialog summary { padding-block: 6px; }
-.quick-image-dialog small, .quick-ingredient-photo small, .quick-photo-status {
+.quick-equipment-images summary { padding-block: 6px; }
+.quick-image-dialog small, .quick-equipment-images small, .quick-ingredient-photo small, .quick-photo-status {
     color: var(--app-muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
 }
 .quick-image-dialog [data-origin] { margin-top: -7px; }
@@ -996,7 +995,7 @@ body.recipe-preview-active { overflow: auto; }
     .quick-image-dialog .quick-photo-view img { height: clamp(100px, 21dvh, 164px); }
     .quick-image-dialog :is(input[name=image], select[name=mode]) { font-size: 16px; min-height: 44px; }
     .quick-image-dialog :is(header,footer) button { min-width: 44px; min-height: 44px; }
-    .quick-image-heading a, .quick-image-dialog summary { padding-block: 9px; }
+    .quick-equipment-images summary { padding-block: 12px; }
 }
 .preview-edit-dialog button {
     width: auto; margin: 0; padding: 8px 13px; min-height: 36px; font-size: 13px; font-weight: 650;
@@ -1072,8 +1071,7 @@ body.recipe-preview-active { overflow: auto; }
 }
 .quick-equipment .quick-equipment-hint { color: var(--app-muted); font-size: 13px; line-height: 1.45; }
 .quick-equipment [hidden] { display: none !important; }
-.quick-equipment .quick-equipment-hint:empty,
-.quick-equipment-menu.is-short-viewport .recipe-edit-ingredient-master-heading { display: none; }
+.quick-equipment .quick-equipment-hint:empty { display: none; }
 .quick-equipment > form .quick-equipment-menu {
     position: static; width: 100%; max-width: 100%; min-width: 0; max-height: clamp(148px,36dvh,315px);
     margin-top: -7px; box-shadow: none;
@@ -1096,32 +1094,40 @@ body.recipe-preview-active { overflow: auto; }
     box-shadow: inset 0 0 0 1px var(--app-primary);
 }
 .quick-equipment-menu .recipe-edit-ingredient-master-usage { display: block; }
-.quick-equipment-details { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.quick-equipment-details, .quick-equipment-replacement { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .quick-equipment-details strong, .quick-equipment-details small { display: block; overflow-wrap: anywhere; }
 .quick-equipment-details small { color: var(--app-muted); margin-top: 4px; font-size: 12px; }
 .quick-equipment-details > div:first-child { flex: none; }
-.quick-equipment-details > div > svg { width: 36px; height: 36px; color: var(--app-muted); }
-.quick-equipment .quick-equipment-details .quick-photo-view {
-    display: grid; gap: 4px; justify-items: center; padding: 6px; border: 1px solid var(--app-border);
-    background: var(--app-surface-soft); cursor: zoom-in; border-radius: 8px;
+.preview-edit-dialog.quick-equipment .quick-photo-view {
+    width: auto; gap: 4px; padding: 6px; margin: 0;
 }
-.quick-equipment-details .quick-photo-view img { width: 76px; height: 76px; border-radius: 4px; }
-.quick-equipment-details .quick-photo-view span { font-size: 11px; }
-.quick-equipment-details .quick-photo-status { min-height: 64px; max-width: 100px; font-size: 12px; }
-.quick-equipment-inline { display: grid; gap: 10px; min-width: 0; width: 100%; }
-.quick-equipment-inline label { display: grid; gap: 4px; color: var(--app-muted); font-size: 13px; }
-.is-quick-editing .recipe-preview-card .quick-equipment-inline input.quick-inline { min-height: 38px; color: var(--app-text); font-size: 15px; }
-.is-quick-editing .recipe-preview-equipment .recipe-task-text.quick-equipment { display: block; grid-column: 2/-1; min-width: 0; }
-.is-quick-editing .recipe-preview-equipment .quick-equipment + .quick-row-tools { display: none; }
-.quick-equipment-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.is-quick-editing .recipe-preview-card .quick-equipment-actions button.quick-action { border-color: var(--app-border-strong); padding-inline: 12px; }
-.is-quick-editing .recipe-preview-card .quick-equipment-actions button.quick-action:last-child { color: var(--app-primary-hover); background: var(--app-primary-soft); }
+.quick-equipment .quick-photo-view img { width: 76px; height: 76px; border-radius: 4px; }
+.quick-equipment .quick-photo-view span { font-size: 11px; }
+.quick-equipment .quick-photo-status { min-height: 64px; max-width: 100px; font-size: 12px; }
+.quick-equipment-images { border-top: 1px solid var(--app-border); padding-top: 6px; min-width: 0; }
+.preview-edit-dialog.quick-equipment .quick-fields { padding-bottom: 10px; }
+.preview-edit-dialog .quick-equipment-images > button {
+    display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; padding: 0;
+    text-align: left; font-weight: 600; background: transparent; border: none;
+}
+.quick-equipment-images [data-pending] { margin-left: auto; font-size: 12px; font-weight: 400; }
+.quick-equipment-images > button[aria-expanded=true] small { display: none; }
+.quick-equipment-images .recipe-edit-inline-icon { display: flex; color: var(--app-muted); flex: none; }
+.quick-equipment-images svg { width: 16px; height: 16px; }
+.quick-equipment-images > button[aria-expanded=true] svg { transform: rotate(180deg); }
+.quick-image-options { display: grid; grid-template-rows: 1fr; }
+.quick-image-options[inert] { grid-template-rows: 0fr; visibility: hidden; }
+.quick-image-options > div { min-height: 0; overflow: hidden; }
+.quick-image-options > div > div { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; padding: 5px 5px 8px; }
+@media (prefers-reduced-motion: no-preference) {
+    .quick-image-options { transition: grid-template-rows .2s ease, visibility .2s; }
+    .quick-equipment-images svg { transition: transform .2s ease; }
+}
 @media (max-width: 600px) {
-    .quick-equipment .quick-ingredient-lookup input[name=value],
-    .is-quick-editing .recipe-preview-card .quick-equipment-inline input.quick-inline { min-height: 44px; font-size: 16px; }
+    .preview-edit-dialog.quick-equipment :is(input[name=value],input[name=image],select[name=mode]) { min-height: 44px; font-size: 16px; }
     .quick-equipment .quick-ingredient-lookup .quick-open-master, .quick-equipment :is(header,footer) button,
-    .quick-equipment-menu .recipe-edit-ingredient-master-manage,
-    .is-quick-editing .recipe-preview-card .quick-equipment-actions button.quick-action { min-height: 44px; }
+    .quick-equipment-menu .recipe-edit-ingredient-master-manage, .quick-equipment-images > button { min-height: 44px; }
+    .quick-equipment header button { min-width: 44px; }
 }
 
 .preview-edit-dialog:is(.quick-assignment,.quick-equipment) {

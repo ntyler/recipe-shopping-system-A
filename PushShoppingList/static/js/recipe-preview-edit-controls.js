@@ -62,7 +62,8 @@ function dialog(title, html, apply, setup) {
     };
     setup?.(form);
     box.showModal();
-    form.querySelector('.quick-fields :is(input:not([type=hidden]),textarea,select)')?.focus();
+    const first = form.querySelector('[autofocus]') || form.querySelector('.quick-fields :is(input:not([type=hidden]),textarea,select)');
+    first?.focus();
     return box;
 }
 

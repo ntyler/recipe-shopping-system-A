@@ -1,5 +1,5 @@
-import {action, dialog, fitDialog, input, setInput} from './recipe-preview-edit-controls.js';
-import {bindViewer, imageUrl, showPhoto} from './recipe-preview-image.js';
+import {action, dialog, fitDialog, input} from './recipe-preview-edit-controls.js';
+import {bindViewer, imageUrl, showPhoto, sourceName, imageFields, bindImageFields} from './recipe-preview-image.js';
 
 const esc = recipePreviewEscapeHtml;
 const attr = recipePreviewEscapeAttribute;
@@ -33,17 +33,18 @@ function pickerHtml(name) {
         + '<div class="recipe-edit-ingredient-master-heading"><strong>Equipment</strong><span></span></div>'
         + '<div class="recipe-edit-ingredient-master-list" role="listbox" aria-label="Equipment matches"></div>'
         + '<a class="recipe-edit-ingredient-master-manage" target="_blank" rel="noopener noreferrer">Manage Master Equipment</a></div>'
-        + '<small class="quick-equipment-hint" role="status"></small><div class="quick-equipment-details" hidden></div>';
+        + '<small class="quick-equipment-hint" role="status"></small>'
+        + '<div class="quick-equipment-details" hidden><div data-current></div>'
+        + '<div><strong></strong><small data-origin role="status"></small></div></div>';
 }
 
 // The selection stays inside this editor until Done. Never derive a link from typed text.
-function bindPicker(host, initial, local, signal, inline) {
+function bindPicker(host, initial, signal, onSelection) {
     const find = selector => host.querySelector(selector);
     const field = find('input[name=value]');
     const menu = find('.quick-equipment-menu');
     const list = find('[role=listbox]');
     const hint = find('.quick-equipment-hint');
-    const details = find('.quick-equipment-details');
     const manage = menu.querySelector('a');
     const heading = menu.querySelector('.recipe-edit-ingredient-master-heading span');
     const id = 'equipment-matches-' + ++nextId;
@@ -51,7 +52,6 @@ function bindPicker(host, initial, local, signal, inline) {
     hint.id = id + '-hint';
     field.setAttribute('aria-controls', id);
     field.setAttribute('aria-describedby', hint.id);
-    field.recipeEquipmentPicker = true;
     manage.href = masterDataViewerUrl(registry);
     let selected = initial, search, timer, refreshId = 0, returning = false;
     const open = action('Open master equipment', () => {
@@ -66,18 +66,7 @@ function bindPicker(host, initial, local, signal, inline) {
         open.disabled = !selected;
         open.title = selected ? 'Open master equipment' : 'Select a match to open its master record';
         hint.textContent = message || (selected ? '' : 'Select a match or keep a custom equipment name.');
-        details.replaceChildren();
-        details.hidden = !selected && !local;
-        if (details.hidden) return;
-        const media = document.createElement('div');
-        const copy = document.createElement('div');
-        const url = imageUrl(local || selected?.image_url);
-        const label = local ? 'Recipe image' : 'Master equipment';
-        if (url) showPhoto(media, url, field.value + ' · ' + label);
-        else media.innerHTML = recipeEditSvgIcon('image');
-        copy.innerHTML = `<strong>${esc(selected?.name || field.value)}</strong>
-            <small>${esc([selected && category(selected), url ? label : 'No image available'].filter(Boolean).join(' · '))}</small>`;
-        details.append(media, copy);
+        onSelection(selected);
     }
     function close() {
         clearTimeout(timer);
@@ -102,7 +91,6 @@ function bindPicker(host, initial, local, signal, inline) {
         });
         recipeEditListboxOptions(menu).forEach((el,i) => el.onclick = () => choose(records[i]));
         clearRecipeEditListboxActiveOption(menu);
-        positionRecipeEditPopupMenu(menu,field);
     }
     function lookup(delay = 0) {
         if (signal.aborted) return;
@@ -164,10 +152,9 @@ function bindPicker(host, initial, local, signal, inline) {
     manage.onclick = () => { returning = true; close(); };
     list.onmousedown = event => event.preventDefault();
     // Opening an in-flow menu recenters the dialog. Let pointer clicks finish first.
-    field.onfocus = () => { if (!field.matches(':active')) lookup(); };
+    field.onfocus = () => { if (!field.value && !field.matches(':active')) lookup(); };
     field.onclick = () => { if (menu.hidden) lookup(); };
     field.oninput = event => {
-        field.setCustomValidity('');
         selected = null;
         preview();
         if (!event.isComposing) lookup(180);
@@ -181,17 +168,17 @@ function bindPicker(host, initial, local, signal, inline) {
             const current = Number(menu.dataset.activeIndex);
             const start = key === 'ArrowDown' ? 0 : recipeEditListboxOptions(menu).length - 1;
             setRecipeEditListboxActiveOption(menu, current < 0 ? start : current + (key === 'ArrowDown' ? 1 : -1));
-            if (!inline) list.querySelector('.is-active')?.scrollIntoView({block:'nearest'});
-        } else if (key === 'Escape' && (!menu.hidden || inline)) {
+            list.querySelector('.is-active')?.scrollIntoView({block:'nearest'});
+        } else if (key === 'Escape' && !menu.hidden) {
             event.preventDefault();
             event.stopPropagation();
-            if (menu.hidden) inline.cancel(); else close();
+            close();
         } else if (key === 'Enter') {
             const choice = !menu.hidden && list.querySelector('.is-active');
-            if (choice || inline) {
+            if (choice) {
                 event.preventDefault();
                 event.stopPropagation();
-                if (choice) choice.click(); else inline.done();
+                choice.click();
             }
         } else if (key === 'Tab' && !menu.hidden) {
             if (!event.shiftKey && open.disabled) {
@@ -201,19 +188,102 @@ function bindPicker(host, initial, local, signal, inline) {
         }
     };
     manage.onblur = close;
-    for (const type of ['resize','scroll']) {
-        window.visualViewport?.addEventListener(type, handleRecipeEditRowMenuScrollOrResize, {signal});
-    }
     signal.addEventListener('abort', () => { close(); menu.remove(); }, {once:true});
     preview();
     return () => ({equipment:field.value.trim(), equipment_master:selected});
 }
 
-export function addEquipment(name, apply) {
-    let read;
-    return dialog('Add equipment', pickerHtml(name), () => {
+function imageSection(local, pending, expanded) {
+    const id = 'equipment-image-actions-' + nextId;
+    return '<div class="quick-equipment-replacement" hidden>'
+        + '<div data-replacement></div><strong>Pending upload</strong></div>'
+        + '<label class="quick-check" data-confirm-image hidden><input type="checkbox"><span></span></label>'
+        + '<section class="quick-equipment-images">'
+        + '<button type="button" aria-expanded="' + expanded + '" aria-controls="' + id + '">'
+        + '<span>Image management</span><small data-pending></small>' + recipeEditSvgIcon('chevron-down') + '</button>'
+        + '<div class="quick-image-options" id="' + id + '"' + (expanded ? '' : ' inert') + '><div><div>'
+        + '<details hidden><summary>View master image</summary><div data-master></div></details>'
+        + imageFields(local,pending) + '</div></div></div></section>';
+}
+
+function bindEquipmentImages(form, {row, name, local, pending, initial, expanded}) {
+    const find = selector => form.querySelector(selector);
+    const toggle = find('.quick-equipment-images > button');
+    const panel = find('.quick-image-options');
+    const current = find('[data-current]');
+    const master = find('[data-master]');
+    const confirm = find('[data-confirm-image]');
+    const check = confirm.querySelector('input');
+    const field = form.elements.value;
+    const original = {name:name.trim(), id:initial?.id};
+    let selected = initial;
+    const identity = () => ({name:field.value.trim(), id:selected?.id});
+    let uploadTarget = pending?.file ? original : null;
+    form.elements.image.addEventListener('change', () => {
+        uploadTarget = form.elements.image.files.length ? identity() : original;
+    });
+    function expand(open) {
+        toggle.setAttribute('aria-expanded', String(open));
+        panel.inert = !open;
+    }
+    toggle.onclick = () => expand(panel.inert);
+    if (expanded) form.elements.mode.autofocus = true;
+    function update(mode) {
+        const captions = {upload:'Upload pending',generate:'Generation pending',remove:'Removal pending'};
+        find('[data-pending]').textContent = captions[mode] || '';
+        // Never silently transfer a previous tool's local photo or pending file.
+        const target = mode === 'upload' ? uploadTarget : mode === 'keep' && local ? original : null;
+        const current = identity();
+        confirm.hidden = !target?.name || (target.id && current.id
+            ? target.id === current.id : target.name === current.name);
+        if (!confirm.hidden) {
+            confirm.querySelector('span').textContent = 'Keep the ' + (mode === 'upload' ? 'pending upload' : 'recipe image')
+                + ' for ' + (field.value.trim() || 'this equipment') + '.';
+        }
+    }
+    const actions = bindImageFields(form,{kind:'equipment',name,local,pending,onChange:update});
+    return {
+        preview(record) {
+            selected = record;
+            check.checked = false;
+            const inherited = imageUrl(record?.image_url);
+            const url = local ? imageUrl(local) : inherited;
+            const label = local ? sourceName(row.dataset.imageSource) : inherited ? 'Master equipment' : '';
+            const title = record?.name || field.value.trim();
+            find('.quick-equipment-details').hidden = !row && !record && !local;
+            find('.quick-equipment-details strong').textContent = title || 'Equipment';
+            find('[data-origin]').textContent = [record && category(record), label].filter(Boolean).join(' · ');
+            showPhoto(current, url, [title,label].filter(Boolean).join(' · '), local ? 'Image unavailable' : 'No image available');
+            master.parentElement.hidden = !(local && inherited && local !== inherited);
+            if (!master.parentElement.hidden) showPhoto(master,inherited,'Master image for ' + title);
+            else master.replaceChildren();
+            actions.setMaster(inherited);
+        },
+        read() {
+            if (!confirm.hidden && !check.checked) {
+                check.focus();
+                return {error:'Confirm the image or choose a different image action.'};
+            }
+            const result = actions.read();
+            if (result.error) expand(true);
+            return result;
+        },
+    };
+}
+
+// Add, rename and the image shortcut all edit an isolated draft. The caller
+// owns the recipe row (or pending step reference) and applies it only on Done.
+export function equipmentDialog({row, name = '', pending, expanded = false}, apply) {
+    const title = !row ? 'Add equipment' : expanded ? 'Equipment image' : 'Edit equipment';
+    const local = row?.querySelector('[data-field=equipment_image_url]').value || '';
+    const initial = row?.recipeEquipmentLinkedText === name.trim() ? row.recipeEquipmentMaster : null;
+    let read, images;
+    return dialog(title, pickerHtml(name) + imageSection(local,pending,expanded), () => {
         const item = read();
-        return item.equipment ? apply(item) : 'Enter equipment.';
+        if (!item.equipment) return 'Enter equipment.';
+        const {change,error} = images.read();
+        if (error) return error;
+        return apply({...item, imageChange:change});
     }, form => {
         const box = form.closest('dialog');
         const controller = new AbortController();
@@ -221,65 +291,8 @@ export function addEquipment(name, apply) {
         fitDialog(box);
         bindViewer(box);
         box.addEventListener('close', () => controller.abort(), {once:true});
-        read = bindPicker(form, null, '', controller.signal);
+        form.oninput = () => { form.querySelector('[role=alert]').textContent = ''; };
+        images = bindEquipmentImages(form,{row,name,local,pending,initial,expanded});
+        read = bindPicker(form, initial, controller.signal, images.preview);
     });
-}
-
-export function editEquipment(copy, row, changed, signal) {
-    const control = row.querySelector('[data-field=text]');
-    const display = document.createElement('span');
-    const pencil = action('Edit Equipment', edit, 'edit');
-    pencil.classList.add('quick-pencil');
-    function draw() {
-        display.textContent = control.value;
-        copy.replaceChildren(display,pencil);
-        copy.classList.remove('quick-equipment');
-        copy.classList.add('quick-text');
-    }
-    function edit(event) {
-        event.stopPropagation();
-        const controller = new AbortController();
-        const previous = control.value;
-        const initial = previous.trim() === row.recipeEquipmentLinkedText ? row.recipeEquipmentMaster : null;
-        const image = row.querySelector('[data-field=equipment_image_url]').value;
-        const panel = document.createElement('span');
-        panel.className = 'quick-equipment-inline';
-        panel.innerHTML = pickerHtml(previous) + '<span class="quick-equipment-actions"></span>';
-        copy.classList.replace('quick-text','quick-equipment');
-        copy.replaceChildren(panel);
-        const field = panel.querySelector('input');
-        field.classList.add('quick-inline');
-        const buttons = panel.querySelector('.quick-equipment-actions');
-        const cancel = () => finish(false);
-        const done = () => finish(true);
-        buttons.append(action('Cancel', cancel), action('Done', done));
-        const read = bindPicker(panel, initial, image, controller.signal, {cancel,done});
-        function finish(save, focus = true) {
-            if (controller.signal.aborted) return;
-            const item = read();
-            if (save && !item.equipment && focus) {
-                field.setCustomValidity('Enter equipment.');
-                return field.reportValidity();
-            }
-            controller.abort();
-            if (save && item.equipment) {
-                row.recipeEquipmentMaster = item.equipment_master;
-                row.recipeEquipmentLinkedText = item.equipment_master ? item.equipment : '';
-                setInput(control,item.equipment);
-                changed(previous,item.equipment);
-            }
-            draw();
-            if (focus) pencil.focus({preventScroll:true});
-        }
-        signal.addEventListener('abort', cancel, {once:true,signal:controller.signal});
-        document.addEventListener('pointerdown', event => {
-            if (!panel.contains(event.target) && !event.target.closest('.quick-equipment-menu, #recipeImageLightbox')) {
-                finish(true,false);
-            }
-        }, {signal:controller.signal});
-        field.focus({preventScroll:true});
-        field.select();
-    }
-    display.onclick = edit;
-    draw();
 }
