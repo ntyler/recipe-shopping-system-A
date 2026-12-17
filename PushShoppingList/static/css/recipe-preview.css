@@ -772,7 +772,8 @@ body.recipe-preview-active { overflow: auto; }
 }
 .is-quick-editing .recipe-preview-card button[aria-label^="Delete"]:hover { color: var(--app-danger, #ed625c); }
 .is-quick-editing .recipe-preview-card .quick-action:disabled { color: color-mix(in srgb, var(--app-muted) 35%, transparent); cursor: default; }
-.is-quick-editing .recipe-preview-card :is(section, .quick-reflections) > button.quick-action,
+.quick-ingredient-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.is-quick-editing .recipe-preview-card :is(section, .quick-reflections, .quick-ingredient-actions) > button.quick-action,
 .is-quick-editing .recipe-preview-card .recipe-preview-section-heading button.quick-action {
     padding-inline: 9px; color: var(--app-primary-hover); border-color: var(--app-border-strong);
 }
@@ -809,6 +810,9 @@ body.recipe-preview-active { overflow: auto; }
     /* Keep the parent tools beside the summary and give expanded bundles
        the whole column, including the space underneath those tools. */
     .is-quick-editing .recipe-preview-ingredients { container: quick-ingredients / inline-size; }
+    @container quick-ingredients (max-width: 274px) {
+        .quick-ingredient-actions > button.quick-action { width: 100%; }
+    }
     .is-quick-editing .recipe-preview-choice-group > details { grid-area: 1 / 1 / auto / -1; }
     .is-quick-editing .recipe-preview-choice-group > input { grid-area: 1 / 1; z-index: 1; }
     .is-quick-editing .recipe-preview-choice-group > .quick-row-tools { grid-area: 1 / 2; justify-self: end; z-index: 1; }
@@ -1154,14 +1158,14 @@ body.recipe-preview-active { overflow: auto; }
     .quick-equipment header button { min-width: 44px; }
 }
 
-.preview-edit-dialog:is(.quick-assignment,.quick-equipment) {
+.preview-edit-dialog:is(.quick-assignment,.quick-equipment,.quick-choices) {
     --dialog-top: 0px; --dialog-height: 100dvh;
     top: var(--dialog-top); bottom: calc(100% - var(--dialog-top) - var(--dialog-height));
     max-height: calc(var(--dialog-height) - 16px);
 }
-:is(.quick-assignment,.quick-equipment) > form { max-height: calc(var(--dialog-height) - 20px); }
-:is(.quick-assignment,.quick-equipment) :is(header,footer) { flex-shrink: 0; }
-:is(.quick-assignment,.quick-equipment) .quick-fields { overscroll-behavior: contain; min-height: 0; }
+:is(.quick-assignment,.quick-equipment,.quick-choices) > form { max-height: calc(var(--dialog-height) - 20px); }
+:is(.quick-assignment,.quick-equipment,.quick-choices) :is(header,footer) { flex-shrink: 0; }
+:is(.quick-assignment,.quick-equipment,.quick-choices) .quick-fields { overscroll-behavior: contain; min-height: 0; }
 .quick-assignment .quick-cookbook-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px; }
 .quick-assignment .quick-cookbook-row button {
     display: inline-flex; gap: 6px; align-items: center; justify-content: center;
@@ -1291,11 +1295,33 @@ body.recipe-preview-active { overflow: auto; }
     .preview-edit-dialog .step-references { padding: 6px; }
 }
 @media print { .step-quick-details { display: none !important; } }
-.preview-edit-dialog.quick-choices { width: min(1024px, calc(100vw - 24px)); }
+.preview-edit-dialog.quick-choices { width: min(1024px, calc(100vw - 24px)); overflow: visible; }
 .quick-choices :is(.recipe-choices-intro,.recipe-choices-section:first-of-type,.recipe-choices-section > header,
     .recipe-choice-group-heading > .recipe-choice-tools,.recipe-choice-number) { display: none !important; }
 .quick-choices .recipe-choice-group { padding: 4px; }
-.quick-choices .recipe-choices-section { border: 0; }
+.quick-choices .recipe-choices-section { border: 0; margin-bottom: 0; }
+.quick-choices .recipe-choice-group-heading { display: flex; }
+.quick-choices :is(.recipe-choice-options,.recipe-choice-group-footer) { margin-left: 0; }
+.quick-choices .recipe-choice-group-footer { flex-wrap: wrap; }
+.quick-choices .recipe-choice-select span { overflow-wrap: anywhere; }
+.quick-choices .recipe-choice-component-editor label.quick-ingredient-lookup { grid-template-columns: minmax(0,1fr); }
+.quick-choices .recipe-choice-fields .quick-check { display: flex; grid-column: 1 / -1; margin: 0; }
+.quick-choices .recipe-choice-fields .quick-check input { width: 17px; padding: 0; }
+.quick-choices .is-short-viewport .recipe-edit-ingredient-master-heading { display: none; }
+.quick-choices .recipe-edit-ingredient-master-option { width: 100%; text-align: left; border: none; }
+.quick-choices [data-choice-field] { scroll-margin-block: 12px; }
+@media (max-width: 900px) {
+    .is-quick-editing .recipe-preview-card .quick-ingredient-actions > button.quick-action {
+        min-height: 44px; padding-inline: 7px; gap: 4px;
+    }
+    .preview-edit-dialog.quick-choices :is(header,footer,.quick-fields) { padding: 10px 12px; }
+    .preview-edit-dialog.quick-choices :is(button, input:not([type=radio],[type=checkbox]), .quick-check, .recipe-choice-select) {
+        min-height: 44px;
+    }
+    .preview-edit-dialog.quick-choices button { min-width: 44px; }
+    .preview-edit-dialog.quick-choices input:not([type=radio],[type=checkbox]) { font-size: 16px; }
+    .quick-choices .recipe-edit-ingredient-master-manage { min-height: 44px; font-size: 13px; }
+}
 @media (max-width: 1250px) {
     .is-quick-editing .recipe-preview-columns { grid-template-columns: minmax(0,1fr) minmax(0,.72fr) minmax(0,1.2fr); }
     .is-quick-editing [data-quick-kind="ingredient"] { flex-wrap: wrap; }
@@ -1393,7 +1419,7 @@ body.recipe-preview-active { overflow: auto; }
 }
 @media print {
     .recipe-print-dialog, .recipe-print-dialog::backdrop, .recipe-print-help { display: none !important; }
-    #recipePreviewPage :is(.quick-action,.quick-row-tools,.quick-banner,.quick-empty,#recipeSummaryEditor),
+    #recipePreviewPage :is(.quick-action,.quick-ingredient-actions,.quick-row-tools,.quick-banner,.quick-empty,#recipeSummaryEditor),
     #recipePreviewPage.is-quick-editing .recipe-preview-metrics > div:nth-child(5), .preview-edit-dialog { display: none !important; }
     #recipePreviewPage .quick-inline { padding: 0; border: none; outline: none; }
     #recipePreviewPage :is(.recipe-preview-notes, .recipe-preview-meal-panel, .recipe-preview-meal-planning) { display: none !important; }

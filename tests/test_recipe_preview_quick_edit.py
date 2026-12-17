@@ -1745,6 +1745,125 @@ def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path)
     """)
 
 
+def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(8000);
+        const add = preview.getByRole('button',{name:'Add choice group'});
+        const option = i => dialog.locator('[data-choice-option]').nth(i);
+        const field = (key, i) => dialog.locator('[data-choice-field=' + key + ']').nth(i);
+        const list = preview.locator('.recipe-preview-choice-group').last();
+        const selected = list.locator(':scope > ul');
+        const scroll = () => page.locator('#appContent').evaluate(el => el.scrollTop);
+        await add.scrollIntoViewIfNeeded();
+        const before = await scroll();
+        await add.click();
+        assert.equal(await dialog.locator('[data-choice-option]').count(),2);
+        await click('Done',dialog);
+        assert.match(await dialog.getByRole('alert').innerText(), /source requirement/i);
+        await dialog.locator('[data-choice-label]').fill('Cornmeal blend');
+        await click('Done',dialog);
+        assert.match(await dialog.getByRole('alert').innerText(), /ingredient a name/);
+        await option(0).locator('[data-choice-option-label]').fill('Plain');
+        await field('ingredient',0).fill('white corn');
+        const match = dialog.getByRole('option',{name:/white cornmeal/i});
+        await match.waitFor();
+        const id = await match.getAttribute('data-master-ingredient-id');
+        await match.click();
+        assert.equal(await field('ingredient',0).inputValue(),'white cornmeal');
+        await field('quantity',0).fill('1/2');
+        await field('unit',0).fill('cup');
+        await option(1).locator('[data-choice-option-label]').fill('Sweetened');
+        await field('ingredient',1).fill('yellow cornmeal');
+        await field('quantity',1).fill('1');
+        await field('unit',1).fill('cup');
+        await click('Add ingredient to option',option(1));
+        await field('ingredient',2).fill('honey');
+        await field('quantity',2).fill('2');
+        await field('unit',2).fill('teaspoon');
+        await field('preparation',2).fill('warmed');
+        await field('optional',2).check();
+        await option(1).locator('[data-choice-default]').check();
+        await click('Add option',dialog);
+        await click('Remove option',option(2));
+        assert.equal(await snapshot(),draft);
+        await render('Done',dialog);
+        assert.equal(saves,0);
+        assert(Math.abs((await scroll()) - before) <= 1);
+        assert.match(await list.locator('summary').innerText(),/Cornmeal blend.*2 bundles/s);
+        assert.match(await selected.innerText(),/yellow cornmeal.*honey.*Optional.*warmed/s);
+        assert.doesNotMatch(await selected.innerText(),/white cornmeal/);
+        await list.locator('summary').click();
+        const response = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
+        await list.locator('[data-preview-choice-option]').first().check();
+        assert((await response).ok());
+        await ready();
+        await list.locator('summary').click();
+        assert.match(await selected.innerText(),/1\/2\s*cup\s*white cornmeal/);
+        await click('Save Changes');
+        await click('Save Without PDF',page);
+        await preview.locator('[data-preview-action=edit]:visible').waitFor();
+        await ready();
+        assert.equal(saves,1);
+        assert.equal(await add.count(),0);
+        await page.reload();
+        await ready();
+        assert.match(await selected.innerText(),/white cornmeal/);
+        const choice = await page.evaluate(() => collectRecipeIngredientRows().at(-1));
+        assert.equal(choice.substitutions[0].ingredient_id,id);
+        await click('Back to Editor');
+        await page.locator('[data-recipe-edit-tab=ingredients]').click();
+        await page.evaluate(() => setRecipeEditIngredientView('choices',{persist:false}));
+        const article = page.locator('#recipeEditIngredientViewChoices .recipe-choice-group').last();
+        assert.match(await article.innerText(),/Cornmeal blend.*Plain.*white cornmeal.*Sweetened.*honey/s);
+    """, master_ingredients=['white cornmeal','yellow cornmeal'])
+    assert len(saved['ingredients']) == 11
+    choice = ingredient_requirement(saved['ingredients'][-1], 10)
+    assert choice['default_option_id'] == choice['options'][0]['id']
+    assert choice['options'][1]['items'][1]['optional']
+    assert choice['options'][1]['items'][1]['preparation'] == 'warmed'
+    assert saved['description'] == 'Earlier editor draft'
+
+
+def test_quick_add_choice_group_cancel_preserves_draft_and_phone_position(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(7000);
+        const add = preview.getByRole('button',{name:'Add choice group'});
+        const standard = preview.getByRole('button',{name:'Add ingredient',exact:true});
+        await click('Edit ingredient',row('ingredient'));
+        await dialog.locator('[name=quantity]').fill('5');
+        await render('Done',dialog);
+        const earlier = await snapshot();
+        for (const width of [320,390]) {
+            await page.setViewportSize({width,height:844});
+            await add.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+            const a = await standard.boundingBox(), b = await add.boundingBox();
+            assert(a.height >= 44 && b.height >= 44 && b.x+b.width <= width);
+            if (width === 390) assert(a.y === b.y && b.x >= a.x+a.width+8);
+            const scroll = () => page.locator('#appContent').evaluate(el => el.scrollTop);
+            const before = await scroll();
+            await add.click();
+            assert(await dialog.locator('.quick-fields').evaluate(el => el.scrollWidth <= el.clientWidth));
+            await dialog.locator('[data-choice-label]').fill('Temporary group');
+            await click(width === 320 ? 'Cancel' : 'Close',dialog);
+            await dialog.waitFor({state:'hidden'});
+            assert(await add.evaluate(el => document.activeElement === el));
+            assert.equal(await scroll(),before);
+            assert.deepEqual(await snapshot(),earlier);
+        }
+        await add.click();
+        await dialog.locator('[data-choice-label]').fill('Sweetener');
+        await dialog.locator('[data-choice-field=ingredient]').first().fill('honey');
+        await dialog.locator('[data-choice-field=ingredient]').last().fill('sugar');
+        await dialog.locator('h2').click();
+        await render('Done',dialog);
+        assert.match(await row('ingredient',10).innerText(),/Sweetener/);
+        await render('Cancel',preview.locator('.recipe-preview-heading'));
+        assert.equal(await snapshot(),draft);
+        assert.equal(await add.count(),0);
+        assert.equal(saves,0);
+    """)
+
+
 def test_preview_quick_edit_bundles(monkeypatch, tmp_path):
     saved = run_quick_edit(monkeypatch, tmp_path, BUNDLES)
     butter, corn = (ingredient_requirement(saved["ingredients"][i], i) for i in (7, 9))

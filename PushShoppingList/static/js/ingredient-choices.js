@@ -47,6 +47,19 @@ function recipeChoiceSetField(row, field, value) {
     else input.value = String(value ?? '');
 }
 
+function newRecipeChoiceOption(item = {ingredient: '', quantity: '', unit: '', optional: false}) {
+    return {id: nextRecipeIngredientAlternativeId(), values: [item]};
+}
+
+function addRecipeChoiceGroup(options = {}) {
+    const row = addRecipeIngredientRow({}, {...options, deferChoiceInitialization: true});
+    row.recipeChoicesEditing = true;
+    row.recipeChoicesNew = true;
+    const groups = [newRecipeChoiceOption(), newRecipeChoiceOption()];
+    writeRecipeChoiceGroups(row, groups, groups[0].id);
+    return row;
+}
+
 function writeRecipeChoiceGroups(row, groups, defaultId) {
     const container = recipeIngredientSubstitutionContainer(row);
     const list = container?.querySelector('[data-ingredient-substitution-list]');
@@ -76,6 +89,8 @@ function writeRecipeChoiceGroups(row, groups, defaultId) {
         delete component.substitutions;
         return recipeIngredientSubstitutionOptionRowHtml(component, componentIndex, {index: groupIndex, componentIndex});
     }).join('')).join('');
+    // Quick Edit can stage a new group outside the recipe until Done.
+    if (row.isConnected === false) return;
     bindRecipeIngredientSubstitutionRows(row);
     updateRecipeIngredientSubstitutionState(row);
     updateRecipeIngredientSummary(row);
@@ -214,6 +229,7 @@ function renderRecipeIngredientChoicesView() {
                         <div class="recipe-choice-components">${group.values.map((value, index) => recipeChoiceIngredient(value, editing, index, group.values.length)).join('')}</div>${editing ? recipeChoiceButton('component-add', 'Add ingredient to option', '+ Add ingredient') : ''}</div>`;
                     }).join('')}</div>${editing ? `<div class="recipe-choice-group-footer"><span>Each option is a bundle. Leave unknown quantities blank.</span>${recipeChoiceButton('option-add', 'Add option', '+ Add option')}</div>` : ''}</article>`;
             }).join('') || '<p class="recipe-choices-empty">No choices yet. Use “Add choice group” or turn a standard ingredient into a choice.</p>'}</div></section>`;
+        panel.bindPreviewComponents?.();
         panel.onclick = handleRecipeChoiceAction;
         panel.oninput = handleRecipeChoiceInput;
         panel.onchange = handleRecipeChoiceSelection;
@@ -224,7 +240,8 @@ function renderRecipeIngredientChoicesView() {
 
 function recipeChoiceContext(control) {
     const article = control.closest('[data-choice-row]');
-    const row = recipeEditIngredientRows()[Number(article?.dataset.choiceRow)];
+    const row = control.closest('.recipe-choices-view')?.previewChoiceRow
+        || recipeEditIngredientRows()[Number(article?.dataset.choiceRow)];
     const groups = row ? recipeChoiceGroups(row) : [];
     const optionIndex = Number(control.closest('[data-choice-option]')?.dataset.choiceOption ?? -1);
     const componentIndex = Number(control.closest('[data-choice-component]')?.dataset.choiceComponent ?? -1);
@@ -248,7 +265,8 @@ function handleRecipeChoiceInput(event) {
     } else if (input.dataset.choiceField) {
         const component = groups[optionIndex].rows[componentIndex];
         const field = input.dataset.choiceField;
-        recipeChoiceSetField(component, field, input.value);
+        recipeChoiceSetField(component, field, input.type === 'checkbox' ? input.checked : input.value);
+        if (field === 'optional') recipeChoiceSetField(component, 'section', input.checked ? 'optional' : 'main');
         if (field === 'ingredient') {
             // An edited identity must not retain a stale master-data purchase mapping.
             ['purchasable_item', 'parsed_name', 'normalized_name', 'master_normalized_name'].forEach(key => recipeChoiceSetField(component, key, input.value));
@@ -276,7 +294,7 @@ function handleRecipeChoiceSelection(event) {
     renderRecipeIngredientChoicesView();
     const panel = document.getElementById('recipeEditIngredientViewChoices');
     panel.querySelector(`[data-choice-row="${recipeEditIngredientRows().indexOf(row)}"] [data-choice-option="${optionIndex}"] [data-choice-default]`)?.focus();
-    setRecipeEditStatus('Default option selected. Save Recipe to keep it.');
+    if (!panel.previewChoiceRow) setRecipeEditStatus('Default option selected. Save Recipe to keep it.');
 }
 
 function handleRecipeChoiceAction(event) {
@@ -290,13 +308,8 @@ function handleRecipeChoiceAction(event) {
     }
     const {row, groups, optionIndex, componentIndex} = recipeChoiceContext(button);
     let defaultId = row ? recipeChoiceDefault(row, groups) : '';
-    const newOption = () => ({id: nextRecipeIngredientAlternativeId(), values: [{ingredient: '', quantity: '', unit: '', optional: false}]});
     if (action === 'group-add') {
-        const added = addRecipeIngredientRow({}, {deferChoiceInitialization: true});
-        added.recipeChoicesEditing = true;
-        added.recipeChoicesNew = true;
-        const options = [newOption(), newOption()];
-        writeRecipeChoiceGroups(added, options, options[0].id);
+        addRecipeChoiceGroup();
     } else if (action === 'standard-edit') {
         recipeEditIngredientModalReturnView = 'choices';
         setRecipeEditIngredientView('table', {persist: false});
@@ -305,7 +318,7 @@ function handleRecipeChoiceAction(event) {
     } else if (action === 'standard-convert') {
         row.recipeChoicesEditing = true;
         const original = {...fieldValuesFromRow(row)};
-        const options = [{id: nextRecipeIngredientAlternativeId(), values: [original]}, newOption()];
+        const options = [newRecipeChoiceOption(original), newRecipeChoiceOption()];
         writeRecipeChoiceGroups(row, options, options[0].id);
     } else if (action === 'standard-remove') {
         if (!row || groups.length) return;
@@ -347,7 +360,7 @@ function handleRecipeChoiceAction(event) {
         applyRecipeIngredientColumnView();
     } else {
         const option = groups[optionIndex];
-        if (action === 'option-add') groups.push(newOption());
+        if (action === 'option-add') groups.push(newRecipeChoiceOption());
         else if (action === 'option-remove' && groups.length > 2) groups.splice(optionIndex, 1);
         else if (action === 'component-add') option.values.push({ingredient: '', quantity: '', unit: '', optional: false});
         else if (action === 'component-remove' && option.values.length > 1) option.values.splice(componentIndex, 1);
@@ -362,7 +375,12 @@ function handleRecipeChoiceAction(event) {
     updateRecipeEditorDirtyState();
     renderRecipeIngredientChoicesView();
     const panel = document.getElementById('recipeEditIngredientViewChoices');
-    if (action === 'group-add') panel.querySelector('[data-choice-row]:last-child [data-choice-label]')?.focus();
+    if (!panel) return;
+    if (panel.previewChoiceRow && action === 'option-add') {
+        panel.querySelector('[data-choice-option]:last-child [data-choice-option-label]')?.focus();
+    } else if (panel.previewChoiceRow && action === 'component-add') {
+        panel.querySelector(`[data-choice-option="${optionIndex}"] [data-choice-component]:last-child [data-choice-field="ingredient"]`)?.focus();
+    } else if (action === 'group-add') panel.querySelector('[data-choice-row]:last-child [data-choice-label]')?.focus();
     else if (row?.isConnected) {
         const article = panel.querySelector(`[data-choice-row="${recipeEditIngredientRows().indexOf(row)}"]`);
         (article?.querySelector(`[data-choice-action="${action}"]:not(:disabled)`) || article?.querySelector('[data-choice-action="group-edit"]'))?.focus({preventScroll: true});
