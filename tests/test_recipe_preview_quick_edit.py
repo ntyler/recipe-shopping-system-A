@@ -6,15 +6,21 @@ from urllib.parse import urlencode
 from flask import redirect, session
 
 from PushShoppingList.app import create_app
-from PushShoppingList.services import recipe_edit_service
+from PushShoppingList.services import cookbook_service, recipe_edit_service
 from PushShoppingList.services.ingredient_option_service import ingredient_requirement, resolve_ingredient_requirements
 from test_ingredient_image_lightbox import run_browser
 from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_save_storage, seed_recipe
 
 
 def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
-                   instructions=None, equipment=None, ingredients=None):
+                   instructions=None, equipment=None, ingredients=None, initial_cookbook=None):
     configure_recipe_save_storage(monkeypatch, tmp_path)
+    if initial_cookbook:
+        monkeypatch.setattr(cookbook_service, "COOKBOOKS_FILE", tmp_path / "cookbooks.json")
+        monkeypatch.setattr(recipe_edit_service, "cookbook_recipe_assignment_for_url",
+                            cookbook_service.cookbook_recipe_assignment_for_url)
+        book = cookbook_service.create_cookbook(initial_cookbook)
+        cookbook_service.move_recipes_to_cookbook(book["id"], [url])
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
     if ingredients is None:
         ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]

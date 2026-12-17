@@ -1,5 +1,6 @@
 import {action, setInput, dialog, input, area, select, suggestions} from './recipe-preview-edit-controls.js';
 import {setupNutritionEditing} from './recipe-preview-nutrition.js';
+import {assignment, editAssignment} from './recipe-preview-cookbook.js';
 import {createStepEditor} from './recipe-preview-step-editor.js';
 
 /* Quick Edit is an alternate view of the mounted recipe form. Only the
@@ -20,12 +21,6 @@ const rows = kind => {
     const result = [...byId(lists[kind]).querySelectorAll(`.recipe-edit-${selector}-row`)];
     return result.filter(row => textField(row)?.value.trim());
 };
-
-function assignment() {
-    const control = byId('recipeEditCookbookField');
-    return {cookbook_id: currentRecipeEditorCookbookId(), cookbook_name: control.dataset.currentCookbookName,
-        cookbook_is_unclassified: control.querySelector('.recipe-edit-cookbook-value')?.classList.contains('is-unclassified')};
-}
 
 function reindex(kind) {
     if (kind === 'ingredient') {
@@ -178,42 +173,6 @@ function classifications(refresh) {
             control.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
             paint();
         });
-    });
-}
-
-function editAssignment(original, refresh) {
-    const book = assignment();
-    const books = recipeEditorCookbookMenuButtons(byId('recipeEditCookbookField'), '[data-recipe-edit-cookbook-option]')
-        .filter(button => !button.disabled).map(button => button.dataset);
-    const options = books.map(b => [b.cookbookId,b.cookbookName]);
-    if (!options.some(([id]) => id === book.cookbook_id)) options.unshift([book.cookbook_id,book.cookbook_name || 'Unassigned']);
-    const sections = recipeEditorMenuSectionMenus().flatMap(menu => [...menu.querySelectorAll('[data-recipe-edit-menu-section-row]')]);
-    const currency = byId('recipeEditMenuPriceCurrency');
-    const price = byId('recipeEditMenuPrice');
-    dialog('Cookbook assignment', select('Cookbook','book',book.cookbook_id,options)
-        + input('Section','section',currentRecipeEditorMenuSectionValue(),'list="quick-sections"')
-        + '<datalist id="quick-sections"></datalist><div class="quick-grid">'
-        + input('Menu price (optional)','price',price.value,'inputmode="decimal"')
-        + select('Currency','currency',currency.value,RECIPE_EDIT_MENU_PRICE_CURRENCIES.map(c => [c.code, c.code])) + '</div>',
-    data => {
-        const target = books.find(b => b.cookbookId === data.book);
-        if (data.price.trim() && !recipeMenuPriceAmountValue(data.price, data.currency)) return 'Enter a valid price.';
-        if (target && data.book !== book.cookbook_id) {
-            setRecipeEditorCookbook({cookbook_id: data.book, cookbook_name: target.cookbookName,
-                cookbook_is_unclassified: target.cookbookUnclassified === '1'}, recipeEditorCurrentUrl());
-            if (data.book === original.cookbook_id) delete byId('recipeEditForm').dataset.pendingCookbookId;
-            else byId('recipeEditForm').dataset.pendingCookbookId = data.book;
-        }
-        if (currentRecipeEditorMenuSectionValue() !== data.section.trim()) setRecipeEditorMenuSectionValue(data.section, {userSelected: true});
-        syncRecipeEditCurrencyControl(currency, data.currency);
-        setInput(price, data.price.trim());
-        refresh();
-    }, form => {
-        const update = () => byId('quick-sections').replaceChildren(...sections
-            .filter(row => row.dataset.cookbookId === form.elements.book.value)
-            .map(row => new Option(row.dataset.menuSection)));
-        form.elements.book.onchange = update;
-        update();
     });
 }
 

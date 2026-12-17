@@ -949,6 +949,53 @@ body.recipe-preview-active { overflow: auto; }
 .preview-edit-dialog :focus-visible { outline: 2px solid var(--app-primary-hover); outline-offset: 1px; }
 .preview-edit-dialog [hidden], .preview-edit-dialog p:empty { display: none !important; }
 .preview-edit-dialog p[role=alert] { padding: 0 18px; color: var(--app-danger, #ed625c); }
+
+.preview-edit-dialog.quick-assignment {
+    --book-top: 0px; --book-height: 100dvh;
+    top: var(--book-top); bottom: calc(100% - var(--book-top) - var(--book-height));
+    max-height: calc(var(--book-height) - 16px);
+}
+.quick-assignment > form { max-height: calc(var(--book-height) - 20px); }
+.quick-assignment :is(header,footer) { flex-shrink: 0; }
+.quick-assignment .quick-fields { overscroll-behavior: contain; min-height: 0; }
+.quick-assignment .quick-cookbook-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px; }
+.quick-assignment .quick-cookbook-row button {
+    display: inline-flex; gap: 6px; align-items: center; justify-content: center;
+    color: var(--app-primary-hover); background: var(--app-primary-soft); border-color: var(--app-primary);
+}
+.quick-assignment .recipe-edit-inline-icon { display: inline-flex; width: 16px; height: 16px; }
+.quick-assignment .recipe-edit-inline-icon svg { width: 100%; height: 100%; }
+.quick-assignment .quick-cookbook-row :is(button,select) { height: 44px; text-overflow: ellipsis; }
+.quick-assignment button { min-height: 44px; min-width: 44px; }
+.preview-edit-dialog.quick-assignment button.is-primary {
+    background: var(--app-primary); border-color: var(--app-primary); color: var(--app-surface);
+}
+.preview-edit-dialog.quick-assignment button.is-primary:enabled:hover { background: var(--app-primary-hover); }
+.quick-assignment button:disabled { opacity: .55; cursor: default; }
+.quick-cookbook-panel { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .18s ease; }
+.quick-cookbook-panel[inert] { grid-template-rows: 0fr; }
+.quick-cookbook-panel > div { min-height: 0; overflow: hidden; }
+.quick-cookbook-fields {
+    display: grid; margin-top: 10px; padding: 12px; gap: 10px;
+    background: var(--app-surface-soft); border: 1px solid var(--app-border-strong); border-radius: 8px;
+}
+.quick-cookbook-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.quick-cookbook [role=status] { font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.quick-cookbook [role=status]:empty { display: none; }
+.quick-cookbook-success { margin-top: 8px; color: var(--app-primary-hover); }
+.quick-cookbook-fields:has([aria-invalid=true]) [role=status] { color: var(--app-danger, #ed625c); }
+@media (prefers-reduced-motion: reduce) {
+    .quick-cookbook-panel { transition: none; }
+}
+@media (max-width: 520px), (max-height: 540px) {
+    .quick-assignment :is(header,footer,.quick-fields) { padding: 10px 12px; }
+    .quick-assignment .quick-cookbook-long { display: none; }
+    .preview-edit-dialog.quick-assignment :is(input,select) { font-size: 16px; min-height: 44px; }
+}
+@media (max-width: 340px) {
+    .quick-assignment .quick-cookbook-row { grid-template-columns: minmax(0,1fr); }
+}
+
 /* Step details and the smaller association pickers share the same row layout. */
 .preview-edit-dialog.step-dialog { width: min(920px, calc(100vw - 24px)); }
 .preview-edit-dialog:is(.step-dialog,.step-picker) :is(header,footer) { flex-shrink: 0; }

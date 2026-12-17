@@ -62863,6 +62863,8 @@ async function saveRecipeEditor(event) {
         if (cookbookMove) {
             followUpStage = "moving the recipe to its cookbook";
             await moveRecipeUrlToCookbook(sourceUrl, cookbookMove);
+            // The cached recipe response predates this separate assignment request.
+            invalidateRecipeEditorCache(sourceUrl);
             delete form.dataset.pendingCookbookId;
         }
         if (shouldSaveCategories) {
