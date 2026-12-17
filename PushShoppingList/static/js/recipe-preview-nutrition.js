@@ -214,10 +214,10 @@ export function setupNutritionEditing(state, {sync, refresh, cancel, save, signa
             + select('Unit','unit',unit,unitOptions(unit)) + '<small role="alert"></small>';
         const amount = form.elements.amount;
         const error = form.querySelector('small');
-        const close = () => {
+        const close = (restoreFocus = true) => {
             form.remove();
             active = null;
-            button.focus({preventScroll:true});
+            if (restoreFocus) button.focus({preventScroll:true});
         };
         const apply = (redraw = true) => {
             const value = amountToSave(amount.value, form.elements.unit.value, model, original, shown);
@@ -227,7 +227,7 @@ export function setupNutritionEditing(state, {sync, refresh, cancel, save, signa
                 amount.focus({preventScroll:true});
                 return false;
             }
-            close();
+            close(redraw);
             if (value === original) return true;
             if (row) setInput(field(row,'value'), value);
             else addRecipeNutritionRow({key:entry.key, value});
@@ -262,7 +262,7 @@ export function setupNutritionEditing(state, {sync, refresh, cancel, save, signa
         if (!active || active.form.contains(event.target) || cancel.contains(event.target)
             || event.target.closest('[data-preview-action="back"]')) return;
         if (!active.form.elements.amount.value.trim() && !active.form.elements.amount.defaultValue) {
-            active.close();
+            active.close(!event.target.closest('[data-preview-nutrition-mode]'));
             return;
         }
         const applied = active.apply(!save.contains(event.target) && !event.target.closest('[data-preview-nutrition-mode]'));
@@ -313,12 +313,16 @@ export function setupNutritionEditing(state, {sync, refresh, cancel, save, signa
     }
 
     function decorate(section) {
-        const model = state.model;
-        const summary = model.nutrition_summary;
         const heading = section.querySelector('.recipe-preview-section-heading');
-        const add = action('Add nutrient', () => addNutrient(other,model,refresh),'plus','Add Nutrient');
+        const add = action('Add nutrient', () => addNutrient(other,state.model,refresh),'plus','Add Nutrient');
         heading.append(add, action('Edit nutrition', () => editNutrition(refresh),'edit','Edit nutrition'));
         if (focusKey === 'add') add.focus({preventScroll:true});
+        decorateValues(section);
+    }
+
+    function decorateValues(section) {
+        const model = state.model;
+        const summary = model.nutrition_summary;
         section.querySelectorAll('.recipe-preview-nutrient-grid > div').forEach((host,i) => {
             decorateItem(host, summary.primary[i], true);
         });
@@ -329,6 +333,6 @@ export function setupNutritionEditing(state, {sync, refresh, cancel, save, signa
         });
         focusKey = null;
     }
-    return {decorate};
+    return {decorate, decorateValues};
 }
 

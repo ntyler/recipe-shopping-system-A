@@ -127,7 +127,7 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-preview-card { --recipe-reading-size: 15px; padding: 18px; background: linear-gradient(115deg, var(--app-surface), var(--app-surface-soft)); border: 1px solid var(--app-border); border-radius: 12px; font-size: var(--recipe-reading-size); }
 .recipe-preview-card[data-text-size="smaller"] { --recipe-reading-size: 13px; }
 .recipe-preview-card[data-text-size="larger"] { --recipe-reading-size: 18px; }
-.recipe-preview-card[aria-busy="true"] { opacity: .65; }
+.recipe-preview-card[aria-busy="true"]:not([data-nutrition-update]) { opacity: .65; }
 .recipe-preview-summary { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 24px; align-items: center; padding-bottom: 18px; }
 .recipe-preview-summary.without-image { grid-template-columns: minmax(0, 1fr); }
 .recipe-preview-photo { position: relative; width: 180px; aspect-ratio: 1; background: var(--app-surface-soft); border: 1px solid var(--app-border-strong); border-radius: 9px; }

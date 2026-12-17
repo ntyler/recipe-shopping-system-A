@@ -944,6 +944,111 @@ def test_preview_quick_edit_bundles(monkeypatch, tmp_path):
     assert [item["ingredient"] for item in corn["options"][0]["items"]] == ["onion", "corn"]
 
 
+def test_nutrition_toggle_keeps_reading_position(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, NUTRITION_CONTROLS + r"""
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        await render('1x');
+        await click('Larger text');
+        const check = preview.locator('.recipe-preview-equipment .recipe-task-check').first();
+        const choice = preview.locator('details[data-preview-choice]').first();
+        await check.check();
+        await choice.locator('summary').click();
+        const frames = () => page.evaluate(() => new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        for (const width of [390, 1440]) {
+            await page.setViewportSize({width, height: 844});
+            await section.evaluate(el => {
+                el.closest('#appContent').scrollTop += el.getBoundingClientRect().top - 260;
+            });
+            await frames();
+            // Sample during the update too. A jump followed by scroll restoration is visible.
+            const reading = await section.evaluateHandle(el => {
+                const panel = el.closest('#appContent');
+                const heading = el.querySelector('h2');
+                const top = panel.scrollTop, y = heading.getBoundingClientRect().top;
+                let movement = 0, frame;
+                function sample() {
+                    movement = Math.max(movement, Math.abs(panel.scrollTop - top),
+                        Math.abs(heading.getBoundingClientRect().top - y));
+                    frame = requestAnimationFrame(sample);
+                }
+                sample();
+                return () => {
+                    cancelAnimationFrame(frame);
+                    return {top, movement, mounted: heading.isConnected};
+                };
+            });
+            for (let i = 0; i < 6; ++i) {
+                const mode = i % 2 ? 'Per serving' : 'Whole recipe';
+                const button = section.getByRole('button', {name:mode, exact:true});
+                const bounds = await button.boundingBox();
+                const response = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
+                // Activate at the current position without Playwright scrolling the button into view.
+                await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+                assert((await response).ok());
+                await ready();
+                await frames();
+                assert.equal(await button.getAttribute('aria-pressed'), 'true');
+                assert(await button.evaluate(el => document.activeElement === el));
+                assert.equal(await value('Calories'), i % 2 ? '240 kcal' : '2880 kcal');
+            }
+            const result = await reading.evaluate(stop => stop());
+            assert(result.top > 0 && result.mounted && result.movement <= 1, JSON.stringify(result));
+            assert(await check.isChecked());
+            assert(await choice.evaluate(el => el.open));
+        }
+        assert.equal(await snapshot(), draft);
+        assert.equal(saves, 0);
+    """, nutrition={
+        "serving_basis": "per serving", "calories": "240 kcal", "protein": "4 g", "sodium": "330 mg",
+    })
+
+
+def test_delayed_nutrition_toggle_respects_newer_actions(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, NUTRITION_CONTROLS + r"""
+        await page.setViewportSize({width: 393, height: 852});
+        const panel = page.locator('#appContent');
+        const holdToggle = async () => {
+            let intercept;
+            const pending = new Promise(resolve => { intercept = resolve; });
+            await page.route('**/api/recipe_preview', intercept, {times:1});
+            await click('Whole recipe', section);
+            return pending;
+        };
+
+        // A later tap supersedes the first request, even if it selects the original mode.
+        const stale = await holdToggle();
+        await render('Per serving', section);
+        await stale.abort().catch(() => {}); // The browser may already have aborted it.
+        assert.equal(await value('Protein'), '4 g');
+        assert.equal(await section.locator('[aria-pressed=true]').innerText(), 'Per serving');
+
+        // Opening a new input during a slow request must not discard the draft.
+        const editing = await holdToggle();
+        await click('Edit Protein');
+        await amount.fill('4.75');
+        await editing.continue();
+        await ready();
+        assert.equal(await amount.inputValue(), '4.75');
+        assert(await amount.evaluate(el => document.activeElement === el));
+
+        // Finish the draft with the toggle, then continue reading while totals load.
+        const reading = await holdToggle();
+        const top = await panel.evaluate(el => {
+            el.scrollTop += 125;
+            return el.scrollTop;
+        });
+        await reading.continue();
+        await ready();
+        assert.equal(await value('Protein'), '57 g');
+        assert.match(await section.locator('.recipe-preview-print-nutrition').textContent(), /Protein: 57 g/);
+        assert.equal(await panel.evaluate(el => el.scrollTop), top);
+        assert.equal(await section.getByRole('button', {name:'Edit Protein'}).count(), 1);
+        assert.equal(await section.getByRole('button', {name:'Add nutrient', exact:true}).count(), 1);
+        assert.equal(saves, 0);
+    """, nutrition={"serving_basis": "per serving", "protein": "4 g", "sodium": "330 mg"})
+
+
 def test_stacked_nutrition_cards_share_value_column(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, NUTRITION_CONTROLS + r"""
         const groups = section.locator('.recipe-preview-nutrient-group');

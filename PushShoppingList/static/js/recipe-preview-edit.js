@@ -859,7 +859,7 @@ export async function startQuickEdit(state, initialChange = null) {
         notes.after(reflection);
         decorateRows('reflection',reflection,':scope > div');
     }
-    state.quick = {decorate, leave, editableIngredient, refresh,
+    state.quick = {decorate, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh,
         hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
     if (initialChange) {
         try {

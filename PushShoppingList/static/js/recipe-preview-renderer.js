@@ -193,7 +193,8 @@ function recipePreviewCardHtml(r, context = {}) {
         <section class="recipe-preview-nutrition" data-preview-nutrition><div class="recipe-preview-section-heading"><h2>Nutrition</h2>
             <div class="recipe-preview-segment recipe-preview-nutrition-toggle" role="group" aria-label="Nutrition display">${[['per_serving','Per serving'],['whole_recipe','Whole recipe']].map(([mode,label]) => `<button type="button" data-preview-nutrition-mode="${mode}" aria-pressed="${r.nutrition_mode === mode}" ${r.nutrition_modes.includes(mode) ? '' : 'disabled'}>${label}</button>`).join('')}</div>
             <span class="recipe-preview-nutrition-yield" aria-live="polite">${esc(r.nutrition_context)}</span></div>
-            ${r.nutrition_notice ? `<p class="recipe-preview-nutrition-note">${esc(r.nutrition_basis)}. ${esc(r.nutrition_notice)}</p>` : ''}${recipePreviewNutritionHtml(r, context.editing)}</section>
+            ${r.nutrition_notice ? `<p class="recipe-preview-nutrition-note">${esc(r.nutrition_basis)}. ${esc(r.nutrition_notice)}</p>` : ''}
+            <div data-preview-nutrition-values>${recipePreviewNutritionHtml(r, context.editing)}</div></section>
         <details class="recipe-preview-notes" data-preview-notes ${notesOpen ? 'open' : ''}><summary>Recipe Notes</summary>
                 <p>Permanent recipe notes shared with the editor. Save Notes before printing.</p>
                 <fieldset ${context.notesBusy ? 'disabled' : ''}><div data-preview-note-rows>${(context.recipeNotes || r.recipe_notes || []).map(recipePreviewNoteEditorHtml).join('')}</div>

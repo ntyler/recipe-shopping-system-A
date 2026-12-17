@@ -453,22 +453,38 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     if (history && window.history.state?.recipePreview) window.history.back();
 }
 
-async function refreshIntegratedRecipePreview() {
+async function refreshIntegratedRecipePreview({nutritionMode} = {}) {
     const state = integratedRecipePreview;
     if (!state) return;
+    // Don't skip a pending full render if a toggle supersedes a scale or draft change.
+    const updateNutrition = Boolean(nutritionMode && state.projectionReady);
     state.abort?.abort();
     state.abort = new AbortController();
     const requestId = ++state.requestId;
-    state.projectionReady = false;
-    state.page.querySelector('.recipe-preview-card').setAttribute('aria-busy', 'true');
-    state.page.querySelectorAll('#recipeEditAiToolsButton, [data-preview-action="pdf"], [data-preview-action="print"], [data-preview-action="shopping"], [data-preview-action="edit"]').forEach(button => { button.disabled = true; });
+    const card = state.page.querySelector('.recipe-preview-card');
+    card.toggleAttribute('data-nutrition-update', updateNutrition);
+    card.setAttribute('aria-busy', 'true');
+    if (!updateNutrition) {
+        state.projectionReady = false;
+        state.page.querySelectorAll('#recipeEditAiToolsButton, [data-preview-action="pdf"], [data-preview-action="print"], [data-preview-action="shopping"], [data-preview-action="edit"]').forEach(button => { button.disabled = true; });
+    }
     try {
-        const response = await fetch('/api/recipe_preview', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(recipePreviewRequest(state)), signal: state.abort.signal});
+        // Keep the displayed mode and print options consistent until this request wins.
+        const payload = recipePreviewRequest(state);
+        if (nutritionMode) payload.options.nutrition_mode = nutritionMode;
+        const response = await fetch('/api/recipe_preview', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload), signal: state.abort.signal});
         const data = await response.json();
         if (!response.ok || !data.ok) throw new Error(data.error || 'Unable to load recipe preview.');
         if (integratedRecipePreview !== state || requestId !== state.requestId) return;
+        // A new inline edit started while the toggle was in flight. Keep its input and basis.
+        if (updateNutrition && card.querySelector('.quick-nutrient-editor')) return;
+        applyNutritionGroups(data.recipe.nutrition_summary, state.draft.nutrition);
+        if (nutritionMode) state.options.nutrition_mode = data.recipe.nutrition_mode;
+        if (updateNutrition) {
+            syncRecipePreviewNutrition(state, data.recipe);
+            return;
+        }
         state.model = data.recipe;
-        applyNutritionGroups(state.model.nutrition_summary, state.draft.nutrition);
         state.selections = data.ingredient_option_selections;
         state.projectionReady = true;
         const nutritionFocus = document.activeElement?.dataset.previewNutritionMode;
@@ -482,10 +498,37 @@ async function refreshIntegratedRecipePreview() {
         state.page.querySelector('[data-preview-action="shopping"]').disabled = Boolean(state.shoppingBusy);
         state.page.querySelectorAll('#recipeEditAiToolsButton, [data-preview-action="edit"]').forEach(button => { button.disabled = false; });
     } catch (error) {
-        if (error.name !== 'AbortError' && integratedRecipePreview === state) recipePreviewStatus(error.message, true);
+        if (error.name === 'AbortError' || integratedRecipePreview !== state || requestId !== state.requestId) return;
+        if (updateNutrition) {
+            card.querySelector('.recipe-preview-nutrition-yield').textContent = 'Could not update nutrition. Please try again.';
+        } else {
+            recipePreviewStatus(error.message, true);
+        }
     } finally {
-        if (integratedRecipePreview === state && requestId === state.requestId) state.page.querySelector('.recipe-preview-card').setAttribute('aria-busy', 'false');
+        if (integratedRecipePreview === state && requestId === state.requestId) {
+            card.setAttribute('aria-busy', 'false');
+            card.removeAttribute('data-nutrition-update');
+        }
     }
+}
+
+function syncRecipePreviewNutrition(state, recipe) {
+    // Notes, bundle choices and other preview state may have changed since the request.
+    const model = state.model;
+    for (const key of Object.keys(recipe)) {
+        if (key === 'nutrition' || key.startsWith('nutrition_')) model[key] = recipe[key];
+    }
+    // Keep the focused toggle, live region and everything above the reader's position mounted.
+    const section = state.page.querySelector('[data-preview-nutrition]');
+    for (const button of section.querySelectorAll('[data-preview-nutrition-mode]')) {
+        const mode = button.dataset.previewNutritionMode;
+        button.setAttribute('aria-pressed', String(mode === model.nutrition_mode));
+        button.disabled = !model.nutrition_modes.includes(mode);
+    }
+    section.querySelector('.recipe-preview-nutrition-yield').textContent = model.nutrition_context;
+    const values = section.querySelector('[data-preview-nutrition-values]');
+    values.innerHTML = recipePreviewNutritionHtml(model, Boolean(state.quick));
+    state.quick?.decorateNutritionValues(values);
 }
 
 // Use the server's suggested groups unless the author picked a category.
@@ -872,8 +915,7 @@ async function handleRecipePreviewClick(event) {
         return syncRecipePreviewOptions();
     }
     if (button.dataset.previewNutritionMode) {
-        state.options.nutrition_mode = button.dataset.previewNutritionMode;
-        return refreshIntegratedRecipePreview();
+        return refreshIntegratedRecipePreview({nutritionMode: button.dataset.previewNutritionMode});
     }
     if (button.hasAttribute('data-preview-rating')) {
         setRecipeRating(button.dataset.previewRating);
