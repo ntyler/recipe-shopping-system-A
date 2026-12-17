@@ -48,8 +48,10 @@ body[data-recipe-edit-compact="true"] .recipe-edit-ai-tools {
 #recipeEditAiToolsButton[aria-expanded="true"] > :last-child { transform: rotate(180deg); }
 #recipeEditAiToolsMenu:not([hidden]) {
     display: grid;
+    grid-template-columns: minmax(0, 1fr) 40px;
+    grid-template-rows: repeat(8, auto);
     position: fixed;
-    width: min(282px, calc(100vw - 16px));
+    width: min(308px, calc(100vw - 16px));
     min-width: 0;
     max-height: calc(100dvh - 16px);
     overflow: auto;
@@ -62,9 +64,15 @@ body[data-recipe-edit-compact="true"] .recipe-edit-ai-tools {
     background: var(--app-surface);
     box-shadow: 0 10px 30px rgb(0 0 0 / 20%);
 }
-#recipeEditAiToolsMenu [role="separator"] {
+/* Keep the help buttons outside the menu's ARIA tree and align wrapped labels. */
+#recipeEditAiToolsMenu > :is([role="menu"], [role="group"]) {
+    display: grid;
+    grid-row: 1 / -1;
+    grid-template-rows: subgrid;
+}
+#recipeEditAiToolsMenu :is([role="separator"], .recipe-ai-divider) {
     height: 1px;
-    margin: 4px 6px;
+    margin: 4px 0;
     background: var(--app-border);
 }
 #recipeEditAiToolsMenu button {
@@ -95,6 +103,93 @@ body[data-recipe-edit-compact="true"] .recipe-edit-ai-tools {
 #recipeEditAiToolsButton:focus-visible, #recipeEditAiToolsMenu button:focus-visible {
     outline: 2px solid var(--app-focus);
     outline-offset: -2px;
+}
+#recipeEditAiToolsMenu [data-ai-help], #recipeAiToolHelp button {
+    display: grid;
+    place-content: center;
+    color: var(--app-muted);
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    padding: 0;
+    margin: 0;
+    cursor: pointer;
+}
+#recipeEditAiToolsMenu [data-ai-help] .recipe-edit-inline-icon, #recipeAiToolHelp .recipe-edit-inline-icon {
+    width: 18px;
+    height: 18px;
+    color: inherit;
+}
+#recipeEditAiToolsMenu [data-ai-help]:is(:hover, :focus-visible, [aria-expanded="true"], [aria-describedby]),
+#recipeAiToolHelp button:is(:hover, :focus-visible) {
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+}
+.recipe-ai-help-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--app-layer-floating) - 1);
+}
+#recipeAiToolHelp {
+    position: fixed;
+    z-index: calc(var(--app-layer-floating) + 1);
+    box-sizing: border-box;
+    width: 340px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 16px;
+    border-radius: 12px;
+    border: 1px solid var(--app-border-strong);
+    background: var(--app-surface);
+    color: var(--app-text);
+    box-shadow: 0 10px 32px rgb(0 0 0 / 24%);
+    font-size: 14px;
+    line-height: 1.45;
+}
+#recipeAiToolHelp .ai-help-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 16px;
+    color: var(--app-text-strong);
+}
+#recipeAiToolHelp button {
+    width: 36px;
+    min-height: 36px;
+    margin: -7px -7px -7px 0;
+    flex: none;
+}
+#recipeAiToolHelp button:focus-visible { outline: 2px solid var(--app-focus); }
+#recipeAiToolHelp[hidden], #recipeAiToolHelp button[hidden], .recipe-ai-help-backdrop[hidden] { display: none; }
+#recipeAiToolHelp .ai-help-impact {
+    display: inline-block;
+    margin-top: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--app-primary-hover);
+}
+#recipeAiToolHelp .is-warning { color: var(--app-warning); }
+#recipeAiToolHelp p { margin: 8px 0 0; }
+#recipeAiToolHelp .ai-help-detail { color: var(--app-muted); }
+#recipeAiToolHelp .ai-help-usage {
+    border-top: 1px solid var(--app-border);
+    padding-top: 10px;
+    margin-top: 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+@media (pointer: coarse), (max-width: 767px) {
+    #recipeEditAiToolsMenu:not([hidden]) { grid-template-columns: minmax(0, 1fr) 44px; }
+    #recipeEditAiToolsMenu button { min-height: 44px; }
+    #recipeAiToolHelp button { width: 44px; min-height: 44px; margin: -10px -10px -10px 0; }
+}
+@media (max-width: 480px) {
+    #recipeEditAiToolsMenu:not([hidden]) { width: min(360px, calc(100vw - 24px)); }
+    #recipeAiToolHelp { width: 360px; }
+}
+@media print {
+    #recipeAiToolHelp, .recipe-ai-help-backdrop, #recipeEditAiToolsMenu:not([hidden]) { display: none; }
 }
 
 @media (max-width: 767px) {

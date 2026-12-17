@@ -75,6 +75,16 @@ const assert = require('node:assert/strict');
         const run = async key => { await trigger.click(); await item(key).click(); };
         const idle = () => page.locator('#recipeEditAiToolsButton[aria-busy="false"]').waitFor();
         const focused = el => el.evaluate(e => e === document.activeElement);
+        const panel = page.locator('#recipeAiToolHelp');
+        const about = async key => {
+            await trigger.click();
+            await menu.locator('[data-ai-help="' + key + '"]').click();
+            const text = await panel.innerText();
+            await page.keyboard.press('Escape');
+            await page.keyboard.press('Escape');
+            assert(await focused(trigger));
+            return text;
+        };
         const tab = key => page.locator('[data-recipe-edit-tab="' + key + '"]').click();
         for (const key of ['ingredients','instructions','equipment','nutrition','notes','recipeinformation','cookbookassignment','sourceinformation']) {
             await tab(key);
@@ -89,14 +99,31 @@ const assert = require('node:assert/strict');
             assert(await menu.isHidden());
         }
 
+        // Clean recipes can be saved immediately. Here the ingredient choices
+        // protect regeneration, but do not prevent filling empty fields.
+        assert.match(await about('infer'), /Saves immediately/);
+        assert.match(await about('ingredients'), /Updates draft/);
+        assert.equal(calls.length, 0);
+        assert(await page.locator('#recipeEditSaveButton').isDisabled());
         await run('settings');
         const overwrite = page.locator('#recipeEditInferOverwriteAiFields');
         const preview = page.locator('#recipeEditInferPreviewOnly');
         await page.waitForFunction(() => document.activeElement.id === 'recipeEditInferOverwriteAiFields');
         await overwrite.check();
+        assert.match(await about('infer'), /Updates draft[\s\S]*Overwrite is on/);
         await preview.check();
+        assert.match(await about('infer'), /Preview only[\s\S]*without applying or saving/);
+        assert.match(await about('settings'), /Preview Only is on/);
         const description = page.locator('#recipeEditDescription');
+        await description.fill('');
+        assert.match(await about('description'), /^Generate Description/);
         await description.fill('Keep this draft');
+        assert.match(await about('description'), /^Regenerate Description/);
+        await overwrite.uncheck();
+        await preview.uncheck();
+        assert.match(await about('infer'), /Updates draft/);
+        await overwrite.check();
+        await preview.check();
         await tab('notes');
         await run('report');
         await page.locator('#recipeEditAiAnalysisPanel [data-ai-report-field="title"]').waitFor();
@@ -110,12 +137,20 @@ const assert = require('node:assert/strict');
         await run('infer');
         await trigger.click();
         assert(await item('infer').isDisabled());
+        await menu.locator('[data-ai-help="infer"]').click();
+        assert.match(await panel.innerText(), /^Infer Missing Details/);
+        await page.keyboard.press('Escape');
+        assert(await item('infer').isDisabled());
         assert(await page.locator('.recipe-edit-ai-infer').isDisabled());
         await page.keyboard.press('Escape');
         release();
         await idle();
         assert(calls[0].data.overwrite_ai_fields && calls[0].data.preview_only);
-        await run('description');
+        // The real action remains directly usable while its explanation is pinned.
+        await trigger.click();
+        await menu.locator('[data-ai-help="description"]').click();
+        await item('description').click();
+        assert(await panel.isHidden() && await menu.isHidden());
         const review = page.locator('[data-recipe-description-review]');
         await review.waitFor();
         assert.equal(await description.inputValue(), 'Keep this draft');

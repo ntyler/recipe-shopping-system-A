@@ -47789,8 +47789,8 @@ function rememberRecipeEditorCoverImageAsSaved(form = document.getElementById("r
     updateRecipeEditorDirtyState(form);
 }
 
-function updateRecipeEditorDirtyState(form = document.getElementById("recipeEditForm")) {
-    if (typeof syncRecipeEditCompactSummary === "function") syncRecipeEditCompactSummary();
+function updateRecipeEditorDirtyState(form = document.getElementById("recipeEditForm"), readOnly = false) {
+    if (!readOnly && typeof syncRecipeEditCompactSummary === "function") syncRecipeEditCompactSummary();
     if (!form || !recipeEditSavedFormSnapshots.has(form)) {
         return false;
     }
@@ -47798,6 +47798,7 @@ function updateRecipeEditorDirtyState(form = document.getElementById("recipeEdit
     const snapshot = recipeEditorCurrentSaveSnapshot(form);
     const dirty = Boolean(globalThis.recipeSourceEditor?.hasDraft()
         || (snapshot && snapshot !== recipeEditSavedFormSnapshots.get(form)));
+    if (readOnly) return dirty;
     form.dataset.recipeEditDirty = dirty ? "true" : "false";
     form.querySelectorAll("[data-recipe-edit-save]").forEach(button => {
         button.dataset.dirty = dirty ? "true" : "false";
@@ -63443,6 +63444,16 @@ function recipeAiHasIllustratedSection(recipe, field) {
         || (field === "equipment" && recipe.equipment.some(tool => tool.equipment_image_url));
 }
 
+// The menu explains the same save decision the two generation actions use.
+// Reading help must never refresh the form or toggle the Save button.
+function recipeAiRequiresDraft(recipe, { ingredientsOnly = false, overwriteAiFields = false, readOnly = false }) {
+    if (readOnly ? updateRecipeEditorDirtyState(undefined, true) : recipeEditorHasUnsavedChanges()) return true;
+    if (ingredientsOnly) return recipe.ingredients.some(recipeAiProtectedIngredient);
+    return overwriteAiFields && (recipe.ingredients.some(recipeAiProtectedIngredient)
+        || recipeAiHasIllustratedSection(recipe, "instructions")
+        || recipeAiHasIllustratedSection(recipe, "equipment"));
+}
+
 // Generated rows don't carry the editor's choice bundles or image metadata.
 // Match each protected row at most once, including repeated ingredient names.
 function keepRecipeAiIngredientDetails(generated, current) {
@@ -63482,8 +63493,8 @@ async function regenerateRecipeIngredientsSection(button) {
     const current = payload.recipe.ingredients;
     // The non-preview endpoint saves the entire submitted recipe.
     const preview = recipeAiPreview();
-    const previewOnly = Boolean(preview) || recipeInferPreviewEnabled() || recipeEditorHasUnsavedChanges()
-        || current.some(recipeAiProtectedIngredient);
+    const previewOnly = Boolean(preview) || recipeInferPreviewEnabled()
+        || recipeAiRequiresDraft(payload.recipe, { ingredientsOnly: true });
     if (!window.confirm(previewOnly
         ? "Regenerate ingredients in this draft? Standard ingredients will be replaced. Choices and images will be kept. Review the result before saving."
         : "Regenerate and save the Ingredients section? Current ingredient rows will be replaced.")) return false;
@@ -63762,10 +63773,8 @@ async function inferMissingRecipeDetails(button, options = {}) {
     if (globalThis.recipeSourceEditor?.beforeSave?.() === false) return false;
     const payload = collectRecipeEditorPayload();
     const tools = recipeAiPreview();
-    const previewOnly = Boolean(tools) || requestedPreview || recipeEditorHasUnsavedChanges()
-        || (overwriteAiFields && (payload.recipe.ingredients.some(recipeAiProtectedIngredient)
-            || recipeAiHasIllustratedSection(payload.recipe, "instructions")
-            || recipeAiHasIllustratedSection(payload.recipe, "equipment")));
+    const previewOnly = Boolean(tools) || requestedPreview
+        || recipeAiRequiresDraft(payload.recipe, { overwriteAiFields });
     const applyPreviewToEditor = Boolean(optionObject.applyPreviewToEditor) || (previewOnly && !requestedPreview);
     if (overwriteAiFields && !optionObject.forceRecipeNotes && (!previewOnly || applyPreviewToEditor)
         && !window.confirm(previewOnly

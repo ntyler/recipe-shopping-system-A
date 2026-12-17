@@ -1359,6 +1359,90 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
     """)
 
 
+def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(6000);
+        const trigger = page.locator('#recipeEditAiToolsButton');
+        const menu = page.locator('#recipeEditAiToolsMenu');
+        const panel = page.locator('#recipeAiToolHelp');
+        const help = key => menu.locator('[data-ai-help="' + key + '"]');
+        const action = key => menu.locator('[data-ai-tool="' + key + '"]');
+        const focused = el => el.evaluate(node => node === document.activeElement);
+        const press = key => page.keyboard.press(key);
+        const before = await snapshot();
+        const requests = [];
+        page.on('request', request => {
+            if (request.url().startsWith(base + '/api/recipe/')) requests.push(request.url());
+        });
+
+        // Quick Edit shares the same seven commands and separate help controls.
+        await trigger.click();
+        const layout = await menu.boundingBox();
+        assert.equal(await menu.getByRole('menuitem').count(), 7);
+        assert.equal(await menu.locator('[data-ai-help]').count(), 7);
+        await help('infer').hover();
+        await panel.waitFor();
+        assert.equal(await panel.getAttribute('role'), 'tooltip');
+        await panel.hover();
+        await page.waitForTimeout(350);
+        assert(await panel.isVisible());
+        await page.mouse.move(1, 1);
+        await panel.waitFor({state:'hidden'});
+        await press('ArrowRight');
+        assert(await focused(help('infer')));
+        assert.equal(await help('infer').getAttribute('aria-describedby'), 'recipeAiToolHelp');
+        assert.match(await panel.innerText(), /Save Changes/);
+        await press('ArrowDown');
+        assert(await focused(help('recipe')));
+        await press('Space');
+        assert.equal(await panel.getAttribute('role'), 'dialog');
+        assert.equal(await help('recipe').getAttribute('aria-expanded'), 'true');
+        await press('Escape');
+        assert(await focused(help('recipe')) && await panel.isHidden());
+        await press('ArrowLeft');
+        assert(await focused(action('recipe')));
+        await press('Tab');
+        await press('Enter');
+        assert(await panel.isVisible());
+
+        for (const [id, effect] of Object.entries({
+            infer:'Updates draft', recipe:'Updates draft', ingredients:'Updates draft',
+            description:'Review first', steps:'Review first', report:'Read only', settings:'Settings only',
+        })) {
+            await help(id).click();
+            assert.equal(await panel.locator('strong').innerText(), await action(id).innerText());
+            assert.equal(await panel.locator('.ai-help-impact').innerText(), effect);
+            assert.equal(await menu.locator('[data-ai-help][aria-expanded=true]').count(), 1);
+            assert.deepEqual(await menu.boundingBox(), layout);
+        }
+        await help('settings').click();
+        assert(await panel.isHidden() && await menu.isVisible());
+        await help('steps').click();
+        await page.mouse.click(2, 550);
+        assert(await panel.isHidden() && await focused(help('steps')));
+        await press('Escape');
+        assert(await menu.isHidden() && await focused(trigger));
+        assert.equal(await snapshot(), before);
+        assert.equal(saves, 0);
+        assert.deepEqual(requests, []);
+
+        // A floating explanation must remain reachable even in a short viewport.
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        await page.setViewportSize({width:320, height:568});
+        await trigger.click();
+        await help('ingredients').click();
+        await page.setViewportSize({width:768, height:390});
+        await page.waitForFunction(() => {
+            const box = document.querySelector('#recipeAiToolHelp').getBoundingClientRect();
+            return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+        });
+        await panel.getByRole('button', {name:'Close help'}).click();
+        assert(await focused(help('ingredients')));
+        await press('Escape');
+        assert.equal(saves, 0);
+    """)
+
+
 def test_preview_ai_tools_share_draft_and_restore_on_cancel(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         page.setDefaultTimeout(8000);

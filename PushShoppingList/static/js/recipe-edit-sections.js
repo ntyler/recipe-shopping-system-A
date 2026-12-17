@@ -26,28 +26,43 @@ function initRecipeEditAiTools() {
             <div class="recipe-edit-section-menu-wrap recipe-edit-ai-tools">
                 <button type="button" id="recipeEditAiToolsButton"
                         aria-label="AI Tools" title="AI Tools" aria-haspopup="menu"
-                        aria-controls="recipeEditAiToolsMenu" aria-expanded="false">
+                        aria-controls="recipeAiToolActions" aria-expanded="false">
                     ${recipeEditSvgIcon("sparkles")}
                     <span class="recipe-preview-action-label">AI Tools</span>
                     ${recipeEditSvgIcon("chevron-down")}
                 </button>
-                <div id="recipeEditAiToolsMenu" class="recipe-edit-row-menu recipe-edit-section-menu"
-                     role="menu" aria-labelledby="recipeEditAiToolsButton" hidden>
-                    ${tools.map(([action, icon, label]) => `
-                        ${action === "report" ? '<div role="separator"></div>' : ''}
-                        <button type="button" role="menuitem" tabindex="-1" data-ai-tool="${action}">
-                            ${recipeEditSvgIcon(icon)}
-                            <span${action === "description" ? " data-recipe-description-ai-label" : ""}>${label}</span>
-                        </button>
-                    `).join("")}
+                <div id="recipeEditAiToolsMenu" class="recipe-edit-row-menu recipe-edit-section-menu" hidden>
+                    <div id="recipeAiToolActions" role="menu" aria-labelledby="recipeEditAiToolsButton"
+                         aria-describedby="recipeAiHelpHint">
+                        ${tools.map(([action, icon, label]) => `
+                            ${action === "report" ? '<div role="separator"></div>' : ''}
+                            <button type="button" role="menuitem" tabindex="-1" data-ai-tool="${action}">
+                                ${recipeEditSvgIcon(icon)}
+                                <span${action === "description" ? " data-recipe-description-ai-label" : ""}>${label}</span>
+                            </button>
+                        `).join("")}
+                    </div>
+                    <div role="group" aria-label="AI tool help">
+                        ${tools.map(([action, , label]) => `
+                            ${action === "report" ? '<div class="recipe-ai-divider"></div>' : ''}
+                            <button type="button" tabindex="-1" data-ai-help="${action}" data-label="${label}"
+                                    aria-label="About ${label}" aria-controls="recipeAiToolHelp"
+                                    aria-haspopup="dialog" aria-expanded="false">
+                                ${recipeEditSvgIcon("info")}
+                            </button>
+                        `).join("")}
+                    </div>
+                    <span hidden id="recipeAiHelpHint">Press Right Arrow for help with the selected tool.</span>
                 </div>
             </div>`);
     }
     const trigger = document.querySelector("#recipeEditAiToolsButton");
     const menu = document.querySelector("#recipeEditAiToolsMenu");
+    const help = initRecipeAiToolHelp(menu);
 
     const items = () => Array.from(menu.querySelectorAll('[role="menuitem"]:enabled'));
     const show = (event, last = false) => {
+        help.syncLabels();
         if (menu.hidden) toggleRecipeEditSectionMenu(trigger, event);
         const options = items();
         options[last ? options.length - 1 : 0]?.focus();
@@ -61,6 +76,7 @@ function initRecipeEditAiTools() {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") show(event, event.key === "ArrowUp");
     });
     menu.addEventListener("keydown", event => {
+        if (help.handleKey(event)) return;
         // The floating menu is portaled to the body. Resume tab order at its trigger.
         if (event.key === "Tab" || event.key === "Escape") {
             if (event.key === "Escape") event.preventDefault();

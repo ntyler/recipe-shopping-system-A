@@ -3688,6 +3688,7 @@ def edit_recipe_page_route():
         cookbook_view=recipe_edit_cookbook_view(),
         ingredient_unit_config=unit_registry_payload(),
         ingredient_type_config=ingredient_type_registry_payload(),
+        editor_asset_version=static_asset_version,
         app_css_version=static_asset_version("css/app.css"),
         app_js_version=static_asset_version("js/app.js"),
     )
