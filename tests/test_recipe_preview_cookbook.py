@@ -26,6 +26,171 @@ COOKBOOK = r"""
 """
 
 
+PICKERS = COOKBOOK + r"""
+        const section = dialog.getByRole('combobox',{name:'Section',exact:true});
+        const currency = dialog.getByRole('combobox',{name:'Currency',exact:true});
+        const price = dialog.locator('[name=price]');
+        const sections = dialog.getByRole('listbox',{name:'Cookbook Sections'});
+        const currencies = dialog.getByRole('listbox',{name:'Currencies'});
+        const cancel = () => click('Cancel',dialog.locator('footer'));
+        await open();
+"""
+
+
+def test_assignment_picker_filtering_and_keyboard(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, PICKERS + r"""
+        const layout = () => dialog.evaluate(el => [
+            ...[el,...el.querySelectorAll('header,input,select,footer button')].map(e=>e.getBoundingClientRect().toJSON()),
+            el.querySelector('.quick-fields').scrollTop, document.querySelector('#appContent').scrollTop,
+        ]);
+        for (const [width,height] of [[1440,950],[390,844],[320,568]]) {
+            await page.setViewportSize({width,height});
+            await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+            const before = await layout();
+            for (const field of [section,currency]) {
+                await field.click();
+                assert.equal(await dialog.locator('[aria-expanded=true][role=combobox]').count(),1);
+                const m = await dialog.locator('.quick-picker-menu:visible').boundingBox();
+                const f = await field.boundingBox();
+                assert(m.y>=0 && m.y+m.height<=height && m.x>=0 && m.x+m.width<=width);
+                assert(m.y+m.height<f.y || m.y>f.y+f.height);
+                assert.deepEqual(await layout(),before);
+                await field.press('ArrowDown');
+                assert(await field.getAttribute('aria-activedescendant'));
+                await field.press('Escape');
+                assert.equal(await field.getAttribute('aria-expanded'),'false');
+                assert.deepEqual(await layout(),before);
+            }
+        }
+        await section.click();
+        assert.equal(await sections.getByRole('option').count(),3);
+        assert.equal(await sections.getByRole('option',{name:/Miscellaneous/}).count(),1);
+        await section.fill('  dEsS ');
+        assert.equal(await sections.getByRole('option').count(),1);
+        assert.match(await sections.innerText(),/3 recipes/);
+        await section.press('Enter');
+        assert.equal(await section.inputValue(),'Desserts');
+        await section.click();
+        assert.match(await sections.locator('[aria-selected=true]').innerText(),/Desserts/);
+        await section.press('Tab');
+        assert(await price.evaluate(e=>e===document.activeElement));
+        assert(!await sections.isVisible());
+        await book.selectOption({label:'Morning Meals'});
+        await section.click();
+        assert.equal(await sections.getByRole('option').count(),1);
+        assert.match(await sections.innerText(),/Breakfast/);
+        await currency.click();
+        assert(!await sections.isVisible());
+        assert.match(await currencies.locator('[aria-selected=true]').innerText(),/USD/);
+        await currency.fill('Euro');
+        await currency.press('Enter');
+        assert.equal(await currency.inputValue(),'EUR');
+        await currency.click();
+        await currency.fill('XYZ123');
+        assert.match(await dialog.innerText(),/No matching currencies/);
+        await dialog.locator('h2').click();
+        assert.equal(await currency.inputValue(),'EUR');
+        assert(!await currencies.isVisible());
+        await currency.fill('usd');
+        await currency.press('Escape');
+        await currency.click();
+        assert.match(await currencies.locator('[aria-selected=true]').innerText(),/EUR/);
+        await currency.fill('£');
+        await currencies.getByRole('option',{name:/GBP/}).click();
+        assert.equal(await currency.inputValue(),'GBP');
+        await cancel();
+        assert.equal(await snapshot(),draft);
+        assert.equal(saves,0);
+        assert.deepEqual(calls,[]);
+    """, initial_cookbook="Weeknight Dinners", cookbook_sections={
+        "Weeknight Dinners": ["Miscellaneous", "Miscellaneous", "Desserts", "desserts", " Desserts ", "Soup"],
+        "Morning Meals": ["Breakfast"],
+    })
+
+
+def test_assignment_create_section_draft_cancel_and_save(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, PICKERS + r"""
+        await section.click();
+        await click('Create New Section',dialog);
+        const nested = page.locator('dialog.preview-edit-dialog[open]:not(.quick-assignment)');
+        await nested.locator('input').fill('  Family Sides  ');
+        await click('Done',nested);
+        assert.equal(await section.inputValue(),'Family Sides');
+        await section.click();
+        assert.equal(await sections.getByRole('option',{name:'Family Sides'}).count(),1);
+        await section.fill('  family SIDES ');
+        await section.press('Tab');
+        assert.equal(await section.inputValue(),'Family Sides');
+        await cancel();
+        assert.equal(await snapshot(),draft);
+        await open();
+        await section.click();
+        assert.equal(await sections.getByRole('option',{name:'Family Sides'}).count(),0);
+        await section.fill('Holiday Specials');
+        await click('Create New Section',dialog);
+        await price.fill('12.50');
+        await currency.fill('cad');
+        await currency.press('Enter');
+        assert.equal(await currency.inputValue(),'CAD');
+        assert.equal(await price.inputValue(),'12.50');
+        assert.equal(await snapshot(),draft);
+        await render('Done',dialog);
+        assert.match(await assignment.innerText(),/Holiday Specials/);
+        assert.equal(saves,0);
+        assert.deepEqual(calls,[]);
+        await render('Cancel',preview.locator('.recipe-preview-heading'));
+        assert.equal(await snapshot(),draft);
+        await render('Quick Edit');
+        await open();
+        await section.click();
+        assert.equal(await sections.getByRole('option',{name:'Holiday Specials'}).count(),0);
+        await section.fill('Family Sides');
+        await price.fill('12.50');
+        await currency.fill('cad');
+        await currency.press('Enter');
+        await render('Done',dialog);
+        await click('Save Changes');
+        await click('Save Without PDF',page);
+        await preview.locator('[data-preview-action=edit]:visible').waitFor();
+        await ready();
+        assert.equal(saves,1);
+        await page.goto(base + '/test-quick-edit');
+        await page.locator('#recipeEditIngredientCount').filter({hasText:/\(10\)/}).waitFor();
+        await render('Preview Recipe',page);
+        await render('Quick Edit');
+        await open();
+        assert.equal(await section.inputValue(),'Family Sides');
+        assert.equal(await currency.inputValue(),'CAD');
+        assert.equal(await price.inputValue(),'12.50');
+        await cancel();
+    """, initial_cookbook="Weeknight Dinners")
+    assert saved["menu_price_currency"] == "CAD"
+    assert saved["menu_price_amount"] == "12.50"
+    metadata = cookbook_service.recipe_category_metadata_for_editor("https://example.test/quick-edit")
+    assert metadata["menu_section"] == "Family Sides"
+
+
+def test_assignment_currency_without_optional_price(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, PICKERS + r"""
+        assert.equal(await price.inputValue(),'');
+        await currency.fill('eur');
+        await currency.press('Tab');
+        await render('Done',dialog);
+        assert.equal(saves,0);
+        await click('Save Changes');
+        await click('Save Without PDF',page);
+        await preview.locator('[data-preview-action=edit]:visible').waitFor();
+        await ready();
+        await page.reload();
+        await page.locator('#recipeEditIngredientCount').filter({hasText:/\(10\)/}).waitFor({state:'attached'});
+        assert.equal(await page.locator('#recipeEditMenuPriceCurrency').inputValue(),'EUR');
+        assert.equal(await page.locator('#recipeEditMenuPrice').inputValue(),'');
+    """, initial_cookbook="Weeknight Dinners")
+    assert saved["menu_price_currency"] == "EUR"
+    assert not saved.get("menu_price")
+    assert "restaurant_name" not in saved
+
+
 def test_quick_cookbook_created_now_assigned_on_save(monkeypatch, tmp_path):
     saved = run_quick_edit(monkeypatch, tmp_path, COOKBOOK + r"""
         await page.setViewportSize({width:393, height:852});
@@ -34,7 +199,8 @@ def test_quick_cookbook_created_now_assigned_on_save(monkeypatch, tmp_path):
         const before = await top();
         await dialog.locator('[name=section]').fill('Family sides');
         await dialog.locator('[name=price]').fill('4.50');
-        await dialog.locator('[name=currency]').selectOption('EUR');
+        await dialog.locator('[name=currency]').fill('EUR');
+        await dialog.locator('[name=currency]').press('Enter');
         await expand();
         assert(await name.evaluate(el => document.activeElement === el));
         // Simulate the smaller viewport available above a phone keyboard.
@@ -55,7 +221,9 @@ def test_quick_cookbook_created_now_assigned_on_save(monkeypatch, tmp_path):
         assert.equal(await dialog.locator('[name=section]').inputValue(), 'Family sides');
         assert.equal(await dialog.locator('[name=price]').inputValue(), '4.50');
         assert.equal(await dialog.locator('[name=currency]').inputValue(), 'EUR');
-        assert.equal(await dialog.locator('#quick-sections option').count(), 0);
+        await dialog.locator('[name=section]').click();
+        assert.equal(await dialog.locator('.quick-section-menu [role=option]').count(), 0);
+        await dialog.locator('[name=section]').press('Escape');
         assert.equal(await page.locator('[data-recipe-edit-cookbook-option][data-cookbook-name="Family Favorites"]').count(), 1);
         assert.equal(await snapshot(), draft);
         await render('Done', dialog);

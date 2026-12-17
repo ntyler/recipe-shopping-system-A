@@ -1,4 +1,5 @@
-import {dialog, fitDialog, input, select, setInput} from './recipe-preview-edit-controls.js';
+import {action, dialog, fitDialog, input, select, setInput} from './recipe-preview-edit-controls.js';
+import {createPreviewPicker} from './recipe-preview-picker.js';
 
 const byId = id => document.getElementById(id);
 
@@ -170,39 +171,137 @@ function setupCookbookCreation(form, books) {
     fitDialog(box);
 }
 
+const esc = recipePreviewEscapeHtml;
+
+function assignmentOption(item, id) {
+    const {name, selected, count, code, symbol} = item;
+    const usage = count == null ? '' : count + (count === 1 ? ' recipe' : ' recipes');
+    return `<button type="button" id="${id}" role="option" tabindex="-1" aria-selected="${selected}"
+        class="recipe-edit-ingredient-master-option${selected ? ' is-selected' : ''}">
+        ${code ? '<strong>' + esc(code) + '</strong>' : recipeEditSvgIcon('folder')}
+        <span>${esc(name)}</span><span>${esc(code ? symbol : usage)}</span>
+        <span class="recipe-edit-ingredient-master-check" aria-hidden="true">${recipeEditSvgIcon('check')}</span>
+    </button>`;
+}
+
+function bindAssignmentPickers(form) {
+    const box = form.closest('dialog');
+    const {book, section, currency} = form.elements;
+    for (const field of [section,currency]) field.closest('label').classList.add('quick-picker-lookup');
+
+    // The editor renders these rows in two menus. Keep the cookbook's order and
+    // use its original spelling even when the same name is typed differently.
+    const sections = new Map();
+    function choices() {
+        if (!sections.has(book.value)) sections.set(book.value, new Map());
+        return sections.get(book.value);
+    }
+    const key = recipeEditorMenuSectionKey;
+    for (const menu of recipeEditorMenuSectionMenus()) {
+        for (const row of menu.querySelectorAll('[data-recipe-edit-menu-section-row]')) {
+            const {cookbookId,menuSection,recipeCount} = row.dataset;
+            const name = menuSection?.trim();
+            if (!name) continue;
+            if (!sections.has(cookbookId)) sections.set(cookbookId, new Map());
+            const entries = sections.get(cookbookId);
+            if (!entries.has(key(name))) entries.set(key(name),{name,count:recipeCount === undefined ? null : Number(recipeCount)});
+        }
+    }
+    const canonical = value => choices().get(key(value))?.name || value.trim();
+    function stageSection(value) {
+        const name = canonical(value);
+        if (name && !choices().has(key(name))) choices().set(key(name),{name});
+        setInput(section,name);
+    }
+    const create = action('Create New Section', () => {
+        const name = section.value.trim();
+        closeRecipeEditRowMenus();
+        if (name && !choices().has(key(name))) return stageSection(name);
+        dialog('Create new section',input('Section name','name','','required autocomplete="off"')
+            + '<small>The section will be added when you save the recipe.</small>', data => {
+            if (!data.name.trim()) return 'Enter a section name.';
+            stageSection(data.name);
+        });
+    },'plus','Create New Section');
+    create.tabIndex = -1;
+    const sectionPicker = createPreviewPicker(box, {
+        kind:'section', title:'Cookbook Sections', footer:create, optionHtml:assignmentOption,
+        empty:'No matching sections. Type a new section name or create one below.',
+        options(value,filter) {
+            const query = filter ? key(value) : '';
+            const matches = [...choices()].filter(([id]) => id.includes(query))
+                .map(([id,entry]) => ({...entry,selected:id === key(value)}));
+            create.hidden = !!query && choices().has(query);
+            return {matches,status:matches.length === 1 ? '1 section' : matches.length + ' sections'};
+        },
+        onClose(field,cancelled,initial) { field.value = cancelled ? initial : canonical(field.value); },
+    });
+    sectionPicker.bind(section);
+    book.addEventListener('change', () => {
+        closeRecipeEditRowMenus();
+        section.value = canonical(section.value);
+    });
+
+    const currencies = RECIPE_EDIT_MENU_PRICE_CURRENCIES;
+    const validCode = value => currencies.find(item => item.code === value.trim().toUpperCase())?.code;
+    let selectedCode = currency.value;
+    createPreviewPicker(box, {
+        kind:'currency', title:'Currencies', optionHtml:assignmentOption,
+        empty:'No matching currencies. Search by code, name or symbol.',
+        options(value,filter) {
+            const query = filter ? value.trim() : '';
+            const rank = item => item.code === query.toUpperCase() ? 0 : item.code === selectedCode ? 1 : 2;
+            const matches = RECIPE_EDIT_CURRENCY_CATALOG.searchCurrencies(query)
+                .map(item => ({...item,selected:item.code === selectedCode}))
+                .sort((a,b) => rank(a) - rank(b));
+            return {matches,status:query ? matches.length + (matches.length === 1 ? ' match' : ' matches') : 'Code, name or symbol'};
+        },
+        onSelect(field,item) {
+            selectedCode = item.code;
+            setInput(field,selectedCode);
+        },
+        onClose(field,cancelled) {
+            if (!cancelled) selectedCode = validCode(field.value) || selectedCode;
+            currency.value = selectedCode;
+        },
+    }).bind(currency);
+}
+
 export function editAssignment(original, refresh) {
     const book = assignment();
     const books = recipeEditorCookbookMenuButtons(byId('recipeEditCookbookField'), '[data-recipe-edit-cookbook-option]')
         .filter(button => !button.disabled).map(button => button.dataset);
     const options = books.map(b => [b.cookbookId,b.cookbookName]);
     if (!options.some(([id]) => id === book.cookbook_id)) options.unshift([book.cookbook_id,book.cookbook_name || 'Unassigned']);
-    const sections = recipeEditorMenuSectionMenus().flatMap(menu => [...menu.querySelectorAll('[data-recipe-edit-menu-section-row]')]);
     const currency = byId('recipeEditMenuPriceCurrency');
     const price = byId('recipeEditMenuPrice');
     dialog('Cookbook assignment', cookbookFields(book, options)
-        + input('Section','section',currentRecipeEditorMenuSectionValue(),'list="quick-sections"')
-        + '<datalist id="quick-sections"></datalist><div class="quick-grid">'
+        + input('Section','section',currentRecipeEditorMenuSectionValue(),'placeholder="Choose or type a section"')
+        + '<div class="quick-grid">'
         + input('Menu price (optional)','price',price.value,'inputmode="decimal"')
-        + select('Currency','currency',currency.value,RECIPE_EDIT_MENU_PRICE_CURRENCIES.map(c => [c.code, c.code])) + '</div>',
+        + input('Currency','currency',currency.value || DEFAULT_RECIPE_EDIT_MENU_PRICE_CURRENCY,
+            'spellcheck="false" autocapitalize="characters"') + '</div>',
     data => {
         const target = books.find(b => b.cookbookId === data.book);
+        if (data.currency !== currency.value && !RECIPE_EDIT_MENU_PRICE_CURRENCIES.some(c => c.code === data.currency)) {
+            return 'Select a supported currency.';
+        }
         if (data.price.trim() && !recipeMenuPriceAmountValue(data.price, data.currency)) return 'Enter a valid price.';
+        const sectionChanged = currentRecipeEditorMenuSectionValue() !== data.section.trim();
         if (target && data.book !== book.cookbook_id) {
+            // The editor registers its current section in the destination when switching.
+            if (sectionChanged) recipeEditorMenuSectionInput().value = data.section.trim();
             setRecipeEditorCookbook({cookbook_id: data.book, cookbook_name: target.cookbookName,
                 cookbook_is_unclassified: target.cookbookUnclassified === '1'}, recipeEditorCurrentUrl());
             if (data.book === original.cookbook_id) delete byId('recipeEditForm').dataset.pendingCookbookId;
             else byId('recipeEditForm').dataset.pendingCookbookId = data.book;
         }
-        if (currentRecipeEditorMenuSectionValue() !== data.section.trim()) setRecipeEditorMenuSectionValue(data.section, {userSelected: true});
+        if (sectionChanged) setRecipeEditorMenuSectionValue(data.section, {userSelected: true});
         syncRecipeEditCurrencyControl(currency, data.currency);
         setInput(price, data.price.trim());
         refresh();
     }, form => {
         setupCookbookCreation(form, books);
-        const update = () => byId('quick-sections').replaceChildren(...sections
-            .filter(row => row.dataset.cookbookId === form.elements.book.value)
-            .map(row => new Option(row.dataset.menuSection)));
-        form.elements.book.onchange = update;
-        update();
+        bindAssignmentPickers(form);
     });
 }

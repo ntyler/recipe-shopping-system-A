@@ -4632,6 +4632,11 @@ def apply_recipe_menu_metadata_payload(recipe_data, payload):
         and not recipe_is_menu_derived(recipe_data)
         and not recipe_has_menu_metadata(recipe_data)
     ):
+        # An explicit currency choice is useful even before a price is entered.
+        # Leave unpriced recipes free of unrelated restaurant and menu fields.
+        currency = payload.get("menu_price_currency")
+        if currency and (currency != DEFAULT_MENU_PRICE_CURRENCY or recipe_data.get("menu_price_currency")):
+            recipe_data["menu_price_currency"] = currency
         return recipe_data
 
     linked_records = linked_recipe_menu_records(recipe_data)

@@ -14,7 +14,7 @@ from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_
 
 def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
                    instructions=None, equipment=None, ingredients=None, initial_cookbook=None, master_ingredients=None,
-                   cover_image=None, master_equipment=None):
+                   cover_image=None, master_equipment=None, cookbook_sections=None):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     if master_equipment:
         recipe_master_data_service.sync_recipe_master_records(
@@ -34,6 +34,11 @@ def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https:/
                             cookbook_service.cookbook_recipe_assignment_for_url)
         book = cookbook_service.create_cookbook(initial_cookbook)
         cookbook_service.move_recipes_to_cookbook(book["id"], [url])
+        for name, sections in (cookbook_sections or {}).items():
+            target = book if name == initial_cookbook else cookbook_service.create_cookbook(name)
+            rows = [{"name": f"Recipe {i}", "url": f"https://example.test/{target['id']}/{i}",
+                     "menu_section": section} for i, section in enumerate(sections)]
+            cookbook_service.move_recipes_to_cookbook(target["id"], [row["url"] for row in rows], rows)
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
     if ingredients is None:
         ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]

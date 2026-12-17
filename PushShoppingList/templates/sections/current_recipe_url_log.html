@@ -1221,6 +1221,7 @@
                                                     <div class="recipe-edit-menu-section-option-row"
                                                          data-recipe-edit-menu-section-row
                                                          data-cookbook-id="{{ cookbook.id }}"
+                                                         {% if cookbook.menu_section_counts is defined %}data-recipe-count="{{ cookbook.menu_section_counts.get(section | trim | lower, 0) }}"{% endif %}
                                                          data-menu-section="{{ section }}">
                                                         <button type="button"
                                                                 class="recipe-edit-menu-section-option"
@@ -1648,6 +1649,7 @@
                                             <div class="recipe-edit-menu-section-option-row"
                                                  data-recipe-edit-menu-section-row
                                                  data-cookbook-id="{{ cookbook.id }}"
+                                                 {% if cookbook.menu_section_counts is defined %}data-recipe-count="{{ cookbook.menu_section_counts.get(section | trim | lower, 0) }}"{% endif %}
                                                  data-menu-section="{{ section }}">
                                                 <button type="button"
                                                         class="recipe-edit-menu-section-option"

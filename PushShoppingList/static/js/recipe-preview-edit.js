@@ -41,6 +41,8 @@ function reindex(kind) {
 // Restoring via populateRecipeEditor would replace the editor's saved baseline.
 function checkpoint(form) {
     const book = assignment();
+    const sectionSelector = '[data-recipe-edit-menu-section-row]';
+    const sections = new Set(recipeEditorMenuSectionButtons(null, sectionSelector));
     const sources = collectRecipeEditorCategorySources();
     const time = {...recipeEditTotalTimeCalculationStates.get(form)};
     const rating = currentRecipeRating();
@@ -73,6 +75,10 @@ function checkpoint(form) {
                 if (value !== sourceEditor.read(key)) sourceEditor.applyLink(key, value);
             }
             delete form.dataset.pendingCookbookId;
+            // Done can register draft-only sections in both full editor menus.
+            for (const row of recipeEditorMenuSectionButtons(null, sectionSelector)) {
+                if (!sections.has(row)) row.remove();
+            }
             setRecipeEditorCookbook(book, recipeEditorCurrentUrl());
             setRecipeEditorMenuSectionValue(byId('recipeEditCategoryMenuSection').value);
             setFormCategorySources(form, sources, collectRecipeEditorCategoryValues());

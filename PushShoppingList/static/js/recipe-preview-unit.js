@@ -1,8 +1,8 @@
-import {action, setInput} from './recipe-preview-edit-controls.js';
+import {action} from './recipe-preview-edit-controls.js';
+import {createPreviewPicker} from './recipe-preview-picker.js';
 
 const key = recipeIngredientUnitKey;
 const registryUrl = '/admin/master-data/units';
-let nextId = 0;
 
 function matchedUnit(value) {
     const registry = recipeIngredientUnitRegistry();
@@ -55,85 +55,30 @@ function optionHtml(unit, id) {
 // One floating list per dialog. Choice groups can replace their inputs as
 // ingredients are added, removed or reordered.
 function createUnitMenu(box) {
-    const menu = document.createElement('div');
-    menu.className = 'recipe-edit-row-menu recipe-edit-ingredient-master-menu quick-unit-menu';
-    menu.hidden = true;
-    menu.innerHTML = '<div class="recipe-edit-ingredient-master-heading"><strong>Units</strong><span role="status"></span></div>'
-        + '<div class="recipe-edit-ingredient-master-list" role="listbox" aria-label="Units"></div>'
-        + '<a class="recipe-edit-ingredient-master-manage" target="_blank" rel="noopener noreferrer">Manage units</a>';
-    box.append(menu);
-    const list = menu.querySelector('[role=listbox]');
-    list.id = 'quick-unit-options-' + ++nextId;
-    const manage = menu.querySelector('a');
+    const manage = document.createElement('a');
     manage.href = masterDataViewerUrl(registryUrl);
+    manage.target = '_blank';
+    manage.rel = 'noopener noreferrer';
+    manage.textContent = 'Manage units';
     manage.onclick = () => closeRecipeEditRowMenus();
-    const status = menu.querySelector('[role=status]');
-    let matches, filtering;
-    function show(field, filter = false) {
-        if (menu.hidden || menu.recipeEditAnchorButton !== field) closeRecipeEditRowMenus();
-        filtering = filter;
-        matches = unitMatches(field.value, filter);
-        status.textContent = filter && field.value.trim()
-            ? matches.length + ' matching unit' + (matches.length === 1 ? '' : 's')
-            : 'Select a measurement unit';
-        list.innerHTML = matches.map((unit, i) => optionHtml(unit, list.id + '-' + i)).join('')
-            || '<div class="recipe-edit-ingredient-master-state" role="status">No matching units. You can keep this unit for this recipe.</div>';
-        menu.hidden = false;
-        field.setAttribute('aria-expanded', 'true');
-        positionRecipeEditPopupMenu(menu, field);
-        list.scrollTop = 0;
-        clearRecipeEditListboxActiveOption(menu);
-        if (!menu.hidden && filter && matches.length) setRecipeEditListboxActiveOption(menu, 0);
-    }
-    list.onmousedown = event => event.preventDefault();
-    list.onclick = event => {
-        const option = event.target.closest('[role=option]');
-        if (!option) return;
-        const field = menu.recipeEditAnchorButton;
-        const unit = matches[Array.from(list.children).indexOf(option)];
-        field.focus({preventScroll:true});
-        closeRecipeEditRowMenus();
-        setInput(field, unit.name);
-    };
-    box.addEventListener('focusin', event => {
-        if (!menu.hidden && event.target !== menu.recipeEditAnchorButton && !menu.contains(event.target)) closeRecipeEditRowMenus();
+    const picker = createPreviewPicker(box, {
+        kind:'unit', title:'Units', footer:manage, optionHtml,
+        empty:'No matching units. You can keep this unit for this recipe.',
+        options(value,filter) {
+            const matches = unitMatches(value,filter);
+            const status = filter && value.trim() ? matches.length + ' matching unit' + (matches.length === 1 ? '' : 's')
+                : 'Select a measurement unit';
+            return {matches,status};
+        },
     });
-    box.addEventListener('keydown', event => {
-        if (event.isComposing || menu.hidden) return;
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            menu.recipeEditAnchorButton.focus({preventScroll:true});
-            closeRecipeEditRowMenus();
-        } else if (event.key === 'Tab') {
-            closeRecipeEditRowMenus();
-        } else if (event.key === 'ArrowUp' && event.target === manage) {
-            event.preventDefault();
-            menu.recipeEditAnchorButton.focus({preventScroll:true});
-        } else if (event.key === 'Enter' && event.target === menu.recipeEditAnchorButton) {
-            event.preventDefault();
-            const active = list.querySelector('.is-active');
-            if (active) active.click();
-            else closeRecipeEditRowMenus();
-        }
-    }, true);
-
-    const controller = new AbortController();
-    const {signal} = controller;
-    const reposition = () => {
-        if (!menu.hidden && menu.recipeEditAnchorButton?.isConnected) positionRecipeEditPopupMenu(menu, menu.recipeEditAnchorButton);
-    };
-    window.visualViewport?.addEventListener('resize', reposition, {signal});
-    window.visualViewport?.addEventListener('scroll', reposition, {signal});
     async function refresh() {
-        if (!await refreshRecipeIngredientUnitRegistry() || signal.aborted) return;
+        if (!await refreshRecipeIngredientUnitRegistry() || picker.signal.aborted) return;
         box.querySelectorAll('[data-recipe-edit-unit-trigger]').forEach(field => field.updateUnitLink());
-        if (!menu.hidden && menu.recipeEditAnchorButton?.isConnected) show(menu.recipeEditAnchorButton, filtering);
+        picker.refresh();
     }
-    window.addEventListener('focus', refresh, {signal});
-    box.addEventListener('close', () => controller.abort(), {once:true});
+    window.addEventListener('focus', refresh, {signal:picker.signal});
     if (!recipeIngredientUnitRegistry().units.some(unit => unit.recipe_count != null)) refresh();
-    return {menu, list, manage, show};
+    return picker;
 }
 
 const dialogs = new WeakMap();
@@ -141,7 +86,7 @@ const dialogs = new WeakMap();
 export function bindUnitPicker(field) {
     const box = field.closest('dialog');
     if (!dialogs.has(box)) dialogs.set(box, createUnitMenu(box));
-    const {menu, list, manage, show} = dialogs.get(box);
+    const picker = dialogs.get(box);
     const label = field.closest('label');
     const lookup = document.createElement('div');
     lookup.className = 'quick-unit-lookup';
@@ -154,47 +99,13 @@ export function bindUnitPicker(field) {
     }, 'external');
     open.classList.add('quick-unit-master');
     lookup.append(label, open);
-    label.insertAdjacentHTML('beforeend', recipeEditSvgIcon('chevron-down'));
     field.updateUnitLink = () => {
         open.disabled = !matchedUnit(field.value)?.id;
         open.title = open.disabled ? 'Select a known unit to open its record' : 'Open master unit';
     };
     field.updateUnitLink();
     field.dataset.recipeEditUnitTrigger = 'true';
-    field.autocomplete = 'off';
-    field.setAttribute('role', 'combobox');
-    field.setAttribute('aria-autocomplete', 'list');
-    field.setAttribute('aria-expanded', 'false');
-    field.setAttribute('aria-controls', list.id);
-    field.addEventListener('focus', () => {
-        if (menu.recipeEditAnchorButton === field && !menu.hidden) return;
-        show(field);
-        field.select();
-    });
-    field.addEventListener('click', () => {
-        if (menu.hidden) {
-            show(field);
-            // Let the browser finish placing the caret on a second click.
-            const current = field.value;
-            setTimeout(() => {
-                if (document.activeElement === field && field.value === current && !menu.hidden) field.select();
-            }, 0);
-        }
-    });
-    field.addEventListener('input', event => {
-        field.updateUnitLink();
-        if (event.isTrusted && !event.isComposing) show(field, true);
-    });
-    field.addEventListener('keydown', event => {
-        if (event.isComposing || !['ArrowUp','ArrowDown'].includes(event.key)) return;
-        event.preventDefault();
-        if (menu.hidden) show(field);
-        const down = event.key === 'ArrowDown';
-        const current = Number(menu.dataset.activeIndex);
-        const last = recipeEditListboxOptions(menu).length - 1;
-        if (down && current === last) return manage.focus({preventScroll:true});
-        const start = down ? 0 : last;
-        setRecipeEditListboxActiveOption(menu, current < 0 ? start : current + (down ? 1 : -1));
-    });
+    field.addEventListener('input', field.updateUnitLink);
+    picker.bind(field);
     return field.updateUnitLink;
 }

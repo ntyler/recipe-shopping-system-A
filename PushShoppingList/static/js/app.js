@@ -27443,6 +27443,8 @@ function populateRecipeMenuMetadata(recipe = {}) {
     populateRecipeMenuSourceSelect(recipe);
     bindRecipeMenuMetadataUrlLinks();
     normalizeRecipeEditPriceDisplay(recipe);
+    const currency = document.getElementById("recipeEditMenuPriceCurrency");
+    if (currency) currency.dataset.loadedCurrency = currency.value;
 }
 
 function recipeMenuMetadataStateAvailable() {
@@ -27454,12 +27456,11 @@ function recipeMenuMetadataStateAvailable() {
 
 function collectRecipeMenuMetadataPayload() {
     const payload = {};
-
-    if (!recipeMenuMetadataStateAvailable()) {
-        return payload;
-    }
+    const hasMenu = recipeMenuMetadataStateAvailable();
 
     Object.entries(RECIPE_EDIT_MENU_METADATA_INPUT_IDS).forEach(([field, inputId]) => {
+        // Cookbook Assignment can set a price on a recipe with no restaurant.
+        if (!hasMenu && field !== "menu_price_amount" && field !== "menu_price_currency") return;
         const input = document.getElementById(inputId);
         const value = input ? String(input.value || "").trim() : "";
         payload[field] = value;
@@ -27473,6 +27474,11 @@ function collectRecipeMenuMetadataPayload() {
         payload.menu_price_amount,
         payload.menu_price_currency,
     );
+    if (!hasMenu) {
+        const currency = document.getElementById("recipeEditMenuPriceCurrency");
+        const original = currency?.dataset.loadedCurrency || DEFAULT_RECIPE_EDIT_MENU_PRICE_CURRENCY;
+        return payload.menu_price_amount || payload.menu_price_currency !== original ? payload : {};
+    }
     Object.entries(RECIPE_EDIT_MENU_RELATION_INPUT_IDS).forEach(([field, inputId]) => {
         const input = document.getElementById(inputId);
         payload[field] = input ? String(input.value || "").trim() : "";
@@ -50156,6 +50162,7 @@ function setRowFieldValue(row, field, value, options = {}) {
 
 function recipeEditSvgIcon(name) {
     const icons = {
+        folder: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M3.5 6.5h6l2 2h9v10.5h-17Z M3.5 9h17"/></svg>',
         external: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M14 4h6v6M20 4 10 14M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5"/></svg>',
         settings: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"></path><circle cx="8" cy="7" r="2"></circle><circle cx="16" cy="17" r="2"></circle></svg>',
         drag: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><circle cx="9" cy="5" r="1.5"></circle><circle cx="15" cy="5" r="1.5"></circle><circle cx="9" cy="12" r="1.5"></circle><circle cx="15" cy="12" r="1.5"></circle><circle cx="9" cy="19" r="1.5"></circle><circle cx="15" cy="19" r="1.5"></circle></svg>',
@@ -59118,42 +59125,45 @@ function positionRecipeEditPopupMenu(menu, button) {
         menu.style.minWidth = `${Math.max(300, Math.ceil(buttonRect.width))}px`;
     }
     const equipment = menu.classList.contains("quick-equipment-menu");
-    const unit = menu.classList.contains("quick-unit-menu");
-    if (button.recipeIngredientDraft || equipment || unit) {
+    const picker = menu.classList.contains("quick-picker-menu");
+    if (button.recipeIngredientDraft || equipment || picker) {
         const viewport = window.visualViewport;
-        const boundsLimit = unit && dialog ? dialog.getBoundingClientRect() : null;
-        const top = Math.max(viewport?.offsetTop || 0, boundsLimit?.top ?? 0) + margin;
+        const boundsLimit = picker && dialog ? dialog.getBoundingClientRect() : null;
+        // Assignment fields sit near the footer. Let long lists use the viewport
+        // above the dialog while keeping their horizontal edges inside it.
+        const topLimit = dialog?.classList.contains("quick-assignment") ? 0 : boundsLimit?.top;
+        const top = Math.max(viewport?.offsetTop || 0, topLimit ?? 0) + margin;
         const bottom = Math.min((viewport?.offsetTop || 0) + (viewport?.height || window.innerHeight),
             boundsLimit?.bottom ?? Infinity) - margin;
         const above = buttonRect.top - gap - top;
         let below = bottom - buttonRect.bottom - gap;
-        if ((equipment || unit) && dialog) {
+        if ((equipment || picker) && dialog) {
             const fields = button.closest(".quick-fields").getBoundingClientRect();
             if (buttonRect.bottom <= fields.top || buttonRect.top >= fields.bottom) {
-                if (unit) closeRecipeEditRowMenus();
+                if (picker) closeRecipeEditRowMenus();
                 else menu.closeEquipmentPicker();
                 return;
             }
             // Leave the dialog actions reachable whenever at least one option fits.
-            const footer = dialog.querySelector(unit ? "footer" : "footer button");
+            const footer = dialog.querySelector(picker ? "footer" : "footer button");
             const room = footer.getBoundingClientRect().top - buttonRect.bottom - 2 * gap;
             if (room >= 105 || above >= 165) below = Math.min(below, room);
         }
         const up = below < (equipment ? 165 : 200) && above > below;
         if (equipment) menu.classList.toggle("opens-up", up);
         menu.style.maxHeight = Math.max(0, Math.min(430, up ? above : below)) + "px";
-        const lookup = button.closest(unit ? ".quick-unit-lookup" : ".quick-ingredient-lookup");
+        const lookup = button.closest(picker ? ".quick-unit-lookup, .quick-picker-lookup" : ".quick-ingredient-lookup");
         const viewportLeft = viewport?.offsetLeft || 0;
         const left = Math.max(viewportLeft, boundsLimit?.left ?? 0) + margin;
         const right = Math.min(document.documentElement.clientWidth - margin,
             (boundsLimit?.right ?? Infinity) - margin,
             viewportLeft + (viewport?.width || window.innerWidth) - margin);
-        const width = unit ? Math.max(330, lookup.clientWidth) : lookup.clientWidth;
+        const width = picker ? Math.max(330, lookup.clientWidth) : lookup.clientWidth;
         menu.style.width = Math.min(width, right - left) + "px";
         menu.classList.toggle("is-short-viewport", (up ? above : below) < 165);
         menu.style.minWidth = "0";
         const bounds = menu.getBoundingClientRect();
-        const anchor = unit ? lookup.getBoundingClientRect().right - bounds.width : buttonRect.left;
+        const anchor = picker ? lookup.getBoundingClientRect().right - bounds.width : buttonRect.left;
         menu.style.left = Math.max(left, Math.min(anchor, right - bounds.width)) + "px";
         menu.style.top = (up ? buttonRect.top - gap - bounds.height : buttonRect.bottom + gap) + "px";
         return;
@@ -59755,6 +59765,7 @@ function closeRecipeEditRowMenus() {
         // Dialog pickers can keep their floating position through the exit transition.
         if (menu.closeEquipmentPicker) return menu.closeEquipmentPicker();
         const anchorButton = menu.recipeEditAnchorButton;
+        if (anchorButton && !menu.hidden) menu.onPickerClose?.(anchorButton);
         menu.hidden = true;
         menu.classList.remove("recipe-edit-floating-menu");
         menu.style.left = "";
@@ -59873,6 +59884,7 @@ function handleRecipeEditRowMenuOutsideClick(event) {
         && typeof target.closest === "function"
         && target.closest(
             ".recipe-edit-row-menu, .recipe-edit-row-menu-btn, "
+            + "[data-quick-picker], "
             + "[data-recipe-image-change-toggle], "
             + "[data-recipe-edit-unit-trigger], [data-recipe-edit-store-section-trigger], "
             + "[data-recipe-ingredient-column-view-trigger], "

@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from collections import Counter
 from datetime import datetime
 from datetime import timezone
 from pathlib import Path
@@ -334,6 +335,11 @@ def recipe_edit_cookbook_view():
     view = cookbook_view([])
 
     for cookbook in view.get("cookbooks", []):
+        # Keep counts for the section picker without embedding recipes in the editor.
+        cookbook["menu_section_counts"] = Counter(
+            str(recipe["menu_section"]).strip().lower()
+            for recipe in cookbook.get("recipes", []) if recipe.get("menu_section")
+        )
         cookbook["recipes"] = []
         cookbook["menu_sections"] = {}
 
