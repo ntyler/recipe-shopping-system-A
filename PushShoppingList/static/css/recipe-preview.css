@@ -247,10 +247,28 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-preview-nutrient-group { min-width: 0; padding: 14px 16px; border: 1px solid var(--app-border); border-radius: 8px; }
 .recipe-preview-page .recipe-preview-nutrient-group h3 { margin: 0 0 10px; font-size: 1em; text-align: left; color: var(--app-text-strong); }
 .recipe-preview-nutrient-group dl { margin: 0; font-size: .95em; }
-.recipe-preview-nutrient-group dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--app-border); }
+.recipe-preview-nutrient-group dl > div { display: flex; align-items: baseline; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--app-border); }
 .recipe-preview-nutrient-group dl > div:last-child { border: 0; }
 .recipe-preview-nutrient-group dt { color: var(--app-muted); overflow-wrap: anywhere; }
-.recipe-preview-nutrient-group dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.recipe-preview-nutrient-group dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+@supports (grid-template-columns: subgrid) {
+    /* Share label and amount widths within each card. The last track keeps dividers full width. */
+    .recipe-preview-nutrient-group dl {
+        display: grid;
+        grid-template-columns: minmax(0, max-content) max-content 1fr;
+        align-content: start;
+        container-type: inline-size;
+    }
+    .recipe-preview-nutrient-group dl > div {
+        display: grid;
+        grid-column: 1 / -1;
+        grid-template-columns: subgrid;
+        gap: 0;
+    }
+    .recipe-preview-nutrient-group dt { margin-inline-end: 16px; }
+    /* Leave room for the label even when a custom amount is unusually long. */
+    .recipe-preview-nutrient-group dd { max-inline-size: max(60cqi, 100cqi - 7em); }
+}
 .recipe-preview-nutrition-note { color: var(--app-muted); font-size: .85em; line-height: 1.6; margin: 14px 0 0; }
 .recipe-preview-print-nutrition { display: none; }
 .recipe-preview-print-metadata { display: none; }
@@ -833,8 +851,9 @@ body.recipe-preview-active { overflow: auto; }
 .is-quick-editing .recipe-preview-nutrient-details { grid-template-columns: repeat(auto-fit,minmax(min(290px,100%),1fr)); }
 .is-quick-editing .recipe-preview-nutrient-group { display: flex; flex-direction: column; }
 .is-quick-editing .recipe-preview-nutrient-group dl { flex: 1; }
-.is-quick-editing .recipe-preview-nutrient-group .quick-nutrient { align-items: center; gap: 6px; padding-block: 3px; }
+.is-quick-editing .recipe-preview-nutrient-group .quick-nutrient { align-items: center; padding-block: 3px; }
 .quick-nutrient dd { display: flex; align-items: center; gap: 8px; }
+.quick-nutrient dd > span { flex: 1; min-width: 0; }
 .is-quick-editing .recipe-preview-card .recipe-preview-nutrient-group > button.quick-action { margin-top: 8px; align-self: start; }
 .quick-nutrient:has(.quick-nutrient-editor) { z-index: 3; }
 .quick-nutrient-editor {
@@ -856,7 +875,7 @@ body.recipe-preview-active { overflow: auto; }
 .quick-nutrient-editor small:empty { display: none; }
 .quick-nutrient:has(.quick-nutrient-editor) .quick-nutrient-tools,
 .quick-nutrient dd:has(.quick-nutrient-editor) > span { display: none; }
-.recipe-preview-nutrient-group .quick-nutrient:has(.quick-nutrient-editor) { flex-wrap: wrap; }
+.recipe-preview-nutrient-group .quick-nutrient:has(.quick-nutrient-editor) { display: flex; flex-wrap: wrap; }
 .quick-nutrient dd:has(.quick-nutrient-editor) { min-width: 0; margin-left: auto; flex: 1 1 212px; max-width: 278px; }
 .quick-nutrient dd .quick-nutrient-editor {
     position: static; transform: none; text-align: left; background: transparent; box-shadow: none; padding: 0; border: none;
@@ -1064,6 +1083,8 @@ body.recipe-preview-active { overflow: auto; }
     }
 }
 @media screen and (max-width: 349px) {
+    .is-quick-editing .recipe-preview-nutrient-group { padding-inline: 8px; }
+    .quick-nutrient dd { column-gap: 4px; }
     /* Allow for the extra pencil beside the equipment name on narrow phones. */
     .is-quick-editing .recipe-preview-equipment li[data-quick-kind] {
         --quick-action-width: 32px;
