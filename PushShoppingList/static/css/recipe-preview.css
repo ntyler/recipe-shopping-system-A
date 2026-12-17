@@ -2,6 +2,7 @@
 #recipeEditModal.is-loading-preview { visibility: hidden; }
 body.recipe-preview-active #appContent > [hidden], body.recipe-preview-active #recipeEditModal { display: none !important; }
 body.recipe-preview-active { overflow: auto; }
+.recipe-preview-page[inert] { overflow-anchor: none; }
 .recipe-preview-page { width: 100%; min-width: 0; color: var(--app-text); padding-bottom: 24px; }
 .recipe-preview-page *, .recipe-preview-page *::before, .recipe-preview-page *::after, .meal-schedule-panel, .meal-schedule-panel *, .meal-schedule-panel *::before, .meal-schedule-panel *::after { box-sizing: border-box; }
 .recipe-preview-page [hidden], .meal-schedule-panel[hidden], .meal-schedule-panel [hidden] { display: none !important; }
@@ -26,6 +27,17 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-preview-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; max-width: 100%; }
 .recipe-preview-actions button, .recipe-preview-section-heading button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; white-space: nowrap; }
 .recipe-preview-actions button { height: 38px; min-height: 38px; padding: 0 12px; font-size: 12px; }
+.recipe-preview-actions #recipeEditAiToolsButton {
+    --recipe-editor-surface: var(--app-surface);
+    --recipe-editor-border: var(--app-border-strong);
+}
+.recipe-preview-actions #recipeEditAiToolsButton[aria-busy="true"] .recipe-edit-inline-icon:first-child {
+    animation: preview-ai-pulse 1s ease-in-out infinite alternate;
+}
+@keyframes preview-ai-pulse { to { opacity: .4; } }
+@media (prefers-reduced-motion: reduce) {
+    .recipe-preview-actions #recipeEditAiToolsButton[aria-busy="true"] .recipe-edit-inline-icon:first-child { animation: none; }
+}
 .recipe-preview-actions :where(.quick-action:not(.is-primary)) .recipe-edit-inline-icon { display: none; }
 .recipe-preview-actions .is-primary { background: var(--app-primary, #16cc89); border-color: var(--app-primary); color: #06251b; }
 .recipe-preview-options { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 20px; padding: 14px 16px; margin-bottom: 16px; border: 1px solid var(--app-border); border-radius: 10px; background: var(--app-surface); font-size: 13px; }
@@ -463,6 +475,9 @@ body.recipe-preview-active { overflow: auto; }
     .recipe-preview-heading { gap: 6px; padding-block: 6px; }
     .recipe-preview-heading nav a { display: flex; align-items: center; min-height: 28px; }
 }
+@media screen and (min-width: 701px) and (max-width: 780px) {
+    .recipe-preview-actions button { padding-inline: 7px; }
+}
 @media screen and (max-width: 768px) {
     .recipe-preview-equipment li.recipe-task-row { align-items: center; }
     .recipe-preview-equipment .recipe-task-check { margin-top: 0; transform: none; }
@@ -515,10 +530,13 @@ body.recipe-preview-active { overflow: auto; }
         width: 100%;
         display: grid;
         grid-auto-flow: column;
-        grid-auto-columns: minmax(44px, 1fr);
-        /* Fit six Quick Edit targets even with a narrow scrollbar. */
+        grid-auto-columns: minmax(0, 1fr);
         gap: clamp(0px, (100% - 264px) / 5, 6px);
     }
+    .is-quick-editing .recipe-preview-actions { gap: clamp(0px, (100% - 308px) / 6, 6px); }
+    .recipe-preview-actions #recipeEditAiToolsButton { width: 100%; padding-inline: 0; gap: 0; }
+    .recipe-preview-actions #recipeEditAiToolsButton > :not(:first-child) { display: none; }
+    .recipe-preview-actions #recipeEditAiToolsButton > :first-child { width: 20px; height: 20px; }
     .recipe-preview-actions button { height: 44px; padding: 0; }
     .recipe-preview-actions [data-preview-action="options"] { display: inline-flex; }
     .recipe-preview-heading .recipe-preview-actions button > :is(svg, .recipe-edit-inline-icon) {
@@ -593,6 +611,7 @@ body.recipe-preview-active { overflow: auto; }
 }
 @media screen and (max-width: 360px) {
     .recipe-preview-control { grid-column: 1 / -1; flex-direction: row; justify-content: space-between; }
+    .is-quick-editing .recipe-preview-heading { margin-inline: -8px; }
 }
 @media screen and (max-width: 700px) and (prefers-reduced-motion: no-preference) {
     .recipe-preview-actions [data-preview-action="options"] {

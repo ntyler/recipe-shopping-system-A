@@ -27,7 +27,7 @@ function initRecipeEditAiTools() {
                         aria-label="AI Tools" title="AI Tools" aria-haspopup="menu"
                         aria-controls="recipeEditAiToolsMenu" aria-expanded="false">
                     ${recipeEditSvgIcon("sparkles")}
-                    <span>AI Tools</span>
+                    <span class="recipe-preview-action-label">AI Tools</span>
                     ${recipeEditSvgIcon("chevron-down")}
                 </button>
                 <div id="recipeEditAiToolsMenu" class="recipe-edit-row-menu recipe-edit-section-menu"
@@ -84,7 +84,10 @@ function initRecipeEditAiTools() {
         if (!item || item.disabled) return;
         close();
         const action = item.dataset.aiTool;
+        const previewTools = recipeAiPreview();
+        if (previewTools && !previewTools.ready()) return;
         if (action === "settings") {
+            if (previewTools) return previewTools.settings();
             setRecipeEditActiveTab("recipeinformation");
             assistant.open = true;
             assistant.querySelector(".recipe-edit-ai-advanced").open = true;

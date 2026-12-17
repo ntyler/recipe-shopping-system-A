@@ -54,7 +54,7 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         }, y);
         await page.emulateMedia({reducedMotion: 'reduce'});
-        for (const width of [1920, 1440, 1151, 820, 768, 701, 700, 600, 430, 390, 375, 320]) {
+        for (const width of [1920, 1440, 1151, 1024, 820, 768, 701, 700, 600, 430, 414, 390, 375, 360, 320]) {
             await page.setViewportSize({width, height: 720});
             await scrollTo(0);
             const top = (await content.boundingBox()).y;
@@ -71,13 +71,16 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                         icon: button.querySelector('svg')?.getBoundingClientRect().width,
                         label: button.querySelector('.recipe-preview-action-label').getClientRects().length > 0};
                 }));
-                assert.deepEqual(actions.map(a => a.name), ['Back to Editor',
+                assert.deepEqual(actions.map(a => a.name), ['AI Tools', 'Back to Editor',
                     ...(editing ? ['Cancel', 'Save Changes'] : ['Quick Edit']),
                     ...(mobile ? ['Preview Options'] : []), 'Download PDF', 'Print']);
                 assert(actions.every(a => a.name === a.title && a.label === !mobile));
+                assert(actions.every(a => a.y === actions[0].y), 'Toolbar wrapped at ' + width);
                 if (mobile) {
                     assert(box.height >= 52 && box.height <= 60);
-                    assert(actions.every(a => a.y === actions[0].y && a.width >= 44 && a.height >= 44 && a.icon > 0));
+                    // Desktop scrollbars can leave less than 7 × 44px at 320px.
+                    const minimum = box.width < actions.length * 44 ? 40 : 44;
+                    assert(actions.every(a => a.width >= minimum && a.height >= 44 && a.icon > 0));
                 }
                 return box.height;
             };
@@ -97,6 +100,206 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
         assert(await heading.isHidden());
         assert(await options.isHidden());
     """)
+
+
+def test_preview_ai_tools_share_draft_and_restore_on_cancel(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(8000);
+        const heading = preview.locator('.recipe-preview-heading');
+        const trigger = heading.locator('#recipeEditAiToolsButton');
+        const menu = page.locator('#recipeEditAiToolsMenu');
+        const item = key => menu.locator('[data-ai-tool="' + key + '"]');
+        const run = async key => { await trigger.click(); await item(key).click(); };
+        const idle = async () => {
+            await preview.locator('#recipeEditAiToolsButton[aria-busy=false]').waitFor();
+            await ready();
+        };
+        const calls = [];
+        let release;
+        const pending = new Promise(resolve => release = resolve);
+        await page.route(base + '/api/recipe/*', async route => {
+            const request = route.request();
+            if (request.method() === 'GET') return route.fallback();
+            const data = request.postDataJSON();
+            const action = new URL(request.url()).pathname.split('/').pop();
+            calls.push({action, data});
+            if (calls.length === 1) return route.fulfill({json:{ok:false, error:'Unable to infer details.'}});
+            if (calls.length === 2) await pending;
+            const result = {
+                infer_missing_details: {recipe: {level:'hard', description:'Unrelated', recipe_notes:[{heading:'AI',items:['Serve warm.']}]},
+                    would_update_fields: data.force_recipe_notes ? ['recipe_notes'] : ['level']},
+                regenerate_description: {description:'Proposed description'},
+                regenerate_ingredients: {ingredients:[{ingredient:'herbs', quantity:'1', unit:'cup'}]},
+            }[action];
+            await route.fulfill({json:{ok:true, preview_only:data.preview_only, ...result}});
+        });
+        await render('Cancel', heading);
+        await page.setViewportSize({width:390, height:844});
+        const editing = () => preview.evaluate(el => el.classList.contains('is-quick-editing'));
+        await trigger.press('ArrowDown');
+        assert.equal(await menu.getByRole('menuitem').count(), 6);
+        await page.keyboard.press('End');
+        assert(await item('settings').evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Escape');
+        assert(await trigger.evaluate(el => el === document.activeElement));
+        await trigger.click();
+        await page.mouse.click(2, 550);
+        assert(await menu.isHidden());
+        await run('settings');
+        const overwrite = dialog.getByLabel('Overwrite existing AI-inferred fields');
+        await overwrite.check();
+        await click('Done', dialog);
+        assert(await page.locator('#recipeEditInferOverwriteAiFields').isChecked());
+        await run('settings');
+        await overwrite.uncheck();
+        await click('Done', dialog);
+        await run('report');
+        const report = page.locator('#recipeEditAiAnalysisPanel');
+        await report.locator('[data-ai-report-field=title]').waitFor();
+        await page.keyboard.press('Escape');
+        assert(await trigger.evaluate(el => el === document.activeElement));
+        assert(!await editing());
+        assert.equal(await snapshot(), draft);
+        for (const key of ['ingredients','recipe']) {
+            page.once('dialog', d => d.dismiss());
+            await run(key);
+        }
+        assert.equal(calls.length, 0);
+        await run('infer');
+        await idle();
+        assert.match(await preview.locator('#recipePreviewStatus').innerText(), /Unable to infer details/);
+        assert(!await editing());
+        assert.equal(await snapshot(), draft);
+        await run('infer');
+        await preview.locator('#recipeEditAiToolsButton[aria-busy=true]').waitFor();
+        assert(await item('recipe').isDisabled());
+        release();
+        await idle();
+        assert(await editing());
+        assert.match(await preview.locator('.recipe-preview-metrics').innerText(), /hard/i);
+        assert.equal(await preview.locator('.recipe-preview-description').innerText(), 'Earlier editor draft');
+        page.once('dialog', d => d.accept());
+        await run('recipe');
+        await idle();
+        assert(calls[2].data.force_recipe_notes && calls[2].data.overwrite_ai_fields);
+        assert.equal(await preview.locator('[data-preview-note-field=items]').first().inputValue(), 'Serve warm.');
+        page.once('dialog', d => d.accept());
+        await run('ingredients');
+        await idle();
+        assert(calls.every(call => call.data.preview_only === true));
+        assert.equal(await preview.locator('.recipe-preview-choice-group').count(), 2);
+        assert.match(await row('ingredient').innerText(), /herbs/);
+        await render('Cancel', heading);
+        assert.equal(await snapshot(), draft);
+        await run('description');
+        const review = page.locator('[data-recipe-description-review]');
+        await review.waitFor();
+        await click('Cancel', review);
+        assert(!await editing());
+        assert.equal(await snapshot(), draft);
+        await run('description');
+        await render('Replace Description', review);
+        assert(await editing());
+        assert.equal(await preview.locator('.recipe-preview-description').innerText(), 'Proposed description');
+        await render('Cancel', heading);
+        assert.equal(await snapshot(), draft);
+        await page.setViewportSize({width:1440,height:920});
+        assert.equal(await preview.locator('[data-preview-scale="2"]').getAttribute('aria-pressed'), 'true');
+        await click('Back to Editor', heading);
+        assert(await page.locator('.recipe-edit-header-actions #recipeEditAiToolsButton').isVisible());
+        assert.equal(saves, 0);
+    """)
+
+
+def test_preview_ai_report_and_generation_share_explicit_save(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(9000);
+        const heading = preview.locator('.recipe-preview-heading');
+        const tools = async key => {
+            await click('AI Tools', heading);
+            await page.locator('#recipeEditAiToolsMenu [data-ai-tool="' + key + '"]').click();
+        };
+        const report = page.locator('#recipeEditAiAnalysisPanel');
+        const apply = () => render('Apply changes to recipe draft', report);
+        await render('Cancel', heading);
+        await tools('report');
+        await click('Review Title', report);
+        assert(await report.getByRole('button', {name:'Edit Recipe title'}).evaluate(el => el === document.activeElement));
+        await click('Edit Recipe title', report);
+        await report.locator('[name=title]').fill('Corn Bake');
+        await apply();
+        await report.locator('[data-ai-report-field="ingredients"] summary').click();
+        await click('Edit ingredient 1', report);
+        await report.locator('input[name=quantity]').fill('7');
+        await apply();
+        // The saved report can predate a local edit or a replacement row.
+        await page.route(base + '/api/recipe/ai-quality-report?*', async route => {
+            const response = await route.fetch();
+            const data = await response.json();
+            data.report.ingredient_analysis[1].name = 'rice';
+            data.report.safe_updates = [
+                {scope:'ingredient', index:0, field:'quantity', before:'3/4', after:'1'},
+                {scope:'ingredient', index:0, field:'unit', before:'cup', after:'tablespoon'},
+                {scope:'ingredient', index:1, field:'unit', before:'cup', after:'teaspoon'},
+            ];
+            return route.fulfill({json:data});
+        });
+        await report.locator('[data-ai-report-reanalyze]').last().click();
+        await report.locator('#recipeEditAiAnalysisActionStatus').filter({hasText:'Report recalculated'}).waitFor();
+        await report.locator('[data-ai-report-safe-fixes]').click();
+        await report.locator('#recipeEditAiAnalysisActionStatus').filter({hasText:'applied to your draft'}).waitFor();
+        await click('Close', report);
+        assert.match(await preview.locator('h1').innerText(), /Corn Bake/);
+        assert.match(await row('ingredient').innerText(), /^7 tablespoon/);
+        assert.match(await row('ingredient', 1).innerText(), /^3\/4 cup/);
+        await render('Cancel', heading);
+        assert.equal(await snapshot(), draft);
+
+        const choice = preview.locator('[data-preview-choice]').first();
+        await choice.locator('summary').click();
+        const other = choice.locator('[data-preview-choice-option]:not(:checked)').first();
+        const selected = await other.getAttribute('value');
+        const changed = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
+        await other.check();
+        await changed;
+        await ready();
+        const selectedIds = () => preview.locator('[data-preview-choice-option]:checked').evaluateAll(nodes => nodes.map(n => n.value));
+        const ids = await selectedIds();
+        assert(ids.includes(selected));
+        await page.route(base + '/api/recipe/infer_missing_details', route => {
+            const data = route.request().postDataJSON();
+            assert.equal(data.preview_only, true);
+            return route.fulfill({json:{ok:true, preview_only:true, would_update_fields:['level','equipment','instructions'],
+                recipe:{level:'hard', equipment:[{equipment:'spatula'}], instructions:[{instruction:'Stir the batter.'}]}}});
+        });
+        const content = page.locator('#appContent');
+        await click('Larger text');
+        await content.evaluate(el => el.scrollTop = 225);
+        const top = await content.evaluate(el => el.scrollTop);
+        assert.equal(top, 225);
+        // A locator click can scroll the sticky trigger into view before the
+        // app sees the click. Use the mouse at its actual on-screen position.
+        const button = await heading.locator('#recipeEditAiToolsButton').boundingBox();
+        await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+        await page.locator('#recipeEditAiToolsMenu [data-ai-tool=infer]').click();
+        await heading.locator('#recipeEditAiToolsButton[aria-busy=false]').waitFor();
+        assert.equal(await content.evaluate(el => el.scrollTop), top);
+        assert.equal(await preview.locator('[data-preview-size=larger]').getAttribute('aria-pressed'), 'true');
+        assert.deepEqual(await selectedIds(), ids);
+        assert.match(await row('equipment').innerText(), /spatula/);
+        assert.match(await row('step').innerText(), /Stir the batter/);
+        assert.equal(saves, 0);
+        await click('Save Changes', heading);
+        await click('Save Without PDF', page);
+        await heading.locator('[data-preview-action="edit"]:visible').waitFor();
+        await ready();
+        assert.equal(saves, 1);
+        assert.deepEqual(await selectedIds(), ids);
+        assert.equal(await preview.locator('[data-preview-scale="2"]').getAttribute('aria-pressed'), 'true');
+    """)
+    assert saved["description"] == "Earlier editor draft"
+    assert saved["equipment"][0]["equipment"] == "spatula"
+    assert saved["instructions"][0]["instruction"] == "Stir the batter."
 
 
 def test_mobile_preview_options_keep_reading_position_and_draft(monkeypatch, tmp_path):

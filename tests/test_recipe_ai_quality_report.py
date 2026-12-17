@@ -296,8 +296,10 @@ def test_safe_fixes_normalize_units_and_only_fill_missing_store_sections(monkeyp
     assert persisted == {}
     assert preview["safe_fix_count"] > 0
     assert preview["safe_fixes_available"] is True
+    assert preview["safe_updates"]
 
     result = recipe_ai_quality_service.apply_recipe_ai_quality_safe_fixes(url)
+    assert preview["safe_updates"] == result["safe_updates"]
 
     assert result["ok"] is True
     assert result["changed_count"] == preview["safe_fix_count"]

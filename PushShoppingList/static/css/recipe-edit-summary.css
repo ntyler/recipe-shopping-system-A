@@ -98,14 +98,14 @@ body[data-recipe-edit-compact="true"] .recipe-edit-ai-tools {
 }
 
 @media (max-width: 767px) {
-    #recipeEditAiToolsButton { min-height: 42px; }
+    #recipeEditForm #recipeEditAiToolsButton { min-height: 42px; }
 }
 @media (max-width: 732px) {
     #recipeEditForm .recipe-edit-header-actions { gap: 4px; }
     #recipeEditForm .recipe-edit-header-actions :is(.recipe-edit-preview-button, .recipe-edit-header-pdf-button),
-    #recipeEditAiToolsButton { width: 40px; padding-inline: 0; gap: 0; }
+    #recipeEditForm #recipeEditAiToolsButton { width: 40px; padding-inline: 0; gap: 0; }
     #recipeEditForm .recipe-edit-header-actions :is(.recipe-edit-preview-button, .recipe-edit-header-pdf-button) span,
-    #recipeEditAiToolsButton > :not(:first-child) { display: none; }
+    #recipeEditForm #recipeEditAiToolsButton > :not(:first-child) { display: none; }
     #recipeEditForm .recipe-edit-header-actions :is(.recipe-edit-header-cancel, .recipe-edit-header-save) {
         min-width: 0; padding-inline: 7px;
     }

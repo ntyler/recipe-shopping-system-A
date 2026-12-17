@@ -766,7 +766,7 @@ def build_recipe_ai_quality_report(url):
         raw.get("ai_analysis_updated_at"), raw.get("ai_analyzed_at"), raw.get("last_analyzed_at"),
         raw.get("inference_updated_at"),
     ))
-    _, safe_fix_changes, _ = _prepare_recipe_ai_quality_safe_fixes(raw)
+    _, safe_fix_changes, safe_updates = _prepare_recipe_ai_quality_safe_fixes(raw)
     return {
         "overall_confidence": overall,
         "confidence_label": _confidence_label(overall),
@@ -782,6 +782,7 @@ def build_recipe_ai_quality_report(url):
         "recommendations": recommendations,
         "safe_fix_count": len(safe_fix_changes),
         "safe_fixes_available": bool(safe_fix_changes),
+        "safe_updates": safe_updates,
     }
 
 

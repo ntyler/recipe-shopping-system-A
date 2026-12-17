@@ -117,9 +117,101 @@ function bindRecipePreviewOptions(content, page) {
     };
 }
 
+// The editor stays mounted but hidden and inert. Lend Preview the actual menu
+// and review dialog so there's one set of listeners, permissions and AI settings.
+function bindRecipePreviewAiTools(state) {
+    const tools = document.querySelector('.recipe-edit-header-actions .recipe-edit-ai-tools');
+    if (!tools) return;
+    const {page} = state;
+    const content = document.getElementById('appContent');
+    const trigger = tools.querySelector('#recipeEditAiToolsButton');
+    const review = recipeDescriptionReviewModal();
+    const home = document.createComment('AI Tools');
+    const reviewHome = document.createComment('Description review');
+    closeRecipeEditRowMenus();
+    tools.before(home);
+    page.querySelector('[data-preview-action="back"]').before(tools);
+    if (review) {
+        review.before(reviewHome);
+        document.body.append(review);
+    }
+    let settingsDialog, scrollBeforeRequest;
+    return {
+        hasPendingImage(field) {
+            return state.quick?.hasPendingImage(field === 'instructions' ? 'step' : field);
+        },
+        editableIngredient(row) {
+            return state.quick.editableIngredient(row);
+        },
+        ready() {
+            if (state.notesBusy || !state.projectionReady || page.inert) return false;
+            if (page.querySelector('.quick-nutrient-editor, .step-inline-editor, #recipeSummaryEditor')) {
+                recipePreviewStatus('Finish the current edit before using AI Tools.', true);
+                return false;
+            }
+            return true;
+        },
+        async settings() {
+            const {dialog} = await import('./recipe-preview-edit-controls.js');
+            if (integratedRecipePreview !== state) return;
+            const controls = [...document.querySelectorAll('.recipe-edit-ai-overwrite-toggle input')];
+            settingsDialog = dialog('Advanced AI Settings',
+                '<p>Recipe Preview keeps AI changes in your draft until you choose Save Changes.</p>',
+                values => {
+                    for (const control of controls) control.checked = Boolean(values[control.id]);
+                }, form => {
+                    for (const control of controls) {
+                        const label = control.closest('label').cloneNode(true);
+                        label.className = 'quick-check';
+                        const input = label.querySelector('input');
+                        input.removeAttribute('id');
+                        input.name = control.id;
+                        input.checked = control.checked;
+                        form.querySelector('.quick-fields p').before(label);
+                    }
+                });
+        },
+        async apply(change) {
+            const {startQuickEdit} = await import('./recipe-preview-edit.js');
+            if (integratedRecipePreview !== state) return false;
+            const top = content.scrollTop;
+            // Start the checkpoint before the first accepted change. Further
+            // AI actions belong to that same Save Changes / Cancel session.
+            if (!state.quick) await startQuickEdit(state, change);
+            else {
+                if (change() === false) return false;
+                await state.quick.refresh();
+            }
+            if (integratedRecipePreview !== state || !state.quick) return false;
+            content.scrollTop = top;
+            return true;
+        },
+        busy(value) {
+            state.aiBusy = value;
+            page.inert = value;
+            // The status line above the card can change the browser's scroll anchor.
+            if (value) scrollBeforeRequest = content.scrollTop;
+            else {
+                content.scrollTop = scrollBeforeRequest;
+                if (review?.hidden && document.getElementById('recipeEditAiAnalysisBackdrop')?.hidden) {
+                    trigger.focus({preventScroll: true});
+                }
+            }
+        },
+        dispose() {
+            closeRecipeEditRowMenus();
+            settingsDialog?.close();
+            closeRecipeDescriptionReview({restoreFocus: false});
+            if (review) reviewHome.replaceWith(review);
+            home.replaceWith(tools);
+        },
+    };
+}
+
 async function openIntegratedRecipePreview({history = true} = {}) {
     if (integratedRecipePreview) return;
     const form = document.getElementById('recipeEditForm');
+    if (recipeAiGenerationPending) return setRecipeEditStatus('Please wait for AI Tools to finish.', true);
     if (!form || form.dataset.saving === 'true') {
         setRecipeEditStatus('Please wait for the recipe save to finish.', true);
         return;
@@ -195,6 +287,7 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         button.title = button.querySelector('.recipe-preview-action-label').textContent;
         button.setAttribute('aria-label', button.title);
     });
+    if (page.querySelector('[data-preview-action="edit"]')) state.aiTools = bindRecipePreviewAiTools(state);
     syncRecipePreviewOptions();
     page.querySelector('[data-preview-breadcrumb]').textContent = state.draft.display_name || state.draft.recipe_title || 'Recipe';
     page.addEventListener('click', handleRecipePreviewClick);
@@ -222,10 +315,13 @@ async function openIntegratedRecipePreview({history = true} = {}) {
 function closeIntegratedRecipePreview({history = true} = {}) {
     const state = integratedRecipePreview;
     if (!state) return;
-    if (state.quick && !state.quick.leave()) {
+    const report = document.getElementById('recipeEditAiAnalysisBackdrop');
+    if (state.aiBusy || (report && !report.hidden && !recipeAiReportEditor.dismiss()) || (state.quick && !state.quick.leave())) {
         if (!history) window.history.pushState({recipePreview: true}, '', '#recipe-preview');
         return;
     }
+    if (report && !report.hidden) closeRecipeEditAiAnalysis({restoreFocus: false});
+    state.aiTools?.dispose();
     integratedRecipePreview = null;
     state.abort?.abort();
     state.mealsAbort?.abort();
@@ -250,7 +346,7 @@ async function refreshIntegratedRecipePreview() {
     const requestId = ++state.requestId;
     state.projectionReady = false;
     state.page.querySelector('.recipe-preview-card').setAttribute('aria-busy', 'true');
-    state.page.querySelectorAll('[data-preview-action="pdf"], [data-preview-action="print"], [data-preview-action="shopping"], [data-preview-action="edit"]').forEach(button => { button.disabled = true; });
+    state.page.querySelectorAll('#recipeEditAiToolsButton, [data-preview-action="pdf"], [data-preview-action="print"], [data-preview-action="shopping"], [data-preview-action="edit"]').forEach(button => { button.disabled = true; });
     try {
         const response = await fetch('/api/recipe_preview', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(recipePreviewRequest(state)), signal: state.abort.signal});
         const data = await response.json();
@@ -269,8 +365,7 @@ async function refreshIntegratedRecipePreview() {
         state.page.querySelector('[data-preview-action="pdf"]').disabled = Boolean(state.pdfBusy);
         state.page.querySelector('[data-preview-action="print"]').disabled = false;
         state.page.querySelector('[data-preview-action="shopping"]').disabled = Boolean(state.shoppingBusy);
-        const edit = state.page.querySelector('[data-preview-action="edit"]');
-        if (edit) edit.disabled = false;
+        state.page.querySelectorAll('#recipeEditAiToolsButton, [data-preview-action="edit"]').forEach(button => { button.disabled = false; });
     } catch (error) {
         if (error.name !== 'AbortError' && integratedRecipePreview === state) recipePreviewStatus(error.message, true);
     } finally {

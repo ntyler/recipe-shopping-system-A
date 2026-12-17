@@ -45,7 +45,7 @@ function checkpoint(form) {
     const time = {...recipeEditTotalTimeCalculationStates.get(form)};
     const rating = currentRecipeRating();
     const sourceEditor = globalThis.recipeSourceEditor;
-    const source = sourceEditor?.read('document_source_url');
+    const links = Object.keys(sourceEditor?.links || {}).map(key => [key, sourceEditor.read(key)]);
     const children = Object.values(lists).map(id => [byId(id), [...byId(id).children]]);
     const steps = rows('step').map(row => [row, row.recipeStepMetadata]);
     const order = recipeEditIngredientRows().map(row => [row, row.recipeIngredientColumnViewCanonicalOrder]);
@@ -53,7 +53,8 @@ function checkpoint(form) {
         el.type !== 'file' && (el.closest('#recipeEditEquipment,#recipeEditInstructions,#recipeEditNutrition,#recipeEditReflectionNotes,#recipeEditCategoriesSection') ||
             ['recipeEditDisplayName','recipeEditDescription','recipeEditServings','recipeEditLevel','recipeEditTotalTime',
                 'recipeEditPrepTime','recipeEditCookTime','recipeEditInactiveTime','recipeEditMenuPrice','recipeEditMenuPriceCurrency',
-                'recipeEditCuisineTags','recipeEditDietaryPreferences','recipeEditCategoryMenuSection'].includes(el.id)))
+                'recipeEditCuisineTags','recipeEditDietaryPreferences','recipeEditCategoryMenuSection',
+                'recipeEditSourceUrl','recipeEditSourcePdfPath','recipeEditGeneratedPdfPath'].includes(el.id)))
         .map(el => [el, el.value]);
     return {
         book, snapshot: recipeEditorCurrentSaveSnapshot(form),
@@ -63,7 +64,9 @@ function checkpoint(form) {
             for (const [row, index] of order) row.recipeIngredientColumnViewCanonicalOrder = index;
             for (const [input, value] of inputs) input.value = value;
             setRecipeRating(rating);
-            if (source !== sourceEditor?.read('document_source_url')) sourceEditor.applyLink('document_source_url', source);
+            for (const [key, value] of links) {
+                if (value !== sourceEditor.read(key)) sourceEditor.applyLink(key, value);
+            }
             delete form.dataset.pendingCookbookId;
             setRecipeEditorCookbook(book, recipeEditorCurrentUrl());
             setRecipeEditorMenuSectionValue(byId('recipeEditCategoryMenuSection').value);
@@ -78,6 +81,7 @@ function checkpoint(form) {
             for (const kind of ['ingredient','step','equipment']) reindex(kind);
             updateRecipeNotesEmptyState();
             updateRecipeEditDescriptionCount();
+            updateRecipeDescriptionAiActionLabel();
             clearRecipeEditorValidation(form);
             syncRecipeEditCompactSummary();
             updateRecipeEditorDirtyState(form);
@@ -564,7 +568,7 @@ function reorder(kind, row, delta) {
 }
 
 
-export async function startQuickEdit(state) {
+export async function startQuickEdit(state, initialChange = null) {
     const {page} = state;
     const form = byId('recipeEditForm');
     if (form.dataset.saving === 'true' || globalThis.recipeSourceEditor?.beforeSave() === false) {
@@ -854,6 +858,15 @@ export async function startQuickEdit(state) {
         notes.after(reflection);
         decorateRows('reflection',reflection,':scope > div');
     }
-    state.quick = {decorate, leave, editableIngredient};
+    state.quick = {decorate, leave, editableIngredient, refresh,
+        hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
+    if (initialChange) {
+        try {
+            if (initialChange() === false) return exit(false);
+        } catch (error) {
+            exit(false);
+            throw error;
+        }
+    }
     await refresh();
 }
