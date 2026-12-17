@@ -398,7 +398,9 @@ function decorateBundles(line, row, refresh, url, orders) {
     }, 'plus', 'Add Bundle'));
 }
 
-function addStepItem(kind,name,apply) {
+export {rows as editorRows};
+
+export function addStepItem(kind,name,apply) {
     if (kind === 'ingredient') {
         const item = {ingredient:name};
         return ingredientDialog('Add ingredient',item,() => apply(item),{component:true});

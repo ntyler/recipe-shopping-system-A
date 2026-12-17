@@ -50,7 +50,7 @@ const terms = {
         'broth','rice','pasta','yogurt','vinegar','yeast','cocoa powder','chocolate chip','parsley','basil'],
     equipment: ['oven','baking dish','mixing bowl','bowl','whisk','baking sheet','sheet pan','muffin tin','pan',
         'skillet','saucepan','pot','knife','cutting board','spatula','wooden spoon','mixer','blender',
-        'food processor','wire rack','rolling pin','thermometer','colander','measuring cup','measuring spoon'],
+        'food processor','wire rack','rolling pin','thermometer','colander','measuring cup','measuring spoon','toothpick'],
 };
 const synonyms = new Map([['bowl','mixing bowl'],['sheet pan','baking sheet'],['frying pan','skillet'],
     ['muffin pan','muffin tin'],['casserole dish','baking dish']]);
@@ -62,44 +62,61 @@ const singular = word => {
 export const normalizedName = name => (name.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).map(singular).join(' ');
 
 function detectMentions(text, items, kind) {
-    const names = items.map(name => ({name, key:normalizedName(name)}));
-    const phrases = new Set([...terms[kind], ...names.map(item => item.key)]);
+    const names = items.map(item => {
+        const name = typeof item === 'string' ? item : item.name;
+        const key = normalizedName(name);
+        const aliases = (item.aliases || []).map(normalizedName).filter(Boolean);
+        // Keep the full food name together when the instruction drops a packaging qualifier.
+        if (kind === 'ingredient') aliases.push(key.replace(/^(?:canned|jarred|packaged|boxed) /,''));
+        return {name,key,aliases};
+    });
+    const phrases = new Set([...terms[kind], ...names.flatMap(item => [item.key,...item.aliases])]);
     if (kind === 'equipment') for (const key of synonyms.keys()) phrases.add(key);
     const hits = new Map();
-    const words = normalizedName(text).split(' ');
+    const tokens = [...text.matchAll(/[\p{L}\p{N}]+/gu)];
+    const words = tokens.map(token => singular(token[0].toLowerCase()));
     const maxLength = Math.max(...[...phrases].map(phrase => phrase.split(' ').length));
     for (let i = 0; i < words.length; i++) {
         for (let size = Math.min(words.length - i,maxLength); size; size--) {
             const phrase = words.slice(i,i+size).join(' ');
             if (!phrases.has(phrase)) continue;
+            const last = tokens[i + size - 1];
+            const proof = text.slice(tokens[i].index,last.index + last[0].length);
             i += size - 1;
             const alias = synonyms.get(phrase) || phrase;
             const exact = names.filter(item => item.key === phrase);
-            const matches = exact.length ? exact : names.filter(({key}) =>
+            const aliases = names.filter(item => item.aliases.includes(phrase));
+            const matches = exact.length ? exact : aliases.length ? aliases : names.filter(({key}) =>
                 (synonyms.get(key) || key) === alias || key.endsWith(' ' + phrase)
                 || (kind === 'ingredient' && phrase.startsWith(key + ' ')));
             const candidates = matches.map(item => item.name);
             const name = candidates.length === 1 ? candidates[0] : phrase;
-            hits.set(name, {kind, name, candidates});
+            hits.set(name, {kind,name,candidates,proof});
             break;
         }
     }
     return [...hits.values()];
 }
 
-export function detectStepDetails(text, items) {
+export function detectStepDetails(text, items, review = false) {
     const results = [];
     const section = sectionTerms.find(([,pattern]) => pattern.test(text));
-    if (section) results.push({key:'section', value:sections[section[0]]});
+    if (section) results.push({key:'section', value:sections[section[0]], proof:text.match(section[1])[0]});
     for (const key of Object.keys(patterns)) {
-        const values = new Set();
+        const values = new Map();
         for (const match of text.matchAll(new RegExp(patterns[key], 'gi'))) {
             // Do not truncate mixed fractions, compound times or ranges.
             if (/[\/\d]\s*$/.test(text.slice(0,match.index))) continue;
             const {amount, unit} = readMeasure(key,match[0]);
-            values.add(formatMeasure(amount, unit));
+            if (key !== 'time' || !amount.startsWith('-')) values.set(formatMeasure(amount, unit), match[0]);
         }
-        if (values.size === 1) results.push({key,value:[...values][0]});
+        if (review && key === 'temperature') {
+            for (const [heat] of text.matchAll(/\b(?:medium(?:[- ](?:low|high))?|low|high|gentle) heat\b/gi)) {
+                values.set(heat.toLowerCase(),heat);
+            }
+        }
+        if (values.size === 1) results.push({key,value:[...values.keys()][0],proof:[...values.values()][0]});
+        else if (review && values.size > 1) results.push({key,choices:[...values.keys()],proof:[...values.values()].join(' · ')});
     }
     for (const kind of ['equipment','ingredient']) results.push(...detectMentions(text, items[kind], kind));
     return results;

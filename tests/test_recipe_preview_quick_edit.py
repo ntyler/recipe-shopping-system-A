@@ -1389,7 +1389,8 @@ def test_preview_ai_tools_share_draft_and_restore_on_cancel(monkeypatch, tmp_pat
         await page.setViewportSize({width:390, height:844});
         const editing = () => preview.evaluate(el => el.classList.contains('is-quick-editing'));
         await trigger.press('ArrowDown');
-        assert.equal(await menu.getByRole('menuitem').count(), 6);
+        assert.equal(await menu.getByRole('menuitem').count(), 7);
+        assert.equal(await item('steps').innerText(), 'Auto-Fill Step Details');
         await page.keyboard.press('End');
         assert(await item('settings').evaluate(el => el === document.activeElement));
         await page.keyboard.press('Escape');
@@ -1766,6 +1767,197 @@ def test_step_picker_ingredient_filter_and_pending_add(monkeypatch, tmp_path):
     assert saved["instructions"][1]["ingredients_used"] == ["egg", "paprika"]
     assert len(saved["ingredients"]) == 11
     assert len(ingredient_requirement(saved["ingredients"][7], 7)["options"]) == 2
+
+
+def test_ai_step_analysis_review_and_save(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(9000);
+        const heading = preview.locator('.recipe-preview-heading');
+        const analysis = page.locator('dialog.step-analysis[open]');
+        const run = async () => {
+            await click('AI Tools',page);
+            await page.locator('[data-ai-tool=steps]').click();
+            await analysis.waitFor();
+        };
+        const analyze = async () => {
+            await click('Analyze',analysis);
+            await analysis.locator('.analysis-card').first().waitFor();
+        };
+        const calls = [];
+        await page.route('**/api/recipe/analyze_steps',async route => {
+            const data = route.request().postDataJSON();
+            calls.push(data);
+            await route.fulfill({json:{ok:true,status:'complete',steps:[
+                {step:2,section:'Mixing Wet Ingredients'},
+                {step:3,ingredient:[{item:1,evidence:'dry ingredients'}]}],
+                hints:{equipment:[{name:'baking dish',master:'baking dish'}]}}});
+        });
+        await render('Cancel',heading);
+        assert.equal(calls.length,0);
+        await run();
+        assert(await analysis.locator('[value=fill]').isChecked());
+        await analyze();
+        assert.deepEqual(calls[0].targets,[1,2,3]);
+        assert.equal(calls[0].description,'Earlier editor draft');
+        assert.equal(calls[0].ingredient.length,10);
+        assert.equal(calls[0].ingredient[9].selected.length,1);
+        assert.match(await analysis.locator('.analysis-summary').innerText(),/2 missing items/);
+        const card = n => analysis.locator('.analysis-card').nth(n-1);
+        const check = (n,name) => card(n).getByRole('checkbox',{name,exact:true});
+        assert(await check(1,'Ingredient · yellow cornmeal').isChecked());
+        assert(await check(2,'Ingredient · canned cream-style corn').isChecked());
+        assert(await check(2,'Ingredient · corn').isChecked());
+        assert(!await check(2,'Section · Mixing Wet Ingredients').isChecked());
+        assert(!await check(3,'Temperature · 350°F').isChecked());
+        assert(await check(3,'Time · 36–40 min').isChecked());
+        await click('Collapse All',analysis);
+        assert.equal(await analysis.locator('details[open]').count(),0);
+        await click('Expand All',analysis);
+        await click('Clear All',analysis);
+        assert(await analysis.locator('button[type=submit]').isDisabled());
+        await click('Select All',analysis);
+        assert(await check(2,'Section · Mixing Wet Ingredients').isChecked());
+        await click('Clear All',analysis);
+        await click('Accept all clear matches',analysis);
+        assert(!await check(3,'Temperature · 350°F').isChecked());
+        await click('Cancel',analysis);
+        assert.equal(await snapshot(),draft);
+        assert(!await preview.evaluate(el=>el.classList.contains('is-quick-editing')));
+        await run();
+        await analyze();
+        await check(2,'Section · Mixing Wet Ingredients').check();
+        await check(2,'Ingredient · egg').uncheck();
+        await click('Add to Recipe',card(1));
+        const nested = page.locator('dialog.quick-equipment[open]');
+        assert.equal(await nested.locator('[name=value]').inputValue(),'baking dish');
+        await click('Done',nested);
+        assert(await check(1,'Equipment · baking dish').isChecked());
+        assert(!await check(3,'Equipment · baking dish').isChecked());
+        await check(3,'Equipment · baking dish').check();
+        await click('Ignore',card(3).locator('.analysis-change').filter({hasText:'toothpick'}));
+        await click('Apply Selected Changes',analysis);
+        await analysis.waitFor({state:'hidden'});
+        await ready();
+        assert(await preview.evaluate(el=>el.classList.contains('is-quick-editing')));
+        assert.match(await row('step',0).innerText(),/350°F/);
+        assert.match(await row('step',1).innerText(),/Mixing Wet Ingredients/);
+        assert.match(await row('equipment',3).innerText(),/baking dish/);
+        assert(!JSON.parse(await snapshot()).payload.recipe.instructions[1].ingredients_used.includes('egg'));
+        assert.equal(saves,0);
+        await render('Cancel',heading);
+        assert.equal(await snapshot(),draft);
+        await render('Quick Edit',heading);
+        await run();
+        await analyze();
+        await check(3,'Temperature · 350°F').check();
+        await card(1).getByRole('combobox',{name:'Match Existing'}).selectOption('oven');
+        await click('Apply Selected Changes',analysis);
+        await analysis.waitFor({state:'hidden'});
+        await ready();
+        const applied = await snapshot();
+        await run();
+        await analyze();
+        assert.equal(await check(1,'Ingredient · yellow cornmeal').count(),0);
+        await click('Cancel',analysis);
+        assert.equal(await snapshot(),applied);
+        assert.equal(saves,0);
+        await click('Save Changes');
+        await click('Save Without PDF',page);
+        await preview.locator('[data-preview-action=edit]:visible').waitFor();
+        await ready();
+        assert.equal(saves,1);
+        await page.reload();
+        await page.locator('#recipeEditIngredientCount').filter({hasText:/\(10\)/}).waitFor({state:'attached'});
+        const steps = JSON.parse(await snapshot()).payload.recipe.instructions;
+        assert.equal(steps[2].temperature,'350°F');
+        assert.equal(steps[2].time,'36–40 min');
+    """, equipment=[{"equipment":name} for name in ["mixing bowl","oven","whisk"]],
+        instructions=[
+            {"instruction": "Preheat oven to 350°F. Grease a baking dish with butter. Combine the cornmeal, "
+                            "flour, sugar, baking powder and salt in a mixing bowl and whisk.",
+             "instruction_id": "prep", "equipment_used": ["mixing bowl", "oven", "whisk"]},
+            {"instruction": "Whisk eggs, sour cream, melted butter, cream-style corn and fresh or frozen corn."},
+            {"instruction": "Mix dry ingredients with wet ingredients. Bake for 36–40 minutes. Test with a toothpick."},
+        ])
+    first, second, last = saved["instructions"]
+    assert first["instruction_id"] == "prep"
+    assert first["section"] == "Preparation"
+    assert first["equipment_used"].count("oven") == 1
+    assert last["temperature"] == "350°F" and last["time"] == "36–40 min"
+    assert len(second["ingredients_used"]) == 5
+    assert len(saved["ingredients"]) == 10
+    assert len(ingredient_requirement(saved["ingredients"][9], 9)["options"]) == 2
+
+
+def test_ai_step_analysis_single_step_and_editor(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(8000);
+        const modal = page.locator('dialog.step-dialog[open]');
+        const analysis = page.locator('dialog.step-analysis[open]');
+        const calls = [];
+        await page.route('**/api/recipe/analyze_steps', async route => {
+            calls.push(route.request().postDataJSON());
+            await route.fulfill({json:{ok:true,status:'unavailable',steps:[]}});
+        });
+        await page.setViewportSize({width:390,height:844});
+        await click('Edit step',row('step',1));
+        await modal.locator('textarea').fill('Bake at 180°C for 10 minutes. Cool for 5 minutes. Add honey.');
+        await click('Analyze This Step',modal);
+        await click('Analyze',analysis);
+        await analysis.locator('.analysis-card').waitFor();
+        assert.deepEqual(calls[0].targets,[2]);
+        assert.match(calls[0].steps[1].text,/180°C/);
+        assert.match(await analysis.innerText(),/local detections only/);
+        await analysis.getByRole('combobox',{name:'Choose time'}).selectOption('10 min');
+        await click('Add to Recipe',analysis);
+        await click('Done',page.locator('dialog.quick-ingredient[open]'));
+        await click('Apply Selected Changes',analysis);
+        assert.equal(await modal.locator('[name=time]').inputValue(),'10');
+        assert.equal(await modal.locator('[name=temperature]').inputValue(),'180');
+        assert(await modal.getByRole('checkbox',{name:'honey'}).isChecked());
+        await click('Cancel',modal);
+        assert.equal(await snapshot(),draft);
+
+        await render('Cancel',preview.locator('.recipe-preview-heading'));
+        await click('Back to Editor');
+        await page.locator('[data-recipe-edit-tab=instructions]').click();
+        await page.locator('#recipeEditInstructions [aria-label="Step actions"]').nth(1).click();
+        await page.locator('[data-analyze-step]:visible').click();
+        assert.equal(await analysis.locator('select[name=step]').inputValue(),'2');
+        await click('Cancel',analysis);
+        assert.equal(calls.length,1);
+        const run = async () => {
+            await page.locator('#recipeEditAiToolsButton').click();
+            await page.locator('[data-ai-tool=steps]').click();
+        };
+        await run();
+        await analysis.locator('[value=review]').check();
+        await click('Analyze',analysis);
+        const replacement = analysis.getByRole('checkbox',{name:'Temperature · 350°F'});
+        assert(!await replacement.isChecked());
+        assert(await analysis.getByRole('checkbox',{name:'Temperature · medium-high heat'}).isChecked());
+        await click('Select All',analysis);
+        assert(!await replacement.isChecked());
+        await analysis.getByRole('checkbox',{name:'Time · 30 sec'}).uncheck();
+        await replacement.check();
+        await click('Apply Selected Changes',analysis);
+        await analysis.waitFor({state:'hidden'});
+        assert.equal(JSON.parse(await snapshot()).payload.recipe.instructions[0].temperature,'350°F');
+        await run();
+        await analysis.locator('[value=single]').check();
+        await analysis.locator('select[name=step]').selectOption('2');
+        await analysis.locator('input[name=fields]:not([value=time])').evaluateAll(list=>list.forEach(box=>box.click()));
+        await click('Analyze',analysis);
+        await analysis.locator('.analysis-card').waitFor();
+        assert.equal(calls.length,2);
+        assert.equal(await analysis.locator('.analysis-card').count(),1);
+        await page.locator('#recipeEditDescription').evaluate(el=>{el.value='Newer edit';});
+        await click('Apply Selected Changes',analysis);
+        assert.match(await analysis.innerText(),/recipe changed/);
+        await click('Cancel',analysis);
+        assert.equal(saves,0);
+    """, instructions=[{"instruction": "Preheat oven to 350°F.", "temperature": "325°F"},
+                        {"instruction": "Cook over medium-high heat for 30 seconds."}])
 
 
 def test_preview_step_details(monkeypatch, tmp_path):

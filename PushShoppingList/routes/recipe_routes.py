@@ -155,6 +155,7 @@ from PushShoppingList.services.recipe_edit_service import update_editable_restau
 from PushShoppingList.services.recipe_edit_service import validate_recipe_save_payload
 from PushShoppingList.services.recipe_ai_quality_service import apply_recipe_ai_quality_safe_fixes
 from PushShoppingList.services.recipe_ai_quality_service import build_recipe_ai_quality_report
+from PushShoppingList.services import recipe_step_analysis_service as step_analysis
 from PushShoppingList.services.restaurant_details_fetch_service import load_pending_restaurant_scan
 from PushShoppingList.services.restaurant_details_fetch_service import prepare_restaurant_information_scan_apply
 from PushShoppingList.services.restaurant_details_fetch_service import scan_restaurant_information
@@ -4385,6 +4386,39 @@ def api_recipe_ai_quality_report_safe_fixes_route():
         return jsonify({"ok": False, "error": "Recipe URL is required."}), 400
     result = apply_recipe_ai_quality_safe_fixes(url)
     return jsonify(result), 200 if result.get("ok") else 400
+
+
+@recipe_bp.route("/api/recipe/analyze_steps", methods=["POST"])
+def api_recipe_analyze_steps():
+    # The editor may contain unsaved changes. Never load a recipe by client-supplied ID.
+    user_id = active_user_id()
+    if not user_id:
+        return jsonify(ok=False, error="Sign in for AI analysis."), 403
+    if (request.content_length or 0) > 192000:
+        return jsonify(ok=False, error="Recipe too large for AI analysis."), 413
+    data = request.get_json(silent=True)
+    try:
+        recipe = step_analysis.context(data)
+    except ValueError:
+        return jsonify(ok=False, error="Check the selected fields and instructions."), 400
+    steps = []
+    status = "local"
+    if set(recipe["fields"]) - {"temperature", "time"}:
+        try:
+            steps = step_analysis.validated_steps(step_analysis.request_analysis(recipe, user_id), recipe)
+            status = "complete"
+        except Exception as exc:
+            current_app.logger.warning("Step analysis unavailable (%s)", type(exc).__name__)
+            status = "unavailable"
+    names = data.get("missing") if isinstance(data.get("missing"), dict) else {}
+    missing = {}
+    for kind in ("ingredient", "equipment"):
+        field = "missing" + kind.title()
+        if field in recipe["fields"]:
+            missing[kind] = list(names[kind]) if isinstance(names.get(kind), list) else []
+            missing[kind].extend(link["name"] for row in steps for link in row.get(field, []))
+    hints = step_analysis.master_hints(missing, user_id) if missing else {}
+    return jsonify(with_openai_usage_dashboard({"ok": True, "status": status, "steps": steps, "hints": hints}))
 
 
 @recipe_bp.route("/api/recipe/infer_missing_details", methods=["POST"])

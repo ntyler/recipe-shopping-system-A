@@ -61747,6 +61747,7 @@ function addRecipeInstructionRow(value = "", stepNumber = null) {
                     <div class="overflow-menu-section-title">Content</div>
                     <button type="button" onclick="moveRecipeEditRow(this, -1)">Move step up</button>
                     <button type="button" onclick="moveRecipeEditRow(this, 1)">Move step down</button>
+                    <button type="button" data-analyze-step hidden>Analyze This Step</button>
                     <button type="button" class="delete" onclick="removeRecipeEditRow(this)">Delete step</button>
                 </div>
                 <div class="overflow-menu-section">
@@ -61822,6 +61823,15 @@ function organizeRecipeEditInstructionRow(row) {
     }
 
     row.dataset.recipeEditCompactInstruction = "1";
+    const analyze = row.querySelector("[data-analyze-step]");
+    if (analyze) {
+        analyze.hidden = false;
+        analyze.onclick = async () => {
+            closeRecipeEditRowMenus();
+            const tool = await import("./recipe-step-analysis.js");
+            tool.openStepAnalysis({row});
+        };
+    }
     row.classList.add("recipe-edit-read-first-instruction");
     const textarea = row.querySelector('[data-field="text"]');
     const textField = row.querySelector(":scope > .recipe-edit-step-text");
@@ -61952,6 +61962,18 @@ function updateRecipeInstructionReadSummary(row) {
     const text = String(textarea ? textarea.value : "").trim();
     summary.textContent = text || "Add instruction text";
     summary.classList.toggle("is-empty", !text);
+    const meta = row.recipeStepMetadata || {};
+    const details = [meta.section, meta.time, meta.temperature];
+    for (const key of ["ingredients_used", "equipment_used"]) {
+        const names = Array.isArray(meta[key]) ? meta[key].filter(name => typeof name === "string") : [];
+        if (names.length) details.push(names.join(", "));
+    }
+    if (text && details.some(Boolean)) {
+        const info = document.createElement("small");
+        info.className = "recipe-step-assigned";
+        info.textContent = details.filter(Boolean).join(" · ");
+        summary.append(info);
+    }
 }
 
 function setRecipeInstructionEditMode(row, shouldEdit, options = {}) {

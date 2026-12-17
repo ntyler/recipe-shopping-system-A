@@ -1212,12 +1212,12 @@ body.recipe-preview-active { overflow: auto; }
     .quick-equipment header button { min-width: 44px; }
 }
 
-.preview-edit-dialog:is(.quick-assignment,.quick-equipment,.quick-choices,.step-dialog,.step-picker) {
+.preview-edit-dialog:is(.quick-assignment,.quick-equipment,.quick-choices,.step-dialog,.step-picker,.step-analysis) {
     --dialog-top: 0px; --dialog-height: 100dvh;
     top: var(--dialog-top); bottom: calc(100% - var(--dialog-top) - var(--dialog-height));
     max-height: calc(var(--dialog-height) - 16px);
 }
-:is(.quick-assignment,.quick-equipment,.quick-choices,.step-dialog,.step-picker) > form { max-height: calc(var(--dialog-height) - 20px); }
+:is(.quick-assignment,.quick-equipment,.quick-choices,.step-dialog,.step-picker,.step-analysis) > form { max-height: calc(var(--dialog-height) - 20px); }
 :is(.quick-assignment,.quick-equipment,.quick-choices) :is(header,footer) { flex-shrink: 0; }
 :is(.quick-assignment,.quick-equipment,.quick-choices) .quick-fields { overscroll-behavior: contain; min-height: 0; }
 .quick-assignment .quick-cookbook-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px; }
@@ -1268,6 +1268,69 @@ body.recipe-preview-active { overflow: auto; }
 }
 .preview-edit-dialog.step-dialog textarea { min-height: 94px; max-height: 32dvh; line-height: 1.55; font-size: 15px; }
 .step-dialog .quick-fields, .step-picker .quick-fields { overscroll-behavior: contain; }
+.recipe-step-assigned { display: block; color: var(--app-muted); margin-top: 5px; font-weight: 450; }
+.preview-edit-dialog.step-analysis { width: min(570px, calc(100vw - 24px)); font-size: 14px; line-height: 1.45; }
+.preview-edit-dialog.step-analysis.is-review { width: min(890px, calc(100vw - 24px)); }
+.step-analysis :is(header,footer) { flex-shrink: 0; }
+.step-analysis .quick-fields { overscroll-behavior: contain; min-height: 0; gap: 12px; }
+.step-analysis .quick-fields p { margin: 0; }
+.step-analysis small,.step-analysis footer span,.analysis-assigned,.analysis-proof,.analysis-resolve span {
+    font-size: 13px; color: var(--app-muted); font-weight: 450;
+}
+.step-analysis footer span { margin-right: auto; }
+.step-analysis legend { display: block; padding-inline: 6px; color: var(--app-text-strong); }
+.step-analysis .analysis-modes { display: grid; gap: 5px; }
+.step-analysis .analysis-modes label {
+    display: flex; align-items: center; gap: 10px; padding: 9px; border-radius: 7px;
+    border: 1px solid transparent; color: var(--app-text); cursor: pointer;
+}
+.analysis-modes small { display: block; }
+.step-analysis input:is([type=radio],[type=checkbox]) { width: 17px; height: 17px; margin: 0; flex: none; accent-color: var(--app-primary); }
+.step-analysis .analysis-modes label:has(:checked) { background: var(--app-primary-soft); border-color: var(--app-primary); }
+.analysis-modes em { color: var(--app-primary-hover); font-size: 11px; font-style: normal; margin-left: 8px; }
+.analysis-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 8px; }
+.analysis-fields label { cursor: pointer; }
+.analysis-summary,.analysis-controls,.analysis-resolve { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.analysis-summary span { padding: 5px 9px; background: var(--app-surface-soft); border-radius: 6px; font-size: 13px; }
+.analysis-summary b { color: var(--app-primary-hover); }
+.step-analysis .quick-fields button { min-height: 32px; padding: 5px 9px; font-size: 12px; }
+.step-analysis :is([data-clear-matches],[data-add]) { background: var(--app-primary-soft); color: var(--app-primary-hover); }
+.step-analysis [data-open] { margin-left: auto; }
+.analysis-notice { border-left: 3px solid var(--app-primary); padding: 8px 12px; background: var(--app-surface-soft); }
+.analysis-card { border: 1px solid var(--app-border); border-radius: 9px; overflow-wrap: anywhere; }
+.analysis-card summary { padding: 12px 14px; cursor: pointer; background: var(--app-surface-soft); border-radius: inherit; }
+.analysis-card summary small { float: right; }
+.analysis-card[open] { padding-bottom: 6px; }
+.analysis-card p { padding: 10px 14px; }
+.analysis-card .analysis-assigned { padding-top: 0; }
+.analysis-change { padding: 10px 14px; border-top: 1px solid var(--app-border); }
+.analysis-line { display: grid; grid-template-columns: 145px 1fr auto; align-items: center; gap: 8px; }
+.step-analysis .analysis-line label { display: flex; align-items: center; cursor: pointer; gap: 9px; }
+.analysis-line small { font-size: 12px; border-radius: 5px; padding: 3px 7px; border: 1px solid var(--app-border-strong); }
+.analysis-line .clear { color: var(--app-primary-hover); background: var(--app-primary-soft); border-color: transparent; }
+.analysis-line .needs-review { color: var(--app-text-strong); border-style: dashed; }
+.analysis-value del { color: var(--app-muted); }
+.analysis-proof,.analysis-resolve { margin: 5px 0 0 26px; }
+.analysis-resolve span { width: 100%; }
+.step-analysis .analysis-resolve select { max-width: 250px; height: 34px; padding: 4px 8px; font-size: 13px; }
+@media (max-width: 700px) {
+    .step-analysis :is(header,footer,.quick-fields) { padding: 10px; gap: 8px; }
+    .step-analysis.is-review footer { flex-wrap: wrap; }
+    .step-analysis.is-review footer span { width: 100%; }
+    .step-analysis.is-review footer button { padding: 6px 8px; font-size: 12px; }
+    .analysis-line { grid-template-columns: 1fr auto; gap: 3px; }
+    .analysis-line .analysis-value { grid-area: 2 / 1 / auto / -1; padding-left: 26px; }
+    .analysis-change,.analysis-card p { padding: 9px; }
+    .step-analysis [data-open] { margin-left: 0; }
+    .step-analysis .quick-fields select { font-size: 16px; }
+}
+@media (max-width: 480px) {
+    .analysis-fields { grid-template-columns: minmax(0,1fr); }
+    .step-analysis .quick-check { margin: 0; min-height: 42px; }
+}
+@media (max-width: 768px), (pointer: coarse) {
+    .step-analysis :is(button, .analysis-line label, .quick-fields button, select) { min-height: 44px; }
+}
 .step-fields, .step-lists { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
 .step-lists { grid-template-columns: minmax(0,.92fr) minmax(0,1.08fr); align-items: start; }
 .step-picker .step-lists { grid-template-columns: minmax(0,1fr); }

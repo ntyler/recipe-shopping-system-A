@@ -17,6 +17,7 @@ function initRecipeEditAiTools() {
             ["recipe", "pot", "Regenerate Recipe"],
             ["ingredients", "basket", "Regenerate Ingredients"],
             ["description", "document", "Regenerate Description"],
+            ["steps", "sparkles", "Auto-Fill Step Details"],
             ["report", "chart", "AI Quality Report"],
             ["settings", "settings", "Advanced AI Settings"],
         ];
@@ -96,6 +97,8 @@ function initRecipeEditAiTools() {
                 firstSetting.focus({ preventScroll: true });
                 firstSetting.scrollIntoView({ block: "center", behavior: "instant" });
             });
+        } else if (action === "steps") {
+            import('./recipe-step-analysis.js').then(tool => tool.openStepAnalysis());
         } else if (action === "report") {
             openRecipeEditAiAnalysis(document.getElementById("recipeEditAiAnalysisButton"), trigger);
         } else if (action === "description") {

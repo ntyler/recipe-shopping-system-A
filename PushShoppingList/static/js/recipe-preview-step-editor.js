@@ -102,7 +102,7 @@ function reference(kind, item, row, change) {
     return {name,item,master:master?.id ? master : null,change};
 }
 
-function referenceRows(kind,meta,rows,images) {
+export function referenceRows(kind,meta,rows,images = new Map()) {
     const source = kind === 'ingredient' ? collectRecipeIngredientRows() : collectRecipeEquipmentRows();
     const elements = rows(kind);
     const selected = names(meta,kind);
@@ -111,6 +111,7 @@ function referenceRows(kind,meta,rows,images) {
     source.forEach((item,index) => {
         const row = elements[index];
         const ref = reference(kind,item,row,images.get(row));
+        ref.row = row;
         if (!ref.name || unique.has(ref.name)) return;
         ref.checked = selected.includes(ref.name);
         unique.set(ref.name,ref);
@@ -248,25 +249,29 @@ function bindReferences(form,kind,meta,{addItem,appendEquipment,rows,images}) {
         });
         update();
     }
+    function stage(item) {
+        const ref = reference(kind,item,null,item.imageChange);
+        const match = items.find(other => normalizedName(other.name) === normalizedName(ref.name)
+            || (ref.master && String(ref.master.id) === String(other.master?.id)));
+        if (match && !match.missing) return 'This item is already in the recipe. Select it from the list.';
+        ref.checked = ref.pending = true;
+        const element = referenceElement(box,kind,ref);
+        if (match) {
+            const index = items.indexOf(match);
+            items[index] = ref;
+            list.children[index].replaceWith(element);
+        } else {
+            items.push(ref);
+            list.append(element);
+        }
+        search.value = '';
+        update();
+        element.scrollIntoView({block:'nearest'});
+    }
     function add(name = '', after) {
         addItem(kind,name,item => {
-            const ref = reference(kind,item,null,item.imageChange);
-            const match = items.find(other => normalizedName(other.name) === normalizedName(ref.name)
-                || (ref.master && String(ref.master.id) === String(other.master?.id)));
-            if (match && !match.missing) return 'This item is already in the recipe. Select it from the list.';
-            ref.checked = ref.pending = true;
-            const element = referenceElement(box,kind,ref);
-            if (match) {
-                const index = items.indexOf(match);
-                items[index] = ref;
-                list.children[index].replaceWith(element);
-            } else {
-                items.push(ref);
-                list.append(element);
-            }
-            search.value = '';
-            update();
-            element.scrollIntoView({block:'nearest'});
+            const error = stage(item);
+            if (error) return error;
             after?.();
         });
     }
@@ -288,12 +293,12 @@ function bindReferences(form,kind,meta,{addItem,appendEquipment,rows,images}) {
     list.replaceChildren(...items.map(ref=>referenceElement(box,kind,ref)));
     update();
     return {
-        items,add,
-        select(name) {
+        items,add,stage,
+        select(name,checked = true) {
             const index = items.findIndex(ref => ref.name === name);
             if (index < 0) return;
-            items[index].checked = true;
-            list.children[index].querySelector('input').checked = true;
+            items[index].checked = checked;
+            list.children[index].querySelector('input').checked = checked;
             update();
         },
         apply(updated) {
@@ -433,7 +438,15 @@ export function createStepEditor({rows,reindex,refresh,sync,addItem,appendEquipm
             bindViewer(box);
             editor = bindFields(form,meta);
             for (const kind of include) panels[kind] = bindReferences(form,kind,meta,{addItem,appendEquipment,rows,images});
-            if (!only) bindDetection(form,editor.fields,panels);
+            if (!only) {
+                bindDetection(form,editor.fields,panels);
+                const analyze = action('Analyze This Step', async () => {
+                    if (!form.reportValidity()) return;
+                    const tool = await import('./recipe-step-analysis.js');
+                    if (box.open) tool.openStepAnalysis({row,form,panels,fields:editor.fields});
+                },'sparkles','Analyze This Step');
+                form.querySelector('header [data-dismiss]').before(analyze);
+            }
         });
     }
 
