@@ -883,9 +883,9 @@ body.recipe-preview-active { overflow: auto; }
 .quick-nutrient dd .quick-nutrient-editor label { font-size: 0; gap: 0; }
 @media screen and (max-width: 700px) {
     @supports (grid-template-columns: subgrid) {
-        /* Stacked cards share one pair of content-sized columns. */
+        /* Align amounts at 88% of the card, reserving more room for Quick Edit tools as needed. */
         .recipe-preview-nutrition .recipe-preview-nutrient-details {
-            grid-template-columns: minmax(0, max-content) max-content 1fr;
+            grid-template-columns: minmax(0, 1fr) max-content minmax(max-content, 12%);
             column-gap: 0;
             container-type: inline-size;
         }

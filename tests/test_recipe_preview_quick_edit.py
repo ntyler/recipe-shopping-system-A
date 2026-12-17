@@ -959,7 +959,8 @@ def test_stacked_nutrition_cards_share_value_column(monkeypatch, tmp_path):
             assert(await groups.evaluateAll(cards => cards.every(card => card.scrollWidth <= card.clientWidth)));
             return edges[0];
         };
-        for (const width of [320, 390, 430]) {
+        const phoneWidths = [320, 375, 390, 393, 430];
+        for (const width of phoneWidths) {
             await page.setViewportSize({width, height: 844});
             const edge = await valueEdge();
             for (const label of ['Saturated fat', 'Sodium']) {
@@ -970,9 +971,17 @@ def test_stacked_nutrition_cards_share_value_column(monkeypatch, tmp_path):
             }
         }
         await render('Cancel', preview.locator('.recipe-preview-heading'));
-        await valueEdge();
-        await render('Whole recipe');
-        await valueEdge();
+        // Without the edit tools, leave 10–15% of the card to the right of the amounts.
+        for (const mode of ['Per serving', 'Whole recipe']) {
+            if (mode === 'Whole recipe') await render(mode);
+            for (const width of phoneWidths) {
+                await page.setViewportSize({width, height: 844});
+                const edge = await valueEdge();
+                const card = await groups.first().boundingBox();
+                const position = (edge - card.x) / card.width;
+                assert(position >= 0.85 && position <= 0.90, mode + ' at ' + width + 'px: ' + position);
+            }
+        }
     """, nutrition={
         "serving_basis": "per serving", "saturated_fat": "7 g", "sugar": "10 g",
         "sodium": "330 mg", "trans_fat": "0.3 g",
