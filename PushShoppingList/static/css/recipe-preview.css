@@ -140,6 +140,18 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-preview-choice-options { display: grid; gap: 8px; margin: 10px 0; }
 .recipe-preview-choice-option { min-width: 0; padding: 10px 12px; border: 1px solid var(--app-border); border-radius: 6px; }
 .recipe-preview-choice-option[data-selected="true"] { border-color: var(--app-primary); background: color-mix(in srgb, var(--app-primary) 5%, transparent); }
+@media screen {
+    .recipe-preview-ingredients li.recipe-preview-choice-group { row-gap: 5px; }
+    .recipe-preview-choice-group > ul {
+        grid-area: 2 / 1 / auto / -1;
+        min-width: 0;
+        padding-inline-start: 22px;
+        gap: 5px;
+        font-size: .95em;
+    }
+    .recipe-preview-choice-group > ul > li.recipe-task-row { align-items: center; min-width: 0; }
+    .recipe-preview-choice-group > ul > li.recipe-task-row > :is(.recipe-task-check, .recipe-task-text) { margin-top: 0; }
+}
 .recipe-preview-option-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; cursor: pointer; font-size: .9em; }
 .recipe-preview-option-heading > span { overflow-wrap: anywhere; }
 .recipe-preview-option-heading small { color: var(--app-muted); }
@@ -509,6 +521,8 @@ body.recipe-preview-active { overflow: auto; }
     .recipe-preview-ingredients li.recipe-task-row { align-items: center; }
     .recipe-preview-ingredients .recipe-task-text { min-height: 0; }
     .recipe-preview-ingredients input { margin-top: 0; }
+    .recipe-preview-ingredients li.recipe-preview-choice-group { row-gap: 0; }
+    .recipe-preview-choice-group > ul { padding-inline-start: 18px; gap: 0; }
     .recipe-preview-choice-group summary { min-height: 44px; align-items: center; }
     .recipe-preview-nutrient-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
     .recipe-preview-nutrient-grid > div { padding: 12px; gap: 10px; }
@@ -970,13 +984,15 @@ body.recipe-preview-active { overflow: auto; }
     @supports selector(details::details-content) {
         .is-quick-editing .recipe-preview-choice-group > details {
             display: grid;
-            grid-row: 1 / span 2;
             grid-template-columns: subgrid;
             grid-template-rows: subgrid;
             align-self: stretch;
         }
+        .is-quick-editing .recipe-preview-choice-group > details[open] { grid-row: 1 / span 2; }
         .is-quick-editing .recipe-preview-choice-group summary { grid-area: 1 / 2; margin: 0; min-height: 44px; }
         .is-quick-editing .recipe-preview-choice-group details::details-content { grid-column: 1 / -1; }
+        /* A closed disclosure has only one grid row. Keep its content box off the summary. */
+        .is-quick-editing .recipe-preview-choice-group details:not([open])::details-content { display: none; }
     }
     @supports not selector(details::details-content) {
         /* Older browsers lay out details as a single box. Reserve space beside the summary. */
@@ -1064,7 +1080,7 @@ body.recipe-preview-active { overflow: auto; }
     #recipePreviewPage .recipe-preview-choice-group summary { display: block; min-height: 0; margin: 0 0 .4mm; font-size: 1em; font-weight: 400; break-after: avoid; }
     #recipePreviewPage .recipe-preview-choice-title { color: #333; text-decoration: none; opacity: 1; }
     #recipePreviewPage .recipe-preview-choice-options { display: block; margin: 0; }
-    #recipePreviewPage .recipe-preview-card[data-print-bundle-info="false"] .recipe-preview-choice-options { display: none; }
+    #recipePreviewPage .recipe-preview-card[data-print-bundle-info="false"] :is(.recipe-preview-choice-options, .recipe-preview-choice-group > ul) { display: none; }
     #recipePreviewPage .recipe-preview-choice-option[data-selected="false"] { display: none; }
     #recipePreviewPage .recipe-preview-choice-option { border: 0; padding: 0; background: transparent; }
     #recipePreviewPage .recipe-preview-equipment .recipe-preview-section-heading { min-height: 0; }

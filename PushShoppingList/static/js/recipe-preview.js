@@ -513,8 +513,27 @@ function renderIntegratedRecipePreview(state) {
     setRecipeFavoriteButtonState(state.page.querySelector('[data-recipe-favorite]'), favorite);
     syncRecipePreviewOptions();
     state.quick?.decorate();
+    bindRecipePreviewBundleLists(state.page);
     bindRecipeTaskChecks();
     syncRecipePreviewChoiceChecks(state.page);
+}
+
+function bindRecipePreviewBundleLists(page) {
+    for (const details of page.querySelectorAll('details[data-preview-choice]')) {
+        const list = details.querySelector('.recipe-preview-choice-option[data-selected="true"] > ul');
+        if (!list) continue;
+
+        // Keep the same checkboxes, task keys and Quick Edit controls in both views.
+        // The heading marks the list's original position above the Add Ingredient button.
+        const heading = list.previousElementSibling;
+        function placeList() {
+            if (details.open === details.contains(list)) return;
+            if (details.open) heading.after(list);
+            else details.after(list);
+        }
+        details.addEventListener('toggle', placeList);
+        placeList();
+    }
 }
 
 function syncRecipePreviewNotesDraft() {
@@ -904,8 +923,7 @@ window.addEventListener('popstate', () => {
     else if (!integratedRecipePreview && window.history.state?.recipePreview && document.getElementById('recipeEditForm')) openIntegratedRecipePreview({history: false});
 });
 
-// Printed recipes include the actual selected ingredients even when the screen
-// uses compact, collapsed groups. Restore the reader's choices after printing.
+// Restore the reader's bundle disclosures after printing.
 window.addEventListener('beforeprint', () => {
     const state = integratedRecipePreview;
     if (!state || state.printChoices) return;
