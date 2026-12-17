@@ -66,13 +66,13 @@ def migrate_accounts(monkeypatch, tmp_path, users):
     return users_path, db_path
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_recipe_pdf_preferences_round_trip_through_encrypted_account_profile(monkeypatch, tmp_path, legacy):
+@pytest.mark.parametrize("missing", [(), ("show_favorites_rating",), ("show_favorites_rating", "combine_ingredients")])
+def test_recipe_pdf_preferences_round_trip_through_encrypted_account_profile(monkeypatch, tmp_path, missing):
     record = account_record()
     record["recipe_pdf_preferences"] = {**accounts.DEFAULT_RECIPE_PDF_PREFERENCES,
-                                        "print_bundle_info": False, "revision": 1}
-    if legacy:
-        del record["recipe_pdf_preferences"]["combine_ingredients"]
+                                        "print_bundle_info": False, "show_favorites_rating": False, "revision": 1}
+    for key in missing:
+        del record["recipe_pdf_preferences"][key]
     users_path, _ = migrate_accounts(monkeypatch, tmp_path, [record])
     before = users_path.read_bytes()
     monkeypatch.setenv(runtime.ACCOUNT_BACKEND_ENV, "db_only")
@@ -82,7 +82,8 @@ def test_recipe_pdf_preferences_round_trip_through_encrypted_account_profile(mon
     assert result["revision"] == 2
     loaded = accounts.load_users()["users"][0]
     assert loaded["recipe_pdf_preferences"] == {
-        **record["recipe_pdf_preferences"], "combine_ingredients": False, "print_notes": True, "revision": 2}
+        **record["recipe_pdf_preferences"], "combine_ingredients": False, "print_notes": True,
+        "show_favorites_rating": "show_favorites_rating" in missing, "revision": 2}
     assert loaded["two_factor"] == record["two_factor"]
     assert users_path.read_bytes() == before
 

@@ -153,11 +153,21 @@ function recipePreviewNutritionHtml(recipe, editing) {
         <p class="recipe-preview-nutrition-note">${esc(summary.note)}</p>`;
 }
 
+function recipePreviewPrintRatingHtml(rating) {
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return '';
+    const stars = [1, 2, 3, 4, 5].map(value => `
+        <svg viewBox="0 0 24 24" aria-hidden="true" stroke-width="1.7" stroke-linejoin="round"
+             ${value <= rating ? 'fill="#178458" stroke="#178458"' : 'fill="none" stroke="#72777b"'}>
+            <path d="M12 2 15 8.5 22 9.4 17 14.4 18.2 21.5 12 18 5.8 21.5 7 14.4 2 9.4 9 8.5Z"/>
+        </svg>`).join('');
+    return `${stars}<span>${rating}/5</span>`;
+}
+
 function recipePreviewCardHtml(r, context = {}) {
     const esc = recipePreviewEscapeHtml;
     const url = context.url || r.source_url || '';
-    const notesOpen = Boolean(context.notesOpen), favorite = Boolean(context.favorite);
-    const rating = context.rating || 0;
+    const notesOpen = Boolean(context.notesOpen), favorite = Boolean(context.favorite ?? r.favorite);
+    const rating = context.rating ?? r.rating ?? 0;
     const expandedChoices = context.expandedChoices || new Set();
     const author = r.author && typeof r.author === 'object' ? r.author.name : r.author;
     const source = recipePreviewWebUrl(r.source_url || '') ? r.source_url : '';
@@ -171,7 +181,10 @@ function recipePreviewCardHtml(r, context = {}) {
         <header class="recipe-preview-summary">
             <div class="recipe-preview-photo" data-preview-image>${r.image_url ? `<img src="${recipePreviewEscapeAttribute(r.image_url)}" alt="${recipePreviewEscapeAttribute(r.title)}">` : `<span class="recipe-preview-no-image">${recipePreviewIcon('image')}No recipe image</span>`}
                 <button type="button" class="recipe-favorite-button recipe-preview-favorite" data-recipe-favorite data-recipe-url="${recipePreviewEscapeAttribute(url)}" data-recipe-name="${recipePreviewEscapeAttribute(r.title)}" aria-label="${favorite ? 'Remove from' : 'Add to'} favorites" aria-pressed="${favorite}" data-preview-action="favorite">${recipePreviewIcon('heart')}</button></div>
-            <div class="recipe-preview-summary-text"><h1>${esc(r.title)}</h1>
+            <div class="recipe-preview-summary-text">
+                <span class="recipe-preview-print-heart" role="img" aria-label="Favorite">${recipePreviewIcon('heart')}</span>
+                <h1>${esc(r.title)}</h1>
+                <div class="recipe-preview-print-rating">${recipePreviewPrintRatingHtml(rating)}</div>
                 <div class="recipe-preview-rating" data-shared-rating-control data-rating-mode="recipe" role="radiogroup" aria-label="Recipe rating: ${rating} out of 5">${[1,2,3,4,5].map(value => `<button type="button" class="recipe-edit-rating-star" data-rating-value="${value}" data-preview-rating="${value}" role="radio" aria-label="${value} star${value === 1 ? '' : 's'}" aria-checked="${rating === value}">${value <= rating ? '★' : '☆'}</button>`).join('')}<button type="button" class="recipe-preview-clear-rating" data-preview-rating="0" aria-label="Clear rating" ${rating ? '' : 'hidden'}>Clear</button></div>
                 <div class="recipe-preview-tags">${(r.tags || []).map(tag => {
                     const cuisine = r.cuisine_items?.find(item => item.source_label === tag || item.label === tag);
@@ -215,7 +228,9 @@ function recipePreviewApplyPrintOptions(page, options, model) {
     page.querySelector('[data-preview-image]')?.toggleAttribute('hidden', !options.show_image);
     page.querySelector('[data-preview-nutrition]')?.toggleAttribute('hidden', !options.show_nutrition);
     page.querySelector('.recipe-preview-summary')?.classList.toggle('without-image', !options.show_image);
-    page.querySelector('.recipe-preview-card').dataset.textSize = options.text_size;
-    page.querySelector('.recipe-preview-card').dataset.printBundleInfo = options.print_bundle_info !== false;
+    const card = page.querySelector('.recipe-preview-card');
+    card.dataset.textSize = options.text_size;
+    card.dataset.printBundleInfo = options.print_bundle_info !== false;
+    card.dataset.printFavoritesRating = options.show_favorites_rating !== false;
     page.querySelector('[data-preview-print-notes]')?.toggleAttribute('hidden', !options.print_notes || !model?.saved_recipe_notes?.length);
 }

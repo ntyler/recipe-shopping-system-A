@@ -64,10 +64,10 @@ pdfButton.dataset.previewAction='pdf';
 (async()=>{
     assert.equal(ctx.loadRecipePreviewPreferences().print_notes,false);
     for (const size of ['smaller','normal','larger']) {
-        for (let mask=0;mask<16;mask++) {
+        for (let mask=0;mask<32;mask++) {
             const options={scale:2.5,text_size:size,nutrition_mode:'whole_recipe',
                 show_image:Boolean(mask&1),show_nutrition:Boolean(mask&2),
-                print_bundle_info:Boolean(mask&4),print_notes:Boolean(mask&8)};
+                print_bundle_info:Boolean(mask&4),print_notes:Boolean(mask&8),show_favorites_rating:Boolean(mask&16)};
             ctx.state.options=options;
             ctx.syncRecipePreviewOptions();
             assert.equal(element('[data-preview-image]').hidden,!options.show_image);
@@ -75,8 +75,10 @@ pdfButton.dataset.previewAction='pdf';
             assert.equal(element('[data-preview-print-notes]').hidden,!options.print_notes);
             assert.equal(element('.recipe-preview-card').dataset.textSize,size);
             assert.equal(element('.recipe-preview-card').dataset.printBundleInfo,options.print_bundle_info);
+            assert.equal(element('.recipe-preview-card').dataset.printFavoritesRating,options.show_favorites_rating);
             ctx.saveRecipePreviewPreferences(options);
             assert.equal(ctx.loadRecipePreviewPreferences().print_notes,options.print_notes);
+            assert.equal(ctx.loadRecipePreviewPreferences().show_favorites_rating,options.show_favorites_rating);
             revoked = null;
             await ctx.openRecipePreviewPdf(ctx.state, pdfButton);
             assert.equal(request.url,'/api/recipe_preview/pdf');
@@ -96,13 +98,15 @@ pdfButton.dataset.previewAction='pdf';
             assert.equal(pdfButton.disabled,false);
         }
     }
-    assert.equal(openCalls,48);
+    assert.equal(openCalls,96);
     assert.equal(printCalls,0,'Opening a PDF must not invoke Print');
     ctx.document.body.dataset.isGuestDemo='true';
     assert.equal(ctx.bindRecipePdfPreferences(ctx.state),null);
     assert.equal(ctx.loadRecipePreviewPreferences().print_notes,false);
-    ctx.saveRecipePreviewPreferences({...ctx.state.options,print_notes:false});
+    ctx.saveRecipePreviewPreferences({...ctx.state.options,print_notes:false,show_favorites_rating:false});
+    assert.equal(ctx.loadRecipePreviewPreferences().show_favorites_rating,false);
     ctx.document.body.dataset.isGuestDemo='false';
+    assert.equal(ctx.loadRecipePreviewPreferences().show_favorites_rating,true);
     assert.equal(ctx.loadRecipePreviewPreferences().print_notes,true,'Guest settings stay separate');
     ctx.document.body.dataset.viewerUserId='person-b';
     assert.equal(ctx.loadRecipePreviewPreferences().print_notes,false,'Print preferences remain per-user');

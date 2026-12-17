@@ -72,6 +72,7 @@ def preview_options(value, recipe=None):
         "show_image": value.get("show_image") is not False,
         "show_nutrition": value.get("show_nutrition") is not False,
         "print_bundle_info": value.get("print_bundle_info") is not False,
+        "show_favorites_rating": value.get("show_favorites_rating") is not False,
         "combine_ingredients": value.get("combine_ingredients") is True,
         "print_notes": value.get("print_notes") is True,
         "text_size": size,
@@ -444,7 +445,7 @@ def prepare_recipe_preview(payload):
                               + text(resolved["servings"]) + (" servings" if re.fullmatch(r"\d+(?:\.\d+)?", text(resolved["servings"])) else ""))
                              if text(resolved["servings"]) else "Recipe yield not specified",
         "favorite": bool(saved.get("favorite")),
-        "rating": recipe.get("rating") or 0,
+        "rating": recipe_edit_service.normalize_recipe_rating(recipe.get("rating")),
     }
     view["combined_ingredients"] = combined_ingredients(view["ingredients"])
     resolved["cover_image"] = deepcopy(cover)

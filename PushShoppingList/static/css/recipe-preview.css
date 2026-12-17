@@ -148,6 +148,7 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-preview-favorite[aria-pressed="true"] svg { fill: #f45e70; stroke: #f45e70; }
 .recipe-preview-summary h1 { font-size: 2em; text-align: left; color: var(--app-text-strong); line-height: 1.2; margin: 0 0 9px; overflow-wrap: anywhere; }
 .recipe-preview-rating { display: flex; gap: 5px; align-items: center; margin-bottom: 12px; }
+.recipe-preview-print-heart, .recipe-preview-print-rating { display: none; }
 .recipe-preview-page .recipe-edit-rating-star { display: inline-flex; align-items: center; justify-content: center; color: var(--app-muted); padding: 0; width: 26px; height: 28px; border: 0; background: transparent; font: 25px/1 sans-serif; }
 .recipe-preview-page .recipe-edit-rating-star.active { color: var(--app-primary-hover); }
 .recipe-preview-page .recipe-preview-clear-rating { padding: 3px 8px; font-size: 11px; border: 0; color: var(--app-muted); background: transparent; }
@@ -563,11 +564,21 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-preview-assignment dd { margin: 0; color: var(--app-text-strong); overflow-wrap: anywhere; }
 @media (max-width: 1150px) {
     .recipe-preview-heading { align-items: flex-start; flex-direction: column; }
-    .recipe-preview-options { justify-content: flex-start; }
     .recipe-preview-summary { grid-template-columns: 150px minmax(0,1fr); gap: 18px; }
     .recipe-preview-photo { width: 150px; }
     .recipe-preview-columns { gap: 18px; }
     .recipe-preview-ingredients, .recipe-preview-equipment { padding-right: 18px; }
+}
+@media screen and (min-width: 701px) {
+    .recipe-preview-options { container: preview-options / inline-size; }
+    /* Keep servings, scale and text size together when the sidebar leaves less room. */
+    @container preview-options (max-width: 1240px) {
+        .recipe-preview-page:not(.is-quick-editing) .recipe-preview-visibility {
+            flex-basis: 100%;
+            justify-content: space-between;
+            column-gap: 12px;
+        }
+    }
 }
 @media (max-width: 900px) {
     .recipe-preview-heading { gap: 6px; padding-block: 6px; }
@@ -575,6 +586,7 @@ body.recipe-preview-active { overflow: auto; }
 }
 @media screen and (min-width: 701px) and (max-width: 780px) {
     .recipe-preview-actions button { padding-inline: 7px; }
+    .recipe-preview-control .recipe-preview-segment button { min-height: 44px; }
 }
 @media screen and (max-width: 768px) {
     .recipe-preview-equipment li.recipe-task-row { align-items: center; }
@@ -701,6 +713,7 @@ body.recipe-preview-active { overflow: auto; }
         border-bottom: 1px solid var(--app-border);
     }
     .recipe-preview-visibility label { min-height: 44px; white-space: normal; }
+    .recipe-preview-visibility label:last-child:nth-child(odd) { grid-column: 1 / -1; }
     .recipe-preview-visibility input { flex-shrink: 0; }
     .recipe-preview-control { flex-direction: column; align-items: stretch; gap: 6px; }
     .recipe-preview-control:has(#recipePreviewServings),
@@ -1273,12 +1286,48 @@ body.recipe-preview-active { overflow: auto; }
     #recipePreviewPage .recipe-preview-card[data-text-size="smaller"] { --recipe-reading-size: 10pt; }
     #recipePreviewPage .recipe-preview-card[data-text-size="larger"] { --recipe-reading-size: 13pt; }
     /* Reset the mobile grid too: paper width must not inherit screen layout. */
-    #recipePreviewPage .recipe-preview-summary { display: block; padding: 0; margin: 0 0 3mm; }
+    #recipePreviewPage .recipe-preview-summary { display: block; position: relative; padding: 0; margin: 0 0 3mm; }
     #recipePreviewPage .recipe-preview-summary-text { display: block; }
     #recipePreviewPage .recipe-preview-summary h1 { font-size: 1.65em; line-height: 1.2; margin: 0 0 2mm; }
     #recipePreviewPage .recipe-preview-photo { float: right; width: 36mm; height: 36mm; margin: 0 0 3mm 5mm; border: 0; border-radius: 0; background: transparent; }
     #recipePreviewPage .recipe-preview-photo img { border-radius: 0; }
     #recipePreviewPage .recipe-preview-photo:has(.recipe-preview-no-image), #recipePreviewPage .recipe-preview-photo:has(img[hidden]) { display: none; }
+    /* Follow the live favorite state even when the photo is omitted or failed to load. */
+    #recipePreviewPage :is(.recipe-preview-print-heart, .recipe-preview-print-rating) {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+    #recipePreviewPage [data-print-favorites-rating="true"] .recipe-preview-summary:has([data-recipe-favorite][aria-pressed="true"]) .recipe-preview-print-heart {
+        display: grid;
+        place-items: center;
+    }
+    #recipePreviewPage .recipe-preview-print-heart {
+        float: left;
+        width: 7mm;
+        height: 7mm;
+        margin-right: 2mm;
+        color: #d73752;
+    }
+    #recipePreviewPage .recipe-preview-print-heart svg { width: 5mm; height: 5mm; fill: currentColor; }
+    #recipePreviewPage .recipe-preview-summary:has(.recipe-preview-photo:not([hidden]) > img:not([hidden])) .recipe-preview-print-heart {
+        position: absolute;
+        top: 1.5mm;
+        right: 1.5mm;
+        margin: 0;
+        border-radius: 50%;
+        background: white;
+        box-shadow: 0 0 0 .2mm #0002;
+    }
+    #recipePreviewPage [data-print-favorites-rating="true"] .recipe-preview-print-rating:not(:empty) {
+        display: flex;
+        align-items: center;
+        gap: .5mm;
+        margin: -1mm 0 1.5mm;
+        font-size: .85em;
+        line-height: 1;
+    }
+    #recipePreviewPage .recipe-preview-print-rating svg { width: 1.2em; height: 1.2em; }
+    #recipePreviewPage .recipe-preview-print-rating span { margin-left: 1mm; font-weight: 600; }
     #recipePreviewPage .recipe-preview-source { margin: 0 0 2mm; font-size: .85em; }
     #recipePreviewPage :is(.recipe-preview-source-author, .recipe-preview-author-only) { display: none; }
     #recipePreviewPage .recipe-preview-print-metadata { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.8mm 5mm; clear: both; margin: -1mm 0 3mm; padding-bottom: 2mm; border-bottom: 1px solid #ddd; font-size: .9em; break-inside: avoid; }

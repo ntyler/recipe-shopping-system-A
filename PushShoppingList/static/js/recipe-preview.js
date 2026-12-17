@@ -1,7 +1,10 @@
 /* Preview shares the mounted editor's draft. Changes persist through Save Recipe. */
 let integratedRecipePreview = null;
 
-const RECIPE_PDF_DEFAULTS = {show_image: true, show_nutrition: true, print_bundle_info: true, print_notes: false, combine_ingredients: false};
+const RECIPE_PDF_DEFAULTS = {
+    show_image: true, show_nutrition: true, print_bundle_info: true, print_notes: false,
+    show_favorites_rating: true, combine_ingredients: false,
+};
 const RECIPE_PREVIEW_SAVED_OPTIONS = Object.keys(RECIPE_PDF_DEFAULTS);
 
 function recipePreviewPreferencesKey() {
@@ -362,7 +365,13 @@ async function openIntegratedRecipePreview({history = true} = {}) {
                     <strong>Preview Options</strong>
                     <button type="button" data-preview-action="collapse-options" aria-label="Collapse preview options" title="Collapse preview options">${recipePreviewIcon('chevronUp')}</button>
                 </div>
-                <div class="recipe-preview-visibility"><label><input type="checkbox" data-preview-option="show_image" checked>Recipe image</label><label><input type="checkbox" data-preview-option="show_nutrition" checked>Nutrition</label><label><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label><label><input type="checkbox" data-preview-option="print_notes">Print Notes</label></div>
+                <div class="recipe-preview-visibility">
+                    <label><input type="checkbox" data-preview-option="show_image" checked>Recipe image</label>
+                    <label><input type="checkbox" data-preview-option="show_nutrition" checked>Nutrition</label>
+                    <label><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label>
+                    <label><input type="checkbox" data-preview-option="print_notes">Print Notes</label>
+                    <label><input type="checkbox" data-preview-option="show_favorites_rating" checked>Favorites &amp; Rating</label>
+                </div>
                 <div class="recipe-preview-control"><label for="recipePreviewServings">Servings</label><div class="recipe-preview-segment"><button type="button" data-preview-action="less" aria-label="Decrease servings">${recipePreviewIcon('minus')}</button><input id="recipePreviewServings" type="number" min="0.01" step="any" aria-label="Servings" disabled><button type="button" data-preview-action="more" aria-label="Increase servings">${recipePreviewIcon('plus')}</button></div></div>
                 <div class="recipe-preview-control"><span>Scale</span><div class="recipe-preview-segment" role="group" aria-label="Recipe scale">${[1,2,3].map(scale => `<button type="button" data-preview-scale="${scale}" aria-pressed="false">${scale}x</button>`).join('')}</div></div>
                 <div class="recipe-preview-control"><span>Text size</span><div class="recipe-preview-segment" role="group" aria-label="Recipe text size">${['smaller','normal','larger'].map((size,index) => `<button type="button" data-preview-size="${size}" aria-label="${size[0].toUpperCase()+size.slice(1)} text" aria-pressed="${size === 'normal'}">${['A−','A','A+'][index]}</button>`).join('')}</div></div>
@@ -576,7 +585,10 @@ function renderIntegratedRecipePreview(state) {
     input.title = input.disabled ? 'Set the base servings in Recipe Information to adjust servings.' : '';
     state.page.querySelectorAll('[data-preview-action="less"], [data-preview-action="more"]').forEach(button => { button.disabled = input.disabled; });
     const image = state.page.querySelector('[data-preview-image] img');
-    if (image) image.addEventListener('error', () => { image.hidden = true; });
+    if (image) {
+        image.addEventListener('error', () => { image.hidden = true; }, {once: true});
+        if (image.complete && !image.naturalWidth) image.hidden = true;
+    }
     updateSharedRatingControl(state.page.querySelector('[data-shared-rating-control]'), currentRecipeRating());
     setRecipeFavoriteButtonState(state.page.querySelector('[data-recipe-favorite]'), favorite);
     syncRecipePreviewOptions();
@@ -930,8 +942,9 @@ async function handleRecipePreviewClick(event) {
     if (button.hasAttribute('data-preview-rating')) {
         setRecipeRating(button.dataset.previewRating);
         state.draft.rating = currentRecipeRating();
-        updateSharedRatingControl(state.page.querySelector('[data-shared-rating-control]'), currentRecipeRating());
-        state.page.querySelector('[data-preview-rating="0"]').hidden = !currentRecipeRating();
+        updateSharedRatingControl(state.page.querySelector('[data-shared-rating-control]'), state.draft.rating);
+        state.page.querySelector('[data-preview-rating="0"]').hidden = !state.draft.rating;
+        state.page.querySelector('.recipe-preview-print-rating').innerHTML = recipePreviewPrintRatingHtml(state.draft.rating);
         return;
     }
     switch (button.dataset.previewAction) {
@@ -960,7 +973,9 @@ async function handleRecipePreviewClick(event) {
             syncRecipePreviewNotesDraft();
             break;
         case 'save-notes': if (!state.quick) return saveRecipePreviewNotes(); break;
-        case 'favorite': return toggleRecipeFavorite(button, event);
+        case 'favorite':
+            state.favoriteUpdate = toggleRecipeFavorite(button, event);
+            return state.favoriteUpdate;
         case 'less': case 'more': {
             const input = state.page.querySelector('#recipePreviewServings');
             input.value = Math.max(0.01, Number(input.value) + (button.dataset.previewAction === 'more' ? 1 : -1));
@@ -1111,6 +1126,11 @@ async function requestRecipePreviewPdf(state, signal, inline = false) {
         await state.pdfPreferences.sync();
         if (integratedRecipePreview !== state || signal?.aborted) return;
         if (state.accountChanged) throw new Error('Account changed. Reload this recipe before opening a PDF.');
+    }
+    // The PDF service reads the saved favorite, even when exporting a draft.
+    if (state.favoriteUpdate) {
+        await state.favoriteUpdate;
+        if (integratedRecipePreview !== state || signal?.aborted) return;
     }
     const payload = recipePreviewRequest(state);
     const response = await fetch('/api/recipe_preview/pdf', {

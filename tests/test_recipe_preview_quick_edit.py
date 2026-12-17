@@ -13,7 +13,8 @@ from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_
 
 
 def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
-                   instructions=None, equipment=None, ingredients=None, initial_cookbook=None, master_ingredients=None):
+                   instructions=None, equipment=None, ingredients=None, initial_cookbook=None, master_ingredients=None,
+                   cover_image=None):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     if master_ingredients:
         recipe_master_data_service.sync_recipe_master_records(
@@ -30,7 +31,7 @@ def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https:/
     if ingredients is None:
         ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
     seed_recipe(url, recipe_title="Corn Spoon Bread", description="Original", servings="12 servings",
-                ingredients=ingredients, nutrition=nutrition or {},
+                ingredients=ingredients, nutrition=nutrition or {}, cover_image=cover_image or {},
                 equipment=equipment or [{"equipment": "oven"}, {"equipment": "whisk"}],
                 instructions=instructions or [{"instruction": "Preheat oven.", "time": "5 min", "equipment_used": ["oven"]},
                                               {"instruction": "Mix ingredients."}], prep_time="5 min", cook_time="40 min")
@@ -216,6 +217,8 @@ def test_preview_pdf_options_sync_before_open_and_after_reconnection(monkeypatch
         await phone.goto(base + '/test-quick-edit#recipe-preview');
         await phone.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
         assert(await option(phone, 'print_bundle_info').isChecked());
+        assert(await option(phone, 'show_favorites_rating').isChecked());
+        await Promise.all([saved(page), option(page, 'show_favorites_rating').uncheck()]);
         await Promise.all([saved(page), option(page, 'print_bundle_info').uncheck()]);
         await Promise.all([saved(page), click('Combined')]);
 
@@ -227,10 +230,12 @@ def test_preview_pdf_options_sync_before_open_and_after_reconnection(monkeypatch
         });
         await openPdf(phone);
         assert.equal(exportRequest.options.print_bundle_info, false);
+        assert.equal(exportRequest.options.show_favorites_rating, false);
         assert.equal(exportRequest.options.combine_ingredients, true);
         assert.equal(await phone.locator('[data-ingredient-view=combined]').getAttribute('aria-pressed'), 'true');
         assert.equal(exportRequest.options.scale, 1);
         assert.equal(await option(phone, 'print_bundle_info').isChecked(), false);
+        assert.equal(await option(phone, 'show_favorites_rating').isChecked(), false);
 
         await phone.locator('[data-preview-action=options]').click();
         await phone.route(pattern, route => route.abort());
@@ -243,10 +248,83 @@ def test_preview_pdf_options_sync_before_open_and_after_reconnection(monkeypatch
         await page.evaluate(() => window.dispatchEvent(new Event('online')));
         await page.waitForFunction(() => document.querySelector('[data-preview-option=print_notes]').checked);
         assert.equal(await option(page, 'print_bundle_info').isChecked(), false);
+        assert.equal(await option(page, 'show_favorites_rating').isChecked(), false);
         assert.equal(await page.locator('#recipePreviewServings').inputValue(), '24');
         assert.equal(saves, 0);
         assert.deepEqual(await snapshot(), draft);
     """)
+
+
+def test_print_favorite_and_rating_follow_preview_without_saving_the_draft(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(6000);
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        const option = preview.getByLabel('Favorites & Rating', {exact:true});
+        const heart = preview.locator('.recipe-preview-print-heart');
+        const rating = preview.locator('.recipe-preview-print-rating');
+        const favorite = preview.locator('[data-recipe-favorite]');
+        const stars = preview.locator('[data-preview-rating="3"]');
+        const photo = preview.locator('[data-preview-image] img');
+        const checkPrint = async (showHeart, score, overPhoto = true) => {
+            assert(await heart.isHidden() && await rating.isHidden());
+            await page.emulateMedia({media:'print'});
+            assert.equal(await heart.isVisible(), showHeart);
+            if (showHeart) {
+                const badge = await heart.boundingBox();
+                if (overPhoto) {
+                    const image = await photo.boundingBox();
+                    assert(badge.x > image.x + image.width / 2 && badge.x + badge.width <= image.x + image.width);
+                    assert(badge.y >= image.y && badge.y + badge.height < image.y + image.height / 2);
+                } else {
+                    const title = await preview.locator('h1').boundingBox();
+                    assert(badge.x < title.x + title.width / 2 && Math.abs(badge.y - title.y) < 2);
+                }
+            }
+            assert.equal(await rating.isVisible(), Boolean(score));
+            if (score) assert.equal(await rating.innerText(), score + '/5');
+            assert(await favorite.isHidden() && await stars.isHidden());
+            await page.emulateMedia({media:'screen'});
+        };
+        await checkPrint(false, 0);
+        await stars.click();
+        await checkPrint(false, 3);
+
+        // Opening a PDF immediately after favoriting must wait for the saved state.
+        let release, payload;
+        const pending = new Promise(resolve => { release = resolve; });
+        await page.route(base + '/api/recipe_favorite', async route => {
+            await pending;
+            await route.fulfill({json:{ok:true, favorite:true}});
+        });
+        await page.route(base + '/api/recipe_preview/pdf', route => {
+            payload = route.request().postDataJSON();
+            return route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
+        });
+        await favorite.click();
+        const synced = page.waitForResponse(r => r.url().includes('/api/account/recipe-pdf-preferences'));
+        const opening = openPdf();
+        await synced;
+        assert.equal(payload, undefined);
+        release();
+        await opening;
+        assert.equal(payload.recipe.rating, 3);
+        assert.equal(payload.options.show_favorites_rating, true);
+        await checkPrint(true, 3);
+        await option.uncheck();
+        await checkPrint(false, 0);
+        assert.equal(await favorite.getAttribute('aria-pressed'), 'true');
+        assert.equal(await stars.getAttribute('aria-checked'), 'true');
+        await option.check();
+        await preview.locator('[data-preview-rating="0"]').click();
+        await checkPrint(true, 0);
+        await photo.evaluate(el => { el.src = 'data:image/png;base64,bm90YW5pbWFnZQ=='; });
+        await photo.waitFor({state:'hidden'});
+        await checkPrint(true, 0, false);
+        await preview.getByLabel('Recipe image', {exact:true}).uncheck();
+        await page.setViewportSize({width:390, height:844});
+        await checkPrint(true, 0, false);
+        assert.equal(saves, 0);
+    """, cover_image={"url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="})
 
 
 def test_pdf_popup_keeps_quick_edit_and_releases_the_viewer(monkeypatch, tmp_path):
@@ -441,6 +519,7 @@ def test_preview_native_print_and_mobile_pdf_handoff(monkeypatch, tmp_path):
 
         await click('Combined');
         await preview.getByLabel('Print Notes').check();
+        await preview.getByLabel('Favorites & Rating').uncheck();
         await preview.getByLabel('Recipe image').uncheck();
         await click('Larger text');
         await page.setViewportSize({width:390, height:844});
@@ -473,6 +552,7 @@ def test_preview_native_print_and_mobile_pdf_handoff(monkeypatch, tmp_path):
         assert.equal(requests.length, 1);
         assert(requests[0].options.combine_ingredients);
         assert(requests[0].options.print_notes);
+        assert.equal(requests[0].options.show_favorites_rating, false);
         assert(!requests[0].options.show_image);
         assert.equal(requests[0].options.text_size, 'larger');
         assert.equal(requests[0].options.scale, 2);
@@ -580,6 +660,11 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                 assert.equal(box.y, top);
                 assert.equal(await heading.locator('nav').isVisible(), !mobile);
                 assert.equal(await options.isVisible(), !mobile);
+                if (!mobile && !editing) {
+                    const rows = await options.locator('.recipe-preview-control').evaluateAll(controls =>
+                        controls.map(el => el.getBoundingClientRect().top));
+                    assert.equal(new Set(rows).size, 1, 'Adjustment controls split at ' + width);
+                }
                 assert(await heading.evaluate(el => el.scrollWidth <= el.clientWidth));
                 const actions = await heading.locator('button:visible').evaluateAll(buttons => buttons.map(button => {
                     const {y, width, height} = button.getBoundingClientRect();
@@ -889,7 +974,7 @@ def test_mobile_preview_options_keep_reading_position_and_draft(monkeypatch, tmp
         assert.equal(await scrollTop(), resizedPosition);
         await toggle.click();
         assert.equal(await panel.getByRole('button', {name:'Larger text'}).getAttribute('aria-pressed'), 'true');
-        for (const label of ['Recipe image', 'Nutrition', 'Print Bundle Info', 'Print Notes']) {
+        for (const label of ['Recipe image', 'Nutrition', 'Print Bundle Info', 'Print Notes', 'Favorites & Rating']) {
             const input = panel.getByLabel(label, {exact:true});
             const initial = await input.isChecked();
             await input.click();

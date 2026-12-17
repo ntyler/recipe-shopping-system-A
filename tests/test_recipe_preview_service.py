@@ -529,6 +529,26 @@ def test_pdf_visibility_text_size_and_escaping_preserve_projection(recipe, monke
     assert "200 kcal" in card.select_one(".recipe-preview-print-nutrition").get_text()
 
 
+@pytest.mark.parametrize("favorite, draft_rating, expected", [
+    (True, 3, 3), (False, 4, 4), (True, 0, 0), (False, None, 0), (True, "5", 5),
+])
+def test_pdf_personalization_uses_saved_favorite_and_draft_rating(recipe, monkeypatch, favorite, draft_rating, expected):
+    recipe.update(favorite=favorite, rating=2)
+    original = deepcopy(recipe)
+    model, options = capture_pdf_export(monkeypatch, {
+        "url": URL, "recipe": {"favorite": not favorite, "rating": draft_rating},
+    })["arguments"]
+    assert options["show_favorites_rating"] is True
+    card = shared_preview_card(model)
+    assert card.select_one("[data-recipe-favorite]")["aria-pressed"] == str(favorite).lower()
+    rating = card.select_one(".recipe-preview-print-rating")
+    assert rating.get_text(strip=True) == (f"{expected}/5" if expected else "")
+    assert len(rating.select("svg")) == (5 if expected else 0)
+    assert len(rating.select('svg:not([fill="none"])')) == expected
+    assert not rating.find("button")
+    assert recipe == original
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_print_bundle_info_controls_export_without_changing_projection(recipe, monkeypatch, enabled):
     response, resolved = preview.prepare_recipe_preview({
@@ -794,6 +814,7 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
                                     "original_text": "4 eggs", "quantity": "4", "optional": True})
     recipe.update(
         description="A soft corn bread with a buttery crust. Serve this warm from the oven as a side for family dinner.",
+        favorite=True, rating=3,
         servings="12 servings", prep_time="5 min", cook_time="40 min", total_time="45 min",
         cover_image={"url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="},
         meal_type="Dinner", cuisine_tags=["American"], dietary_preferences=["Dairy Free"],
@@ -822,7 +843,7 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
             source_markers.append(tm[4] * cm[0] + tm[5] * cm[2] + cm[4])
 
     text = page.extract_text(visitor_text=track_markers)
-    for label in ("Ingredients", "Equipment", "Instructions", "Nutrition", "330 mg"):
+    for label in ("3/5", "Ingredients", "Equipment", "Instructions", "Nutrition", "330 mg"):
         assert label in text
     # PDF extraction may join adjacent quantity, ingredient and preparation spans.
     ingredients = "".join(text.split("Ingredients", 1)[1].split("Equipment", 1)[0].split())
