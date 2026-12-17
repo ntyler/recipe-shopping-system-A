@@ -13,10 +13,11 @@ from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_
 
 
 def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
-                   instructions=None, equipment=None):
+                   instructions=None, equipment=None, ingredients=None):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
-    ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
+    if ingredients is None:
+        ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
     seed_recipe(url, recipe_title="Corn Spoon Bread", description="Original", servings="12 servings",
                 ingredients=ingredients, nutrition=nutrition or {},
                 equipment=equipment or [{"equipment": "oven"}, {"equipment": "whisk"}],
@@ -108,6 +109,7 @@ def test_preview_pdf_options_sync_before_download_and_after_reconnection(monkeyp
         await phone.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
         assert(await option(phone, 'print_bundle_info').isChecked());
         await Promise.all([saved(page), option(page, 'print_bundle_info').uncheck()]);
+        await Promise.all([saved(page), click('Combined')]);
 
         // The open phone tab must re-read the account before building the export payload.
         let exportRequest;
@@ -117,6 +119,8 @@ def test_preview_pdf_options_sync_before_download_and_after_reconnection(monkeyp
         });
         await Promise.all([phone.waitForEvent('download'), phone.locator('[data-preview-action=pdf]').click()]);
         assert.equal(exportRequest.options.print_bundle_info, false);
+        assert.equal(exportRequest.options.combine_ingredients, true);
+        assert.equal(await phone.locator('[data-ingredient-view=combined]').getAttribute('aria-pressed'), 'true');
         assert.equal(exportRequest.options.scale, 1);
         assert.equal(await option(phone, 'print_bundle_info').isChecked(), false);
 
@@ -622,6 +626,88 @@ def test_mobile_quick_edit_equipment_actions_stay_inline(monkeypatch, tmp_path):
     """, equipment=[{"equipment": name} for name in (
         "mixing bowl", "oven", "whisk", "Electric stand mixer with paddle attachment",
     )])
+
+
+def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypatch, tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
+    ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
+    butter = ingredients[7]
+    choice = butter["substitutions"][0]
+    choice["optional"] = False
+    butter["default_option_id"] = choice["alternative_id"]
+    butter["substitutions"].append({**choice, "ingredient": "egg", "original_text": "4 eggs",
+                                     "quantity": "4", "optional": True, "alternative_component_order": 1})
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        await render('1x');
+        const ingredients = preview.locator('.recipe-preview-ingredients');
+        const total = ingredients.locator('.recipe-preview-total');
+        const check = total.locator('[data-preview-choice-check]');
+        const sources = total.locator('.recipe-task-check');
+        const summary = total.locator('summary');
+        const butter = ingredients.locator('details[data-preview-choice]').first().locator('..');
+        const detailCheck = butter.locator(':scope > ul .recipe-task-check').last();
+        const mode = async name => {
+            const saved = page.waitForResponse(r => r.url().includes('/recipe-pdf-preferences?')
+                && r.request().method() === 'PATCH' && r.ok());
+            await click(name, ingredients);
+            await saved;
+        };
+        assert.equal(await ingredients.locator('[data-ingredient-view=detailed]').getAttribute('aria-pressed'), 'true');
+        await detailCheck.check();
+        await mode('Combined');
+        assert.match(await summary.innerText(), /6 eggs\s*2 required \+ 4 optional/);
+        assert(await check.evaluate(el => el.indeterminate));
+        await summary.press('Enter');
+        assert.equal(await sources.count(), 2);
+        assert(await sources.last().isChecked());
+        assert.match(await total.innerText(), /Standard ingredient/);
+        assert.match(await total.innerText(), /unsalted butter bundle/i);
+        await check.check();
+        assert.equal(await total.locator('.recipe-task-check:checked').count(), 2);
+        await mode('Detailed');
+        assert(await detailCheck.isChecked());
+        assert(await ingredients.locator(':scope > ul > li').nth(5).locator('input').isChecked());
+        await mode('Combined');
+        await check.uncheck();
+        assert.equal(await total.locator('.recipe-task-check:checked').count(), 0);
+        assert.equal(await snapshot(), draft);
+        await render('2x');
+        assert.match(await summary.innerText(), /12 eggs\s*4 required \+ 8 optional/);
+        await render('Quick Edit');
+        assert.equal(await total.count(), 0);
+        assert.equal(await ingredients.locator('[data-ingredient-view]').count(), 0);
+        await click('Edit ingredient', row('ingredient', 5));
+        await dialog.locator('[name=quantity]').fill('3');
+        await render('Done', dialog);
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        assert.equal(await snapshot(), draft);
+        assert.match(await summary.innerText(), /12 eggs/);
+        assert.equal(saves, 0);
+        await render('Quick Edit');
+        await click('Edit ingredient', row('ingredient', 5));
+        await dialog.locator('[name=quantity]').fill('3');
+        await render('Done', dialog);
+        await click('Save Changes');
+        await click('Save Without PDF', page);
+        await summary.waitFor();
+        assert.match(await summary.innerText(), /14 eggs/);
+        assert.equal(saves, 1);
+        await page.setViewportSize({width:390, height:844});
+        await page.reload();
+        await ready();
+        assert.match(await summary.innerText(), /7 eggs\s*3 required \+ 4 optional/);
+        await mode('Detailed');
+        await butter.locator('summary').click();
+        const changed = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
+        await butter.locator('[data-preview-choice-option]').first().check();
+        assert((await changed).ok());
+        await ready();
+        await mode('Combined');
+        assert.equal(await total.count(), 0);
+        assert.match(await ingredients.innerText(), /3\s*eggs/);
+        assert.doesNotMatch(await ingredients.innerText(), /unsalted butter/);
+    """, ingredients=ingredients)
 
 
 def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path):

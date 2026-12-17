@@ -6,7 +6,7 @@ from PushShoppingList.services import user_account_service as accounts
 
 
 URL = "/api/account/recipe-pdf-preferences?viewer_user_id="
-DEFAULTS = dict(show_image=True, show_nutrition=True, print_bundle_info=True, print_notes=False)
+DEFAULTS = dict(show_image=True, show_nutrition=True, print_bundle_info=True, print_notes=False, combine_ingredients=False)
 
 
 def test_pdf_preferences_are_private_and_versioned(monkeypatch, tmp_path):
@@ -17,7 +17,7 @@ def test_pdf_preferences_are_private_and_versioned(monkeypatch, tmp_path):
     app.secret_key = "test"
     app.register_blueprint(account_bp)
     phone, desktop = app.test_client(), app.test_client()
-    patch = {"revision": 0, "changes": {"print_bundle_info": False, "print_notes": True}}
+    patch = {"revision": 0, "changes": {"print_bundle_info": False, "print_notes": True, "combine_ingredients": True}}
     assert phone.get(URL + "a").status_code == 401
     with phone.session_transaction() as session:
         session.update(user_id="a", is_guest=True)

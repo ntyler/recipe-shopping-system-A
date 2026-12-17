@@ -537,8 +537,10 @@ def _validate_account_record(record: object) -> Mapping[str, object]:
     if "recipe_pdf_preferences" in record:
         settings = record["recipe_pdf_preferences"]
         keys = user_account_service.DEFAULT_RECIPE_PDF_PREFERENCES.keys()
-        if (set(settings) != keys | {"revision"} or type(settings["revision"]) is not int
-                or settings["revision"] < 1 or any(not isinstance(settings[key], bool) for key in keys)):
+        # Existing profiles predate the combined ingredients preference.
+        stored = set(settings) - {"revision"}
+        if (stored not in (keys, keys - {"combine_ingredients"}) or type(settings.get("revision")) is not int
+                or settings["revision"] < 1 or any(not isinstance(settings[key], bool) for key in stored)):
             raise _AccountShapeError("invalid_recipe_pdf_preferences")
     if "firebase_provider_ids" in record and any(
         not isinstance(item, str) for item in record["firebase_provider_ids"]

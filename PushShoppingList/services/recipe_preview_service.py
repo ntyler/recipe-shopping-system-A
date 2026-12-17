@@ -21,6 +21,7 @@ from PushShoppingList.services import cuisine_category_service
 from PushShoppingList.services import ingredient_type_service
 from PushShoppingList.services import recipe_edit_service
 from PushShoppingList.services import recipe_extract_service
+from PushShoppingList.services.recipe_ingredient_totals import combined_ingredients
 from PushShoppingList.services.ingredient_option_service import (
     IngredientOptionSelectionRequired,
     ingredient_requirements,
@@ -71,6 +72,7 @@ def preview_options(value, recipe=None):
         "show_image": value.get("show_image") is not False,
         "show_nutrition": value.get("show_nutrition") is not False,
         "print_bundle_info": value.get("print_bundle_info") is not False,
+        "combine_ingredients": value.get("combine_ingredients") is True,
         "print_notes": value.get("print_notes") is True,
         "text_size": size,
         "nutrition_mode": nutrition_mode,
@@ -444,6 +446,7 @@ def prepare_recipe_preview(payload):
         "favorite": bool(saved.get("favorite")),
         "rating": recipe.get("rating") or 0,
     }
+    view["combined_ingredients"] = combined_ingredients(view["ingredients"])
     resolved["cover_image"] = deepcopy(cover)
     resolved["instructions"] = instructions
     resolved["recipe_title"] = view["title"]
@@ -478,9 +481,10 @@ def prepare_recipe_preview_pdf_document(driver, view, options, renderer_source):
         renderer_source + """
         const model = arguments[0], options = arguments[1];
         const page = document.getElementById('recipePreviewPage');
-        page.querySelector('.recipe-preview-card').innerHTML = recipePreviewCardHtml(model);
+        page.querySelector('.recipe-preview-card').innerHTML = recipePreviewCardHtml(model, {combined: options.combine_ingredients});
         recipePreviewApplyPrintOptions(page, options, model);
         page.querySelectorAll('details[data-preview-choice]').forEach(details => { details.open = true; });
+        page.querySelectorAll('details[data-preview-total]').forEach(details => { details.open = options.print_bundle_info; });
         page.querySelectorAll('img').forEach(image => {
             image.loading = 'eager';
             image.addEventListener('error', () => { image.hidden = true; }, {once: true});

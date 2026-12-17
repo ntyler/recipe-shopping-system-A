@@ -43,7 +43,8 @@ def preview_shopping(monkeypatch, tmp_path):
     return recipe, load_records
 
 
-def test_add_preview_persists_draft_bundle_and_scale_only_on_shopping_instance(preview_shopping):
+@pytest.mark.parametrize("combined", [False, True])
+def test_add_preview_persists_draft_bundle_and_scale_only_on_shopping_instance(preview_shopping, combined):
     saved, load_records = preview_shopping
     original = deepcopy(saved)
     draft = deepcopy(saved)
@@ -53,7 +54,7 @@ def test_add_preview_persists_draft_bundle_and_scale_only_on_shopping_instance(p
     shopping_list_service.add_items(["butter", "canned cream-style corn"])
 
     result = recipe_preview_shopping_service.add_preview_to_shopping_list({
-        "url": saved["source_url"], "recipe": draft, "options": {"scale": 3},
+        "url": saved["source_url"], "recipe": draft, "options": {"scale": 3, "combine_ingredients": combined},
     })
 
     assert result["ok"] is True

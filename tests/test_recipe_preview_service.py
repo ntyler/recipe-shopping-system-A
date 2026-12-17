@@ -108,6 +108,66 @@ def recipe(monkeypatch):
     return value
 
 
+@pytest.mark.parametrize("left,right,expected", [
+    (("1/2", "cup"), ("1/4", "cups"), ("3/4", "cup")),
+    (("1", "cup"), ("8", "tbsp"), ("1 1/2", "cups")),
+    (("1", "tsp"), ("2", "teaspoons"), ("1", "tablespoon")),
+    (("1", "lb"), ("8", "oz"), ("1 1/2", "pounds")),
+    (("500", "g"), ("0.5", "kg"), ("1", "kilogram")),
+    (("1½", "cup"), ("1/4", "c"), ("1 3/4", "cups")),
+])
+def test_combined_exact_kitchen_measures(left, right, expected):
+    rows = [{"ingredient": name, "quantity": qty, "unit": unit}
+            for name, (qty, unit) in zip(["Flour", "flour"], [left, right])]
+    original = deepcopy(rows)
+    total, = preview.combined_ingredients(rows)
+    assert (total["quantity"], total["unit"]) == expected
+    assert [part["index"] for part in total["sources"]] == [0, 1]
+    assert rows == original
+
+
+def test_combined_preserves_unknown_amounts_distinct_identities_and_units():
+    rows = [{"ingredient": name, "quantity": "1", "unit": "cup"} for name in (
+        "salted butter", "unsalted butter", "whole egg", "egg whites", "baking soda", "baking powder",
+        "granulated sugar", "brown sugar", "fresh corn", "canned cream-style corn")]
+    rows += [{"ingredient": "fresh corn", "quantity": "2", "unit": "ounces"},
+             {"ingredient": "fresh corn", "quantity": None, "unit": "cup"},
+             {"ingredient": "fresh corn", "quantity": "1-2", "unit": "cup"}]
+    totals = preview.combined_ingredients(rows)
+    assert len(totals) == len(rows)
+    assert [item["quantity"] for item in totals[-3:]] == ["2", None, "1-2"]
+    optional, = preview.combined_ingredients([
+        {"ingredient": "scallions", "quantity": "2", "optional": True},
+        {"ingredient": "green onion", "quantity": "3", "ingredient_type_key": "optional"},
+    ])
+    assert optional["quantity"] == "5" and optional["optional"]
+    assert "required_amount" not in optional
+    standard, = preview.combined_ingredients([
+        {"ingredient": "butter", "optional": True, "ingredient_type_key": "main"},
+    ])
+    assert not standard["optional"]
+
+
+@pytest.mark.parametrize("scale", [1, 2, 3])
+def test_combined_totals_use_only_selected_scaled_components(recipe, scale):
+    recipe["ingredients"][0].update(ingredient="eggs", purchasable_item="large egg")
+    recipe["ingredients"][1]["substitutions"][1].update(quantity="4", optional=True)
+    original = deepcopy(recipe)
+    payload = {"url": URL, "options": {"scale": scale, "combine_ingredients": True}}
+    result = preview.build_recipe_preview(payload)
+    egg, butter = result["recipe"]["combined_ingredients"]
+    assert (egg["quantity"], egg["ingredient"], egg["buy_as_label"]) == (str(6 * scale), "eggs", "large egg")
+    assert egg["required_amount"] == str(2 * scale)
+    assert egg["optional_amount"] == str(4 * scale)
+    assert [row["index"] for row in egg["sources"]] == [0, 2]
+    assert butter["ingredient"] == "unsalted butter"
+    payload["ingredient_option_selections"] = {"butter-choice": "simple"}
+    egg, butter = preview.build_recipe_preview(payload)["recipe"]["combined_ingredients"]
+    assert egg["quantity"] == str(2 * scale) and "optional_amount" not in egg
+    assert butter["ingredient"] == "butter"
+    assert recipe == original
+
+
 def test_projection_resolves_complete_bundle_without_duplicate_or_invented_amounts(recipe):
     original = deepcopy(recipe)
     result = preview.build_recipe_preview({"url": URL, "options": {"scale": 2}})
@@ -698,7 +758,8 @@ def test_pdf_executes_only_repository_renderer_with_authoritative_projection(rec
 
 
 @pytest.mark.skipif(os.getenv("AI_PANTRY_TEST_PDF") != "1", reason="Requires the Chrome PDF renderer")
-def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp_path):
+@pytest.mark.parametrize("combined,details", [(False, True), (True, True), (True, False)])
+def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp_path, combined, details):
     from PyPDF2 import PdfReader
 
     monkeypatch.setenv("RECIPE_PDF_TEMP_DIR", str(tmp_path))
@@ -729,7 +790,8 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
                    "cholesterol": "55 mg", "fiber": "2 g", "sugar": "10 g", "sodium": "330 mg"},
     )
     original = deepcopy(recipe)
-    stream, _ = preview.create_recipe_preview_pdf({"url": URL})
+    stream, _ = preview.create_recipe_preview_pdf({"url": URL, "options": {
+        "combine_ingredients": combined, "print_bundle_info": details}})
     page, = PdfReader(stream).pages
     assert (page.mediabox.width, page.mediabox.height) == (612, 792)
     text = page.extract_text()
@@ -737,9 +799,17 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
         assert label in text
     # PDF extraction may join adjacent quantity, ingredient and preparation spans.
     ingredients = "".join(text.split("Ingredients", 1)[1].split("Equipment", 1)[0].split())
-    assert "1/2cupbutter(melted)unsaltedbutter4egg(Optional)" in ingredients
-    assert "1cupfreshorfrozencorn1cupcornfreshcuminonion" in ingredients
-    assert ingredients.count("unsaltedbutter") == ingredients.count("cumin") == 1
+    if combined:
+        assert "6eggs2required+4optional" in ingredients
+        assert ("Standardingredient" in ingredients) == details
+        assert ("4eggs(Optional)" in ingredients) == details
+        assert "1/2cupbutter(melted)" not in ingredients
+        assert "unsaltedbutter" in ingredients
+    else:
+        assert "1/2cupbutter(melted)unsaltedbutter4egg(Optional)" in ingredients
+        assert "1cupfreshorfrozencorn1cupcornfreshcuminonion" in ingredients
+        assert ingredients.count("unsaltedbutter") == 1
+    assert ingredients.count("cumin") == 1
     assert recipe == original
 
 

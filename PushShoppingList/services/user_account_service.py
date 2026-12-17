@@ -177,6 +177,7 @@ DEFAULT_RECIPE_PDF_PREFERENCES = {
     "show_image": True,
     "show_nutrition": True,
     "print_bundle_info": True,
+    "combine_ingredients": False,
     "print_notes": False,
 }
 
@@ -2187,7 +2188,7 @@ def update_user_profile(
 
 
 def recipe_pdf_preferences(user_id, patch=None):
-    """Read or conditionally update just this account's four print options."""
+    """Read or conditionally update this account's preview and print options."""
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
     if not user:
