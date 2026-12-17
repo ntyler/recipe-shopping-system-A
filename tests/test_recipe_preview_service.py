@@ -883,6 +883,12 @@ def test_routes_return_projection_and_pdf_and_validation_errors(recipe, monkeypa
     assert "attachment" in exported.headers["Content-Disposition"]
     assert 'filename="Preview fixture - AI Pantry.pdf"' in exported.headers["Content-Disposition"]
     assert exported.data.startswith(b"%PDF-")
+    inline = client.post("/api/recipe_preview/pdf", json={"url": URL},
+                         headers={"X-Recipe-PDF-Disposition": "inline"})
+    assert inline.data == exported.data
+    assert inline.mimetype == "application/pdf"
+    assert inline.cache_control.private and inline.cache_control.no_store
+    assert inline.headers["Content-Disposition"] == 'inline; filename="Preview fixture - AI Pantry.pdf"'
 
 
 def test_pdf_route_preserves_recipe_name_spaces_and_removes_filename_path_characters(recipe, monkeypatch):

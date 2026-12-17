@@ -1,3 +1,4 @@
+import {ingredientDialog} from './recipe-preview-ingredient.js';
 import {action, setInput, dialog, input, area, select, suggestions} from './recipe-preview-edit-controls.js';
 import {setupNutritionEditing} from './recipe-preview-nutrition.js';
 import {assignment, editAssignment} from './recipe-preview-cookbook.js';
@@ -306,59 +307,6 @@ function editIngredient(row, refresh) {
         const result = row ? editableIngredient(row,item) : addRecipeIngredientRow(item);
         if (data.choices) editChoices(result, refresh, item);
         else refresh();
-    });
-}
-
-function ingredientDialog(title, item, apply, {component = false, bundleName = ''} = {}) {
-    const units = [...recipeIngredientUnitRegistry().units.map(unit => unit.name), ...recipeIngredientCustomUnitNames()];
-    const optional = recipeIngredientIsOptional(item);
-    return dialog(title, bundleName
-        + input('Ingredient','ingredient',item.ingredient,'required list="quick-ingredients" autocomplete="off"')
-        + '<datalist id="quick-ingredients"></datalist><div class="quick-grid">'
-        + input('Quantity','quantity',item.quantity) + input('Unit','unit',item.unit,'list="quick-units"') + '</div>'
-        + suggestions('quick-units', units)
-        + input('Preparation','preparation',item.preparation) + input('Notes','notes',item.notes)
-        + (component
-            ? `<label class="quick-check"><input type="checkbox" name="optional" ${optional ? 'checked' : ''}>Optional ingredient</label>`
-            : '<label class="quick-check"><input type="checkbox" name="choices">Add alternative bundles</label>'),
-    data => {
-        const name = data.ingredient.trim();
-        if (!name) return 'Enter an ingredient name.';
-        if (data.quantity && recipeEditorNumericExpressionIsMalformed(data.quantity)) return 'Enter a valid quantity.';
-        if (item.ingredient && name !== item.ingredient) {
-            for (const key of ['ingredient_id','canonical_ingredient','purchase_group','ingredient_image_url',
-                'ingredient_image_generated_at','ingredient_image_prompt','food_review']) delete item[key];
-            Object.assign(item,{parsed_name:name,normalized_name:name,master_normalized_name:name,purchasable_item:name});
-        }
-        if (item.quantity !== data.quantity) item.quantity_text = '';
-        if (item.unit !== data.unit) { item.unit_id = ''; item.unit_raw = data.unit.trim(); }
-        Object.assign(item, {ingredient:name, quantity:data.quantity.trim(), base_quantity:data.quantity.trim(),
-            unit:data.unit.trim(), base_unit:data.unit.trim(), preparation:data.preparation.trim(), notes:data.notes.trim()});
-        if (component) {
-            item.optional = Boolean(data.optional);
-            if (item.optional !== optional) item.section = item.optional ? 'optional' : 'main';
-            canonicalRecipeIngredientAmountForSave(item);
-        }
-        return apply(data);
-    }, form => {
-        const control = form.elements.ingredient;
-        let timer;
-        control.oninput = () => {
-            clearTimeout(timer);
-            const search = control.value.trim().slice(0,80);
-            if (!search) return;
-            timer = setTimeout(async () => {
-                if (!control.isConnected) return;
-                try {
-                    const response = await fetch(masterDataViewerUrl('/api/master-data/ingredients/options', {search,limit:'20'}));
-                    if (!response.ok) return;
-                    const result = await response.json();
-                    if (control.isConnected && search === control.value.trim()) {
-                        form.querySelector('datalist').replaceChildren(...(result.ingredients || []).map(it => new Option(it.name || it.normalized_name)));
-                    }
-                } catch { /* A custom ingredient can always be entered. */ }
-            }, 250);
-        };
     });
 }
 

@@ -37,6 +37,22 @@ def save_payload(record, **changes):
             'store_section': record['store_section'], **changes}
 
 
+def test_recipe_master_link_and_refresh_respect_owner_and_exact_id(editor_app):
+    record_id = tomato()['id']
+    other_id = md.master_record_for_name('ingredients', 'user-b', 'Garlic')['id']
+    with editor_app.test_client() as client:
+        sign_in(client, 'user-a')
+        link = '/admin/master-data/ingredients?edit_ingredient_id='
+        page = client.get(f'{link}{record_id}&page=20&search=outdated')
+        assert page.status_code == 200
+        rows = BeautifulSoup(page.data, 'html.parser').select('[data-ingredient-master-row]')
+        assert [row['data-master-record-id'] for row in rows] == [str(record_id)]
+        record = client.get(f'/api/master-data/ingredients/{record_id}/editor').get_json()['record']
+        assert record['id'] == record_id
+        for invalid_id in (other_id, 'missing', f'{record_id}e0'):
+            assert client.get(f'{link}{invalid_id}').status_code == 404
+
+
 def test_inline_row_uses_compact_alias_manager_and_real_scoped_context(editor_app):
     record = tomato()
     with editor_app.test_client() as client:

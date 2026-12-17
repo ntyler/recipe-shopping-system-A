@@ -4747,7 +4747,8 @@ def api_recipe_preview_pdf_route():
         }), 503
     filename_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", str(title or "")).strip(" .") or "Recipe"
     response = send_file(
-        content, mimetype="application/pdf", as_attachment=True,
+        content, mimetype="application/pdf",
+        as_attachment=request.headers.get("X-Recipe-PDF-Disposition") != "inline",
         download_name=f"{filename_title} - AI Pantry.pdf", max_age=0,
     )
     response.headers["Cache-Control"] = "private, no-store"

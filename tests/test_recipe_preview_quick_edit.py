@@ -6,15 +6,20 @@ from urllib.parse import urlencode
 from flask import redirect, session
 
 from PushShoppingList.app import create_app
-from PushShoppingList.services import cookbook_service, recipe_edit_service
+from PushShoppingList.services import cookbook_service, recipe_edit_service, recipe_master_data_service
 from PushShoppingList.services.ingredient_option_service import ingredient_requirement, resolve_ingredient_requirements
 from test_ingredient_image_lightbox import run_browser
 from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_save_storage, seed_recipe
 
 
 def run_quick_edit(monkeypatch, tmp_path, scenario, nutrition=None, url="https://example.test/quick-edit",
-                   instructions=None, equipment=None, ingredients=None, initial_cookbook=None):
+                   instructions=None, equipment=None, ingredients=None, initial_cookbook=None, master_ingredients=None):
     configure_recipe_save_storage(monkeypatch, tmp_path)
+    if master_ingredients:
+        recipe_master_data_service.sync_recipe_master_records(
+            "https://example.test/ingredient-options", user_id=RECIPE_SAVE_TEST_USER_ID,
+            recipe_data={"ingredients": [{"ingredient": name, "store_section": "Produce"} for name in master_ingredients]},
+        )
     if initial_cookbook:
         monkeypatch.setattr(cookbook_service, "COOKBOOKS_FILE", tmp_path / "cookbooks.json")
         monkeypatch.setattr(recipe_edit_service, "cookbook_recipe_assignment_for_url",
@@ -51,6 +56,104 @@ def test_preview_quick_edit_cancel_and_save(monkeypatch, tmp_path):
     assert saved["recipe_notes"][0]["items"] == ["Serve warm."]
 
 
+def test_quick_ingredient_master_link_and_advanced_draft(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(6000);
+        await click('Edit ingredient', row('ingredient'));
+        const name = dialog.locator('[name=ingredient]');
+        const open = dialog.getByRole('button', {name:'Open master ingredient'});
+        const picker = dialog.locator('#recipeIngredientMasterMenu');
+        await name.click();
+        await picker.getByRole('option', {name:/yellow cornmeal/i}).waitFor();
+        await name.fill('white corn');
+        assert(await open.isDisabled());
+        await picker.getByRole('option', {name:/white cornmeal/i}).waitFor();
+        await name.press('ArrowDown');
+        await name.press('Enter');
+        assert.equal(await name.inputValue(), 'white cornmeal');
+        assert.equal(await dialog.locator('[name=quantity]').inputValue(), '3/4');
+        await dialog.locator('[name=quantity]').fill('3');
+        const [tab] = await Promise.all([page.waitForEvent('popup'), open.click()]);
+        const record = tab.locator('[data-ingredient-master-row]');
+        await record.waitFor();
+        const id = new URL(tab.url()).searchParams.get('edit_ingredient_id');
+        assert(id);
+        assert.equal(await record.getAttribute('data-master-record-id'), id);
+        assert.equal(await record.locator('[data-ingredient-row-name]').inputValue(), 'white cornmeal');
+        await tab.setViewportSize({width:390, height:844});
+        await tab.reload();
+        await record.locator('[data-ingredient-row-name]').fill('fine white cornmeal');
+        const refresh = page.waitForResponse(r => new URL(r.url()).pathname === '/api/master-data/ingredients/' + id + '/editor');
+        await record.locator('[data-ingredient-row-save]').click();
+        assert((await refresh).ok());
+        await page.waitForFunction(() =>
+            document.querySelector('dialog.preview-edit-dialog [name=ingredient]').value === 'fine white cornmeal');
+        await tab.close();
+        await click('Advanced Edit', dialog);
+        const advanced = page.locator('.quick-ingredient-stage [data-recipe-ingredient-edit-panel][open]');
+        await advanced.locator('[data-field=size]').first().fill('large');
+        await advanced.locator('[data-field=notes]').first().fill('Leave to cool');
+        await click('Apply Changes', advanced);
+        await advanced.waitFor({state:'hidden'});
+        assert.equal(await dialog.locator('[name=notes]').inputValue(), 'Leave to cool');
+        assert.equal(await dialog.locator('[name=quantity]').inputValue(), '3');
+        assert.deepEqual(await snapshot(), draft);
+        await render('Done', dialog);
+        assert.match(await row('ingredient').innerText(), /white cornmeal/);
+        assert.equal(saves, 0);
+        await click('Save Changes');
+        await click('Save Without PDF', page);
+        await preview.locator('[data-preview-action="edit"]:visible').waitFor();
+        await ready();
+        assert.equal(saves, 1);
+        await page.reload();
+        await ready();
+        await render('Quick Edit');
+        await click('Edit ingredient', row('ingredient'));
+        assert.equal(await name.evaluate(field => field.recipeIngredientDraft.id()), id);
+    """, master_ingredients=['yellow cornmeal', 'white cornmeal'])
+    first = saved['ingredients'][0]
+    assert first['ingredient'] == 'fine white cornmeal'
+    assert first['quantity'] == '3'
+    assert first['size'] == 'large'
+    assert first['notes'] == 'Leave to cool'
+    assert saved['description'] == 'Earlier editor draft'
+
+
+def test_phone_ingredient_picker_and_advanced_cancel(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(6000);
+        await page.setViewportSize({width:375, height:812});
+        await click('Edit ingredient', row('ingredient'));
+        const name = dialog.locator('[name=ingredient]');
+        const picker = dialog.locator('#recipeIngredientMasterMenu');
+        const open = dialog.getByRole('button', {name:'Open master ingredient'});
+        await name.fill('cornmeal');
+        const choice = picker.getByRole('option', {name:/white cornmeal/i});
+        await choice.waitFor();
+        const box = await picker.boundingBox();
+        assert(box.x >= 0 && box.x + box.width <= 375);
+        await choice.click();
+        assert(await open.isEnabled());
+        await click('Advanced Edit', dialog);
+        const advanced = page.locator('.quick-ingredient-stage [data-recipe-ingredient-edit-panel][open]');
+        await advanced.locator('[data-field=notes]').first().fill('Discard me');
+        await click('Cancel', advanced);
+        await click('Discard Changes', advanced);
+        await advanced.waitFor({state:'hidden'});
+        assert.equal(await name.inputValue(), 'white cornmeal');
+        assert.equal(await dialog.locator('[name=notes]').inputValue(), '');
+        await name.fill('unlisted ingredient');
+        assert(await open.isDisabled());
+        await name.press('Escape');
+        assert(await dialog.isVisible());
+        await click('Cancel', dialog);
+        assert.match(await row('ingredient').innerText(), /yellow cornmeal/);
+        assert.deepEqual(await snapshot(), draft);
+        assert.equal(saves, 0);
+    """, master_ingredients=['yellow cornmeal', 'white cornmeal'])
+
+
 def test_legacy_desktop_bundle_flag_is_not_an_account_opt_out(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         await render('Cancel', preview.locator('.recipe-preview-heading'));
@@ -71,10 +174,9 @@ def test_legacy_desktop_bundle_flag_is_not_an_account_opt_out(monkeypatch, tmp_p
             exports.push(route.request().postDataJSON());
             return route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
         });
-        const download = () => Promise.all([page.waitForEvent('download'), click('Download PDF')]);
-        await download();
+        await openPdf();
         await preview.locator('details[data-preview-choice] summary').first().click();
-        await download();
+        await openPdf();
         assert.equal(exports[0].options.print_bundle_info, true);
         assert.deepEqual(exports[0], exports[1]);
         assert(Object.keys(exports[0].ingredient_option_selections).length);
@@ -86,14 +188,14 @@ def test_legacy_desktop_bundle_flag_is_not_an_account_opt_out(monkeypatch, tmp_p
             && r.request().method() === 'PATCH' && r.ok());
         await bundle.uncheck();
         await saved;
-        await download();
+        await openPdf();
         assert.equal(exports[2].options.print_bundle_info, false);
-        assert.match(await preview.locator('#recipePreviewStatus').textContent(), /without bundle details/);
+        assert.match(await preview.locator('.recipe-pdf-status').textContent(), /without bundle details/);
         assert.equal(saves, 0);
     """)
 
 
-def test_preview_pdf_options_sync_before_download_and_after_reconnection(monkeypatch, tmp_path):
+def test_preview_pdf_options_sync_before_open_and_after_reconnection(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         await render('Cancel', preview.locator('.recipe-preview-heading'));
         const endpoint = base + '/api/account/recipe-pdf-preferences';
@@ -123,7 +225,7 @@ def test_preview_pdf_options_sync_before_download_and_after_reconnection(monkeyp
             exportRequest = route.request().postDataJSON();
             return route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
         });
-        await Promise.all([phone.waitForEvent('download'), phone.locator('[data-preview-action=pdf]').click()]);
+        await openPdf(phone);
         assert.equal(exportRequest.options.print_bundle_info, false);
         assert.equal(exportRequest.options.combine_ingredients, true);
         assert.equal(await phone.locator('[data-ingredient-view=combined]').getAttribute('aria-pressed'), 'true');
@@ -144,6 +246,161 @@ def test_preview_pdf_options_sync_before_download_and_after_reconnection(monkeyp
         assert.equal(await page.locator('#recipePreviewServings').inputValue(), '24');
         assert.equal(saves, 0);
         assert.deepEqual(await snapshot(), draft);
+    """)
+
+
+def test_pdf_popup_keeps_quick_edit_and_releases_the_viewer(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(8000);
+        const requests = [], downloads = [], tabs = [];
+        page.on('download', d => downloads.push(d));
+        page.on('popup', tab => tabs.push(tab));
+        const button = preview.getByRole('button', {name:'Open PDF', exact:true});
+        const status = preview.locator('.recipe-pdf-status');
+        const content = page.locator('#appContent');
+        const blocked = Promise.withResolvers();
+        const started = Promise.withResolvers();
+        await page.route(base + '/api/recipe_preview/pdf', async route => {
+            requests.push(route.request().postDataJSON());
+            assert.equal(route.request().headers()['x-recipe-pdf-disposition'], 'inline');
+            started.resolve();
+            await blocked.promise;
+            return route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
+        });
+        await click('Edit ingredient', row('ingredient'));
+        await dialog.locator('[name=quantity]').fill('3');
+        await render('Done', dialog);
+        await row('ingredient').locator('.recipe-task-check').check();
+        await row('equipment').locator('.recipe-task-check').check();
+        await preview.locator('details[data-preview-choice] summary').first().click();
+        await page.evaluate(() => {
+            window.revoked = [];
+            const revoke = URL.revokeObjectURL;
+            URL.revokeObjectURL = url => { revoked.push(url); revoke(url); };
+        });
+        await content.evaluate(el => {el.scrollTop = 250;});
+        const position = () => page.evaluate(() => ({
+            url:location.href, history:history.length, top:document.getElementById('appContent').scrollTop,
+            open:[...document.querySelectorAll('#recipePreviewPage details')].map(d=>d.open),
+            checked:[...document.querySelectorAll('#recipePreviewPage input:checked')].map(el=>el.outerHTML)
+        }));
+        const before = await position();
+        assert(before.top > 0);
+        const [pdf] = await Promise.all([page.waitForEvent('popup'),button.click()]);
+        await started.promise;
+        assert.equal(await pdf.evaluate(()=>window.opener), null);
+        assert.match(await pdf.locator('body').innerText(), /Preparing PDF/);
+        assert(await button.isDisabled());
+        await button.evaluate(el=>el.click());
+        blocked.resolve();
+        await pdf.waitForURL(/^blob:/, {waitUntil:'commit'});
+        await status.filter({hasText:'PDF opened in a new tab.'}).waitFor();
+        assert.equal(tabs.length, 1);
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].recipe.ingredients[0].quantity, '3');
+        assert.equal(requests[0].options.scale, 1, 'Quick Edit displays base quantities');
+        assert(Object.keys(requests[0].ingredient_option_selections).length);
+        const url = pdf.url();
+        assert(!await page.evaluate(url => revoked.includes(url), url));
+        await pdf.close();
+        await page.waitForFunction(url => revoked.includes(url), url);
+        assert.deepEqual(await position(), before);
+        assert(await preview.getByRole('button', {name:'Save Changes', exact:true}).isVisible());
+        assert.match(await row('ingredient').innerText(), /3 cup/);
+        assert(await button.isEnabled());
+        assert.equal(downloads.length, 0);
+        assert.equal(saves, 0);
+    """)
+
+
+def test_pdf_popup_blocked_download_and_retry(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(8000);
+        await page.setViewportSize({width:375,height:812});
+        const downloads = [], tabs = [];
+        page.on('download', d => downloads.push(d));
+        page.on('popup', tab => tabs.push(tab));
+        const sheet = page.getByRole('dialog', {name:'Recipe PDF'});
+        const button = preview.locator('[data-preview-action=pdf]');
+        const notice = preview.locator('.recipe-pdf-status');
+        let requests = 0;
+        await page.route(base + '/api/recipe_preview/pdf', route => {
+            requests++;
+            if (requests === 2) return route.fulfill({status:503,json:{error:'Rendering failed'}});
+            if (requests === 3) return route.fulfill({contentType:'application/pdf',body:'invalid'});
+            return route.fulfill({contentType:'application/pdf',body:'%PDF-test'});
+        });
+        await page.evaluate(()=>{window.realOpen = window.open; window.open = () => null;});
+        await button.click();
+        await sheet.getByText(/Your browser blocked/).waitFor();
+        const link = sheet.getByRole('link', {name:'Open PDF', exact:true});
+        assert.equal(await link.getAttribute('target'), '_blank');
+        assert.equal(await link.getAttribute('rel'), 'noopener');
+        assert.match(await link.getAttribute('href'), /^blob:/);
+        assert.equal(await notice.textContent(), '');
+        assert.equal(tabs.length, 0);
+        assert.equal(downloads.length, 0);
+        const [download] = await Promise.all([
+            page.waitForEvent('download'), sheet.getByRole('link', {name:'Download PDF'}).click()
+        ]);
+        assert.equal(download.suggestedFilename(), 'Corn Spoon Bread - AI Pantry.pdf');
+        assert.equal(requests, 1);
+        await click('Cancel',sheet);
+        await page.evaluate(()=>{window.open = window.realOpen;});
+        await button.click();
+        await sheet.getByText('Rendering failed').waitFor();
+        assert.equal(await notice.textContent(), '');
+        assert(await link.isHidden());
+        await click('Retry',sheet);
+        await sheet.getByText(/No printable PDF/).waitFor();
+        await click('Retry',sheet);
+        await notice.filter({hasText:'PDF opened in a new tab.'}).waitFor();
+        assert.equal(requests,4);
+        assert.equal(tabs.length,3);
+        assert(tabs[0].isClosed() && tabs[1].isClosed());
+        await tabs[2].close();
+        assert.equal(downloads.length,1);
+        assert.equal(saves,0);
+        assert.deepEqual(await snapshot(),draft);
+    """)
+
+
+def test_pdf_popup_cancellation_and_viewer_unavailable(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(8000);
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        const button = preview.locator('[data-preview-action=pdf]');
+        const tabs = [], downloads = [];
+        page.on('popup', p => tabs.push(p));
+        page.on('download', d => downloads.push(d));
+        const pending = Promise.withResolvers(), release = Promise.withResolvers();
+        let requests = 0;
+        await page.route(base + '/api/recipe_preview/pdf', async route => {
+            if (++requests === 2) {
+                pending.resolve();
+                await release.promise;
+            }
+            await route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
+        });
+        await page.evaluate(()=>Object.defineProperty(navigator,'pdfViewerEnabled',{configurable:true, value:false}));
+        await button.click();
+        const sheet = page.getByRole('dialog', {name:'Recipe PDF'});
+        await sheet.getByText(/supported viewer/).waitFor();
+        assert(await sheet.getByRole('link',{name:'Download PDF'}).isVisible());
+        assert.equal(tabs.length,0);
+        assert.equal(downloads.length,0);
+        await click('Cancel',sheet);
+        await page.evaluate(()=>{delete navigator.pdfViewerEnabled;});
+        const [tab] = await Promise.all([page.waitForEvent('popup'),button.click()]);
+        await pending.promise;
+        const closed = tab.waitForEvent('close');
+        await click('Back to Editor');
+        await closed;
+        release.resolve();
+        await preview.waitFor({state:'detached'});
+        assert.equal(requests,2);
+        assert.equal(tabs.length,1);
+        assert.equal(saves,0);
     """)
 
 
@@ -231,8 +488,9 @@ def test_preview_native_print_and_mobile_pdf_handoff(monkeypatch, tmp_path):
         assert.equal(downloads.length, 0);
         await page.keyboard.press('Escape');
         await sheet.waitFor({state:'hidden'});
-        await Promise.all([page.waitForEvent('download'), click('Download PDF')]);
-        assert.deepEqual(requests[1], requests[0], 'Printing and downloading use the same recipe projection');
+        await openPdf();
+        assert.equal(downloads.length, 0);
+        assert.deepEqual(requests[1], requests[0], 'Printing and viewing use the same recipe projection');
         assert.equal(saves, 0);
     """)
 
@@ -331,8 +589,9 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                 }));
                 assert.deepEqual(actions.map(a => a.name), ['AI Tools', 'Back to Editor',
                     ...(editing ? ['Cancel', 'Save Changes'] : ['Quick Edit']),
-                    ...(mobile ? ['Preview Options'] : []), 'Download PDF', 'Print']);
-                assert(actions.every(a => a.name === a.title && a.label === !mobile));
+                    ...(mobile ? ['Preview Options'] : []), 'Open PDF', 'Print']);
+                assert(actions.every(a => a.title === (a.name === 'Open PDF' ? 'Open recipe PDF in a new tab' : a.name)
+                    && a.label === !mobile));
                 assert(actions.every(a => a.y === actions[0].y), 'Toolbar wrapped at ' + width);
                 if (mobile) {
                     assert(box.height >= 52 && box.height <= 60);
@@ -1174,6 +1433,14 @@ const assert = require('node:assert/strict');
             await ready();
         };
         const snapshot = () => page.evaluate(() => recipeEditorCurrentSaveSnapshot());
+        const openPdf = async (source = page) => {
+            const button = source.locator('[data-preview-action=pdf]');
+            const [tab] = await Promise.all([source.waitForEvent('popup', {timeout:6000}), button.click()]);
+            await tab.waitForURL(/^blob:/, {waitUntil:'commit', timeout:8000});
+            await source.locator('.recipe-pdf-status').filter({hasText:'PDF opened in a new tab'}).waitFor({timeout:6000});
+            assert(await button.isEnabled());
+            await tab.close();
+        };
         await page.goto(base + '/test-quick-edit');
         await page.locator('#recipeEditIngredientCount').filter({hasText: /\(10\)/}).waitFor();
         await page.locator('[data-recipe-edit-tab="recipeinformation"]').click();

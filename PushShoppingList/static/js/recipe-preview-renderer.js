@@ -1,4 +1,4 @@
-/* One recipe template for the live preview, browser Print, and Download PDF.
+/* One recipe template for the live preview, browser Print, and Open PDF.
  * Pure markup helpers deliberately have no dependency on the mounted editor.
  * The PDF service executes this trusted asset with its validated preview model.
  */
@@ -24,6 +24,7 @@ function recipePreviewIcon(name) {
         chevronUp: '<path d="m6 15 6-6 6 6"/>',
         print: '<path d="M6 9V3h12v6M6 18H3V9h18v9h-3M6 14h12v7H6z"/><path d="M17 12h1"/>',
         pdf: '<path d="M14 2H5v20h14V7zM14 2v6h5M8 12h8M8 16h8"/>',
+        external: '<path d="M6 18 18 6M7 6h11v11"/>',
         plus: '<path d="M12 5v14M5 12h14"/>',
         minus: '<path d="M5 12h14"/>',
         clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v5l3 2M9 2h6M12 2v3"/>',

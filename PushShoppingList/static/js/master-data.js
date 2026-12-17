@@ -1526,6 +1526,12 @@
                 throw new Error(result.message || result.error || 'The ingredient could not be saved.');
             }
             saved = true; const record = result.result;
+            try {
+                window.localStorage.setItem(INGREDIENT_MASTER_DATA_VERSION_STORAGE_KEY,
+                    `${row.dataset.masterRecordId}:${Date.now()}`);
+            } catch (error) {
+                console.debug('Unable to notify other tabs about the ingredient change.', error);
+            }
             row.ingredientOriginal = {name: record.name, normalized_name: record.normalized_name, store_section: record.store_section, aliases: record.aliases.slice().sort(), image_url: record.image_url};
             // Keep the saved values authoritative even if the follow-up table request fails.
             for (const key of ['name', 'normalized_name', 'store_section']) row.querySelector(`[name="${key}"]`).value = record[key];
@@ -5998,6 +6004,18 @@
         initMasterDataThumbnailSizeControls();
         initMasterDataImageLightbox();
         initIngredientRegistry();
+        const editId = new URLSearchParams(location.search).get('edit_ingredient_id');
+        if (editId && /^[1-9]\d*$/.test(editId)) {
+            const row = document.querySelector(`[data-ingredient-master-row][data-master-record-id="${editId}"]`);
+            if (!row) {
+                ingredientStatus('The linked ingredient is unavailable in these results.', true);
+            } else if (editIngredientRow(row)) {
+                requestAnimationFrame(() => {
+                    row.querySelector('[data-ingredient-mobile-toggle][aria-expanded="false"]')?.click();
+                    row.scrollIntoView({block: 'center'});
+                });
+            }
+        }
         initMasterDataIngredientMerge();
         initMasterDataDuplicateReview();
         initMiscReviewReferenceDialog();

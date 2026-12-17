@@ -1361,7 +1361,17 @@ def master_data_context(record_type, scope_info=None):
         "unused_count": 0,
     }
     available_user_ids = []
-    if status["exists"]:
+    if record_type == "ingredients" and "edit_ingredient_id" in request.args:
+        # An exact link from a recipe must work even beyond the first page.
+        rows = recipe_master_data.list_master_records(
+            "ingredients", record_id=request.args["edit_ingredient_id"],
+            user_id=scope_info["user_id"], include_all_users=scope_info["include_all_users"],
+        )
+        if not rows:
+            abort(404, description="Ingredient record was not found.")
+        total_count = page = 1
+        offset = 0
+    elif status["exists"]:
         rows = config["list_func"](
             user_id=scope_info["user_id"],
             search=search,

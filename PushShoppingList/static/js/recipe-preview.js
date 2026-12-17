@@ -96,7 +96,7 @@ function bindRecipePdfPreferences(state) {
             notice.textContent = '';
         }).catch(() => {
             notice.textContent = state.accountChanged
-                ? 'Account changed. Reload this recipe before downloading.'
+                ? 'Account changed. Reload this recipe before opening a PDF.'
                 : 'Using PDF options from this browser. Account sync will retry.';
         });
         return queue;
@@ -347,9 +347,10 @@ async function openIntegratedRecipePreview({history = true} = {}) {
                 <div class="recipe-preview-actions">
                     <button type="button" data-preview-action="back">${recipePreviewIcon('back')}<span class="recipe-preview-action-label">Back to Editor</span></button>
                     <button type="button" data-preview-action="options" aria-expanded="false" aria-controls="recipePreviewOptions">${recipePreviewIcon('sliders')}<span class="recipe-preview-action-label">Preview Options</span></button>
-                    <button type="button" data-preview-action="pdf" disabled>${recipePreviewIcon('pdf')}<span class="recipe-preview-action-label">Download PDF</span></button>
+                    <button type="button" data-preview-action="pdf" title="Open recipe PDF in a new tab" disabled>${recipePreviewIcon('pdf')}<span class="recipe-preview-action-label">Open PDF${recipePreviewIcon('external')}</span></button>
                     <button type="button" data-preview-action="print" class="is-primary" disabled>${recipePreviewIcon('print')}<span class="recipe-preview-action-label">Print</span></button>
                 </div>
+                <span class="recipe-pdf-status" role="status" aria-live="polite"></span>
                 <div class="recipe-print-help" hidden>
                     <span role="status">No print dialog?</span>
                     <button type="button" data-preview-action="print-pdf" aria-haspopup="dialog">Print via PDF</button>
@@ -389,8 +390,9 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         page.querySelector('[data-preview-action="back"]').after(edit);
     }
     page.querySelectorAll('.recipe-preview-actions button').forEach(button => {
-        button.title = button.querySelector('.recipe-preview-action-label').textContent;
-        button.setAttribute('aria-label', button.title);
+        const label = button.querySelector('.recipe-preview-action-label').textContent;
+        button.title ||= label;
+        button.setAttribute('aria-label', label);
     });
     if (page.querySelector('[data-preview-action="edit"]')) state.aiTools = bindRecipePreviewAiTools(state);
     syncRecipePreviewOptions();
@@ -436,6 +438,8 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     if (report && !report.hidden) closeRecipeEditAiAnalysis({restoreFocus: false});
     state.aiTools?.dispose();
     state.pdfPreferences?.dispose();
+    state.pdfAbort?.abort();
+    clearTimeout(state.pdfNoticeTimer);
     state.disposePrint?.();
     integratedRecipePreview = null;
     state.abort?.abort();
@@ -966,12 +970,13 @@ async function handleRecipePreviewClick(event) {
         case 'print':
             if (event.detail > 1) return;
             return printRecipePreview(state);
-        case 'print-pdf': openRecipePrintPdf(state); break;
+        case 'print-pdf': showRecipePdfDialog(state); break;
         case 'dismiss-print':
             state.page.querySelector('.recipe-print-help').hidden = true;
             state.page.querySelector('[data-preview-action="print"]').focus({preventScroll:true});
             break;
-        case 'pdf': case 'shopping': await performRecipePreviewAction(button); break;
+        case 'pdf': return openRecipePreviewPdf(state, button);
+        case 'shopping': return addRecipePreviewToShoppingList(state, button);
     }
 }
 
@@ -992,27 +997,31 @@ function printRecipePreview(state) {
             return;
         }
     }
-    openRecipePrintPdf(state);
+    showRecipePdfDialog(state);
 }
 
-function openRecipePrintPdf(state) {
-    if (state.disposePrint || !state.projectionReady) return;
+// The mobile Print handoff and Open PDF fallback both need a fresh user gesture
+// for file sharing. Reuse a prepared PDF when the browser blocked the new tab.
+function showRecipePdfDialog(state, fallback) {
+    if (state.disposePrint || (!fallback && !state.projectionReady)) return;
     const {page} = state;
     page.querySelector('.recipe-print-help').hidden = true;
     const box = document.createElement('dialog');
     box.className = 'recipe-print-dialog';
     box.setAttribute('aria-labelledby', 'recipePrintTitle');
-    box.innerHTML = `<h2 id="recipePrintTitle">Print via PDF</h2>
+    box.innerHTML = `<h2 id="recipePrintTitle">${fallback ? 'Recipe PDF' : 'Print via PDF'}</h2>
         <p role="status" aria-live="polite"></p>
         <button type="button" data-share hidden>Share PDF</button>
-        <a target="_blank" rel="noopener" hidden>Open Printable PDF</a>
-        <button type="button" data-retry hidden>Try again</button>
+        <a target="_blank" rel="noopener" hidden>${fallback ? 'Open PDF' : 'Open Printable PDF'}</a>
+        ${fallback ? '<a data-download hidden>Download PDF</a>' : ''}
+        <button type="button" data-retry hidden>${fallback ? 'Retry' : 'Try again'}</button>
         <button type="button" data-dismiss>Cancel</button>`;
     page.append(box);
     const status = box.querySelector('[role="status"]');
     const open = box.querySelector('a');
     const share = box.querySelector('[data-share]');
     const retry = box.querySelector('[data-retry]');
+    const trigger = page.querySelector(fallback ? '[data-preview-action="pdf"]' : '[data-preview-action="print"]');
     const controller = new AbortController();
     const {signal} = controller;
     let file;
@@ -1020,10 +1029,14 @@ function openRecipePrintPdf(state) {
     function dispose() {
         if (signal.aborted) return;
         controller.abort();
-        if (open.href) URL.revokeObjectURL(open.href);
+        const url = open.href;
+        if (url) {
+            if (fallback) setTimeout(() => URL.revokeObjectURL(url), 60000);
+            else URL.revokeObjectURL(url);
+        }
         box.remove();
         delete state.disposePrint;
-        page.querySelector('[data-preview-action="print"]').focus({preventScroll:true});
+        trigger.focus({preventScroll:true});
     }
     state.disposePrint = dispose;
     box.addEventListener('close', dispose);
@@ -1033,12 +1046,17 @@ function openRecipePrintPdf(state) {
     });
 
     async function prepare() {
+        if (fallback && !fallback.pdf) {
+            status.textContent = fallback.message;
+            retry.hidden = false;
+            return;
+        }
         if (status.hasAttribute('aria-busy')) return;
         retry.hidden = true;
         status.setAttribute('aria-busy', 'true');
         status.textContent = 'Preparing recipe for printing…';
         try {
-            const pdf = await requestRecipePreviewPdf(state, signal);
+            const pdf = fallback?.pdf || await requestRecipePreviewPdf(state, signal);
             if (signal.aborted || !pdf) return;
             open.href = URL.createObjectURL(pdf.blob);
             open.hidden = false;
@@ -1049,7 +1067,13 @@ function openRecipePrintPdf(state) {
                     share.hidden = !navigator.canShare({files:[file]});
                 } catch (_) { /* Keep the PDF viewer link available. */ }
             }
-            status.textContent = share.hidden
+            if (fallback) {
+                const download = box.querySelector('[data-download]');
+                download.href = open.href;
+                download.download = pdf.filename;
+                download.hidden = false;
+                status.textContent = fallback.message;
+            } else status.textContent = share.hidden
                 ? 'Open the PDF and choose Print from the viewer’s menu.'
                 : 'Tap Share PDF, then choose Print. On iPhone or iPad, select an AirPrint printer.';
         } catch (error) {
@@ -1069,26 +1093,29 @@ function openRecipePrintPdf(state) {
         try {
             await navigator.share({files:[file]});
         } catch (error) {
-            if (error.name !== 'AbortError') status.textContent = 'Sharing is unavailable. Open the PDF and choose Print instead.';
+            if (error.name !== 'AbortError') status.textContent = fallback
+                ? 'Sharing is unavailable. Open or download the PDF instead.'
+                : 'Sharing is unavailable. Open the PDF and choose Print instead.';
         } finally {
             share.disabled = false;
         }
     };
-    retry.onclick = prepare;
+    retry.onclick = fallback ? () => { dispose(); trigger.click(); } : prepare;
     if (box.showModal) box.showModal();
     else box.setAttribute('open', '');
     prepare();
 }
 
-async function requestRecipePreviewPdf(state, signal) {
+async function requestRecipePreviewPdf(state, signal, inline = false) {
     if (state.pdfPreferences) {
         await state.pdfPreferences.sync();
         if (integratedRecipePreview !== state || signal?.aborted) return;
-        if (state.accountChanged) throw new Error('Account changed. Reload this recipe before downloading.');
+        if (state.accountChanged) throw new Error('Account changed. Reload this recipe before opening a PDF.');
     }
     const payload = recipePreviewRequest(state);
     const response = await fetch('/api/recipe_preview/pdf', {
-        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload),
+        method: 'POST', headers: {'Content-Type':'application/json', ...(inline && {'X-Recipe-PDF-Disposition':'inline'})},
+        body: JSON.stringify(payload),
         cache: 'no-store', signal,
     });
     if (!response.ok) {
@@ -1096,51 +1123,132 @@ async function requestRecipePreviewPdf(state, signal) {
         throw new Error(data.error || 'Could not prepare the PDF. Please try again.');
     }
     const blob = await response.blob();
-    if (blob.size === 0 || (blob.type && blob.type.split(';')[0] !== 'application/pdf')) {
+    if (blob.type.split(';')[0] !== 'application/pdf' || await blob.slice(0, 5).text() !== '%PDF-') {
         throw new Error('No printable PDF was returned. Reload the recipe and try again.');
     }
     const filename = `${state.model.title.replace(/[<>:"/\\|?*]/g, '') || 'Recipe'} - AI Pantry.pdf`;
     return {blob, filename, options: payload.options};
 }
 
-async function performRecipePreviewAction(button) {
-    const state = integratedRecipePreview;
-    if (!state?.model) return;
-    const pdf = button.dataset.previewAction === 'pdf';
-    state[pdf ? 'pdfBusy' : 'shoppingBusy'] = true;
-    button.disabled = true;
-    recipePreviewStatus(pdf ? 'Preparing PDF…' : 'Adding ingredients to your shopping list…');
+function reserveRecipePdfTab() {
+    // Keep a handle for navigation and error cleanup. Sever the child's
+    // access to the recipe before fetching anything or loading the PDF.
+    let tab;
     try {
-        if (pdf) {
-            const documentPdf = await requestRecipePreviewPdf(state);
-            if (!documentPdf || integratedRecipePreview !== state) return;
-            const blobUrl = URL.createObjectURL(documentPdf.blob);
-            const anchor = document.createElement('a');
-            anchor.href = blobUrl;
-            anchor.download = documentPdf.filename;
-            anchor.click();
-            setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
-            if (integratedRecipePreview === state) {
-                const omitted = !documentPdf.options.combine_ingredients && !documentPdf.options.print_bundle_info && state.model.ingredient_groups?.some(group => group.is_choice);
-                recipePreviewStatus(omitted
-                    ? 'PDF downloaded without bundle details. Select Print Bundle Info to include them.'
-                    : 'PDF downloaded.');
-            }
-        } else {
-            const response = await fetch('/api/recipe_preview/shopping-list', {
-                method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(recipePreviewRequest(state)),
-            });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Unable to complete this action.');
-            if (!data.ok) throw new Error(data.error || 'Unable to add ingredients.');
-            if (integratedRecipePreview === state) recipePreviewStatus(data.message || 'Ingredients added to your shopping list.');
+        tab = window.open('about:blank', '_blank');
+        if (!tab || tab === window || tab.closed) return null;
+        tab.opener = null;
+        tab.document.title = 'Preparing PDF…';
+        const body = tab.document.body;
+        body.style.cssText = 'margin:0;display:grid;place-content:center;text-align:center;gap:12px;min-height:100vh;color-scheme:light dark;font:16px system-ui;accent-color:#32b67c';
+        body.innerHTML = '<label for="progress">Preparing PDF…</label><progress id="progress"></progress>';
+        return tab;
+    } catch {
+        tab?.close();
+        return null;
+    }
+}
+
+function isRecipePdfLoadingTab(tab) {
+    // The user may have repurposed the tab while the PDF was rendering.
+    try { return !tab.closed && tab.location.href === 'about:blank'; }
+    catch { return false; }
+}
+
+async function navigateRecipePdfTab(tab, pdf) {
+    const file = typeof File === 'function' ? new File([pdf.blob], pdf.filename, {type:'application/pdf'}) : pdf.blob;
+    const url = URL.createObjectURL(file);
+    try {
+        tab.document.title = pdf.filename;
+        tab.location.replace(url);
+        // A web view can silently ignore navigation. Confirm the handoff
+        // before reporting success or leaving the temporary tab behind.
+        const deadline = Date.now() + 5000;
+        while (isRecipePdfLoadingTab(tab) && Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 100));
         }
+        if (!tab.closed && tab.location.href === url) {
+            // Keep Save and Print functional for as long as the viewer is open.
+            const timer = setInterval(() => {
+                if (!tab.closed) return;
+                clearInterval(timer);
+                URL.revokeObjectURL(url);
+            }, 2000);
+            return true;
+        }
+    } catch { /* Offer the prepared file if the browser refused navigation. */ }
+    URL.revokeObjectURL(url);
+    return false;
+}
+
+async function openRecipePreviewPdf(state, button) {
+    if (!state.projectionReady || state.pdfBusy || state.disposePrint) return;
+    const notice = state.page.querySelector('.recipe-pdf-status');
+    clearTimeout(state.pdfNoticeTimer);
+    delete state.pdfNoticeTimer;
+    notice.textContent = 'Preparing PDF…';
+    state.pdfBusy = button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    const controller = new AbortController();
+    state.pdfAbort = controller;
+    const {signal} = controller;
+    // Reserve the tab during the actual click, before preference sync or PDF rendering.
+    const supportsViewer = navigator.pdfViewerEnabled !== false;
+    const tab = supportsViewer ? reserveRecipePdfTab() : null;
+    const closeLoading = () => { if (tab && isRecipePdfLoadingTab(tab)) tab.close(); };
+    const cancel = () => controller.abort();
+    window.addEventListener('pagehide', cancel, {once:true});
+    signal.addEventListener('abort', closeLoading, {once:true});
+    try {
+        const pdf = await requestRecipePreviewPdf(state, signal, true);
+        if (signal.aborted || !pdf || integratedRecipePreview !== state || (tab && !isRecipePdfLoadingTab(tab))) return;
+        if (tab && await navigateRecipePdfTab(tab, pdf)) {
+            const omitted = !pdf.options.combine_ingredients && !pdf.options.print_bundle_info
+                && state.model.ingredient_groups?.some(group => group.is_choice);
+            notice.textContent = omitted
+                ? 'PDF opened in a new tab without bundle details. Select Print Bundle Info to include them.'
+                : 'PDF opened in a new tab.';
+            state.pdfNoticeTimer = setTimeout(() => { notice.textContent = ''; }, 4500);
+        } else if (!signal.aborted && !tab?.closed) {
+            showRecipePdfDialog(state, {pdf, message: supportsViewer
+                ? 'Your browser blocked the PDF preview. Allow pop-ups or download the PDF instead.'
+                : 'Open the PDF in a supported viewer or download it to your device.'});
+        }
+    } catch (error) {
+        if (!signal.aborted && !tab?.closed && integratedRecipePreview === state) {
+            showRecipePdfDialog(state, {message: error instanceof TypeError
+                ? 'Could not load the PDF. Check your connection and try again.'
+                : error.message || 'Could not prepare the PDF. Please try again.'});
+        }
+    } finally {
+        window.removeEventListener('pagehide', cancel);
+        closeLoading();
+        if (!state.pdfNoticeTimer) notice.textContent = '';
+        delete state.pdfAbort;
+        state.pdfBusy = false;
+        button.removeAttribute('aria-busy');
+        button.disabled = !state.projectionReady;
+    }
+}
+
+async function addRecipePreviewToShoppingList(state, button) {
+    if (!state?.model) return;
+    state.shoppingBusy = button.disabled = true;
+    recipePreviewStatus('Adding ingredients to your shopping list…');
+    try {
+        const response = await fetch('/api/recipe_preview/shopping-list', {
+            method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(recipePreviewRequest(state)),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Unable to complete this action.');
+        if (!data.ok) throw new Error(data.error || 'Unable to add ingredients.');
+        if (integratedRecipePreview === state) recipePreviewStatus(data.message || 'Ingredients added to your shopping list.');
     } catch (error) {
         if (integratedRecipePreview === state) recipePreviewStatus(error.message, true);
     } finally {
-        state[pdf ? 'pdfBusy' : 'shoppingBusy'] = false;
+        state.shoppingBusy = false;
         if (integratedRecipePreview === state) {
-            state.page.querySelector(`[data-preview-action="${pdf ? 'pdf' : 'shopping'}"]`).disabled = !state.projectionReady;
+            state.page.querySelector('[data-preview-action="shopping"]').disabled = !state.projectionReady;
         }
     }
 }

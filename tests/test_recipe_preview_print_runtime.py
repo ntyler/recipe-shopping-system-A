@@ -1,4 +1,4 @@
-"""Print/download UI contracts, exercised without launching a browser."""
+"""Print and PDF viewer contracts, exercised without launching a browser."""
 
 from pathlib import Path
 import shutil
@@ -11,13 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
-def test_preview_print_options_and_direct_download_stay_in_sync():
+def test_preview_print_options_and_pdf_viewer_stay_in_sync():
     script = r"""
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 const elements = new Map(), listeners = {}, storage = new Map();
 function element(selector) {
     if (!elements.has(selector)) elements.set(selector, {
-        dataset:{}, hidden:false, classes:new Set(), setAttribute(){},
+        dataset:{}, hidden:false, classes:new Set(), setAttribute(){}, removeAttribute(){},
         toggleAttribute(name, enabled) { this[name] = Boolean(enabled); },
         classList:{toggle(){}}
     });
@@ -25,20 +25,32 @@ function element(selector) {
 }
 const choices = [{open:false}, {open:true}];
 const page = {querySelector:element, querySelectorAll:selector => selector === 'details[data-preview-choice]' ? choices : []};
-let printCalls = 0, downloadClicks = 0, request, revoked;
-const anchor = {click(){downloadClicks++;}};
+let printCalls = 0, openCalls = 0, request, revoked, checkClosed, tab;
 const ctx = {
+    AbortController, Blob, navigator:{pdfViewerEnabled:true},
     URL:class extends URL {
         static createObjectURL(){return 'blob:recipe';}
         static revokeObjectURL(url){revoked = url;}
     },
-    document:{body:{dataset:{viewerUserId:'person-a'}}, getElementById:element,
-        createElement(tag){assert.equal(tag,'a');return anchor;}},
+    document:{body:{dataset:{viewerUserId:'person-a'}}, getElementById:element},
     window:{addEventListener:(name, callback)=>listeners[name]=callback,
+        removeEventListener:name=>delete listeners[name],
+        open(url,target) {
+            assert.equal(url,'about:blank');
+            assert.equal(target,'_blank');
+            openCalls++;
+            tab = {opener:this, document:{body:{style:{}}},
+                location:{href:url,replace(value){this.href=value;}}};
+            return tab;
+        },
         print(){printCalls++;listeners.beforeprint();listeners.afterprint();}},
     localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},
-    setTimeout:callback=>callback(),
-    fetch:async(url, init)=>{request={url,...init};return {ok:true,blob:async()=>({})};},
+    setTimeout:()=>1, clearTimeout(){}, setInterval:fn=>{checkClosed=fn;}, clearInterval(){},
+    fetch:async(url, init)=>{
+        assert.equal(tab.opener,null);
+        request={url,...init};
+        return {ok:true,blob:async()=>new Blob(['%PDF-test'],{type:'application/pdf'})};
+    },
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
@@ -65,20 +77,27 @@ pdfButton.dataset.previewAction='pdf';
             assert.equal(element('.recipe-preview-card').dataset.printBundleInfo,options.print_bundle_info);
             ctx.saveRecipePreviewPreferences(options);
             assert.equal(ctx.loadRecipePreviewPreferences().print_notes,options.print_notes);
-            await ctx.performRecipePreviewAction(pdfButton);
+            revoked = null;
+            await ctx.openRecipePreviewPdf(ctx.state, pdfButton);
             assert.equal(request.url,'/api/recipe_preview/pdf');
             assert.equal(request.cache,'no-store');
             const payload=JSON.parse(request.body);
             assert.deepEqual(payload.options,options);
             assert.deepEqual(payload.ingredient_option_selections,{butter:'selected-bundle'});
             assert.deepEqual(Object.keys(payload).sort(),['ingredient_option_selections','options','recipe','url']);
-            assert.equal(anchor.download,'Corn Spoon Bread - AI Pantry.pdf');
+            assert.equal(request.headers['X-Recipe-PDF-Disposition'], 'inline');
+            assert.equal(tab.document.title,'Corn Spoon Bread - AI Pantry.pdf');
+            assert.equal(tab.location.href,'blob:recipe');
+            checkClosed();
+            assert.equal(revoked, null);
+            tab.closed = true;
+            checkClosed();
+            assert.equal(revoked,'blob:recipe');
             assert.equal(pdfButton.disabled,false);
         }
     }
-    assert.equal(downloadClicks,48);
-    assert.equal(printCalls,0,'Download must remain an actual download');
-    assert.equal(revoked,'blob:recipe');
+    assert.equal(openCalls,48);
+    assert.equal(printCalls,0,'Opening a PDF must not invoke Print');
     ctx.document.body.dataset.isGuestDemo='true';
     assert.equal(ctx.bindRecipePdfPreferences(ctx.state),null);
     assert.equal(ctx.loadRecipePreviewPreferences().print_notes,false);
@@ -97,10 +116,6 @@ pdfButton.dataset.previewAction='pdf';
     const printButton={dataset:{previewAction:'print'},hasAttribute:()=>false};
     await ctx.handleRecipePreviewClick({target:{closest:()=>printButton}});
     assert.equal(printCalls,1,'Print still uses the native print dialog');
-    ctx.fetch=async()=>({ok:false,json:async()=>({error:'PDF rendering unavailable'})});
-    await ctx.performRecipePreviewAction(pdfButton);
-    assert.equal(element('recipePreviewStatus').textContent,'PDF rendering unavailable');
-    assert.equal(pdfButton.disabled,false);
     assert.equal(ctx.state.pdfBusy,false);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """

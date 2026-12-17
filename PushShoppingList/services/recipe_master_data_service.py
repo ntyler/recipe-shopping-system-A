@@ -4377,6 +4377,7 @@ def list_master_records(
     include_all_users=False,
     store_section=None,
     equipment_section=None,
+    record_id=None,
 ):
     config = master_record_table_config(table_name)
     limit = bounded_master_limit(limit)
@@ -4397,6 +4398,11 @@ def list_master_records(
         store_section=store_section,
         equipment_section=equipment_section,
     )
+    if record_id is not None:
+        if not re.fullmatch(r"[1-9][0-9]*", str(record_id)):
+            return []
+        where.append("m.id = ?")
+        params.append(record_id)
     where_clause = f"WHERE {' AND '.join(where)}" if where else ""
     usage_table = config["usage_table"]
     usage_fk = config["usage_fk"]
