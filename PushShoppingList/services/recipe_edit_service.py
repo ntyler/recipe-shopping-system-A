@@ -118,6 +118,7 @@ from PushShoppingList.services.recipe_master_data_service import ingredient_stor
 from PushShoppingList.services.recipe_master_data_service import ingredient_store_section_options
 from PushShoppingList.services.recipe_master_data_service import ingredient_store_section_details
 from PushShoppingList.services.recipe_master_data_service import normalized_master_name
+from PushShoppingList.services.recipe_master_data_service import clean_text as clean_master_text
 from PushShoppingList.services.recipe_master_data_service import recipe_master_rows
 from PushShoppingList.services.recipe_master_data_service import remove_recipe_master_records_for_recipe
 from PushShoppingList.services.recipe_master_data_service import resolve_ingredient_store_section
@@ -4997,7 +4998,7 @@ def load_editable_recipe(url):
             **recipe_info,
             "scaling": scaling,
             "ingredients": annotate_ingredients_for_food_review(edit_ingredients),
-            "equipment": normalize_equipment_records(recipe_data.get("equipment", [])),
+            "equipment": editable_equipment_records(source_url, recipe_data.get("equipment", [])),
             "instructions": normalize_instruction_rows(recipe_data.get("instructions", [])),
             "nutrition": normalize_nutrition_rows(
                 recipe_data.get("nutrition", {}),
@@ -12094,6 +12095,28 @@ def normalize_text_rows(value):
     return rows
 
 
+def editable_equipment_records(source_url, value):
+    """Project only verified saved usages. Equipment row IDs are not registry IDs."""
+    items = normalize_equipment_records(value)
+    usages = {}
+    if source_url and items:
+        for record in recipe_master_rows("recipe_equipment", source_url):
+            usages.setdefault(record["sort_order"], []).append(record)
+    for position, item in enumerate(items, start=1):
+        item.pop("equipment_master", None)
+        item.pop("master_equipment_id", None)
+        matches = usages.get(position, [])
+        original = clean_master_text(item.get("original_recipe_text") or item.get("original_text") or item["text"])
+        if len(matches) != 1 or matches[0]["original_recipe_text"] != original:
+            continue
+        record = matches[0]
+        item["equipment_master"] = {
+            "id": record["equipment_id"], "name": record.get("display_name_override") or record["name"],
+            "equipment_section": record["master_equipment_section"], "image_url": record["image_url"] or "",
+        }
+    return items
+
+
 def normalize_equipment_records(value):
     if isinstance(value, str):
         value = value.splitlines()
@@ -12867,7 +12890,10 @@ def sanitize_equipment_list(value, existing_value=None):
         )
         existing = existing_by_id.get(item_identity) if item_identity else None
         existing = existing or existing_by_text.get(instruction_match_text_key(text))
-        if existing is None and index < len(existing_rows):
+        # A new selection can be moved ahead of a row with a local photo. The
+        # editor already supplies that selection's own image fields, even when empty.
+        selected = isinstance(item, dict) and item.get("master_equipment_id") and "equipment_image_url" in item
+        if existing is None and not selected and index < len(existing_rows):
             existing = existing_rows[index]
         existing = existing or {}
         equipment_image_url = equipment_image_url or nullable_string(existing.get("equipment_image_url")) or ""
@@ -12894,6 +12920,12 @@ def sanitize_equipment_list(value, existing_value=None):
             "equipment_image_generated_at": equipment_image_generated_at,
             "equipment_image_prompt": equipment_image_prompt,
         })
+        record.pop("equipment_master", None)
+        if not isinstance(item, dict) or "master_equipment_id" not in item:
+            record.pop("master_equipment_id", None)
+        if text != existing.get("equipment"):
+            record.pop("original_recipe_text", None)
+            record.pop("original_text", None)
         equipment.append(record)
 
     return equipment

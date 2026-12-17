@@ -158,6 +158,43 @@ def equipment_editor_record(record_id, user_id=None):
         return _record(connection, row) if row else None
 
 
+def equipment_options(search="", limit=12):
+    """Rank names and active aliases before limiting to one page of this workspace."""
+    owner = md.scoped_equipment_user_id()
+    query = md.normalized_master_name(search)[:160]
+    with md.existing_recipe_master_read_connection() as connection:
+        if connection is None or not md.recipe_master_table_exists(connection, "equipment"):
+            return []
+        aliases = ""
+        if md.recipe_master_table_exists(connection, "equipment_aliases"):
+            aliases = """
+                UNION ALL SELECT equipment_id, LOWER(alias_name) FROM equipment_aliases
+                    WHERE user_id = :owner AND status = 'active'
+                UNION ALL SELECT equipment_id, alias_key FROM equipment_aliases
+                    WHERE user_id = :owner AND status = 'active'
+            """
+        rows = connection.execute(f"""
+            WITH names(id, term) AS (
+                SELECT id, LOWER(name) FROM equipment WHERE user_id = :owner
+                UNION ALL SELECT id, normalized_name FROM equipment WHERE user_id = :owner
+                UNION ALL SELECT id, LOWER(display_name_override) FROM equipment WHERE user_id = :owner
+                {aliases}
+            ), matches AS (
+                SELECT id, MIN(CASE WHEN :query = '' OR term = :query THEN 0
+                                    WHEN instr(term, :query) = 1 THEN 1 ELSE 2 END) AS priority
+                FROM names WHERE instr(term, :query) > 0 GROUP BY id
+            )
+            SELECT m.id, COALESCE(NULLIF(TRIM(m.display_name_override), ''), m.name) AS display_name,
+                   m.equipment_section, m.image_url, COUNT(DISTINCT r.recipe_id) AS usage_count
+              FROM matches JOIN equipment m ON m.id = matches.id AND m.user_id = :owner
+              LEFT JOIN recipe_equipment r ON r.equipment_id = m.id AND r.user_id = m.user_id
+             GROUP BY m.id
+             ORDER BY priority, usage_count DESC, display_name COLLATE NOCASE, m.id LIMIT :limit
+        """, {"owner": owner, "query": query, "limit": md.bounded_master_limit(limit, maximum=30)}).fetchall()
+    return [{"id": row["id"], "name": row["display_name"], "equipment_section": row["equipment_section"],
+             "image_url": row["image_url"] or "", "usage_count": row["usage_count"]} for row in rows]
+
+
 def equipment_action_details(records):
     records = list(records)
     if not records:

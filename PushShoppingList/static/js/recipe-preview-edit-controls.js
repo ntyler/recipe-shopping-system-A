@@ -21,6 +21,23 @@ function setInput(control, value) {
     control.dispatchEvent(new Event('change', {bubbles: true}));
 }
 
+// On phones the on-screen keyboard can shrink only the visual viewport.
+export function fitDialog(box) {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const fit = () => {
+        box.style.setProperty('--dialog-height', viewport.height + 'px');
+        box.style.setProperty('--dialog-top', viewport.offsetTop + 'px');
+    };
+    fit();
+    viewport.addEventListener('resize', fit);
+    viewport.addEventListener('scroll', fit);
+    box.addEventListener('close', () => {
+        viewport.removeEventListener('resize', fit);
+        viewport.removeEventListener('scroll', fit);
+    }, {once:true});
+}
+
 function dialog(title, html, apply, setup) {
     const box = document.createElement('dialog');
     box.className = 'preview-edit-dialog';

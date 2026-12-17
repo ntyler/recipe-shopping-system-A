@@ -95,6 +95,31 @@ def names_in(response):
     return [item.get_text(strip=True) for item in soup.select("[data-equipment-master-display-name]")]
 
 
+def test_equipment_picker_ranking_and_workspace_scope(equipment_workspaces, monkeypatch):
+    app, _, records = equipment_workspaces
+    client = scoped_client(app, monkeypatch, admin=True)
+    with master_data.recipe_master_connection() as db:
+        db.execute("UPDATE equipment SET display_name_override='Family' WHERE id=?", (records['Zebra tray']['id'],))
+        db.execute("UPDATE equipment SET display_name_override='My Family spoon' WHERE id=?", (records['Cedar spoon']['id'],))
+        db.execute("INSERT INTO equipment_aliases VALUES ('user-a', ?, 'Old spoon', 'old spoon', 'retired')",
+                   (records['Cedar spoon']['id'],))
+
+    def search(text):
+        result = client.get("/api/master-data/equipment/options",
+                            query_string={"search": text, "user_id": "user-b", "scope": "all"})
+        assert result.status_code == 200 and result.cache_control.no_store
+        assert_private(result)
+        return result.get_json()["equipment"]
+
+    ranked = search("FAMILY")
+    assert [r["name"] for r in ranked] == ["Family", "Alpha skillet", "My Family spoon"]
+    assert ranked[1]["usage_count"] == 2 and ranked[1]["equipment_section"] == "COOKWARE"
+    assert ranked[1]["image_url"] == "/static/generated/own-skillet.png"
+    assert [r["name"] for r in search("zebra")] == ["Family"]
+    assert len(search("")) == 3
+    assert not search("old spoon") and not search("secret") and not search("%")
+
+
 def assert_private(response):
     text = response.get_data(as_text=True)
     for marker in FOREIGN_MARKERS:

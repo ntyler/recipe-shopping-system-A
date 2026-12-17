@@ -59054,6 +59054,8 @@ function positionRecipeEditPopupMenu(menu, button) {
     if (!menu || !button) {
         return;
     }
+    // In a compact add dialog the list takes its own space above the footer.
+    if (button.recipeEquipmentPicker && button.closest('dialog.preview-edit-dialog')) return;
 
     const isIngredientOptionsMenu = menu.classList.contains("recipe-edit-ingredient-row-menu");
     const isAiTools = menu.id === "recipeEditAiToolsMenu";
@@ -59106,20 +59108,28 @@ function positionRecipeEditPopupMenu(menu, button) {
     } else if (menu.classList.contains("recipe-edit-ingredient-column-view-menu")) {
         menu.style.minWidth = `${Math.max(300, Math.ceil(buttonRect.width))}px`;
     }
-    if (button.recipeIngredientDraft) {
+    if (button.recipeIngredientDraft || button.recipeEquipmentPicker) {
         const viewport = window.visualViewport;
         const top = (viewport?.offsetTop || 0) + margin;
-        const bottom = top + (viewport?.height || window.innerHeight) - 2 * margin;
+        const navTop = button.recipeEquipmentPicker && document.querySelector('.app-mobile-bottom-nav')?.getBoundingClientRect().top;
+        const bottom = Math.min(top + (viewport?.height || window.innerHeight) - 2 * margin,
+            navTop > buttonRect.bottom + 130 ? navTop - margin : Infinity);
         const above = buttonRect.top - gap - top;
         const below = bottom - buttonRect.bottom - gap;
         const up = below < 200 && above > below;
         menu.style.maxHeight = Math.max(0, Math.min(430, up ? above : below)) + "px";
         const lookup = button.closest(".quick-ingredient-lookup");
-        menu.style.width = Math.min(lookup.clientWidth, window.innerWidth - 2 * margin) + "px";
-        menu.classList.toggle("is-short-viewport", (up ? above : below) < 165);
+        const width = button.recipeEquipmentPicker ? Math.max(360, lookup.clientWidth) : lookup.clientWidth;
+        const card = button.recipeEquipmentPicker && button.closest('.recipe-preview-card')?.getBoundingClientRect();
+        const viewportLeft = viewport?.offsetLeft || 0;
+        const left = Math.max(viewportLeft + margin, card?.left ?? 0);
+        const right = Math.min(card?.right ?? Infinity, document.documentElement.clientWidth - margin,
+            viewportLeft + (viewport?.width || window.innerWidth) - margin);
+        menu.style.width = Math.min(width, right - left) + "px";
+        menu.classList.toggle("is-short-viewport", (up ? above : below) < (button.recipeEquipmentPicker ? 215 : 165));
         menu.style.minWidth = "0";
         const bounds = menu.getBoundingClientRect();
-        menu.style.left = Math.max(margin, Math.min(buttonRect.left, horizontalRightLimit - bounds.width)) + "px";
+        menu.style.left = Math.max(left, Math.min(buttonRect.left, right - bounds.width)) + "px";
         menu.style.top = (up ? buttonRect.top - gap - bounds.height : buttonRect.bottom + gap) + "px";
         return;
     }
@@ -59190,7 +59200,7 @@ function restoreRecipeEditPopupMenu(menu) {
     }
 
     const placeholder = menu.recipeEditMenuPlaceholder;
-    if (menu.recipeEditAnchorButton?.recipeIngredientDraft) {
+    if (menu.recipeEditAnchorButton?.recipeIngredientDraft || menu.recipeEditAnchorButton?.recipeEquipmentPicker) {
         menu.style.maxHeight = "";
         menu.style.width = "";
         menu.classList.remove("is-short-viewport");
@@ -61387,6 +61397,8 @@ function addRecipeEquipmentRow(value = "", options = {}) {
     row.className = "recipe-edit-text-row recipe-edit-equipment-row";
     // Keep the saved position with the row when Quick Edit reorders the draft.
     if (options.sourcePosition) row.dataset.sourcePosition = options.sourcePosition;
+    row.recipeEquipmentMaster = value?.equipment_master || null;
+    row.recipeEquipmentLinkedText = row.recipeEquipmentMaster ? equipmentText.trim() : "";
     row.dataset.imageSource = value?.equipment_image_source || "";
     row.innerHTML = `
         <span class="recipe-edit-row-handle" aria-hidden="true">${recipeEditSvgIcon("drag")}</span>
@@ -64975,6 +64987,8 @@ function collectRecipeEquipmentRows() {
             return {
                 id: values.id || "",
                 equipment_id: values.equipment_id || "",
+                ...(row.recipeEquipmentMaster && text === row.recipeEquipmentLinkedText
+                    ? {master_equipment_id:row.recipeEquipmentMaster.id} : {}),
                 equipment_row_id: values.equipment_row_id || "",
                 row_id: values.row_id || "",
                 equipment: text,

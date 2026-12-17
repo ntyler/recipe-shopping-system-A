@@ -104,6 +104,33 @@ def seed_recipe(url, **overrides):
     return recipe
 
 
+def test_recipe_equipment_selection_uses_exact_id_and_rejects_invalid_links(monkeypatch, tmp_path):
+    configure_recipe_save_storage(monkeypatch, tmp_path)
+    url = "https://example.test/equipment-picker"
+    seed_recipe(url, raw={"equipment": ["Original tool"]})
+    for owner in [RECIPE_SAVE_TEST_USER_ID, "another-user"]:
+        master_data.sync_recipe_master_records(url + "-other", user_id=owner, recipe_data={"equipment": ["oven"]})
+    with master_data.recipe_master_connection() as db:
+        db.execute("UPDATE equipment SET display_name_override = 'Baking oven'")
+        ids = {r["user_id"]: r["id"] for r in db.execute("SELECT user_id,id FROM equipment")}
+    client = recipe_route_client()
+
+    def save(selected, name="Baking oven"):
+        equipment = [{"equipment": name, "master_equipment_id": selected}, {"equipment": "spatula"}]
+        return client.post("/api/recipe", json={"original_url": url, "recipe": editable_payload(url, equipment=equipment)})
+
+    selected = ids[RECIPE_SAVE_TEST_USER_ID]
+    assert save(selected).status_code == 200
+    assert save(ids["another-user"]).status_code == 400
+    assert save("bad-id").status_code == 400
+    assert save(selected, "unrelated tool").status_code == 400
+    links = master_data.recipe_master_rows("recipe_equipment", url, user_id=RECIPE_SAVE_TEST_USER_ID)
+    assert [row["name"] for row in links] == ["oven", "spatula"]
+    assert links[0]["equipment_id"] == selected
+    assert len(master_data.list_equipment(user_id=RECIPE_SAVE_TEST_USER_ID)) == 2
+    assert recipe_edit_service.load_recipe_output(url)["equipment"][0]["equipment"] == "Baking oven"
+
+
 def test_equipment_image_source_is_scoped_and_recipe_overrides_stay_local(monkeypatch, tmp_path):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     url = "https://example.test/recipe-image"

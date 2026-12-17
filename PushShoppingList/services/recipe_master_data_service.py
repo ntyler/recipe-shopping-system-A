@@ -37,6 +37,10 @@ GUEST_RECIPE_OWNER_PREFIX = "guest:"
 GUEST_RECIPE_WRITE_FENCE_MESSAGE = "guest recipe owner is purge fenced"
 
 
+class EquipmentLinkError(ValueError):
+    """The selected equipment record cannot be used in this workspace."""
+
+
 class RecipeMasterGuestWriteFencedError(RuntimeError):
     """Raised when an irreversible guest tombstone forbids a recipe write."""
 
@@ -8339,10 +8343,13 @@ def ingredient_rows_from_sources(
     return rows
 
 
-def equipment_rows_from_recipe_data(recipe_data=None):
+def equipment_rows_from_recipe_data(recipe_data=None, *, editor=False):
     recipe_data = recipe_data if isinstance(recipe_data, dict) else {}
     raw_data = recipe_data.get("raw") if isinstance(recipe_data.get("raw"), dict) else {}
-    if isinstance(raw_data.get("equipment"), list):
+    if editor and isinstance(recipe_data.get("equipment"), list):
+        # The original import may still contain the old names and order.
+        candidates = recipe_data["equipment"]
+    elif isinstance(raw_data.get("equipment"), list):
         candidates = raw_data.get("equipment")
     elif isinstance(recipe_data.get("equipment"), list):
         candidates = recipe_data.get("equipment")
@@ -8373,6 +8380,7 @@ def equipment_rows_from_recipe_data(recipe_data=None):
 
         rows.append({
             "name": name,
+            "master_equipment_id": item.get("master_equipment_id") if editor and isinstance(item, dict) else None,
             "equipment_section": equipment_section,
             "original_recipe_text": original_text,
             "optional": optional,
@@ -8882,6 +8890,30 @@ def update_ingredient_master_record_from_recipe_row(
     }
 
 
+def _validate_equipment_links(connection, user_id, recipe_id, rows):
+    """Validate selections before replacing the recipe's existing usages."""
+    for row in rows:
+        selected = row.get("master_equipment_id")
+        if selected in (None, ""):
+            continue
+        if user_id != scoped_equipment_user_id(user_id):
+            raise Forbidden("Equipment belongs to another workspace.")
+        record = None
+        if re.fullmatch(r"[1-9][0-9]{0,18}", str(selected)):
+            record = connection.execute("""
+                SELECT m.name, m.display_name_override, m.normalized_name,
+                       EXISTS(SELECT 1 FROM recipe_equipment r
+                               WHERE r.user_id = m.user_id AND r.recipe_id = ?
+                                 AND r.equipment_id = m.id AND r.original_recipe_text = ?) AS already_linked
+                  FROM equipment m WHERE m.user_id = ? AND m.id = ?
+            """, (recipe_id, row["name"], user_id, str(selected))).fetchone()
+        if not record or (not record["already_linked"] and normalized_master_name(row["name"]) not in {
+            normalized_master_name(record[key]) for key in ("name", "display_name_override", "normalized_name")
+        }):
+            raise EquipmentLinkError("The equipment selection has changed. Please select it again.")
+        row["master_equipment_id"] = int(selected)
+
+
 def _sync_recipe_master_records_with_connection(
     connection,
     recipe_url,
@@ -8905,7 +8937,8 @@ def _sync_recipe_master_records_with_connection(
         user_id=user_id,
         connection=connection,
     )
-    equipment_rows = equipment_rows_from_recipe_data(recipe_data)
+    equipment_rows = equipment_rows_from_recipe_data(recipe_data, editor=not sync_master_images)
+    _validate_equipment_links(connection, user_id, recipe_id, equipment_rows)
     # Imports can seed the registry. A recipe edit only changes the recipe's
     # own images, including when rebuilding its links after a row reorder.
     if not sync_master_images:
@@ -9025,20 +9058,19 @@ def _sync_recipe_master_records_with_connection(
         equipment_count = 0
         newly_created_legacy_equipment_ids = set()
         for row in equipment_rows:
-            equipment_result = upsert_master_record(
-                connection,
-                "equipment",
-                user_id,
-                row["name"],
-                image_url=row.get("image_url", ""),
-                image_path=row.get("image_path", ""),
-                equipment_section=row.get("equipment_section", ""),
-            )
-            equipment_id = equipment_result["id"] if equipment_result else None
+            equipment_id = row.get("master_equipment_id")
             if not equipment_id:
-                continue
-            if equipment_result.get("equipment_section_inserted"):
-                newly_created_legacy_equipment_ids.add(int(equipment_id))
+                equipment_result = upsert_master_record(
+                    connection, "equipment", user_id, row["name"],
+                    image_url=row.get("image_url", ""),
+                    image_path=row.get("image_path", ""),
+                    equipment_section=row.get("equipment_section", ""),
+                )
+                if not equipment_result:
+                    continue
+                equipment_id = equipment_result["id"]
+                if equipment_result.get("equipment_section_inserted"):
+                    newly_created_legacy_equipment_ids.add(int(equipment_id))
             connection.execute(
                 """
                 INSERT INTO recipe_equipment (
@@ -9720,7 +9752,8 @@ def recipe_master_rows(table_name, recipe_url, user_id=None):
         join_table = "recipe_equipment"
         master_table = "equipment"
         master_fk = "equipment_id"
-        master_columns = "m.name, m.normalized_name, m.equipment_section AS master_equipment_section, m.image_url, m.image_path"
+        master_columns = ("m.name, m.display_name_override, m.normalized_name, "
+                          "m.equipment_section AS master_equipment_section, m.image_url, m.image_path")
     else:
         raise ValueError("Unsupported recipe row table.")
 

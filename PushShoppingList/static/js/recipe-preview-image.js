@@ -1,7 +1,7 @@
 import {dialog, input, select} from './recipe-preview-edit-controls.js';
 
 // Only object URLs created by this dialog can be used for pending files.
-function imageUrl(value) {
+export function imageUrl(value) {
     const src = String(value || '').trim();
     if (/^\/(?![\/\\])/.test(src) || recipePreviewWebUrl(src)
         || /^data:image\/(png|jpeg|gif|webp|avif|bmp);base64,/i.test(src)) return src;
@@ -19,7 +19,7 @@ function sourceName(source) {
     }
 }
 
-function bindViewer(box) {
+export function bindViewer(box) {
     // The shared viewer lives inside the active modal. Escape should dismiss
     // it first, leaving the draft and the dialog's focus trap in place.
     box.addEventListener('keydown', event => {
@@ -32,7 +32,7 @@ function bindViewer(box) {
     }, {once:true, capture:true});
 }
 
-function showPhoto(container, url, alt, empty = 'No image available') {
+export function showPhoto(container, url, alt, empty = 'No image available') {
     const status = document.createElement('span');
     status.className = 'quick-photo-status';
     status.setAttribute('role', 'status');
@@ -107,6 +107,9 @@ async function equipmentSource(row, signal) {
     const position = row.dataset.sourcePosition;
     const field = row.querySelector('[data-field=text]');
     const name = field.value.trim();
+    if (row.recipeEquipmentMaster && row.recipeEquipmentLinkedText === name) {
+        return row.recipeEquipmentMaster;
+    }
     if (!position || !name || name !== field.defaultValue.trim()) return null;
     const response = await fetch(masterDataViewerUrl('/api/recipe_preview/equipment-image',
         {url:recipeEditorCurrentUrl(), position}), {signal});

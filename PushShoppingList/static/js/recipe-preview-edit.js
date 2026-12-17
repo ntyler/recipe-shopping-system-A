@@ -1,5 +1,6 @@
 import {ingredientDialog} from './recipe-preview-ingredient.js';
 import {editImage} from './recipe-preview-image.js';
+import {addEquipment, editEquipment} from './recipe-preview-equipment.js';
 import {action, setInput, dialog, input, area, select, suggestions} from './recipe-preview-edit-controls.js';
 import {setupNutritionEditing} from './recipe-preview-nutrition.js';
 import {assignment, editAssignment} from './recipe-preview-cookbook.js';
@@ -46,6 +47,7 @@ function checkpoint(form) {
     const links = Object.keys(sourceEditor?.links || {}).map(key => [key, sourceEditor.read(key)]);
     const children = Object.values(lists).map(id => [byId(id), [...byId(id).children]]);
     const steps = rows('step').map(row => [row, row.recipeStepMetadata]);
+    const equipment = rows('equipment').map(row => [row, row.recipeEquipmentMaster, row.recipeEquipmentLinkedText]);
     const order = recipeEditIngredientRows().map(row => [row, row.recipeIngredientColumnViewCanonicalOrder]);
     const inputs = [...form.querySelectorAll('input,select,textarea')].filter(el =>
         el.type !== 'file' && (el.closest('#recipeEditEquipment,#recipeEditInstructions,#recipeEditNutrition,#recipeEditReflectionNotes,#recipeEditCategoriesSection') ||
@@ -59,6 +61,10 @@ function checkpoint(form) {
         restore() {
             for (const [list, nodes] of children) list.replaceChildren(...nodes);
             for (const [row, metadata] of steps) row.recipeStepMetadata = metadata;
+            for (const [row, master, text] of equipment) {
+                row.recipeEquipmentMaster = master;
+                row.recipeEquipmentLinkedText = text;
+            }
             for (const [row, index] of order) row.recipeIngredientColumnViewCanonicalOrder = index;
             for (const [input, value] of inputs) input.value = value;
             setRecipeRating(rating);
@@ -406,15 +412,12 @@ function addStepItem(kind,name,apply) {
         const item = {ingredient:name};
         return ingredientDialog('Add ingredient',item,() => apply(item),{component:true});
     }
-    return dialog('Add equipment',input('Equipment','value',name,'required'),data => {
-        const equipment = data.value.trim();
-        return equipment ? apply({equipment}) : 'Enter equipment.';
-    });
+    return addEquipment(name, apply);
 }
 
 function addSimpleRow(kind,refresh) {
-    if (kind === 'equipment') return addStepItem(kind,'',({equipment}) => {
-        addRecipeEquipmentRow(equipment);
+    if (kind === 'equipment') return addStepItem(kind,'',item => {
+        addRecipeEquipmentRow(item);
         refresh();
     });
     return dialog('Add reflection note', area('Reflection note', 'value'), data => {
@@ -665,7 +668,7 @@ export async function startQuickEdit(state, initialChange = null) {
                 },true);
                 steps.decorate(body,row);
             } else if (kind === 'equipment') {
-                inlineText(copy,textField(row),'Equipment',(previous,next) => {
+                editEquipment(copy,row,(previous,next) => {
                     updateStepReferences(kind,previous,next,row);
                     sync();
                     // Update the step captions without replacing the next focus target.
@@ -673,7 +676,7 @@ export async function startQuickEdit(state, initialChange = null) {
                         const body = page.querySelector(`[data-quick-kind="step"][data-quick-index="${index}"] > div`);
                         if (body) steps.decorate(body,step);
                     });
-                });
+                },signal);
             } else inlineText(copy,textField(row),'Reflection note',sync,true);
             line.append(tools(kind,row,i,list.length));
         });

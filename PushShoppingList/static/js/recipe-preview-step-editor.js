@@ -208,7 +208,7 @@ function bindReferences(form,kind,meta,addItem) {
             }
             for (const ref of items.filter(ref => ref.pending && ref.checked)) {
                 if (kind === 'ingredient') addRecipeIngredientRow(ref.item);
-                else addRecipeEquipmentRow(ref.name);
+                else addRecipeEquipmentRow(ref.item);
             }
         },
     };

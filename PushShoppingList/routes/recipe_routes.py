@@ -175,7 +175,7 @@ from PushShoppingList.services.recipe_image_progress_service import load_recipe_
 from PushShoppingList.services.recipe_ingredient_service import remove_recipe_and_unused_ingredients
 from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
 from PushShoppingList.services.recipe_ingredient_service import save_ingredients_for_recipe
-from PushShoppingList.services.recipe_master_data_service import sync_recipe_master_records
+from PushShoppingList.services.recipe_master_data_service import EquipmentLinkError, sync_recipe_master_records
 from PushShoppingList.services.recipe_url_service import add_recipe_urls
 from PushShoppingList.services.recipe_url_service import load_recipe_urls
 from PushShoppingList.services.recipe_url_service import normalize_recipe_url_key
@@ -4293,6 +4293,9 @@ def api_recipe_route():
 
     try:
         result = save_editable_recipe(original_url, recipe_payload, require_existing=True)
+    except EquipmentLinkError as exc:
+        return jsonify(ok=False, success=False, error="equipment_selection_invalid",
+                       message=str(exc), field_errors={"equipment": str(exc)}), 400
     except Exception:
         current_app.logger.exception("Recipe save failed.")
         return jsonify({

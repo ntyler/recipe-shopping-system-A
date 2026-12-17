@@ -1815,6 +1815,12 @@ def update_equipment_master_record_route(equipment_id):
     return jsonify({**result, "success": result.get("ok", False)}), 200 if result.get("ok") else int(result.get("status") or 400)
 
 
+@main_bp.get("/api/master-data/equipment/options")
+def equipment_master_options_route():
+    records = equipment_registry.equipment_options(request.args.get("search", ""))
+    return jsonify(ok=True, equipment=records), 200, {"Cache-Control": "private, no-store"}
+
+
 @main_bp.route("/api/master-data/equipment/<int:equipment_id>/editor")
 def equipment_master_editor_route(equipment_id):
     record = equipment_registry.equipment_editor_record(equipment_id)

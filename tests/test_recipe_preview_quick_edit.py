@@ -59,6 +59,119 @@ IMAGE_FIXTURE = r"""
 """
 
 
+def test_equipment_picker_link_refresh_and_save(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
+        page.setDefaultTimeout(7000);
+        const add = () => click('Add equipment');
+        const field = dialog.getByRole('combobox', {name:'Equipment'});
+        const master = dialog.getByRole('button', {name:'Open master equipment'});
+        const active = page.locator('.quick-equipment-menu:visible');
+        const exact = active.getByRole('option', {name:/mixing bowl/i});
+        await add();
+        await field.fill('mixing');
+        await exact.waitFor();
+        assert(await master.isDisabled());
+        await field.press('ArrowDown');
+        assert.equal(await field.getAttribute('aria-activedescendant'), await exact.getAttribute('id'));
+        await field.press('Enter');
+        assert(await master.isEnabled());
+        assert.equal(await field.inputValue(), 'Mixing bowl');
+        await dialog.locator('.quick-equipment-details img').waitFor();
+        await dialog.locator('.quick-photo-view').click();
+        await page.locator('#recipeImageLightbox.open').waitFor();
+        await page.keyboard.press('Escape');
+        assert(await dialog.isVisible());
+        await field.click();
+        await exact.waitFor();
+        assert.equal(await exact.getAttribute('aria-selected'),'true');
+        await field.press('Escape');
+        assert(await dialog.isVisible());
+        const [tab] = await Promise.all([page.waitForEvent('popup'), master.click()]);
+        const record = tab.locator('[data-equipment-master-row]');
+        await record.waitFor();
+        const id = new URL(tab.url()).searchParams.get('edit_equipment_id');
+        assert(id && id === await record.getAttribute('data-master-record-id'));
+        await record.locator('[data-equipment-row-name]').fill('Large ceramic bowl');
+        await record.locator('[data-equipment-row-save]').click();
+        await page.waitForFunction(() => document.querySelector('dialog[open] [name=value]').value === 'Large ceramic bowl');
+        await tab.close();
+        assert.equal(saves,0);
+        await render('Done',dialog);
+        const item = row('equipment',2);
+        assert.match(await item.innerText(), /Large ceramic bowl/);
+        await click('Edit equipment image',item);
+        await dialog.locator('[data-current] img').waitFor();
+        await click('Cancel',dialog);
+        await render('Move equipment up',item);
+        assert.equal(saves,0);
+        await click('Save Changes');
+        await click('Save Without PDF',page);
+        await preview.locator('[data-preview-action=edit]:visible').waitFor();
+        await ready();
+        await page.reload();
+        await ready();
+        await render('Quick Edit');
+        const reopened = row('equipment',1);
+        await click('Edit Equipment',reopened);
+        const inline = reopened.getByRole('combobox');
+        assert.equal(await inline.inputValue(),'Large ceramic bowl');
+        assert(await reopened.getByRole('button',{name:'Open master equipment'}).isEnabled());
+        assert.equal(String(await page.evaluate(()=>collectRecipeEquipmentRows()[1].master_equipment_id)),id);
+        await inline.fill('Different utensil');
+        assert(await reopened.getByRole('button',{name:'Open master equipment'}).isDisabled());
+        assert.equal(await reopened.locator('.quick-equipment-details img').count(),0);
+        await inline.press('Escape');
+        await click('Cancel',reopened);
+        assert.match(await reopened.innerText(), /Large ceramic bowl/);
+        assert.equal(saves,1);
+    """, equipment=[{"equipment":"oven"}, {"equipment":"whisk", "equipment_image_url":"/static/test-whisk.png"}],
+        master_equipment=[{"equipment":"oven"}, {"equipment":"whisk"},
+                          {"equipment":"Mixing bowl", "equipment_image_url":"/static/test-bowl.png"}])
+    assert saved["equipment"][1]["equipment"] == "Large ceramic bowl"
+    assert not saved["equipment"][1].get("equipment_image_url")
+    assert saved["equipment"][2]["equipment_image_url"] == "/static/test-whisk.png"
+    assert len(recipe_master_data_service.list_equipment(user_id=RECIPE_SAVE_TEST_USER_ID)) == 3
+
+
+def test_equipment_picker_inline_custom_cancel_and_failure(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
+        page.setDefaultTimeout(6500);
+        await page.setViewportSize({width:390,height:844});
+        const first = row('equipment');
+        await click('Edit Equipment',first);
+        const field = first.getByRole('combobox');
+        const menu = page.locator('.quick-equipment-menu:visible');
+        await field.fill('mix');
+        await menu.getByRole('option',{name:/mixing bowl/i}).click();
+        assert.equal(await field.inputValue(),'Mixing bowl');
+        await first.locator('.quick-equipment-details img').waitFor();
+        assert.equal(await first.locator('.quick-equipment-details img').getAttribute('src'), '/static/test-local.png');
+        await click('Done',first);
+        assert.deepEqual(await page.evaluate(()=>collectRecipeInstructionRows()[0].equipment_used), ['Mixing bowl']);
+        await click('Add equipment');
+        const add = dialog.getByRole('combobox');
+        await add.fill('no such pan');
+        await dialog.getByText(/No matching equipment/).waitFor();
+        const [registry] = await Promise.all([page.waitForEvent('popup'),dialog.getByText('Manage Master Equipment').click()]);
+        await registry.waitForURL('**/admin/master-data/equipment*');
+        await registry.close();
+        assert.equal(await add.inputValue(),'no such pan');
+        await click('Close',dialog);
+        await page.route('**/api/master-data/equipment/options*', route=>route.fulfill({status:503,json:{ok:false}}));
+        await click('Add equipment');
+        await add.fill('Custom pan');
+        await dialog.getByText(/Search unavailable/).waitFor();
+        await render('Done',dialog);
+        assert.match(await row('equipment',2).innerText(), /Custom pan/);
+        assert.equal(await page.evaluate(()=>collectRecipeEquipmentRows()[2].master_equipment_id),undefined);
+        await render('Cancel',preview.locator('.recipe-preview-heading'));
+        assert.deepEqual(await snapshot(), draft);
+        assert.equal(saves,0);
+    """, equipment=[{"equipment":"oven", "equipment_image_url":"/static/test-local.png"}, {"equipment":"whisk"}],
+        master_equipment=[{"equipment":"oven"}, {"equipment":"whisk"},
+                          {"equipment":"Mixing bowl", "equipment_image_url":"/static/test-bowl.png"}])
+
+
 def test_quick_equipment_source_and_pending_images(monkeypatch, tmp_path):
     saved = run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
         page.setDefaultTimeout(5500);
@@ -1863,7 +1976,7 @@ STEP_DETAILS = r"""
         assert.equal(await modal.locator('[name=equipment_used]:checked').count(),3);
         assert.equal(await check('baking dish').count(),0);
         await click('Add baking dish',modal);
-        assert.equal(await nested.getByLabel('Equipment').inputValue(),'baking dish');
+        assert.equal(await nested.getByRole('combobox',{name:'Equipment',exact:true}).inputValue(),'baking dish');
         await click('Done',nested);
         assert(await check('baking dish').isChecked());
         await render('Done',modal);

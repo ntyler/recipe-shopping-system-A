@@ -1,4 +1,4 @@
-import {dialog, input, select, setInput} from './recipe-preview-edit-controls.js';
+import {dialog, fitDialog, input, select, setInput} from './recipe-preview-edit-controls.js';
 
 const byId = id => document.getElementById(id);
 
@@ -167,21 +167,7 @@ function setupCookbookCreation(form, books) {
     observer.observe(panel);
     box.addEventListener('close', () => observer.disconnect(), {once:true});
 
-    // On phones the on-screen keyboard can shrink only the visual viewport.
-    const viewport = window.visualViewport;
-    if (viewport) {
-        const fit = () => {
-            box.style.setProperty('--book-height', viewport.height + 'px');
-            box.style.setProperty('--book-top', viewport.offsetTop + 'px');
-        };
-        fit();
-        viewport.addEventListener('resize', fit);
-        viewport.addEventListener('scroll', fit);
-        box.addEventListener('close', () => {
-            viewport.removeEventListener('resize', fit);
-            viewport.removeEventListener('scroll', fit);
-        }, {once:true});
-    }
+    fitDialog(box);
 }
 
 export function editAssignment(original, refresh) {

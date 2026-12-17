@@ -500,6 +500,11 @@
         if (merge) merge.dataset.sourceName = record.name;
         if (record.can_delete === false) row.querySelectorAll('[data-equipment-row-delete], [data-equipment-row-confirm-delete]').forEach(control => control.remove());
     }
+    function notifyRecipeEditors(row) {
+        try {
+            localStorage.setItem('equipment-master-data-version', row.dataset.masterRecordId + ':' + Date.now());
+        } catch { /* Storage may be disabled. Recipe editors also refresh on return. */ }
+    }
     async function save(row) {
         if (!edit(row) || !dirty(row) || !addAlias()) return;
         sync(); if (row.querySelector('[data-equipment-row-save]')?.disabled) return;
@@ -518,6 +523,7 @@
                 throw new Error(result.message || result.error || 'Equipment could not be saved.');
             }
             applySaved(row, result.record || result.result); saved = true;
+            notifyRecipeEditors(row);
             orderOriginal = null; orderChange = null; editingRow = null; closeAliases({restoreFocus: false});
             await window.MasterDataRegistryRefresh();
             status(null, `${draft.name} saved.`);
@@ -588,6 +594,7 @@
                 if (result.result?.can_delete === false || result.record?.can_delete === false) { row.querySelectorAll('[data-equipment-row-delete], [data-equipment-row-confirm-delete]').forEach(control => control.remove()); deletingRow = null; }
                 throw new Error(result.result?.delete_blocked_reason || result.message || result.error || 'Equipment could not be deleted.');
             }
+            notifyRecipeEditors(row);
             deleted = true; deletingRow = null; row.remove();
             await window.MasterDataRegistryRefresh(); status(null, `${row.dataset.recordName} deleted.`);
         } catch (error) {
