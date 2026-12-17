@@ -25,6 +25,7 @@
       {% if current_user or is_guest_demo %}data-private-workspace{% endif %}
       {% block app_body_attributes %}{% endblock %}>
 <script src="{{ url_for('static', filename='js/device-sign-out.js', v=device_sign_out_js_version) }}"></script>
+{% block app_body_start %}{% endblock %}
 <a class="skip-link" href="#appContent">Skip to content</a>
 
 {% if app_public_auth|default(false) %}

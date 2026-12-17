@@ -280,6 +280,54 @@ def test_mobile_quick_edit_ingredient_actions_stay_inline(monkeypatch, tmp_path)
     """)
 
 
+def test_mobile_quick_edit_equipment_actions_stay_inline(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        const equipment = preview.locator('.recipe-preview-equipment');
+        const items = equipment.locator('li[data-quick-kind="equipment"]');
+        assert.equal(await items.count(), 4);
+        for (const width of [320, 360, 375, 390, 414, 430, 700]) {
+            await page.setViewportSize({width, height:844});
+            assert(await equipment.evaluate(el => el.scrollWidth <= el.clientWidth));
+            const rows = await items.evaluateAll(items => items.map(li => {
+                const rect = el => el.getBoundingClientRect();
+                const center = box => box.y + box.height / 2;
+                const check = rect(li.querySelector('.recipe-task-check'));
+                const name = rect(li.querySelector('.recipe-task-text > span'));
+                const buttons = [...li.querySelectorAll('button')].map(rect);
+                return {
+                    name: li.innerText,
+                    aligned: [check, ...buttons].every(b => Math.abs(center(b) - center(name)) < 1),
+                    fits: check.right <= name.left && buttons.length === 5
+                        && buttons.every((b,i) => b.width >= 32 && b.height >= 44
+                            && b.left >= (i ? buttons[i-1].right : name.right))
+                        && Math.abs(buttons[4].right - rect(li).right) < 1,
+                    textHeight: name.height
+                };
+            }));
+            for (const item of rows) {
+                assert(item.aligned && item.fits, width + 'px ' + JSON.stringify(item));
+            }
+            if (width <= 430) assert(rows[3].textHeight > rows[1].textHeight, 'Long name should wrap');
+        }
+
+        await page.setViewportSize({width:390, height:844});
+        const first = items.first();
+        assert(await first.getByRole('button', {name:'Move equipment up'}).isDisabled());
+        assert(await items.last().getByRole('button', {name:'Move equipment down'}).isDisabled());
+        await click('Edit Equipment', first);
+        const input = first.getByLabel('Equipment', {exact:true});
+        await input.fill('Large mixing bowl');
+        await input.press('Enter');
+        await render('Move equipment down', first);
+        assert.match(await items.nth(1).innerText(), /Large mixing bowl/);
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        assert.equal(await snapshot(), draft);
+        assert.equal(saves, 0);
+    """, equipment=[{"equipment": name} for name in (
+        "mixing bowl", "oven", "whisk", "Electric stand mixer with paddle attachment",
+    )])
+
+
 def test_preview_quick_edit_bundles(monkeypatch, tmp_path):
     saved = run_quick_edit(monkeypatch, tmp_path, BUNDLES)
     butter, corn = (ingredient_requirement(saved["ingredients"][i], i) for i in (7, 9))

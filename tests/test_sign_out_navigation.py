@@ -1,3 +1,4 @@
+import re
 import time
 from urllib.parse import urlsplit
 
@@ -85,12 +86,16 @@ def test_logout_revokes_only_this_login_and_requires_explicit_reauthentication(a
     assert not replay.get("/auth/session").json["authenticated"]
 
 
-def test_sign_out_survives_pending_second_factor(auth_app):
-    client = auth_app.test_client()
-    client.post("/account/sign-out")
+def enable_second_factor():
     user = accounts.find_user_by_id("public-auth-user")
     user["two_factor"] = {"enabled": True, "secret": "", "backup_codes": accounts.hash_backup_codes(["ABC123"])}
     accounts.save_current_user_record(user)
+
+
+def test_sign_out_survives_pending_second_factor(auth_app):
+    client = auth_app.test_client()
+    client.post("/account/sign-out")
+    enable_second_factor()
     response = client.post("/auth/firebase-login", json={"idToken": "fresh", "interactive": True})
     assert response.json["requires_2fa"]
     client.post("/account/2fa/verify", data={"code": "incorrect"})
@@ -183,7 +188,32 @@ def test_sign_out_from_shared_menu_in_browser(auth_app, monkeypatch):
     assert run_browser(auth_app, BROWSER_SIGN_OUT, {}) == {"errors": []}
 
 
-BROWSER_SIGN_OUT = r"""
+@pytest.mark.parametrize("mobile,legacy,two_factor", [
+    (True, True, False),
+    (True, False, True),
+    (False, False, False),
+])
+def test_google_button_after_sign_out(auth_app, mobile, legacy, two_factor):
+    from test_ingredient_image_lightbox import run_browser
+
+    if two_factor:
+        enable_second_factor()
+    if legacy:
+        # Reproduce an older cached HTML shell served with current JS assets.
+        @auth_app.after_request
+        def omit_guard(response):
+            if response.mimetype == "text/html" and not response.direct_passthrough:
+                html = re.sub(r'<script src="[^"]*/device-sign-out\.js[^"]*"></script>', "",
+                              response.get_data(as_text=True))
+                response.set_data(html.replace("data-explicit-login-completed", "").replace("data-device-signed-out", ""))
+            return response
+
+    assert run_browser(auth_app, BROWSER_GOOGLE, {
+        "mobile": mobile, "legacy": legacy, "twoFactor": two_factor,
+    }) == {"errors": []}
+
+
+BROWSER_AUTH_SETUP = r"""
 const { chromium } = require(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2];
@@ -191,11 +221,27 @@ const errors = [];
 // Only the provider is simulated. The app code, forms and session cookies are real.
 const sdk = `
     export const initializeApp = () => ({}), getAnalytics = () => ({});
-    export const browserLocalPersistence = {}, browserSessionPersistence = {};
-    export const setPersistence = async () => {};
+    export const browserLocalPersistence = 'local', browserSessionPersistence = 'session';
+    export const setPersistence = async (auth, mode) => {
+        sessionStorage.testPersistence = mode;
+        if (window.holdStorage) await new Promise(resolve => window.finishStorage = resolve);
+    };
     export class GoogleAuthProvider {}
     export const createUserWithEmailAndPassword = () => {}, sendEmailVerification = () => {};
-    export const signInWithPopup = () => {}, sendPasswordResetEmail = () => {};
+    export const sendPasswordResetEmail = () => {};
+    export const signInWithPopup = async (auth, provider) => {
+        if (!(provider instanceof GoogleAuthProvider)) throw Error('Expected Google provider');
+        window.popupStarted = true;
+        if (window.popupError) throw {code: window.popupError};
+        const popup = window.open('about:blank', '_blank', 'width=380,height=550');
+        if (!popup) throw {code: 'auth/popup-blocked'};
+        popup.close();
+        localStorage.testCredential = window.invalidCredential ? 'bad' : 'fresh';
+        user.providerData = [{providerId: 'google.com'}];
+        auth.currentUser = user;
+        auth.listener(user);
+        return {user};
+    };
     const user = { email: 'cook@example.com', getIdToken: async () => localStorage.testCredential };
     export const getAuth = () => ({currentUser: localStorage.testCredential ? user : null});
     export const onAuthStateChanged = (auth, listener) => {
@@ -244,7 +290,9 @@ async function setup(browser, mobile, storageState) {
     return page;
 }
 async function signOut(page) {
-    await page.locator('[data-profile-menu-trigger]').click();
+    await page.waitForLoadState('domcontentloaded');
+    const trigger = page.locator('[data-profile-menu-trigger]');
+    if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click();
     await page.locator('[data-profile-menu-panel] [data-firebase-sign-out-form] button').click();
 }
 async function signedOut(page) {
@@ -257,9 +305,13 @@ async function signedOut(page) {
     assert.equal(await page.evaluate(() => localStorage['ai-pantry-public-theme']), 'dark');
 }
 async function capture(page, file) {
-    const dir = process.env.AI_PANTRY_SIGN_OUT_SCREENSHOTS;
+    const dir = process.env.AI_PANTRY_GOOGLE_SCREENSHOTS || process.env.AI_PANTRY_SIGN_OUT_SCREENSHOTS;
     if (dir) await page.screenshot({path: dir + '/' + file + '.png'});
 }
+"""
+
+
+BROWSER_SIGN_OUT = BROWSER_AUTH_SETUP + r"""
 (async () => {
     const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
     try {
@@ -320,6 +372,110 @@ async function capture(page, file) {
         await phone.context().close();
         const reopened = await setup(browser, true, state);
         await signedOut(reopened);
+        console.log(JSON.stringify({errors}));
+    } finally {
+        await browser.close();
+    }
+})().catch(e => {console.error(e); process.exit(1);});
+"""
+
+BROWSER_GOOGLE = BROWSER_AUTH_SETUP + r"""
+const {mobile, legacy, twoFactor} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const mode = legacy ? 'legacy' : mobile ? 'phone' : 'desktop';
+(async () => {
+    const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
+    try {
+        const page = await setup(browser, mobile, {cookies: [], origins: []});
+        page.on('console', message => {
+            if (['warning', 'error'].includes(message.type()) && !message.text().includes('401')) {
+                errors.push(message.type() + ': ' + message.text().slice(0, 120));
+            }
+        });
+        const exchanges = [];
+        page.on('request', request => {
+            if (request.url() === base + '/auth/firebase-login') {
+                const {interactive, profile} = request.postDataJSON();
+                exchanges.push([interactive, profile.provider]);
+            }
+        });
+        await page.evaluate(() => {
+            localStorage['shopping-device-sign-out'] = 'signed-out';
+            localStorage['ai-pantry-public-theme'] = 'dark';
+        });
+        await page.request.post(base + '/auth/logout');
+        await page.reload();
+        await signedOut(page);
+        assert.equal(page.url(), base + '/');
+        assert.match(await page.title(), /Sign in/);
+        assert.equal(await page.locator('script[src*="device-sign-out.js"]').count(), legacy ? 0 : 1);
+        assert.equal(await page.evaluate(() => !!window.shoppingDeviceSignOut), true);
+        const button = page.locator('[data-firebase-google-sign-in]');
+        const status = page.locator('[data-firebase-sign-in-form] [data-firebase-status].error');
+        const press = () => mobile ? button.tap() : button.click();
+        for (const [code, message] of [
+            ['auth/popup-closed-by-user', 'canceled'],
+            ['auth/popup-blocked', 'Allow pop-ups'],
+            ['', 'Invalid credentials'],
+        ]) {
+            await page.evaluate(value => {
+                window.popupError = value;
+                window.invalidCredential = !value;
+            }, code);
+            await press();
+            await status.filter({hasText: message}).waitFor();
+            assert.equal(await button.isEnabled(), true);
+            assert.equal(await page.evaluate(() => localStorage.testCredential), undefined);
+            assert.equal(await page.evaluate(() => localStorage['shopping-device-sign-out']), 'signed-out');
+            await signedOut(page);
+            if (message === 'canceled') await capture(page, mode + '-cancel');
+        }
+        assert.deepEqual(exchanges, [[true, 'google.com']]);
+        if (!mobile) await page.locator('[name=remember_me]').uncheck();
+        await page.evaluate(() => {
+            window.invalidCredential = false;
+            window.holdStorage = true;
+            window.popupStarted = false;
+        });
+        await press();
+        // No asynchronous storage wait between the tap and opening Google.
+        assert.equal(await page.evaluate(() => window.popupStarted), true);
+        assert.equal(await button.isDisabled(), true);
+        assert.equal(await page.evaluate(() => localStorage['shopping-device-sign-out']), 'signed-out');
+        assert.equal(exchanges.length, 1);
+        await page.evaluate(() => window.finishStorage());
+        if (twoFactor) {
+            const form = page.locator('form[action="/account/2fa/verify"]');
+            await form.waitFor();
+            await page.waitForFunction(() => window.observerFinished);
+            const state = await (await page.request.get(base + '/auth/session')).json();
+            assert.ok(state.pending_2fa && state.signed_out && !state.authenticated);
+            assert.equal(await page.evaluate(() => localStorage['shopping-device-sign-out']), 'signed-out');
+            await form.locator('input[name=code]').fill('ABC123');
+            await form.getByRole('button', {name:'Verify Code'}).click();
+        }
+        const profile = page.locator('[data-profile-menu-trigger]');
+        await profile.waitFor();
+        await page.waitForFunction(() => window.observerFinished);
+        assert.equal(page.url(), base + '/');
+        assert.equal(await page.evaluate(() => sessionStorage.testPersistence), mobile ? 'local' : 'session');
+        assert.equal(await page.evaluate(() => localStorage.getItem('shopping-device-sign-out')), null);
+        await page.reload();
+        await profile.waitFor();
+        await page.waitForFunction(() => window.observerFinished);
+        const state = await (await page.request.get(base + '/auth/session')).json();
+        assert.ok(state.authenticated && !state.signed_out);
+        assert.deepEqual(exchanges, [[true, 'google.com'], [true, 'google.com']]);
+        await capture(page, mode + '-home');
+        await signOut(page);
+        await signedOut(page);
+        if (!twoFactor) {
+            await press();
+            await profile.waitFor();
+            await page.waitForFunction(() => window.observerFinished);
+            assert.equal(exchanges.length, 3);
+            await signOut(page);
+            await signedOut(page);
+        }
         console.log(JSON.stringify({errors}));
     } finally {
         await browser.close();

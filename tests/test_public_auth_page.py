@@ -427,7 +427,8 @@ def test_public_auth_interactions_and_persistence_controls_are_wired():
     assert "browserSessionPersistence" in firebase_script
     assert "async function setFirebasePersistenceForForm(form)" in firebase_script
     assert "await setFirebasePersistenceForForm(form);" in firebase_script
-    assert firebase_script.count("await setFirebasePersistenceForForm(form);") == 2
+    google_handler = firebase_script.split('googleButton.addEventListener("click"', 1)[1].split("function bindForgotPasswordForm", 1)[0]
+    assert google_handler.index("setFirebasePersistenceForForm(form)") < google_handler.index("signInWithPopup(")
     assert 'while (headingBlock && headingBlock.parentElement !== form)' in firebase_script
     assert 'headingBlock.insertAdjacentElement("afterend", status);' in firebase_script
 

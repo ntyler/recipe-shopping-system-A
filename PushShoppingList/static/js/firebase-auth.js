@@ -56,6 +56,15 @@ function isDevelopmentHost() {
 }
 
 const firebaseConfig = firebaseConfigFromPage();
+// The HTML and versioned JavaScript can update independently. An older
+// cached shell may not have loaded the shared guard before this module.
+if (!window.shoppingDeviceSignOut) {
+    try {
+        await import("./device-sign-out.js");
+    } catch {
+        console.warn("The sign-in session helper could not be loaded.");
+    }
+}
 const deviceSignOut = window.shoppingDeviceSignOut;
 let app = null;
 let analytics = null;
@@ -136,8 +145,16 @@ function firebaseErrorMessage(error) {
         return "Use a stronger password. Firebase requires at least 6 characters.";
     }
 
-    if (code === "auth/popup-closed-by-user") {
-        return "Google sign-in was canceled.";
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        return "Google sign-in was canceled. You can try again.";
+    }
+
+    if (code === "auth/popup-blocked") {
+        return "Allow pop-ups for this site, then tap Continue with Google again.";
+    }
+
+    if (code === "auth/network-request-failed") {
+        return "Check your connection and try signing in again.";
     }
 
     if (code === "auth/configuration-not-found") {
@@ -387,12 +404,14 @@ async function finishPostTwoFactorDisableSignOut() {
 }
 
 function handleFirebaseBackendLogin(result, form, successMessage) {
+    if (deviceSignOut.signal.aborted) return false;
     if (result && result.requires_2fa) {
         setStatus(form, "Enter your authenticator code to finish signing in.", "success");
         reloadAccountSection();
         return true;
     }
 
+    if (result?.success && result.user) deviceSignOut.loginCompleted?.();
     setStatus(form, successMessage, "success");
     navigateToCanonicalHomeAfterAuthentication({ collapseAllBeforeReload: true });
     return true;
@@ -1172,17 +1191,35 @@ function bindSignInForm() {
     const googleButton = form.querySelector("[data-firebase-google-sign-in]");
     if (googleButton) {
         googleButton.addEventListener("click", async () => {
-            setStatus(form, "", "");
+            if (explicitAuthInProgress || deviceSignOut.signal.aborted) return;
+            setStatus(form, "Opening Google sign-in…", "");
             setBusy(form, true);
             explicitAuthInProgress = true;
-            requestCollapseAllBeforeAuthReload();
-
+            let signedInUser;
             try {
-                await setFirebasePersistenceForForm(form);
-                const credential = await signInWithPopup(auth, googleProvider);
-                const result = await syncFirebaseUser(credential.user, firebaseUserProfile(credential.user), true);
+                requestCollapseAllBeforeAuthReload();
+                // Start the popup in the tap handler. Firebase queues the
+                // persistence change, so no storage round trip precedes opening.
+                const [persistence, popup] = await Promise.allSettled([
+                    setFirebasePersistenceForForm(form),
+                    signInWithPopup(auth, googleProvider),
+                ]);
+                if (popup.status === "rejected") throw popup.reason;
+                signedInUser = popup.value.user;
+                if (persistence.status === "rejected") throw persistence.reason;
+                setStatus(form, "Finishing sign-in…", "");
+                const result = await syncFirebaseUser(signedInUser, firebaseUserProfile(signedInUser), true);
                 handleFirebaseBackendLogin(result, form, "Signed in with Google. Loading your workspace...");
             } catch (error) {
+                // A failed exchange must not leave a provider credential that
+                // the next page load can silently exchange for an app session.
+                if (signedInUser && auth.currentUser === signedInUser) {
+                    try {
+                        await signOut(auth);
+                    } catch {
+                        console.warn("Could not clear the failed Google sign-in.");
+                    }
+                }
                 cancelCollapseAllBeforeAuthReload();
                 setStatus(form, firebaseErrorMessage(error), "error");
                 setBusy(form, false);
@@ -1347,11 +1384,15 @@ function bindFirebaseForms() {
     bindAccountDeleteConfirmForm();
 }
 
-document.addEventListener("DOMContentLoaded", async () => {
+async function initializeFirebasePage() {
     bindPushNotificationsPanel();
     bindTwoFactorPanel();
     bindDeleteAccountPanel();
 
+    if (!deviceSignOut) {
+        disableFirebaseAuthForms("Couldn't load sign-in. Check your connection and reload this page.");
+        return;
+    }
     if (auth) {
         bindFirebaseForms();
         await finishPostTwoFactorDisableSignOut();
@@ -1364,9 +1405,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     } catch (error) {
         console.warn("Could not load Flask auth session.", error);
     }
-});
+}
 
-if (auth) {
+// A fallback import may have completed after DOMContentLoaded.
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initializeFirebasePage, { once: true });
+} else {
+    initializeFirebasePage();
+}
+
+if (auth && deviceSignOut) {
     let firstAuthState = true;
     onAuthStateChanged(auth, async (firebaseUser) => {
         const initial = firstAuthState;
@@ -1398,6 +1446,9 @@ if (auth) {
             }
 
             if (firebaseUser && !session.authenticated && !session.pending_2fa) {
+                // Older servers omit this flag. Only restore a remembered user
+                // when the server can confirm there was no explicit sign-out.
+                if (session.signed_out !== false) return;
                 requestCollapseAllBeforeAuthReload();
                 const result = await syncFirebaseUser(firebaseUser, firebaseUserProfile(firebaseUser));
                 if (explicitAuthInProgress || deviceSignOut.blocked()) return;

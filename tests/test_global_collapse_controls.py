@@ -206,19 +206,11 @@ def test_firebase_auth_requests_collapse_before_sign_in_and_sign_out_work():
         "            await setFirebasePersistenceForForm(form);\n"
         "            const credential = await signInWithEmailAndPassword"
     ) in script
-    assert (
-        "requestCollapseAllBeforeAuthReload();\n"
-        "\n"
-        "            try {\n"
-        "                await setFirebasePersistenceForForm(form);\n"
-        "                const credential = await signInWithPopup"
-    ) in script
+    google = script[script.index('googleButton.addEventListener("click"'):script.index("function bindForgotPasswordForm")]
+    assert google.index("requestCollapseAllBeforeAuthReload();") < google.index("signInWithPopup(")
     assert "cancelCollapseAllBeforeAuthReload();\n            setStatus(form, firebaseErrorMessage(error), \"error\");" in script
-    assert (
-        "if (firebaseUser && !session.authenticated && !session.pending_2fa) {\n"
-        "                requestCollapseAllBeforeAuthReload();\n"
-        "                const result = await syncFirebaseUser"
-    ) in script
+    restore = script[script.index("if (firebaseUser && !session.authenticated && !session.pending_2fa)"):]
+    assert restore.index("requestCollapseAllBeforeAuthReload();") < restore.index("await syncFirebaseUser(")
     external_sign_out = script[
         script.index('if (!firebaseUser && session.user && session.user.auth_provider === "firebase")'):
         script.index("        } catch (error) {", script.index('if (!firebaseUser && session.user && session.user.auth_provider === "firebase")'))

@@ -1,5 +1,6 @@
 // Loaded on every shell page, including routes that don't load the Firebase SDK.
 (() => {
+    if (window.shoppingDeviceSignOut) return;
     const key = "shopping-device-sign-out";
     const body = document.body;
     const privatePage = body.hasAttribute("data-private-workspace");
@@ -122,7 +123,11 @@
         }
     }
 
-    window.shoppingDeviceSignOut = { blocked, start, signal: authRequests.signal };
+    function loginCompleted() {
+        if (!authRequests.signal.aborted && storedState() === "signed-out") record(null);
+    }
+
+    window.shoppingDeviceSignOut = { blocked, start, loginCompleted, signal: authRequests.signal };
     document.addEventListener("submit", (event) => {
         if (!event.target.closest("[data-firebase-sign-out-form]")) return;
         event.preventDefault();
@@ -153,6 +158,6 @@
         // Never silently restore a private page after an interrupted logout.
         offerRetry();
     } else if (body.hasAttribute("data-explicit-login-completed") && !serverSignedOut) {
-        record(null);
+        loginCompleted();
     }
 })();
