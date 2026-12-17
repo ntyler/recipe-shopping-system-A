@@ -42,7 +42,7 @@ function recipeAiToolExplanation(action, scope) {
             impact: inDraft ? draft : immediate, usage,
             summary: "Rebuilds the ingredient list, including quantities and units, after you confirm.",
             detail: inDraft
-                ? "Replaces standard rows and keeps choice groups and images. Review before choosing " + save + "."
+                ? "Review the draft before choosing " + save + "."
                 : "Replaces the current rows and saves the result without a separate review.",
         };
     }

@@ -1429,11 +1429,19 @@ def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
                 assert(await panel.locator('.ai-help-targets').isHidden());
             } else {
                 assert(await panel.locator('.ai-help-targets').isVisible());
-                assert.deepEqual(kinds, [id === 'ingredients' ? 'replace' : effect === 'Review first' ? 'review' : 'fill']);
+                assert.deepEqual(kinds, id === 'ingredients' ? ['replace', 'protected']
+                    : [effect === 'Review first' ? 'review' : 'fill']);
             }
             if (id === 'ingredients') {
-                assert.equal(await preview.locator('.recipe-preview-choice-group [data-ai-impact]').count(), 0);
-                assert.match(await panel.innerText(), /Standard ingredients/);
+                const choices = preview.locator('.recipe-preview-choice-group');
+                assert.equal(await choices.locator('[data-ai-impact=replace]').count(), 0);
+                assert.equal(await choices.locator('summary[data-ai-impact=protected]').count(), 2);
+                assert.equal(await choices.locator('li:not([data-ai-impact=protected])').count(), 0);
+                assert.equal(await choices.locator('details[open]').count(), 0);
+                assert.equal(await preview.locator('[data-ai-ingredient-scope=replace]').count(), 1);
+                assert.match(await panel.innerText(), /8 standard ingredients may change/);
+                assert.match(await panel.innerText(), /2 choice groups will be preserved/);
+                assert.doesNotMatch(await panel.innerText(), /partially affected/);
             }
             if (id === 'steps') {
                 assert(await preview.locator('[data-step-field="temperature"][data-ai-impact]').count());
@@ -2227,6 +2235,59 @@ def test_mobile_quick_edit_equipment_actions_stay_inline(monkeypatch, tmp_path):
     )])
 
 
+def test_ingredient_impact_tracks_sources_across_views(monkeypatch, tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
+    ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
+    # Two standard eggs rows, including an optional one, and two components
+    # of one selected bundle that combine into a single protected corn total.
+    ingredients[2] = {**ingredients[5], "optional": True, "recipe_ingredient_id": "extra-eggs"}
+    components = ingredients[9]["substitutions"]
+    components[1] = {**components[0], "alternative_component_order": 1, "quantity": "2"}
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        const area = preview.locator('.recipe-preview-ingredients');
+        const trigger = page.locator('#recipeEditAiToolsButton');
+        const help = page.locator('[data-ai-help=ingredients]');
+        const panel = page.locator('#recipeAiToolHelp');
+        const open = async () => {
+            await trigger.click();
+            await help.click();
+            assert.match(await panel.innerText(), /8 standard ingredients may change/);
+            assert.match(await panel.innerText(), /2 choice groups will be preserved/);
+            assert.doesNotMatch(await panel.innerText(), /partially affected/);
+        };
+        const close = async () => {
+            await page.keyboard.press('Escape');
+            await page.keyboard.press('Escape');
+            assert.equal(await page.locator('[data-ai-impact], [data-ai-ingredient-scope]').count(), 0);
+        };
+        const choices = area.locator('details[data-preview-choice]');
+        await choices.last().locator('summary').click();
+        const selected = () => area.locator('[data-preview-choice-option]:checked').evaluateAll(nodes => nodes.map(n => n.value));
+        const original = await selected();
+        await open();
+        assert.equal(await choices.last().locator('li:not([data-ai-impact=protected])').count(), 0);
+        assert.equal(await choices.last().getAttribute('open'), '');
+        await close();
+        assert.deepEqual(await selected(), original);
+        await click('Combined', area);
+        const totals = area.locator('[data-preview-total]');
+        await totals.first().waitFor();
+        await open();
+        assert.equal(await totals.count(), 2);
+        for (const [ingredient, state] of [['eggs','replace'], ['corn','protected']]) {
+            const total = totals.filter({has: page.locator('summary').filter({hasText:ingredient})});
+            assert.equal(await total.getAttribute('open'), null);
+            assert.equal(await total.locator('summary').getAttribute('data-ai-impact'), state);
+            assert.equal(await total.locator('li[data-ai-impact="'+state+'"]').count(), 2);
+        }
+        await close();
+        await click('Detailed', area);
+        assert.deepEqual(await selected(), original);
+        assert.equal(await snapshot(), draft);
+        assert.equal(saves, 0);
+    """, ingredients=ingredients)
+
+
 def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypatch, tmp_path):
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
     ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
@@ -2268,10 +2329,20 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         const marked = total.locator('[data-preview-source-index][data-ai-impact="replace"]');
         assert.equal(await marked.count(), 1);
         assert.match(await marked.innerText(), /Standard ingredient/);
-        assert.equal(await summary.getAttribute('data-ai-impact'), null);
+        const protectedEggs = total.locator('[data-preview-source-index][data-ai-impact="protected"]');
+        assert.match(await protectedEggs.innerText(), /unsalted butter bundle/i);
+        assert.match(await protectedEggs.locator('input').getAttribute('aria-description'), /Protected/);
+        assert.equal(await summary.getAttribute('data-ai-impact'), 'partial');
+        assert.match(await page.locator('#recipeAiToolHelp').innerText(),
+            /8 standard ingredients may change\s+2 choice groups will be preserved\s+1 combined ingredient is partially affected/);
+        assert.equal(await ingredients.locator('[data-preview-source-index][data-ai-impact="protected"]').count(), 5);
+        assert.equal(await ingredients.locator('[data-preview-source-index][data-ai-impact="replace"]').count(), 8);
+        assert.equal(await total.locator('details[open]').count(), 1);
+        assert(await check.evaluate(el => el.indeterminate));
         await page.emulateMedia({media:'print'});
         assert(await page.locator('#recipeAiToolHelp').isHidden());
         assert.equal(await marked.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+        assert.equal(await protectedEggs.evaluate(el => getComputedStyle(el,'::before').content), 'none');
         const printed = await total.evaluate(group => {
             const title = getComputedStyle(group.querySelector('.recipe-preview-choice-title'));
             const child = getComputedStyle(group.querySelector('ul li'));
@@ -2285,6 +2356,8 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         await page.keyboard.press('Escape');
         await page.keyboard.press('Escape');
         assert.equal(await marked.count(), 0);
+        assert.equal(await ingredients.locator('[aria-description], [data-ai-impact-label], [data-ai-impact]').count(), 0);
+        assert.equal(await ingredients.getAttribute('data-ai-ingredient-scope'), null);
         await check.check();
         assert.equal(await total.locator('.recipe-task-check:checked').count(), 2);
         await mode('Detailed');

@@ -26,6 +26,7 @@ const recipeAiImpact = (() => {
         const read = field => recipeIngredientDirectField(row, field)?.value.trim();
         const options = recipeIngredientSubstitutionContainer(row)?.querySelectorAll("[data-substitution-option-row]");
         return {
+            row, id: read("recipe_ingredient_id"),
             name: read("ingredient") || read("original_text"),
             ingredient_image_url: read("ingredient_image_url"),
             substitutions: options,
@@ -34,7 +35,7 @@ const recipeAiImpact = (() => {
 
     function readDraft() {
         const recipe = {
-            ingredients: recipeEditIngredientRows().map(ingredientInfo).filter(item => item.name),
+            ingredients: recipeEditIngredientRows().map(ingredientInfo).filter(item => item.name || item.substitutions?.length),
             equipment: collectRecipeEquipmentRows(),
             instructions: collectRecipeInstructionRows(),
             recipe_notes: collectRecipeNoteSections(),
@@ -68,11 +69,15 @@ const recipeAiImpact = (() => {
         const ingredientsOnly = action === "ingredients";
         result.draft = Boolean(preview) || action === "recipe" || recipeInferPreviewEnabled()
             || recipeAiRequiresDraft(recipe, {ingredientsOnly, overwriteAiFields: overwrite, readOnly: true});
-        const choices = recipe.ingredients.some(item => item.substitutions?.length);
         const ingredients = () => {
-            const standard = recipe.ingredients.some(item => !item.substitutions?.length);
-            add("ingredients", standard ? "replace" : "fill", choices ? "Standard ingredients" : "Ingredients");
-            result.choices = choices;
+            // keepRecipeAiIngredientDetails preserves an entire choice, but only
+            // the image metadata of a standard row. Optionality is independent.
+            const choices = recipe.ingredients.filter(item => item.substitutions?.length);
+            const standard = recipe.ingredients.length - choices.length;
+            const images = recipe.ingredients.some(item => item.ingredient_image_url ||
+                Array.from(item.substitutions || []).some(option => recipeIngredientDirectField(option, "ingredient_image_url")?.value));
+            result.ingredients = {items: recipe.ingredients, choices, standard, images, partial: 0};
+            add("ingredients", standard ? "replace" : "fill");
         };
         if (ingredientsOnly) {
             ingredients();
@@ -112,6 +117,8 @@ const recipeAiImpact = (() => {
         const root = document.getElementById(recipeAiPreview() ? "recipePreviewPage" : "recipeEditForm");
         if (!root || !scope.targets.length) return () => {};
         const marked = new Set();
+        const descriptions = new Map();
+        let ingredientSection, partialObserver;
         function mark(node, target) {
             if (!node || node.closest("[hidden]")) return;
             // A shared tab may represent several fields. Prioritize replacement risk.
@@ -119,30 +126,68 @@ const recipeAiImpact = (() => {
             node.dataset.aiImpact = target.kind;
             node.dataset.aiImpactTarget = target.key;
             marked.add(node);
+            if (target.key === "ingredients") {
+                const control = node.querySelector(':scope > input[type="checkbox"]') || node;
+                if (!descriptions.has(control)) descriptions.set(control, control.getAttribute("aria-description"));
+                control.setAttribute("aria-description", {
+                    protected: "Protected. This choice is preserved during regeneration.",
+                    partial: "Partially affected. This total includes standard and protected ingredients.",
+                    replace: "The ingredient, quantity or unit may change.",
+                }[target.kind] || kinds[target.kind]);
+            }
         }
         const all = (selector, target) => root.querySelectorAll(selector).forEach(node => mark(node, target));
         const isPreview = root.id === "recipePreviewPage";
 
-        function standardIngredients(target) {
+        function highlightIngredients(target) {
+            const plan = scope.ingredients;
+            const protectedRow = {key: "ingredients", kind: "protected"};
+            ingredientSection = root.querySelector(isPreview ? ".recipe-preview-ingredients" : "#recipeEditPanelIngredients");
+            if (!ingredientSection || ingredientSection.closest("[hidden]")) return;
+            ingredientSection.dataset.aiIngredientScope = target.kind;
             if (!isPreview) {
-                all("#recipeEditIngredientsTitle, .recipe-choices-standard", target);
-                for (const row of recipeEditIngredientRows()) {
-                    const item = ingredientInfo(row);
-                    if (item.name && !item.substitutions?.length) mark(row, target);
+                all("#recipeEditIngredientsTitle, .recipe-choices-standard-item", target);
+                all(".recipe-choice-group-heading, .recipe-choice-components > *, [data-recipe-ingredient-column-option-row]", protectedRow);
+                const byRow = new Map(plan.items.map(item => [item.row, item.substitutions?.length ? protectedRow : target]));
+                for (const [row, state] of byRow) mark(row, state);
+                for (const card of root.querySelectorAll("[data-recipe-view-ingredient-id], [data-smart-view-ingredient-id]")) {
+                    const state = byRow.get(card.recipeIngredientChoiceParentRow || card.recipeIngredientSourceRow);
+                    if (state) mark(card, state);
                 }
                 return;
             }
+
             all(".recipe-preview-ingredients h2", target);
-            const model = integratedRecipePreview.model;
-            const choices = new Set(model.ingredient_groups.filter(group => group.is_choice).map(group => group.requirement_id));
-            const standard = line => !choices.has(model.ingredients[line.dataset.previewSourceIndex]?.requirement_id);
-            for (const line of root.querySelectorAll(".recipe-preview-ingredients > ul > li")) {
-                if (line.matches(".recipe-preview-total")) {
-                    const sources = [...line.querySelectorAll("[data-preview-source-index]")];
-                    if (sources.length && sources.every(standard)) mark(line.querySelector("summary"), target);
-                    sources.filter(standard).forEach(source => mark(source, target));
-                } else if (!line.matches(".recipe-preview-choice-group") && standard(line)) {
-                    mark(line, target);
+            // Detailed and Combined use the same requirement IDs, including
+            // components moved outside a collapsed bundle's <details>.
+            const choices = new Set(plan.choices.map(item => item.id).filter(Boolean));
+            for (const group of integratedRecipePreview.model.ingredient_groups) {
+                if (group.is_choice) choices.add(group.requirement_id);
+            }
+            const isChoice = line => choices.has(line.dataset.previewRequirementId);
+            for (const line of ingredientSection.querySelectorAll("[data-preview-requirement-id]")) {
+                mark(line, isChoice(line) ? protectedRow : target);
+            }
+            all("details[data-preview-choice] > summary", protectedRow);
+            for (const total of ingredientSection.querySelectorAll("[data-preview-total]")) {
+                const sources = [...total.querySelectorAll("[data-preview-requirement-id]")];
+                const summary = total.querySelector("summary");
+                const protectedCount = sources.filter(isChoice).length;
+                if (!protectedCount) mark(summary, target);
+                else if (protectedCount === sources.length) mark(summary, protectedRow);
+                else {
+                    plan.partial++;
+                    mark(summary, {key: "ingredients", kind: "partial"});
+                    // Keep the compact icon when the text would crowd the
+                    // amount, Quick Edit hint or disclosure arrow.
+                    partialObserver ||= new ResizeObserver(entries => {
+                        for (const {target: row} of entries) {
+                            const title = row.querySelector(".recipe-preview-choice-title");
+                            const space = title.nextElementSibling.getBoundingClientRect().left - title.getBoundingClientRect().right;
+                            row.toggleAttribute("data-ai-impact-label", space >= 128);
+                        }
+                    });
+                    partialObserver.observe(summary);
                 }
             }
         }
@@ -175,13 +220,13 @@ const recipeAiImpact = (() => {
                     || (controls[key] || key === "categories" ? "recipeinformation" : key);
                 all('[data-recipe-edit-tab="' + tab + '"][aria-selected="false"]', target);
             }
-            if (key === "ingredients" && scope.choices) {
-                standardIngredients(target);
+            if (key === "ingredients") {
+                highlightIngredients(target);
             } else if (key === "steps") {
                 stepDetails(target);
             } else if (isPreview) {
                 const selectors = {
-                    ingredients: ".recipe-preview-ingredients", instructions: ".recipe-preview-instructions",
+                    instructions: ".recipe-preview-instructions",
                     equipment: ".recipe-preview-equipment", recipe_notes: "[data-preview-notes] > summary",
                     description: ".recipe-preview-description",
                 };
@@ -196,7 +241,7 @@ const recipeAiImpact = (() => {
                 mark(recipeEditFieldContainer(id) || document.getElementById(id), target);
             } else {
                 const selector = {
-                    ingredients: "#recipeEditPanelIngredients", equipment: "#recipeEditPanelEquipment",
+                    equipment: "#recipeEditPanelEquipment",
                     instructions: "#recipeEditPanelInstructions", recipe_notes: ".recipe-edit-recipe-notes-section",
                     nutrition: "#recipeEditPanelNutrition", categories: "[data-summary-tags], .recipe-edit-categories-panel",
                 }[key];
@@ -205,7 +250,14 @@ const recipeAiImpact = (() => {
         }
 
         return () => {
+            partialObserver?.disconnect();
+            if (ingredientSection) delete ingredientSection.dataset.aiIngredientScope;
+            for (const [control, description] of descriptions) {
+                if (description === null) control.removeAttribute("aria-description");
+                else control.setAttribute("aria-description", description);
+            }
             for (const node of marked) {
+                node.removeAttribute("data-ai-impact-label");
                 delete node.dataset.aiImpact;
                 delete node.dataset.aiImpactTarget;
             }
@@ -219,8 +271,9 @@ const recipeAiImpact = (() => {
         const heading = document.createElement("strong");
         heading.textContent = "Potentially affected";
         list.append(heading);
+        const plan = scope.ingredients;
         for (const [kind, label] of Object.entries(kinds)) {
-            const items = scope.targets.filter(target => target.kind === kind);
+            const items = scope.targets.filter(target => target.kind === kind && !(target.key === "ingredients" && plan.standard));
             if (!items.length) continue;
             const group = document.createElement("div");
             group.dataset.aiImpactKind = kind;
@@ -228,6 +281,23 @@ const recipeAiImpact = (() => {
             key.textContent = label;
             group.append(key, " " + items.map(item => item.label).join(", "));
             list.append(group);
+        }
+        if (plan) {
+            const count = (value, noun) => value + " " + noun + (value === 1 ? "" : "s");
+            const add = (kind, text) => {
+                const line = document.createElement("div");
+                line.dataset.aiImpactKind = kind;
+                line.textContent = text;
+                list.append(line);
+            };
+            const preview = scope.targets.some(target => target.kind === "preview");
+            if (plan.standard) add(preview ? "preview" : "replace", count(plan.standard, "standard ingredient")
+                + (preview ? " for preview only" : " may change"));
+            if (plan.choices.length) add("protected", count(plan.choices.length, "choice group")
+                + (preview ? " protected" : " will be preserved"));
+            if (plan.partial) add("partial", count(plan.partial, "combined ingredient")
+                + (plan.partial === 1 ? " is" : " are") + " partially affected");
+            if (plan.images && !preview) add("protected", "Existing ingredient images will be preserved.");
         }
         if (scope.notice) list.append(document.createTextNode(scope.notice));
     }

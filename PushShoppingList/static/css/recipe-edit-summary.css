@@ -2,14 +2,23 @@
 @media screen {
     :root { --recipe-impact-review: #91c5ff; }
     :root[data-app-resolved-theme="light"] { --recipe-impact-review: #195fae; }
-    [data-ai-impact="fill"], [data-ai-impact-kind="fill"] {
+    [data-ai-ingredient-scope="fill"], [data-ai-impact="fill"], [data-ai-impact-kind="fill"] {
         --impact-color: var(--app-primary-hover);
         --impact-style: dashed;
     }
-    [data-ai-impact="replace"], [data-ai-impact-kind="replace"] {
+    [data-ai-ingredient-scope="replace"], [data-ai-impact="replace"], [data-ai-impact-kind="replace"] {
         --impact-color: var(--app-warning);
         --impact-style: solid;
     }
+    [data-ai-impact="partial"], [data-ai-impact-kind="partial"] {
+        --impact-color: var(--app-warning);
+        --impact-style: dashed;
+    }
+    [data-ai-impact="protected"], [data-ai-impact-kind="protected"] {
+        --impact-color: var(--app-muted);
+        --impact-style: solid;
+    }
+    [data-ai-ingredient-scope="preview"],
     [data-ai-impact="review"], [data-ai-impact="preview"],
     [data-ai-impact-kind="review"], [data-ai-impact-kind="preview"] {
         --impact-color: var(--recipe-impact-review);
@@ -24,9 +33,87 @@
     :is(#recipePreviewPage, #recipeEditForm) [data-ai-impact]:is(section, .recipe-edit-tab, .recipe-edit-summary-metric, [data-preview-metric], .recipe-choices-standard) {
         outline-offset: -1px;
     }
-    :is(#recipePreviewPage, #recipeEditForm) [data-ai-impact]:is(.recipe-task-row, .recipe-edit-ingredient-row, [data-step-field]) {
+    :is(#recipePreviewPage, #recipeEditForm) [data-ai-impact]:is(.recipe-task-row, .recipe-edit-ingredient-row,
+        [data-step-field], [data-recipe-view-ingredient-id], [data-smart-view-ingredient-id], .recipe-choices-standard-item) {
         outline: 0;
         box-shadow: inset 0 -2px color-mix(in srgb, var(--impact-color) 55%, transparent);
+    }
+    /* Keep the recipe geometry and all checkbox and disclosure hit areas intact. */
+    #recipeEditPanelIngredients[data-ai-ingredient-scope] {
+        outline: 1px solid color-mix(in srgb, var(--impact-color) 45%, transparent);
+        outline-offset: 3px;
+    }
+    .recipe-preview-ingredients[data-ai-ingredient-scope] { position: relative; }
+    .recipe-preview-ingredients[data-ai-ingredient-scope]::after {
+        content: "";
+        position: absolute;
+        inset: -6px 9px -6px -15px;
+        border: 1px solid color-mix(in srgb, var(--impact-color) 38%, transparent);
+        border-radius: 9px;
+        pointer-events: none;
+    }
+    @media (max-width: 900px) {
+        .is-quick-editing .recipe-preview-ingredients[data-ai-ingredient-scope]::after { right: -5px; }
+    }
+    @media (max-width: 700px) {
+        .recipe-preview-ingredients[data-ai-ingredient-scope]::after { right: -5px; bottom: 10px; }
+    }
+    :is(#recipePreviewPage, #recipeEditForm) [data-ai-ingredient-scope] [data-ai-impact="protected"] {
+        outline: none;
+        box-shadow: inset 0 -1px color-mix(in srgb, var(--impact-color) 45%, transparent);
+    }
+    #recipeEditForm #recipeEditIngredients > .recipe-edit-ingredient-row[data-ai-impact] {
+        background-color: color-mix(in srgb, var(--impact-color) 9%, transparent);
+    }
+    #recipePreviewPage summary[data-ai-impact] { outline-width: 1px; }
+    #recipePreviewPage [data-ai-impact-label] .recipe-preview-choice-title { position: relative; }
+    #recipePreviewPage [data-ai-impact-label] .recipe-preview-choice-title::after {
+        content: "Partially affected";
+        position: absolute;
+        inset-inline-start: calc(100% + 12px);
+        top: 2px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--impact-color);
+        white-space: nowrap;
+        pointer-events: none;
+    }
+    [data-ai-ingredient-scope] :is(li[data-ai-impact="protected"], .recipe-preview-choice-group,
+        .recipe-choice-group-heading, .recipe-choice-components > [data-ai-impact="protected"],
+        [data-recipe-view-ingredient-id]) { position: relative; }
+    /* Use the shell's shield-check silhouette in the gutter, even when a
+       selected bundle has been moved outside its collapsed disclosure. */
+    [data-ai-ingredient-scope] [data-ai-impact="protected"]:not(summary)::before,
+    [data-ai-ingredient-scope] li:has(> details > summary[data-ai-impact="protected"])::before,
+    #recipeAiToolHelp [data-ai-impact-kind="protected"]::before {
+        content: "";
+        position: absolute;
+        left: -14px;
+        top: calc(50% - 7px);
+        width: 14px;
+        height: 14px;
+        pointer-events: none;
+        background-color: var(--app-muted);
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='2' fill='none'%3E%3Cpath d='M12 3 19 6v5.2c0 4.4-2.7 7.7-7 9.8-4.3-2.1-7-5.4-7-9.8V6Z M8.6 12l2.1 2.1 4.7-4.8'/%3E%3C/svg%3E") center / contain no-repeat;
+    }
+    #recipeEditForm :is([data-recipe-view-ingredient-id], [data-smart-view-ingredient-id],
+        .recipe-edit-ingredient-row, [data-recipe-ingredient-column-option-row])[data-ai-impact="protected"]::before {
+        left: 0;
+        width: 12px;
+        z-index: 1;
+    }
+    [data-ai-ingredient-scope] li:has(> details > summary[data-ai-impact="protected"])::before { top: 4px; }
+    [data-ai-ingredient-scope] li:has(> details > summary[data-ai-impact="partial"])::before {
+        content: "";
+        position: absolute;
+        left: -12px;
+        top: 5px;
+        width: 10px;
+        height: 10px;
+        border: 1px solid var(--impact-color);
+        background: linear-gradient(to right, var(--impact-color) 50%, transparent 50%);
+        border-radius: 50%;
+        pointer-events: none;
     }
     #recipePreviewPage [data-ai-impact].recipe-preview-step-number {
         color: var(--impact-color);
@@ -53,6 +140,12 @@
         display: block;
         color: var(--impact-color);
     }
+    #recipeAiToolHelp [data-ai-impact-kind="protected"] {
+        position: relative;
+        padding-inline-start: 20px;
+        border: 0;
+    }
+    #recipeAiToolHelp [data-ai-impact-kind="protected"]::before { left: 0; top: 2px; }
 }
 
 /* Standalone Edit Recipe: compact summary and full-width editing sections. */

@@ -17,7 +17,7 @@ def test_recipe_ai_tools_share_assistant_state_and_protect_drafts(monkeypatch, t
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
     ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
     seed_recipe(url, ingredients=ingredients, recipe_title="Corn Spoon Bread", description="Original",
-                prep_time="10 min", cook_time="20 min", cookbook_item_inferred_fields=["prep_time"])
+                prep_time="10 min", cook_time="20 min", cookbook_item_inferred_fields=["prep_time", "ingredients"])
     app = create_app({"TESTING": True})
 
     @app.get("/test-ai-tools")
@@ -92,6 +92,8 @@ const assert = require('node:assert/strict');
                 const direct = text.includes('Saves immediately');
                 assert.equal((await marked('nutrition').count()) > 0, direct);
                 assert.equal((await marked('categories').count()) > 0, direct);
+                assert.equal(text.includes('2 choice groups'), overwrite);
+                if (preview) assert.doesNotMatch(text, /standard ingredients may change/);
             }
             await page.keyboard.press('Escape');
             await page.keyboard.press('Escape');
@@ -116,7 +118,10 @@ const assert = require('node:assert/strict');
         // Clean recipes can be saved immediately. Here the ingredient choices
         // protect regeneration, but do not prevent filling empty fields.
         assert.match(await about('infer'), /Saves immediately/);
-        assert.match(await about('ingredients'), /Updates draft/);
+        await tab('ingredients');
+        assert.match(await about('ingredients'), /Updates draft[\s\S]*8 standard ingredients may change/);
+        assert.match(await about('recipe'), /2 choice groups will be preserved/);
+        await tab('recipeinformation');
         assert.equal(calls.length, 0);
         assert(await page.locator('#recipeEditSaveButton').isDisabled());
         await run('settings');
@@ -180,6 +185,7 @@ const assert = require('node:assert/strict');
             await idle();
         }
         assert.deepEqual(await choices(), before);
+        assert.match(await about('ingredients'), /1 standard ingredient may change\s+2 choice groups will be preserved/);
         assert.equal(await page.locator('#recipeEditLevel').inputValue(), 'hard');
         assert.equal(await description.inputValue(), 'Keep this draft');
         assert(await page.locator('#recipeEditSaveButton').isEnabled());
