@@ -7926,7 +7926,7 @@ def save_editable_recipe(original_url, payload, require_existing=False):
         deepcopy(item.get("substitutions") or []) if isinstance(item, dict) else []
         for item in recipe_data.get("ingredients", [])
     ]
-    normalize_extracted_ingredient_fields(recipe_data)
+    normalize_extracted_ingredient_fields(recipe_data, preserve_blank_units=True)
     for index, item in enumerate(recipe_data.get("ingredients", [])):
         if not isinstance(item, dict):
             continue
@@ -8288,7 +8288,7 @@ def save_editable_recipe_ingredient(
             **existing_data,
             "ingredients": sanitized,
         }
-        normalize_extracted_ingredient_fields(normalization_context)
+        normalize_extracted_ingredient_fields(normalization_context, preserve_blank_units=True)
         saved_ingredient = normalization_context["ingredients"][0]
         if creating:
             for field in ("recipe_ingredient_id", "row_id", "id"):
@@ -12697,7 +12697,13 @@ def sanitize_ingredients(value, existing_value=None):
             "ingredient_image_generated_at": ingredient_image_generated_at,
             "ingredient_image_prompt": ingredient_image_prompt,
         }
+        if "unit" in item and not row["unit"] and not row["unit_review_required"]:
+            row.update(unit_id="", unit_raw="", base_unit="", unit_review_value="", unit_custom=False)
         normalize_ingredient_unit_fields(row)
+        # Keep omitted fields distinct from an explicit "No unit" until
+        # original_text is parsed. Legacy rows can still infer the unit.
+        if "unit" not in item and not row["unit"] and original_text:
+            row.pop("unit", None)
         ingredients.append(
             migrate_ingredient_requirement(
                 apply_purchase_mapping_to_ingredient(row),

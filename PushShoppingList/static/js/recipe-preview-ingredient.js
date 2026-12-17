@@ -1,4 +1,5 @@
-import {action, dialog, input, suggestions} from './recipe-preview-edit-controls.js';
+import {action, dialog, input} from './recipe-preview-edit-controls.js';
+import {bindUnitPicker} from './recipe-preview-unit.js';
 import {ingredientPhoto} from './recipe-preview-image.js';
 
 export function masterId(item) {
@@ -185,15 +186,13 @@ function bindIngredientPicker(form, draft) {
 }
 
 export function ingredientDialog(title, item, apply, {component = false, bundleName = ''} = {}) {
-    const units = [...recipeIngredientUnitRegistry().units.map(unit => unit.name), ...recipeIngredientCustomUnitNames()];
     const draft = {...item};
     const checked = recipeIngredientIsOptional(item) ? 'checked' : '';
     return dialog(title, bundleName
         + '<div class="quick-ingredient-lookup">'
         + input('Ingredient','ingredient',item.ingredient,'required autocomplete="off" aria-describedby="quick-ingredient-hint"')
         + '</div><small id="quick-ingredient-hint" data-ingredient-hint></small><div class="quick-grid">'
-        + input('Quantity','quantity',item.quantity) + input('Unit','unit',item.unit,'list="quick-units"') + '</div>'
-        + suggestions('quick-units', units)
+        + input('Quantity','quantity',item.quantity) + input('Unit','unit',item.unit) + '</div>'
         + input('Preparation','preparation',item.preparation) + input('Notes','notes',item.notes)
         + (component
             ? `<label class="quick-check"><input type="checkbox" name="optional" ${checked}>Optional ingredient</label>`
@@ -208,6 +207,7 @@ export function ingredientDialog(title, item, apply, {component = false, bundleN
     }, form => {
         form.closest('dialog').classList.add('quick-ingredient');
         const update = bindIngredientPicker(form, draft);
+        const updateUnit = bindUnitPicker(form.elements.unit);
         const advanced = action('Advanced Edit', () => {
             closeRecipeEditRowMenus();
             openAdvanced(readFields(form, draft), advanced, next => {
@@ -217,6 +217,7 @@ export function ingredientDialog(title, item, apply, {component = false, bundleN
                     form.elements[key].value = next[key] || '';
                 }
                 if (component) form.elements.optional.checked = recipeIngredientIsOptional(next);
+                updateUnit();
                 update();
             });
         }, 'settings', 'Advanced Edit');

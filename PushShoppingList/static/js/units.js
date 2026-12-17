@@ -1803,6 +1803,13 @@
         }
         renderStats();
         applySearch();
+        // A recipe can link to a unit in the current workspace. Only open an
+        // existing row by its exact ID, never a similarly named unit or a draft.
+        const requested = new URLSearchParams(window.location.search).get('edit_unit_id');
+        if (requested && requested !== NEW_UNIT_ID && unitById(requested) && rowFor(requested)) {
+            activateInlineRow(requested);
+            rowFor(requested).scrollIntoView({block: 'center'});
+        }
     }
 
     if (document.readyState === "loading") {

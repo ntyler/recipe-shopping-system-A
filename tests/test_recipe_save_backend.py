@@ -104,6 +104,24 @@ def seed_recipe(url, **overrides):
     return recipe
 
 
+def test_recipe_save_respects_cleared_units_and_infers_omitted_units(monkeypatch, tmp_path):
+    configure_recipe_save_storage(monkeypatch, tmp_path)
+    url = "https://example.test/unit-picker"
+    flour = {"ingredient": "flour", "quantity": "1", "original_text": "1 cup flour"}
+    seed_recipe(url, ingredients=[{**flour, "unit": "cup", "unit_raw": "cup"}])
+    payload = editable_payload(url, ingredients=[
+        {**flour, "unit": "", "unit_id": "volume_cup", "unit_raw": "cup", "base_unit": "cup"},
+        {"ingredient": "sugar", "quantity": "2", "original_text": "2 tsp sugar"},
+    ])
+    response = recipe_route_client().post("/api/recipe", json={"original_url": url, "recipe": payload})
+    assert response.status_code == 200
+    cleared, inferred = recipe_edit_service.load_recipe_output(url)["ingredients"]
+    assert cleared["original_text"] == "1 cup flour"
+    assert cleared["quantity"] == "1"
+    assert not any(cleared.get(field) for field in ("unit", "base_unit", "unit_raw", "unit_id"))
+    assert inferred["unit"] == "teaspoon"
+
+
 def test_recipe_equipment_selection_uses_exact_id_and_rejects_invalid_links(monkeypatch, tmp_path):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     url = "https://example.test/equipment-picker"

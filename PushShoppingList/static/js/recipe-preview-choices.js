@@ -1,5 +1,6 @@
 import {action, dialog, fitDialog} from './recipe-preview-edit-controls.js';
 import {masterId, openIngredientMaster} from './recipe-preview-ingredient.js';
+import {bindUnitPicker} from './recipe-preview-unit.js';
 
 const icon = recipeEditSvgIcon;
 const button = recipeChoiceButton;
@@ -101,6 +102,7 @@ function bindIngredient(node, component) {
         },
     };
     bindRecipeIngredientMasterPicker(field);
+    bindUnitPicker(node.querySelector('[data-choice-field=unit]'));
     node.oninput = event => {
         handleRecipeChoiceInput(event);
         update();

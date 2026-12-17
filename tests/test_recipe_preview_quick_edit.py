@@ -574,6 +574,195 @@ def test_quick_ingredient_master_link_and_advanced_draft(monkeypatch, tmp_path):
     assert saved['description'] == 'Earlier editor draft'
 
 
+def test_quick_unit_picker_aliases_master_and_save(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(6000);
+        const powder = row('ingredient', 3);
+        const unit = dialog.getByRole('combobox', {name:'Unit', exact:true});
+        const quantity = dialog.locator('[name=quantity]');
+        const options = dialog.getByRole('listbox', {name:'Units'});
+        const open = dialog.getByRole('button', {name:'Open master unit'});
+        await click('Edit ingredient', powder);
+        assert.equal(await unit.inputValue(), 'teaspoon');
+        await unit.click();
+        assert(await options.getByRole('option').count() > 3);
+        assert.match(await options.locator('[aria-selected=true]').innerText(), /teaspoon\s+tsp\s+Volume/);
+        await unit.press('Escape');
+        assert(await dialog.isVisible() && !await options.isVisible());
+        assert.equal(await snapshot(), draft);
+        await unit.click();
+        for (const [alias, name] of Object.entries({tsp:'teaspoon', cups:'cup', 'fl oz':'fluid ounce',
+            oz:'ounce', lb:'pound', g:'gram', kg:'kilogram', ml:'milliliter', tbsp:'tablespoon'})) {
+            await unit.fill(alias);
+            const active = options.locator('.is-active');
+            assert.equal(await active.locator('strong').innerText(), name);
+            assert.equal(await unit.getAttribute('aria-activedescendant'), await active.getAttribute('id'));
+        }
+        await unit.press('Enter');
+        assert(!await options.isVisible());
+        assert.equal(await unit.inputValue(), 'tablespoon');
+        assert.equal(await quantity.inputValue(), '2');
+        await dialog.locator('[name=notes]').fill('Keep the draft');
+        const [tab] = await Promise.all([page.waitForEvent('popup'), open.click()]);
+        await tab.waitForURL('**/admin/master-data/units?edit_unit_id=volume_tablespoon');
+        const record = tab.locator('[data-unit-master-row].is-inline-editing [data-unit-row-name]');
+        await record.waitFor({timeout:6000});
+        assert.equal(await record.inputValue(), 'tablespoon');
+        await tab.setViewportSize({width:390,height:844});
+        await tab.reload();
+        await record.waitFor({timeout:6000});
+        assert.equal(await record.inputValue(), 'tablespoon');
+        await tab.close();
+        assert.equal(await dialog.locator('[name=notes]').inputValue(), 'Keep the draft');
+        await render('Done', dialog);
+        assert.match(await powder.innerText(), /2 tablespoons?/);
+        assert.equal(saves, 0);
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        assert.equal(await snapshot(), draft);
+        await render('Quick Edit');
+        await click('Edit ingredient', powder);
+        assert.equal(await unit.inputValue(), 'teaspoon');
+        await unit.fill('tbsp');
+        await options.getByRole('option', {name:/tablespoon/}).click();
+        await render('Done', dialog);
+        await click('Save Changes');
+        await click('Save Without PDF', page);
+        await preview.locator('[data-preview-action="edit"]:visible').waitFor();
+        await ready();
+        await page.reload();
+        await ready();
+        await render('Quick Edit');
+        await click('Edit ingredient', powder);
+        assert.equal(await unit.inputValue(), 'tablespoon');
+        assert.equal(await quantity.inputValue(), '2');
+        assert.equal(saves, 1);
+    """, master_ingredients=['baking powder'])
+    assert saved['ingredients'][3]['unit'] == 'tablespoon'
+    assert saved['ingredients'][3]['quantity'] == '2'
+
+
+def test_quick_unit_picker_floats_and_supports_keyboard_navigation(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(6000);
+        await click('Edit ingredient', row('ingredient',3));
+        const unit = dialog.locator('[name=unit]');
+        const menu = dialog.locator('.quick-unit-menu');
+        const layout = () => dialog.evaluate(box => [
+            ...[box, ...box.querySelectorAll('header,[name=quantity],[name=unit],[name=preparation],footer button')]
+                .map(el => el.getBoundingClientRect().toJSON()),
+            box.querySelector('.quick-fields').scrollTop,
+            document.querySelector('#appContent').scrollTop,
+        ]);
+        for (const [width,height] of [[1440,950],[390,844],[320,568]]) {
+            await page.setViewportSize({width,height});
+            await dialog.locator('[name=quantity]').focus();
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            const before = await layout();
+            await unit.click();
+            assert.equal(await unit.getAttribute('aria-expanded'), 'true');
+            assert.deepEqual(await layout(), before);
+            const m = await menu.boundingBox(), d = await dialog.boundingBox(), f = await unit.boundingBox();
+            assert(m.x >= d.x && m.x + m.width <= d.x + d.width + 1);
+            assert(m.y >= 0 && m.y + m.height <= (await dialog.locator('[type=submit]').boundingBox()).y + 1);
+            assert(m.y + m.height < f.y || m.y > f.y + f.height);
+            await unit.press('ArrowDown');
+            await unit.press('ArrowDown');
+            assert.equal(await menu.locator('.is-active strong').innerText(), 'tablespoon');
+            await unit.press('ArrowUp');
+            assert.equal(await menu.locator('.is-active strong').innerText(), 'teaspoon');
+            await unit.press('Escape');
+            assert.equal(await unit.getAttribute('aria-expanded'), 'false');
+            assert.equal(await unit.getAttribute('aria-activedescendant'), null);
+            await unit.click();
+            await unit.pressSequentially('tsp');
+            assert.equal(await unit.inputValue(),'tsp');
+            await unit.press('Enter');
+            assert.equal(await unit.inputValue(),'teaspoon');
+            assert.deepEqual(await layout(), before);
+            await unit.click();
+            await dialog.locator('[name=quantity]').click();
+            assert(!await menu.isVisible());
+        }
+        await unit.fill('no match');
+        await unit.press('ArrowDown');
+        const manage = menu.getByRole('link', {name:'Manage units'});
+        assert(await manage.evaluate(a => a === document.activeElement));
+        const [tab] = await Promise.all([page.waitForEvent('popup'), manage.press('Enter')]);
+        await tab.waitForURL('**/admin/master-data/units*');
+        await tab.close();
+        assert.equal(await unit.inputValue(), 'no match');
+        await click('Cancel',dialog);
+        assert.equal(await snapshot(), draft);
+        assert.equal(saves, 0);
+    """)
+
+
+def test_quick_unit_picker_custom_blank_and_choice_drafts(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(6000);
+        const unit = dialog.locator('[name=unit]');
+        const menu = dialog.locator('.quick-unit-menu');
+        await click('Add ingredient');
+        await dialog.locator('[name=ingredient]').fill('nutmeg');
+        await dialog.locator('[name=ingredient]').press('Escape');
+        await unit.click();
+        assert.match(await menu.locator('[aria-selected=true]').innerText(), /No unit/);
+        await unit.fill('pinchful');
+        assert.match(await menu.innerText(), /No matching units/);
+        assert(await dialog.getByRole('button',{name:'Open master unit'}).isDisabled());
+        await unit.press('Tab');
+        assert(!await menu.isVisible());
+        await click('Cancel',dialog);
+        await click('Add choice group');
+        const first = dialog.locator('[data-choice-option]').first();
+        await click('Add ingredient', first);
+        const added = first.locator('[data-choice-field=unit]').last();
+        await added.fill('lb');
+        await added.press('Enter');
+        assert.equal(await added.inputValue(), 'pound');
+        await click('Cancel',dialog);
+        assert.equal(await snapshot(),draft);
+
+        await click('Edit ingredient',row('ingredient',9));
+        await dialog.locator('.bundle-summary').first().click();
+        const choice = dialog.locator('[data-choice-field=unit]').first();
+        await choice.fill('fl oz');
+        await choice.press('Enter');
+        assert.equal(await choice.inputValue(), 'fluid ounce');
+        await render('Done',dialog);
+        await click('Combined');
+        const corn = preview.locator('[data-quick-kind=component]').filter({hasText:'fresh'});
+        await click('Edit bundle ingredient',corn);
+        assert.equal(await unit.inputValue(), 'fluid ounce');
+        await unit.fill('kg');
+        await unit.press('Enter');
+        await click('Cancel',dialog);
+        await click('Detailed');
+        await click('Edit ingredient',row('ingredient',0));
+        assert.equal(await dialog.locator('[name=quantity]').inputValue(), '3/4');
+        await unit.fill('pinchful');
+        await unit.press('Enter');
+        assert(await dialog.isVisible() && !await menu.isVisible());
+        await render('Done',dialog);
+        await click('Edit ingredient',row('ingredient',1));
+        await unit.fill('');
+        await menu.getByRole('option',{name:'No unit'}).click();
+        await render('Done',dialog);
+        await click('Save Changes');
+        await click('Save Without PDF',page);
+        await preview.locator('[data-preview-action="edit"]:visible').waitFor();
+        await ready();
+        assert.equal(saves, 1);
+    """)
+    assert saved['ingredients'][0]['quantity'] == '3/4'
+    assert saved['ingredients'][0]['unit'] == 'pinchful'
+    assert not saved['ingredients'][1].get('unit')
+    assert not saved['ingredients'][1].get('unit_id')
+    assert not saved['ingredients'][1].get('base_unit')
+    assert saved['ingredients'][1]['original_text'] == '3/4 cup all-purpose flour'
+    assert saved['ingredients'][9]['substitutions'][0]['unit'] == 'fluid ounce'
+
+
 def test_phone_ingredient_picker_and_advanced_cancel(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
         page.setDefaultTimeout(6000);

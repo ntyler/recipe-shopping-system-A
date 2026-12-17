@@ -10735,7 +10735,7 @@ def apply_recipe_note_substitutions_to_ingredients(ingredients, recipe_notes):
     return ingredients
 
 
-def normalize_extracted_ingredient_fields(json_data, source_text=""):
+def normalize_extracted_ingredient_fields(json_data, source_text="", *, preserve_blank_units=False):
     json_data = json_data if isinstance(json_data, dict) else {}
     normalize_recipe_fraction_fields(json_data)
     trusted_source_text = ingredient_validation_source_text(json_data, source_text)
@@ -10772,11 +10772,13 @@ def normalize_extracted_ingredient_fields(json_data, source_text=""):
             if parsed["quantity"] and not item.get("quantity"):
                 item["quantity"] = parsed["quantity"]
 
-            if parsed["unit"] and not item.get("unit"):
-                item["unit"] = parsed["unit"]
-
-            if parsed["unit"] and not item.get("unit_raw"):
-                item["unit_raw"] = parsed["unit"]
+            # An editor can deliberately clear a unit while retaining the
+            # original imported line for provenance.
+            if parsed["unit"] and not (preserve_blank_units and "unit" in item and not item["unit"]):
+                if not item.get("unit"):
+                    item["unit"] = parsed["unit"]
+                if not item.get("unit_raw"):
+                    item["unit_raw"] = parsed["unit"]
 
             if parsed["preparation"] and not item.get("preparation"):
                 item["preparation"] = parsed["preparation"]

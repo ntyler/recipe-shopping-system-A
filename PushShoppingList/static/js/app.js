@@ -59103,35 +59103,43 @@ function positionRecipeEditPopupMenu(menu, button) {
         menu.style.minWidth = `${Math.max(300, Math.ceil(buttonRect.width))}px`;
     }
     const equipment = menu.classList.contains("quick-equipment-menu");
-    if (button.recipeIngredientDraft || equipment) {
+    const unit = menu.classList.contains("quick-unit-menu");
+    if (button.recipeIngredientDraft || equipment || unit) {
         const viewport = window.visualViewport;
-        const top = (viewport?.offsetTop || 0) + margin;
-        const bottom = top + (viewport?.height || window.innerHeight) - 2 * margin;
+        const boundsLimit = unit && dialog ? dialog.getBoundingClientRect() : null;
+        const top = Math.max(viewport?.offsetTop || 0, boundsLimit?.top ?? 0) + margin;
+        const bottom = Math.min((viewport?.offsetTop || 0) + (viewport?.height || window.innerHeight),
+            boundsLimit?.bottom ?? Infinity) - margin;
         const above = buttonRect.top - gap - top;
         let below = bottom - buttonRect.bottom - gap;
-        if (equipment && dialog) {
+        if ((equipment || unit) && dialog) {
             const fields = button.closest(".quick-fields").getBoundingClientRect();
             if (buttonRect.bottom <= fields.top || buttonRect.top >= fields.bottom) {
-                menu.closeEquipmentPicker();
+                if (unit) closeRecipeEditRowMenus();
+                else menu.closeEquipmentPicker();
                 return;
             }
             // Leave the dialog actions reachable whenever at least one option fits.
-            const room = dialog.querySelector("footer button").getBoundingClientRect().top - buttonRect.bottom - 2 * gap;
+            const footer = dialog.querySelector(unit ? "footer" : "footer button");
+            const room = footer.getBoundingClientRect().top - buttonRect.bottom - 2 * gap;
             if (room >= 105 || above >= 165) below = Math.min(below, room);
         }
         const up = below < (equipment ? 165 : 200) && above > below;
         if (equipment) menu.classList.toggle("opens-up", up);
         menu.style.maxHeight = Math.max(0, Math.min(430, up ? above : below)) + "px";
-        const lookup = button.closest(".quick-ingredient-lookup");
+        const lookup = button.closest(unit ? ".quick-unit-lookup" : ".quick-ingredient-lookup");
         const viewportLeft = viewport?.offsetLeft || 0;
-        const left = viewportLeft + margin;
+        const left = Math.max(viewportLeft, boundsLimit?.left ?? 0) + margin;
         const right = Math.min(document.documentElement.clientWidth - margin,
+            (boundsLimit?.right ?? Infinity) - margin,
             viewportLeft + (viewport?.width || window.innerWidth) - margin);
-        menu.style.width = Math.min(lookup.clientWidth, right - left) + "px";
+        const width = unit ? Math.max(330, lookup.clientWidth) : lookup.clientWidth;
+        menu.style.width = Math.min(width, right - left) + "px";
         menu.classList.toggle("is-short-viewport", (up ? above : below) < 165);
         menu.style.minWidth = "0";
         const bounds = menu.getBoundingClientRect();
-        menu.style.left = Math.max(left, Math.min(buttonRect.left, right - bounds.width)) + "px";
+        const anchor = unit ? lookup.getBoundingClientRect().right - bounds.width : buttonRect.left;
+        menu.style.left = Math.max(left, Math.min(anchor, right - bounds.width)) + "px";
         menu.style.top = (up ? buttonRect.top - gap - bounds.height : buttonRect.bottom + gap) + "px";
         return;
     }
