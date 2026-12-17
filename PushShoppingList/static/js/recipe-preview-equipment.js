@@ -41,6 +41,7 @@ function pickerHtml(name) {
 // The selection stays inside this editor until Done. Never derive a link from typed text.
 function bindPicker(host, initial, signal, onSelection) {
     const find = selector => host.querySelector(selector);
+    const box = host.closest('dialog');
     const field = find('input[name=value]');
     const menu = find('.quick-equipment-menu');
     const list = find('[role=listbox]');
@@ -62,26 +63,36 @@ function bindPicker(host, initial, signal, onSelection) {
     }, 'external', 'Open Master');
     open.classList.add('quick-open-master');
     field.closest('label').after(open);
-    function preview(message = '') {
+    function preview(message = '', typing = false) {
         open.disabled = !selected;
         open.title = selected ? 'Open master equipment' : 'Select a match to open its master record';
-        hint.textContent = message || (selected ? '' : 'Select a match or keep a custom equipment name.');
-        onSelection(selected);
+        if (!typing) hint.textContent = message || (selected ? '' : 'Select a match or keep a custom equipment name.');
+        onSelection(selected, typing);
     }
     function close() {
         clearTimeout(timer);
         search?.abort();
-        if (!menu.hidden) closeRecipeEditRowMenus();
+        menu.hidden = true;
+        menu.inert = true;
         field.setAttribute('aria-expanded','false');
         field.removeAttribute('aria-activedescendant');
     }
+    // Keep the popup in the dialog's top layer, outside the scrolling fields.
+    menu.closeEquipmentPicker = close;
+    function position() {
+        if (!menu.hidden && box.open) positionRecipeEditPopupMenu(menu, field);
+    }
+    const observer = new ResizeObserver(position);
+    observer.observe(box);
+    observer.observe(field);
+    window.visualViewport?.addEventListener('resize', position, {signal});
+    window.visualViewport?.addEventListener('scroll', position, {signal});
     function choose(record) {
+        field.focus({preventScroll:true});
         close();
         selected = record;
         field.value = record.name;
         preview();
-        field.focus({preventScroll:true});
-        close();
     }
     function show(records, message = '') {
         list.innerHTML = message ? `<div role="status" class="recipe-edit-ingredient-master-state">${esc(message)}</div>`
@@ -91,6 +102,8 @@ function bindPicker(host, initial, signal, onSelection) {
         });
         recipeEditListboxOptions(menu).forEach((el,i) => el.onclick = () => choose(records[i]));
         clearRecipeEditListboxActiveOption(menu);
+        position();
+        list.scrollTop = 0;
     }
     function lookup(delay = 0) {
         if (signal.aborted) return;
@@ -98,7 +111,7 @@ function bindPicker(host, initial, signal, onSelection) {
         search?.abort();
         if (menu.hidden) closeRecipeEditRowMenus();
         menu.hidden = false;
-        menu.recipeEditAnchorButton = field;
+        menu.inert = false;
         field.setAttribute('aria-expanded','true');
         const query = field.value.trim();
         const request = search = new AbortController();
@@ -151,14 +164,24 @@ function bindPicker(host, initial, signal, onSelection) {
     }, {signal});
     manage.onclick = () => { returning = true; close(); };
     list.onmousedown = event => event.preventDefault();
-    // Opening an in-flow menu recenters the dialog. Let pointer clicks finish first.
-    field.onfocus = () => { if (!field.value && !field.matches(':active')) lookup(); };
+    // Leave the initial programmatic focus alone. Keyboard and pointer users can open the list.
+    queueMicrotask(() => {
+        field.onfocus = () => { if (menu.hidden && field.matches(':focus-visible')) lookup(); };
+    });
     field.onclick = () => { if (menu.hidden) lookup(); };
     field.oninput = event => {
         selected = null;
-        preview();
-        if (!event.isComposing) lookup(180);
+        preview('', true);
+        if (event.isComposing) close();
+        else lookup(180);
     };
+    box.addEventListener('keydown', event => {
+        if (event.isComposing || event.key !== 'Escape' || menu.hidden) return;
+        event.preventDefault();
+        event.stopPropagation();
+        field.focus({preventScroll:true});
+        close();
+    }, true);
     field.onkeydown = event => {
         if (event.isComposing) return;
         const key = event.key;
@@ -168,11 +191,6 @@ function bindPicker(host, initial, signal, onSelection) {
             const current = Number(menu.dataset.activeIndex);
             const start = key === 'ArrowDown' ? 0 : recipeEditListboxOptions(menu).length - 1;
             setRecipeEditListboxActiveOption(menu, current < 0 ? start : current + (key === 'ArrowDown' ? 1 : -1));
-            list.querySelector('.is-active')?.scrollIntoView({block:'nearest'});
-        } else if (key === 'Escape' && !menu.hidden) {
-            event.preventDefault();
-            event.stopPropagation();
-            close();
         } else if (key === 'Enter') {
             const choice = !menu.hidden && list.querySelector('.is-active');
             if (choice) {
@@ -188,7 +206,11 @@ function bindPicker(host, initial, signal, onSelection) {
         }
     };
     manage.onblur = close;
-    signal.addEventListener('abort', () => { close(); menu.remove(); }, {once:true});
+    signal.addEventListener('abort', () => {
+        observer.disconnect();
+        close();
+        menu.remove();
+    }, {once:true});
     preview();
     return () => ({equipment:field.value.trim(), equipment_master:selected});
 }
@@ -211,12 +233,13 @@ function bindEquipmentImages(form, {row, name, local, pending, initial, expanded
     const toggle = find('.quick-equipment-images > button');
     const panel = find('.quick-image-options');
     const current = find('[data-current]');
+    const details = find('.quick-equipment-details');
     const master = find('[data-master]');
     const confirm = find('[data-confirm-image]');
     const check = confirm.querySelector('input');
     const field = form.elements.value;
     const original = {name:name.trim(), id:initial?.id};
-    let selected = initial;
+    let selected = initial, typingName = false;
     const identity = () => ({name:field.value.trim(), id:selected?.id});
     let uploadTarget = pending?.file ? original : null;
     form.elements.image.addEventListener('change', () => {
@@ -231,6 +254,8 @@ function bindEquipmentImages(form, {row, name, local, pending, initial, expanded
     function update(mode) {
         const captions = {upload:'Upload pending',generate:'Generation pending',remove:'Removal pending'};
         find('[data-pending]').textContent = captions[mode] || '';
+        if (typingName) return;
+        confirm.inert = false;
         // Never silently transfer a previous tool's local photo or pending file.
         const target = mode === 'upload' ? uploadTarget : mode === 'keep' && local ? original : null;
         const current = identity();
@@ -243,15 +268,32 @@ function bindEquipmentImages(form, {row, name, local, pending, initial, expanded
     }
     const actions = bindImageFields(form,{kind:'equipment',name,local,pending,onChange:update});
     return {
-        preview(record) {
+        preview(record, typing) {
             selected = record;
             check.checked = false;
+            // A query is not a selection. Invalidate the previous link immediately,
+            // but keep the preview's footprint until the user picks a new record.
+            if (typing) {
+                if (typingName) return;
+                typingName = true;
+                details.style.minHeight = details.getBoundingClientRect().height + 'px';
+                if (!local) showPhoto(current, '');
+                details.querySelector('strong').textContent = 'Custom equipment';
+                find('[data-origin]').textContent = local ? sourceName(row.dataset.imageSource) : '';
+                master.parentElement.inert = true;
+                confirm.inert = true;
+                actions.setMaster('');
+                return;
+            }
+            typingName = false;
+            details.style.minHeight = '';
+            master.parentElement.inert = false;
             const inherited = imageUrl(record?.image_url);
             const url = local ? imageUrl(local) : inherited;
             const label = local ? sourceName(row.dataset.imageSource) : inherited ? 'Master equipment' : '';
             const title = record?.name || field.value.trim();
-            find('.quick-equipment-details').hidden = !row && !record && !local;
-            find('.quick-equipment-details strong').textContent = title || 'Equipment';
+            details.hidden = !row && !record && !local;
+            details.querySelector('strong').textContent = title || 'Equipment';
             find('[data-origin]').textContent = [record && category(record), label].filter(Boolean).join(' · ');
             showPhoto(current, url, [title,label].filter(Boolean).join(' · '), local ? 'Image unavailable' : 'No image available');
             master.parentElement.hidden = !(local && inherited && local !== inherited);
@@ -260,6 +302,8 @@ function bindEquipmentImages(form, {row, name, local, pending, initial, expanded
             actions.setMaster(inherited);
         },
         read() {
+            typingName = false;
+            update(form.elements.mode.value);
             if (!confirm.hidden && !check.checked) {
                 check.focus();
                 return {error:'Confirm the image or choose a different image action.'};

@@ -59054,9 +59054,6 @@ function positionRecipeEditPopupMenu(menu, button) {
     if (!menu || !button) {
         return;
     }
-    // The equipment list takes its own space above the dialog footer.
-    if (menu.classList.contains("quick-equipment-menu")) return;
-
     const isIngredientOptionsMenu = menu.classList.contains("recipe-edit-ingredient-row-menu");
     const isAiTools = menu.id === "recipeEditAiToolsMenu";
     const alignMenuToAnchorStart = isAiTools || menu.matches(
@@ -59067,9 +59064,6 @@ function positionRecipeEditPopupMenu(menu, button) {
     const margin = isIngredientOptionsMenu ? 16 : 8;
     const gap = isIngredientOptionsMenu ? 10 : 6;
     const dialog = button.closest(".recipe-edit-dialog, [data-recipe-ingredient-edit-panel][open], [data-recipe-edit-cover-dialog][open], dialog.preview-edit-dialog[open]");
-    const dialogRect = dialog
-        ? dialog.getBoundingClientRect()
-        : { top: 0, bottom: window.innerHeight };
     const ingredientCard = isIngredientOptionsMenu
         ? button.closest(".recipe-edit-tabs-card")
         : null;
@@ -59108,13 +59102,25 @@ function positionRecipeEditPopupMenu(menu, button) {
     } else if (menu.classList.contains("recipe-edit-ingredient-column-view-menu")) {
         menu.style.minWidth = `${Math.max(300, Math.ceil(buttonRect.width))}px`;
     }
-    if (button.recipeIngredientDraft) {
+    const equipment = menu.classList.contains("quick-equipment-menu");
+    if (button.recipeIngredientDraft || equipment) {
         const viewport = window.visualViewport;
         const top = (viewport?.offsetTop || 0) + margin;
         const bottom = top + (viewport?.height || window.innerHeight) - 2 * margin;
         const above = buttonRect.top - gap - top;
-        const below = bottom - buttonRect.bottom - gap;
-        const up = below < 200 && above > below;
+        let below = bottom - buttonRect.bottom - gap;
+        if (equipment && dialog) {
+            const fields = button.closest(".quick-fields").getBoundingClientRect();
+            if (buttonRect.bottom <= fields.top || buttonRect.top >= fields.bottom) {
+                menu.closeEquipmentPicker();
+                return;
+            }
+            // Leave the dialog actions reachable whenever at least one option fits.
+            const room = dialog.querySelector("footer button").getBoundingClientRect().top - buttonRect.bottom - 2 * gap;
+            if (room >= 105 || above >= 165) below = Math.min(below, room);
+        }
+        const up = below < (equipment ? 165 : 200) && above > below;
+        if (equipment) menu.classList.toggle("opens-up", up);
         menu.style.maxHeight = Math.max(0, Math.min(430, up ? above : below)) + "px";
         const lookup = button.closest(".quick-ingredient-lookup");
         const viewportLeft = viewport?.offsetLeft || 0;
@@ -59138,6 +59144,9 @@ function positionRecipeEditPopupMenu(menu, button) {
     const menuRect = menu.getBoundingClientRect();
     const menuWidth = menuRect.width;
     const menuHeight = menuRect.height;
+    const dialogRect = dialog
+        ? dialog.getBoundingClientRect()
+        : { top: 0, bottom: window.innerHeight };
     const topLimit = isAiTools ? margin : Math.max(margin, dialogRect.top + margin);
     const bottomLimit = isAiTools ? window.innerHeight - margin : Math.min(window.innerHeight - margin, dialogRect.bottom - margin);
     const rightLimit = horizontalRightLimit;
@@ -59720,6 +59729,8 @@ function closeRecipeEditRowMenus() {
         closeRecipeImageChangeActions();
     }
     document.querySelectorAll(".recipe-edit-row-menu").forEach(menu => {
+        // Dialog pickers can keep their floating position through the exit transition.
+        if (menu.closeEquipmentPicker) return menu.closeEquipmentPicker();
         const anchorButton = menu.recipeEditAnchorButton;
         menu.hidden = true;
         menu.classList.remove("recipe-edit-floating-menu");

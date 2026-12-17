@@ -59,6 +59,101 @@ IMAGE_FIXTURE = r"""
 """
 
 
+def test_equipment_picker_floats_without_moving_the_dialog(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
+        page.setDefaultTimeout(7000);
+        const field = dialog.locator('[name=value]');
+        const menu = dialog.locator('.quick-equipment-menu');
+        const list = menu.getByRole('listbox');
+        const layout = () => dialog.evaluate(box => {
+            const controls = box.querySelectorAll('header, [name=value], .quick-open-master, .quick-equipment-details, '
+                + '.quick-equipment-images, [name=mode], footer button');
+            return [box,...controls].map(el => {
+                const {x,y,width,height} = el.getBoundingClientRect();
+                return [x,y,width,height];
+            }).concat([box.querySelector('.quick-fields').scrollTop, document.querySelector('#appContent').scrollTop]);
+        });
+        async function checkPopup(above = false) {
+            await menu.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+            const m = await menu.boundingBox(), f = await field.boundingBox();
+            const lookup = await dialog.locator('.quick-ingredient-lookup').boundingBox();
+            const done = await dialog.locator('[type=submit]').boundingBox();
+            assert.equal(await menu.evaluate(el => getComputedStyle(el).position), 'fixed');
+            assert(Math.abs(m.x - f.x) < 1 && Math.abs(m.width - lookup.width) < 1);
+            assert(m.y >= 0 && m.y + m.height <= done.y, JSON.stringify({m,f,done}));
+            assert(above ? m.y + m.height < f.y : m.y > f.y + f.height);
+        }
+        const records = Array.from({length:20}, (_,i) => ({
+            name:'bowl ' + i, id:String(i+1), equipment_section:'Bowls', usage_count:i,
+        }));
+        let release;
+        const pending = new Promise(resolve => { release = resolve; });
+        await page.route('**/api/master-data/equipment/options*', async route => {
+            const query = new URL(route.request().url()).searchParams.get('search');
+            if (query === 'mixing bowl') await pending;
+            const equipment = query === 'none' ? [] : query === 'one' ? records.slice(0,1) : records;
+            await route.fulfill({json:{ok:true,equipment}});
+        });
+        await click('Edit equipment image',row('equipment'));
+        await dialog.locator('[data-current] img').evaluate(img => img.decode());
+        const desktop = await layout();
+        await field.click();
+        await menu.getByText(/Searching equipment/).waitFor();
+        assert.deepEqual(await layout(),desktop);
+        release();
+        await list.getByRole('option').last().waitFor();
+        await checkPopup();
+        for (let i=0; i<12; i++) await field.press('ArrowDown');
+        assert(await list.evaluate(el => el.scrollTop > 0));
+        assert.deepEqual(await layout(),desktop);
+        await field.press('Escape');
+        await menu.waitFor({state:'hidden'});
+        assert.equal(await field.getAttribute('aria-expanded'),'false');
+        assert.equal(await field.getAttribute('aria-activedescendant'),null);
+        assert.deepEqual(await layout(),desktop);
+        await field.fill('one');
+        await list.getByRole('option',{name:/bowl 0/}).waitFor();
+        assert.deepEqual(await layout(),desktop);
+        await field.fill('none');
+        await menu.getByText(/No matching/).waitFor();
+        assert.deepEqual(await layout(),desktop);
+        await dialog.locator('h2').click();
+        await menu.waitFor({state:'hidden'});
+        assert.deepEqual(await layout(),desktop);
+        await page.setViewportSize({width:390,height:844});
+        await page.emulateMedia({reducedMotion:'reduce'});
+        const phone = await layout();
+        await field.fill('bowl');
+        await list.getByRole('option').last().waitFor();
+        await checkPopup();
+        assert.deepEqual(await layout(),phone);
+        await page.setViewportSize({width:390,height:370});
+        await page.waitForFunction(() => document.querySelector('dialog.quick-equipment').offsetHeight < 370);
+        await checkPopup();
+        assert(await list.evaluate(el => el.scrollHeight > el.clientHeight));
+        await field.press('Escape');
+        assert(await dialog.isVisible());
+        await field.press('Escape');
+        await dialog.waitFor({state:'hidden'});
+        await page.setViewportSize({width:390,height:844});
+        await click('Add equipment');
+        const add = await layout();
+        await field.click();
+        await list.getByRole('option').last().waitFor();
+        await checkPopup(true);
+        assert.deepEqual(await layout(),add);
+        await field.press('Tab');
+        assert(await menu.locator('a').evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Escape');
+        await menu.waitFor({state:'hidden'});
+        assert(await field.evaluate(el => el === document.activeElement));
+        await click('Cancel',dialog);
+        assert.deepEqual(await snapshot(),draft);
+        assert.equal(saves,0);
+    """, equipment=[{"equipment":"mixing bowl"},{"equipment":"oven"}],
+        master_equipment=[{"equipment":"mixing bowl","equipment_image_url":"/static/test-bowl.png"}])
+
+
 def test_equipment_picker_link_refresh_and_save(monkeypatch, tmp_path):
     saved = run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
         page.setDefaultTimeout(7000);
