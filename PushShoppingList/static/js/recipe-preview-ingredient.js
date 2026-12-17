@@ -1,7 +1,7 @@
 import {action, dialog, input, suggestions} from './recipe-preview-edit-controls.js';
 import {ingredientPhoto} from './recipe-preview-image.js';
 
-function masterId(item) {
+export function masterId(item) {
     const id = String(item.ingredient_id || item.master_ingredient_id || '');
     return /^[1-9]\d*$/.test(id) ? id : '';
 }
@@ -89,17 +89,18 @@ function openAdvanced(item, trigger, confirm) {
     }
 }
 
+export function openIngredientMaster(id, search) {
+    if (!id) return;
+    closeRecipeEditRowMenus();
+    // Search narrows the registry on older servers. Only the exact ID may open the editor.
+    window.open(masterDataViewerUrl('/admin/master-data/ingredients', {edit_ingredient_id:id, search}), '_blank', 'noopener');
+}
+
 function bindIngredientPicker(form, draft) {
     const box = form.closest('dialog');
     const field = form.elements.ingredient;
     const open = action('Open master ingredient', () => {
-        const id = currentId();
-        if (!id) return;
-        closeRecipeEditRowMenus();
-        // The search also narrows the registry on older servers. Only the
-        // exact id is allowed to put a row into edit mode.
-        const search = draft.master_ingredient_name || draft.master_normalized_name || draft.ingredient;
-        window.open(masterDataViewerUrl('/admin/master-data/ingredients', {edit_ingredient_id:id, search}), '_blank', 'noopener');
+        openIngredientMaster(currentId(), draft.master_ingredient_name || draft.master_normalized_name || draft.ingredient);
     }, 'external', 'Open master');
     open.classList.add('quick-open-master');
     field.closest('label').after(open);

@@ -1,7 +1,8 @@
 import {ingredientDialog} from './recipe-preview-ingredient.js';
 import {editImage} from './recipe-preview-image.js';
 import {equipmentDialog} from './recipe-preview-equipment.js';
-import {action, setInput, dialog, fitDialog, input, area, select, suggestions} from './recipe-preview-edit-controls.js';
+import {choiceDialog} from './recipe-preview-choices.js';
+import {action, setInput, dialog, input, area, select, suggestions} from './recipe-preview-edit-controls.js';
 import {setupNutritionEditing} from './recipe-preview-nutrition.js';
 import {assignment, editAssignment} from './recipe-preview-cookbook.js';
 import {captureReadingPosition, quickRowSources} from './recipe-preview-position.js';
@@ -217,115 +218,22 @@ function editableIngredient(row, item = collectRecipeIngredientRows()[rows('ingr
     return next;
 }
 
-// The shared choice editor redraws its fields after moving or adding an option.
-// Bind each projected input to its current component, never to the parent label.
-function bindChoiceComponents(panel, row) {
-    const groups = recipeChoiceGroups(row);
-    panel.querySelectorAll('[data-choice-component]').forEach(node => {
-        const group = groups[node.closest('[data-choice-option]').dataset.choiceOption];
-        const component = group.rows[node.dataset.choiceComponent];
-        const field = node.querySelector('[data-choice-field=ingredient]');
-        const value = key => recipeIngredientDirectField(component, key)?.value || '';
-        field.closest('label').classList.add('quick-ingredient-lookup');
-        field.autocomplete = 'off';
-        field.recipeIngredientDraft = {
-            id: () => value('ingredient_id'),
-            get ingredient() { return value('ingredient'); },
-            get purchasable_item() { return value('purchasable_item'); },
-            pick(fields, match) {
-                for (const [key, item] of Object.entries({...fields, ...match})) {
-                    recipeChoiceSetField(component, key, item);
-                }
-                field.value = fields.ingredient;
-                node.querySelector('.recipe-choice-image').outerHTML = recipeChoiceImage(fields, true);
-            },
-        };
-        bindRecipeIngredientMasterPicker(field);
-        const optional = document.createElement('label');
-        optional.className = 'quick-check';
-        optional.innerHTML = '<input type="checkbox" data-choice-field="optional">Optional ingredient';
-        optional.querySelector('input').checked = recipeIngredientIsOptional(group.values[node.dataset.choiceComponent]);
-        node.querySelector('.recipe-choice-fields').append(optional);
-    });
-}
-
 function editChoices(original, refresh, newChoice) {
-    const creating = !original;
-    const row = creating ? addRecipeChoiceGroup({draftHost:document.createDocumentFragment()}) : editableIngredient(original);
-    if (newChoice) {
-        const first = newRecipeChoiceOption(newChoice);
-        writeRecipeChoiceGroups(row, [first, newRecipeChoiceOption()], first.id);
-    }
-    const panel = byId('recipeEditIngredientViewChoices');
-    const marker = document.createComment('Ingredient choices');
-    const hidden = panel.hidden;
-    let accepted = false;
-    const box = dialog(creating ? 'Add choice group' : 'Edit ingredient choices', '', () => {
-        const label = panel.querySelector('[data-choice-label]');
-        if (!label.value.trim()) {
-            label.focus();
-            return 'Enter a source requirement or label for the choice group.';
+    const index = original ? rows('ingredient').indexOf(original) : -1;
+    const item = original && collectRecipeIngredientRows()[index];
+    return choiceDialog(item, newChoice, async (label, groups, defaultId) => {
+        const row = original ? editableIngredient(original, {...item, requirement_label:label})
+            : addRecipeIngredientRow({ingredient:label, requirement_label:label, source_text:label},
+                {deferChoiceInitialization:true});
+        writeRecipeChoiceGroups(row, groups, defaultId);
+        await refresh();
+        if (document.activeElement === document.body) {
+            const target = original
+                ? `[data-quick-kind="ingredient"][data-quick-index="${index}"] > .quick-row-tools button`
+                : '[data-add-choice]';
+            byId('recipePreviewPage').querySelector(target)?.focus({preventScroll:true});
         }
-        const groups = recipeChoiceGroups(row);
-        if (groups.length < 2 || !recipeChoiceDefault(row, groups)) return 'Choose a default from at least two options.';
-        for (const control of panel.querySelectorAll('[data-choice-field]')) {
-            const key = control.dataset.choiceField;
-            if (key === 'ingredient' && !control.value.trim()) {
-                control.focus();
-                return 'Give each ingredient a name or remove its empty row.';
-            }
-            if (key === 'quantity' && control.value && recipeEditorNumericExpressionIsMalformed(control.value)) {
-                control.focus();
-                return 'Enter a valid quantity.';
-            }
-        }
-        accepted = true;
-    }, form => {
-        const box = form.closest('dialog');
-        box.classList.add('quick-choices');
-        fitDialog(box);
-        panel.before(marker);
-        form.querySelector('.quick-fields').append(panel);
-        panel.previewChoiceRow = row;
-        panel.bindPreviewComponents = () => bindChoiceComponents(panel, row);
-        panel.hidden = false;
-        row.recipeChoicesEditing = true;
-        renderRecipeIngredientChoicesView();
-        form.addEventListener('focusin', event => {
-            if (box.querySelector('#recipeIngredientMasterMenu') && !event.target.recipeIngredientDraft) closeRecipeEditRowMenus();
-        });
-        form.oninput = () => { form.querySelector('[role=alert]').textContent = ''; };
-        panel.querySelector('[data-choice-label]').autofocus = true;
     });
-    box.addEventListener('close', async () => {
-        if (box.querySelector('#recipeIngredientMasterMenu')) closeRecipeEditRowMenus();
-        delete panel.previewChoiceRow;
-        delete panel.bindPreviewComponents;
-        row.recipeChoicesEditing = false;
-        panel.hidden = hidden;
-        marker.replaceWith(panel);
-        panel.replaceChildren();
-        if (creating) {
-            if (accepted) {
-                const label = recipeChoiceLabel(row).trim();
-                const added = addRecipeIngredientRow({ingredient:label, requirement_label:label, source_text:label},
-                    {deferChoiceInitialization:true});
-                const groups = recipeChoiceGroups(row);
-                writeRecipeChoiceGroups(added, groups, recipeChoiceDefault(row, groups));
-            }
-            renderRecipeIngredientChoicesView();
-            if (accepted) await refresh();
-            if (document.activeElement === document.body) {
-                document.querySelector('#recipePreviewPage [data-add-choice]')?.focus({preventScroll:true});
-            }
-            return;
-        }
-        if (!accepted) row.replaceWith(original);
-        updateRecipeIngredientSummary(accepted ? row : original);
-        reindex('ingredient');
-        refresh();
-    }, {once:true, capture:true});
-    return box;
 }
 
 function updateStepReferences(kind, previous, next, sourceRow) {

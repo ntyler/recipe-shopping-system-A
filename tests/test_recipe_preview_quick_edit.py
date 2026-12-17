@@ -1746,7 +1746,7 @@ def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path)
 
 
 def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, tmp_path):
-    saved = run_quick_edit(monkeypatch, tmp_path, r"""
+    saved = run_quick_edit(monkeypatch, tmp_path, IMAGE_FIXTURE + r"""
         page.setDefaultTimeout(8000);
         const add = preview.getByRole('button',{name:'Add choice group'});
         const option = i => dialog.locator('[data-choice-option]').nth(i);
@@ -1758,8 +1758,9 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         const before = await scroll();
         await add.click();
         assert.equal(await dialog.locator('[data-choice-option]').count(),2);
+        assert.equal(await dialog.locator('.bundle-fields:visible').count(),2);
         await click('Done',dialog);
-        assert.match(await dialog.getByRole('alert').innerText(), /source requirement/i);
+        assert.match(await dialog.getByRole('alert').innerText(), /choice group name/i);
         await dialog.locator('[data-choice-label]').fill('Cornmeal blend');
         await click('Done',dialog);
         assert.match(await dialog.getByRole('alert').innerText(), /ingredient a name/);
@@ -1770,21 +1771,29 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         const id = await match.getAttribute('data-master-ingredient-id');
         await match.click();
         assert.equal(await field('ingredient',0).inputValue(),'white cornmeal');
+        const thumbnail = option(0).locator('.bundle-summary img');
+        await thumbnail.waitFor();
+        await thumbnail.evaluate(image => image.decode());
+        assert(await option(0).getByRole('button',{name:'Open master ingredient'}).isVisible());
         await field('quantity',0).fill('1/2');
         await field('unit',0).fill('cup');
         await option(1).locator('[data-choice-option-label]').fill('Sweetened');
         await field('ingredient',1).fill('yellow cornmeal');
         await field('quantity',1).fill('1');
         await field('unit',1).fill('cup');
-        await click('Add ingredient to option',option(1));
+        await click('Add ingredient',option(1));
+        assert(await field('ingredient',2).evaluate(el => el === document.activeElement));
         await field('ingredient',2).fill('honey');
         await field('quantity',2).fill('2');
         await field('unit',2).fill('teaspoon');
         await field('preparation',2).fill('warmed');
         await field('optional',2).check();
         await option(1).locator('[data-choice-default]').check();
-        await click('Add option',dialog);
-        await click('Remove option',option(2));
+        await click('Add bundle',dialog);
+        assert(await option(2).locator('[data-choice-option-label]').evaluate(el => el === document.activeElement));
+        assert(await field('ingredient',3).isVisible());
+        await click('Remove bundle',option(2));
+        assert(await thumbnail.isVisible());
         assert.equal(await snapshot(),draft);
         await render('Done',dialog);
         assert.equal(saves,0);
@@ -1815,7 +1824,10 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         await page.evaluate(() => setRecipeEditIngredientView('choices',{persist:false}));
         const article = page.locator('#recipeEditIngredientViewChoices .recipe-choice-group').last();
         assert.match(await article.innerText(),/Cornmeal blend.*Plain.*white cornmeal.*Sweetened.*honey/s);
-    """, master_ingredients=['white cornmeal','yellow cornmeal'])
+    """, master_ingredients=[
+        {'ingredient':'white cornmeal', 'ingredient_image_url':'/static/test-white.png', 'store_section':'Produce'},
+        'yellow cornmeal',
+    ])
     assert len(saved['ingredients']) == 11
     choice = ingredient_requirement(saved['ingredients'][-1], 10)
     assert choice['default_option_id'] == choice['options'][0]['id']
@@ -1860,6 +1872,76 @@ def test_quick_add_choice_group_cancel_preserves_draft_and_phone_position(monkey
         await render('Cancel',preview.locator('.recipe-preview-heading'));
         assert.equal(await snapshot(),draft);
         assert.equal(await add.count(),0);
+        assert.equal(saves,0);
+    """)
+
+
+def test_compact_choice_edit_reorder_validate_and_discard(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(10000);
+        const card = i => dialog.locator('[data-choice-option]').nth(i);
+        const item = (i,j) => card(i).locator('[data-choice-component]').nth(j);
+        const toggle = (i,j) => item(i,j).locator('.bundle-summary');
+        const field = (i,j,key) => item(i,j).locator('[data-choice-field='+key+']');
+        const edit = () => click('Edit ingredient',row('ingredient',9));
+        await edit();
+        assert.equal(await dialog.locator('.bundle-summary[aria-expanded=false]').count(),5);
+        assert.equal(await dialog.locator('.bundle-fields:visible').count(),0);
+        assert.match(await toggle(0,0).innerText(), /1 cup corn\s*fresh/);
+        await card(0).locator('.bundle-name').click();
+        const name = card(0).locator('[data-choice-option-label]');
+        await name.fill('Fresh mix');
+        await name.press('Enter');
+        assert.equal(await card(0).locator('.bundle-name').innerText(),'Fresh mix');
+        await toggle(0,1).press('Enter');
+        const qty = field(0,1,'quantity');
+        await qty.fill('1//2');
+        await toggle(0,1).click();
+        await click('Done',dialog);
+        assert(await qty.evaluate(el => document.activeElement === el));
+        assert.match(await dialog.getByRole('alert').innerText(),/valid quantity/);
+        await qty.fill('1/2');
+        await field(0,1,'unit').fill('teaspoon');
+        await field(0,1,'preparation').fill('ground');
+        await field(0,1,'notes').fill('toast first');
+        await field(0,1,'optional').check();
+        await toggle(0,1).click();
+        assert.match(await toggle(0,1).innerText(), /1\/2 teaspoon cumin\s*ground\s*Optional/);
+        await toggle(0,0).click();
+        await click('Move ingredient up',item(0,1));
+        assert.equal(await toggle(0,0).getAttribute('aria-expanded'),'false');
+        assert.equal(await toggle(0,1).getAttribute('aria-expanded'),'true');
+        await card(1).locator('[data-choice-default]').check();
+        await click('Move bundle down',card(0));
+        assert(await card(0).locator('[data-choice-default]').isChecked());
+        assert.equal(await toggle(1,1).getAttribute('aria-expanded'),'true');
+        await toggle(1,0).click();
+        assert.equal(await field(1,0,'notes').inputValue(),'toast first');
+        assert(await field(1,0,'optional').isChecked());
+        await click('Remove ingredient',item(1,2));
+        assert.equal(await card(1).locator('.bundle-summary').count(),2);
+        assert.equal(await snapshot(), draft);
+        await render('Done',dialog);
+        assert.equal(saves,0);
+        await edit();
+        assert(await card(0).locator('[data-choice-default]').isChecked());
+        assert.equal(await card(1).locator('.bundle-name').innerText(),'Fresh mix');
+        assert.match(await toggle(1,0).innerText(), /1\/2 teaspoon cumin\s*ground\s*Optional/);
+        await click('Cancel',dialog);
+        await dialog.waitFor({state:'hidden'});
+        const before = await snapshot();
+        for (const action of ['Cancel','Close','Escape']) {
+            await edit();
+            await toggle(1,0).click();
+            await field(1,0,'quantity').fill('8');
+            await card(1).locator('[data-choice-default]').check();
+            if (action === 'Escape') await page.keyboard.press('Escape');
+            else await click(action,dialog);
+            await dialog.waitFor({state:'hidden'});
+            assert.equal(await snapshot(),before);
+        }
+        await render('Cancel',preview.locator('.recipe-preview-heading'));
+        assert.equal(await snapshot(),draft);
         assert.equal(saves,0);
     """)
 
@@ -2138,6 +2220,7 @@ SCENARIO = r"""
         await click('Cancel', dialog);
         assert.equal(await row('ingredient').locator('.recipe-task-check').isChecked(), false);
         await click('Edit ingredient', row('ingredient', 7));
+        await dialog.locator('.bundle-summary').first().click();
         await dialog.locator('[data-choice-field=ingredient]').first().fill('alternate butter');
         await render('Done', dialog);
         await click('Edit recipe image');
@@ -2619,7 +2702,9 @@ BUNDLES = r"""
         await click('Edit ingredient', butter);
         assert.equal(await dialog.locator('[data-choice-option-label]').first().inputValue(), 'Baking blend');
         assert.equal(await dialog.locator('[data-choice-field=ingredient]').first().inputValue(), 'egg');
-        await render('Cancel', dialog);
+        // A dismissed choice draft never touches the recipe or needs a preview request.
+        await click('Cancel', dialog);
+        await dialog.waitFor({state:'hidden'});
         await render('Cancel');
 """
 
