@@ -1,6 +1,7 @@
 import {action, setInput, dialog, input, area, select, suggestions} from './recipe-preview-edit-controls.js';
 import {setupNutritionEditing} from './recipe-preview-nutrition.js';
 import {assignment, editAssignment} from './recipe-preview-cookbook.js';
+import {captureReadingPosition, quickRowSources} from './recipe-preview-position.js';
 import {createStepEditor} from './recipe-preview-step-editor.js';
 
 /* Quick Edit is an alternate view of the mounted recipe form. Only the
@@ -559,13 +560,38 @@ export async function startQuickEdit(state, initialChange = null) {
     const saveLabel = actionLabel('Save Changes');
     const save = action('Save Changes', commit, 'check', saveLabel);
     save.classList.add('is-primary');
-    trigger.hidden = true;
-    trigger.after(cancel,save);
-    status.before(banner);
-    page.classList.add('is-quick-editing');
     state.options.scale = 1;
     const scaleControls = [...page.querySelectorAll('[data-preview-scale], #recipePreviewServings')].map(el => el.closest('.recipe-preview-control'));
-    scaleControls.forEach(el => el.hidden = true);
+
+    // Switch the toolbar, banner and row styles in the same paint as the card.
+    // Removing the editing styles from the old card first can reflow every row.
+    function beginQuickRender() {
+        const restore = captureReadingPosition(page);
+        if (state.quick && !cancel.isConnected) {
+            trigger.hidden = true;
+            trigger.after(cancel,save);
+            status.before(banner);
+            page.classList.add('is-quick-editing');
+            scaleControls.forEach(el => el.hidden = true);
+        } else if (!state.quick) {
+            delete state.beginQuickRender;
+            page.classList.remove('is-quick-editing');
+            for (const node of [save,cancel,banner]) node.remove();
+            trigger.hidden = false;
+            scaleControls.forEach(el => el.hidden = false);
+            page.inert = false;
+        }
+        return restore;
+    }
+
+    function report(message, error = false) {
+        const restore = captureReadingPosition(page);
+        recipePreviewStatus(message, error);
+        restore();
+        if (error && status.getBoundingClientRect().bottom <= page.querySelector('.recipe-preview-heading').getBoundingClientRect().bottom) {
+            showRecipeQuantityUpdatedMessage('', '', '', message);
+        }
+    }
 
     function sync() {
         state.draft = recipePreviewDraft();
@@ -593,19 +619,16 @@ export async function startQuickEdit(state, initialChange = null) {
         finishBundleChecks(bundleChecks, saved);
         if (!saved) baseline.restore();
         state.options.scale = previousScale;
-        page.classList.remove('is-quick-editing');
-        for (const node of [save,cancel,banner]) node.remove();
-        trigger.hidden = false;
-        scaleControls.forEach(el => el.hidden = false);
         sync();
         if (!saved) state.selections = previousSelection;
     }
     async function finish(saved, message = '') {
+        page.inert = true;
         exit(saved);
-        await refreshIntegratedRecipePreview();
-        if (integratedRecipePreview !== state) return;
-        if (state.projectionReady) recipePreviewStatus(message || (saved ? 'Recipe saved successfully.' : 'Quick edits canceled.'));
-        trigger.focus({preventScroll:true});
+        await refreshIntegratedRecipePreview({
+            statusMessage: message || (saved ? 'Recipe saved successfully.' : 'Quick edits canceled.'),
+        });
+        if (integratedRecipePreview === state && !state.quick) trigger.focus({preventScroll:true});
     }
     function leave() {
         if (saving || (dirty() && !window.confirm('You have unsaved Quick Edit changes. Discard them and return to the editor?'))) return false;
@@ -631,7 +654,7 @@ export async function startQuickEdit(state, initialChange = null) {
             if (!result) {
                 const summary = byId('recipeEditValidationSummary');
                 const errors = summary.hidden ? '' : [...summary.querySelectorAll('li')].map(el => el.textContent).join(' ');
-                recipePreviewStatus(errors || byId('recipeEditStatus').textContent || 'Changes were not saved.', true);
+                report(errors || byId('recipeEditStatus').textContent || 'Changes were not saved.', true);
                 return;
             }
             saved = true;
@@ -644,13 +667,13 @@ export async function startQuickEdit(state, initialChange = null) {
             }
             hideRecipeSaveProgressOverlay();
             for (const change of pending) {
-                recipePreviewStatus('Updating images…');
+                report('Updating images…');
                 const ok = await saveImage(change);
                 if (!ok) message += ` The ${change.kind} image was not updated.`;
             }
         } catch (error) {
             if (saved) message = 'Recipe saved. Image update failed. ' + error.message;
-            else recipePreviewStatus(error.message || 'Unable to save. Your edits are still available.',true);
+            else report(error.message || 'Unable to save. Your edits are still available.',true);
         } finally {
             page.inert = false;
             saving = false;
@@ -658,7 +681,7 @@ export async function startQuickEdit(state, initialChange = null) {
             else {
                 hideRecipeSaveProgressOverlay();
                 saveLabel.textContent = 'Save Changes';
-                status.scrollIntoView({block:'nearest'});
+                save.focus({preventScroll:true});
             }
         }
     }
@@ -705,6 +728,7 @@ export async function startQuickEdit(state, initialChange = null) {
             if (!row) return;
             line.dataset.quickKind = kind;
             line.dataset.quickIndex = i;
+            quickRowSources.set(line, row);
             const copy = line.querySelector(':scope > .recipe-task-text');
             if (kind === 'ingredient') {
                 if (line.matches('.recipe-preview-choice-group')) decorateBundles(line,row,refresh,state.url,bundleChecks);
@@ -828,5 +852,6 @@ export async function startQuickEdit(state, initialChange = null) {
             throw error;
         }
     }
+    state.beginQuickRender = beginQuickRender;
     await refresh();
 }

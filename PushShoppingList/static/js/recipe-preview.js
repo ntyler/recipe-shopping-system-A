@@ -453,7 +453,7 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     if (history && window.history.state?.recipePreview) window.history.back();
 }
 
-async function refreshIntegratedRecipePreview({nutritionMode} = {}) {
+async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''} = {}) {
     const state = integratedRecipePreview;
     if (!state) return;
     // Don't skip a pending full render if a toggle supersedes a scale or draft change.
@@ -462,6 +462,7 @@ async function refreshIntegratedRecipePreview({nutritionMode} = {}) {
     state.abort = new AbortController();
     const requestId = ++state.requestId;
     const card = state.page.querySelector('.recipe-preview-card');
+    let restoreReading;
     card.toggleAttribute('data-nutrition-update', updateNutrition);
     card.setAttribute('aria-busy', 'true');
     if (!updateNutrition) {
@@ -484,6 +485,9 @@ async function refreshIntegratedRecipePreview({nutritionMode} = {}) {
             syncRecipePreviewNutrition(state, data.recipe);
             return;
         }
+        // Measure the current view only after the winning request arrives. The
+        // reader may have kept scrolling during a save or preview request.
+        restoreReading = state.beginQuickRender?.();
         state.model = data.recipe;
         state.selections = data.ingredient_option_selections;
         state.projectionReady = true;
@@ -492,7 +496,7 @@ async function refreshIntegratedRecipePreview({nutritionMode} = {}) {
         renderIntegratedRecipePreview(state);
         if (nutritionFocus) state.page.querySelector(`[data-preview-nutrition-mode="${nutritionFocus}"]`)?.focus({preventScroll: true});
         if (choiceFocus) [...state.page.querySelectorAll('[data-preview-choice-option]')].find(node => node.dataset.previewRequirement === choiceFocus.requirement && node.value === choiceFocus.option)?.focus({preventScroll: true});
-        recipePreviewStatus('');
+        recipePreviewStatus(statusMessage);
         state.page.querySelector('[data-preview-action="pdf"]').disabled = Boolean(state.pdfBusy);
         state.page.querySelector('[data-preview-action="print"]').disabled = false;
         state.page.querySelector('[data-preview-action="shopping"]').disabled = Boolean(state.shoppingBusy);
@@ -502,12 +506,14 @@ async function refreshIntegratedRecipePreview({nutritionMode} = {}) {
         if (updateNutrition) {
             card.querySelector('.recipe-preview-nutrition-yield').textContent = 'Could not update nutrition. Please try again.';
         } else {
+            restoreReading ??= state.beginQuickRender?.();
             recipePreviewStatus(error.message, true);
         }
     } finally {
         if (integratedRecipePreview === state && requestId === state.requestId) {
             card.setAttribute('aria-busy', 'false');
             card.removeAttribute('data-nutrition-update');
+            restoreReading?.();
         }
     }
 }
