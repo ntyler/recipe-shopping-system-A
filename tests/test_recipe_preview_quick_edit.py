@@ -944,6 +944,41 @@ def test_preview_quick_edit_bundles(monkeypatch, tmp_path):
     assert [item["ingredient"] for item in corn["options"][0]["items"]] == ["onion", "corn"]
 
 
+def test_stacked_nutrition_cards_share_value_column(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, NUTRITION_CONTROLS + r"""
+        const groups = section.locator('.recipe-preview-nutrient-group');
+        const valueEdge = async () => {
+            // Measure the text itself, excluding Quick Edit's action buttons.
+            const edges = await groups.locator('dd:not(:has(form))').evaluateAll(cells => cells.map(cell => {
+                const range = document.createRange();
+                range.selectNodeContents(cell.querySelector('span') || cell);
+                return range.getBoundingClientRect().right;
+            }));
+            assert(edges.length >= 3);
+            assert(Math.max(...edges) - Math.min(...edges) <= 1, 'Amount positions: ' + edges);
+            assert(await groups.evaluateAll(cards => cards.every(card => card.scrollWidth <= card.clientWidth)));
+            return edges[0];
+        };
+        for (const width of [320, 390, 430]) {
+            await page.setViewportSize({width, height: 844});
+            const edge = await valueEdge();
+            for (const label of ['Saturated fat', 'Sodium']) {
+                await click('Edit ' + label);
+                assert(await amount.isVisible());
+                assert(Math.abs(await valueEdge() - edge) <= 1);
+                await amount.press('Escape');
+            }
+        }
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        await valueEdge();
+        await render('Whole recipe');
+        await valueEdge();
+    """, nutrition={
+        "serving_basis": "per serving", "saturated_fat": "7 g", "sugar": "10 g",
+        "sodium": "330 mg", "trans_fat": "0.3 g",
+    })
+
+
 def test_quick_nutrition_round_trip(monkeypatch, tmp_path):
     saved = run_quick_edit(monkeypatch, tmp_path, NUTRITION, {
         "serving_basis": "per serving", "calories": "240 kcal", "carbohydrates": "32 g", "protein": "4 g",

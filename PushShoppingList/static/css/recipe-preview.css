@@ -881,6 +881,44 @@ body.recipe-preview-active { overflow: auto; }
     position: static; transform: none; text-align: left; background: transparent; box-shadow: none; padding: 0; border: none;
 }
 .quick-nutrient dd .quick-nutrient-editor label { font-size: 0; gap: 0; }
+@media screen and (max-width: 700px) {
+    @supports (grid-template-columns: subgrid) {
+        /* Stacked cards share one pair of content-sized columns. */
+        .recipe-preview-nutrition .recipe-preview-nutrient-details {
+            grid-template-columns: minmax(0, max-content) max-content 1fr;
+            column-gap: 0;
+            container-type: inline-size;
+        }
+        .recipe-preview-nutrition .recipe-preview-nutrient-group,
+        .recipe-preview-nutrient-group dl {
+            display: grid;
+            grid-column: 1 / -1;
+            grid-template-columns: subgrid;
+            container-type: normal;
+        }
+        .recipe-preview-nutrient-group > :is(h3, button) { grid-column: 1 / -1; }
+        .recipe-preview-nutrient-group > button { justify-self: start; }
+        /* Widths now include the card insets. Leave room for the labels even with long decimals. */
+        .recipe-preview-nutrient-group dd { max-inline-size: max(45cqi, 100cqi - 10em); }
+
+        /* Put the tools in the spare track so optional actions never move the amounts. */
+        .recipe-preview-nutrient-group .quick-nutrient dd { display: contents; }
+        .quick-nutrient dd > span { max-inline-size: max(4.25em, 100cqi - 10em - 2 * 36px); }
+        .quick-nutrient dd .quick-nutrient-tools { margin-inline-start: 4px; justify-self: start; }
+        @container (width < 15em) {
+            .quick-nutrient dd .quick-nutrient-tools { flex-direction: column; }
+        }
+
+        /* Retain the original row's column measurements while its form is open. */
+        .recipe-preview-nutrient-group .quick-nutrient:has(.quick-nutrient-editor) { display: grid; }
+        .quick-nutrient dd:has(.quick-nutrient-editor) > :is(span, .quick-nutrient-tools) {
+            display: flex;
+            visibility: hidden;
+            height: 0;
+        }
+        .quick-nutrient dd .quick-nutrient-editor { grid-column: 1 / -1; margin-top: 8px; }
+    }
+}
 @media (max-width: 1310px) {
     .is-quick-editing .recipe-preview-nutrient-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
