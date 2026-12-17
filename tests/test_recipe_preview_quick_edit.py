@@ -44,6 +44,54 @@ def test_preview_quick_edit_cancel_and_save(monkeypatch, tmp_path):
     assert saved["recipe_notes"][0]["items"] == ["Serve warm."]
 
 
+def test_preview_pdf_options_sync_before_download_and_after_reconnection(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        const endpoint = base + '/api/account/recipe-pdf-preferences';
+        const pattern = endpoint + '?*';
+        const option = (tab, key) => tab.locator('[data-preview-option="' + key + '"]');
+        const saved = tab => tab.waitForResponse(r => r.url().startsWith(endpoint)
+            && r.request().method() === 'PATCH' && r.ok());
+        const phone = await browser.newPage({viewport:{width:390, height:844}, isMobile:true, hasTouch:true});
+        phone.on('pageerror', error => errors.push(error.message));
+        await phone.route('**/*', route => {
+            const {origin, pathname} = new URL(route.request().url());
+            if (origin !== base) return route.abort();
+            if (pathname === '/api/device-status') return route.fulfill({json:{ok:true}});
+            return route.continue();
+        });
+        await phone.goto(base + '/test-quick-edit#recipe-preview');
+        await phone.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
+        assert(await option(phone, 'print_bundle_info').isChecked());
+        await Promise.all([saved(page), option(page, 'print_bundle_info').uncheck()]);
+
+        // The open phone tab must re-read the account before building the export payload.
+        let exportRequest;
+        await phone.route(base + '/api/recipe_preview/pdf', route => {
+            exportRequest = route.request().postDataJSON();
+            return route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
+        });
+        await Promise.all([phone.waitForEvent('download'), phone.locator('[data-preview-action=pdf]').click()]);
+        assert.equal(exportRequest.options.print_bundle_info, false);
+        assert.equal(exportRequest.options.scale, 1);
+        assert.equal(await option(phone, 'print_bundle_info').isChecked(), false);
+
+        await phone.locator('[data-preview-action=options]').click();
+        await phone.route(pattern, route => route.abort());
+        await option(phone, 'print_notes').check();
+        await phone.locator('#recipePreviewStatus').filter({hasText:'sync will retry'}).waitFor({state:'attached'});
+        assert(await option(phone, 'print_notes').isChecked());
+        await phone.unroute(pattern);
+        await Promise.all([saved(phone), phone.evaluate(() => window.dispatchEvent(new Event('online')))]);
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await page.waitForFunction(() => document.querySelector('[data-preview-option=print_notes]').checked);
+        assert.equal(await option(page, 'print_bundle_info').isChecked(), false);
+        assert.equal(await page.locator('#recipePreviewServings').inputValue(), '24');
+        assert.equal(saves, 0);
+        assert.deepEqual(await snapshot(), draft);
+    """)
+
+
 def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         const content = page.locator('#appContent');
@@ -605,6 +653,7 @@ const assert = require('node:assert/strict');
             const {origin, pathname} = new URL(request.url());
             if (origin !== base) return route.abort();
             if (pathname === '/api/device-status') return route.fulfill({json:{ok:true}});
+            if (pathname === '/api/account/recipe-pdf-preferences' && request.method() === 'PATCH') return route.continue();
             if (request.method() !== 'GET' && pathname !== '/api/recipe_preview') {
                 if (pathname === '/api/recipe') saves++;
                 else {

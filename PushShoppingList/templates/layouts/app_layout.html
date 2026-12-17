@@ -11,7 +11,7 @@
     {% block app_head %}{% endblock %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css', v=app_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/ingredient-choices.css', v=app_css_version) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-preview.css', v=app_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-preview.css', v=recipe_preview_css_version|default(app_css_version)) }}">
     {% block app_styles %}{% endblock %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode.css', v=app_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode-recipes.css', v=app_css_version) }}">

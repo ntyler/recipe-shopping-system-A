@@ -53,6 +53,7 @@ from PushShoppingList.services.user_account_service import request_phone_verific
 from PushShoppingList.services.user_account_service import request_two_factor_recovery
 from PushShoppingList.services.user_account_service import recover_two_factor_with_token
 from PushShoppingList.services.user_account_service import reset_password_with_token
+from PushShoppingList.services.user_account_service import recipe_pdf_preferences
 from PushShoppingList.services.user_account_service import send_test_notification
 from PushShoppingList.services.user_account_service import sign_out_user
 from PushShoppingList.services.user_account_service import sign_in_firebase_user
@@ -766,6 +767,19 @@ def update_profile_route():
     )
     flash_account_result(result, "Profile updated.")
     return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
+
+
+@account_bp.route("/api/account/recipe-pdf-preferences", methods=["GET", "PATCH"])
+def recipe_pdf_preferences_route():
+    user_id = session.get("user_id")
+    if not user_id or session.get("is_guest"):
+        return jsonify(ok=False, error="Sign in to sync PDF settings."), 401
+    # An old tab must never send settings to a different signed-in account.
+    if request.args.get("viewer_user_id") != str(user_id):
+        return jsonify(ok=False, error="Account changed. Reload the recipe."), 403
+    patch = (request.get_json(silent=True) or {}) if request.method == "PATCH" else None
+    result, status = recipe_pdf_preferences(user_id, patch)
+    return jsonify(result), status, {"Cache-Control": "private, no-store"}
 
 
 @account_bp.route("/account/notifications", methods=["POST"])

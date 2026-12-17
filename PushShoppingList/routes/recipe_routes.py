@@ -248,6 +248,7 @@ def inject_private_recipe_url_builders():
         "recipe_archive_pdf_url": recipe_archive_pdf_url,
         "recipe_cover_image_url": recipe_cover_image_url,
         "restaurant_source_logo_url": restaurant_source_logo_url,
+        "recipe_preview_css_version": static_asset_version("css/recipe-preview.css"),
         "recipe_preview_js_version": static_asset_version("js/recipe-preview.js"),
         "recipe_preview_renderer_js_version": static_asset_version("js/recipe-preview-renderer.js"),
     }

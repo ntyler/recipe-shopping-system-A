@@ -66,6 +66,24 @@ def migrate_accounts(monkeypatch, tmp_path, users):
     return users_path, db_path
 
 
+def test_recipe_pdf_preferences_round_trip_through_encrypted_account_profile(monkeypatch, tmp_path):
+    record = account_record()
+    record["recipe_pdf_preferences"] = {**accounts.DEFAULT_RECIPE_PDF_PREFERENCES,
+                                        "print_bundle_info": False, "revision": 1}
+    users_path, _ = migrate_accounts(monkeypatch, tmp_path, [record])
+    before = users_path.read_bytes()
+    monkeypatch.setenv(runtime.ACCOUNT_BACKEND_ENV, "db_only")
+    result, status = accounts.recipe_pdf_preferences(
+        record["user_id"], {"revision": 1, "changes": {"print_notes": True}})
+    assert status == 200
+    assert result["revision"] == 2
+    loaded = accounts.load_users()["users"][0]
+    assert loaded["recipe_pdf_preferences"] == {
+        **record["recipe_pdf_preferences"], "print_notes": True, "revision": 2}
+    assert loaded["two_factor"] == record["two_factor"]
+    assert users_path.read_bytes() == before
+
+
 def test_db_preferred_preserves_uuid_and_secrets_then_stops_writing_json(
     monkeypatch, tmp_path
 ):

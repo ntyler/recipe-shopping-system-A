@@ -173,6 +173,13 @@ NOTIFICATION_PREFERENCE_OPTIONS = (
     ("feedback_response", "Feedback Response"),
     ("security_alerts", "Security Alerts"),
 )
+DEFAULT_RECIPE_PDF_PREFERENCES = {
+    "show_image": True,
+    "show_nutrition": True,
+    "print_bundle_info": True,
+    "print_notes": False,
+}
+
 DEFAULT_NOTIFICATION_PREFERENCES = {
     key: True
     for key, _label in NOTIFICATION_PREFERENCE_OPTIONS
@@ -2177,6 +2184,40 @@ def update_user_profile(
     user["updated_at"] = now_iso()
     save_users(payload)
     return {"ok": True, "user": public_user(user)}
+
+
+def recipe_pdf_preferences(user_id, patch=None):
+    """Read or conditionally update just this account's four print options."""
+    payload = load_users()
+    user = find_user_by_id_in_payload(payload, user_id)
+    if not user:
+        return {"ok": False, "error": "Sign in to sync PDF settings."}, 401
+
+    stored = user.get("recipe_pdf_preferences", {})
+    revision = stored.get("revision", 0)
+    options = {key: stored.get(key, default) for key, default in DEFAULT_RECIPE_PDF_PREFERENCES.items()}
+    if patch is not None:
+        changes = patch.get("changes") if isinstance(patch, dict) else None
+        if (not isinstance(changes, dict) or not changes
+                or set(patch) != {"revision", "changes"}
+                or type(patch["revision"]) is not int or patch["revision"] < 0
+                or any(key not in options or not isinstance(value, bool) for key, value in changes.items())):
+            return {"ok": False, "error": "Invalid PDF settings."}, 400
+        if patch["revision"] != revision:
+            return {"ok": False, "preferences": options, "revision": revision}, 409
+        options.update(changes)
+        revision += 1
+        user["recipe_pdf_preferences"] = {**options, "revision": revision}
+        user["updated_at"] = now_iso()
+        try:
+            save_users(payload)
+        except (AccountRegistryConflictError, _account_runtime_storage().AccountRuntimeConflictError):
+            # The account store also checks its own revision across processes.
+            latest, status = recipe_pdf_preferences(user_id)
+            if status != 200:
+                return latest, status
+            return {**latest, "ok": False}, 409
+    return {"ok": True, "preferences": options, "revision": revision}, 200
 
 
 def update_notification_settings(

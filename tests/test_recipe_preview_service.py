@@ -3,6 +3,7 @@
 from base64 import b64decode
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -694,6 +695,48 @@ def test_pdf_executes_only_repository_renderer_with_authoritative_projection(rec
     assert not BeautifulSoup(captured["html"], "html.parser").find("script")
     assert BeautifulSoup(captured["html"], "html.parser").title.get_text() == "Draft <title>"
     assert payload == original
+
+
+@pytest.mark.skipif(os.getenv("AI_PANTRY_TEST_PDF") != "1", reason="Requires the Chrome PDF renderer")
+def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp_path):
+    from PyPDF2 import PdfReader
+
+    monkeypatch.setenv("RECIPE_PDF_TEMP_DIR", str(tmp_path))
+    fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
+    recipe.clear()
+    recipe.update(json.loads(fixture.read_text(encoding="utf-8")))
+    butter = next(item for item in recipe["ingredients"] if item["ingredient"] == "butter")
+    choice = butter["substitutions"][0]
+    butter["default_option_id"] = choice["alternative_id"]
+    choice["optional"] = False
+    butter["substitutions"].append({**choice, "alternative_component_order": 1, "ingredient": "egg",
+                                    "original_text": "4 eggs", "quantity": "4", "optional": True})
+    recipe.update(
+        description="A soft corn bread with a buttery crust. Serve this warm from the oven as a side for family dinner.",
+        servings="12 servings", prep_time="5 min", cook_time="40 min", total_time="45 min",
+        cover_image={"url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="},
+        meal_type="Dinner", cuisine_tags=["American"], dietary_preferences=["Dairy Free"],
+        main_ingredient="Vegetarian", occasion="Family Dinner", cooking_method="Oven Baked",
+        custom_tags=["Comfort Food", "Casserole", "Vegetarian Side"], prep_time_group="30–60 Minutes",
+        equipment=["mixing bowl", "oven", "whisk"],
+        instructions=[{"instruction": text, "equipment_used": ["mixing bowl", "whisk"]} for text in (
+            "Preheat the oven. Butter a baking dish. Whisk the cornmeal with the flour, sugar, salt and baking powder until evenly combined.",
+            "Beat the eggs and sour cream in another bowl. Whisk in the melted butter and stir in both kinds of corn.",
+            "Fold in the dry ingredients and transfer the mixture to the prepared dish. Bake until the top is golden and the center is set.",
+        )],
+        nutrition={"serving_basis": "per serving", "calories": "240 kcal", "carbohydrates": "32 g",
+                   "protein": "4 g", "fat": "12 g", "saturated_fat": "7 g", "trans_fat": "0.3 g",
+                   "cholesterol": "55 mg", "fiber": "2 g", "sugar": "10 g", "sodium": "330 mg"},
+    )
+    original = deepcopy(recipe)
+    stream, _ = preview.create_recipe_preview_pdf({"url": URL})
+    page, = PdfReader(stream).pages
+    assert (page.mediabox.width, page.mediabox.height) == (612, 792)
+    text = page.extract_text()
+    for label in ("Ingredients", "unsalted butter", "Optional", "cumin", "Equipment", "Instructions",
+                  "Nutrition", "330 mg"):
+        assert label in text
+    assert recipe == original
 
 
 def test_pdf_embeds_saved_cover_and_ignores_client_cover_path(recipe, monkeypatch):

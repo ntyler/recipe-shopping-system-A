@@ -184,6 +184,7 @@ _OBJECT_FIELDS = {
     "account_verification",
     "browser_push_subscription",
     "notification_preferences",
+    "recipe_pdf_preferences",
     "password_reset",
     "phone_verification",
     "two_factor",
@@ -208,6 +209,7 @@ PROFILE_FIELDS = frozenset({
     "last_test_notification",
     "notification_devices",
     "notification_preferences",
+    "recipe_pdf_preferences",
     "notification_topic_created_at",
     "notifications_enabled",
     "ntfy_topic_created_at",
@@ -532,6 +534,12 @@ def _validate_account_record(record: object) -> Mapping[str, object]:
         _validate_notification_devices(record["notification_devices"])
     if "notification_preferences" in record:
         _validate_notification_preferences(record["notification_preferences"])
+    if "recipe_pdf_preferences" in record:
+        settings = record["recipe_pdf_preferences"]
+        keys = user_account_service.DEFAULT_RECIPE_PDF_PREFERENCES.keys()
+        if (set(settings) != keys | {"revision"} or type(settings["revision"]) is not int
+                or settings["revision"] < 1 or any(not isinstance(settings[key], bool) for key in keys)):
+            raise _AccountShapeError("invalid_recipe_pdf_preferences")
     if "firebase_provider_ids" in record and any(
         not isinstance(item, str) for item in record["firebase_provider_ids"]
     ):
