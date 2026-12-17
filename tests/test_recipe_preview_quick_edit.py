@@ -1652,22 +1652,50 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         await render('2x');
         assert.match(await summary.innerText(), /12 eggs\s*4 required \+ 8 optional/);
         await render('Quick Edit');
-        assert.equal(await total.count(), 0);
-        assert.equal(await ingredients.locator('[data-ingredient-view]').count(), 0);
-        await click('Edit ingredient', row('ingredient', 5));
+        assert.equal(await ingredients.locator('[data-ingredient-view=combined]').getAttribute('aria-pressed'), 'true');
+        assert.match(await summary.innerText(), /6 eggs\s*2 required \+ 4 optional/);
+        assert.equal(await total.locator(':scope > .quick-row-tools').count(), 0);
+        assert(await total.locator('details').evaluate(el => el.open));
+        for (const width of [320, 390, 1440]) {
+            await page.setViewportSize({width, height:844});
+            assert(await ingredients.evaluate(el => el.scrollWidth <= el.clientWidth));
+        }
+        const standard = total.locator('[data-quick-kind=ingredient]');
+        const component = total.locator('[data-quick-kind=component]');
+        assert.match(await standard.innerText(), /Standard ingredient/);
+        assert.match(await component.innerText(), /unsalted butter bundle/i);
+        await component.locator('.recipe-task-check').check();
+        await click('Edit bundle ingredient', component);
+        assert.equal(await dialog.locator('[name=quantity]').inputValue(), '4');
+        await dialog.locator('[name=quantity]').fill('5');
+        await render('Done', dialog);
+        assert.match(await summary.innerText(), /7 eggs\s*2 required \+ 5 optional/);
+        assert(await component.isVisible());
+        assert(await check.evaluate(el => el.indeterminate));
+        const edited = await snapshot();
+        await mode('Detailed');
+        assert(await detailCheck.isChecked());
+        assert.match(await butter.innerText(), /5\s*egg/);
+        await mode('Combined');
+        assert.equal(await snapshot(), edited);
+        assert(await component.locator('.recipe-task-check').isChecked());
+        await click('Edit ingredient', standard);
+        assert.equal(await dialog.locator('[name=quantity]').inputValue(), '2');
         await dialog.locator('[name=quantity]').fill('3');
         await render('Done', dialog);
+        assert.match(await summary.innerText(), /8 eggs\s*3 required \+ 5 optional/);
         await render('Cancel', preview.locator('.recipe-preview-heading'));
         assert.equal(await snapshot(), draft);
         assert.match(await summary.innerText(), /12 eggs/);
         assert.equal(saves, 0);
         await render('Quick Edit');
-        await click('Edit ingredient', row('ingredient', 5));
+        await click('Edit ingredient', standard);
         await dialog.locator('[name=quantity]').fill('3');
         await render('Done', dialog);
         await click('Save Changes');
         await click('Save Without PDF', page);
-        await summary.waitFor();
+        await preview.locator('[data-preview-action=edit]:visible').waitFor();
+        await ready();
         assert.match(await summary.innerText(), /14 eggs/);
         assert.equal(saves, 1);
         await page.setViewportSize({width:390, height:844});
@@ -1685,6 +1713,71 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         assert.match(await ingredients.innerText(), /3\s*eggs/);
         assert.doesNotMatch(await ingredients.innerText(), /unsalted butter/);
     """, ingredients=ingredients)
+
+
+def test_quick_combined_view_keeps_mobile_draft_and_edits_selected_bundle(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        await page.setViewportSize({width:390, height:844});
+        const ingredients = preview.locator('.recipe-preview-ingredients');
+        const toggle = ingredients.getByRole('group', {name:'Ingredient view'});
+        const changeView = async name => {
+            const button = toggle.getByRole('button', {name});
+            await button.focus();
+            const top = await toggle.evaluate(el => el.getBoundingClientRect().top);
+            await button.press('Enter');
+            assert.equal(await button.getAttribute('aria-pressed'), 'true');
+            assert(await button.evaluate(el => el === document.activeElement));
+            assert(Math.abs(await toggle.evaluate(el => el.getBoundingClientRect().top) - top) < 2);
+            assert.equal(await ingredients.locator('.quick-ingredient-actions').count(), 1);
+        };
+        await row('equipment').locator('.recipe-task-check').check();
+        await click('Edit ingredient', row('ingredient', 2));
+        await dialog.locator('[name=quantity]').fill('2/3');
+        await render('Done', dialog);
+        const edited = await snapshot();
+        await toggle.evaluate(el => el.scrollIntoView({block:'center'}));
+        await changeView('Combined');
+        await changeView('Detailed');
+        await changeView('Combined');
+        assert.equal(await snapshot(), edited);
+        assert(await row('equipment').locator('.recipe-task-check').isChecked());
+        assert.equal(await ingredients.locator('.recipe-task-row').filter({hasText:'sugar'})
+            .locator('.recipe-preview-amount').innerText(), '2/3 cup');
+        await click('Add ingredient', ingredients);
+        await click('Cancel', dialog);
+        await click('Add choice group', ingredients);
+        await click('Cancel', dialog);
+        assert.equal(await snapshot(), edited);
+
+        const cumin = ingredients.locator('[data-quick-kind=component]').filter({hasText:'cumin'});
+        await cumin.locator('.recipe-task-check').check();
+        await render('Move bundle ingredient up', cumin);
+        assert(await cumin.locator('.recipe-task-check').isChecked());
+        await changeView('Detailed');
+        const corn = ingredients.locator('details[data-preview-choice]').last().locator('..');
+        assert.match(await corn.locator(':scope > ul > li').first().innerText(), /cumin/);
+        assert(await cumin.locator('.recipe-task-check').isChecked());
+        await changeView('Combined');
+        await cumin.locator('.quick-bundle-link').click();
+        await dialog.locator('[data-choice-default]').last().check();
+        await render('Done', dialog);
+        assert.equal(await cumin.count(), 0);
+        assert.match(await ingredients.innerText(), /frozen corn bundle/);
+        let pdf;
+        await page.route(base + '/api/recipe_preview/pdf', route => {
+            pdf = route.request().postDataJSON();
+            return route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
+        });
+        await openPdf();
+        assert.equal(pdf.options.combine_ingredients, true);
+        assert.equal(pdf.recipe.ingredients[2].quantity, '2/3');
+        assert.equal(pdf.recipe.ingredients[9].default_option_id, 'inline-form-frozen-corn');
+        assert.equal(saves, 0);
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        assert.equal(await snapshot(), draft);
+        assert.equal(await toggle.locator('[data-ingredient-view=combined]').getAttribute('aria-pressed'), 'true');
+        assert.match(await ingredients.innerText(), /cumin/);
+    """)
 
 
 def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path):

@@ -111,7 +111,8 @@ function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), 
         const typeBadge = type ? `<span class="recipe-preview-ingredient-type" aria-label="Type: ${recipePreviewEscapeAttribute(type)}">${recipePreviewEscapeHtml(type)}</span>` : '';
         const buyAs = item.buy_as_label ? `<small class="recipe-preview-buy-as">(Buy as: ${recipePreviewEscapeHtml(item.buy_as_label)})</small>` : '';
         const source = origin ? `<small class="recipe-total-source">${recipePreviewEscapeHtml(origin)}</small>` : '';
-        return `<li class="${active ? 'recipe-task-row' : 'recipe-preview-option-item'}" data-preview-ingredient-type="${recipePreviewEscapeAttribute(typeKey)}">${active ? `<input type="checkbox" class="recipe-task-check" aria-label="Mark ${recipePreviewEscapeAttribute(item.ingredient)} as prepared" data-task-key="${recipePreviewEscapeAttribute(key)}">` : ''}<div class="${active ? 'recipe-task-text' : 'recipe-preview-option-text'}"><span class="recipe-preview-amount">${recipePreviewEscapeHtml([item.quantity,item.unit].filter(value => value != null && String(value).trim() !== '').join(' '))}</span><span>${recipePreviewEscapeHtml(item.ingredient)}${buyAs}${typeBadge}${notes ? `<small>${recipePreviewEscapeHtml(notes)}</small>` : ''}</span>${source}</div></li>`;
+        const sourceIndex = combined ? ` data-preview-source-index="${index}"` : '';
+        return `<li${sourceIndex} class="${active ? 'recipe-task-row' : 'recipe-preview-option-item'}" data-preview-ingredient-type="${recipePreviewEscapeAttribute(typeKey)}">${active ? `<input type="checkbox" class="recipe-task-check" aria-label="Mark ${recipePreviewEscapeAttribute(item.ingredient)} as prepared" data-task-key="${recipePreviewEscapeAttribute(key)}">` : ''}<div class="${active ? 'recipe-task-text' : 'recipe-preview-option-text'}"><span class="recipe-preview-amount">${recipePreviewEscapeHtml([item.quantity,item.unit].filter(value => value != null && String(value).trim() !== '').join(' '))}</span><span>${recipePreviewEscapeHtml(item.ingredient)}${buyAs}${typeBadge}${notes ? `<small>${recipePreviewEscapeHtml(notes)}</small>` : ''}</span>${source}</div></li>`;
     };
     if (combined && recipe.combined_ingredients) return recipePreviewTotalsHtml(recipe, ingredientRow);
     return (recipe.ingredient_groups || []).map(group => {
@@ -199,7 +200,7 @@ function recipePreviewCardHtml(r, context = {}) {
         <div class="recipe-preview-columns">
             <section class="recipe-preview-ingredients">
                 <div class="recipe-preview-section-heading"><h2>Ingredients</h2>
-                    ${context.editing || !r.combined_ingredients ? '' : `<div class="recipe-preview-segment recipe-ingredient-toggle" role="group" aria-label="Ingredient view">
+                    ${!r.combined_ingredients ? '' : `<div class="recipe-preview-segment recipe-ingredient-toggle" role="group" aria-label="Ingredient view">
                         <button type="button" data-ingredient-view="detailed" aria-pressed="${!context.combined}">Detailed</button>
                         <button type="button" data-ingredient-view="combined" aria-pressed="${Boolean(context.combined)}">Combined</button>
                     </div>`}

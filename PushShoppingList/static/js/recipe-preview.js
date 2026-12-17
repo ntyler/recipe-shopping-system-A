@@ -118,7 +118,7 @@ function bindRecipePdfPreferences(state) {
 }
 
 function recipePreviewRequest(state = integratedRecipePreview) {
-    return {url: state.url, recipe: state.draft, options: {...state.options, ...(state.quick && {combine_ingredients: false})},
+    return {url: state.url, recipe: state.draft, options: {...state.options},
         ...(state.selections ? {ingredient_option_selections: state.selections} : {})};
 }
 
@@ -573,7 +573,7 @@ function renderIntegratedRecipePreview(state) {
     const favorite = document.getElementById('recipeEditFavoriteButton')?.getAttribute('aria-pressed') === 'true';
     state.page.querySelector('.recipe-preview-card').innerHTML = recipePreviewCardHtml(r, {
         url: state.url, notesOpen, expandedChoices: state.expandedChoices, favorite, rating: currentRecipeRating(),
-        combined: state.options.combine_ingredients && !state.quick,
+        combined: state.options.combine_ingredients,
         recipeNotes: state.draft.recipe_notes, notesBusy: state.notesBusy, editing: Boolean(state.quick),
     });
     const input = state.page.querySelector('#recipePreviewServings');
@@ -593,36 +593,47 @@ function renderIntegratedRecipePreview(state) {
     setRecipeFavoriteButtonState(state.page.querySelector('[data-recipe-favorite]'), favorite);
     syncRecipePreviewOptions();
     state.quick?.decorate();
-    bindRecipePreviewChecklist(state.page);
+    bindRecipePreviewChecklist(state.page, state);
 }
 
-function bindRecipePreviewChecklist(page) {
+function bindRecipePreviewChecklist(page, state) {
     bindRecipePreviewBundleLists(page);
+    for (const total of page.querySelectorAll('details[data-preview-total]')) {
+        total.open = Boolean(state.expandedTotals?.has(total.querySelector('[data-task-key]').dataset.taskKey));
+    }
     bindRecipeTaskChecks();
     syncRecipePreviewChoiceChecks(page);
 }
 
 function rememberRecipePreviewChoices(state) {
-    if (state.page.querySelector('[data-ingredient-view="combined"][aria-pressed="true"]')) return;
+    if (state.page.querySelector('[data-ingredient-view="combined"][aria-pressed="true"]')) {
+        // A quantity edit changes the displayed total. Track its first source instead.
+        state.expandedTotals = new Set([...state.page.querySelectorAll('details[data-preview-total][open]')]
+            .map(node => node.querySelector('[data-task-key]').dataset.taskKey));
+        return;
+    }
     state.expandedChoices = new Set([...state.page.querySelectorAll('details[data-preview-choice][open]')]
         .map(node => node.dataset.previewChoice));
 }
 
 function syncRecipePreviewIngredientView(state) {
-    if (state.quick || !state.model?.combined_ingredients) return;
+    if (!state.projectionReady || !state.model?.combined_ingredients) return;
     const combined = state.options.combine_ingredients;
     const section = state.page.querySelector('.recipe-preview-ingredients');
     const toggle = section?.querySelector('[data-ingredient-view="combined"]');
     if (!toggle || toggle.getAttribute('aria-pressed') === String(combined)) return;
 
     // Swap only the list so the toggle, scroll container and other sections stay mounted.
+    const restore = state.beginQuickRender?.();
     rememberRecipePreviewChoices(state);
     for (const button of section.querySelectorAll('[data-ingredient-view]')) {
         button.setAttribute('aria-pressed', (button.dataset.ingredientView === 'combined') === combined);
     }
     section.querySelector(':scope > ul').innerHTML = recipePreviewIngredientsHtml(
         state.model, state.url, state.expandedChoices, combined);
-    bindRecipePreviewChecklist(section);
+    state.quick?.decorateIngredients(section);
+    bindRecipePreviewChecklist(section, state);
+    restore?.();
 }
 
 function bindRecipePreviewBundleLists(page) {
@@ -919,7 +930,7 @@ async function handleRecipePreviewClick(event) {
     const state = integratedRecipePreview;
     const button = event.target.closest('button');
     if (!state || !button) return;
-    if (button.dataset.ingredientView && !state.quick && state.projectionReady) {
+    if (button.dataset.ingredientView && state.projectionReady) {
         const combined = button.dataset.ingredientView === 'combined';
         if (combined === state.options.combine_ingredients) return;
         state.options.combine_ingredients = combined;

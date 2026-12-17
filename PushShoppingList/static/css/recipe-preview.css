@@ -809,7 +809,7 @@ body.recipe-preview-active { overflow: auto; }
 @media screen {
     /* Keep the parent tools beside the summary and give expanded bundles
        the whole column, including the space underneath those tools. */
-    .is-quick-editing .recipe-preview-ingredients { container: quick-ingredients / inline-size; }
+    .is-quick-editing .recipe-preview-ingredients { container: preview-ingredients quick-ingredients / inline-size; }
     @container quick-ingredients (max-width: 274px) {
         .quick-ingredient-actions > button.quick-action { width: 100%; }
     }
@@ -817,6 +817,15 @@ body.recipe-preview-active { overflow: auto; }
     .is-quick-editing .recipe-preview-choice-group > input { grid-area: 1 / 1; z-index: 1; }
     .is-quick-editing .recipe-preview-choice-group > .quick-row-tools { grid-area: 1 / 2; justify-self: end; z-index: 1; }
     .is-quick-editing .recipe-preview-choice-group summary { margin: 0 var(--quick-tools-space, 125px) 0 25px; flex-wrap: wrap; gap: 0 6px; min-height: 24px; }
+    .is-quick-editing .recipe-preview-total summary { margin-right: 0; padding-inline-end: 4px; flex-wrap: nowrap; }
+    .is-quick-editing .recipe-preview-total .quick-source-hint {
+        margin-left: auto; color: var(--app-primary-hover); font-size: .8em; white-space: nowrap;
+    }
+    .is-quick-editing .recipe-preview-ingredients [data-quick-kind="component"] .recipe-total-source { display: none; }
+    .is-quick-editing .recipe-preview-card .quick-bundle-link {
+        display: flex; max-width: 100%; min-height: 26px; padding: 2px 0; text-align: left;
+        white-space: normal; overflow-wrap: anywhere; color: var(--app-primary-hover); font-size: .85em;
+    }
     .is-quick-editing .recipe-preview-choice-options { margin-left: var(--quick-indent, 25px); }
     .is-quick-editing .recipe-preview-choice-option { padding: 8px 10px; }
     .quick-bundle-heading {
@@ -1453,6 +1462,7 @@ body.recipe-preview-active { overflow: auto; }
         width: var(--quick-action-width);
         min-height: 44px;
     }
+    .is-quick-editing .recipe-preview-card .quick-bundle-link { min-height: 44px; }
     .is-quick-editing .recipe-preview-equipment .recipe-task-text :focus-visible { outline-offset: -2px; }
 
     .is-quick-editing .recipe-preview-ingredients .recipe-preview-option-text { grid-column: 1 / 3; }
@@ -1513,7 +1523,7 @@ body.recipe-preview-active { overflow: auto; }
 }
 @media print {
     .recipe-print-dialog, .recipe-print-dialog::backdrop, .recipe-print-help { display: none !important; }
-    #recipePreviewPage :is(.quick-action,.quick-ingredient-actions,.quick-row-tools,.quick-banner,.quick-empty,#recipeSummaryEditor),
+    #recipePreviewPage :is(.quick-action,.quick-source-hint,.quick-ingredient-actions,.quick-row-tools,.quick-banner,.quick-empty,#recipeSummaryEditor),
     #recipePreviewPage.is-quick-editing .recipe-preview-metrics > div:nth-child(5), .preview-edit-dialog { display: none !important; }
     #recipePreviewPage .quick-inline { padding: 0; border: none; outline: none; }
     #recipePreviewPage :is(.recipe-preview-notes, .recipe-preview-meal-panel, .recipe-preview-meal-planning) { display: none !important; }
