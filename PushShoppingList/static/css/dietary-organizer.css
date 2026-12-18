@@ -1,0 +1,106 @@
+/* Share the settings surface, focus and action colors in both themes. */
+#rulesCard .rules-group-header:has(.organize-trigger) { flex-wrap: wrap; gap: 8px; }
+#rulesCard .rules-group-header:has(.organize-trigger) h3 { flex: 1 0 auto; max-width: 100%; }
+#rulesCard .organize-trigger { display: inline-flex; max-width: 100%; }
+#rulesCard .organize-trigger button { white-space: normal; }
+#rulesCard .organize-trigger button:disabled { opacity: .6; pointer-events: none; }
+#rulesEditorFields .dp-panel [data-profile-command="organize"] { color: var(--app-primary-hover); }
+
+#dietaryOrganizer {
+    width: min(830px, calc(100vw - 24px));
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    --org-line: 1px solid var(--app-border);
+    --org-amber: light-dark(#8c5100,#ffc461);
+    --org-blue: light-dark(#155198,#93caff);
+}
+#dietaryOrganizer[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0,1fr) auto auto;
+    max-height: min(92dvh,940px);
+}
+#dietaryOrganizer * { box-sizing: border-box; min-width: 0; }
+#dietaryOrganizer [hidden] { display: none; }
+#dietaryOrganizer :is(header,footer,.org-line,.org-check) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+#dietaryOrganizer :is(header,footer) {
+    position: static;
+    width: auto;
+    margin: 0;
+    padding: 14px 20px;
+    background: var(--app-surface);
+}
+#dietaryOrganizer header { justify-content: space-between; flex-wrap: nowrap; border-bottom: var(--org-line); }
+#dietaryOrganizer footer { justify-content: flex-end; border-top: var(--org-line); }
+#dietaryOrganizer footer [data-action=cancel] { margin-right: auto; }
+#dietaryOrganizer .org-body { padding: 20px; overflow: auto; overscroll-behavior: contain; scroll-padding: 14px; }
+#dietaryOrganizer .org-body > * + * { margin-top: 15px; }
+#dietaryOrganizer [role=status]:not(:empty) { padding: 10px 20px; border-top: var(--org-line); color: var(--org-amber); }
+#dietaryOrganizer :is(h2,h3,p,fieldset,ul) { padding: 0; margin: 0; text-align: left; color: var(--app-text-strong); }
+#dietaryOrganizer h2 { font-size: 20px; font-weight: 750; line-height: 1.25; }
+#dietaryOrganizer h3 { font-size: 16px; }
+#dietaryOrganizer fieldset { border: 0; }
+#dietaryOrganizer legend { padding: 0; margin-bottom: 6px; color: var(--app-text-strong); font-weight: 700; }
+#dietaryOrganizer :is(p,small,li) { font-size: 13px; color: var(--app-muted); }
+#dietaryOrganizer p { margin: 7px 0; }
+#dietaryOrganizer ul { padding-left: 20px; }
+#dietaryOrganizer label { display: block; font-size: 13px; font-weight: 650; color: var(--app-text); }
+#dietaryOrganizer .org-check { flex-wrap: nowrap; cursor: pointer; min-height: 34px; gap: 9px; margin: 0; }
+#dietaryOrganizer input[type=checkbox] { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--app-primary); }
+#dietaryOrganizer :where(button,input:not([type=checkbox]),select,textarea) {
+    min-height: 36px;
+    margin: 4px 0 0;
+    padding: 7px 10px;
+    width: 100%;
+    font-size: 14px;
+    line-height: 1.35;
+    background: var(--app-surface-soft);
+    color: var(--app-text);
+    border: 1px solid var(--app-border-strong);
+    border-radius: 7px;
+    box-shadow: none;
+}
+#dietaryOrganizer button { width: auto; margin: 0; font-size: 13px; font-weight: 650; cursor: pointer; }
+#dietaryOrganizer header button { font-size: 19px; min-width: 36px; padding: 2px; }
+#dietaryOrganizer button:enabled:hover { color: var(--app-primary-hover); background: var(--app-primary-soft); border-color: var(--app-primary); }
+#dietaryOrganizer .org-primary { color: var(--app-on-primary,#08162b); background: var(--app-primary); border-color: transparent; }
+#dietaryOrganizer .org-primary:enabled:hover { color: var(--app-on-primary,#08162b); background: var(--app-primary-hover); }
+html[data-app-resolved-theme="light"] #dietaryOrganizer .org-primary { background: var(--app-primary-hover); }
+#dietaryOrganizer button:disabled { opacity: .55; cursor: not-allowed; }
+#dietaryOrganizer :is(input,select,summary,textarea,button):focus-visible { outline: 2px solid var(--app-focus); outline-offset: 2px; }
+#dietaryOrganizer .org-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; }
+#dietaryOrganizer .org-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+#dietaryOrganizer .org-stats div { flex: 1 1 110px; font-size: 12px; color: var(--app-muted); padding: 8px 10px; background: var(--app-surface-soft); border: var(--org-line); border-radius: 7px; }
+#dietaryOrganizer .org-stats b { display: block; font-size: 18px; color: var(--app-text-strong); }
+#dietaryOrganizer .org-box { padding: 14px; border: var(--org-line); border-radius: 10px; background: var(--app-surface-soft); }
+#dietaryOrganizer summary { font-weight: 700; cursor: pointer; color: var(--app-primary-hover); }
+#dietaryOrganizer .org-box > summary { color: var(--app-text-strong); font-size: 15px; }
+#dietaryOrganizer .org-box > summary small { font-weight: normal; margin-left: 5px; }
+#dietaryOrganizer .org-box[open] > summary { margin-bottom: 12px; }
+#dietaryOrganizer .org-rule { padding-top: 10px; margin-top: 8px; border-top: var(--org-line); }
+#dietaryOrganizer .org-line > label { flex: 1 1 155px; }
+#dietaryOrganizer .org-line:has([data-extra]) { align-items: flex-end; margin-top: 10px; }
+#dietaryOrganizer .org-tag { display: inline-block; background: var(--app-surface); padding: 2px 7px; border-radius: 5px; font-size: 12px; font-weight: 650; }
+#dietaryOrganizer [data-tone=new] { color: var(--app-primary-hover); background: var(--app-primary-soft); }
+#dietaryOrganizer [data-tone=info] { color: var(--org-blue); }
+#dietaryOrganizer :is(.org-notes > summary, .org-warning, [data-tone=warn]) { color: var(--org-amber); }
+#dietaryOrganizer .org-danger { color: var(--app-danger); }
+#dietaryOrganizer .org-loading { padding: 30px 0; text-align: center; }
+#dietaryOrganizer .org-loading :is(h3,p) { text-align: center; }
+#dietaryOrganizer progress { margin-bottom: 12px; accent-color: var(--app-primary); }
+@media (max-width: 620px) {
+    #dietaryOrganizer[open] { max-height: calc(100dvh - 14px); width: calc(100% - 14px); }
+    #dietaryOrganizer :is(.org-body,header,footer,.org-box) { padding: 12px; }
+    #dietaryOrganizer .org-grid { grid-template-columns: 1fr; }
+    #dietaryOrganizer button { min-height: 40px; }
+    #dietaryOrganizer h2 { font-size: 17px; }
+    #dietaryOrganizer footer button { flex: 1 1 auto; font-size: 12px; padding-inline: 7px; }
+    #dietaryOrganizer footer .org-primary { flex-basis: 100%; }
+    #dietaryOrganizer .org-line button { flex: 1 1 auto; }
+    #dietaryOrganizer .org-stats div { flex-basis: 86px; }
+}

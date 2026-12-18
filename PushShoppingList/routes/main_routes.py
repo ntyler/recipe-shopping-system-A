@@ -373,6 +373,8 @@ def shared_page_context(active_public_user=None):
         "edit_history_js_version": static_asset_version("js/edit-history.js"),
         "dietary_guide_js_version": static_asset_version("js/dietary-guide.js"),
         "dietary_profiles_js_version": static_asset_version("js/dietary-profiles.js"),
+        "dietary_organizer_js_version": static_asset_version("js/dietary-organizer.js"),
+        "dietary_organizer_css_version": static_asset_version("css/dietary-organizer.css"),
         "rules_editor_js_version": static_asset_version("js/rules-editor.js"),
         "firebase_auth_js_version": static_asset_version("js/firebase-auth.js"),
         "firebase_web_config": firebase_web_config(),

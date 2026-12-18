@@ -104,7 +104,7 @@
     window.addEventListener("resize", dismiss);
 })();
 
-function createDietaryProfiles(fields, data, categories, {record, message, sync, retry}) {
+function createDietaryProfiles(fields, data, categories, {record, message, sync, retry, organize}) {
     const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
     const title = key => categories[key][0];
     const healthKinds = ["Medical condition", "Food allergy", "Food intolerance"];
@@ -147,7 +147,8 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         return {revision:data.dietary.revision, profiles, rows};
     }
 
-    function restore(state) {
+    function restore(state, accepted = []) {
+        accepted.forEach(pid => consent.add(pid));
         profiles = state.profiles;
         for (const list of fields.querySelectorAll("[data-rules-food-list]")) {
             const rows = state.rows[list.dataset.rulesFoodList];
@@ -158,7 +159,8 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
 
     function draw(expand = []) {
         const open = new Set([...expand, ...Array.from(panel.querySelectorAll("details[open]"), el => el.dataset.pid)]);
-        panel.innerHTML = `<div class="dp-line"><h3>Dietary Profiles</h3>${button("new", "+ New Dietary Profile")}</div>
+        panel.innerHTML = `<div class="dp-line"><h3>Dietary Profiles</h3>${button("new", "+ New Dietary Profile")}
+            ${organize && all().length ? button("organize","✧ Organize Rules with AI") : ""}</div>
             ${profiles.length ? "" : "<p>Group related rules by dietary goal, health concern or personal preference.</p>"}
             ${profiles.map(p => `<details class="dp-box" data-pid="${p.id}" ${open.has(p.id) ? "open" : ""}>
                 <summary>${escapeHtml(p.name)} <span class="dp-state" data-enabled="${p.enabled}">${p.enabled ? "Active" : "Disabled"}</span></summary>
@@ -493,6 +495,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
     function command(action, target) {
         const p = profiles.find(item=>item.id===target);
         switch (action) {
+            case "organize": return organize();
             case "new": return edit(null, target);
             case "edit": return edit(p);
             case "assign": return assign(all().find(row=>info(row).id === target));

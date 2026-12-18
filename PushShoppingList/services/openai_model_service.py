@@ -146,6 +146,13 @@ OPENAI_MODEL_SETTINGS = (
         "description": "Food restriction and rule checks.",
     },
     {
+        "env_var": "OPENAI_DIETARY_PROFILE_MODEL",
+        "feature": "Dietary Profile Organization",
+        "description": "Group food rules into dietary profiles for review before saving.",
+        "default_model": "gpt-5.4-mini",
+        "fallback_env_vars": ("OPENAI_FOOD_RULES_MODEL", "OPENAI_RECIPE_MODEL"),
+    },
+    {
         "env_var": "OPENAI_FOOD_REVIEW_MODEL",
         "feature": "Food Alternatives",
         "default_model": "gpt-4o-mini",
@@ -318,6 +325,14 @@ OPENAI_MODEL_USAGE_BY_ENV = {
         "detail": "Food restriction checks",
         "href": "/#settingsRulesAutomationPanel",
         "surfaces": ("Food rules", "Restrictions"),
+    },
+    "OPENAI_DIETARY_PROFILE_MODEL": {
+        "kind": "settings",
+        "icon": "RULE",
+        "title": "Settings → Rules & Automation",
+        "detail": "Food Restriction Rules → Organize Rules with AI",
+        "href": "/#rulesCard",
+        "surfaces": ("Dietary profiles", "Food rules"),
     },
     "OPENAI_FOOD_REVIEW_MODEL": {
         "kind": "recipe",

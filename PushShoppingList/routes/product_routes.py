@@ -6,6 +6,7 @@ from flask import request
 from PushShoppingList.services.food_rules_service import annotate_product_food_rules
 from PushShoppingList.services.food_rules_service import load_food_rules
 from PushShoppingList.services.dietary_preferences import preview_dietary_rules
+from PushShoppingList.services.dietary_organizer import organize_rules
 from PushShoppingList.services.food_profiles_service import save_settings, ProfileError
 from PushShoppingList.services.home_address_service import load_home_address
 from PushShoppingList.services.home_address_service import save_home_address
@@ -89,6 +90,21 @@ def api_save_food_rules_route():
         "ok": True,
         "food_rules": rules,
     })
+
+
+@product_bp.route("/api/food_rules/organize", methods=["POST"])
+def api_organize_food_rules():
+    try:
+        result, status = organize_rules(request.get_json(silent=True))
+    except ProfileError as error:
+        result, status = {"ok": False, "error": str(error)}, error.status
+    except OSError:
+        result, status = {"ok": False, "error": "Could not read your dietary settings. Try again."}, 503
+    if result.get("used_ai"):
+        result = with_openai_usage_dashboard(result)
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
 
 
 @product_bp.route("/api/food_rules/suggest", methods=["POST"])

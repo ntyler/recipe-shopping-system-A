@@ -58,7 +58,8 @@
             dialog.showModal();
             fields.scrollTop = 0;
             fields.querySelector("input:not([type=hidden]), textarea")?.focus({preventScroll: true});
-            if (shortcut) session.profiles?.command(shortcut.dataset.profileCommand, shortcut.dataset.target);
+            if (shortcut?.dataset.profileCommand === "organize") openOrganizer(true);
+            else if (shortcut) session.profiles?.command(shortcut.dataset.profileCommand, shortcut.dataset.target);
         } catch (error) {
             session = null;
             if (dialog?.open) dialog.close();
@@ -424,7 +425,8 @@
         if (session.data.dietary && sections.length === Object.keys(dietarySections).length &&
                 typeof createDietaryProfiles === "function") {
             session.profiles = createDietaryProfiles(fields, session.data, dietarySections, {
-                record, message:setRulesEditorStatus, sync:syncControls, retry: ids => saveRulesEditor(null, ids)
+                record, message:setRulesEditorStatus, sync:syncControls, retry: ids => saveRulesEditor(null, ids),
+                organize: openOrganizer
             });
         }
         if (primary && Object.keys(kinds || {}).length && sections.length === Object.keys(dietarySections).length &&
@@ -441,6 +443,35 @@
             container.querySelectorAll(".rules-editor-food-ai").forEach(row => row.remove());
             root.innerHTML = "<p>AI suggestions are unavailable. You can still edit your rules manually.</p>";
         }
+    }
+
+    function openOrganizer(shortcut = false) {
+        if (typeof openDietaryOrganizer !== "function") {
+            return setRulesEditorStatus("Reload the page to use the organizer.", true);
+        }
+        const snapshot = captureState();
+        openDietaryOrganizer({
+            draft: JSON.parse(snapshot.draft), meta: JSON.parse(snapshot.dietary),
+            saved: session.data.dietary, kinds: session.data.dietary_kinds, categories: dietarySections,
+            cancel: () => { if (shortcut) finish(); },
+            apply: (draft, meta, consent, changed) => {
+                const prior = new Map();
+                const badges = JSON.parse(snapshot.badges);
+                Object.values(JSON.parse(snapshot.dietary).rows).flat().forEach((row,i) => prior.set(row.id,badges[i]));
+                renderFoodLists(draft);
+                session.profiles.restore(meta, consent);
+                for (const row of fields.querySelectorAll("[data-rules-food-row]")) {
+                    const rid = row.profileInfo.id;
+                    const badge = changed.has(rid) ? "Organized" : prior.get(rid);
+                    if (badge) markFoodRule(row, badge);
+                }
+                record("Organize dietary profiles");
+                setRulesEditorStatus("Profiles updated in your draft. Use Undo to restore it or Save Changes to keep it.");
+                const panel = fields.querySelector(".dp-panel");
+                panel.scrollIntoView({block:"start"});
+                panel.querySelector("button").focus({preventScroll:true});
+            }
+        });
     }
 
     function initGuide(root, kinds) {

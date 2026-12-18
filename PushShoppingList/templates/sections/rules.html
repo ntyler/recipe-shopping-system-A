@@ -1,6 +1,16 @@
 {% macro rules_header(key, title, impact, detail) -%}
     <div class="rules-group-header">
         <h3>{{ title }}</h3>
+        {% if key == "food_restrictions" and dietary %}
+        {% set eligible = food_rules.values() | map('length') | sum %}
+        {% set help = "Analyze your existing food restriction rules and suggest dietary profiles to organize them. Review and approve all changes before saving." if eligible else "Add a food restriction rule before organizing profiles." %}
+        <span class="organize-trigger" data-dp-tip="organizer" aria-description="{{ help }}" {% if not eligible %}tabindex="0"{% endif %}>
+            <button type="button" class="rules-edit-btn" data-profile-command="organize" aria-haspopup="dialog"
+                    aria-description="{{ help }}" {% if not eligible %}disabled{% endif %}>
+                <span aria-hidden="true">✧</span> Organize Rules with AI
+            </button>
+        </span>
+        {% endif %}
         <button type="button" class="rules-edit-btn" data-rules-edit="{{ key }}"
                 aria-label="Edit rules for {{ title }}" aria-haspopup="dialog" aria-controls="rulesEditorModal">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4 4 4M4 20l4-1L21 6l-4-4L4 15z"/></svg>
