@@ -67,7 +67,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             <div class="diet-examples">${["Hashimoto’s", "Diabetes", "Low sodium", "Gluten-free"].map(text =>
                 button("example", text)).join("")}</div>
             <details><summary>ⓘ Privacy and label checks</summary>
-                <p>Keep diagnoses out of shopping rules. Saving private profile information is optional. Product checks cannot verify allergen safety or cross-contact.</p>
+                <p>Keep diagnoses out of shopping rules. Saving private dietary profile information is optional. Product checks cannot verify allergen safety or cross-contact.</p>
                 <p>For a per-serving comparison use one term such as <code>sodium &gt; 140 mg/serving</code>. Use g, mg or mcg. Missing nutrition data is flagged.</p>
                 ${notice}
             </details></div>`);
@@ -171,7 +171,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
                     <small>${escapeHtml(item.limits)}</small>
                     ${profiles?.picker(entries[item.index],preview.entries[item.index]) || ""}
                     <div data-conflict></div>
-                    <div data-transfer-box hidden>${checkbox("transfer","Keep the listed profile links on the replacement rule.")}</div>
+                    <div data-transfer-box hidden>${checkbox("transfer","Keep the listed dietary profile links on the replacement rule.")}</div>
                     <div data-confirmation hidden>${checkbox("confirm","I confirm this restriction should affect product eligibility.")}</div>
                 </article>`;
             }).join("")}</div>
@@ -188,7 +188,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             keep: "Keep existing rules · Skip this suggestion",
             replace: `Replace ${conflicts} rule${conflicts === 1 ? "" : "s"} with one in ${title}`,
             merge: `Merge terms into ${title}`,
-            link: `Link existing ${title} rule to this profile`,
+            link: `Link existing ${title} rule to this dietary profile`,
             unchanged: `Already in ${title}`,
         }[action] || (conflicts ? `Resolve conflicts for ${title}` : `Will be added to ${title}`);
         const impact = card.querySelector("[data-impact]");
@@ -317,7 +317,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             if (target) {
                 const name = target.name.trim().toLowerCase();
                 if (proposedNames.has(name) && proposedNames.get(name) !== target.kind) {
-                    card.querySelector("[data-assignment-info]").textContent = "Choose different names for different profile types.";
+                    card.querySelector("[data-assignment-info]").textContent = "Choose different names for different dietary profile types.";
                     invalid = true;
                     continue;
                 }

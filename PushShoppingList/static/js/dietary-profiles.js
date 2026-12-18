@@ -17,6 +17,91 @@
         try { localStorage.setItem(key, preferred); } catch {}
     });
     document.addEventListener("rules-loaded", () => setView(preferred));
+
+    // Rules are lazy-loaded and the editor rebuilds its rows on undo. Delegate
+    // the same hover, focus and click-to-pin behavior to both surfaces.
+    const trigger = el => el.closest?.("[data-dp-tip]");
+    let owner, tip, pinned, timer;
+    function dismiss() {
+        clearTimeout(timer);
+        if (!owner) return;
+        if (tip.isConnected) tip.hidePopover?.();
+        tip.hidden = true;
+        if (owner.dataset.dpTip === "help") owner.setAttribute("aria-expanded","false");
+        else tip.remove();
+        owner = tip = null;
+        pinned = false;
+    }
+    function explain(button) {
+        clearTimeout(timer);
+        if (button === owner) return;
+        dismiss();
+        owner = button;
+        if (button.dataset.dpTip === "help") {
+            tip = document.getElementById(button.getAttribute("aria-controls"));
+            button.setAttribute("aria-expanded","true");
+        } else {
+            tip = document.createElement("div");
+            tip.className = "dp-popover dp-badge-tip";
+            tip.popover = "manual";
+            tip.setAttribute("role","tooltip");
+            tip.textContent = button.getAttribute("aria-description");
+            button.after(tip);
+        }
+        tip.hidden = false;
+        tip.showPopover?.();
+        const rect = button.getBoundingClientRect();
+        const center = rect.left + (rect.width - tip.offsetWidth) / 2;
+        const below = rect.bottom + 8;
+        const above = rect.top - 8;
+        const spaceBelow = innerHeight - below - 12;
+        const spaceAbove = above - 12;
+        tip.style.maxHeight = "";
+        // Choose the side before constraining the panel. Fractional viewport
+        // coordinates can otherwise round a fitted panel onto the smaller side.
+        const openBelow = spaceBelow >= spaceAbove || tip.getBoundingClientRect().height <= spaceBelow;
+        tip.style.maxHeight = Math.floor(openBelow ? spaceBelow : spaceAbove) + "px";
+        tip.style.left = Math.max(12, Math.min(center, innerWidth - tip.offsetWidth - 12)) + "px";
+        tip.style.top = (openBelow ? below : above - tip.offsetHeight) + "px";
+    }
+    document.addEventListener("pointerover", event => {
+        if (event.pointerType !== "mouse" || pinned) return;
+        const button = trigger(event.target);
+        if (button) explain(button);
+        else if (tip?.contains(event.target)) clearTimeout(timer);
+    });
+    document.addEventListener("pointerout", event => {
+        if (!pinned && (trigger(event.target) || tip?.contains(event.target))) {
+            clearTimeout(timer);
+            timer = setTimeout(dismiss, 150);
+        }
+    });
+    document.addEventListener("focusin", event => {
+        const button = trigger(event.target);
+        if (owner && owner !== button && !tip.contains(event.target)) dismiss();
+        if (button?.matches(":focus-visible")) explain(button);
+    });
+    document.addEventListener("click", event => {
+        const button = trigger(event.target);
+        if (!button) {
+            if (!tip?.contains(event.target)) dismiss();
+        } else if (button === owner && pinned) dismiss();
+        else {
+            explain(button);
+            pinned = true;
+        }
+    });
+    document.addEventListener("keydown", event => {
+        if (owner && event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            dismiss();
+        }
+    }, true);
+    document.addEventListener("scroll", event => {
+        if (owner && !tip.contains(event.target) && event.target.contains?.(owner)) dismiss();
+    }, true);
+    window.addEventListener("resize", dismiss);
 })();
 
 function createDietaryProfiles(fields, data, categories, {record, message, sync, retry}) {
@@ -33,7 +118,10 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
     const group = row => row.parentElement.dataset.rulesFoodList;
     const info = row => row.profileInfo ||= {id:id(), independent:true, origin:"manual"};
     const links = rid => profiles.filter(p => p.rule_ids.includes(rid));
-    const active = meta => meta.independent || links(meta.id).some(p => p.enabled);
+    const activation = (meta, owners = links(meta.id)) => {
+        const enabled = owners.filter(p => p.enabled);
+        return {active:meta.independent || enabled.length > 0, enabled};
+    };
     const choice = (attr, text, checked = false) =>
         `<label class="dp-check"><input type="checkbox" ${attr} ${checked ? "checked" : ""}>${escapeHtml(text)}</label>`;
     const button = (action, text, target = "") =>
@@ -41,7 +129,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
     const options = (items, value) => items.map(([key, text]) =>
         `<option value="${escapeAttribute(key)}" ${key === value ? "selected" : ""}>${escapeHtml(text)}</option>`).join("");
     const privacy = "Remember this health condition and its associated rules";
-    const privacyHelp = "Your settings will keep the profile name, type and rule links. Use a private name to leave the condition’s name out of the profile.";
+    const privacyHelp = "Your settings will keep the dietary profile name, type and rule links. Use a private name to leave the condition’s name out.";
     const privateName = "Personal dietary preference";
     let profiles = [], previousFocus, previousTop, commit;
     const consent = new Set();
@@ -70,21 +158,23 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
 
     function draw(expand = []) {
         const open = new Set([...expand, ...Array.from(panel.querySelectorAll("details[open]"), el => el.dataset.pid)]);
-        panel.innerHTML = `<div class="dp-line"><h3>Health &amp; Dietary Profiles</h3>${button("new", "+ New Profile")}</div>
-            ${profiles.length ? "" : "<p>Keep rules independent or group them by preference.</p>"}
+        panel.innerHTML = `<div class="dp-line"><h3>Dietary Profiles</h3>${button("new", "+ New Dietary Profile")}</div>
+            ${profiles.length ? "" : "<p>Group related rules by dietary goal, health concern or personal preference.</p>"}
             ${profiles.map(p => `<details class="dp-box" data-pid="${p.id}" ${open.has(p.id) ? "open" : ""}>
                 <summary>${escapeHtml(p.name)} <span class="dp-state" data-enabled="${p.enabled}">${p.enabled ? "Active" : "Disabled"}</span></summary>
                 <p>${escapeHtml(p.kind)} · ${p.rule_ids.length} linked rule${p.rule_ids.length === 1 ? "" : "s"}</p>
-                <div class="dp-actions">${button("edit","Edit Profile",p.id)}
-                    ${button("toggle",p.enabled ? "Disable" : "Enable",p.id)}${button("remove","Remove",p.id)}</div>
+                <div class="dp-actions">${button("edit","Edit Dietary Profile",p.id)}
+                    ${button("toggle",p.enabled ? "Disable" : "Enable",p.id)}${button("remove","Remove Dietary Profile",p.id)}</div>
             </details>`).join("")}`;
         for (const row of all()) {
             const meta = info(row);
-            const tags = links(meta.id).map(p => `<span class="dp-tag">${escapeHtml(p.name)}${p.enabled ? "" : " · Off"}</span>`);
+            const tags = links(meta.id).map(p => `<button type="button" class="dp-tag" data-dp-tip="profile"
+                aria-description="${p.enabled ? "This dietary profile keeps the rule active." : "This dietary profile is disabled. Other enabled profiles or an independent assignment can keep this rule active."}">${escapeHtml(p.name)}${p.enabled ? "" : " · Disabled"}</button>`);
             const footer = row.querySelector(".dp-row") || document.createElement("div");
             footer.className = "dp-row";
-            footer.innerHTML = tags.join("") + (meta.independent && tags.length ? "<small>Independent</small>" : "") +
-                (active(meta) ? "" : "<strong>Inactive</strong>") + button("assign","Assign to Profile",meta.id);
+            footer.innerHTML = tags.join("") + (meta.independent ? `<button type="button" class="dp-tag" data-dp-tip="independent"
+                aria-description="This rule stays active even if you disable all its dietary profiles.">Independent</button>` : "") +
+                (activation(meta).active ? "" : "<strong>Inactive</strong>") + button("assign","Assign to Dietary Profile",meta.id);
             row.append(footer);
         }
     }
@@ -126,21 +216,24 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         const seed = rid && all().find(row=>info(row).id === rid);
         const current = p || {id:id(), name:"", enabled:true, kind:"Dietary preference", rule_ids:seed ? [rid] : []};
         const entries = seed ? [seed, ...all().filter(row=>row !== seed)] : all();
-        screen(p ? "Edit Profile" : "New Profile", `
-            <label>Display name<input type="text" autocomplete="off" data-pname maxlength="80" value="${escapeAttribute(current.name)}" placeholder="Personal dietary preference"></label>
-            <label>Profile type<select data-pkind>${options(Object.keys(data.dietary_kinds).map(k => [k,k]), current.kind)}</select></label>
+        screen(p ? "Edit Dietary Profile" : "New Dietary Profile", `
+            ${p ? "" : "<p>Give related rules a name so you can manage them together. Only the rules you select will be linked.</p>"}
+            <label>Dietary Profile Name<input type="text" autocomplete="off" data-pname maxlength="80"
+                value="${escapeAttribute(current.name)}" placeholder="e.g. Organic Lifestyle" aria-describedby="dpNameExamples"></label>
+            <p id="dpNameExamples">Examples include Organic Lifestyle, Gluten-Free, Low Sodium and Personal Dietary Preference.</p>
+            <label>Dietary Profile Type<select data-pkind>${options(Object.keys(data.dietary_kinds).map(k => [k,k]), current.kind)}</select></label>
             <div data-private hidden>${choice("data-remember",privacy)}<p>${privacyHelp}</p>${button("alias","Use private name")}</div>
             <fieldset><legend>Associated rules</legend>
-                <p>Removing a rule’s last link keeps it independent. Use Assign to Profile to change how a rule stays active.</p>
+                <p>Independent rules stay active even if you disable this dietary profile. Use Assign to Dietary Profile to change that. Removing the last link keeps a rule independent.</p>
                 ${entries.map(row => choice(`data-link="${info(row).id}"`, title(group(row))+" · "+label(row), current.rule_ids.includes(info(row).id)) +
-                    (row === seed ? choice("data-keep-independent","Keep this rule active even when the profile is disabled",info(seed).independent) : "")).join("")}
+                    (row === seed ? choice("data-keep-independent","Keep this rule active even when the dietary profile is disabled",info(seed).independent) : "")).join("")}
             </fieldset>`, "Apply to draft", () => {
             const name = find("[data-pname]").value.trim().replace(/\s+/g," ");
             const kind = find("[data-pkind]").value;
             if (!name || profiles.some(other => other !== p && names(other.name) === names(name)))
-                return message("Enter a distinct profile name.",true);
+                return message("Enter a distinct dietary profile name.",true);
             if (health(kind, name)) {
-                if (!find("[data-remember]").checked) return message("Confirm storage of this private profile.",true);
+                if (!find("[data-remember]").checked) return message("Confirm storage of this private dietary profile.",true);
                 consent.add(current.id);
             }
             const rule_ids = [...flow.querySelectorAll("[data-link]:checked")].map(el => el.dataset.link);
@@ -148,7 +241,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
             if (!p) profiles.push(current);
             if (seed && rule_ids.includes(rid)) info(seed).independent = find("[data-keep-independent]").checked;
             for (const row of entries) if (!links(info(row).id).length) info(row).independent = true;
-            done(p ? "Profile updated" : "Profile created",[current.id]);
+            done(p ? "Dietary profile updated" : "Dietary profile created",[current.id]);
         });
         const refresh = () => {
             find("[data-private]").hidden = !health(find("[data-pkind]").value,find("[data-pname]").value);
@@ -168,18 +261,22 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
 
     function assign(row) {
         const meta = info(row);
-        screen("Assign to Profile", `<strong>${escapeHtml(label(row))}</strong>
-            <p>Enabled profiles and independent assignments keep a rule active. Only one matching rule is used.</p>
-            ${choice("data-independent","Keep active independently",meta.independent)}
-            ${profiles.map(p => choice(`data-owner="${p.id}"`,p.name + (p.enabled ? "" : " · Disabled"),p.rule_ids.includes(meta.id))).join("")}
-            ${button("new","Create a new profile",meta.id)}
-            <div data-private hidden>${choice("data-remember","Save the selected health profile associations in my private settings.")}</div>
-            <p data-impact-text></p>`, "Apply to draft", () => {
+        screen("Assign to Dietary Profile", `<strong class="dp-rule-name">${escapeHtml(label(row))}</strong>
+            <div class="dp-independence">
+                ${choice('data-independent aria-describedby="dpIndependentHelp"',"Keep active independently",meta.independent)}
+                <p id="dpIndependentHelp">When enabled, this rule will continue to apply even if all its associated dietary profiles are disabled.</p>
+            </div>
+            <div>
+                ${profiles.map(p => choice(`data-owner="${p.id}"`,p.name + (p.enabled ? "" : " · Disabled"),p.rule_ids.includes(meta.id))).join("")}
+                ${button("new","Create a New Dietary Profile",meta.id)}
+            </div>
+            <div data-private hidden>${choice("data-remember","Save the selected dietary profile associations in my private settings.")}</div>
+            <p data-impact-text role="status" aria-live="polite" aria-atomic="true"></p>`, "Apply to draft", () => {
             const independent = find("[data-independent]").checked;
             const owners = selected();
-            if (!independent && !owners.length) return message("Select a profile or keep the rule independent.",true);
+            if (!independent && !owners.length) return message("Select a dietary profile or keep the rule independent.",true);
             if (!find("[data-private]").hidden && !find("[data-remember]").checked)
-                return message("Confirm the health profile assignment.",true);
+                return message("Confirm the dietary profile assignment.",true);
             meta.independent = independent;
             profiles.forEach(p => {
                 if (owners.includes(p) && !p.rule_ids.includes(meta.id)) {
@@ -191,10 +288,19 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         });
         const selected = () => profiles.filter(p => find(`[data-owner="${p.id}"]`).checked);
         const refresh = () => {
-            find("[data-private]").hidden = !selected().some(p => health(p.kind,p.name) && !p.rule_ids.includes(meta.id));
+            const owners = selected();
+            const independent = find("[data-independent]").checked;
+            const {active, enabled} = activation({independent}, owners);
+            find("[data-private]").hidden = !owners.some(p => health(p.kind,p.name) && !p.rule_ids.includes(meta.id));
             find("[data-remember]").checked = false;
-            find("[data-impact-text]").textContent = find("[data-independent]").checked || selected().some(p=>p.enabled)
-                ? "This rule will stay active." : "This rule would be inactive.";
+            const status = find("[data-impact-text]");
+            status.dataset.active = String(active);
+            find("[data-profile-command=commit]").disabled = !independent && !owners.length;
+            if (independent) status.textContent = "✓ This rule will remain active independently.";
+            else if (!owners.length) status.textContent = "Select a dietary profile or keep this rule active independently.";
+            else if (!active) status.textContent = "○ This rule will be inactive because all selected dietary profiles are disabled.";
+            else if (enabled.length === 1) status.textContent = `✓ This rule will be active through ${enabled[0].name}.`;
+            else status.textContent = `✓ This rule will be active through ${enabled.length} dietary profiles. It will apply only once.`;
         };
         flow.querySelectorAll("[data-independent],[data-owner]").forEach(input=>input.oninput=refresh);
         refresh();
@@ -210,7 +316,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         const owners = links(info(row).id);
         if (!owners.length) return false;
         screen("Remove this rule everywhere?", `<strong>${escapeHtml(label(row))}</strong>
-            <p>This removes the rule from all linked profiles, including disabled ones. To remove only one link, choose Assign to Profile instead.</p>
+            <p>This removes the rule from all linked dietary profiles, including disabled ones. To remove a single link, choose Assign to Dietary Profile.</p>
             <ul>${owners.map(p=>`<li>${escapeHtml(p.name)}</li>`).join("")}</ul>`,
             "Remove rule from draft", () => {
                 removeRow(row);
@@ -224,7 +330,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         const others = row => links(info(row).id).filter(other => other !== p);
         const exclusive = row => !info(row).independent && !others(row).length;
         const verb = remove ? "Remove" : p.enabled ? "Disable" : "Enable";
-        screen(verb+" "+p.name+"?", `
+        screen(verb+" Dietary Profile “"+p.name+"”?", `
             ${remove ? `<label>What should happen to the rules?<select data-removal>
                 <option value="retain">Keep exclusive rules as independent rules</option>
                 <option value="exclusive">Delete exclusively associated rules</option></select></label>
@@ -244,7 +350,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
                     }
                     profiles = profiles.filter(other=>other !== p);
                 } else p.enabled = !p.enabled;
-                done(remove ? "Profile removed" : "Profile status updated");
+                done(remove ? "Dietary profile removed" : "Dietary profile status updated");
             });
         const impact = () => {
             let confirm = false;
@@ -254,7 +360,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
                 if (info(row).independent || (retain && exclusive(row))) sources.push("independent");
                 const deleted = remove && !retain && exclusive(row);
                 const enabled = sources.length > 0 || (!remove && !p.enabled);
-                if ((deleted || enabled !== active(info(row))) && ["require","avoid"].includes(group(row))) confirm = true;
+                if ((deleted || enabled !== activation(info(row)).active) && ["require","avoid"].includes(group(row))) confirm = true;
                 const effect = deleted ? "Delete" : enabled ? "Active" : "Inactive";
                 return `<li>${escapeHtml(label(row))} · <strong>${effect}</strong> ${escapeHtml(sources.join(", "))}</li>`;
             }).join("") || "<li>No associated rules.</li>";
@@ -310,12 +416,12 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
             /^gluten[- ]free$/i.test(entry.text) ? "Gluten-free" :
             /^diabetes$/i.test(entry.text) ? "Diabetes" : /^low sodium$/i.test(entry.text) ? "Low sodium" : privateName;
         return `<div class="dp-picker" data-new-id="${id()}">
-            <label>Profile assignment<select data-destination-profile>
+            <label>Dietary Profile Assignment<select data-destination-profile>
                 <option value="">Independent rule</option>
-                <option value="new">Create new profile</option>
+                <option value="new">Create a New Dietary Profile</option>
                 ${options(profiles.map(p=>[p.id,p.name+(p.enabled ? "" : " · Disabled")]))}
             </select></label>
-            <div data-new-name hidden><label>Profile name<input type="text" data-profile-name maxlength="80"
+            <div data-new-name hidden><label>Dietary Profile Name<input type="text" data-profile-name maxlength="80"
                 autocomplete="off" value="${escapeAttribute(defaultName)}"></label>
                 <small>${escapeHtml(kind)}</small>
                 <button type="button" data-use-alias>Use private name</button>
@@ -335,13 +441,13 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         card.querySelector("[data-new-name]").hidden = value !== "new";
         card.querySelector("[data-storage]").hidden = !sensitive;
         const error = value === "new" && (!name || profiles.some(p=>names(p.name)===names(name)))
-            ? "Enter a distinct name or select an existing profile."
+            ? "Enter a distinct name or select an existing dietary profile."
             : (sensitive && !card.querySelector("[data-store-profile]").checked)
                 ? "Confirm private storage or choose Independent rule." : "";
         card.querySelector("[data-assignment-info]").textContent = error ||
-            (target && !target.enabled ? "This profile is disabled. Only independently active or shared rules will apply." :
-                value === "new" ? "" : target ? "This rule will be linked to the selected profile." :
-                "No new profile information will be stored. Existing links are preserved.");
+            (target && !target.enabled ? "This dietary profile is disabled. The rule needs another enabled dietary profile or an independent assignment to apply." :
+                value === "new" ? "" : target ? "This rule will be linked to the selected dietary profile." :
+                "No new dietary profile information will be stored. Existing links are preserved.");
         return {target, error};
     }
 
@@ -380,7 +486,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         for (const p of profiles) p.rule_ids = p.rule_ids.filter(rid => ids.has(rid));
         const updated = touched.size - created.length;
         const text = [[created.length,"created"], [updated,"updated"]].filter(([n])=>n)
-            .map(([n,verb])=>`${n} profile${n===1?"":"s"} ${verb}. `).join("");
+            .map(([n,verb])=>`${n} dietary profile${n===1?"":"s"} ${verb}. `).join("");
         return {text, expand:[...touched]};
     }
 

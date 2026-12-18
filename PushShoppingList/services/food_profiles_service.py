@@ -13,8 +13,8 @@ from PushShoppingList.services import food_rules_service as food
 from PushShoppingList.services.product_food_checks import CATEGORIES
 from PushShoppingList.services.storage_service import active_user_id
 
-ORIGINS = {"manual": "Manually added", "ai": "AI suggestion",
-           "guidance": "Built-in guidance", "legacy": "Existing rule"}
+ORIGINS = {"manual": "Manually Added", "ai": "AI Suggested",
+           "guidance": "Built-in Guidance", "legacy": "Previously Saved"}
 SOURCES = {HASHIMOTO: "NIDDK", DIABETES: "NIDDK", ALLERGY: "FDA", SODIUM: "FDA"}
 HARD = ("require", "avoid")
 
@@ -113,8 +113,8 @@ def _validate(rules, incoming, old_rules, old, approvals):
         check(isinstance(p, dict) and isinstance(p.get("name"), str))
         name = " ".join(p["name"].split())
         check(0 < len(name) <= 80 and not re.search(r"https?://|@|www\.", name, re.I),
-              "Use a short profile name without contact details or links.")
-        check(name.casefold() not in names, "Use a distinct name for each profile.")
+              "Use a short dietary profile name without contact details or links.")
+        check(name.casefold() not in names, "Use a distinct name for each dietary profile.")
         names.add(name.casefold())
         check(isinstance(p.get("kind"), str) and p["kind"] in KINDS and type(p.get("enabled")) is bool)
         pid = identifier(p.get("id"))
@@ -123,7 +123,7 @@ def _validate(rules, incoming, old_rules, old, approvals):
                      rule_ids=id_list(p.get("rule_ids")))
         if is_health(clean) and (name != before.get("name") or p["kind"] != before.get("kind")
                                  or set(clean["rule_ids"]) - set(before.get("rule_ids", []))):
-            check(pid in consent, "Confirm storage of this health profile and its rule assignments.")
+            check(pid in consent, "Confirm storage of this dietary profile and its rule assignments.")
         clean["created_at"] = before.get("created_at", now)
         clean["updated_at"] = now if any(before.get(k) != v for k, v in clean.items()) else before["updated_at"]
         profiles.append(clean)
@@ -146,7 +146,7 @@ def _validate(rules, incoming, old_rules, old, approvals):
             if prior.get(rid) != (key, rule):
                 check(all(classify(text) not in HEALTH and text.casefold() not in diagnoses
                           for text in [rule["label"], *rule["terms"]]),
-                      "Keep health information in a private profile. Use only product labels and terms in rules.")
+                      "Keep health information in a private dietary profile. Use only product labels and terms in rules.")
             rows[key].append(dict(id=rid, independent=row["independent"], origin=origin))
     check(linked <= seen)
     meta = {"rows": rows, "profiles": profiles}
@@ -192,12 +192,12 @@ def _legacy_update(incoming, rules, meta):
                 result.append(match)
             else:
                 if any(rule == old for old, _ in hidden):
-                    raise ProfileError("Use Rules & Automation to reactivate a disabled profile rule.", 409)
+                    raise ProfileError("Use Rules & Automation to reactivate a disabled dietary profile rule.", 409)
                 check(all(classify(value) not in HEALTH for value in [rule["label"], *rule["terms"]]),
                       "Use food labels and terms without health information.")
                 result.append((rule, {"id": uuid4().hex, "independent": True, "origin": "manual"}))
         if any(row["id"] in linked for _, row in visible):
-            raise ProfileError("Edit profile rules in Rules & Automation to preserve their assignments.", 409)
+            raise ProfileError("Edit dietary profile rules in Rules & Automation to preserve their assignments.", 409)
         rules[key] = [rule for rule, row in result + hidden]
         meta["rows"][key] = [row for rule, row in result + hidden]
     return rules, meta
@@ -205,7 +205,7 @@ def _legacy_update(incoming, rules, meta):
 
 def save_settings(incoming, metadata=None, approvals=None):
     if metadata is not None and not active_user_id():
-        raise ProfileError("Sign in to save profiles.", 403)
+        raise ProfileError("Sign in to save dietary profiles.", 403)
     with workspace_write_lock("food-rules", timeout_seconds=5):
         old_rules, old = _read()
         if metadata is None:

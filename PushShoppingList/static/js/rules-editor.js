@@ -180,7 +180,7 @@
         const managing = session.profiles?.active();
         const guiding = Boolean(guide?.active() || managing);
         if (save.hidden !== guiding) {
-            cancel.setAttribute("aria-label", managing ? "Cancel profile changes" : guiding ? "Cancel suggestions" : "Cancel");
+            cancel.setAttribute("aria-label", managing ? "Cancel dietary profile changes" : guiding ? "Cancel suggestions" : "Cancel");
             save.hidden = guiding;
             form.querySelector("[role=group]").hidden = guiding;
         }

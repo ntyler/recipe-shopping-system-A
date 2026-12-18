@@ -7,6 +7,9 @@
             Edit Rules
         </button>
     </div>
+    {% if key == "food_restrictions" and dietary %}
+    <p class="dp-intro">Organize food restrictions by dietary goal, health concern or personal preference. Manage related rules together.</p>
+    {% endif %}
     <details class="rules-impact">
         <summary><span aria-hidden="true">i</span>{{ impact }}</summary>
         <p>{{ detail }}</p>
