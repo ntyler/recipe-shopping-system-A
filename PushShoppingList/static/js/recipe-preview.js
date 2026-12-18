@@ -273,16 +273,16 @@ function bindRecipePreviewAiTools(state) {
                     }
                 });
         },
-        async apply(change) {
+        async apply(change,label) {
             const {startQuickEdit} = await import('./recipe-preview-edit.js');
             if (integratedRecipePreview !== state) return false;
             const top = content.scrollTop;
             // Start the checkpoint before the first accepted change. Further
             // AI actions belong to that same Save Changes / Cancel session.
-            if (!state.quick) await startQuickEdit(state, change);
+            if (!state.quick) await startQuickEdit(state, change, label);
             else {
                 if (change() === false) return false;
-                await state.quick.refresh();
+                await state.quick.refresh(label);
             }
             if (integratedRecipePreview !== state || !state.quick) return false;
             content.scrollTop = top;
@@ -451,6 +451,7 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     clearTimeout(state.pdfNoticeTimer);
     state.disposePrint?.();
     integratedRecipePreview = null;
+    globalThis.recipeEditHistory?.update();
     state.abort?.abort();
     state.mealsAbort?.abort();
     state.disposeOptions();
@@ -478,6 +479,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
     let restoreReading;
     card.toggleAttribute('data-nutrition-update', updateNutrition);
     card.setAttribute('aria-busy', 'true');
+    globalThis.recipeEditHistory?.update();
     if (!updateNutrition) {
         state.projectionReady = false;
         state.page.querySelectorAll('#recipeEditAiToolsButton, [data-preview-action="pdf"], [data-preview-action="print"], [data-preview-action="shopping"], [data-preview-action="edit"]').forEach(button => { button.disabled = true; });
@@ -525,6 +527,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
     } finally {
         if (integratedRecipePreview === state && requestId === state.requestId) {
             card.setAttribute('aria-busy', 'false');
+            globalThis.recipeEditHistory?.update();
             card.removeAttribute('data-nutrition-update');
             restoreReading?.();
         }
@@ -663,6 +666,7 @@ function syncRecipePreviewNotesDraft() {
     }));
     state.draft.recipe_notes = sections;
     replaceRecipeEditorRecipeNotes(sections);
+    if (state.quick) globalThis.recipeEditHistory?.record();
     state.page.querySelector('[data-preview-notes-status]').textContent = 'Unsaved notes. Print uses the last saved notes.';
 }
 
@@ -887,6 +891,7 @@ async function handleRecipePreviewChange(event) {
             return;
         }
         state.draft.ingredients = collectRecipeIngredientRows();
+        if (state.quick) globalThis.recipeEditHistory?.record('Change Default Bundle');
         state.selections = {...state.selections, [requirementId]: optionId};
         await refreshIntegratedRecipePreview();
         if (integratedRecipePreview === state && state.projectionReady) recipePreviewStatus(state.quick
@@ -953,6 +958,7 @@ async function handleRecipePreviewClick(event) {
     if (button.hasAttribute('data-preview-rating')) {
         setRecipeRating(button.dataset.previewRating);
         state.draft.rating = currentRecipeRating();
+        if (state.quick) globalThis.recipeEditHistory?.record('Edit Rating');
         updateSharedRatingControl(state.page.querySelector('[data-shared-rating-control]'), state.draft.rating);
         state.page.querySelector('[data-preview-rating="0"]').hidden = !state.draft.rating;
         state.page.querySelector('.recipe-preview-print-rating').innerHTML = recipePreviewPrintRatingHtml(state.draft.rating);

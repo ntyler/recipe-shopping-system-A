@@ -27,6 +27,23 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-preview-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; max-width: 100%; }
 .recipe-preview-actions button, .recipe-preview-section-heading button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; white-space: nowrap; }
 .recipe-preview-actions button { height: 38px; min-height: 38px; padding: 0 12px; font-size: 12px; }
+.recipe-history-exports:empty { display: none; }
+.recipe-history-exports { display: flex; gap: 8px; grid-column: 1 / -1; }
+.recipe-history-exports button {
+    display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 6px;
+    min-height: 44px; padding: 0 4px;
+}
+.recipe-history-exports .recipe-preview-action-label { display: inline-flex; align-items: center; }
+.recipe-history-exports .recipe-preview-action-label svg { width: 13px; margin-left: 3px; }
+@media screen and (min-width: 701px) and (max-width: 1365px) {
+    .is-quick-editing .recipe-preview-actions { gap: 4px; }
+    .is-quick-editing .recipe-preview-actions button { padding-inline: 5px; gap: 4px; }
+    .recipe-preview-actions [data-recipe-history] { width: 38px; }
+    .recipe-preview-actions [data-recipe-history] span { display: none; }
+}
+@media screen and (min-width: 701px) and (max-width: 760px) {
+    .is-quick-editing .recipe-preview-actions #recipeEditAiToolsButton { padding-inline: 5px; gap: 4px; }
+}
 .recipe-preview-actions [data-preview-action="pdf"] .recipe-preview-action-label svg {
     display: inline-block; vertical-align: -2px; width: 13px; height: 13px; margin-left: 4px;
 }
@@ -649,6 +666,9 @@ body.recipe-preview-active { overflow: auto; }
         gap: clamp(0px, (100% - 264px) / 5, 6px);
     }
     .is-quick-editing .recipe-preview-actions { gap: clamp(0px, (100% - 308px) / 6, 6px); }
+    @media (min-width: 441px) {
+        .is-quick-editing .recipe-preview-actions { gap: clamp(0px, (100% - 396px) / 8, 6px); }
+    }
     .recipe-preview-actions #recipeEditAiToolsButton { width: 100%; padding-inline: 0; gap: 0; }
     .recipe-preview-actions #recipeEditAiToolsButton > :not(:first-child) { display: none; }
     .recipe-preview-actions #recipeEditAiToolsButton > :first-child { width: 20px; height: 20px; }

@@ -442,7 +442,7 @@ function reorder(kind, row, delta) {
 }
 
 
-export async function startQuickEdit(state, initialChange = null) {
+export async function startQuickEdit(state, initialChange = null, historyLabel) {
     const {page} = state;
     const form = byId('recipeEditForm');
     if (form.dataset.saving === 'true' || globalThis.recipeSourceEditor?.beforeSave() === false) {
@@ -506,15 +506,16 @@ export async function startQuickEdit(state, initialChange = null) {
         }
     }
 
-    function sync() {
+    function sync(label) {
         state.draft = recipePreviewDraft();
         state.selections = undefined;
         page.querySelector('[data-preview-breadcrumb]').textContent = state.draft.display_name || 'Recipe';
         updateRecipeEditorDirtyState(form);
+        if (state.quick) globalThis.recipeEditHistory?.record(typeof label === 'string' ? label : undefined);
     }
-    function refresh() {
+    function refresh(label) {
         if (state.quick && !saving) {
-            sync();
+            sync(label);
             return refreshIntegratedRecipePreview();
         }
     }
@@ -537,6 +538,7 @@ export async function startQuickEdit(state, initialChange = null) {
         if (!saved) baseline.restore();
         state.options.scale = previousScale;
         sync();
+        globalThis.recipeEditHistory?.end(saved);
         if (!saved) state.selections = previousSelection;
     }
     async function finish(saved, message = '') {
@@ -597,6 +599,7 @@ export async function startQuickEdit(state, initialChange = null) {
             if (saved) await finish(true, message);
             else {
                 hideRecipeSaveProgressOverlay();
+                globalThis.recipeEditHistory?.update();
                 saveLabel.textContent = 'Save Changes';
                 save.focus({preventScroll:true});
             }
@@ -760,7 +763,7 @@ export async function startQuickEdit(state, initialChange = null) {
                     pencil.focus({preventScroll:true});
                     openEquipment(row);
                 };
-            } else inlineText(copy,textField(row),'Reflection note',sync,true);
+            } else inlineText(copy,textField(row),'Reflection note',() => sync(),true);
             line.append(tools(kind,row,i,list.length));
         });
         const label = kind === 'reflection' ? 'reflection note' : kind;
@@ -794,14 +797,14 @@ export async function startQuickEdit(state, initialChange = null) {
             description.className = 'recipe-preview-description';
             one('.recipe-preview-summary-text').append(description);
         }
-        inlineText(description,byId('recipeEditDescription'),'Description',sync,true);
+        inlineText(description,byId('recipeEditDescription'),'Description',() => sync(),true);
         const image = action('Edit recipe image', () => editImage(images,null,'cover',refresh),'image','Edit image');
         image.classList.add('quick-photo');
         one('[data-preview-image]').append(image);
         const tags = one('.recipe-preview-tags');
         const assignmentLine = one('.recipe-preview-assignment');
         for (const [node,label,open] of [[tags,'Edit classification and tags',() => classifications(refresh)],
-            [assignmentLine,'Edit cookbook assignment',() => editAssignment(baseline.book,refresh)]]) {
+            [assignmentLine,'Edit cookbook assignment',() => editAssignment(baseline.book,() => refresh('Edit Cookbook Assignment'))]]) {
             node.classList.add('quick-target');
             node.append(action(label, () => {}, 'edit', node === tags && !node.children.length ? 'Add tags' : ''));
             node.addEventListener('click', open);
@@ -857,6 +860,18 @@ export async function startQuickEdit(state, initialChange = null) {
     }
     state.quick = {decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh,
         hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
+    globalThis.recipeEditHistory?.begin({
+        refresh,
+        captureImages: () => [...images].map(([row,change]) => [row ? rows(change.kind).indexOf(row) : 0,change])
+            .filter(([index]) => index >= 0),
+        restoreImages(pending) {
+            images.clear();
+            for (const [index,change] of pending) {
+                const row = change.kind === 'cover' ? null : rows(change.kind)[index];
+                if (row !== undefined) images.set(row,change);
+            }
+        },
+    }, signal);
     if (initialChange) {
         try {
             if (initialChange() === false) return exit(false);
@@ -866,5 +881,5 @@ export async function startQuickEdit(state, initialChange = null) {
         }
     }
     state.beginQuickRender = beginQuickRender;
-    await refresh();
+    await refresh(historyLabel);
 }

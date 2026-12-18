@@ -258,6 +258,7 @@ function openRecipeSummaryEditor(trigger, key, label, fieldId, onClose) {
         observer.disconnect();
         if (cancel) undo();
         panel.remove();
+        if (!onClose && !cancel) globalThis.recipeEditHistory?.record();
         trigger.setAttribute("aria-expanded", "false");
         trigger.removeAttribute("aria-controls");
         if (restoreFocus) trigger.focus({preventScroll: true});

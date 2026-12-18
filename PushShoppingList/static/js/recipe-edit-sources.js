@@ -20,7 +20,7 @@ globalThis.recipeSourceEditor = (() => {
     message.hidden = true;
     docList.before(message);
     let recipe = {}, edits = {}, draft = null, picker = null, menu = null;
-    let preview = "", reading = false, regenerate = false;
+    let preview = "", previewFile = null, reading = false, regenerate = false;
     const pencil = '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 16 12-12 4 4-12 12H4zM13 7l4 4"/></svg>';
 
     function element(tag, className, text = "") {
@@ -71,8 +71,7 @@ globalThis.recipeSourceEditor = (() => {
         closePicker();
         draft?.editor.remove();
         draft = null;
-        if (preview) URL.revokeObjectURL(preview);
-        preview = "";
+        clearPreview();
         reading = false;
         regenerate = false;
         edits = {};
@@ -216,6 +215,7 @@ globalThis.recipeSourceEditor = (() => {
     function clearPreview() {
         if (preview) URL.revokeObjectURL(preview);
         preview = "";
+        previewFile = null;
     }
 
     function replaceFile(available) {
@@ -243,7 +243,8 @@ globalThis.recipeSourceEditor = (() => {
                 });
                 if (recipe !== current) return;
                 clearPreview();
-                preview = URL.createObjectURL(file.slice(0, file.size, "application/pdf"));
+                previewFile = file.slice(0, file.size, "application/pdf");
+                preview = URL.createObjectURL(previewFile);
                 edits.source = { name: file.name, replacement: data };
                 notice();
                 refresh();
@@ -540,6 +541,16 @@ globalThis.recipeSourceEditor = (() => {
             refresh();
         },
         hasDraft: () => !!draft && draft.input.value.trim() !== draft.initial,
+        historyState: () => ({edits:{...edits},regenerate,previewFile,restaurant:recipeRestaurantDisplaySource}),
+        restoreHistory(state) {
+            clearPreview();
+            edits = {...state.edits};
+            regenerate = state.regenerate;
+            previewFile = state.previewFile;
+            if (previewFile) preview = URL.createObjectURL(previewFile);
+            recipeRestaurantDisplaySource = state.restaurant;
+            render();
+        },
         payload: () => ({ source_edits: edits, ...(regenerate ? {regenerate_pdf: true} : {}) }),
         // The preview URL uniquely identifies this upload without copying megabytes on every keystroke.
         snapshotValue: (key, value) => key === "replacement" && value === edits.source?.replacement ? preview : value,

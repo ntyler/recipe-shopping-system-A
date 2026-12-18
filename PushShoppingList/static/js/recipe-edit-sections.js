@@ -57,6 +57,7 @@ function initRecipeEditAiTools() {
             </div>`);
     }
     const trigger = document.querySelector("#recipeEditAiToolsButton");
+    globalThis.recipeEditHistory?.attach(trigger.closest('.recipe-edit-ai-tools'));
     const menu = document.querySelector("#recipeEditAiToolsMenu");
     const help = initRecipeAiToolHelp(menu);
 

@@ -200,6 +200,7 @@ export function openStepAnalysis(target = null) {
         if (cards) {
             const changes = selectedChanges(cards);
             if (!changes.length) return;
+            const label = 'Auto-Fill Step Details — ' + changes.length + (changes.length === 1 ? ' change' : ' changes');
             const change = () => {
                 if (!unchanged()) return false;
                 apply(context,changes);
@@ -208,8 +209,9 @@ export function openStepAnalysis(target = null) {
             submit.disabled = true;
             if (local || !preview) {
                 change();
+                if (!local) globalThis.recipeEditHistory?.record(label);
                 if (!local) setRecipeEditStatus('Step details updated in your draft. Choose Save Recipe to keep them.');
-            } else if (!await preview.apply(change)) {
+            } else if (!await preview.apply(change,label)) {
                 error.textContent = 'Unable to update the draft. Close this review and analyze again.';
                 return;
             }

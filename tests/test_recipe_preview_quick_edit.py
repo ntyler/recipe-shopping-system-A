@@ -1305,7 +1305,7 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         }, y);
         await page.emulateMedia({reducedMotion: 'reduce'});
-        for (const width of [1920, 1440, 1151, 1024, 820, 768, 701, 700, 600, 430, 414, 390, 375, 360, 320]) {
+        for (const width of [1920, 1440, 1200, 1151, 1024, 820, 768, 701, 700, 600, 441, 430, 414, 390, 375, 360, 320]) {
             await page.setViewportSize({width, height: 720});
             await scrollTo(0);
             const top = (await content.boundingBox()).y;
@@ -1327,11 +1327,19 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                         icon: button.querySelector('svg')?.getBoundingClientRect().width,
                         label: button.querySelector('.recipe-preview-action-label').getClientRects().length > 0};
                 }));
-                assert.deepEqual(actions.map(a => a.name), ['AI Tools', 'Back to Editor',
+                const inOptions = editing && width <= 440;
+                assert.deepEqual(actions.map(a => a.name), ['AI Tools', ...(editing ? ['Undo','Redo'] : []), 'Back to Editor',
                     ...(editing ? ['Cancel', 'Save Changes'] : ['Quick Edit']),
-                    ...(mobile ? ['Preview Options'] : []), 'Open PDF', 'Print']);
-                assert(actions.every(a => a.title === (a.name === 'Open PDF' ? 'Open recipe PDF in a new tab' : a.name)
-                    && a.label === !mobile));
+                    ...(mobile ? ['Preview Options'] : []), ...(inOptions ? [] : ['Open PDF', 'Print'])]);
+                const titles = {'Open PDF':'Open recipe PDF in a new tab', Undo:'Nothing to undo', Redo:'Nothing to redo'};
+                assert(actions.every(a => a.title === (titles[a.name] || a.name)
+                    && a.label === (!mobile && (width >= 1366 || !['Undo','Redo'].includes(a.name)))), 'Labels at ' + width);
+                if (inOptions) {
+                    await click('Preview Options',heading);
+                    assert(await options.locator('[data-preview-action=pdf]').isVisible());
+                    assert(await options.locator('[data-preview-action=print]').isVisible());
+                    await click('Collapse preview options',options);
+                }
                 assert(actions.every(a => a.y === actions[0].y), 'Toolbar wrapped at ' + width);
                 if (mobile) {
                     assert(box.height >= 52 && box.height <= 60);
@@ -1907,6 +1915,189 @@ def test_step_picker_ingredient_filter_and_pending_add(monkeypatch, tmp_path):
     assert saved["instructions"][1]["ingredients_used"] == ["egg", "paprika"]
     assert len(saved["ingredients"]) == 11
     assert len(ingredient_requirement(saved["ingredients"][7], 7)["options"]) == 2
+
+
+def test_recipe_history_manual_and_ai_draft_round_trip(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        const heading = preview.locator('.recipe-preview-heading');
+        const undo = heading.getByRole('button',{name:'Undo',exact:true});
+        const redo = heading.getByRole('button',{name:'Redo',exact:true});
+        const snapshots = [draft];
+        assert(await undo.isDisabled() && await redo.isDisabled());
+        await click('Edit Description');
+        const description = preview.locator('.quick-inline');
+        await description.fill('A new description');
+        await description.press('Control+Enter');
+        assert.equal(await undo.getAttribute('title'),'Undo Edit Description');
+        snapshots.push(await snapshot());
+
+        await click('Edit ingredient',row('ingredient'));
+        await dialog.locator('[name=quantity]').fill('2');
+        await render('Done',dialog);
+        snapshots.push(await snapshot());
+
+        await click('Add equipment');
+        await dialog.locator('[name=value]').fill('baking dish');
+        await render('Done',dialog);
+        snapshots.push(await snapshot());
+
+        let calls = 0;
+        await page.route('**/api/recipe/analyze_steps',route => {
+            calls++;
+            return route.fulfill({json:{ok:true,status:'complete',steps:[]}});
+        });
+        await click('AI Tools',page);
+        await page.locator('[data-ai-tool=steps]').click();
+        const review = page.locator('dialog.step-analysis[open]');
+        await click('Analyze',review);
+        await review.locator('.analysis-card').first().waitFor();
+        await click('Apply Selected Changes',review);
+        await review.waitFor({state:'hidden'});
+        await ready();
+        assert.match(await undo.getAttribute('title'),/Auto-Fill Step Details/);
+        snapshots.push(await snapshot());
+        page.once('dialog',d=>d.accept());
+        await render('Delete ingredient',row('ingredient',2));
+        snapshots.push(await snapshot());
+
+        assert.equal(new Set(snapshots).size,6);
+        for (let i=4;i>=0;--i) {
+            await render('Undo',heading);
+            assert.equal(await snapshot(),snapshots[i]);
+        }
+        assert(await undo.isDisabled());
+        for (let i=1;i<=5;++i) {
+            await render('Redo',heading);
+            assert.equal(await snapshot(),snapshots[i]);
+        }
+        assert(await redo.isDisabled());
+        assert.equal(calls,1);
+        assert.equal(saves,0);
+        const shortcut = async key => {
+            const response = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
+            await page.keyboard.press(key);
+            await response;
+            await ready();
+        };
+        await shortcut('Control+z');
+        assert.equal(await snapshot(),snapshots[4]);
+        await shortcut('Control+y');
+        assert.equal(await snapshot(),snapshots[5]);
+        await shortcut('Meta+z');
+        assert.equal(await snapshot(),snapshots[4]);
+        await shortcut('Meta+Shift+z');
+        assert.equal(await snapshot(),snapshots[5]);
+        await render('Undo',heading);
+        await click('Edit Description');
+        await description.fill('Another draft');
+        await description.press('Control+z');
+        assert.equal(await snapshot(),snapshots[4]);
+        await description.press('Escape');
+        assert(await redo.isEnabled());
+        await click('Edit Recipe title');
+        const title = preview.locator('.quick-inline');
+        await title.fill('New title');
+        await title.press('Enter');
+        assert(await redo.isDisabled());
+        await render('Cancel',heading);
+        assert.equal(await snapshot(),draft);
+        assert.equal(await heading.locator('[data-recipe-history]').count(),0);
+        await click('Back to Editor',heading);
+        const editor = page.locator('.recipe-edit-header');
+        await click('Undo',editor);
+        const form = page.locator('#recipeEditForm');
+        assert.equal(await form.getAttribute('data-recipe-edit-dirty'),'false');
+        assert.equal(await page.locator('#recipeEditDescription').inputValue(),'Original');
+        await click('Redo',editor);
+        assert.equal(await snapshot(),draft);
+        assert.equal(calls,1);
+        assert.equal(saves,0);
+    """, instructions=[
+        {"instruction": "Preheat oven to 350°F. Grease a baking dish. Mix cornmeal, flour, sugar, baking powder and salt."},
+        {"instruction": "Whisk eggs and sour cream."},
+        {"instruction": "Bake for 36–40 minutes."},
+    ])
+
+
+def test_recipe_history_mobile_recovery_and_cancelled_save(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        await page.setViewportSize({width:390,height:844});
+        const heading = preview.locator('.recipe-preview-heading');
+        const toast = page.locator('#recipeQuantityUpdateOverlay.is-history.visible');
+        const content = page.locator('#appContent');
+        const undo = heading.getByRole('button',{name:'Undo',exact:true});
+        const redo = heading.getByRole('button',{name:'Redo',exact:true});
+        await click('Add equipment');
+        await dialog.locator('[name=value]').fill('baking dish');
+        await render('Done',dialog);
+        const edited = await snapshot();
+        await content.evaluate(el => el.scrollTop = 400);
+        const before = await content.evaluate(el => el.scrollTop);
+        await render('Undo',toast);
+        assert.equal(await snapshot(),draft);
+        assert.equal(await content.evaluate(el => el.scrollTop),before);
+        await render('Redo',toast);
+        assert.equal(await snapshot(),edited);
+        await click('Save Changes',heading);
+        await page.getByRole('button',{name:'Save Without PDF'}).waitFor();
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.querySelector('#recipePreviewPage').inert);
+        assert(await undo.isEnabled());
+        assert.equal(saves,0);
+        // A failed projection must leave the original draft and allow a retry.
+        await page.route(base + '/api/recipe_preview',route =>
+            route.fulfill({json:{ok:false,error:'Temporary failure'}}),{times:1});
+        await click('Undo',heading);
+        await toast.filter({hasText:'Added baking dish'}).waitFor({state:'hidden'});
+        await page.locator('#recipeQuantityUpdateOverlay').filter({hasText:'Could not restore'}).waitFor();
+        assert.equal(await snapshot(),edited);
+        assert(await undo.isEnabled() && await redo.isDisabled());
+        await render('Undo',heading);
+        assert.equal(await snapshot(),draft);
+        assert.equal(saves,0);
+    """)
+
+
+def test_recipe_history_choices_images_and_save(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        const heading = preview.locator('.recipe-preview-heading');
+        const banner = preview.locator('.quick-banner');
+        await click('Edit ingredient',row('ingredient',7));
+        await dialog.locator('.bundle-summary').first().click();
+        await dialog.locator('[data-choice-field=ingredient]').first().fill('alternate butter');
+        await render('Done',dialog);
+        const edited = await snapshot();
+        await render('Undo',heading);
+        assert.equal(await snapshot(),draft);
+        await render('Redo',heading);
+        assert.equal(await snapshot(),edited);
+        await click('Edit equipment image',row('equipment'));
+        await dialog.locator('[name=mode]').selectOption('generate');
+        await render('Done',dialog);
+        assert.match(await banner.innerText(),/1 pending image/);
+        await render('Move equipment down',row('equipment'));
+        const pending = () => preview.locator('[data-quick-kind=equipment] .has-change')
+            .evaluateAll(els=>els.map(el=>el.closest('[data-quick-index]').dataset.quickIndex));
+        assert.deepEqual(await pending(),['1']);
+        await render('Undo',heading);
+        assert.deepEqual(await pending(),['0']);
+        await render('Undo',heading);
+        assert.deepEqual(await pending(),[]);
+        await render('Redo',heading);
+        assert.deepEqual(await pending(),['0']);
+        await render('Undo',heading);
+        assert.equal(await snapshot(),edited);
+        await click('Save Changes',heading);
+        await click('Save Without PDF',page);
+        await preview.locator('[data-preview-action=edit]:visible').waitFor();
+        await ready();
+        assert.equal(saves,1);
+        await render('Quick Edit',heading);
+        assert.equal(await heading.locator('[data-recipe-history]:disabled').count(),2);
+        await render('Cancel',heading);
+        await click('Back to Editor',heading);
+        assert.equal(await page.locator('.recipe-edit-header [data-recipe-history]:disabled').count(),2);
+    """)
 
 
 def test_ai_step_analysis_review_and_save(monkeypatch, tmp_path):
@@ -2613,6 +2804,7 @@ def test_quick_combined_view_keeps_mobile_draft_and_edits_selected_bundle(monkey
             pdf = route.request().postDataJSON();
             return route.fulfill({contentType:'application/pdf', body:'%PDF-test'});
         });
+        await click('Preview Options',preview.locator('.recipe-preview-heading'));
         await openPdf();
         assert.equal(pdf.options.combine_ingredients, true);
         assert.equal(pdf.recipe.ingredients[2].quantity, '2/3');

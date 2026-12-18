@@ -38226,6 +38226,7 @@ function rememberRecipeIngredientModalSave(row, ingredient, persistedIndex, crea
             savedIngredients[persistedIndex] = baselineIngredient;
         }
         recipeEditSavedFormSnapshots.set(form, JSON.stringify(savedSnapshot));
+        globalThis.recipeEditHistory?.reset();
         updateRecipeEditorDirtyState(form);
     } catch (error) {
         console.warn("Unable to update the saved ingredient state.", error);
@@ -47333,7 +47334,7 @@ async function applyRecipeAiQualitySafeFixes(button) {
                 await preview.apply(() => {
                     count = applyRecipeAiQualitySafeUpdatesToEditor(updates).applied;
                     return count > 0;
-                });
+                }, "Apply AI Quality Fixes");
             }
             recipeAiReportEditor.render();
             if (status) status.textContent = count
@@ -47350,6 +47351,7 @@ async function applyRecipeAiQualitySafeFixes(button) {
         if (!response.ok || !data.ok) throw new Error(data.error || "Unable to apply safe fixes.");
         invalidateRecipeEditorCache(url);
         const synchronized = applyRecipeAiQualitySafeUpdatesToEditor(data.safe_updates || []);
+        globalThis.recipeEditHistory?.reset();
         renderRecipeAiQualityReport(data.report || {});
         if (status) {
             status.textContent = data.changed_count
@@ -47679,6 +47681,13 @@ function recipeEditorCurrentSaveSnapshot(form = document.getElementById("recipeE
 
     try {
         const payload = collectRecipeEditorPayload();
+        // A choice edited inline and a rebuilt row put hidden controls in
+        // different DOM orders. Keep them equivalent for dirty checks and history.
+        for (const item of payload.recipe.ingredients || []) {
+            if (!item.substitutions?.length) continue;
+            item.substitutions = item.substitutions.map(option =>
+                Object.fromEntries(Object.keys(option).sort().map(key => [key, option[key]])));
+        }
         Object.assign(payload.recipe, globalThis.recipeSourceEditor?.payload());
         return JSON.stringify({
             payload,
@@ -47700,6 +47709,7 @@ function rememberRecipeEditorSavedState(form = document.getElementById("recipeEd
         recipeEditSavedFormSnapshots.set(form, snapshot);
     }
     form.dataset.recipeEditDirty = "false";
+    globalThis.recipeEditHistory?.reset();
     form.querySelectorAll("[data-recipe-edit-save]").forEach(button => {
         button.dataset.dirty = "false";
         if (form.dataset.saving !== "true") {
@@ -47776,6 +47786,7 @@ function rememberRecipeEditorFieldsAsSaved(form, fieldNames = []) {
             savedRecipe[field] = currentRecipe[field];
         });
         recipeEditSavedFormSnapshots.set(form, JSON.stringify(saved));
+        globalThis.recipeEditHistory?.reset();
     } catch (err) {
         // A later successful load can refresh the saved snapshot if the form changed shape.
     }
@@ -47796,6 +47807,7 @@ function updateRecipeEditorDirtyState(form = document.getElementById("recipeEdit
     }
 
     const snapshot = recipeEditorCurrentSaveSnapshot(form);
+    globalThis.recipeEditHistory?.observe(snapshot);
     const dirty = Boolean(globalThis.recipeSourceEditor?.hasDraft()
         || (snapshot && snapshot !== recipeEditSavedFormSnapshots.get(form)));
     form.dataset.recipeEditDirty = dirty ? "true" : "false";
@@ -62854,7 +62866,9 @@ async function saveRecipeEditor(event) {
     }
 
     if (globalThis.recipeSourceEditor && !globalThis.recipeSourceEditor.beforeSave()) return false;
+    globalThis.recipeEditHistory?.flush();
     form.dataset.saving = "true";
+    globalThis.recipeEditHistory?.update();
     setRecipeEditorSavingState(form, true);
     setRecipeEditStatus("Validating recipe...");
 
@@ -63123,6 +63137,8 @@ async function saveRecipeEditor(event) {
         const currentForm = document.getElementById("recipeEditForm") || form;
         delete form.dataset.saving;
         delete currentForm.dataset.saving;
+        if (coreSaveSucceeded) globalThis.recipeEditHistory?.reset();
+        else globalThis.recipeEditHistory?.update();
         updateRecipeEditorDirtyState(currentForm);
         setRecipeEditorSavingState(currentForm, false);
     }
@@ -63237,6 +63253,7 @@ function recipeAiPreview() {
 function setRecipeAiGenerationBusy(busy) {
     recipeAiGenerationPending = busy;
     recipeAiPreview()?.busy(busy);
+    globalThis.recipeEditHistory?.update();
     const trigger = document.getElementById("recipeEditAiToolsButton");
     if (trigger) {
         trigger.setAttribute("aria-busy", String(busy));
@@ -63415,7 +63432,7 @@ async function replaceRecipeDescriptionProposal(button) {
     if (preview) {
         button.disabled = true;
         try {
-            if (await preview.apply(apply)) {
+            if (await preview.apply(apply, "Regenerate Description")) {
                 closeRecipeDescriptionReview();
                 recipePreviewStatus("Description updated. Review and Save Changes to keep it.");
             }
@@ -63428,6 +63445,7 @@ async function replaceRecipeDescriptionProposal(button) {
     }
     apply();
     closeRecipeDescriptionReview({ restoreFocus: false });
+    globalThis.recipeEditHistory?.record("Regenerate Description");
     setRecipeEditStatus("Description replaced in the editor. Save Recipe to keep this change.");
     if (typeof revealRecipeEditControlPanel === "function") revealRecipeEditControlPanel(description);
     description.focus();
@@ -63542,8 +63560,11 @@ async function regenerateRecipeIngredientsSection(button) {
         if (previewOnly) {
             data.ingredients = keepRecipeAiIngredientDetails(data.ingredients || data.recipe?.ingredients, current);
             if (preview) {
-                if (!await preview.apply(() => replaceRecipeEditorIngredients(data.ingredients))) return false;
-            } else replaceRecipeEditorIngredients(data.ingredients);
+                if (!await preview.apply(() => replaceRecipeEditorIngredients(data.ingredients), "Regenerate Ingredients")) return false;
+            } else {
+                replaceRecipeEditorIngredients(data.ingredients);
+                globalThis.recipeEditHistory?.record("Regenerate Ingredients");
+            }
         } else {
             invalidateRecipeEditorCache(recipeUrl);
             if (data.recipe) {
@@ -63726,7 +63747,7 @@ async function runRecipeEditorInferenceFollowups() {
 
 // Keep the mounted form and its row identities intact for Quick Edit's undo
 // checkpoint, pending images, and edits outside the inferred fields.
-function applyRecipeInferenceToPreview(preview, updates) {
+function applyRecipeInferenceToPreview(preview, updates, label) {
     const fields = {
         servings: value => {
             setValue("recipeEditServings", value);
@@ -63754,7 +63775,7 @@ function applyRecipeInferenceToPreview(preview, updates) {
             initializeRecipeEditTotalTimeCalculation();
         }
         syncRecipeEditCompactSummary();
-    });
+    }, label);
 }
 
 async function inferMissingRecipeDetails(button, options = {}) {
@@ -63850,14 +63871,16 @@ async function inferMissingRecipeDetails(button, options = {}) {
                     ? keepRecipeAiIngredientDetails(data.recipe.ingredients, payload.recipe.ingredients)
                     : data.recipe[field];
             }
+            const label = optionObject.forceRecipeNotes ? "Regenerate Recipe" : "Infer Missing Details";
             if (tools) {
-                applied = await applyRecipeInferenceToPreview(tools, updates);
+                applied = await applyRecipeInferenceToPreview(tools, updates, label);
             } else {
                 populateRecipeEditor(
                     { ...data.recipe, ...payload.recipe, ...collectRecipeEditorCategoryValues(), ...updates },
                     data.recipe.source_url || data.recipe_url || recipeUrl,
                     { preserveSavedState: true },
                 );
+                globalThis.recipeEditHistory?.record(label);
             }
         }
         if (!previewOnly) {
@@ -65252,7 +65275,7 @@ function updateRecipeQuantityDisplays(recipeUrl, multiplier, apiData = null) {
     });
 }
 
-function showRecipeQuantityUpdatedMessage(recipeUrl, quantity, recipeNumber = "", message = "") {
+function showRecipeQuantityUpdatedMessage(recipeUrl, quantity, recipeNumber = "", message = "", action = null) {
     let notice = document.getElementById("recipeQuantityUpdateOverlay");
 
     if (!notice) {
@@ -65272,19 +65295,33 @@ function showRecipeQuantityUpdatedMessage(recipeUrl, quantity, recipeNumber = ""
 
     const recipeLabel = recipeNumber ? `Recipe ${recipeNumber} ` : "";
     notice.textContent = message || `${recipeLabel}Qty updated to ${quantity}.`;
+    notice.classList.toggle("is-history", Boolean(action));
+    if (action) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = action.label;
+        button.onclick = action.run;
+        const dismiss = document.createElement("button");
+        dismiss.type = "button";
+        dismiss.textContent = "×";
+        dismiss.setAttribute("aria-label", "Dismiss notification");
+        dismiss.onclick = action.dismiss;
+        notice.append(button, dismiss);
+    }
     notice.classList.remove("fading");
     notice.classList.add("visible");
 
     const fade = setTimeout(() => {
         notice.classList.add("fading");
         notice.classList.remove("visible");
-    }, 1400);
+    }, action ? 4800 : 1400);
 
     const clear = setTimeout(() => {
         notice.textContent = "";
+        notice.classList.remove("is-history");
         notice.classList.remove("fading");
         recipeQuantityNoticeTimers.delete("global");
-    }, 2200);
+    }, action ? 5200 : 2200);
 
     recipeQuantityNoticeTimers.set("global", { fade, clear });
 }
