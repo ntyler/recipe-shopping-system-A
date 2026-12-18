@@ -26,8 +26,6 @@
          data-collapse-content="rules"
          data-collapse-default="expanded"
          data-collapse-mobile-default="expanded">
-        {% set required_rules = food_rules.require if food_rules else [] %}
-        {% set avoid_rules = food_rules.avoid if food_rules else [] %}
         {% set home_rule_rows = rules_display.home_stores.rows if rules_display and rules_display.home_stores else [] %}
         {% set ranking_rule_rows = rules_display.best_product_ranking.rows if rules_display and rules_display.best_product_ranking else [] %}
         {% set saved_choice_rule_rows = rules_display.saved_product_choices.rows if rules_display and rules_display.saved_product_choices else [] %}
@@ -93,38 +91,21 @@
 
             <section class="rules-group">
                 {{ rules_header("food_restrictions", "Food Restriction Rules", "Applied automatically",
-                                "Product checks look for a match in every required rule and flag any term on the avoid list. AI also uses these rules when reviewing products.") }}
-                <div class="rules-subgroup">
-                    <div class="rules-subtitle">Required</div>
-                    {% if required_rules %}
-                        <ul class="rules-chip-list">
-                            {% for rule in required_rules %}
-                                <li>
-                                    <span>{{ rule.label }}</span>
-                                    <small>{{ rule.terms | join(", ") }}</small>
-                                </li>
-                            {% endfor %}
-                        </ul>
-                    {% else %}
-                        <p class="rules-empty">No required food rules.</p>
-                    {% endif %}
-                </div>
-
-                <div class="rules-subgroup">
-                    <div class="rules-subtitle">Avoid</div>
-                    {% if avoid_rules %}
-                        <ul class="rules-chip-list">
-                            {% for rule in avoid_rules %}
-                                <li>
-                                    <span>{{ rule.label }}</span>
-                                    <small>{{ rule.terms | join(", ") }}</small>
-                                </li>
-                            {% endfor %}
-                        </ul>
-                    {% else %}
-                        <p class="rules-empty">No avoid food rules.</p>
-                    {% endif %}
-                </div>
+                                "Required and Avoid affect eligibility. Review flags products. Prefer improves their ranking. Check incomplete labels before buying.") }}
+                {% for key, name in [("require", "Required"), ("avoid", "Avoid"), ("review", "Review"), ("prefer", "Prefer")] %}
+                    <div class="rules-subgroup">
+                        <div class="rules-subtitle" data-category="{{ key }}">{{ name }}</div>
+                        {% if food_rules and food_rules.get(key) %}
+                            <ul class="rules-chip-list">
+                                {% for rule in food_rules[key] %}
+                                    <li><span>{{ rule.label }}</span><small>{{ rule.terms | join(", ") }}</small></li>
+                                {% endfor %}
+                            </ul>
+                        {% else %}
+                            <p class="rules-empty">No {{ name|lower }} food rules.</p>
+                        {% endif %}
+                    </div>
+                {% endfor %}
             </section>
         </div>
     </div>
@@ -138,6 +119,7 @@
             "can_toggle_stores": true,
             "rules_display": rules_display,
             "food_rules": food_rules,
+            "dietary_kinds": dietary_kinds | default({}),
         } | tojson }}
     </script>
 </div>

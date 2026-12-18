@@ -1,0 +1,154 @@
+"""Deterministic label evidence for shopping candidates. No provider calls."""
+import math
+import operator
+import re
+
+CATEGORIES = ("require", "avoid", "review", "prefer")
+MASS_MG = {"g": 1000, "mg": 1, "mcg": .001, "µg": .001, "μg": .001}
+COMPARISONS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
+LIMIT = re.compile(r"([a-z][a-z ]*?)\s*(<=|>=|<|>)\s*(\d+(?:\.\d+)?)\s*(mcg|[μµ]g|mg|g)\s*(?:/|per\s+)serving")
+SOURCES = {
+    "ingredients": "Ingredients", "ingredients_text": "Ingredients",
+    "ingredient_statement": "Ingredient statement", "allergens": "Allergens",
+    "allergen_statement": "Allergen statement", "certifications": "Certifications",
+    "verified_attributes": "Product attributes", "product_name": "Product name",
+    "name": "Product name", "title": "Title", "description": "Description", "brand": "Brand",
+}
+
+
+def _strings(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if item is True:
+                yield str(key).replace("_", " ")
+            elif item:
+                yield from _strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, str) and value.strip():
+        yield value.strip()
+
+
+def _words(value):
+    return re.sub(r"[\s‐‑–-]+", " ", value.lower()).strip()
+
+
+def term_matches(text, term):
+    text, term = _words(text), _words(str(term or ""))
+    if not term:
+        return False
+    pattern = re.escape(term)
+    if term in {"peanut", "almond", "walnut", "cashew", "egg", "hazelnut", "pecan", "pistachio"}:
+        pattern += "s?"
+    for match in re.finditer(r"(?<!\w)" + pattern + r"(?!\w)", text):
+        before, after = text[:match.start()], text[match.end():]
+        if re.search(r"\b(?:non|no|not|without|free of|free from|does not contain|contains no|no added)\s+$", before):
+            continue
+        if re.match(r"^ free\b", after):
+            continue
+        return True
+    return False
+
+
+def _number(value):
+    try:
+        number = float(value)
+        if math.isfinite(number) and number >= 0 and not isinstance(value, bool):
+            return number
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return None
+
+
+def _nutrient(product, limit):
+    """Compare mass only when the source explicitly identifies the serving basis."""
+    nutrient, comparison, threshold, unit = limit.groups()
+    facts = product.get("nutrition_facts") or product.get("nutrition")
+    if not isinstance(facts, dict):
+        return None, ""
+    per_serving = facts.get("per_serving")
+    values = per_serving if isinstance(per_serving, dict) else facts
+    basis = values.get("basis", facts.get("basis", ""))
+    serving = facts.get("serving_size") or facts.get("servingSize")
+    if basis and basis not in ("serving", "per_serving", "per serving") and values is facts:
+        return None, ""
+    if not (serving or basis or isinstance(per_serving, dict)):
+        return None, ""
+    key = re.sub("[^a-z]", "", nutrient)
+    for field, raw in values.items():
+        name = re.sub("[^a-z]", "", str(field).lower()).removesuffix("content")
+        if name != key:
+            continue
+        if isinstance(raw, dict):
+            if raw.get("basis", "serving") not in ("serving", "per_serving", "per serving"):
+                continue
+            amount, source_unit = _number(raw.get("amount", raw.get("value"))), str(raw.get("unit")).lower()
+        else:
+            matched = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(mcg|[μµ]g|mg|g)", str(raw).strip().lower())
+            if not matched:
+                continue
+            amount, source_unit = _number(matched[1]), matched[2]
+        if amount is None or source_unit not in MASS_MG:
+            continue
+        met = COMPARISONS[comparison](amount * MASS_MG[source_unit], float(threshold) * MASS_MG[unit])
+        evidence = f"Nutrition facts · {amount:g} {source_unit} per serving"
+        return met, evidence + (f" ({serving})" if serving else "")
+    return None, ""
+
+
+def evaluate_product(product, rules):
+    product = product if isinstance(product, dict) else {"name": str(product or "")}
+    sources = [(source, text) for key, source in SOURCES.items() for text in _strings(product.get(key))]
+    if product.get("is_organic") is True:
+        sources.append(("Organic attribute", "organic"))
+    has_ingredients = any(
+        source.startswith("Ingredient") and _words(text) not in
+        ("n/a", "none", "unknown", "not available", "unavailable", "see package", "see label")
+        for source, text in sources
+    )
+    result = {"missing_required": [], "blocked_by": [], "review": [], "preferred": [],
+              "insufficient": [], "checks": []}
+    matches = {"require": "required", "avoid": "blocked", "review": "review", "prefer": "preferred"}
+    for category in CATEGORIES:
+        for rule in rules.get(category, []):
+            label = rule["label"]
+            unknown = False
+            source = term = ""
+            for candidate in rule["terms"]:
+                limit = LIMIT.fullmatch(candidate.lower())
+                if limit:
+                    met, evidence = _nutrient(product, limit)
+                    unknown |= met is None
+                    if met is None:
+                        continue
+                    source = evidence
+                    if met:
+                        term = candidate
+                        break
+                elif re.search(r"[<>]|\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|µg)\b", candidate):
+                    unknown = True
+                else:
+                    found = next((name for name, value in sources if term_matches(value, candidate)), "")
+                    if found:
+                        term, source = candidate, found
+                        break
+                    unknown |= not has_ingredients
+            if term:
+                outcome = matches[category]
+                if category != "require":
+                    result[{"avoid": "blocked_by", "review": "review", "prefer": "preferred"}[category]].append(label)
+            else:
+                if category == "require":
+                    result["missing_required"].append(label)
+                if unknown:
+                    result["insufficient"].append(label)
+                    outcome, source = "unknown", "Incomplete label or per-serving information"
+                else:
+                    outcome = "missing" if category == "require" else "no_match"
+                    source = source or "No match in available product information"
+            result["checks"].append({"category": category, "label": label, "outcome": outcome,
+                                     "term": term, "source": source})
+    result["ok"] = not (result["missing_required"] or result["blocked_by"])
+    result["needs_review"] = bool(not result["ok"] or result["review"] or result["insufficient"])
+    return result

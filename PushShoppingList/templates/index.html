@@ -443,6 +443,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 
 {% block app_scripts %}
 <script src="{{ url_for('static', filename='js/edit-history.js', v=app_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/dietary-guide.js', v=app_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/rules-editor.js', v=app_js_version) }}"></script>
 <script id="supportPublicConfig" type="application/json">{{ support_public_config|tojson }}</script>
 <script id="firebaseWebConfig" type="application/json">{{ firebase_web_config|tojson }}</script>

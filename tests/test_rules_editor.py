@@ -46,7 +46,11 @@ def rules_app(tmp_path, monkeypatch):
             (folder / f"{name}.json").write_text(json.dumps(payload), encoding="utf-8")
 
     def suggest(*args, **kwargs):
-        message = SimpleNamespace(content=json.dumps({"avoid": [{"label": "No dyes", "terms": ["red 40"]}]}))
+        request = json.loads(args[1]["messages"][-1]["content"])
+        message = SimpleNamespace(content=json.dumps({"suggestions": [
+            {"index": row["index"], "category": "avoid", "label": "No dyes", "terms": ["red 40"]}
+            for row in request
+        ]}))
         return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
     monkeypatch.setenv("OPENAI_API_KEY", "mock-for-rules-tests")
@@ -81,16 +85,15 @@ def test_rules_permissions_and_account_isolation(rules_app, tmp_path):
     assert not (data_dir(tmp_path, "user-b") / "rules_display.json").exists()
 
 
-def test_suggestion_preview_is_opt_in(rules_app):
+def test_suggestions_require_consent_and_explicit_save(rules_app):
     client = rules_app.test_client()
     sign_in(client, "user-a")
     original = client.get("/api/food_rules").json["food_rules"]
-    payload = {"prompt": "Avoid dyes", "section": "avoid", "food_rules": original}
-    preview = client.post("/api/food_rules/suggest", json={**payload, "preview_only": True})
-    assert preview.json["food_rules"]["avoid"][-1]["label"] == "No dyes"
+    payload = {"requests": [{"text": "Avoid dyes", "target": "avoid"}]}
+    assert client.post("/api/food_rules/suggest", json=payload).status_code == 400
+    preview = client.post("/api/food_rules/suggest", json={**payload, "consent": True, "preview_only": False})
+    assert preview.json["suggestions"][0]["label"] == "No dyes"
     assert client.get("/api/food_rules").json["food_rules"] == original
-    applied = client.post("/api/food_rules/suggest", json=payload)
-    assert client.get("/api/food_rules").json["food_rules"] == applied.json["food_rules"] == preview.json["food_rules"]
 
 
 def test_rules_editor(rules_app, tmp_path):

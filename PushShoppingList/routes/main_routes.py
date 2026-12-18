@@ -41,6 +41,7 @@ from PushShoppingList.services import unit_suggestion_service as unit_suggestion
 from PushShoppingList.services import ingredient_editor_service as ingredient_editor
 from PushShoppingList.services import master_image_preview_service as master_image_preview
 from PushShoppingList.services import ingredient_deletion_service as ingredient_deletion
+from PushShoppingList.services.dietary_preferences import KINDS as DIETARY_KINDS
 from PushShoppingList.services.food_rules_service import load_food_rules
 from PushShoppingList.services.food_rules_service import shopping_item_food_rule_status
 from PushShoppingList.services.feedback_service import feedback_dashboard_for_user
@@ -742,6 +743,7 @@ def rules_context():
         "enabled_stores": store_settings["enabled_stores"],
         "food_rules": food_rules,
         "rules_display": load_rules_display(),
+        "dietary_kinds": DIETARY_KINDS,
     }
 
 

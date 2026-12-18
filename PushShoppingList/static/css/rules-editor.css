@@ -355,12 +355,12 @@ dialog.rules-editor-dialog {
     background: var(--app-danger-soft);
     color: var(--app-danger);
 }
-#rulesEditorModal .rules-editor-save, #rulesEditorModal .rules-editor-save:enabled:hover {
+#rulesEditorModal :is(.rules-editor-save, .diet-submit), #rulesEditorModal :is(.rules-editor-save, .diet-submit):enabled:hover {
     color: var(--account-on-button);
     background: var(--account-button);
     border-color: transparent;
 }
-#rulesEditorModal .rules-editor-save:enabled:hover { background: var(--account-button-hover); }
+#rulesEditorModal :is(.rules-editor-save, .diet-submit):enabled:hover { background: var(--account-button-hover); }
 :is(#rulesCard, #rulesEditorModal, #rulesDiscardDialog) :is(input, textarea, button, summary):focus-visible {
     outline: 2px solid var(--app-focus);
     outline-offset: 2px;
@@ -392,4 +392,88 @@ dialog.rules-editor-dialog {
     #rulesEditorModal .rules-editor-header, #rulesEditorModal .rules-editor-actions { padding: 8px 12px; }
     #rulesEditorModal #rulesEditorHelp { max-height: 12dvh; overflow: auto; }
     #rulesEditorStatus { padding: 4px 12px; }
+}
+
+/* Health intake stays separate from the editable product checks. */
+#rulesEditorModal [hidden], #rulesEditorModal.diet-active #rulesEditorFields > section { display: none !important; }
+#rulesEditorModal.diet-active .rules-editor-actions { justify-content: flex-end; }
+#rulesEditorFields [data-guide] {
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+#rulesEditorFields .diet-start {
+    padding: 15px;
+    border-radius: 10px;
+    background: var(--app-surface-soft);
+    border: 1px solid var(--app-border);
+    margin-bottom: 20px;
+}
+#rulesEditorFields :is([data-guide], .diet-help) p { margin: 6px 0; color: var(--app-muted); }
+#rulesEditorFields :is(summary, [data-guide] a) { cursor: pointer; font-weight: 650; }
+#rulesEditorFields [data-guide] :is(summary, a) { color: var(--app-primary-hover); font-size: 13px; }
+#rulesEditorFields .diet-help summary { list-style: none; font-size: 16px; }
+#rulesEditorFields .diet-help p { font-size: 13px; }
+#rulesEditorFields .diet-help span { display: inline-block; width: 16px; text-align: center; }
+:is(#rulesCard, #rulesEditorFields) [data-category=require] { color: var(--app-primary-hover); }
+:is(#rulesCard, #rulesEditorFields) [data-category=avoid] { color: var(--app-danger); }
+:is(#rulesCard, #rulesEditorFields) [data-category=review] { color: var(--app-warning); }
+:is(#rulesCard, #rulesEditorFields) [data-category=prefer] { color: light-dark(#125da2, #81bbff); }
+#rulesEditorFields .diet-actions, #rulesEditorFields .diet-line, #rulesEditorFields .diet-examples {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 12px 0;
+}
+#rulesEditorFields .diet-line { justify-content: space-between; margin: 0; }
+#rulesEditorFields .diet-line > :first-child { flex: 1 1 145px; }
+#rulesEditorFields .diet-examples button { border-radius: 20px; min-height: 32px; padding: 6px 11px; font-size: 12px; }
+#rulesEditorFields .diet-context { margin: 12px 0; padding: 5px 12px; border-left: 3px solid var(--app-primary); }
+#rulesEditorFields .diet-entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    border: 1px solid var(--app-border-strong);
+    padding: 14px;
+    border-radius: 9px;
+    margin: 12px 0;
+}
+#rulesEditorFields .diet-entry:has([data-selected]:checked) { border-color: var(--app-primary); }
+#rulesEditorFields .diet-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
+#rulesEditorFields .diet-entry :is(small, p) { margin: 0; }
+#rulesEditorFields [data-conflict]:empty { display: none; }
+#rulesEditorFields [data-conflict]:not(:empty), #rulesEditorFields [data-conflict] label { color: var(--app-warning); }
+#rulesEditorFields .diet-check {
+    display: flex;
+    align-items: start;
+    gap: 9px;
+    cursor: pointer;
+    color: var(--app-text);
+    line-height: 1.5;
+}
+#rulesEditorFields .diet-check input { margin-top: 2px; }
+#rulesEditorFields .diet-notice { font-size: 13px; margin: 12px 0; }
+#rulesEditorFields [data-guide] select {
+    min-width: 0;
+    width: 100%;
+    padding: 8px;
+    border-radius: 6px;
+    min-height: 39px;
+    color: var(--app-text);
+    background: var(--app-surface-soft);
+    border: 1px solid var(--app-border-strong);
+    font: inherit;
+}
+#rulesEditorFields [data-guide] select:focus-visible { outline: 2px solid var(--app-focus); }
+#rulesEditorFields [data-guide] button.diet-main { background: var(--account-button); color: var(--account-on-button); }
+#rulesEditorFields [data-guide] button.diet-main:enabled:hover { background: var(--account-button-hover); color: var(--account-on-button); }
+@media (max-width: 620px) {
+    #rulesEditorFields .diet-pair { grid-template-columns: minmax(0, 1fr); }
+    #rulesEditorModal.diet-active .rules-editor-actions button.diet-submit { flex: 2 1 auto; white-space: normal; }
+    #rulesEditorModal.diet-active .rules-editor-actions > div:last-child { min-width: 0; flex-basis: 100%; }
+    #rulesEditorFields .diet-start .rules-editor-food-ai input { flex-basis: 120px; }
+    #rulesEditorFields .diet-start, #rulesEditorFields .diet-entry { padding: 10px; }
+    #rulesEditorFields .diet-actions button, #rulesEditorFields [data-guide] .rules-editor-food-ai button { flex: 1; white-space: normal; }
+    #rulesEditorFields .rules-editor-section-heading { flex-wrap: wrap; }
 }

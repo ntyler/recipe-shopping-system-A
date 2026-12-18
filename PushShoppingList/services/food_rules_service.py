@@ -5,6 +5,9 @@ from pathlib import Path
 
 from openai import OpenAI
 
+from PushShoppingList.services.product_food_checks import CATEGORIES, evaluate_product, term_matches
+from PushShoppingList.services.openai_model_health import check_retirement, provider_error
+
 from PushShoppingList.services.openai_model_service import supports_custom_temperature
 from PushShoppingList.services.openai_throttle_service import throttled_chat_completion
 from PushShoppingList.services.openai_usage_service import record_openai_usage
@@ -17,6 +20,8 @@ MODEL = os.getenv("OPENAI_FOOD_RULES_MODEL", os.getenv("OPENAI_RECIPE_MODEL", "g
 client = None
 
 DEFAULT_FOOD_RULES = {
+    "review": [],
+    "prefer": [],
     "require": [
         {
             "label": "must be organic",
@@ -142,10 +147,28 @@ def save_food_rules(rules):
 
 
 def update_food_rules(rules):
+    # Older clients only submit the two original lists.
+    if "review" not in rules or "prefer" not in rules:
+        existing = load_food_rules()
+        rules = {**{key: existing.get(key, []) for key in ("review", "prefer")}, **rules}
     return save_food_rules(rules)
 
 
-def suggest_food_rules_from_prompt(prompt, current_rules=None, section=None, *, preview_only=False):
+def request_food_rule_json(messages):
+    check_retirement(MODEL)
+    payload = {"model": MODEL, "messages": messages, "response_format": {"type": "json_object"}, "store": False}
+    if supports_custom_temperature(MODEL):
+        payload["temperature"] = 0.1
+    response = throttled_chat_completion(get_openai_client(), payload, action_name="food-rules", model=MODEL)
+    record_openai_usage(response, "food-rules", model=MODEL)
+    return json.loads(clean_json_response(response.choices[0].message.content))
+
+
+def suggest_food_rules_from_prompt(prompt, current_rules=None, section=None, *, consent=False):
+    """Legacy programmatic previews. The web editor uses guided intake."""
+    from PushShoppingList.services.dietary_preferences import classify, HEALTH
+    if consent is not True or classify(str(prompt)) in HEALTH:
+        return {"ok": False, "error": "Use the guided dietary preference review."}
     prompt = str(prompt or "").strip()
     section = normalize_rule_section(section)
 
@@ -174,34 +197,18 @@ def suggest_food_rules_from_prompt(prompt, current_rules=None, section=None, *, 
             },
             {
                 "role": "user",
-                "content": build_food_rule_prompt(prompt, current_rules, section),
+                "content": build_food_rule_prompt(prompt, {}, section),
             },
         ]
-        request_payload = {
-            "model": MODEL,
-            "messages": messages,
-            "response_format": {"type": "json_object"},
-        }
-        if supports_custom_temperature(MODEL):
-            request_payload["temperature"] = 0.1
-
-        response = throttled_chat_completion(
-            get_openai_client(),
-            request_payload,
-            action_name="food-rules",
-            model=MODEL,
-        )
-        record_openai_usage(response, "food-rules", model=MODEL)
-        data = json.loads(clean_json_response(response.choices[0].message.content))
+        data = request_food_rule_json(messages)
+        if not isinstance(data, dict):
+            raise ValueError()
     except Exception as exc:
-        return {
-            "ok": False,
-            "error": f"Unable to add food restrictions with ChatGPT API: {exc}",
-        }
+        return {"ok": False, "error": provider_error(exc)[0]}
 
     additions = normalize_food_rules(data)
 
-    if not additions["require"] and not additions["avoid"]:
+    if not any(additions.values()):
         existing_rule = find_existing_food_rule_for_prompt(prompt, current_rules, section)
 
         if existing_rule:
@@ -223,12 +230,9 @@ def suggest_food_rules_from_prompt(prompt, current_rules=None, section=None, *, 
         }
 
     merged, changes = merge_food_rules_with_changes(current_rules, additions)
-    # The Rules editor owns an unsaved draft. Other callers apply suggestions immediately.
-    result_rules = merged if preview_only else save_food_rules(merged)
-
     return {
         "ok": True,
-        "food_rules": result_rules,
+        "food_rules": merged,
         "added": additions,
         "changes": changes,
         "message": food_rule_suggestion_message(changes, prompt, section),
@@ -283,45 +287,13 @@ Output shape:
 
 
 def product_matches_food_rules(product, rules=None):
-    text = product_search_text(product)
-    rules = rules if rules is not None else load_food_rules()
-
-    missing_required = [
-        rule["label"]
-        for rule in rules["require"]
-        if not any(term_matches(text, term) for term in rule["terms"])
-    ]
-    blocked_by = [
-        rule["label"]
-        for rule in rules["avoid"]
-        if any(term_matches(text, term) for term in rule["terms"])
-    ]
-
-    return {
-        "ok": not missing_required and not blocked_by,
-        "missing_required": missing_required,
-        "blocked_by": blocked_by,
-    }
+    return evaluate_product(product, rules if rules is not None else load_food_rules())
 
 
-def annotate_product_food_rules(product):
-    status = product_matches_food_rules(product)
-
-    if isinstance(product, dict):
-        annotated = dict(product)
-    else:
-        annotated = {
-            "name": str(product or ""),
-        }
-
-    annotated["food_rule_status"] = {
-        "ok": status["ok"],
-        "needs_review": not status["ok"],
-        "missing_required": status["missing_required"],
-        "blocked_by": status["blocked_by"],
-        "marker": food_rule_marker(status),
-    }
-
+def annotate_product_food_rules(product, rules=None):
+    status = product_matches_food_rules(product, rules)
+    annotated = dict(product) if isinstance(product, dict) else {"name": str(product or "")}
+    annotated["food_rule_status"] = {**status, "marker": food_rule_marker(status)}
     return annotated
 
 
@@ -352,6 +324,9 @@ def food_rule_marker(status):
     if status.get("blocked_by"):
         issues.extend(status["blocked_by"])
 
+    issues.extend(status.get("review", []))
+    if status.get("insufficient"):
+        issues.append("Some label information is unavailable")
     if not issues:
         return ""
 
@@ -371,18 +346,6 @@ def product_search_text(product):
         return " ".join(str(value or "") for value in values).lower()
 
     return str(product or "").lower()
-
-
-def term_matches(text, term):
-    term = str(term or "").strip().lower()
-
-    if not term:
-        return False
-
-    if re.fullmatch(r"[a-z0-9]+", term):
-        return re.search(rf"\b{re.escape(term)}\b", text) is not None
-
-    return term in text
 
 
 def normalize_rule_list(value):
@@ -411,6 +374,8 @@ def normalize_food_rules(rules):
     return {
         "require": normalize_rule_list(require_rules),
         "avoid": normalize_rule_list(avoid_rules),
+        "review": normalize_rule_list(rules.get("review")),
+        "prefer": normalize_rule_list(rules.get("prefer")),
     }
 
 
@@ -424,7 +389,7 @@ def merge_food_rules_with_changes(current_rules, additions):
     additions = normalize_food_rules(additions)
     changes = []
 
-    for section in ("require", "avoid"):
+    for section in CATEGORIES:
         for rule in additions[section]:
             change = merge_food_rule(merged[section], rule, section)
 
@@ -556,7 +521,7 @@ def food_rule_label_list(changes):
 
 
 def food_rule_section_label(section):
-    return "Required" if normalize_rule_section(section) == "require" else "Avoid"
+    return "Required" if normalize_rule_section(section) == "require" else (normalize_rule_section(section) or "avoid").title()
 
 
 def find_existing_food_rule_for_prompt(prompt, current_rules, section=None):
@@ -587,6 +552,9 @@ def normalize_rule_label(value):
 
 def normalize_rule_section(value):
     section = str(value or "").strip().lower()
+
+    if section in ("review", "prefer"):
+        return section
 
     if section in {"require", "required", "must_have", "must-have", "must have"}:
         return "require"
@@ -624,7 +592,4 @@ def clean_json_response(text):
 
 
 def deepcopy_rules(rules):
-    return {
-        "require": [dict(rule, terms=list(rule["terms"])) for rule in rules["require"]],
-        "avoid": [dict(rule, terms=list(rule["terms"])) for rule in rules["avoid"]],
-    }
+    return normalize_food_rules(rules)

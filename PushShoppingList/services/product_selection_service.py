@@ -27,7 +27,7 @@ from bs4 import BeautifulSoup
 from openai import OpenAI
 
 from PushShoppingList.services.food_rules_service import annotate_product_food_rules
-from PushShoppingList.services.food_rules_service import load_food_rules
+from PushShoppingList.services.food_rules_service import load_food_rules, term_matches
 from PushShoppingList.services.home_address_service import load_home_address
 from PushShoppingList.services.ingredient_option_service import ingredient_requirements
 from PushShoppingList.services.ingredient_option_service import resolve_ingredient_requirements
@@ -3415,6 +3415,23 @@ def product_page_html_looks_useful(html_text, expected_name=""):
     return any(term in lowered for term in ["price", "ingredients", "nutrition", "in stock", "pickup", "product"])
 
 
+def product_label_fields(mapping):
+    mapping = mapping or {}
+    fields = {}
+    for key, aliases in {
+        "ingredients": ("ingredients", "ingredientStatement", "ingredient_statement"),
+        "allergens": ("allergens", "allergenStatement", "allergen_statement"),
+        "certifications": ("certifications",),
+        "verified_attributes": ("verified_attributes", "verifiedAttributes"),
+        "nutrition_facts": ("nutritionFacts", "nutrition_facts", "nutrition"),
+    }.items():
+        for alias in aliases:
+            if mapping.get(alias):
+                fields[key] = mapping[alias]
+                break
+    return fields
+
+
 def extract_product_details_from_html(html_text, page_url, seed_candidate):
     soup = BeautifulSoup(html_text or "", "html.parser")
     mapping = best_product_mapping_for_candidate(soup, seed_candidate)
@@ -3456,6 +3473,7 @@ def extract_product_details_from_html(html_text, page_url, seed_candidate):
             price = price_match.group(0).replace(" ", "")
 
     return {
+        **product_label_fields(mapping),
         "name": best_detail_name(mapped_name, title, seed_candidate.get("product_name", "")),
         "brand": brand,
         "description": mapped_description or meta_description,
@@ -3479,13 +3497,14 @@ def extract_product_details_from_html(html_text, page_url, seed_candidate):
         "in_stock": availability.get("in_stock"),
         "product_url": canonical_url,
         "detail_text_excerpt": detail_text[:2200],
-        "is_organic": "organic" in detail_text.lower(),
+        "is_organic": term_matches(mapped_name or title, "organic"),
     }
 
 
 def apply_product_details_to_candidate(candidate, details, fetch, ingredient):
     candidate["detail_evaluated"] = True
     candidate["detail_source"] = fetch.get("method", "")
+    candidate.update(product_label_fields(details))
 
     for key in [
         "brand",
@@ -3532,19 +3551,7 @@ def apply_product_details_to_candidate(candidate, details, fetch, ingredient):
         + [f"Full product page evaluated with {fetch.get('method', 'requests')}."]
     )
 
-    rule_text = " ".join([
-        candidate.get("product_name", ""),
-        candidate.get("brand", ""),
-        candidate.get("description", ""),
-        candidate.get("ingredients_text", ""),
-        candidate.get("detail_text_excerpt", ""),
-        "organic" if candidate.get("is_organic") else "",
-    ])
-    annotated = annotate_product_food_rules({
-        "name": candidate.get("product_name", ""),
-        "description": rule_text,
-    })
-    candidate["food_rule_status"] = annotated.get("food_rule_status", {})
+    candidate["food_rule_status"] = deterministic_candidate_food_rule_status(candidate)
 
     if not product_matches_ingredient(ingredient, candidate):
         candidate["skip_reasons"] = unique_texts(
@@ -3576,10 +3583,13 @@ def apply_chatgpt_product_page_analysis(candidate, html_text, ingredient, usage_
         "availability",
     ]:
         value = analysis.get(key)
+        # Preserve primary product evidence when AI extracts a shorter description.
+        if key in ("brand", "description", "ingredients_text") and candidate.get(key):
+            continue
         if value not in (None, ""):
             candidate[key] = value
 
-    if analysis.get("product_name"):
+    if analysis.get("product_name") and not candidate.get("product_name"):
         candidate["product_name"] = analysis["product_name"]
 
     if analysis.get("price"):
@@ -3594,7 +3604,7 @@ def apply_chatgpt_product_page_analysis(candidate, html_text, ingredient, usage_
     if analysis.get("in_stock") is not None:
         candidate["in_stock"] = analysis["in_stock"]
 
-    if analysis.get("is_organic") is not None:
+    if analysis.get("is_organic") is not None and candidate.get("is_organic") is None:
         candidate["is_organic"] = analysis["is_organic"]
 
     if candidate.get("package_size") and not candidate.get("size"):
@@ -3609,35 +3619,9 @@ def apply_chatgpt_product_page_analysis(candidate, html_text, ingredient, usage_
         + [analysis.get("reason") or "ChatGPT analyzed the fully loaded product page against the saved rules."]
     )
 
-    missing_required = analysis.get("missing_required", [])
-    blocked_by = analysis.get("blocked_by", [])
-    food_rules_ok = analysis.get("food_rules_ok")
-    deterministic_status = deterministic_candidate_food_rule_status(candidate)
-
-    if food_rules_ok is False and not missing_required and not blocked_by:
-        missing_required = ["ChatGPT could not confirm the required food preferences."]
-
-    blocked_by = unique_texts(blocked_by + (deterministic_status.get("blocked_by") or []))
-    if deterministic_status.get("missing_required"):
-        missing_required = unique_texts(missing_required + deterministic_status.get("missing_required", []))
-    else:
-        missing_required = []
-
-    if food_rules_ok is not None:
-        food_rules_ok = bool(food_rules_ok) or (
-            not missing_required
-            and not blocked_by
-            and not deterministic_status.get("missing_required")
-        )
-
-    if food_rules_ok is not None:
-        candidate["food_rule_status"] = {
-            "ok": bool(food_rules_ok) and not missing_required and not blocked_by,
-            "needs_review": bool(missing_required or blocked_by or not food_rules_ok),
-            "missing_required": missing_required,
-            "blocked_by": blocked_by,
-            "marker": food_rule_marker_text(missing_required, blocked_by),
-        }
+    # Apply the saved rules to label evidence. A model verdict cannot override a
+    # confirmed exclusion or turn a Review/Prefer rule into a hard restriction.
+    candidate["food_rule_status"] = deterministic_candidate_food_rule_status(candidate)
 
     if analysis.get("is_correct_product") is False:
         candidate["skip_reasons"] = unique_texts(
@@ -3655,19 +3639,12 @@ def apply_chatgpt_product_page_analysis(candidate, html_text, ingredient, usage_
 
 
 def deterministic_candidate_food_rule_status(candidate):
-    rule_text = " ".join([
-        candidate.get("product_name", ""),
-        candidate.get("brand", ""),
-        candidate.get("description", ""),
-        candidate.get("ingredients_text", ""),
-        candidate.get("detail_text_excerpt", ""),
-        "organic" if candidate.get("is_organic") else "",
-    ])
-    annotated = annotate_product_food_rules({
-        "name": candidate.get("product_name", ""),
-        "description": rule_text,
-    })
-    return annotated.get("food_rule_status", {}) or {}
+    return annotate_product_food_rules(candidate)["food_rule_status"]
+
+
+def hard_food_status(candidate):
+    status = candidate.get("food_rule_status") or {}
+    return {key: status.get(key, []) for key in ("blocked_by", "missing_required")}
 
 
 def analyze_product_page_with_chatgpt(candidate, html_text, ingredient, usage_user_id=None):
@@ -3802,7 +3779,7 @@ def product_analysis_rules_payload():
         ranking_rules = []
 
     return {
-        "food_rules": food_rules,
+        "food_rules": {key: food_rules.get(key, []) for key in ("require", "avoid")},
         "best_product_ranking": ranking_rules,
     }
 
@@ -3816,7 +3793,7 @@ def build_product_page_analysis_prompt(ingredient, candidate, rules_payload, pag
         "requested_quantity": candidate.get("requested_quantity", ""),
         "candidate_url": candidate.get("product_url", ""),
         "search_url": candidate.get("search_url", ""),
-        "local_food_rule_status": candidate.get("food_rule_status", {}),
+        "local_food_rule_status": hard_food_status(candidate),
     }
 
     return f"""
@@ -3946,14 +3923,6 @@ def clean_text_list(value):
         parts = []
 
     return unique_texts(parts)
-
-
-def food_rule_marker_text(missing_required, blocked_by):
-    issues = []
-    issues.extend(missing_required or [])
-    issues.extend(blocked_by or [])
-
-    return "Food rule review: " + "; ".join(issues) if issues else ""
 
 
 def best_product_mapping_for_candidate(soup, candidate):
@@ -7223,6 +7192,10 @@ def product_candidate_from_mapping(
         image_url=image_url,
     )
     candidate["source_page_url"] = page_url
+    candidate.update(product_label_fields(product))
+    candidate["description"] = clean_text(product.get("description") or product.get("shortDescription"))
+    candidate["brand"] = extract_brand_from_mapping(product)
+    candidate["food_rule_status"] = deterministic_candidate_food_rule_status(candidate)
     return candidate
 
 
@@ -7695,16 +7668,13 @@ def build_candidate(
         "store_localization": {},
         "proof_of_store_selection": [],
     }
-    annotated = annotate_product_food_rules({
-        "name": product_name,
-        "description": product_name,
-    })
-    candidate["food_rule_status"] = annotated.get("food_rule_status", {})
+    candidate["food_rule_status"] = deterministic_candidate_food_rule_status(candidate)
     return candidate
 
 
 def rank_product_candidates(ingredient, candidates, quantity_context=None):
     ranked = []
+    rules = None
     seen = set()
 
     for candidate in candidates:
@@ -7713,6 +7683,12 @@ def rank_product_candidates(ingredient, candidates, quantity_context=None):
             continue
 
         seen.add(key)
+        # Store adapters can add label evidence after the initial product card.
+        status = candidate.get("food_rule_status")
+        if not status or "checks" in status:
+            if rules is None:
+                rules = load_food_rules()
+            candidate["food_rule_status"] = annotate_product_food_rules(candidate, rules)["food_rule_status"]
         apply_quantity_context_to_candidate(candidate, quantity_context or {})
         score, reasons, skip_reasons, viable = score_candidate(
             ingredient,
@@ -8056,6 +8032,8 @@ def normalize_ranking_status(value):
 
 
 def candidate_has_strict_local_rejection(candidate):
+    if any(hard_food_status(candidate).values()):
+        return True
     reasons = list(candidate.get("skip_reasons", []) or [])
     if candidate.get("rejection_reason"):
         reasons.append(candidate.get("rejection_reason"))
@@ -8448,7 +8426,7 @@ def final_product_candidate_payload(candidate):
         "local_confidence": candidate.get("confidence"),
         "confidence_score": candidate.get("confidence_score", candidate.get("confidence")),
         "local_score": candidate.get("score"),
-        "food_rule_status": candidate.get("food_rule_status", {}),
+        "food_rule_status": hard_food_status(candidate),
         "ranking_reasons": candidate.get("ranking_reasons", [])[:6],
         "skip_reasons": candidate.get("skip_reasons", [])[:6],
         "chatgpt_page_analysis": {
@@ -8993,7 +8971,13 @@ def score_candidate(ingredient, candidate, quantity_context=None):
         skip_reasons.append("Missing required food preference: " + "; ".join(food_status.get("missing_required", [])))
     elif not food_status.get("blocked_by"):
         score += 20
-        reasons.append("Matches required food preferences.")
+        reasons.append("No hard rule rejected this listing." if food_status.get("insufficient")
+                       else "Matches required food preferences.")
+        if food_status.get("preferred"):
+            score += min(15, 5 * len(food_status["preferred"]))
+            reasons.append("Matches preferred product attributes.")
+    if food_status.get("review"):
+        reasons.append("Review the flagged label terms before buying.")
 
     if candidate.get("is_organic"):
         score += 18

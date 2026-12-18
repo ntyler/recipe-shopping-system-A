@@ -6,6 +6,8 @@
     const fields = document.getElementById("rulesEditorFields");
     const status = document.getElementById("rulesEditorStatus");
     const save = form?.querySelector(".rules-editor-save");
+    const primary = form?.querySelector(".diet-submit");
+    const cancel = form?.querySelector(".rules-editor-cancel");
     let session;
 
     function notice(message) {
@@ -51,7 +53,12 @@
     }
 
     function closeRulesEditor() {
-        if (!session || session.busy) return;
+        if (!session || session.busy || session.guide?.busy()) return;
+        if (session.guide?.active()) {
+            session.guide.cancel();
+            fields.querySelector("[data-intake]").focus();
+            return;
+        }
         if (isDirty()) {
             discard.returnValue = "keep";
             discard.showModal();
@@ -136,7 +143,15 @@
     }
 
     function syncControls() {
-        const {busy, history} = session;
+        if (!session.history) return;
+        const {history, guide} = session;
+        const busy = session.busy || guide?.busy() || false;
+        const guiding = Boolean(guide?.active());
+        if (save.hidden !== guiding) {
+            cancel.setAttribute("aria-label", guiding ? "Cancel suggestions" : "Cancel");
+            save.hidden = guiding;
+            form.querySelector("[role=group]").hidden = guiding;
+        }
         let error = "";
         for (const input of fields.querySelectorAll("[required]")) {
             const valid = input.matches("[data-rules-food-terms]")
@@ -153,12 +168,14 @@
             button.disabled = busy || session.invalid;
         }
         for (const button of form.querySelectorAll("[data-history]")) {
-            button.disabled = busy || !history.next(button.dataset.history);
+            button.disabled = busy || guiding || !history.next(button.dataset.history);
         }
         form.querySelectorAll("[data-close-rules]").forEach(button => button.disabled = busy);
         fields.inert = busy;
         form.setAttribute("aria-busy", String(busy));
-        save.disabled = busy || !isDirty() || Boolean(error);
+        const start = fields.querySelector(".diet-start");
+        if (start) start.inert = session.invalid;
+        save.disabled = busy || guiding || !isDirty() || Boolean(error);
     }
 
     function record(label, typing = false) {
@@ -169,10 +186,12 @@
     }
 
     function move(direction) {
-        if (session.busy || !session.history.move(direction)) return;
+        if (session.busy || session.guide?.active() || !session.history.move(direction)) return;
         const scroll = fields.scrollTop;
         const prompts = [...fields.querySelectorAll("[data-rules-food-prompt]")].map(input => input.value);
-        renderDraft(JSON.parse(session.history.current.draft));
+        const draft = JSON.parse(session.history.current.draft);
+        if (session.guide) renderFoodLists(draft);
+        else renderDraft(draft);
         fields.querySelectorAll("[data-rules-food-prompt]").forEach((input, i) => input.value = prompts[i]);
         fields.scrollTop = scroll;
         session.group = null;
@@ -186,15 +205,16 @@
 
     fields.addEventListener("focusin", () => { session.group = {}; });
     fields.addEventListener("input", event => {
-        if (!event.target.matches("[data-rules-food-prompt]")) record("Edit rule", event.target.type !== "checkbox");
+        if (!event.target.closest("[data-guide]") && !event.target.matches("[data-rules-food-prompt]")) record("Edit rule", event.target.type !== "checkbox");
     });
     // Keep Tab within the active dialog even at the browser chrome boundary.
     for (const modal of [dialog, discard]) {
         modal.addEventListener("keydown", event => {
             if (event.key !== "Tab") return;
-            const controls = modal.querySelectorAll("button:enabled, input:enabled, textarea:enabled");
+            const controls = Array.from(modal.querySelectorAll("button:enabled, input:enabled, textarea:enabled, select:enabled, summary, a[href]"))
+                .filter(el => el.getClientRects().length && !el.closest("[inert]"));
             const first = controls[0], last = controls[controls.length - 1];
-            if (session.busy || (event.shiftKey ? event.target === first : event.target === last)) {
+            if (session.busy || session.guide?.busy() || (event.shiftKey ? event.target === first : event.target === last)) {
                 event.preventDefault();
                 if (!session.busy) (event.shiftKey ? last : first).focus();
             }
@@ -220,10 +240,11 @@
     let backdropDown = false;
     dialog.addEventListener("pointerdown", event => { backdropDown = event.target === dialog; });
     dialog.addEventListener("click", event => {
-        if (session.busy) return;
+        if (session.busy || session.guide?.busy() || event.target.closest("[data-guide]")) return;
         if (event.target === dialog && backdropDown) return closeRulesEditor();
         const button = event.target.closest("button");
         if (!button) return;
+        if (button === primary) return session.guide.submit();
         if (button.hasAttribute("data-close-rules")) return closeRulesEditor();
         if (button.dataset.history) return move(button.dataset.history);
         if (button.dataset.suggest) return suggestRulesFoodRule(button.dataset.suggest);
@@ -319,27 +340,42 @@
     }
 
     function renderRulesFoodRestrictionsEditor(container, foodRules) {
-        container.innerHTML = ["require", "avoid"].map(key => {
-            const title = key === "require" ? "Required" : "Avoid";
+        container.innerHTML = '<div data-guide></div>' + Object.entries(dietarySections).map(([key, [title, icon, help]]) => {
             const example = key === "require" ? "Organic only" : "Avoid dyes";
             return `<section>
                 <div class="rules-editor-section-heading">
-                    <h3>${title}</h3>
+                    <details class="diet-help"><summary data-category="${key}"><span aria-hidden="true">${icon}</span> ${title} ⓘ</summary>
+                        <p>${help}</p></details>
                     <button type="button" data-add-rule="${key}"><span aria-hidden="true">+</span> Add ${title}</button>
                 </div>
-                <div class="rules-editor-food-ai">
-                    <input type="text" data-rules-food-prompt="${key}" aria-label="${title} rule prompt"
+                ${["require","avoid"].includes(key) ? `<div class="rules-editor-food-ai">
+                    <input type="text" autocomplete="off" maxlength="240" data-rules-food-prompt="${key}" aria-label="${title} rule prompt"
                            placeholder="e.g. ${example}">
                     <button type="button" data-suggest="${key}" aria-label="Ask ChatGPT for ${title} rules">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 4 2.2 6L18 12l-5.8 2L10 20l-2-6-6-2 6-2zM19 2v6m-3-3h6"/></svg>
                         Ask ChatGPT
                     </button>
-                </div>
+                </div>` : ""}
                 <div data-rules-food-list="${key}"></div>
             </section>`;
         }).join("");
-        for (const key of ["require", "avoid"]) {
-            foodRules[key].forEach(rule => addRulesFoodRuleRow(key, rule));
+        renderFoodLists(foodRules);
+        session.guide = createDietaryGuide(container.querySelector("[data-guide]"), session.data.dietary_kinds, {
+            primary,
+            collect: () => collectRulesFoodRestrictions(true),
+            sync: syncControls, message: setRulesEditorStatus, previewSuggestions: previewDietarySuggestions,
+            apply(rules) {
+                renderFoodLists(rules);
+                record("Apply dietary suggestions");
+                setRulesEditorStatus("Suggestions applied to this draft. Use Save Changes to keep them.");
+            },
+        });
+    }
+
+    function renderFoodLists(rules) {
+        for (const key of Object.keys(dietarySections)) {
+            fields.querySelector('[data-rules-food-list="' + key + '"]').replaceChildren();
+            (rules[key] || []).forEach(rule => addRulesFoodRuleRow(key, rule));
         }
     }
 
@@ -371,8 +407,8 @@
         return data;
     }
 
-    async function suggestRulesFoodRule(section) {
-        if (session.busy || session.invalid) return;
+    function suggestRulesFoodRule(section) {
+        if (session.busy || session.invalid || session.guide?.active()) return;
         const input = fields.querySelector('[data-rules-food-prompt="' + section + '"]');
         const prompt = input.value.trim();
         if (!prompt) {
@@ -380,35 +416,13 @@
             input.focus();
             return;
         }
-        session.busy = true;
-        syncControls();
-        setRulesEditorStatus("Asking ChatGPT…");
-        try {
-            const data = await post("/api/food_rules/suggest", {
-                prompt, section, food_rules: collectRulesFoodRestrictions(true), preview_only: true,
-            });
-            syncOpenAiUsageDashboardFromResponse(data);
-            // The server has already matched labels and merged terms. Preserve the other prompt.
-            const list = key => fields.querySelector('[data-rules-food-list="' + key + '"]');
-            for (const key of ["require", "avoid"]) {
-                list(key).replaceChildren();
-                data.food_rules[key].forEach(rule => addRulesFoodRuleRow(key, rule));
-            }
-            input.value = "";
-            record("Suggest restrictions");
-            setRulesEditorStatus((data.message || "Review the suggested rules.") + " Changes stay in this draft until you save.");
-        } catch (error) {
-            setRulesEditorStatus(error.message, true);
-        } finally {
-            session.busy = false;
-            syncControls();
-            input.focus({preventScroll: true});
-        }
+        input.value = "";
+        session.guide.begin(prompt, section);
     }
 
     async function saveRulesEditor(event) {
         event.preventDefault();
-        if (!session || session.busy) return;
+        if (!session || session.busy || session.guide?.active()) return;
         record("Edit rule");
         if (save.disabled) return;
         const {section, title} = session;

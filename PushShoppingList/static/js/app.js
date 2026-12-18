@@ -11729,6 +11729,7 @@ function renderProductCandidateOption(candidate, selectedId, itemKey, storeKey, 
                 ${productLinkHtml}
                 <div class="bulk-alt-meta">${escapeHtml(meta)}</div>
                 <div class="bulk-alt-meta">${escapeHtml(notes)}</div>
+                ${productFoodChecksHtml(candidate.food_rule_status)}
                 ${promptButtonHtml}
             </div>
             <button type="button"
@@ -11742,6 +11743,24 @@ function renderProductCandidateOption(candidate, selectedId, itemKey, storeKey, 
             </button>
         </div>
     `;
+}
+
+function productFoodChecksHtml(status) {
+    if (!status?.checks?.length) return "";
+    const labels = {required:"✓ Required match", preferred:"✓ Preferred", blocked:"✕ Excluded",
+        review:"⚠ Review", unknown:"? Insufficient information", missing:"✕ Missing requirement",
+        no_match:"No match"};
+    const issues = status.checks.filter(row => ["review", "unknown", "blocked", "missing"].includes(row.outcome));
+    const summary = [...new Set((issues.length ? issues : status.checks)
+        .map(row => labels[row.outcome]))].join(" · ");
+    return `<details class="product-food-checks">
+        <summary>Food rules · ${escapeHtml(summary)}</summary>
+        <ul>${status.checks.map(row => `<li>
+            <strong>${escapeHtml(labels[row.outcome])} · ${escapeHtml(row.label)}</strong>
+            <div>${escapeHtml([row.term, row.source].filter(Boolean).join(" · "))}</div>
+        </li>`).join("")}</ul>
+        <small>Based on available information at search time. Verify the label and possible cross-contact.</small>
+    </details>`;
 }
 
 function productCandidateImageSrc(candidate) {
@@ -12368,58 +12387,23 @@ async function saveFoodRestrictions(event) {
     return false;
 }
 
-async function addFoodRestrictionsWithChatGPT(button) {
-    const promptInput = document.getElementById("foodRestrictionsPrompt");
-    const prompt = promptInput ? promptInput.value.trim() : "";
-    const originalText = button ? button.textContent : "";
+async function previewDietarySuggestions(requests, consent) {
+    const data = await submitJsonApi("/api/food_rules/suggest", {requests, consent});
+    if (data.used_ai) syncOpenAiUsageDashboardFromResponse(data);
+    return data;
+}
 
-    if (!prompt) {
-        setFoodRestrictionsStatus("Enter a food restriction prompt.", true);
-        return false;
+// Legacy entry point uses the same consent and review flow.
+function addFoodRestrictionsWithChatGPT() {
+    const prompt = document.getElementById("foodRestrictionsPrompt");
+    document.querySelector('[data-rules-edit="food_restrictions"]')?.click();
+    const input = document.querySelector("#rulesEditorModal[open] [data-intake]");
+    if (input) {
+        input.value = prompt?.value || "";
+        input.focus();
+    } else {
+        setFoodRestrictionsStatus("Open Food Restriction Rules in Settings → Rules & Automation.", true);
     }
-
-    if (button) {
-        button.disabled = true;
-        button.textContent = "Adding...";
-    }
-
-    setFoodRestrictionsStatus("Asking ChatGPT...");
-
-    try {
-        const response = await fetch("/api/food_rules/suggest", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-Requested-With": "fetch",
-            },
-            body: JSON.stringify({
-                prompt,
-                food_rules: collectFoodRestrictions(),
-            }),
-        });
-        const data = await response.json();
-        syncOpenAiUsageDashboardFromResponse(data);
-
-        if (!response.ok || !data.ok) {
-            throw new Error((data && data.error) || "Unable to add food restrictions.");
-        }
-
-        if (promptInput) {
-            promptInput.value = "";
-        }
-
-        await refreshStoreMarkup({ cacheBust: true });
-        showRecipeQuantityUpdatedMessage("", "", "", data.message || "Food restrictions added.");
-    } catch (err) {
-        console.warn("Unable to add food restrictions with ChatGPT.", err);
-        setFoodRestrictionsStatus(err.message || "Unable to add food restrictions.", true);
-    } finally {
-        if (button) {
-            button.disabled = false;
-            button.textContent = originalText || "Add with ChatGPT";
-        }
-    }
-
     return false;
 }
 

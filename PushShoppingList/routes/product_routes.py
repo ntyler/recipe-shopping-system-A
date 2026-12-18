@@ -5,7 +5,7 @@ from flask import request
 
 from PushShoppingList.services.food_rules_service import annotate_product_food_rules
 from PushShoppingList.services.food_rules_service import load_food_rules
-from PushShoppingList.services.food_rules_service import suggest_food_rules_from_prompt
+from PushShoppingList.services.dietary_preferences import preview_dietary_rules
 from PushShoppingList.services.food_rules_service import update_food_rules
 from PushShoppingList.services.home_address_service import load_home_address
 from PushShoppingList.services.home_address_service import save_home_address
@@ -65,7 +65,20 @@ def api_food_rules_route():
 @product_bp.route("/api/food_rules", methods=["POST"])
 def api_save_food_rules_route():
     data = request.get_json(silent=True) or {}
-    rules = update_food_rules(data.get("food_rules", data))
+    incoming = data.get("food_rules", data) if isinstance(data, dict) else None
+    if not isinstance(incoming, dict) or not all(isinstance(incoming.get(key), list) for key in ("require", "avoid")):
+        return jsonify(ok=False, error="Invalid food rules."), 400
+    # Persist only the label and product terms, never the intake or review metadata.
+    for section in ("require", "avoid", "review", "prefer"):
+        rows = incoming.get(section, [])
+        if not isinstance(rows, list):
+            return jsonify(ok=False, error="Invalid rule category."), 400
+        for row in rows:
+            if (not isinstance(row, dict) or not isinstance(row.get("label"), str)
+                    or not row["label"].strip() or not isinstance(row.get("terms"), list)
+                    or not row["terms"] or not all(isinstance(t, str) and t.strip() for t in row["terms"])):
+                return jsonify(ok=False, error="Complete each label and its matching terms."), 400
+    rules = update_food_rules(incoming)
 
     return jsonify({
         "ok": True,
@@ -76,15 +89,12 @@ def api_save_food_rules_route():
 @product_bp.route("/api/food_rules/suggest", methods=["POST"])
 def api_suggest_food_rules_route():
     data = request.get_json(silent=True) or {}
-    result = suggest_food_rules_from_prompt(
-        data.get("prompt", ""),
-        data.get("food_rules"),
-        data.get("section"),
-        preview_only=data.get("preview_only") is True,
-    )
-    status = 200 if result.get("ok") else 400
-
-    return jsonify(with_openai_usage_dashboard(result)), status
+    result, status = preview_dietary_rules(data)
+    if result.get("used_ai"):
+        result = with_openai_usage_dashboard(result)
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
 
 
 @product_bp.route("/api/rules_display/home_stores", methods=["POST"])

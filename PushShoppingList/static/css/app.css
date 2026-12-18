@@ -85514,3 +85514,8 @@ body.recipe-edit-standalone-page #recipeEditIngredients
     :is(.unit-master-page--registry-v2, .master-data-inline-page) .unit-master-alias-popover :is(button, input) { min-height: 44px; }
     .unit-category-menu button { min-height: 44px; }
 }
+
+.product-food-checks { font-size: 13px; line-height: 1.5; margin: 8px 0; overflow-wrap: anywhere; }
+.product-food-checks summary { cursor: pointer; color: var(--app-text); font-weight: 650; }
+.product-food-checks ul { padding-left: 18px; margin: 8px 0; }
+.product-food-checks li { margin: 5px 0; }

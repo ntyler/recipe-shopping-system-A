@@ -36,12 +36,12 @@ class FoodRulesServiceTests(unittest.TestCase):
             result = food_rules_service.suggest_food_rules_from_prompt(
                 "no citric acid",
                 current_rules,
-                "avoid",
+                "avoid", consent=True,
             )
 
         self.assertTrue(result["ok"])
-        self.assertEqual(result["food_rules"], current_rules)
-        self.assertEqual(result["added"], {"require": [], "avoid": []})
+        self.assertEqual(result["food_rules"], {**current_rules, "review": [], "prefer": []})
+        self.assertEqual(result["added"], {"require": [], "avoid": [], "review": [], "prefer": []})
         self.assertEqual(result["changes"][0]["action"], "matched_existing")
         self.assertEqual(result["changes"][0]["label"], "no citric acid")
         self.assertEqual(
@@ -62,7 +62,7 @@ class FoodRulesServiceTests(unittest.TestCase):
             result = food_rules_service.suggest_food_rules_from_prompt(
                 "must be organic",
                 current_rules,
-                "require",
+                "require", consent=True,
             )
 
         self.assertTrue(result["ok"])
@@ -83,7 +83,7 @@ class FoodRulesServiceTests(unittest.TestCase):
             result = food_rules_service.suggest_food_rules_from_prompt(
                 "must be gluten free",
                 current_rules,
-                "require",
+                "require", consent=True,
             )
 
         self.assertTrue(result["ok"])
@@ -106,7 +106,7 @@ class FoodRulesServiceTests(unittest.TestCase):
             result = food_rules_service.suggest_food_rules_from_prompt(
                 "avoid citric acid variants",
                 current_rules,
-                "avoid",
+                "avoid", consent=True,
             )
 
         self.assertTrue(result["ok"])
