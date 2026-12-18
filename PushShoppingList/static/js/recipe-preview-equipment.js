@@ -322,10 +322,10 @@ function bindEquipmentImages(form, {row, name, local, pending, initial, expanded
 
 // Add, rename and the image shortcut all edit an isolated draft. The caller
 // owns the recipe row (or pending step reference) and applies it only on Done.
-export function equipmentDialog({row, name = '', pending, expanded = false}, apply) {
-    const title = !row ? 'Add equipment' : expanded ? 'Equipment image' : 'Edit equipment';
+export function equipmentDialog({row, name = '', pending, expanded = false, staged}, apply) {
+    const title = !row && !staged ? 'Add equipment' : expanded ? 'Equipment image' : 'Edit equipment';
     const local = row?.querySelector('[data-field=equipment_image_url]').value || '';
-    const initial = row?.recipeEquipmentLinkedText === name.trim() ? row.recipeEquipmentMaster : null;
+    const initial = row?.recipeEquipmentLinkedText === name.trim() ? row.recipeEquipmentMaster : staged?.equipment_master || null;
     let read, images;
     return dialog(title, pickerHtml(name) + imageSection(local,pending,expanded), () => {
         const item = read();

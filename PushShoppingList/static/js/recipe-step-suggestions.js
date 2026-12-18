@@ -114,9 +114,35 @@ export function suggestions(recipe, result = {}) {
     return cards;
 }
 
+// Count the same operations we will apply. Several detections can point at
+// one recipe item, but each step only needs one link to that item.
+export function reviewSelection(cards) {
+    const selected = new Map();
+    const links = new Map();
+    const linkKey = (number,kind,name) => number + '/' + kind + '/' + normalizedName(name);
+    function duplicate(number,change,ref) {
+        const owner = links.get(linkKey(number,change.key,ref.name));
+        return !!owner && owner !== change;
+    }
+    for (const card of cards) {
+        // A manual match must never displace an already checked direct link.
+        const ordered = [...card.changes.filter(c => !c.unresolved),...card.changes.filter(c => c.unresolved)];
+        for (const change of ordered) {
+            const value = change.unresolved ? change.ref?.name : change.value;
+            if (!change.checked || !value || change.ignored || change.assigned) continue;
+            if (metadata[change.key]) {
+                const key = linkKey(card.number,change.key,value);
+                if (links.has(key)) continue;
+                links.set(key,change);
+            }
+            selected.set(change,{...change,number:card.number,value});
+        }
+    }
+    return {selected,duplicate};
+}
+
 export function selectedChanges(cards) {
-    return cards.flatMap(card => card.changes.filter(c => c.checked && (c.unresolved ? c.match : c.value))
-        .map(change => ({...change,number:card.number,value:change.match || change.value})));
+    return [...reviewSelection(cards).selected.values()];
 }
 
 export function applyChanges(original, changes) {

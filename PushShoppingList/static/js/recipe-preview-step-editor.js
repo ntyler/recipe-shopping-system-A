@@ -90,7 +90,7 @@ function bindFields(form,meta) {
     };
 }
 
-function reference(kind, item, row, change) {
+export function reference(kind, item, row, change) {
     const name = item[kind] || item.original_text;
     // Use verified workspace records or explicit picker selections. Recipe
     // row IDs and display text alone cannot identify a master record.
@@ -159,25 +159,31 @@ function bindThumbnail(box,button,kind,ref) {
     loadNext();
 }
 
-let nextReferenceId = 0;
-
-function referenceElement(box,kind,ref) {
-    const {name,item = {},checked,missing,pending,master} = ref;
+export function referenceDetail(kind,{item = {},missing,pending,master}) {
     const food = kind === 'ingredient';
     const info = food ? [recipeIngredientViewAmount(item),item.preparation,
-        recipeIngredientIsOptional(item) && 'Optional',item.substitutions?.length && 'Ingredient choice'] : [item.notes || item.category];
+        recipeIngredientIsOptional(item) && 'Optional',item.substitutions?.length && 'Ingredient choice'] : [item.notes || item.category || master?.category];
     if (missing) info.push('Missing from recipe');
     if (pending) info.push('New');
-    const detail = info.filter(Boolean).join(' · ');
+    return info.filter(Boolean).join(' · ');
+}
+
+let nextReferenceId = 0;
+
+export function referenceElement(box,kind,ref,preview = false) {
+    const {name,checked,master} = ref;
+    const food = kind === 'ingredient';
+    const detail = referenceDetail(kind,ref);
     const id = 'step-reference-' + ++nextReferenceId;
     const row = document.createElement('div');
     row.className = 'step-choice';
-    row.innerHTML = `<input type="checkbox" id="${id}" name="${keys[kind]}" value="${attr(name)}"
-        aria-label="${attr(name)}" ${checked ? 'checked' : ''}>
-        <button type="button" class="step-thumbnail" disabled aria-label="No image for ${attr(name)}">
+    if (!preview) row.innerHTML = `<input type="checkbox" id="${id}" name="${keys[kind]}" value="${attr(name)}"
+        aria-label="${attr(name)}" ${checked ? 'checked' : ''}>`;
+    const tag = preview ? 'div' : 'label';
+    row.insertAdjacentHTML('beforeend',`<button type="button" class="step-thumbnail" disabled aria-label="No image for ${attr(name)}">
             ${recipeEditSvgIcon(food ? 'basket' : 'whisk')}</button>
-        <label for="${id}"><strong>${esc(name)}</strong>${detail ? `<small id="${id}-detail">${esc(detail)}</small>` : ''}</label>`;
-    if (detail) row.querySelector('input').setAttribute('aria-describedby', id + '-detail');
+        <${tag} ${preview ? '' : 'for="'+id+'"'}><strong>${esc(name)}</strong>${detail ? `<small id="${id}-detail">${esc(detail)}</small>` : ''}</${tag}>`);
+    if (detail && !preview) row.querySelector('input').setAttribute('aria-describedby', id + '-detail');
     bindThumbnail(box,row.querySelector('.step-thumbnail'),kind,ref);
     if (master) {
         const caption = 'Open master ' + kind;

@@ -406,12 +406,12 @@ function decorateBundles(line, row, refresh, url, orders) {
 
 export {rows as editorRows};
 
-export function addStepItem(kind,name,apply) {
+export function addStepItem(kind,name,apply,staged) {
     if (kind === 'ingredient') {
-        const item = {ingredient:name};
-        return ingredientDialog('Add ingredient',item,() => apply(item),{component:true});
+        const item = staged ? {...staged} : {ingredient:name};
+        return ingredientDialog(staged ? 'Edit ingredient' : 'Add ingredient',item,() => apply(item),{component:true});
     }
-    return equipmentDialog({name}, apply);
+    return equipmentDialog({name,staged}, apply);
 }
 
 function addReflection(refresh) {

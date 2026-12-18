@@ -29,7 +29,7 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
             cancelled = false;
         }
         filtering = filter;
-        const result = options(field.value,filter);
+        const result = options(field.value,filter,field);
         matches = result.matches;
         status.textContent = result.status;
         list.innerHTML = matches.map((item, i) => optionHtml(item, list.id + '-' + i)).join('')

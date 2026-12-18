@@ -1,6 +1,6 @@
 import {dialog,fitDialog} from './recipe-preview-edit-controls.js';
 import {editorRows,addStepItem} from './recipe-preview-edit.js';
-import {referenceRows} from './recipe-preview-step-editor.js';
+import {reference,referenceRows} from './recipe-preview-step-editor.js';
 import {fields,kinds,metadata,suggestions,selectedChanges,applyChanges,existing} from './recipe-step-suggestions.js';
 import {normalizedName} from './recipe-preview-step-detection.js';
 import {renderReview} from './recipe-step-review.js';
@@ -46,11 +46,14 @@ function capture(target) {
     const {recipe} = collectRecipeEditorPayload();
     const draft = {title:recipe.display_name || recipe.recipe_title, description:recipe.description,
         steps:rows.map(row => readStep(row,local && row === (local.row || null) ? local : null))};
+    // Keep rows, images and master records local to the review, outside the AI request.
+    const references = {};
     for (const kind of kinds) {
         const refs = local ? local.panels[kind].items : referenceRows(kind,{},editorRows);
-        draft[kind] = refs.filter(ref => !ref.missing).map(ref => describe(ref,kind));
+        references[kind] = refs.filter(ref => !ref.missing);
+        draft[kind] = references[kind].map(ref => describe(ref,kind));
     }
-    return {draft,rows,number,local};
+    return {draft,rows,number,local,references};
 }
 
 function configuration({draft,number}) {
@@ -99,11 +102,10 @@ async function analyze(recipe, controller) {
 }
 
 // The review owns new items until Apply. Only include those used by accepted links.
-function apply(context,changes,pending) {
+function apply(context,changes) {
     const {local,rows} = context;
-    for (const added of pending) {
-        const {kind,item} = added;
-        if (!changes.some(change => change.key === kind && change.value === item[kind])) continue;
+    const pending = new Set(changes.map(change => change.ref).filter(ref => ref?.staged));
+    for (const {kind,item} of pending) {
         if (local) local.panels[kind].stage(item);
         else if (kind === 'ingredient') addRecipeIngredientRow(item);
         else addRecipeEquipmentRow(item);
@@ -141,7 +143,6 @@ export function openStepAnalysis(target = null) {
         return current.rows.length === rows.length && rows.every((row,i) => row === current.rows[i])
             && JSON.stringify(current.draft) === JSON.stringify(draft);
     };
-    const pending = [];
     let cards,request;
     const box = dialog(title,configuration(context),() => {},form => {
         const container = form.closest('dialog');
@@ -170,18 +171,21 @@ export function openStepAnalysis(target = null) {
         form.elements.step.hidden = form.elements.mode.value !== 'single';
         submit.disabled = !form.querySelector('[name=fields]:checked');
     };
-    function add(change,done) {
+    function add(change,done,editing) {
         const kind = change.key;
-        const nested = addStepItem(kind,change.hint || change.value,item => {
-            const id = kind === 'equipment' ? item.equipment_master?.id : item.ingredient_id;
+        const refs = context.references[kind];
+        const nested = addStepItem(kind,editing?.name || change.hint || change.value,item => {
+            const next = reference(kind,item);
+            const id = next.master?.id || item.ingredient_id || item.master_ingredient_id;
             const duplicate = existing(draft[kind],item[kind]).length ||
-                draft[kind].some(other => id && String(other.masterId) === String(id)) ||
-                pending.some(other => other.kind === kind && (normalizedName(other.item[kind]) === normalizedName(item[kind])
-                    || (id && String(other.id) === String(id))));
-            if (duplicate) return 'Already in this recipe. Use Match Existing to link it.';
-            pending.push({kind,item,id});
-            done(item[kind]);
-        });
+                refs.some(other => other !== editing && (normalizedName(other.name) === normalizedName(next.name)
+                    || (id && String(other.master?.id || other.id) === String(id))));
+            if (duplicate) return 'Already in this recipe or review. Choose Match existing ' + kind + ' to link it.';
+            // One reference can be used by several steps. Edit it only after Done.
+            const ref = Object.assign(editing || {},next,{kind,id,staged:true});
+            if (!editing) refs.push(ref);
+            done(ref);
+        },editing?.item);
         // This workflow only stages recipe references. Image operations belong to the recipe editor.
         if (kind === 'equipment') nested.querySelector('.quick-equipment-images').hidden = true;
     }
@@ -198,7 +202,7 @@ export function openStepAnalysis(target = null) {
             if (!changes.length) return;
             const change = () => {
                 if (!unchanged()) return false;
-                apply(context,changes,pending);
+                apply(context,changes);
                 return true;
             };
             submit.disabled = true;
@@ -234,7 +238,7 @@ export function openStepAnalysis(target = null) {
         cards = result.cards;
         box.querySelector('h2').textContent = 'Review Step Suggestions';
         box.classList.add('is-review');
-        renderReview(form,recipe,cards,result.notice,add,local);
+        renderReview(form,recipe,cards,result.notice,add,local,context.references);
         body.scrollTop = 0;
         box.querySelector('[data-dismiss]').focus({preventScroll:true});
     };

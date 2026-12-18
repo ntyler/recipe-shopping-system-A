@@ -1967,14 +1967,18 @@ def test_ai_step_analysis_review_and_save(monkeypatch, tmp_path):
         await analyze();
         await check(2,'Section · Mixing Wet Ingredients').check();
         await check(2,'Ingredient · egg').uncheck();
-        await click('Add to Recipe',card(1));
+        assert(await check(1,'Equipment · baking dish').isDisabled());
+        assert.equal(await card(1).getByRole('combobox').count(),0);
+        await click('Add new equipment',card(1));
         const nested = page.locator('dialog.quick-equipment[open]');
         assert.equal(await nested.locator('[name=value]').inputValue(),'baking dish');
         await click('Done',nested);
         assert(await check(1,'Equipment · baking dish').isChecked());
         assert(!await check(3,'Equipment · baking dish').isChecked());
-        await check(3,'Equipment · baking dish').check();
-        await click('Ignore',card(3).locator('.analysis-change').filter({hasText:'toothpick'}));
+        assert(await check(3,'Equipment · baking dish').isDisabled());
+        await click('Use staged equipment',card(3));
+        await click('Ignore suggestion',card(3).locator('.analysis-change').filter({hasText:'toothpick'}));
+        assert.match(await analysis.locator('.analysis-summary').innerText(),/1 new equipment item/);
         await click('Apply Selected Changes',analysis);
         await analysis.waitFor({state:'hidden'});
         await ready();
@@ -1990,7 +1994,10 @@ def test_ai_step_analysis_review_and_save(monkeypatch, tmp_path):
         await run();
         await analyze();
         await check(3,'Temperature · 350°F').check();
-        await card(1).getByRole('combobox',{name:'Match Existing'}).selectOption('oven');
+        await click('Match existing equipment',card(1));
+        await analysis.getByRole('option',{name:/oven/}).click();
+        assert(await check(1,'Equipment · baking dish').isDisabled());
+        assert.match(await card(1).innerText(),/Already assigned/);
         await click('Apply Selected Changes',analysis);
         await analysis.waitFor({state:'hidden'});
         await ready();
@@ -2029,6 +2036,126 @@ def test_ai_step_analysis_review_and_save(monkeypatch, tmp_path):
     assert len(ingredient_requirement(saved["ingredients"][9], 9)["options"]) == 2
 
 
+def test_ai_review_explicit_resolutions_and_staged_reuse(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(8000);
+        await page.setViewportSize({width:375,height:720});
+        let calls = 0;
+        await page.route('**/api/recipe/analyze_steps', async route => {
+            calls++;
+            await route.fulfill({json:{ok:true,status:'complete',steps:[]}});
+        });
+        const review = page.locator('dialog.step-analysis[open]');
+        const open = async () => {
+            await click('AI Tools',page);
+            await page.locator('[data-ai-tool=steps]').click();
+            await click('Analyze',review);
+            await click('Clear All',review);
+        };
+        const suggestion = (step,name) => review.locator('.analysis-card').nth(step-1)
+            .locator('.analysis-change').filter({has:page.getByRole('checkbox',{name,exact:true})});
+        const dish = suggestion(1,'Equipment · baking dish');
+        const shared = suggestion(2,'Equipment · baking dish');
+        const bowl = suggestion(1,'Equipment · bowl');
+        const honey = suggestion(1,'Ingredient · honey');
+        const milk = suggestion(1,'Ingredient · milk');
+        const equipment = page.locator('dialog.quick-equipment[open]');
+        const ingredient = page.locator('dialog.quick-ingredient[open]');
+        const footer = review.locator('footer');
+        const apply = footer.locator('[type=submit]');
+        await open();
+        await click('Add new ingredient',honey);
+        await click('Done',ingredient);
+        await click('Cancel',review);
+        assert.equal(await snapshot(),draft);
+
+        await open();
+        assert(await apply.isDisabled());
+        assert.equal(await bowl.locator('[data-mode=add]').count(),0);
+        await click('Match existing equipment',bowl);
+        const search = bowl.getByRole('combobox');
+        assert.equal(await search.inputValue(),'');
+        assert.match(await review.getByRole('option').first().innerText(),/mixing bowl/);
+        await search.fill('unlisted');
+        assert.equal(await review.getByRole('option').count(),0);
+        await search.press('Escape');
+        assert(await review.isVisible());
+        assert(await apply.isDisabled());
+        await search.fill('small');
+        await search.press('Enter');
+        assert.match(await bowl.innerText(),/Will link small mixing bowl to Step 1/);
+        assert.match(await footer.innerText(),/1 selected/);
+        await click('Match existing ingredient',milk);
+        await review.getByRole('option',{name:/sugar/}).click();
+        assert.match(await milk.innerText(),/No new ingredient will be added/);
+        await click('Add new ingredient',milk);
+        await click('Cancel',ingredient);
+        assert.equal(await milk.getByRole('combobox').inputValue(),'sugar');
+        await click('Add new ingredient',honey);
+        await ingredient.locator('[name=quantity]').fill('1');
+        await click('Done',ingredient);
+        await click('Edit staged ingredient',honey);
+        assert.equal(await ingredient.locator('[name=quantity]').inputValue(),'1');
+        await ingredient.locator('[name=ingredient]').fill('clover honey');
+        await click('Done',ingredient);
+        assert.match(await honey.innerText(),/Will add clover honey/);
+        await click('Ignore suggestion',honey);
+        await click('Select All',review);
+        assert.match(await honey.innerText(),/Ignored/);
+        assert(!await honey.getByRole('checkbox').isChecked());
+        assert(await dish.getByRole('checkbox').isDisabled());
+        await click('Undo ignore',honey);
+        assert(await honey.getByRole('checkbox').isDisabled());
+        await click('Clear All',review);
+        await bowl.getByRole('checkbox').check();
+        await milk.getByRole('checkbox').check();
+        await click('Match existing ingredient',honey);
+        await review.getByRole('option',{name:/sugar/}).click();
+        assert.match(await honey.innerText(),/Duplicate link/);
+        assert(await honey.getByRole('checkbox').isDisabled());
+        assert.match(await footer.innerText(),/2 selected/);
+        await click('Ignore suggestion',honey);
+        await click('Undo ignore',honey);
+
+        await click('Add new equipment',dish);
+        const field = equipment.getByRole('combobox');
+        await field.fill('oven');
+        await click('Done',equipment);
+        assert.match(await equipment.locator('[role=alert]').innerText(),/Already in this recipe/);
+        await field.fill('baking');
+        await equipment.getByRole('option',{name:/baking dish/i}).click();
+        await click('Done',equipment);
+        assert(await dish.locator('.step-master').isVisible());
+        await click('Edit staged equipment',dish);
+        assert(await equipment.getByRole('button',{name:'Open master equipment'}).isEnabled());
+        await click('Done',equipment);
+        assert(await shared.getByRole('checkbox').isDisabled());
+        await click('Match existing equipment',shared);
+        await review.getByRole('option',{name:/Staged/}).click();
+        assert.match(await footer.innerText(),/4 selected · 1 new item/);
+        await dish.getByRole('checkbox').uncheck();
+        assert.match(await footer.innerText(),/3 selected · 1 new item · 1 unresolved/);
+        assert.equal(await snapshot(),draft);
+        assert.equal(calls,2);
+        await apply.click();
+        await review.waitFor({state:'hidden'});
+        await ready();
+        const edited = JSON.parse(await snapshot()).payload.recipe;
+        assert.equal(edited.ingredients.length,10);
+        assert.equal(edited.equipment.length,4);
+        assert.deepEqual(edited.instructions[0].equipment_used,['small mixing bowl']);
+        assert.deepEqual(edited.instructions[0].ingredients_used,['sugar']);
+        assert.equal(edited.instructions[1].equipment_used[0].toLowerCase(),'baking dish');
+        assert.equal(edited.description,'Earlier editor draft');
+        assert.equal(saves,0);
+        await render('Cancel',preview.locator('.recipe-preview-heading'));
+        assert.equal(await snapshot(),draft);
+    """, equipment=[{"equipment":name} for name in ["oven","large mixing bowl","small mixing bowl"]],
+        master_equipment=[{"equipment":"baking dish"}],
+        instructions=[{"instruction":"Stir honey and milk in a bowl. Grease a baking dish."},
+                      {"instruction":"Use a baking dish."}])
+
+
 def test_ai_step_analysis_single_step_and_editor(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         page.setDefaultTimeout(8000);
@@ -2049,7 +2176,7 @@ def test_ai_step_analysis_single_step_and_editor(monkeypatch, tmp_path):
         assert.match(calls[0].steps[1].text,/180°C/);
         assert.match(await analysis.innerText(),/local detections only/);
         await analysis.getByRole('combobox',{name:'Choose time'}).selectOption('10 min');
-        await click('Add to Recipe',analysis);
+        await click('Add new ingredient',analysis);
         await click('Done',page.locator('dialog.quick-ingredient[open]'));
         await click('Apply Selected Changes',analysis);
         assert.equal(await modal.locator('[name=time]').inputValue(),'10');
