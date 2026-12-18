@@ -119,7 +119,7 @@ export function bindGeneration(form, {kind, name, pending, target, onChange}) {
         <div class="generation-copy">
             <strong role="status" aria-live="polite"></strong>
             <small data-instructions></small>
-            <a href="/?account_panel=chatgpt_models#chatGptModelsSection" target="_blank" rel="noopener" hidden>Open Chat GPT Models ↗</a>
+            <a href="/?account_panel=chatgpt_models#chatGptModelsSection" target="_blank" rel="noopener" hidden>Open AI Model Management ↗</a>
             <button type="button" data-generate>${recipeEditSvgIcon('sparkles')}<span></span></button>
         </div>
         </div>

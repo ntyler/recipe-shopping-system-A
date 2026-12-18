@@ -4,12 +4,14 @@
 <section id="chatGptModelsSection"
          class="user-account-form chatgpt-models-card"
          data-chatgpt-models-panel
+         data-settings-panel="chatgpt_models"
+         aria-labelledby="modelManagementTitle"
          {% if not chatgpt_models_panel_open %}hidden{% endif %}>
     <div class="app-section-divider recipe-entry-section-divider user-chatgpt-models-divider" aria-hidden="true"></div>
     <div class="chatgpt-models-header">
         <div>
-            <h3>Chat GPT Models</h3>
-            <p>Current OpenAI model routing by app feature.</p>
+            <h3 id="modelManagementTitle" tabindex="-1">AI Model Management</h3>
+            <p>Manage AI models, monitor model health, and configure which models power each AI Pantry feature.</p>
         </div>
         <div class="chatgpt-models-header-actions">
             <span class="chatgpt-models-count">{{ model_dashboard.rows|length }} entries</span>
@@ -17,7 +19,7 @@
                     class="secondary user-push-panel-close chatgpt-models-close"
                     data-chatgpt-models-close
                     onclick="return toggleChatGptModelsPanel(false)">
-                Close
+                Back to Settings
             </button>
         </div>
     </div>

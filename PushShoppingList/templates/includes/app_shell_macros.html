@@ -538,6 +538,10 @@
     </span>
 {%- endmacro %}
 
+{% macro model_health_badge() -%}
+    <span class="model-nav-badge" data-model-badge aria-hidden="true" hidden></span>
+{%- endmacro %}
+
 {% macro account_control(current_user, is_guest_demo, href, in_shell=false) -%}
 {% if current_user %}
 {% set home_href = url_for("main_bp.index") %}
@@ -685,6 +689,28 @@
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
             </a>
         </div>
+
+        {% if current_user.is_admin and not is_guest_demo %}
+        <div class="app-profile-menu-section" role="group" aria-labelledby="appProfileMenuAdminLabel">
+            <div id="appProfileMenuAdminLabel" class="app-profile-menu-section-label">ADMINISTRATION</div>
+            <a class="app-profile-menu-item"
+               href="{{ url_for('main_bp.index', account_panel='chatgpt_models', _anchor='chatGptModelsSection') }}"
+               role="menuitem" tabindex="-1" data-model-nav data-model-owner="{{ current_user.user_id }}"
+               {% if in_shell %}data-app-nav-link data-app-nav-action="settings-section" data-app-nav-target="chatGptModelsSection"{% endif %}>
+                <span class="app-profile-menu-item-icon" aria-hidden="true">{{ svg_icon("sparkles") }}</span>
+                <span class="app-profile-menu-item-label">AI Model Management</span>
+                {{ model_health_badge() }}
+                <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
+            </a>
+            <a class="app-profile-menu-item"
+               href="{{ home_href }}#adminSupportSection" role="menuitem" tabindex="-1"
+               {% if in_shell %}data-app-nav-link data-app-nav-action="admin-support" data-app-nav-target="adminSupportSection"{% endif %}>
+                <span class="app-profile-menu-item-icon" aria-hidden="true">{{ svg_icon("shield-check") }}</span>
+                <span class="app-profile-menu-item-label">Admin Support</span>
+                <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
+            </a>
+        </div>
+        {% endif %}
 
         <div class="app-profile-menu-footer" role="presentation">
             <form class="app-profile-menu-sign-out-form"

@@ -400,7 +400,8 @@ def test_header_profile_control_renders_accessible_grouped_dropdown_and_interact
     assert 'aria-controls="{{ profile_menu_id }}"' in menu_markup
     assert 'data-profile-menu-panel' in menu_markup
     assert 'role="menu"' in menu_markup
-    assert menu_markup.count('role="menuitem"') == 12
+    assert menu_markup.count('role="menuitem"') == 14
+    assert "{% if current_user.is_admin and not is_guest_demo %}" in menu_markup
     assert "current_user.email" in menu_markup
     assert "current_user.display_name" in menu_markup
     assert "Pro Plan" in menu_markup
@@ -422,6 +423,9 @@ def test_header_profile_control_renders_accessible_grouped_dropdown_and_interact
         "Help Center",
         "Send Feedback",
         "What&rsquo;s New",
+        "ADMINISTRATION",
+        "AI Model Management",
+        "Admin Support",
         "Sign Out",
     )
     for label in expected_labels:
@@ -434,7 +438,9 @@ def test_header_profile_control_renders_accessible_grouped_dropdown_and_interact
     assert "top: calc(100% + 10px);" in css
     assert "right: 0;" in css
     assert "width: min(332px, calc(100vw - 24px));" in css
-    assert "z-index: 18500;" in css
+    # The header owns the stacking context for the profile dropdown.
+    assert "--app-layer-sticky-shell: 18500;" in css
+    assert "z-index: var(--app-layer-sticky-shell);" in css.split(".app-topbar {", 1)[1].split("}", 1)[0]
     assert ".app-profile-menu-item:focus-visible" in css
     assert ".app-profile-menu-sign-out:hover" in css
 
@@ -624,7 +630,9 @@ def test_app_css_defines_scoped_design_tokens_and_responsive_shell():
     assert "grid-template-rows: var(--app-toolbar-height) minmax(0, 1fr);" in css
     assert "grid-template-columns: var(--app-sidebar-width) minmax(0, 1fr);" in css
     assert "grid-template-columns: var(--app-sidebar-collapsed-width) minmax(0, 1fr);" in css
-    assert "padding: 28px var(--app-page-padding-inline) 72px;" in css
+    content = css.split("\n.app-content {", 1)[1].split("}", 1)[0]
+    assert "--app-content-padding-block-start: 28px;" in content
+    assert "padding: var(--app-content-padding-block-start) var(--app-page-padding-inline) 72px;" in content
     assert "overflow-y: auto;" in css
     assert ".app-shell-body:has(#recipesPage:not([hidden]))" not in css
     assert ".recipe-edit-page-main-shell" not in css

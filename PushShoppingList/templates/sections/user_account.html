@@ -331,9 +331,10 @@
                                         class="user-account-menu-item"
                                         role="menuitem"
                                         aria-controls="chatGptModelsSection"
+                                        data-model-nav
                                         onclick="return toggleChatGptModelsPanel()">
                                     <span class="user-account-menu-item-icon" aria-hidden="true">🤖</span>
-                                    <span class="user-account-menu-item-label">Chat GPT Models</span>
+                                    <span class="user-account-menu-item-label">AI Model Management</span>
                                 </button>
                             {% endif %}
                         </div>
@@ -821,12 +822,6 @@
                 {% endif %}
             </div>
         </div>
-
-        {% if chatgpt_models_dashboard and chatgpt_models_dashboard.is_admin %}
-            <link rel="stylesheet" href="{{ url_for('static', filename='css/model-health.css', v=model_panel_css_version) }}">
-            <script defer src="{{ url_for('static', filename='js/openai-models.js', v=model_panel_js_version) }}"></script>
-            {% include "sections/chatgpt_models.html" %}
-        {% endif %}
 
         {% set job_activity_account_panel = true %}
         {% include "sections/job_activity.html" %}

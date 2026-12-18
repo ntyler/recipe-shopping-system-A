@@ -330,6 +330,7 @@ def shared_page_context(active_public_user=None):
         active_public_user,
         show_advanced_models=chatgpt_show_advanced,
         force_refresh=chatgpt_force_refresh,
+        cache_only=not chatgpt_force_refresh,
     )
     chatgpt_models_dashboard["messages"] = [
         *session.pop("chatgpt_model_messages", []),
@@ -3796,7 +3797,7 @@ def update_chatgpt_models_route():
     else:
         result = update_openai_model_settings_for_admin(user, request.form)
         errors = result.get("errors", [])
-        message = "Chat GPT model settings updated."
+        message = "AI model settings updated."
 
     if panel_request:
         if errors:

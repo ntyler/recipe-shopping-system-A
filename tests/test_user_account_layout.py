@@ -157,7 +157,7 @@ def test_account_menu_uses_compact_grouped_dropdown_style():
         "Account Settings",
         "Account Notices",
         "AI Usage &amp; Billing",
-        "Chat GPT Models",
+        "AI Model Management",
         "Job Activity / Import Progress",
         "Screen Settings",
         "Change Password",
@@ -446,11 +446,11 @@ def test_account_panels_remember_open_state_across_refreshes():
 
     assert 'const USER_ACCOUNT_OPEN_PANEL_KEY = "user-account-open-panel";' in script
     assert "USER_ACCOUNT_REMEMBERED_PANEL_SELECTORS" in script
+    assert 'chatGptModels: "[data-chatgpt-models-panel]"' not in script
     for panel_key in (
         "accountSettings",
         "accountNotices",
         "usageDashboard",
-        "chatGptModels",
         "jobActivity",
         "twoFactor",
         "pushNotifications",
@@ -461,7 +461,6 @@ def test_account_panels_remember_open_state_across_refreshes():
         "#userProfileEditForm",
         "[data-account-notices-panel]",
         "[data-usage-dashboard-panel]",
-        "[data-chatgpt-models-panel]",
         "[data-job-activity-panel]",
         "[data-two-factor-panel]",
         "[data-push-notifications-panel]",
@@ -484,7 +483,8 @@ def test_account_panels_remember_open_state_across_refreshes():
     assert "window.rememberAccountPanelElement(panel, false)" in firebase_script
 
 
-def test_chatgpt_models_live_inside_account_menu_panel():
+def test_account_menu_links_to_single_model_dashboard_in_settings():
+    settings_template = (ROOT / "PushShoppingList/templates/sections/settings_workspace.html").read_text(encoding="utf-8")
     index_template = (ROOT / "PushShoppingList/templates/index.html").read_text(encoding="utf-8")
     account_template = (ROOT / "PushShoppingList/templates/sections/user_account.html").read_text(encoding="utf-8")
     models_template = (ROOT / "PushShoppingList/templates/sections/chatgpt_models.html").read_text(encoding="utf-8")
@@ -495,7 +495,8 @@ def test_chatgpt_models_live_inside_account_menu_panel():
     service = (ROOT / "PushShoppingList/services/openai_model_service.py").read_text(encoding="utf-8")
 
     assert '{% include "sections/chatgpt_models.html" %}' not in index_template
-    assert '{% include "sections/chatgpt_models.html" %}' in account_template
+    assert '{% include "sections/chatgpt_models.html" %}' in settings_template
+    assert 'data-settings-panel="chatgpt_models"' in models_template
     assert 'aria-controls="chatGptModelsSection"' in account_template
     assert "toggleChatGptModelsPanel()" in account_template
     assert 'data-chatgpt-models-panel' in models_template
@@ -541,13 +542,13 @@ def test_chatgpt_models_live_inside_account_menu_panel():
     assert "chatgpt_model_force_refresh" in route
     assert "OPENAI_MODEL_CHOICES" not in service
     assert "fetch_openai_models_from_api" in service
-    assert "openai_model_list(force_refresh=force_refresh)" in service
+    assert "openai_model_list(force_refresh=force_refresh, cache_only=cache_only)" in service
     assert "openai_model_recommendations()" in service
     assert "health.recommendation(" in service
     assert 'data-health="{{ row.health.status }}"' in models_template
     assert "Check Model Health" in models_template
     assert "Apply Proposed Models" in models_template
-    assert 'js/openai-models.js' in account_template
+    assert 'js/openai-models.js' in settings_template
     assert '"proposed_model": proposed["model"]' in service
     assert '"proposed_model_reason": proposed["reason"]' in service
     assert '"plans": plans' in service
@@ -573,7 +574,7 @@ def test_chatgpt_models_live_inside_account_menu_panel():
     assert "table-layout: fixed;" in css
     assert "function toggleChatGptModelsPanel(open = null)" in script
     assert "[data-chatgpt-models-panel]" in script
-    assert "#chatGptModelsSection" in script
+    assert 'chatGptModelsSection: "chatgpt_models"' in script
     assert "[data-chatgpt-models-panel]" in firebase_script
 
 

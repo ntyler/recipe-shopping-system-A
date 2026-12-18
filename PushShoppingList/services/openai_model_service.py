@@ -604,13 +604,16 @@ def fetch_openai_models_from_api():
     return sorted(models), shutdowns
 
 
-def openai_model_list(force_refresh=False):
+def openai_model_list(force_refresh=False, *, cache_only=False):
     cache = load_openai_model_cache()
     warning = ""
     source = "Cached"
-    # Upgrade older ID-only caches the next time the admin opens the page.
-    if (force_refresh or not cache.get("models") or "shutdown_dates" not in cache
-            or not openai_model_cache_is_fresh(cache)):
+    needs_refresh = (not cache.get("models") or "shutdown_dates" not in cache
+                     or not openai_model_cache_is_fresh(cache))
+    # Rendering the shell or following an admin link must never contact the provider.
+    if cache_only and needs_refresh:
+        warning = "Model health needs verification. Select Check Model Health to refresh the saved list."
+    elif not cache_only and (force_refresh or needs_refresh):
         try:
             names, dates = fetch_openai_models_from_api()
             cache = save_openai_model_cache(names, dates)
@@ -937,7 +940,7 @@ def adaptive_metrics(user):
 
 
 def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_refresh=False,
-                                      strategy=health.DEFAULT_STRATEGY):
+                                      strategy=health.DEFAULT_STRATEGY, *, cache_only=False):
     from PushShoppingList.services.user_account_service import is_admin_user
 
     if not is_admin_user(user):
@@ -945,7 +948,7 @@ def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_re
     if strategy not in health.STRATEGIES:
         raise ValueError("Unknown recommendation strategy.")
     overrides, routes = model_configuration()
-    model_list = openai_model_list(force_refresh=force_refresh)
+    model_list = openai_model_list(force_refresh=force_refresh, cache_only=cache_only)
     available_models = model_list.get("models", [])
     profiles = {}
     all_names = set(available_models) | set(routes.values())

@@ -337,7 +337,7 @@ def test_retired_equipment_model_reports_admin_remedy_without_provider_call(setu
     client, calls = setup
 
     def retired(*args, **kwargs):
-        raise RetiredModelError("The configured model has retired. Choose a replacement in Chat GPT Models.")
+        raise RetiredModelError("The configured model has retired. Choose a replacement in AI Model Management.")
 
     monkeypatch.setattr(editor, "generate_recipe_detail_image_bytes", retired)
     for admin in (False, True):

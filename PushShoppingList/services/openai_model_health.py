@@ -236,7 +236,7 @@ def check_retirement(model):
 
     deadline = shutdown(model, load_openai_model_cache())
     if deadline and deadline <= datetime.now(timezone.utc).date():
-        raise RetiredModelError("The configured model has retired. Choose a replacement in Chat GPT Models.")
+        raise RetiredModelError("The configured model has retired. Choose a replacement in AI Model Management.")
 
 
 def model_configuration_error(error):
@@ -259,7 +259,7 @@ def provider_error(error):
     if status == 429:
         return "Provider rate limit reached. Wait before trying again.", 429
     if model_configuration_error(error):
-        return "The configured model is unavailable or unsupported. Check Chat GPT Models.", 422
+        return "The configured model is unavailable or unsupported. Check AI Model Management.", 422
     if status in (400, 422):
         return "The provider rejected the request. Check the model and request settings.", 422
     if isinstance(error, TimeoutError) or type(error).__name__ == "APITimeoutError":

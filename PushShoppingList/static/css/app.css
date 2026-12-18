@@ -20847,8 +20847,29 @@ body {
     grid-template-columns: minmax(0, 1fr);
 }
 
-.app-shell-body #userAccountSection.user-account-card:has(.chatgpt-models-card:not([hidden])) {
-    max-width: 1320px;
+/* Keep the model table at its full working width. On smaller screens the
+   header's return button brings the Settings list back into view. */
+.settings-workspace-section:has(.chatgpt-models-card:not([hidden])) {
+    max-width: none;
+}
+
+.settings-workspace-panels > .chatgpt-models-card {
+    margin: 0 auto;
+    max-width: none;
+}
+
+.settings-workspace-panels .user-chatgpt-models-divider {
+    display: none;
+}
+
+@media (max-width: 1839px) {
+    .settings-workspace-layout:has(.chatgpt-models-card:not([hidden])) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .settings-workspace-layout:has(.chatgpt-models-card:not([hidden])) > .settings-workspace-nav {
+        display: none;
+    }
 }
 
 .user-chatgpt-models-divider {
@@ -33012,6 +33033,69 @@ img[data-deferred-src] {
 
 .app-profile-menu-item:focus-visible {
     box-shadow: inset 0 0 0 2px var(--app-focus);
+}
+
+.app-profile-menu-item[data-model-nav].is-active {
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+}
+
+.model-nav-badge:not([hidden]) {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    margin-left: auto;
+    min-width: 25px;
+    min-height: 24px;
+    padding: 2px 6px;
+    border: 1px solid currentColor;
+    border-radius: 99px;
+    box-sizing: border-box;
+    color: var(--app-warning);
+    background: var(--app-warning-soft);
+    font-size: 12px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    cursor: help;
+}
+
+.model-nav-badge[data-severity="critical"] {
+    color: var(--app-danger);
+    background: var(--app-danger-soft);
+}
+
+.model-nav-badge[data-severity="unknown"] {
+    color: var(--app-muted);
+    background: var(--app-surface);
+}
+
+.model-nav-tooltip:not([hidden]) {
+    position: fixed;
+    z-index: 18600;
+    display: grid;
+    gap: 5px;
+    width: min(280px, calc(100vw - 24px));
+    max-height: calc(100dvh - 20px);
+    overflow: auto;
+    padding: 12px 14px;
+    box-sizing: border-box;
+    border: 1px solid var(--app-border-strong);
+    border-radius: 10px;
+    background: var(--app-surface);
+    box-shadow: var(--app-shadow-md);
+    color: var(--app-text);
+    font-size: 13px;
+    line-height: 1.45;
+    pointer-events: none;
+}
+
+.model-nav-tooltip strong {
+    font-size: 14px;
+    color: var(--app-text-strong);
+}
+
+.model-nav-tooltip span {
+    color: var(--app-muted);
 }
 
 .app-profile-menu-item-icon,
@@ -47351,6 +47435,12 @@ html[data-app-resolved-theme="light"] :is(#userAccountSection.user-account-card,
 }
 
 @media (max-width: 420px) {
+    /* The six navigation items wrap to two rows on small phones. */
+    .app-content:has(#settingsWorkspaceSection:not([hidden])) {
+        padding-bottom: 168px;
+        scroll-padding-bottom: 168px;
+    }
+
     .app-mobile-bottom-nav {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }

@@ -105,7 +105,7 @@ def _available(primary, fallback):
     checks = {name: health.assess(name, "structured", catalog) for name in (primary, fallback)}
     pairs = health.adaptive_choices(checks)
     if primary not in pairs:
-        raise ExtractionError("The primary menu model cannot be verified. Check Chat GPT Models.")
+        raise ExtractionError("The primary menu model cannot be verified. Check AI Model Management.")
     return fallback in pairs[primary]
 
 
@@ -113,7 +113,7 @@ def _configuration():
     try:
         return models.model_configuration(strict=True)
     except (OSError, ValueError):
-        raise ExtractionError("Could not read menu model settings. Check Chat GPT Models.") from None
+        raise ExtractionError("Could not read menu model settings. Check AI Model Management.") from None
 
 
 def complete(client, payload, action, profile, send, *, kind="menu", source=""):

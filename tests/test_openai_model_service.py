@@ -436,7 +436,7 @@ def test_nonadmin_cannot_trigger_lookup_or_save(monkeypatch, tmp_path):
 def test_retired_image_is_blocked_before_provider_call(monkeypatch, tmp_path):
     from PushShoppingList.services.openai_throttle_service import throttled_image_generation
     configure_model_files(monkeypatch, tmp_path, [health.IMAGE])
-    with pytest.raises(health.RetiredModelError, match="Chat GPT Models"):
+    with pytest.raises(health.RetiredModelError, match="AI Model Management"):
         throttled_image_generation(None, {"model": "gpt-image-1-mini"})
 
 

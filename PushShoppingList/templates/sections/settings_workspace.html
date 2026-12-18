@@ -74,6 +74,20 @@
                     <span>Display &amp; Accessibility</span>
                 </button>
 
+                {% if chatgpt_models_dashboard and chatgpt_models_dashboard.is_admin and not is_guest_demo %}
+                <div class="settings-category-group-label">Artificial Intelligence</div>
+                <a class="settings-category-button"
+                   href="{{ url_for('main_bp.index', account_panel='chatgpt_models', _anchor='chatGptModelsSection') }}"
+                   data-settings-nav-button data-settings-section="chatgpt_models"
+                   data-app-nav-link data-app-nav-action="settings-section"
+                   data-app-nav-target="chatGptModelsSection" data-model-nav
+                   aria-controls="chatGptModelsSection">
+                    {{ shell.svg_icon("sparkles") }}
+                    <span>AI Model Management</span>
+                    {{ shell.model_health_badge() }}
+                </a>
+                {% endif %}
+
                 <div class="settings-category-group-label">Automation</div>
                 <button type="button"
                         class="settings-category-button"
@@ -370,6 +384,12 @@
                     </div>
                 </fieldset>
             </section>
+
+            {% if chatgpt_models_dashboard and chatgpt_models_dashboard.is_admin and not is_guest_demo %}
+                <link rel="stylesheet" href="{{ url_for('static', filename='css/model-health.css', v=model_panel_css_version) }}">
+                <script defer src="{{ url_for('static', filename='js/openai-models.js', v=model_panel_js_version) }}"></script>
+                {% include "sections/chatgpt_models.html" %}
+            {% endif %}
 
             <section id="settingsRulesAutomationPanel"
                      class="settings-panel settings-panel-flush"

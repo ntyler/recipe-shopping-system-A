@@ -110,7 +110,6 @@ const USER_ACCOUNT_REMEMBERED_PANEL_SELECTORS = {
     usageDashboard: "[data-usage-dashboard-panel]",
     aiPantry: "[data-ai-pantry-panel]",
     adminSupport: "[data-admin-support-panel]",
-    chatGptModels: "[data-chatgpt-models-panel]",
     jobActivity: "[data-job-activity-panel]",
     sharedRecipePdfs: "[data-shared-recipe-pdfs-panel]",
     twoFactor: "[data-two-factor-panel]",
@@ -193,7 +192,6 @@ const USER_ACCOUNT_PANEL_HASH_KEYS = {
     "#aiPantryUploadReceipt": "aiPantry",
     "#aiPantryUseSoon": "aiPantry",
     "#adminSupportSection": "adminSupport",
-    "#chatGptModelsSection": "chatGptModels",
     "#jobActivitySection": "jobActivity",
     "#sharedRecipePdfsSection": "sharedRecipePdfs",
     "#accountTwoFactorPanel": "twoFactor",
@@ -202,6 +200,7 @@ const USER_ACCOUNT_PANEL_HASH_KEYS = {
     "#feedbackSupportSection": "feedbackSupport",
 };
 const SETTINGS_SECTION_TARGETS = {
+    chatGptModelsSection: "chatgpt_models",
     settingsWorkspaceSection: "profile",
     settingsProfilePanel: "profile",
     userAccountSection: "profile",
@@ -546,15 +545,28 @@ function appShellSetSearchStatus(message) {
     }
 }
 
-function appShellUpdateHash(targetId) {
-    if (!targetId || !window.history || !window.history.pushState) {
-        return;
+// Keep the legacy model query and the workspace hash in one history entry.
+function appShellUpdateHash(targetId, replace = false) {
+    if (!targetId || !window.history?.pushState) return;
+    const url = new URL(window.location.href);
+    if (targetId === "chatGptModelsSection") {
+        url.searchParams.set("account_panel", "chatgpt_models");
+    } else if (url.searchParams.get("account_panel") === "chatgpt_models") {
+        url.searchParams.delete("account_panel");
     }
+    url.hash = targetId;
+    if (url.href !== window.location.href) {
+        if (replace) window.history.replaceState(window.history.state, "", url);
+        else window.history.pushState(null, "", url);
+    }
+}
 
-    const nextHash = `#${targetId}`;
-    if (window.location.hash !== nextHash) {
-        window.history.pushState(null, "", nextHash);
-    }
+function setModelNavigationActive(active) {
+    document.querySelectorAll("[data-model-nav]").forEach(link => {
+        link.classList.toggle("is-active", active);
+        if (active) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+    });
 }
 
 function appShellScrollToTarget(targetId, options = {}) {
@@ -741,6 +753,11 @@ function setSettingsWorkspaceVisible(visible) {
 
     if (workspace) {
         workspace.hidden = !visible;
+        if (!visible) {
+            const models = workspace.querySelector("[data-chatgpt-models-panel]");
+            if (models) models.hidden = true;
+            setModelNavigationActive(false);
+        }
     }
 
     return workspace;
@@ -765,6 +782,11 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     const activeSection = activePanel ? normalizedSection : "profile";
 
     activePanel = activePanel || fallbackPanel;
+    const modelSection = activeSection === "chatgpt_models";
+    setModelNavigationActive(modelSection);
+    const settingsLink = appShellPrimaryNavigationLinks()
+        .find(link => link.dataset.appNavTarget === "settingsWorkspaceSection");
+    if (settingsLink) appShellSetActiveLink(settingsLink);
 
     workspace.querySelectorAll("[data-settings-panel]").forEach(panel => {
         panel.hidden = panel !== activePanel;
@@ -779,6 +801,14 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
             button.removeAttribute("aria-current");
         }
     });
+
+    if (modelSection) {
+        if (options.updateHash !== false) appShellUpdateHash(activePanel.id);
+        const region = appMainScrollRegion();
+        if (region) region.scrollTop = 0;
+        if (options.scroll !== false) activePanel.querySelector("h3")?.focus({preventScroll: true});
+        return false;
+    }
 
     const lazySection = SETTINGS_SECTION_LAZY_SECTIONS[activeSection] || "";
     if (lazySection) {
@@ -865,11 +895,26 @@ function openWorkspacePanel(panelId, options = {}) {
 }
 
 async function openHashTargetWorkspace(hash = window.location.hash, options = {}) {
-    const targetId = targetIdFromHash(hash);
-
-    if (!targetId) {
-        return false;
+    let targetId = targetIdFromHash(hash);
+    if (document.body.dataset.appShellMode === "spa") {
+        const modelQuery = new URLSearchParams(window.location.search).get("account_panel") === "chatgpt_models";
+        if (!targetId && modelQuery) targetId = "chatGptModelsSection";
+        if (targetId === "chatGptModelsSection" && !document.getElementById(targetId)) {
+            targetId = "settingsProfilePanel";
+        }
+        if (modelQuery || targetId === "chatGptModelsSection") appShellUpdateHash(targetId, true);
+        if (targetId === "adminSupportSection" && document.getElementById(targetId)) {
+            openUserAccountWorkspace({updateHash: false, scroll: false});
+            await openAdminSupportPanel();
+            return true;
+        }
+        if (targetId === "appPageHeader" || (!targetId && options.scroll)) {
+            openHomeWorkspace({updateHash: false});
+            appShellSetActiveLink(appShellPrimaryNavigationLinks().find(link => link.dataset.appNavAction === "home"));
+            return true;
+        }
     }
+    if (!targetId) return false;
 
     const pageId = appPageFromTargetId(targetId);
     if (pageId) {
@@ -1036,6 +1081,11 @@ async function activateAppShellNavLink(link, options = {}) {
         return toggleUsageDashboardPanel(true);
     }
 
+    if (action === "admin-support") {
+        appShellUpdateHash("adminSupportSection");
+        return openHashTargetWorkspace();
+    }
+
     if (action === "account-workspace") {
         appShellUpdateHash(targetId || "userAccountSection");
         return openUserAccountWorkspace({
@@ -1189,8 +1239,23 @@ function initAppShellNavigation() {
         activateAppShellNavLink(link);
     });
 
-    window.addEventListener("hashchange", () => {
-        openHashTargetWorkspace(window.location.hash, { scroll: true });
+    // A history traversal that changes the query as well as the fragment may
+    // only fire popstate. Avoid restoring twice when both events are sent.
+    let restoredLocation = "";
+    window.addEventListener("popstate", () => {
+        restoredLocation = "";
+        if (document.body.dataset.appShellMode !== "spa") return;
+        if (targetIdFromHash() === "chatGptModelsSection" ||
+            document.querySelector("[data-chatgpt-models-panel]:not([hidden])")) {
+            restoredLocation = window.location.href;
+            openHashTargetWorkspace(window.location.hash, { scroll: true });
+        }
+    });
+    window.addEventListener("hashchange", event => {
+        if (restoredLocation !== event.newURL) {
+            openHashTargetWorkspace(window.location.hash, { scroll: true });
+        }
+        restoredLocation = "";
     });
 
     document.addEventListener("keydown", event => {
@@ -9308,7 +9373,7 @@ function openHeaderProfileMenu(menu, options = {}) {
         const items = headerProfileMenuItems(menu);
         const index = options.focusItem === "last" ? items.length - 1 : 0;
         if (items[index]) {
-            items[index].focus({ preventScroll: true });
+            items[index].focus();
         }
     }
 }
@@ -9347,7 +9412,7 @@ function focusAdjacentHeaderProfileMenuItem(menu, direction) {
     const nextIndex = activeIndex < 0
         ? (direction > 0 ? 0 : items.length - 1)
         : (activeIndex + direction + items.length) % items.length;
-    items[nextIndex].focus({ preventScroll: true });
+    items[nextIndex].focus();
 }
 
 function handleHeaderProfileMenuKeydown(menu, event) {
@@ -9369,7 +9434,7 @@ function handleHeaderProfileMenuKeydown(menu, event) {
     if (event.key === "Home" || event.key === "End") {
         event.preventDefault();
         const index = event.key === "Home" ? 0 : items.length - 1;
-        items[index].focus({ preventScroll: true });
+        items[index].focus();
         return;
     }
 
@@ -9561,46 +9626,17 @@ function toggleUsageDashboardPanel(open = null) {
 }
 
 function toggleChatGptModelsPanel(open = null) {
-    const panel = document.querySelector("[data-chatgpt-models-panel]");
-
-    if (!panel) {
-        return false;
+    if (!document.querySelector("[data-chatgpt-models-panel]")) return false;
+    const menu = document.querySelector("[data-account-menu]");
+    if (menu) closeAccountMenuDropdown(menu);
+    if (open === false) {
+        openSettingsSection("profile", {targetId: "settingsWorkspaceSection", scroll: false});
+        const link = document.querySelector("[data-settings-nav-button][data-model-nav]");
+        link?.scrollIntoView({block: "nearest", behavior: "instant"});
+        link?.focus({preventScroll: true});
+    } else {
+        openSettingsSection("chatgpt_models", {targetId: "chatGptModelsSection"});
     }
-
-    const accountMenu = document.querySelector("[data-account-menu]");
-    const closeAccountMenu = () => {
-        if (accountMenu) {
-            accountMenu.open = false;
-        }
-    };
-    const explicitState = typeof open === "boolean";
-    const isAlreadyOpen = !panel.hidden;
-
-    if (!explicitState && isAlreadyOpen) {
-        closeAccountMenu();
-        return false;
-    }
-
-    const shouldOpen = explicitState ? open : true;
-    panel.hidden = !shouldOpen;
-    rememberAccountPanelElement(panel, shouldOpen);
-
-    if (shouldOpen) {
-        closeAccountMenu();
-        hideRememberedAccountPanels(panel);
-
-        window.requestAnimationFrame(() => {
-            panel.scrollIntoView({ behavior: "smooth", block: "start" });
-            const firstControl = panel.querySelector("[data-chatgpt-models-close]")
-                || panel.querySelector("button, input, select, textarea");
-            if (firstControl) {
-                firstControl.focus({ preventScroll: true });
-            }
-        });
-    } else if (typeof scrollToUserAccountProfile === "function") {
-        scrollToUserAccountProfile("auto");
-    }
-
     return false;
 }
 

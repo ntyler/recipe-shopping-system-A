@@ -148,7 +148,20 @@
             ? !choices.includes(value) ? 'Choose a supported pair or use fixed routing.'
                 : 'One validation retry may add AI charges. Changing the primary turns off the fallback.'
             : visible.length ? 'Select a fallback to enable Smart Adaptive.' : 'No verified fallback available';
-        return value && !choices.includes(value) ? status.dataset.health === 'Supported' ? 'Incompatible' : status.dataset.health : '';
+    }
+
+    function fallbackIssueFor(row, primary, fallback) {
+        if (!fallback || row.routing?.[primary]?.includes(fallback)) return '';
+        const status = row.checks[fallback]?.status || 'Unavailable';
+        return status === 'Supported' ? 'Incompatible' : status;
+    }
+
+    // One count per mapping. The filters describe the draft, navigation describes saved routes.
+    function countHealth(counts, primaryStatus, fallbackIssue) {
+        const status = primaryStatus === 'Supported' && fallbackIssue ? fallbackIssue : primaryStatus;
+        counts[status] = (counts[status] || 0) + 1;
+        if (status !== 'Supported') counts.Issues++;
+        return status;
     }
 
     function update(message = '') {
@@ -159,7 +172,8 @@
             const {key, saved, element, proposed, select, checks} = row;
             const value = staged.get(key) || inherited(row);
             const change = value !== saved || pendingFallbacks.has(key);
-            const fallbackIssue = row.routing ? showRoute(row, value) : '';
+            if (row.routing) showRoute(row, value);
+            const fallbackIssue = fallbackIssueFor(row, value, fallbackFor(row));
             if (row.adaptive) {
                 if (row.proposedFallback && !stale) adaptive++;
                 else unpaired++;
@@ -167,10 +181,8 @@
             // A pending model may disappear from the catalog during refresh.
             if (!checks[value]) checks[value] = {status: 'Unavailable', reason: 'Missing from the refreshed list.'};
             const check = checks[value];
-            const health = check.status === 'Supported' && fallbackIssue ? fallbackIssue : check.status;
+            const health = countHealth(counts, check.status, fallbackIssue);
             const issue = health !== 'Supported';
-            counts[health] = (counts[health] || 0) + 1;
-            if (issue) counts.Issues++;
             if (change) pending++;
             if (change && (fallbackIssue || (stale && fallbackFor(row)) || !check.selectable || (accepted.has(key) && issue))) invalid = true;
             element.hidden = !(filter === 'All' || filter === health || (filter === 'Issues' && issue));
@@ -249,6 +261,12 @@
                 accepted.delete(key);
             }
         }
+        const savedCounts = {Issues: 0};
+        for (const row of rows.values()) {
+            countHealth(savedCounts, row.checks[row.saved]?.status || 'Unavailable',
+                fallbackIssueFor(row, row.saved, row.savedFallback));
+        }
+        window.modelNavigation?.update(stale ? null : savedCounts, source.dataset.validUntil);
         selectPlan();
         update(message);
         if (stale) showFailure('Unable to verify proposals. Check access and retry.', 'check_health');
@@ -373,6 +391,7 @@
         retry = action;
         if (action !== 'save') {
             stale = true;
+            window.modelNavigation?.update(null);
             find('[data-review]').close();
             clearTimeout(expiry);
         }
@@ -464,5 +483,10 @@
             busy = false;
         }
     }
+    window.addEventListener('beforeunload', event => {
+        if (!staged.size) return;
+        event.preventDefault();
+        event.returnValue = true;
+    });
     initialize();
 })();
