@@ -1,4 +1,4 @@
-// The server determines active IDs. Never count a shared rule once per profile.
+// Count each active rule only once, even when it belongs to several profiles.
 function dietaryDashboardModel(data) {
     const {profiles, rows} = data.dietary;
     const active = new Set(data.active_rules);
@@ -11,11 +11,12 @@ function dietaryDashboardModel(data) {
         for (const id of p.rule_ids) byId.get(id).owners.push(p);
     }
 
-    // Index terms once per saved revision. Only compare plausible overlaps,
+    // Index terms once per draft update. Only compare plausible overlaps,
     // including "free from" claims, using the same logic as the rules editor.
     const index = new Map(), exact = new Map();
     let conflicts = 0, duplicates = 0;
     for (const r of rules) {
+        if (!r.terms.length) continue;
         const signature = JSON.stringify([r.key, [...r.terms].sort()]);
         const first = exact.get(signature);
         if (first) {
@@ -70,7 +71,7 @@ function dietaryDashboardModel(data) {
         if (["profiles","types"].includes(saved)) view = saved;
     } catch {}
     const filters = {search:"", profile:"", type:"", status:""};
-    const expanded = new Set(), details = new Set(), searchClosed = new Set();
+    const expanded = new Set(), searchClosed = new Set();
     let listeners, showFilters = false;
     function mount() {
         listeners?.abort();
@@ -80,42 +81,82 @@ function dietaryDashboardModel(data) {
         const {signal} = listeners;
         const find = selector => root.querySelector(selector);
         const data = JSON.parse(document.getElementById("rulesEditorData").textContent);
-        const {profiles,rules,byId,conflicts,duplicates} = dietaryDashboardModel(data);
+        if (typeof createDietaryRuleTable!=="function" || typeof createDietaryDraft!=="function") return;
+        if (tableDraft?.revision !== data.dietary.revision ||
+            (!tableDraft.history.next("undo") && !tableDraft.history.next("redo"))) {
+            tableDraft = createDietaryDraft(data);
+        }
+        const draft = tableDraft;
         const list = find(".fd-list"), menu = find(".fd-menu"), filterToggle = find("[data-show-filters]");
         const inputs = [...root.querySelectorAll("[data-filter]")];
-        const active = rules.filter(r=>r.active);
-        const enabled = profiles.filter(p=>p.enabled);
-        const profileMap = new Map(profiles.map(p=>[p.id,p]));
-        if (tableDraft?.revision !== data.dietary.revision) tableDraft = {revision:data.dietary.revision};
-        const table = createDietaryRuleTable({
-            root, list, data, rules, titles, more, render, placePopover, signal, draft:tableDraft
-        });
         const categories = Object.keys(titles);
+        let profiles, rules, byId, profileMap, changes, count, invalid, busy = false;
         const statuses = {
             active:r=>r.active, inactive:r=>!r.active, independent:r=>r.independent,
             assigned:r=>r.owners.length, unassigned:r=>!r.owners.length,
             conflict:r=>r.conflict.length, duplicate:r=>r.duplicate.length
         };
-        for (const r of rules) {
-            r.search = [r.label,titles[r.key],...r.terms,...r.owners.map(p=>p.name)].join(" ").toLowerCase();
-        }
-        if (filters.profile !== "enabled" && !profileMap.has(filters.profile)) filters.profile = "";
+        const table = createDietaryRuleTable({
+            root,list,draft,titles,more,render,refresh,placePopover,signal,focusRule,requestDelete
+        });
+        const bar = find(".fd-draft"), message = bar.querySelector("[role=status]");
+        const action = key=>bar.querySelector(`[data-table-action="${key}"]`);
+        const observer = new ResizeObserver(()=>list.style.setProperty("--fd-draft-height",bar.offsetHeight+"px"));
+        observer.observe(bar);
+        signal.addEventListener("abort",()=>observer.disconnect());
         const metrics = [
-            ["profiles",enabled.length,"Active profiles","Enabled profiles, including profiles with no rules."],
-            ["active",active.length,"Active rules","Each active rule counts once, even when shared."],
-            ...categories.map(k=>[k,active.filter(r=>r.key===k).length,titles[k],"Active rules only. "+effects[k]]),
-            ["independent",rules.filter(statuses.independent).length,"Independent",independentHelp],
-            ["conflict",conflicts,"Conflicts","Pairs of active rules with potentially contradictory matching terms."]
+            ["profiles","Active profiles","Enabled profiles, including profiles with no rules."],
+            ["active","Active rules","Each active rule counts once, even when shared."],
+            ...categories.map(k=>[k,titles[k],effects[k]]),
+            ["independent","Independent",independentHelp],
+            ["conflict","Conflicts","Pairs of active rules with potentially contradictory matching terms."]
         ];
-        find(".fd-stats").innerHTML = metrics.map(([key,total,label,help])=>
+        find(".fd-stats").innerHTML = metrics.map(([key,label,help])=>
             `<button type="button" data-metric="${key}" title="${attr(help)}" aria-description="${attr(help)}">
-                <b data-category="${key}" class="${key==="conflict" && total ? "fd-warn" : ""}">${total}</b>${label}</button>`).join("");
+                <b data-category="${key}"></b>${label}</button>`).join("");
         const alerts = find(".fd-alerts");
-        if (conflicts || duplicates) {
-            alerts.hidden = false;
-            alerts.innerHTML = [[conflicts,"conflict","potential conflict"],[duplicates,"duplicate","possible duplicate"]]
+        function sync(error="") {
+            const history = draft.history;
+            bar.hidden = !count && !busy && !history.next("redo") && !error;
+            action("undo").disabled = busy || !history.next("undo");
+            action("redo").disabled = busy || !history.next("redo");
+            action("discard").disabled = busy;
+            action("save").disabled = !count || invalid || busy;
+            root.inert = busy;
+            const text = error || (busy ? "Saving changes…" : invalid ?
+                "Enter a name and at least one matching term for each rule." :
+                count ? plural(count,"pending change")+" · Totals include draft" : "No pending changes");
+            if (message.textContent!==text) message.textContent=text;
+            message.classList.toggle("fd-warn",Boolean(error || invalid));
+            find("[data-profile-command=organize]").disabled = invalid || !rules.length;
+            const help = find(".organize-trigger");
+            help.setAttribute("aria-description",rules.length ? "Review profile suggestions before saving." : "Add a restriction before organizing.");
+            help.querySelector("button").setAttribute("aria-description",help.getAttribute("aria-description"));
+            find(".fd-empty-profiles").hidden = !!profiles.length || !rules.length;
+        }
+        function refresh() {
+            ({changes,count,invalid}=draft.summary());
+            const body = draft.snapshot();
+            const enabled = body.dietary.profiles.filter(p=>p.enabled);
+            const activeIds = new Set(enabled.flatMap(p=>p.rule_ids));
+            for (const row of Object.values(body.dietary.rows).flat()) if (row.independent) activeIds.add(row.id);
+            const model = dietaryDashboardModel({...body,active_rules:activeIds});
+            ({profiles,rules,byId}=model);
+            profileMap = new Map(profiles.map(p=>[p.id,p]));
+            for (const r of rules) r.search = [r.label,titles[r.key],...r.terms,...r.owners.map(p=>p.name)].join(" ").toLowerCase();
+            const totals = [enabled.length,activeIds.size,...categories.map(k=>rules.filter(r=>r.active && r.key===k).length),
+                rules.filter(statuses.independent).length,model.conflicts];
+            find(".fd-stats").querySelectorAll("b").forEach((el,i)=>{
+                if (el.textContent!==String(totals[i])) el.textContent=totals[i];
+                el.classList.toggle("fd-warn",el.dataset.category==="conflict" && totals[i]>0);
+            });
+            alerts.hidden = !model.conflicts && !model.duplicates;
+            const warnings = [[model.conflicts,"conflict","potential conflict"],[model.duplicates,"duplicate","possible duplicate"]]
                 .filter(([n])=>n).map(([n,key,label])=>`<span>${plural(n,label)}
                 <button type="button" data-review="${key}" aria-label="Review ${label}s">Review</button></span>`).join("");
+            if (alerts.innerHTML!==warnings) alerts.innerHTML=warnings;
+            sync();
+            return {byId,changes};
         }
 
         function badge(kind,text,help) {
@@ -149,28 +190,6 @@ function dietaryDashboardModel(data) {
             return `<button type="button" id="more-${id}" class="fd-more" aria-label="Actions for ${attr(label)}"
                 aria-expanded="false" aria-haspopup="menu">${dots}</button>`;
         }
-        function ruleRow(r, group) {
-            const id = group+"-"+r.id;
-            const open = details.has(id);
-            const terms = r.terms.join(", ") || "No matching terms configured";
-            const status = !r.active ? "Inactive" : profileMap.get(group)?.enabled === false ? "Active" : "";
-            return `<div class="fd-rule" data-rid="${r.id}">
-                <div class="fd-line">
-                    <button type="button" class="fd-disclose" aria-expanded="${open}" aria-controls="detail-${id}"
-                            aria-labelledby="label-${id} category-${id}" aria-describedby="terms-${id}">
-                        ${chevron}
-                        <span class="fd-name" id="label-${id}">
-                            <span>${esc(r.label)}</span>
-                            ${status ? `<small>${status}</small>` : ""}
-                            ${r.conflict.length ? '<b class="fd-warn">Conflict</b>' : ""}
-                            ${r.duplicate.length ? '<b class="fd-warn">Possible duplicate</b>' : ""}</span>
-                        <b id="category-${id}" data-category="${r.key}">${titles[r.key]}</b>
-                        <small class="fd-terms" id="terms-${id}">${esc(terms)}</small>
-                    </button>${more(id,r.label)}
-                </div>
-                <div id="detail-${id}" ${open?"":"hidden"}>${open?ruleDetails(r):""}</div>
-            </div>`;
-        }
         function breakdown(items) {
             return categories.map(k=>{
                 const count = items.filter(r=>r.key===k).length;
@@ -188,38 +207,58 @@ function dietaryDashboardModel(data) {
         function members(g) {
             const info = g.p ? `<div class="fd-meta">${esc(g.p.kind)} · ${plural(g.total,"linked rule")}</div>` :
                 g.key==="independent" ? `<div class="fd-meta">${independentHelp}</div>` : "";
-            return info+(g.items.map(r=>ruleRow(r,g.key)).join("") ||
-                `<div class="fd-meta">${g.p ? "No rules assigned." : "No "+g.name.toLowerCase()+" rules."}</div>`);
+            return info+(table.html(g.items.map(r=>byId.get(r.id)),g.key,changes) ||
+                `<div class="fd-empty">${g.p ? "No rules assigned." : "No "+g.name.toLowerCase()+" rules."}</div>`);
         }
         function groupRow(g) {
             const open = isOpen(g.key);
             const running = g.items.filter(r=>r.active).length;
             const status = g.p ? (g.p.enabled ? "Active":"Disabled") :
                 (g.key==="independent" ? "Always active" : running+" active");
-            const hasConflict = g.items.some(r=>r.conflict.length);
-            const count = g.items.length===g.total ? g.total : g.items.length+" of "+g.total;
+            const total = g.items.length===g.total ? g.total : g.items.length+" of "+g.total;
+            const category = view==="types" ? g.key : "";
+            const profileActions = g.p ? `
+                <button type="button" data-profile-command="edit" data-target="${g.key}">Edit Profile</button>
+                <button type="button" data-profile-command="toggle" data-target="${g.key}">${g.p.enabled?"Disable":"Enable"}</button>` : "";
             return `<div class="fd-group" data-group="${g.key}">
                 <div class="fd-line">
                     <button type="button" class="fd-disclose" aria-expanded="${open}" aria-controls="members-${g.key}">
-                        <span class="fd-name">${chevron}<span>${esc(g.name)}${hasConflict?' <small class="fd-warn">Conflict</small>':""}</span></span>
+                        <span class="fd-name">${chevron}<span data-category="${category}">${esc(g.name)} (${total})</span></span>
                         <span class="fd-state" data-on="${g.p?g.p.enabled:running>0}">${status}</span>
-                        <span class="fd-number">${count}<span> ${g.total===1?"rule":"rules"}</span></span>
                         <span class="fd-breakdown">${view==="profiles" ? breakdown(g.items) : effects[g.key]}</span>
                     </button>
-                    ${view==="profiles" ? more(g.key,g.name) : ""}
+                    <div class="fd-group-tools">
+                        <button type="button" data-add-rule="${category}">＋ Add ${category?g.name:"Rule"}</button>
+                        <button type="button" data-ask="${category}" aria-haspopup="dialog">✧ Ask AI</button>
+                        ${profileActions}
+                        ${view==="profiles" ? more(g.key,g.name) : ""}
+                    </div>
                 </div>
                 <div id="members-${g.key}" ${open?"":"hidden"}>${open?members(g):""}</div>
             </div>`;
         }
 
-        function render() {
+        function render(revealId) {
             closeMenu();
+            refresh();
+            // Keep filters that include a newly added rule. Never hide a blank row or AI result.
+            const added = byId.get(revealId);
+            if (added) {
+                if (!added.search.includes(filters.search.trim().toLowerCase())) filters.search="";
+                if (filters.type!==added.key) filters.type="";
+                if (filters.status && !statuses[filters.status](added)) filters.status="";
+                if (!added.owners.some(p=>filters.profile==="enabled" ? p.enabled : p.id===filters.profile)) filters.profile="";
+            }
+            if (filters.profile!=="enabled" && !profileMap.has(filters.profile)) filters.profile="";
+            const select = find("[data-filter=profile]");
+            while (select.options.length>2) select.remove(2);
+            for (const p of profiles) select.add(new Option(p.name,p.id));
             const {profile,type,status} = filters;
             const query = filters.search.trim().toLowerCase();
             const matchProfile = p=>!profile || (profile==="enabled" ? p.enabled : profile===p.id);
             const matches = r=>(!type || type===r.key) && (!status || statuses[status](r))
                 && (!query || r.search.includes(query)) && (!profile || r.owners.some(matchProfile));
-            const filtered = (view==="table" ? table.rows() : rules).filter(matches);
+            const filtered = rules.filter(matches);
             const ids = new Set(filtered.map(r=>r.id));
             const filtering = Boolean(profile || type || status || query);
             groups = new Map();
@@ -230,7 +269,7 @@ function dietaryDashboardModel(data) {
             }
             if (view==="profiles") {
                 for (const p of profiles.filter(matchProfile)) add(p.id,p.name,p.rule_ids.map(id=>byId.get(id)),p);
-                if (!profile && rules.some(statuses.independent))
+                if (!profile && (profiles.length || rules.length))
                     add("independent","Independent Rules",rules.filter(statuses.independent));
             } else if (view==="types") {
                 for (const key of categories) add(key,titles[key],rules.filter(r=>r.key===key));
@@ -245,36 +284,149 @@ function dietaryDashboardModel(data) {
             find("[data-group-actions]").hidden = view==="table";
             find("[data-clear]").disabled = !filtering;
             find(".fd-result").textContent = filtering && filtered.length ? plural(filtered.length,"matching rule")+" of "+rules.length : "";
-            if (view==="table") return table.draw(filtered,filtering);
-            find(".fd-draft").hidden = true;
-            list.className = "fd-list "+(view==="profiles"?"dp-by-profile":"dp-by-type");
-            if (!groups.size) {
-                list.innerHTML = `<div class="fd-empty">${filtering ? "No matching restrictions. Try another search or clear your filters." :
-                    "No food restriction rules yet. Choose Edit Rules to add your first rule."}</div>`;
-                return;
-            }
-            list.innerHTML = `<div class="fd-columns" aria-hidden="true">
-                <span>${view==="profiles"?"Profile":"Rule type"}</span><span>Status</span><span>Rules</span>
-                <span>${view==="profiles"?"Breakdown":"Shopping impact"}</span></div>`+
-                [...groups.values()].map(groupRow).join("");
+            list.className = "fd-list fd-table"+(view==="table" ? "" : view==="profiles"?" dp-by-profile":" dp-by-type");
+            const html = view==="table" ? table.html(filtered,"table",changes) : [...groups.values()].map(groupRow).join("");
+            list.innerHTML = html || `<div class="fd-empty">${filtering ? "No matching restrictions. Try another search or clear your filters." :
+                "No food restriction rules yet. Choose Add Rule to create your first rule."}</div>`;
+            table.resize();
         }
         function disclose(button, open) {
-            const group = button.closest("[data-group]").dataset.group;
-            const panel = document.getElementById(button.getAttribute("aria-controls"));
-            const id = button.closest("[data-rid]")?.dataset.rid;
+            const key = button.closest("[data-group]").dataset.group;
+            const panel = find("#members-"+key);
             button.setAttribute("aria-expanded", String(open));
             panel.hidden = !open;
-            if (id) {
-                if (open) details.add(group+"-"+id);
-                else details.delete(group+"-"+id);
-            } else setOpen(group,open);
-            if (open && !panel.firstElementChild) panel.innerHTML = id ? ruleDetails(byId.get(id)) : members(groups.get(group));
+            setOpen(key,open);
+            if (open) {
+                if (!panel.firstElementChild) panel.innerHTML = members(groups.get(key));
+                table.resize([...panel.querySelectorAll("textarea")]);
+            }
             return panel;
         }
+        function focusRule(id,key="label",group) {
+            const r = byId.get(id);
+            if (!r) return;
+            const belongs = g=>g?.items.some(item=>item.id===id);
+            const target = belongs(groups.get(group)) ? groups.get(group) : [...groups.values()].find(belongs);
+            if (target && !isOpen(target.key)) disclose(find(`[data-group="${target.key}"] .fd-disclose`),true);
+            const scope = target ? find(`[data-group="${target.key}"]`) : list;
+            const row = scope.querySelector(`tr[data-rid="${id}"]`);
+            const control = row?.querySelector(key==="profile" ? "[data-assign]" : `[data-cell="${key}"]`);
+            if (!control) return find("[data-filter=search]").focus({preventScroll:true});
+            control.focus({preventScroll:true});
+            control.scrollIntoView({block:"nearest",behavior:"instant"});
+        }
+        function add(button) {
+            const group = button.closest("[data-group]")?.dataset.group;
+            const profile = group==="independent" ? null : profileMap.get(group) || profileMap.get(filters.profile);
+            const key = button.dataset.addRule || filters.type || "review";
+            const id = draft.add(key,profile?.id);
+            render(id);
+            focusRule(id,"label",group);
+        }
+        function requestDelete(button) {
+            const row = button.closest("tr");
+            const id = row.dataset.rid;
+            if (!draft.initial.entries[id] || !byId.get(id).owners.length) {
+                const next = row.nextElementSibling?.dataset.rid || row.previousElementSibling?.dataset.rid;
+                draft.remove(id);
+                render();
+                if (next) focusRule(next);
+                else (bar.hidden?find("[data-add-rule]"):action("undo")).focus({preventScroll:true});
+                return;
+            }
+            tool(button,"remove-rule",id);
+        }
+        function tool(button,command,target) {
+            if (invalid && !["remove-rule","assign","independence"].includes(command)) {
+                const first = rules.find(r=>!r.label.trim() || !r.terms.length);
+                if (!list.querySelector(`tr[data-rid="${first.id}"]`)) quickFilter("");
+                return focusRule(first.id,first.label.trim()?"terms":"label");
+            }
+            const group = button.closest("[data-group]")?.dataset.group;
+            const snapshot = draft.snapshot(true);
+            const options = {
+                command,target,button,snapshot,saved:data.dietary,
+                category:button.dataset.ask || "",profile:profileMap.get(group)?.id,
+                apply(food,meta,consent,label) {
+                    if (tableDraft!==draft) return;
+                    draft.apply(food,meta,consent,label);
+                    const added = Object.keys(draft.state().entries).find(id=>!byId.has(id));
+                    if (command==="new") setOpen(meta.profiles.at(-1).id,true);
+                    render(added);
+                    if (added) focusRule(added,"label",group);
+                    else if (button.id) document.getElementById(button.id)?.focus({preventScroll:true});
+                }
+            };
+            root.dispatchEvent(new CustomEvent("dietary-tool",{bubbles:true,detail:options}));
+        }
+        const confirm = find(".fd-confirm");
+        function approve(entries) {
+            confirm.querySelector("[data-checks]").innerHTML = entries.map(text=>
+                `<label><input type="checkbox" required>${esc(text)}</label>`).join("");
+            confirm.returnValue = "cancel";
+            return new Promise(resolve=>{
+                confirm.addEventListener("close",()=>resolve(confirm.returnValue==="confirm"),{once:true});
+                confirm.showModal();
+            });
+        }
+        async function save() {
+            if (busy || action("save").disabled) return;
+            const body = draft.snapshot();
+            const {consent,pending,eligibility} = draft.confirmations(body);
+            const describe = c=>`${c.action} product eligibility · ${titles[c.category]} · ${c.label}`;
+            const approvals = pending.map(p=>"Save “"+p.name+"” and its rule assignments in my private settings.")
+                .concat(eligibility.map(describe));
+            if (approvals.length && !await approve(approvals)) return;
+            body.approvals = {consent,eligibility:eligibility.map(c=>c.id)};
+            const section = "food_restrictions";
+            busy = true;
+            sync();
+            try {
+                try {
+                    await postRulesChange(section,body);
+                } catch (error) {
+                    if (!error.checks?.length) throw error;
+                    if (!await approve(error.checks.map(describe))) {
+                        busy = false;
+                        return sync();
+                    }
+                    body.approvals.eligibility.push(...error.checks.map(c=>c.id));
+                    await postRulesChange(section,body);
+                }
+            } catch (error) {
+                busy = false;
+                sync(error.message);
+                return;
+            }
+            draft.reset();
+            count=0;
+            const region = appMainScrollRegion(), top = region?.scrollTop;
+            const text = await refreshSavedRules(section,"Food Restriction Rules");
+            if (region) region.scrollTop=top;
+            if (root.isConnected) message.textContent="Rules saved. Reload to see your changes.";
+            showRecipeQuantityUpdatedMessage("","","",text);
+        }
+        bar.addEventListener("click",event=>{
+            const key = event.target.closest("button")?.dataset.tableAction;
+            if (!key || busy) return;
+            if (key==="save") return save();
+            if (key==="discard") draft.reset();
+            else draft.history.move(key);
+            render();
+            if (bar.hidden) find("[aria-pressed=true]").focus({preventScroll:true});
+            else if (action(key).disabled) bar.querySelector("button:enabled")?.focus({preventScroll:true});
+        },{signal});
+        window.addEventListener("beforeunload",event=>{
+            if (count) {
+                event.preventDefault();
+                event.returnValue=true;
+            }
+        },{signal});
+
         function quickFilter(key) {
             Object.keys(filters).forEach(k=>filters[k]="");
             if (key==="profiles") {
-                if (!table.dirty()) view = "profiles";
+                view = "profiles";
                 filters.profile = "enabled";
             } else if (categories.includes(key)) {
                 filters.type=key;
@@ -304,15 +456,14 @@ function dietaryDashboardModel(data) {
             ] : group.p ? [
                 ["details","View Details"],["edit","Edit Dietary Profile"],["manage","Manage Assigned Rules"],
                 ["toggle",group.p.enabled?"Disable Profile":"Enable Profile"],["remove","Remove Dietary Profile"]
-            ] : [["details","View Details"],["filter","Show Independent Rules"],["editor","Edit Rules"]];
+            ] : [["details","View Details"],["filter","Show Independent Rules"],["editor","Add Rule"]];
             menu.opener=button;
             menu.setAttribute("aria-label",button.getAttribute("aria-label"));
             button.setAttribute("aria-expanded","true");
             menu.innerHTML = options.map(([key,text])=>{
                 const command = ["details","why","filter","editor"].includes(key) ? `data-local="${key}"` :
                     `data-profile-command="${key}" data-target="${rid||group.key}" aria-haspopup="dialog"`;
-                const blocked = table.dirty() && !["details","why"].includes(key);
-                return `<button type="button" role="menuitem" tabindex="-1" ${command} ${blocked?"disabled":""}>${text}</button>`;
+                return `<button type="button" role="menuitem" tabindex="-1" ${command}>${text}</button>`;
             }).join("");
             menu.hidden=false;
             menu.showPopover?.();
@@ -335,7 +486,10 @@ function dietaryDashboardModel(data) {
             if (!menu.hidden && !menu.contains(e.target) && e.target!==menu.opener) closeMenu();
         },{signal});
         document.addEventListener("scroll", e=>{
-            if (!menu.hidden && !menu.contains(e.target)) closeMenu(true);
+            if (menu.hidden || menu.contains(e.target)) return;
+            const rect = menu.opener.getBoundingClientRect();
+            if (rect.bottom<0 || rect.top>=innerHeight) closeMenu(true);
+            else placePopover(menu,menu.opener);
         },{capture:true,signal});
         window.addEventListener("resize",()=>closeMenu(true),{signal});
         root.addEventListener("keydown",event=>{
@@ -357,7 +511,7 @@ function dietaryDashboardModel(data) {
                 event.preventDefault();
                 items[next[key]].focus();
             }
-        });
+        },{signal});
         root.addEventListener("click",event=>{
             const b=event.target.closest("button");
             if (!b) return;
@@ -365,25 +519,22 @@ function dietaryDashboardModel(data) {
             if (b.matches(".fd-more")) return showMenu(b);
             if (menu.contains(b)) {
                 closeMenu(true);
-                // The existing editor handles data-profile-command on the document.
-                if (!d.local) return;
-                if (d.local==="editor") return find("[data-rules-edit]").click();
+                const opener = menu.opener;
+                const row = opener.closest("[data-rid]");
+                if (d.local==="editor") return add(opener);
                 if (d.local==="filter") return quickFilter("independent");
-                if (view==="table") {
-                    const row = menu.opener.closest("[data-rid]");
-                    const rule = table.rows().find(r=>r.id===row.dataset.rid);
-                    return table.showDetails(row,ruleDetails(rule),d.local==="why");
-                }
-                const toggle=menu.opener.parentElement.querySelector(".fd-disclose");
-                const panel=disclose(toggle,true);
-                const why=panel.querySelector(".dp-why");
-                if (d.local==="why") {
-                    why.open=true;
-                    why.querySelector("summary").focus();
-                } else toggle.focus({preventScroll:true});
-                panel.scrollIntoView({block:"nearest"});
-                return;
+                if (d.profileCommand==="edit-rule") return row.querySelector('[data-cell="label"]').focus();
+                if (d.profileCommand==="remove-rule") return requestDelete(opener);
+                if (d.profileCommand) return tool(opener,d.profileCommand,d.target);
+                if (row) return table.showDetails(row,ruleDetails(byId.get(row.dataset.rid)),d.local==="why");
+                const toggle=opener.closest(".fd-line").querySelector(".fd-disclose");
+                disclose(toggle,true);
+                return toggle.focus({preventScroll:true});
             }
+            if (b.hasAttribute("data-add-rule")) return add(b);
+            if (b.hasAttribute("data-ask")) return tool(b,"ask");
+            if (b.hasAttribute("data-profiles")) return tool(b,"profiles");
+            if (d.profileCommand) return tool(b,d.profileCommand,d.target);
             if (b.matches(".fd-disclose")) return disclose(b,b.getAttribute("aria-expanded")!=="true");
             if (b===filterToggle) {
                 showFilters = !showFilters;
@@ -398,13 +549,16 @@ function dietaryDashboardModel(data) {
             } else if (d.metric || d.review || b.matches("[data-clear]")) {
                 quickFilter(d.metric || d.review || "");
             }
-        });
+        },{signal});
         for (const input of inputs) input.addEventListener(input.type==="search"?"input":"change",()=>{
             filters[input.dataset.filter]=input.value;
             searchClosed.clear();
             render();
-        });
+        },{signal});
         render();
+        find(".fd-tools [data-rules-edit]")?.remove();
+        for (const el of root.querySelectorAll(".fd-tools button[hidden]")) el.hidden=false;
+        root.dataset.workspace="ready";
     }
     document.addEventListener("rules-loaded",mount);
     mount();

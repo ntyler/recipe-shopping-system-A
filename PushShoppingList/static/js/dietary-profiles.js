@@ -120,15 +120,18 @@ function createDietaryChecks(data) {
     return {health, detectedHealth, eligibilityChecks};
 }
 
-function createDietaryProfiles(fields, data, categories, {record, message, sync, retry, organize}) {
+function createDietaryProfiles(fields, data, categories, {record, message, sync, retry, organize, applyTool}) {
     const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
     const title = key => categories[key][0];
     const {health, detectedHealth, eligibilityChecks} = createDietaryChecks(data);
     const names = value => value.trim().replace(/\s+/g," ").toLowerCase();
     const find = selector => flow.querySelector(selector);
-    const all = () => [...fields.querySelectorAll("[data-rules-food-row]")];
-    const label = row => row.querySelector("[data-rules-food-label]").value;
-    const group = row => row.parentElement.dataset.rulesFoodList;
+    // Focused tools work on a disposable snapshot. Only an explicit Apply returns a change.
+    const records = applyTool && Object.entries(data.dietary.rows).flatMap(([key,rows])=>
+        rows.map((profileInfo,i)=>({key,profileInfo,rule:data.food_rules[key][i]})));
+    const all = () => records || [...fields.querySelectorAll("[data-rules-food-row]")];
+    const label = row => records ? row.rule.label : row.querySelector("[data-rules-food-label]").value;
+    const group = row => records ? row.key : row.parentElement.dataset.rulesFoodList;
     const info = row => row.profileInfo ||= {id:id(), independent:true, origin:"manual"};
     const links = rid => profiles.filter(p => p.rule_ids.includes(rid));
     const activation = (meta, owners = links(meta.id)) => {
@@ -154,6 +157,11 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
     fields.querySelector("[data-guide]").after(panel, flow);
 
     function snapshot() {
+        if (records) {
+            const rows = Object.fromEntries(Object.keys(data.dietary.rows).map(key=>[key,[]]));
+            for (const row of records) rows[row.key].push(info(row));
+            return {revision:data.dietary.revision,profiles,rows};
+        }
         const rows = {};
         for (const list of fields.querySelectorAll("[data-rules-food-list]"))
             rows[list.dataset.rulesFoodList] = Array.from(list.children, info);
@@ -181,6 +189,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
                 <div class="dp-actions">${button("edit","Edit Dietary Profile",p.id)}
                     ${button("toggle",p.enabled ? "Disable" : "Enable",p.id)}${button("remove","Remove Dietary Profile",p.id)}</div>
             </details>`).join("")}`;
+        if (records) return;
         for (const row of all()) {
             const meta = info(row);
             const tags = links(meta.id).map(p => `<button type="button" class="dp-tag" data-dp-tip="profile"
@@ -221,6 +230,11 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
     }
 
     function done(text, expand = []) {
+        if (applyTool) {
+            const food = Object.fromEntries(Object.keys(data.food_rules).map(key=>[key,[]]));
+            for (const row of records) food[row.key].push(row.rule);
+            return applyTool(food,snapshot(),[...consent],text);
+        }
         draw(expand);
         close();
         record(text);
@@ -324,7 +338,8 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
     function removeRow(row) {
         const rid = info(row).id;
         for (const p of profiles) p.rule_ids = p.rule_ids.filter(value => value !== rid);
-        row.remove();
+        if (records) records.splice(records.indexOf(row),1);
+        else row.remove();
     }
 
     function confirmRemoval(row, fromDashboard = false) {

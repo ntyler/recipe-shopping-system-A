@@ -1,0 +1,103 @@
+// One revision-scoped history for every view. Profile membership lives only in rule_ids.
+// Keep exact text while typing. Materialize aligned category arrays only at a tool/API boundary.
+function createDietaryDraft(data) {
+    const {revision} = data.dietary;
+    const checks = createDietaryChecks(data);
+    const originalTerms = new Map();
+    const signature = p=>JSON.stringify([p.name,p.kind,[...p.rule_ids].sort()]);
+    function unpack(food, meta, approved = [], consent = {}) {
+        const entries = {};
+        for (const [key,rows] of Object.entries(meta.rows)) rows.forEach((row,i)=>{
+            const {label,terms} = food[key][i];
+            if (food===data.food_rules) originalTerms.set(row.id,terms);
+            entries[row.id] = {id:row.id, independent:row.independent, origin:row.origin,
+                key,label,terms:Array.isArray(terms)?terms.join(", "):terms};
+        });
+        const profiles = meta.profiles;
+        const permissions = {...consent};
+        for (const p of profiles) if (approved.includes(p.id)) permissions[p.id] = signature(p);
+        return {entries,profiles,consent:permissions};
+    }
+    const initial = unpack(data.food_rules,data.dietary);
+    let history = createEditHistory(initial);
+    const state = ()=>history.current;
+    const original = new Map(initial.profiles.map(p=>[p.id,p]));
+    const owners = (profiles,id)=>profiles.filter(p=>p.rule_ids.includes(id)).map(p=>p.id);
+    const previous = new Map(Object.values(initial.entries).map(r=>[r.id,owners(initial.profiles,r.id)]));
+    const equal = (a,b)=>a===b || JSON.stringify(a)===JSON.stringify(b);
+
+    function summary() {
+        const {entries,profiles} = state();
+        const changes = new Set();
+        let invalid = false;
+        for (const row of Object.values(entries)) {
+            if (!equal(row,initial.entries[row.id]) ||
+                (profiles!==initial.profiles && !equal(previous.get(row.id),owners(profiles,row.id)))) changes.add(row.id);
+            if (!row.label.trim() || !splitFoodRestrictionTerms(row.terms).length) invalid = true;
+        }
+        for (const id of Object.keys(initial.entries)) if (!entries[id]) changes.add(id);
+        const profileCount = profiles.filter(p=>{
+            const old = original.get(p.id);
+            return !old || old.name!==p.name || old.kind!==p.kind || old.enabled!==p.enabled;
+        }).length + initial.profiles.filter(p=>!profiles.some(n=>n.id===p.id)).length;
+        return {changes,count:changes.size+profileCount,invalid};
+    }
+    function links(id, selection) {
+        return state().profiles.map(p=>{
+            if (selection.includes(p.id)===p.rule_ids.includes(id)) return p;
+            const rule_ids = selection.includes(p.id) ? [...p.rule_ids,id] : p.rule_ids.filter(r=>r!==id);
+            return {...p,rule_ids};
+        });
+    }
+    function add(key, profile) {
+        const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+        const row = {id,origin:"manual",label:"",terms:"",key,independent:!profile};
+        history.record({...state(),entries:{...state().entries,[id]:row},
+            profiles:profile ? links(id,[profile]) : state().profiles},"Add rule");
+        return id;
+    }
+    function edit(id, patch, group, selection) {
+        const {entries,profiles} = state();
+        const row = {...entries[id],...patch};
+        const next = selection ? links(id,selection) : profiles;
+        if (!row.independent && !next.some(p=>p.rule_ids.includes(id))) return false;
+        if (!equal(entries[id],row) || !equal(profiles,next)) {
+            history.record({...state(),entries:{...entries,[id]:row},profiles:next},"Edit rule",group);
+        }
+        return true;
+    }
+    function remove(id) {
+        const entries = {...state().entries};
+        delete entries[id];
+        history.record({...state(),entries,profiles:links(id,[])},"Delete rule");
+    }
+    function snapshot(raw = false) {
+        const empty = ()=>Object.fromEntries(["require","avoid","review","prefer"].map(k=>[k,[]]));
+        const food_rules = empty(), rows = empty();
+        const {entries,profiles} = state();
+        for (const {id,origin,label,terms,key,independent} of Object.values(entries)) {
+            food_rules[key].push(raw ? {label,terms} : {label:label.trim(),
+                terms:initial.entries[id]?.terms===terms ? originalTerms.get(id) : splitFoodRestrictionTerms(terms)});
+            rows[key].push({id,independent,origin});
+        }
+        return {food_rules,dietary:{revision,rows,profiles:raw ? structuredClone(profiles) : profiles}};
+    }
+    function apply(food,meta,approved,label) {
+        const next = unpack(food,meta,approved,state().consent);
+        if (!equal(state(),next)) history.record(next,label);
+    }
+    function confirmations(body) {
+        const sensitive = body.dietary.profiles.filter(p=>{
+            const old = original.get(p.id);
+            return checks.health(p.kind,p.name) && (old?.name!==p.name || old.kind!==p.kind ||
+                p.rule_ids.some(id=>!old.rule_ids.includes(id)));
+        });
+        return {
+            consent:sensitive.map(p=>p.id),
+            pending:sensitive.filter(p=>state().consent[p.id]!==signature(p)),
+            eligibility:checks.eligibilityChecks(body.food_rules,body.dietary)
+        };
+    }
+    return {revision,initial,state,summary,add,edit,remove,snapshot,apply,confirmations,
+        get history(){return history;}, reset(){history=createEditHistory(initial);}};
+}

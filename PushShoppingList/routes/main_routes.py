@@ -378,6 +378,7 @@ def shared_page_context(active_public_user=None):
         "dietary_organizer_css_version": static_asset_version("css/dietary-organizer.css"),
         "dietary_dashboard_js_version": static_asset_version("js/dietary-dashboard.js"),
         "dietary_table_js_version": static_asset_version("js/dietary-table.js"),
+        "dietary_draft_js_version": static_asset_version("js/dietary-draft.js"),
         "dietary_dashboard_css_version": static_asset_version("css/dietary-dashboard.css"),
         "rules_editor_js_version": static_asset_version("js/rules-editor.js"),
         "firebase_auth_js_version": static_asset_version("js/firebase-auth.js"),

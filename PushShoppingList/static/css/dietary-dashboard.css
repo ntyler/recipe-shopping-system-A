@@ -1,8 +1,6 @@
 /* Sizes follow the settings pane, including when the application sidebar changes. */
 #rulesCard .food-dashboard {
-    --fd-columns: minmax(0, 1.65fr) minmax(112px, .75fr) minmax(70px, .45fr) minmax(0, 1.4fr);
-    --fd-indent: 28px;
-    --fd-menu-space: 44px;
+    --fd-columns: minmax(0,1fr) auto;
 }
 #rulesCard .dp-private [hidden] { display: none; }
 #rulesCard .fd-heading, #rulesCard .fd-actions {
@@ -19,17 +17,17 @@
 #rulesCard .fd-heading .dp-popover p { margin: 6px 0 12px; }
 #rulesCard .fd-heading .dp-popover p:last-child { margin-bottom: 0; }
 #rulesCard .fd-heading .dp-info { height: 30px; }
-#rulesCard .fd-heading [data-profile-command=new] {
+#rulesCard .fd-heading :is([data-profile-command=new],[data-profiles]) {
     background: transparent;
     color: var(--app-text);
     border-color: var(--app-border-strong);
 }
-#rulesCard .fd-heading [data-rules-edit] {
+#rulesCard .fd-heading :is([data-rules-edit],[data-add-rule]) {
     background: var(--account-button);
     color: var(--account-on-button);
     border-color: transparent;
 }
-#rulesCard .fd-heading [data-rules-edit]:hover { background: var(--account-button-hover); }
+#rulesCard .fd-heading :is([data-rules-edit],[data-add-rule]):hover { background: var(--account-button-hover); }
 #rulesCard .dp-private button:disabled { opacity: .55; cursor: default; }
 #rulesCard .dp-private :is(.fd-stats,.fd-alerts,.dp-toolbar,.fd-filters,.fd-list,.fd-menu,.fd-draft,.fd-assign,.fd-confirm) button:where(:not(.dp-tag)) {
     box-sizing: border-box;
@@ -150,29 +148,28 @@
 #rulesCard .fd-result:not(:empty), #rulesCard .fd-empty-profiles { color: var(--app-muted); margin: 0 0 12px; }
 
 #rulesCard .fd-list { border: var(--rule-border); border-radius: 9px; overflow: hidden; }
-#rulesCard .fd-columns, #rulesCard .dp-private .fd-list button.fd-disclose {
-    display: grid;
-    grid-template-columns: var(--fd-columns);
-    gap: 10px;
-    align-items: center;
-    text-align: left;
-    padding: 9px 14px;
-    line-height: 1.4;
-}
-#rulesCard .fd-columns {
-    background: color-mix(in srgb,var(--app-surface) 90%,var(--app-muted));
-    padding-right: calc(14px + var(--fd-menu-space));
-    font-weight: 650;
-    color: var(--app-text-strong);
-}
 #rulesCard .fd-line {
-    display: grid;
-    grid-template-columns: minmax(0,1fr) var(--fd-menu-space);
+    display: flex;
     align-items: center;
-    border-top: var(--rule-border);
+    flex-wrap: wrap;
+    background: var(--app-surface-soft);
+    gap: 5px 10px;
+    padding: 8px 10px;
 }
+#rulesCard .fd-group + .fd-group { border-top: var(--rule-border); }
+#rulesCard .fd-group-tools, #rulesCard .fd-row-tools { display: flex; align-items: center; gap: 5px; }
+#rulesCard .fd-group-tools { flex-wrap: wrap; }
+#rulesCard .dp-private .fd-group-tools button { font-size: 13px; padding-inline: 9px; }
+#rulesCard .dp-private .fd-group-tools :is([data-add-rule],[data-ask]) { color: var(--app-primary-hover); }
 #rulesCard .fd-line:has(.fd-disclose:hover) { background: var(--app-hover-bg); }
 #rulesCard .dp-private .fd-list button.fd-disclose {
+    flex: 1 1 320px;
+    display: grid;
+    grid-template-columns: var(--fd-columns);
+    text-align: left;
+    gap: 2px 8px;
+    align-items: center;
+    padding: 4px;
     border-radius: 0;
     border: 0;
     background: transparent;
@@ -188,9 +185,8 @@
 #rulesCard .fd-state { display: flex; align-items: center; gap: 7px; }
 #rulesCard .fd-state::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--app-muted); }
 #rulesCard .fd-state[data-on=true]::before { background: var(--app-primary); }
-#rulesCard .fd-number { font-variant-numeric: tabular-nums; }
-#rulesCard .fd-number span { display: none; }
-#rulesCard .fd-breakdown { color: var(--app-muted); }
+#rulesCard .fd-name { overflow-wrap: anywhere; }
+#rulesCard .fd-breakdown { grid-column: 1 / -1; padding-left: 26px; color: var(--app-muted); font-size: 13px; }
 #rulesCard .fd-breakdown b { white-space: nowrap; }
 #rulesCard .dp-private .fd-list button.fd-more {
     padding: 0;
@@ -204,25 +200,6 @@
 #rulesCard .fd-list .fd-more svg { stroke-width: 3.8; width: 19px; height: 19px; }
 #rulesCard .fd-meta, #rulesCard .fd-empty { color: var(--app-muted); padding: 10px 14px; }
 #rulesCard .fd-meta { padding: 0 14px 10px 40px; font-size: 13px; }
-#rulesCard .fd-rule { margin-left: var(--fd-indent); background: var(--app-surface); }
-#rulesCard .dp-private .fd-list .fd-rule button.fd-disclose {
-    grid-template-columns: 16px minmax(0,1fr) auto;
-    align-items: start;
-    gap: 2px 10px;
-    min-height: 44px;
-}
-#rulesCard .fd-rule .fd-disclose svg { margin-top: 3px; }
-#rulesCard .fd-rule .fd-name { flex-wrap: wrap; gap: 2px 10px; font-size: 14px; font-weight: 700; }
-#rulesCard .fd-group .fd-name small { display: block; font-weight: 500; font-size: 13px; }
-#rulesCard .fd-rule small { color: var(--app-muted); }
-#rulesCard .fd-rule .fd-terms { grid-column: 2 / -1; font-size: 13px; overflow-wrap: anywhere; }
-#rulesCard .fd-rule [data-category] {
-    font-size: 13px;
-    border-radius: 5px;
-    padding: 1px 7px;
-    background: color-mix(in srgb,currentColor 9%,transparent);
-}
-#rulesCard .fd-rule .fd-more { align-self: start; margin-top: 2px; }
 #rulesCard .fd-detail { padding: 8px 18px 16px 40px; }
 #rulesCard .fd-detail dl { display: grid; grid-template-columns: minmax(120px, 180px) 1fr; margin: 0 0 8px; gap: 7px 12px; }
 #rulesCard .fd-detail dt { color: var(--app-muted); }
@@ -261,26 +238,18 @@
     #rulesCard .fd-filters { grid-template-columns: repeat(3,minmax(0,1fr)); }
     #rulesCard .fd-filters label { grid-column: 1 / 3; }
     #rulesCard .fd-filters [data-clear] { grid-area: 1 / 3; }
-    #rulesCard .food-dashboard { --fd-columns: minmax(0,1.25fr) minmax(105px,.8fr) 65px minmax(0,1fr); }
 }
 @container (max-width: 510px) {
     #rulesCard .fd-heading { align-items: start; }
-    #rulesCard .fd-columns { display: none; }
-    #rulesCard .fd-columns + .fd-group > .fd-line { border: none; }
     #rulesCard .fd-group > .fd-line { padding-block: 3px; }
     #rulesCard .dp-private .fd-list button.fd-disclose {
         grid-template-columns: minmax(0,1fr) auto;
         gap: 4px 8px;
         padding: 9px 10px;
     }
-    #rulesCard .fd-group > .fd-line .fd-name { grid-column: 1 / -1; gap: 6px; }
-    #rulesCard .fd-number span { display: inline; }
     #rulesCard .fd-breakdown { grid-column: 1 / -1; font-size: 13px; }
     #rulesCard .fd-breakdown:empty { display: none; }
-    #rulesCard .fd-state, #rulesCard .fd-breakdown { padding-left: 22px; }
-    #rulesCard .fd-number, #rulesCard .fd-state { font-size: 13px; }
-    #rulesCard .fd-rule { margin-left: 10px; }
-    #rulesCard .dp-private .fd-list .fd-rule button.fd-disclose { column-gap: 6px; padding-right: 0; }
+    #rulesCard .fd-state { font-size: 12px; }
     #rulesCard .fd-meta, #rulesCard .fd-detail { padding: 6px 10px 14px; }
     #rulesCard .fd-detail dl { grid-template-columns: 1fr; gap: 2px; }
     #rulesCard .fd-detail dd { margin-bottom: 6px; }
@@ -291,7 +260,10 @@
     #rulesCard .fd-actions, #rulesCard .dp-toolbar [role=group], #rulesCard .organize-trigger { width: 100%; }
     #rulesCard .fd-actions button, #rulesCard .dp-toolbar [role=group] button { flex: 1; }
     #rulesCard .fd-heading .fd-actions { display: grid; grid-template-columns: minmax(0,1fr) auto; }
-    #rulesCard .fd-heading .organize-trigger { grid-column: 1/-1; }
+    #rulesCard .fd-heading .fd-tools { grid-template-columns: 1fr 1fr; }
+    #rulesCard .fd-heading .fd-tools [data-profiles] { grid-column: 1/-1; }
+    #rulesCard .fd-group-tools { flex: 1 1 100%; }
+    #rulesCard .fd-group-tools button:not(.fd-more) { flex: 1 0 auto; }
     #rulesCard .fd-heading button.rules-edit-btn { width: 100%; white-space: normal; padding-inline: 6px; }
     #rulesCard .dp-private .dp-toolbar button { padding: 6px; min-height: 38px; }
     #rulesCard .fd-filters { grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
@@ -352,10 +324,29 @@
     padding: 4px 6px;
     box-sizing: border-box;
 }
-#rulesCard .fd-table th[data-column=profile] { width: 23%; }
-#rulesCard .fd-table th[data-column=label] { width: 25%; }
-#rulesCard .fd-table th[data-column=key] { width: 126px; }
-#rulesCard .fd-table th[data-column=actions] { width: 68px; }
+#rulesCard .fd-table th[data-column=profile] { width: 20%; }
+#rulesCard .fd-table th[data-column=label] { width: 21%; }
+#rulesCard .fd-table th[data-column=key] { width: 114px; }
+#rulesCard .fd-table th[data-column=independent] { width: 124px; }
+#rulesCard .fd-table th[data-column=actions] { width: 86px; }
+#rulesCard .fd-table .fd-row-tools { justify-content: center; gap: 0; }
+#rulesCard .dp-private .fd-table [data-delete] {
+    display: grid; place-items: center; width: 34px; padding: 0;
+    border: 0; color: var(--app-muted);
+}
+#rulesCard .dp-private .fd-table [data-delete]:hover { color: var(--app-danger); background: var(--app-danger-soft); }
+#rulesCard .fd-table .fd-independent {
+    display: flex; justify-content: center; align-items: center; min-height: 36px; gap: 8px;
+    margin: 0; cursor: pointer; font-size: 14px;
+}
+#rulesCard .fd-table .fd-independent span { display: none; }
+#rulesCard .fd-table .fd-independent input { width: 17px; height: 17px; margin: 0; accent-color: var(--app-primary); cursor: pointer; }
+#rulesCard .fd-table tr[data-new] { box-shadow: inset 3px 0 var(--app-focus); }
+#rulesCard .fd-assign [data-search-profiles] {
+    margin: 10px 0; padding: 8px; width: 100%; box-sizing: border-box; background: var(--app-input-bg);
+    border: var(--rule-border); border-radius: 6px; color: var(--app-text); font: inherit;
+}
+#rulesEditorModal[data-dietary-tool] .rules-editor-actions { justify-content: flex-end; }
 #rulesCard .fd-table [data-column=actions] { text-align: center; }
 #rulesCard .dp-private .fd-table button[data-sort] {
     display: flex;
@@ -465,7 +456,7 @@
 #rulesCard .fd-confirm::backdrop { background: rgb(0 0 0 / 55%); }
 #rulesCard .fd-assign { position: fixed; inset: auto; margin: 0; width: 310px; }
 #rulesCard :is(.fd-assign,.fd-confirm) label { display: flex; align-items: start; gap: 9px; margin: 0; padding: 8px 0; font-size: 14px; line-height: 1.4; }
-#rulesCard :is(.fd-assign,.fd-confirm) input { flex: none; margin: 1px 0; width: 17px; height: 17px; accent-color: var(--app-primary); }
+#rulesCard :is(.fd-assign,.fd-confirm) input[type=checkbox] { flex: none; margin: 1px 0; width: 17px; height: 17px; accent-color: var(--app-primary); }
 #rulesCard :is(.fd-assign,.fd-confirm) .fd-actions { justify-content: end; margin-top: 10px; }
 #rulesCard .fd-assign label:last-of-type { border-top: var(--rule-border); }
 #rulesCard .fd-assign p { font-size: 13px; color: var(--app-muted); margin: 4px 0; }
@@ -477,10 +468,17 @@
 #rulesCard .dp-private .fd-actions button:is([data-table-action=save],[value=confirm],[data-apply]):enabled:hover {
     background: var(--account-button-hover);
 }
-@container (min-width: 511px) and (max-width: 750px) {
+@container (min-width: 511px) and (max-width: 910px) {
     #rulesCard .fd-table th, #rulesCard .fd-table td { padding-inline: 3px; }
     #rulesCard .fd-table th[data-column=key] { width: 96px; }
-    #rulesCard .fd-table th[data-column=actions] { width: 44px; font-size: 0; }
+    #rulesCard .fd-table th[data-column=actions] { width: 68px; font-size: 12px; }
+    #rulesCard .fd-table th[data-column=independent] { width: 80px; }
+    #rulesCard .dp-private .fd-table th button[data-sort] { padding-inline: 0; font-size: 12px; }
+    #rulesCard .fd-table button[data-sort] svg { display: none; }
+    #rulesCard .dp-private .fd-table .fd-row-tools button { width: 30px; }
+    #rulesCard .fd-table th[data-column=label] { width: 19%; }
+    #rulesCard .fd-table th[data-column=profile] { width: max(104px, 18%); }
+    #rulesCard .fd-table button[data-assign] svg { width: 11px; }
     #rulesCard .dp-private .fd-table button[data-sort] { padding-inline: 4px; gap: 2px; }
     #rulesCard .dp-private .fd-table :is(button[data-assign],textarea,select) { padding-inline: 4px; font-size: 13px; }
 }
@@ -496,9 +494,11 @@
     }
     #rulesCard .fd-table tr[data-rid]:first-child { border-top: none; }
     #rulesCard .fd-table td { display: block; padding: 0; border: none; min-width: 0; grid-column: 1 / -1; }
+    #rulesCard .fd-table .fd-independent { justify-content: start; }
+    #rulesCard .fd-table .fd-independent span { display: inline; }
     #rulesCard .fd-table td[data-column=profile] { grid-column: 1; }
     #rulesCard .fd-table td[data-column=actions] { grid-area: 1 / 2; align-self: end; }
-    #rulesCard .fd-table td:not([data-column=actions])::before {
+    #rulesCard .fd-table td:not([data-column=actions],[data-column=independent])::before {
         content: attr(data-caption);
         display: block;
         margin-bottom: 3px;
@@ -508,7 +508,7 @@
     }
     #rulesCard .dp-private .fd-table :is(button[data-assign],textarea,select) { min-height: 42px; font-size: 16px; }
     #rulesCard .fd-draft .fd-actions { width: 100%; gap: 4px; }
-    #rulesCard .dp-private .fd-draft button { flex: 1 0 auto; padding: 5px; }
+    #rulesCard .dp-private .fd-draft button { flex: 1 1 40%; padding: 5px; }
     #rulesCard .fd-table .fd-extra { padding: 10px; }
     #rulesCard .fd-table [data-close-detail] { float: none; }
 }

@@ -102,8 +102,77 @@ async function refreshSavedRules(section, title) {
         }
     }
 
+    // The dashboard owns persistence and history. A focused tool returns one edit or nothing.
+    document.addEventListener("dietary-tool",event=>{
+        if (session) return;
+        const tool = event.detail;
+        const {command,target,button,snapshot,saved} = tool;
+        const data = {...JSON.parse(document.getElementById("rulesEditorData").textContent),...snapshot};
+        const kinds = data.dietary_kinds;
+        const {food_rules:food,dietary:meta} = snapshot;
+        if (command==="organize") {
+            if (typeof openDietaryOrganizer!=="function") return notice("Reload to use the organizer.");
+            return openDietaryOrganizer({
+                draft:food,meta,saved,kinds,categories:dietarySections,
+                cancel:()=>button.focus({preventScroll:true}),
+                apply:(rules,profiles,consent)=>tool.apply(rules,profiles,consent,"Organize dietary profiles")
+            });
+        }
+        const asking = command==="ask";
+        if (asking && (typeof createDietaryGuide!=="function" || typeof previewDietarySuggestions!=="function")) {
+            return notice("Suggestions are unavailable. You can still add rules manually.");
+        }
+        session = {section:"food_restrictions",tool,button,data};
+        dialog.dataset.activeSection=session.section;
+        dialog.dataset.dietaryTool=command;
+        document.getElementById("rulesEditorTitle").textContent=asking ? "Ask AI" : "Manage Dietary Profiles";
+        const context = tool.category ? dietarySections[tool.category][0] : meta.profiles.find(p=>p.id===tool.profile)?.name;
+        document.getElementById("rulesEditorHelp").textContent=(asking && context ? context+" · " : "")+
+            "Apply changes to your draft, then save them on the dashboard.";
+        fields.innerHTML='<div data-guide></div>';
+        const root=fields.firstElementChild;
+        root.hidden=!asking;
+        setRulesEditorStatus();
+        const applyTool=(...args)=>{
+            finish();
+            tool.apply(...args);
+        };
+        const profiles = session.profiles = createDietaryProfiles(fields,data,dietarySections,{
+            applyTool,message:setRulesEditorStatus,sync:syncControls
+        });
+        fields.querySelector(".dp-panel").hidden = command!=="profiles";
+        if (asking) {
+            const collect=()=>Object.fromEntries(Object.entries(food).map(([key,rows])=>[key,
+                rows.map(r=>({label:r.label.trim(),terms:splitFoodRestrictionTerms(r.terms)}))]));
+            session.guide=createDietaryGuide(root,kinds,{
+                dietarySections,primary,profiles,collect,category:tool.category,profile:tool.profile,
+                sync:syncControls,message:setRulesEditorStatus,previewSuggestions:previewDietarySuggestions,
+                apply(rules) {
+                    profiles.apply(rules);
+                    const next={}, rows={};
+                    for (const [key,items] of Object.entries(rules)) {
+                        rows[key]=items.map(item=>item.info);
+                        next[key]=items.map(item=>{
+                            const prior=food[key][item.sourceIndex];
+                            if (prior && (!item.operation || item.operation==="linked")) return prior;
+                            return {label:prior?.label ?? item.label,terms:item.terms};
+                        });
+                    }
+                    applyTool(next,{...meta,rows},profiles.approvals(),"Apply dietary suggestions");
+                }
+            });
+        }
+        syncControls();
+        dialog.showModal();
+        fields.scrollTop=0;
+        if (asking) root.querySelector("[data-intake]").focus();
+        else if (command==="profiles") fields.querySelector(".dp-panel button").focus();
+        else profiles.command(command,target);
+    });
+
     function closeRulesEditor() {
         if (!session || session.busy || session.guide?.busy()) return;
+        if (session.tool) return finish();
         if (session.profiles?.active()) return session.profiles.close();
         if (session.guide?.active()) {
             session.guide.cancel();
@@ -122,6 +191,10 @@ async function refreshSavedRules(section, title) {
         const {section, button} = session;
         session = null;
         dialog.close();
+        delete dialog.dataset.dietaryTool;
+        dialog.classList.remove("diet-active");
+        fields.classList.remove("dp-managing");
+        primary.hidden = true;
         fields.replaceChildren();
         const replacement = button.id && document.getElementById(button.id);
         const target = button.isConnected ? button : replacement || document.querySelector('[data-rules-edit="' + section + '"]');
@@ -129,6 +202,7 @@ async function refreshSavedRules(section, title) {
     }
 
     document.addEventListener("click", event => {
+        if (event.target.closest("#rulesCard [data-workspace=ready]")) return;
         const shortcut = event.target.closest("#rulesCard [data-profile-command]");
         if (shortcut) return openRulesEditor(shortcut.closest(".rules-group").querySelector("[data-rules-edit]"), shortcut);
         const button = event.target.closest("[data-rules-edit]");
@@ -205,11 +279,22 @@ async function refreshSavedRules(section, title) {
     }
 
     function isDirty() {
+        if (session.tool) return false;
         return session.history.current.draft !== session.initial ||
             session.history.current.dietary !== session.initialProfiles;
     }
 
     function syncControls() {
+        if (session.tool) {
+            const busy=Boolean(session.guide?.busy());
+            fields.inert=busy;
+            form.setAttribute("aria-busy",String(busy));
+            save.hidden=true;
+            form.querySelector("[role=group]").hidden=true;
+            cancel.setAttribute("aria-label","Cancel");
+            form.querySelectorAll("[data-close-rules]").forEach(b=>b.disabled=busy);
+            return;
+        }
         if (!session.history) return;
         const {history, guide} = session;
         const busy = session.busy || guide?.busy() || false;
@@ -256,6 +341,7 @@ async function refreshSavedRules(section, title) {
     }
 
     function move(direction) {
+        if (session.tool) return;
         const entry = session.history.next(direction);
         if (session.busy || session.guide?.active() || session.profiles?.active() || !session.history.move(direction)) return;
         const scroll = fields.scrollTop;
@@ -329,6 +415,7 @@ async function refreshSavedRules(section, title) {
         if (event.target === dialog && backdropDown) return closeRulesEditor();
         const button = event.target.closest("button");
         if (!button) return;
+        if (button.dataset.profileCommand==="back" && session.tool && session.tool.command!=="profiles") return finish();
         if (button.dataset.profileCommand) return session.profiles.command(button.dataset.profileCommand,button.dataset.target);
         if (button === primary) return session.guide?.submit();
         if (button.hasAttribute("data-close-rules")) return closeRulesEditor();
@@ -635,7 +722,7 @@ async function refreshSavedRules(section, title) {
 
     async function saveRulesEditor(event, eligibility = []) {
         event?.preventDefault();
-        if (!session || session.busy || session.guide?.active() || session.profiles?.active()) return;
+        if (!session || session.tool || session.busy || session.guide?.active() || session.profiles?.active()) return;
         record("Edit rule");
         if (save.disabled) return;
         const {section, title} = session;

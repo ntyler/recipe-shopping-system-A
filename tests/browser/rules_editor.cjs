@@ -19,7 +19,8 @@ const { screens } = JSON.parse(fs.readFileSync(0, "utf8"));
         await page.route("**/*", async route => {
             const request = route.request();
             const {origin, pathname} = new URL(request.url());
-            if (pathname === "/static/js/firebase-auth.js")
+            // Exercise the legacy dialog on its fallback path when the enhanced workspace cannot load.
+            if (pathname === "/static/js/firebase-auth.js" || pathname === "/static/js/dietary-table.js")
                 return route.fulfill({contentType:"text/javascript", body:""});
             if (origin !== base) return route.fulfill({status:200,body:""});
             if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
@@ -182,10 +183,8 @@ const { screens } = JSON.parse(fs.readFileSync(0, "utf8"));
             assert.equal(writes.length,count+1);
             assert.ok(Math.abs(await top() - scroll) <= 1,"scroll changed after saving "+key);
             if (key === "food_restrictions") {
-                await page.locator("#rulesCard [data-profile-view=profiles]").click();
-                await page.locator("#rulesCard [data-expand=all]").click();
-            }
-            assert.ok((await page.locator("#rulesCard").innerText()).includes(updated));
+                assert.ok((await page.locator("#rulesEditorData").textContent()).includes(updated));
+            } else assert.ok((await page.locator("#rulesCard").innerText()).includes(updated));
             await open(key,title);
             assert.equal(await field.inputValue(),updated);
             await dialog.locator(".rules-editor-close").click();

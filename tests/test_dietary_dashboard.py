@@ -30,6 +30,26 @@ def test_editable_food_table(rules_app, client):
     assert {p["id"] for p in saved["dietary"]["profiles"] if rid in p["rule_ids"]} == {shared["id"], private["id"]}
 
 
+def test_shared_dietary_workspace(rules_app, client):
+    doc = draft(client)
+    rid = doc["dietary"]["rows"]["avoid"][0]["id"]
+    for name in ("Additives", "Label checks"):
+        add_profile(doc, rid, name, "Dietary preference")
+    assert save(client, doc).status_code == 200
+    scenario = Path(__file__).with_name("browser") / "dietary_dashboard.cjs"
+    result = run_browser(rules_app, scenario.read_text(encoding="utf-8"),
+                         {"workspace": rid, "screens": os.getenv("RULES_QA")})
+    assert result == {"errors": [], "writes": ["/api/food_rules/suggest", "/api/food_rules"]}
+    saved = draft(client)
+    assert saved["food_rules"]["review"] == [dict(label="Check acidity", terms=["citric acid"])]
+    assert saved["dietary"]["rows"]["review"][0]["id"] == rid
+    profiles = saved["dietary"]["profiles"]
+    assert [p["id"] for p in profiles] == [p["id"] for p in doc["dietary"]["profiles"]]
+    assert all(p["rule_ids"] == [rid] for p in profiles)
+    assert saved["food_rules"]["prefer"] == [dict(label="No dyes", terms=["red 40"])]
+    assert len(saved["food_rules"]["avoid"]) == len(doc["food_rules"]["avoid"]) - 1
+
+
 @pytest.mark.parametrize("size", [0, 500])
 def test_dashboard_size(rules_app, client, size):
     doc = draft(client)

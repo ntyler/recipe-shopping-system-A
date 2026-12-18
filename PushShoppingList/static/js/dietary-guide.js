@@ -1,5 +1,5 @@
 // Intake and suggestions live only in this editor instance, outside draft history.
-function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, collect, apply, sync, message, previewSuggestions}) {
+function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, collect, apply, sync, message, previewSuggestions, category="", profile=""}) {
     const find = selector => root.querySelector(selector);
     const button = (action, text, extra = "") =>
         `<button type="button" data-guide-action="${action}" ${extra}>${text}</button>`;
@@ -57,7 +57,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             </details></div>`);
     }
 
-    function begin(text, target = "") {
+    function begin(text, target = category) {
         text = text.trim();
         if (!text) {
             message("Enter a preference first.", true);
@@ -124,7 +124,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
         const categories = Object.fromEntries(Object.entries(dietarySections).map(([k,v])=>[k,v[0]]));
         screen("review", `<h3 tabindex="-1">Review Dietary Suggestions</h3>
             <p>${preview.used_ai ? "Apply checked suggestions to your draft." : "Guidance only · No AI request was needed."}
-                Choose <strong>Save Changes</strong> in the editor to activate them.</p>
+                Choose <strong>Save Changes</strong> to activate them.</p>
             ${entries.map(({text, answer},i) => {
                 const {note, source, kind} = preview.entries[i];
                 return `<div class="diet-context"><strong>${escapeHtml(text)}</strong> · ${escapeHtml(kind)}
@@ -145,7 +145,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
                 return `<article class="diet-entry" data-card="${i}">
                     <div class="diet-line">${checkbox("selected",escapeHtml(entries[item.index].text), `aria-describedby="dietImpact${i}"`)}
                         ${button("delete","Remove", 'aria-label="Remove suggestion '+ (i+1) +'"')}</div>
-                    <div class="diet-pair"><label>Category<select data-category>${options(categories,item.category)}</select></label>
+                    <div class="diet-pair"><label>Category<select data-category>${options(categories,preview.entries[item.index].medical ? "review" : category || item.category)}</select></label>
                         <label>Label<input type="text" data-label maxlength="120" value="${escapeAttribute(item.label)}"></label></div>
                     <label>Matching terms · Separate with commas<textarea data-terms rows="2">${escapeHtml(item.terms.join(", "))}</textarea></label>
                     <div class="diet-impact" data-impact id="dietImpact${i}">
@@ -163,6 +163,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             <div class="diet-actions">${button("back","Edit answers")}${preview.used_ai ? button("generate","Regenerate Suggestions") : ""}
             </div>
             ${notice}`);
+        if (profile) for (const select of root.querySelectorAll("[data-destination-profile]")) select.value=profile;
         checkSelection();
     }
 

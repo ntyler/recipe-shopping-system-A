@@ -349,7 +349,7 @@ function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, can
                 <div class="org-line">${button("rule","Review Rule",`data-id="${note.r.id}"`)}
                 ${note.duplicate ? button("merge","Merge Duplicate") : ""}
                 ${button("keep","Keep Existing")}${button("dismiss","Dismiss Suggestion")}</div></div>`).join("")}</details>` : ""}
-            <p>Checked links will appear in the draft. Uncheck an existing link to remove it. Changes require Save Changes in the editor.</p>
+            <p>Checked links will appear in the draft. Uncheck an existing link to remove it. Choose Save Changes in Food Restriction Rules to keep your changes.</p>
             ${groups.map(p=>groupView(p,plan,openGroups.has(p.id))).join("")}
             ${unlisted.length ? `<details open class="org-box"><summary>Unassigned rules</summary>${unlisted.map(r=>rowView(r,null,plan)).join("")}</details>` : ""}
             ${impact(plan)}`, button("setup","Edit scope")+button("regenerate","Regenerate Suggestions")+action("apply","Apply Selected Changes"));

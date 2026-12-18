@@ -18,7 +18,9 @@
             </div>
             <p>Manage your dietary profiles, ingredient restrictions, and shopping preferences.</p>
         </div>
-        <div class="fd-actions">
+        <div class="fd-actions fd-tools">
+            <button type="button" class="rules-edit-btn" data-add-rule hidden>＋ Add Rule</button>
+            <button type="button" class="rules-edit-btn" data-ask hidden aria-haspopup="dialog">✧ Ask AI</button>
             <span class="organize-trigger" data-dp-tip="organizer" aria-description="{{ help }}" {% if not available %}tabindex="0"{% endif %}>
                 <button type="button" class="rules-edit-btn" data-profile-command="organize" aria-haspopup="dialog"
                         aria-description="{{ help }}" {% if not available %}disabled{% endif %}>
@@ -29,6 +31,8 @@
             <button type="button" class="rules-edit-btn" data-profile-command="new" aria-haspopup="dialog" aria-controls="rulesEditorModal">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg> New Dietary Profile
             </button>
+            <button type="button" class="rules-edit-btn" data-profiles hidden aria-haspopup="dialog">Manage Dietary Profiles</button>
+            {# The legacy editor remains available if the workspace script fails to load. #}
             {{ rules_edit("food_restrictions", "Food Restriction Rules") }}
         </div>
     </div>
@@ -78,15 +82,13 @@
         </div>
     </div>
     <div class="fd-result" role="status"></div>
-    {% if not dietary.profiles and available %}
-    <p class="fd-empty-profiles">You haven't created any dietary profiles yet. Choose <b>New Dietary Profile</b> to group related rules, or keep them independent.</p>
-    {% endif %}
+    <p class="fd-empty-profiles" hidden>You haven't created any dietary profiles yet. Choose <b>New Dietary Profile</b> to group related rules, or keep them independent.</p>
     <div class="fd-draft" hidden>
         <span role="status"></span>
         <div class="fd-actions">
             <button type="button" data-table-action="undo">Undo</button>
             <button type="button" data-table-action="redo">Redo</button>
-            <button type="button" data-table-action="discard">Discard</button>
+            <button type="button" data-table-action="discard">Discard Changes</button>
             <button type="button" data-table-action="save">Save Changes</button>
         </div>
     </div>
