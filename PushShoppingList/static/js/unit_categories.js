@@ -13,13 +13,9 @@
         const reassign = form.querySelector('#unitCategoryReassign');
         const managerList = manager.querySelector('[data-category-manager-list]');
         const managerStatus = manager.querySelector('[data-category-manager-status]');
-        const menu = document.createElement('div');
-        menu.id = 'unitCategoryMenu'; menu.className = 'unit-category-menu';
-        menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Category');
-        menu.setAttribute('popover', 'manual');
-        root.append(menu);
-        let trigger = null, origin = null, editorReturn = null, managerReturn = null;
-        let mode = 'add', editingId = '', pending = false, typeahead = '', typedAt = 0;
+        const dropdown = createMasterDataDropdown({root, id: 'unitCategoryMenu'});
+        let origin = null, editorReturn = null, managerReturn = null;
+        let mode = 'add', editingId = '', pending = false;
         for (const dialog of [editor, manager]) {
             dialog.addEventListener('keydown', event => {
                 if (event.key !== 'Tab') return;
@@ -42,50 +38,9 @@
             control.title = control.textContent;
             control.setAttribute('aria-label', `${control.dataset.categoryLabel}: ${control.textContent}`);
         };
-        const closeMenu = (restore = true) => {
-            if (!trigger) return;
-            const previous = trigger;
-            menu.hidePopover(); previous.setAttribute('aria-expanded', 'false'); trigger = null;
-            if (restore) previous.focus({preventScroll: true});
-        };
         const choose = (control, value) => {
             control.value = value; refresh(control);
             control.dispatchEvent(new Event('change', {bubbles: true}));
-        };
-        const focusMenuItem = item => {
-            item.focus({preventScroll: true});
-            // Reveal keyboard focus inside a long menu without scrolling the unit draft.
-            const bounds = menu.getBoundingClientRect(), rect = item.getBoundingClientRect();
-            const top = bounds.top + menu.clientTop, bottom = top + menu.clientHeight;
-            if (rect.top < top) menu.scrollTop -= top - rect.top;
-            else if (rect.bottom > bottom) menu.scrollTop += rect.bottom - bottom;
-        };
-        const openMenu = control => {
-            if (control.disabled || pending) return;
-            if (trigger === control) { closeMenu(); return; }
-            closeMenu(false); trigger = control; origin = control; typeahead = ''; typedAt = 0;
-            menu.replaceChildren();
-            categories().forEach(category => {
-                const item = button(category.label, () => { choose(control, category.key); closeMenu(); });
-                item.setAttribute('role', 'menuitemradio');
-                item.setAttribute('aria-checked', String(category.key === control.value));
-                item.dataset.categoryId = category.key;
-                item.tabIndex = -1; menu.append(item);
-            });
-            const separator = document.createElement('div'); separator.setAttribute('role', 'separator'); menu.append(separator);
-            for (const [label, action] of [['+ Add category', () => openEditor('add')], ['Manage categories…', openManager]]) {
-                const item = button(label, () => { closeMenu(); action(); });
-                item.setAttribute('role', 'menuitem'); item.setAttribute('aria-haspopup', 'dialog');
-                item.tabIndex = -1; menu.append(item);
-            }
-            control.setAttribute('aria-expanded', 'true');
-            menu.showPopover();
-            const rect = control.getBoundingClientRect();
-            menu.style.maxHeight = `${Math.max(160, Math.min(400, innerHeight - 24))}px`;
-            const bounds = menu.getBoundingClientRect();
-            menu.style.left = `${Math.max(12, Math.min(rect.left, innerWidth - bounds.width - 12))}px`;
-            menu.style.top = `${Math.max(12, Math.min(rect.bottom + 4, innerHeight - bounds.height - 12))}px`;
-            focusMenuItem(menu.querySelector('[aria-checked="true"]') || menu.querySelector('button'));
         };
         const enhance = control => {
             if (control.tagName === 'SELECT') {
@@ -99,41 +54,14 @@
                 (control.getAttribute('aria-labelledby') || '').split(' ').map(id => document.getElementById(id)?.textContent || '').join(' ').trim() || 'Category';
             control.removeAttribute('aria-labelledby');
             control.classList.add('unit-category-picker');
-            control.setAttribute('aria-haspopup', 'menu'); control.setAttribute('aria-expanded', 'false');
-            control.setAttribute('aria-controls', menu.id);
-            control.addEventListener('click', () => openMenu(control));
-            control.addEventListener('keydown', event => {
-                if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
-                    event.preventDefault(); event.stopPropagation(); openMenu(control);
-                }
+            dropdown.bind(control, {
+                label: 'Category', options: categories, valueKey: 'categoryId', disabled: () => pending,
+                onOpen: picker => { origin = picker; },
+                select: value => choose(control, value),
+                actions: [['+ Add category', () => openEditor('add')], ['Manage categories…', openManager]]
             });
             refresh(control); return control;
         };
-        menu.addEventListener('keydown', event => {
-            const items = [...menu.querySelectorAll('button')], index = items.indexOf(document.activeElement);
-            if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(); return; }
-            if (event.key === 'Tab') { closeMenu(); return; }
-            let next;
-            if (event.key === 'Home') next = 0;
-            else if (event.key === 'End') next = items.length - 1;
-            else if (event.key === 'ArrowDown') next = (index + 1) % items.length;
-            else if (event.key === 'ArrowUp') next = (index - 1 + items.length) % items.length;
-            else if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
-                typeahead = Date.now() - typedAt > 700 ? event.key : typeahead + event.key; typedAt = Date.now();
-                next = items.findIndex(item => item.textContent.toLocaleLowerCase().startsWith(typeahead.toLocaleLowerCase()));
-            }
-            if (next !== undefined) {
-                event.preventDefault(); event.stopPropagation();
-                if (next >= 0) focusMenuItem(items[next]);
-            }
-        });
-        document.addEventListener('pointerdown', event => {
-            if (trigger && !menu.contains(event.target) && event.target !== trigger) closeMenu(false);
-        });
-        document.addEventListener('focusin', event => {
-            if (trigger && !menu.contains(event.target) && event.target !== trigger) closeMenu(false);
-        });
-        window.addEventListener('resize', () => closeMenu());
 
         const fieldError = (field, message) => {
             const output = form.querySelector(field === name ? '#unitCategoryNameError' : '#unitCategoryDescriptionError');
@@ -278,6 +206,6 @@
         manager.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
         manager.addEventListener('close', () => managerReturn?.focus({preventScroll: true}));
         manager.querySelector('[data-category-manager-add]').addEventListener('click', () => openEditor('add'));
-        return {enhance, refresh, openMenu, refreshAll: () => root.querySelectorAll('[data-category-picker]').forEach(refresh)};
+        return {enhance, refresh, openMenu: dropdown.open, refreshAll: () => root.querySelectorAll('[data-category-picker]').forEach(refresh)};
     };
 }());

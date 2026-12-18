@@ -29,7 +29,7 @@
             const {statuses}=await healthReviewRequest("statuses");
             if (!statuses) throw new Error("Review status unavailable.");
             data.reviews=statuses;
-            if (field("review").value && !dialog.open && !busy && !dirty() && !popupAnchor &&
+            if (field("review").value && !find('dialog[open]') && !busy && !dirty() && !popupAnchor &&
                 !body.contains(document.activeElement) && !namesPanel.matches(":popover-open")) render();
             else for (const row of body.rows) {
                 const entry=existing(row.dataset.id);
@@ -38,7 +38,7 @@
         } catch { notify("Reload the library to see updated review statuses."); }
     }
     createReviewBatch(page,data,refreshReviews);
-    let current = 1, draft, original, busy = false, scan = "", categories, checks;
+    let current = 1, draft, original, busy = false, scan = "", checks;
     const missing = value => !value?.trim();
     const trusted = url => /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*(?:nih\.gov|medlineplus\.gov|cdc\.gov|fda\.gov)\/[\w./%~-]*$/i.test(url) &&
         URL.canParse(url);
@@ -87,10 +87,8 @@
         find(".hc-checks").innerHTML = Object.entries(checks).map(([code,[label,results]]) =>
             `<button type="button" data-scan="${code}">${label}<b>${results.size}</b></button>`).join("");
         const selected = field("category").value;
-        const values = new Map([...data.categories,...data.records.map(r=>r.category)].filter(Boolean).map(v=>[key(v),v]));
-        categories = [...values.values()].sort((a,b)=>a.localeCompare(b));
-        field("category").replaceChildren(new Option("All Categories",""), ...categories.map(v=>new Option(v,key(v))));
-        field("category").value = values.has(selected)?selected:"";
+        field("category").replaceChildren(new Option("All Categories",""), ...data.categories.map(c=>new Option(c.name,key(c.name))));
+        field("category").value = data.categories.some(c=>key(c.name)===selected)?selected:"";
     }
 
     function results() {
@@ -109,9 +107,9 @@
             return compare(a,b);
         });
     }
-    const labels = [...page.querySelectorAll("thead th")].map(th=>th.textContent);
+    const labels = [...page.querySelectorAll(".hc-table thead th")].map(th=>th.textContent);
     const tagLabels = {aliases:"alias", abbreviations:"abbreviation"};
-    const more = find("#hcMore"), choices = find("#hcCategories");
+    const more = find("#hcMore");
     const namesPanel=find("#hcNames"), namesEditor=MasterDataAliasEditor.create(namesPanel);
     let editing, popupAnchor, initialText, dialogChanged = false;
     // Metadata keys can arrive in a different order after a reload.
@@ -146,27 +144,133 @@
             </div>
         </div>`;
     }
-    function inlineText(row,name,label,placeholder) {
-        const combo=name==="category";
-        return `<label class="hc-inline ${combo?"hc-category":"hc-name"}">
-            <span aria-hidden="true">${esc(row[name] || placeholder)}</span>
-            <input name="${name}" value="${attr(row[name])}" placeholder="${placeholder}" autocomplete="off"
-                aria-label="${label}" maxlength="${combo?60:80}" required
-                ${combo?'role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="hcCategories"':""}>
-        </label>`;
+
+    const dropdown = createMasterDataDropdown({root:page, id:"hcLibraryMenu"});
+    const filterButtons = new Map();
+    function syncFilters() {
+        for (const [select, button] of filterButtons) {
+            button.value = select.value;
+            button.textContent = select.selectedOptions[0]?.textContent || "";
+            button.title = button.textContent;
+            button.setAttribute("aria-label", button.dataset.label + ", " + button.textContent);
+        }
+    }
+    // Keep native values and form reset semantics. Only the menu buttons are interactive.
+    for (const select of filters.querySelectorAll("select")) {
+        const button = document.createElement("button");
+        const label = select.closest("label");
+        button.dataset.label = label.firstChild.textContent.trim();
+        button.id = "hcFilter-" + select.name;
+        button.className = "hc-select";
+        label.htmlFor = button.id;
+        select.hidden = true;
+        select.after(button);
+        filterButtons.set(select, button);
+        dropdown.bind(button, {
+            label:button.dataset.label,
+            options:()=>[...select.options].map(option=>({key:option.value, label:option.textContent})),
+            select:value=>{
+                select.value = value;
+                select.dispatchEvent(new Event("change", {bubbles:true}));
+            }
+        });
+    }
+    const categoryManager = createConditionCategories({
+        page, data, dropdown,
+        usesDraft:label=>[draft,openingDraft].some(row=>row && key(row.category)===key(label)),
+        apply:applyCategoryChange,
+        select:(control, value)=>{
+            // Never discard a different row's pending draft to select a new category.
+            if (dialog.open || !dirty() || control.closest("tr")===editing) choose(control,value);
+        },
+        restore:(control, changed)=>{
+            if (!changed || dialog.open) return control.focus({preventScroll:true});
+            const id=control.closest("tr").dataset.id;
+            render();
+            (find(`tr[data-id="${id}"] [name=category]`) || filterButtons.get(field("category"))).focus({preventScroll:true});
+        }
+    });
+    function showChoice(control) {
+        const label = control.name==="kind" ? "Condition type" : "Category";
+        control.textContent = control.value || "Choose category";
+        control.title = control.textContent;
+        control.setAttribute("aria-label", label + ", " + control.textContent);
+    }
+    function choose(control, value) {
+        control.value=value;
+        if (dialog.contains(control)) refreshDetails();
+        else update(control);
+        showChoice(control);
+    }
+    function bindChoices(container) {
+        for (const control of container.querySelectorAll(".hc-select")) {
+            const category = control.name==="category";
+            showChoice(control);
+            dropdown.bind(control,{
+                label:category?"Category":"Condition type",
+                onOpen:()=>{ closePopup(); namesEditor.close(); },
+                options:()=>{
+                    const labels = category ? data.categories.map(c=>c.name) : kinds;
+                    // A proposed category can be temporarily present only in an AI draft.
+                    if (category && control.value && !labels.includes(control.value)) labels.push(control.value);
+                    return labels.map(label=>({key:label,label}));
+                },
+                select:value=>choose(control,value),
+                pinActions:true, actions:category?categoryManager.actions(control):[]
+            });
+        }
+    }
+    function setRegistry(result) {
+        data.revision=result.revision;
+        data.categories=result.categories;
+        data.category_revision=result.category_revision;
+    }
+    function announceLibraryChange() {
+        if (typeof BroadcastChannel!=="undefined") {
+            const channel=new BroadcastChannel("pantry-condition-library");
+            channel.postMessage("refresh");
+            channel.close();
+        }
+    }
+    function applyCategoryChange(result) {
+        const {previous,name,changed} = result;
+        const activeFilter = field("category").value;
+        setRegistry(result);
+        for (const row of changed) Object.assign(existing(row.id),row);
+        // Keep pending edits separate from saved rows, including the dialog's Cancel baseline.
+        if (previous) {
+            for (const row of [draft,openingDraft,openingSnapshot]) {
+                if (!row) continue;
+                if (key(row.category)===key(previous)) row.category=name || "";
+                if (row.id) row.updated_at=existing(row.id).updated_at;
+            }
+        }
+        audit();
+        if (previous && activeFilter===key(previous)) field("category").value=name?key(name):"";
+        syncFilters();
+        if (dialog.open) {
+            categoryChanged = true;
+            detail("category").value=draft.category;
+            refreshDetails();
+        }
+        announceLibraryChange();
+        if (changed.length) refreshReviews();
+    }
+
+    function choice(row,name) {
+        return `<button type="button" name="${name}" class="hc-select" value="${attr(row[name])}"></button>`;
     }
     function display(row) {
         const title=attr(row.name || "new condition");
         const issue=scan && checks[scan][1].get(row.id);
         const cells=[
-            inlineText(row,"name","Health condition name","Condition name")+
+            `<label class="hc-inline hc-name"><span aria-hidden="true">${esc(row.name || "Condition name")}</span>
+                    <input name="name" value="${attr(row.name)}" placeholder="Condition name" autocomplete="off"
+                        aria-label="Health condition name" maxlength="80" required></label>`+
                 (row.active?"":'<span class="hc-archived">Archived</span>')+
                 (issue?`<small class="hc-issue">${esc(issue)}</small>`:""),
             tags(row,"aliases"), tags(row,"abbreviations"),
-            inlineText(row,"category","Condition category","Choose or type"),
-            `<label class="hc-inline hc-kind"><span aria-hidden="true">${esc(row.kind)}</span>
-                <select name="kind" aria-label="Condition type">${kinds.map(k=>`<option ${k===row.kind?"selected":""}>${esc(k)}</option>`).join("")}</select>
-            </label>`,
+            choice(row,"category"), choice(row,"kind"),
             `<div class="unit-master-aliases hc-refs">
                 <button type="button" class="hc-link" data-details="references" aria-label="${countRefs(row.references.length)} for ${title}">${countRefs(row.references.length)}</button>
                 ${row.references.length<6?plus("new-ref","Add reference"):""}
@@ -180,6 +284,8 @@
             ${cells.map((cell,i)=>`<td data-label="${labels[i]}">${cell}</td>`).join("")}</tr>`;
     }
     function render(reveal) {
+        dropdown.close(false);
+        syncFilters();
         closePopup();
         namesEditor.close();
         if (!dirty()) draft=original=null;
@@ -192,6 +298,7 @@
         const pinned = draft && !visible.some(r=>r.id===draft.id);
         if (pinned) visible.unshift(draft);
         body.innerHTML = visible.map(row=>display(row.id===draft?.id?draft:row)).join("");
+        bindChoices(body);
         editing=draft && [...body.rows].find(row=>row.dataset.id===draft.id);
         if (pinned) editing.setAttribute("data-pinned","");
         if (editing) sync();
@@ -200,6 +307,7 @@
             "No conditions match your filters. Clear filters to see all records.";
         find("[data-count]").textContent = rows.length===1 ? "Showing 1 health condition" :
             `Showing ${rows.length?start+1:0}–${Math.min(rows.length,start+limit)} of ${rows.length} health conditions`;
+        find(".master-data-pagination").hidden=pages===1;
         find("[data-page]").textContent = `Page ${current} of ${pages}`;
         find("[data-prev]").disabled = busy || current===1;
         find("[data-next]").disabled = busy || current===pages;
@@ -217,7 +325,10 @@
         if (dirty()) {
             if (!window.confirm("Discard unsaved changes to this condition?")) return false;
             if (editing.hasAttribute("data-pinned")) editing.remove();
-            else editing.outerHTML=display(original);
+            else {
+                editing.outerHTML=display(original);
+                bindChoices(find(`tr[data-id="${original.id}"]`));
+            }
         }
         namesEditor.close();
         editing=row;
@@ -323,72 +434,29 @@
         });
     }
 
-    // Both menus use the same viewport-aware placement as Equipment's alias editor.
     function positionPopup() {
-        if (!popupAnchor) return;
-        const menu=popupAnchor.name==="category"?choices:more;
-        MasterDataAliasEditor.positionPopover(menu,popupAnchor);
+        if (popupAnchor) MasterDataAliasEditor.positionPopover(more,popupAnchor);
     }
     function closePopup() {
-        if (!popupAnchor) return;
-        popupAnchor.setAttribute("aria-expanded","false");
-        popupAnchor.removeAttribute("aria-activedescendant");
+        popupAnchor?.setAttribute("aria-expanded","false");
         popupAnchor=null;
-        for (const menu of [more,choices]) if (menu.matches(":popover-open")) menu.hidePopover();
+        if (more.matches(":popover-open")) more.hidePopover();
     }
     function showPopup(menu,anchor) {
-        if (popupAnchor!==anchor) closePopup();
+        closePopup();
         popupAnchor=anchor;
         anchor.setAttribute("aria-expanded","true");
-        if (!menu.matches(":popover-open")) menu.showPopover();
+        menu.showPopover();
         positionPopup();
     }
-    for (const menu of [more,choices]) menu.addEventListener("beforetoggle",e=>{
-        if (e.newState==="closed" && popupAnchor) {
-            popupAnchor.setAttribute("aria-expanded","false");
-            popupAnchor.removeAttribute("aria-activedescendant");
+    more.addEventListener("beforetoggle",e=>{
+        if (e.newState==="closed") {
+            popupAnchor?.setAttribute("aria-expanded","false");
             popupAnchor=null;
         }
     });
     window.addEventListener("resize",positionPopup);
     document.addEventListener("scroll",positionPopup,true);
-    function suggestCategories(input, all=false) {
-        const value=input.value.trim(), q=key(value);
-        const matches=categories.filter(c=>all || key(c).includes(q));
-        const create=q && validText(value,60) && !categories.some(c=>key(c)===q);
-        if (create) matches.push(value);
-        if (!matches.length) return closePopup();
-        choices.innerHTML=matches.map((c,i)=>`<div id="hcOption${i}" role="option" data-value="${attr(c)}"
-            aria-selected="false">${create && c===value?"Create “"+esc(c)+"”":esc(c)}</div>`).join("");
-        input.removeAttribute("aria-activedescendant");
-        showPopup(choices,input);
-    }
-    function chooseCategory(value) {
-        const input=popupAnchor;
-        closePopup();
-        input.value=value;
-        input.blur();
-    }
-    choices.onmousedown=e=>e.preventDefault();
-    choices.onclick=e=>{
-        const option=e.target.closest("[role=option]");
-        if (option && popupAnchor) chooseCategory(option.dataset.value);
-    };
-    function categoryKeys(input,e) {
-        if (!popupAnchor) suggestCategories(input,true);
-        const options=[...choices.children], selected=choices.querySelector('[aria-selected="true"]');
-        if (!options.length || popupAnchor!==input) return;
-        if (e.key==="Enter") {
-            chooseCategory(selected?.dataset.value ?? input.value);
-            return;
-        }
-        const next=e.key==="ArrowDown"?options.indexOf(selected)+1:selected?options.indexOf(selected)-1:options.length-1;
-        const option=options[(next+options.length)%options.length];
-        if (selected) selected.setAttribute("aria-selected","false");
-        option.setAttribute("aria-selected","true");
-        input.setAttribute("aria-activedescendant",option.id);
-        option.scrollIntoView({block:"nearest"});
-    }
     const availability=find("#hcAvailability");
     const availabilityItem=more.querySelector("[data-availability]");
     const confirmAvailability=availability.querySelector("[data-confirm-availability]");
@@ -433,7 +501,8 @@
     const refs=createConditionReferences(dialog,{trusted,validText,today,refresh:refreshDetails});
     const reviews=createConditionReviews(dialog,{refs,data,current:()=>draft,refresh:refreshDetails,
         redrawTags:name=>inside(`[data-field="${name}"]`).innerHTML=tags(draft,name)});
-    let openingDraft, openingValues, activeTab, backdropDown;
+    let openingDraft, openingSnapshot, activeTab, backdropDown, categoryChanged;
+    bindChoices(dialog);
 
     function selectTab(name) {
         activeTab=name;
@@ -473,6 +542,8 @@
     window.visualViewport?.addEventListener("scroll",fitViewport);
 
     function refreshDetails() {
+        showChoice(detail("category"));
+        showChoice(detail("kind"));
         for (const name of ["name","category","kind","description"]) draft[name]=detail(name).value.trim();
         draft.reviewed_at=detail("reviewed_at").value || null;
         const {references,metadata,error}=refs.collect();
@@ -512,8 +583,8 @@
         if (message.textContent!==problem) message.textContent=problem;
         inside("[type=submit]").disabled=!!(failure || error);
         const values=editableValues(draft);
-        openingValues ??= values;
-        dialogChanged=openingValues!==values;
+        openingSnapshot ??= structuredClone(draft);
+        dialogChanged=editableValues(openingSnapshot)!==values;
         inside("[data-unsaved]").hidden=!dialogChanged;
         reviews.refresh();
     }
@@ -522,7 +593,8 @@
         closePopup();
         openingDraft=draft;
         draft=structuredClone(openingDraft);
-        openingValues=null;
+        openingSnapshot=null;
+        categoryChanged=false;
         for (const name of ["name","category","kind","description","reviewed_at"]) detail(name).value=draft[name] || "";
         detail("reviewed_at").max=today;
         for (const name of ["aliases","abbreviations"]) inside(`[data-field="${name}"]`).innerHTML=tags(draft,name);
@@ -532,7 +604,7 @@
         selectTab(info.open?"info":section==="description"?"condition":"sources");
         refreshDetails();
         // A native modal makes external popovers inert, so host the shared picker here.
-        dialog.append(choices,namesPanel);
+        dialog.append(namesPanel);
         dialog.showModal();
         reviews.load();
         fitViewport();
@@ -544,11 +616,13 @@
     function closeDetails(apply=false) {
         namesEditor.close();
         if (!apply) draft=openingDraft;
-        openingDraft=null;
+        openingDraft=openingSnapshot=null;
         dialogChanged=false;
         closePopup();
-        page.append(choices,namesPanel);
+        page.append(namesPanel);
+        dropdown.close(false);
         dialog.close();
+        if (!apply && categoryChanged) render();
         refreshReviews();
         if (apply) {
             const rowId=draft.id;
@@ -575,23 +649,9 @@
         refreshDetails();
         if (!inside("[type=submit]").disabled) closeDetails(true);
     };
-    dialog.oninput=e=>{
-        if (e.isComposing) return;
-        if (e.target.name==="category") suggestCategories(e.target);
-        refreshDetails();
-    };
-    dialog.addEventListener("focusout",e=>{
-        if (!dialog.open) return;
-        const input=e.target;
-        if (input.name==="category") {
-            closePopup();
-            input.value=categories.find(c=>key(c)===key(input.value)) || input.value.trim();
-            refreshDetails();
-        }
-    });
+    dialog.oninput=e=>{ if (!e.isComposing) refreshDetails(); };
     dialog.onclick=e=>{
         if (backdropDown && outside(e)) return dismiss();
-        if (e.target.name==="category") suggestCategories(e.target,true);
         const button=e.target.closest("[data-tags] button");
         if (button) {
             const group=button.closest("[data-tags]");
@@ -610,7 +670,7 @@
     }
     function validateCondition() {
         if (!validText(draft.name,80)) return ["name","Enter a valid health condition name."];
-        if (!validText(draft.category,60)) return ["category","Choose or enter a valid category."];
+        if (!validText(draft.category,60)) return ["category","Choose a valid category."];
         const seen=new Set();
         for (const fieldName of ["name","aliases","abbreviations"]) {
             const entries=fieldName==="name"?[draft.name]:draft[fieldName];
@@ -645,7 +705,7 @@
         try {
             const response=await fetch("/api/master-data/health-conditions",{
                 method:"POST",headers:{"Content-Type":"application/json"},
-                body:JSON.stringify({record:draft,revision:data.revision,draft_key:draft.draftKey})
+                body:JSON.stringify({record:draft,revision:data.revision,category_revision:data.category_revision,draft_key:draft.draftKey})
             });
             result=await response.json();
             if (!response.ok || !result.record) result={error:result.error || "Unable to save. Check your access.",field:result.field};
@@ -673,13 +733,9 @@
         }
         if (original) data.records[data.records.indexOf(original)]=result.record;
         else data.records.push(result.record);
-        data.revision=result.revision;
+        setRegistry(result);
         refreshReviews();
-        if (typeof BroadcastChannel!=="undefined") {
-            const channel=new BroadcastChannel("pantry-condition-library");
-            channel.postMessage("refresh");
-            channel.close();
-        }
+        announceLibraryChange();
         draft=original=null;
         audit();
         const visible=render(result.record.id);
@@ -739,28 +795,17 @@
         const el=e.target;
         if (!el.name || e.isComposing) return;
         update(el);
-        if (el.name==="category" && el.closest("tr")===editing) suggestCategories(el);
     };
     body.addEventListener("focusout",e=>{
         const el=e.target;
-        if (el===popupAnchor && el.name==="category") closePopup();
         if (el.matches(".hc-inline input")) {
-            const canonical=el.name==="category" && categories.find(c=>key(c)===key(el.value));
-            el.value=canonical || el.value.trim();
+            el.value=el.value.trim();
             if (el.value!==initialText || (el.closest("tr")===editing && el.value!==draft[el.name])) update(el);
         }
     });
     body.onkeydown=dialog.onkeydown=e=>{
         const el=e.target;
         if (e.isComposing || busy) return;
-        if (el.name==="category" && ["ArrowDown","ArrowUp","Enter"].includes(e.key)) {
-            e.preventDefault();
-            return categoryKeys(el,e);
-        }
-        if (e.key==="Escape" && el===popupAnchor) {
-            e.preventDefault();
-            return closePopup();
-        }
         if (!["Enter","Escape"].includes(e.key)) return;
         if (el.matches(".hc-inline input")) {
             e.preventDefault();
@@ -771,10 +816,7 @@
     body.onclick=e=>{
         if (busy) return;
         const button=e.target.closest("button"), row=e.target.closest("tr");
-        if (!button) {
-            if (e.target.name==="category") suggestCategories(e.target,true);
-            return;
-        }
+        if (!button || button.matches(".hc-select")) return;
         const group=button.closest("[data-tags]");
         if (button.hasAttribute("data-expand")) return editTag(button,group);
         namesEditor.close();

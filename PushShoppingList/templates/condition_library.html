@@ -58,7 +58,7 @@
             </select></label>
             <label>Limit<select name="limit">
                 {% for size in [25,50,100,250] %}<option>{{ size }}</option>{% endfor %}
-                <option value="all">All</option>
+                <option value="all" selected>All</option>
             </select></label>
             <div class="hc-actions">
                 <button type="submit">Apply</button>
@@ -88,7 +88,37 @@
             <p>Needs Review includes entries missing a record or reference review date. Integrity checks cover required fields, identifiers, aliases and trusted URLs.</p>
         </div>
     </details>
-    <div id="hcCategories" class="hc-popup" popover="auto" role="listbox" aria-label="Categories"></div>
+    <dialog id="hcCategoryManager" class="hc-category-dialog" aria-labelledby="hcManagerTitle">
+        <header>
+            <h2 id="hcManagerTitle">Manage categories</h2>
+            <button type="button" data-add-category>+ Add category</button>
+        </header>
+        <p>Counts include active and archived conditions. Category changes take effect immediately.</p>
+        <div class="hc-category-list">
+            <table aria-label="Health condition categories">
+                <thead><tr><th>Category</th><th>Used in</th><th>Actions</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <footer><span role="status"></span><button type="button" data-close-manager autofocus>Done</button></footer>
+    </dialog>
+    <dialog id="hcCategoryEditor" class="hc-category-dialog" aria-labelledby="hcCategoryTitle">
+        <form novalidate>
+            <header><h2 id="hcCategoryTitle">Add category</h2></header>
+            <p id="hcCategoryImpact"></p>
+            <label>Category name
+                <input name="label" maxlength="60" autocomplete="off" aria-describedby="hcCategoryError">
+            </label>
+            <label hidden>Reassign to
+                <button type="button" name="replacement" class="hc-select" aria-describedby="hcCategoryError"></button>
+            </label>
+            <div role="alert" id="hcCategoryError"></div>
+            <footer>
+                <button type="button" data-cancel-category>Cancel</button>
+                <button type="submit" class="hc-primary">Add category</button>
+            </footer>
+        </form>
+    </dialog>
     <div id="hcMore" class="hc-popup" popover="auto" role="group" aria-label="Condition actions">
         <button type="button" data-details="description">View / Edit Details</button>
         <button type="button" data-details="references">Manage References</button>
@@ -119,6 +149,8 @@
 <script type="application/json" id="libraryData">{{ library|tojson }}</script>
 {% endblock %}
 {% block app_scripts %}
+<script src="{{ url_for('static', filename='js/master-data-dropdown.js', v=dropdown_js) }}"></script>
+<script src="{{ url_for('static', filename='js/condition-categories.js', v=categories_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-reviews.js', v=reviews_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-review-batch.js', v=batch_js) }}"></script>
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}"></script>

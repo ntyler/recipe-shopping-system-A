@@ -191,6 +191,8 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
             assert(response.ok()); lastCategory = (await response.json()).category_id;
         }
         await page.reload();
+        // At phone width a reload collapses the row before the name can be edited.
+        await row.locator('[data-unit-row-toggle]').click();
         await row.locator('[data-unit-row-activate="name"]').click(); await name.fill('overflow menu draft');
         await picker.click(); await menu.getByRole('menuitemradio').last().click();
         assert.equal(await value(picker), lastCategory);

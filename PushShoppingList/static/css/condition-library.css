@@ -9,7 +9,7 @@
 .hc-library .master-data-header > :first-child { flex: 1 1 390px; }
 .hc-library .master-data-header p { font-size: 13px; font-weight: 500; }
 .hc-header-actions { display: grid; justify-items: end; }
-.hc-library :is(button,select,textarea,input:not([type=checkbox])) {
+.hc-library :is(button,select,textarea,input:not([type=checkbox])):where(:not(.unit-category-menu *)) {
     display: block;
     width: 100%;
     min-width: 0;
@@ -29,7 +29,7 @@
 }
 .hc-library textarea { height: auto; resize: vertical; }
 .hc-library label { display: grid; min-width: 0; gap: 6px; margin: 0; color: var(--app-muted); font-size: 12px; font-weight: 700; }
-.hc-library button[type] {
+.hc-library button[type]:where(:not(.unit-category-menu *)) {
     width: auto;
     font-weight: 650;
     text-align: center;
@@ -44,10 +44,10 @@
     border-color: var(--app-primary);
     padding-inline: 14px;
 }
-.hc-library button:enabled:hover { border-color: var(--app-primary); color: var(--app-primary-hover); background: var(--app-primary-soft); }
+.hc-library button:enabled:hover:where(:not(.unit-category-menu *)) { border-color: var(--app-primary); color: var(--app-primary-hover); background: var(--app-primary-soft); }
 .hc-library button:disabled { opacity: .55; cursor: default; }
 .hc-library :focus-visible { outline: 2px solid var(--app-primary); outline-offset: 2px; }
-.hc-library :is(input,textarea,select)[aria-invalid=true] { border-color: var(--app-danger); }
+.hc-library :is(input,textarea,select,button)[aria-invalid=true] { border-color: var(--app-danger); }
 .hc-library [role=alert], .hc-issue, .hc-library [data-similar] { color: var(--app-danger); font-weight: 600; overflow-wrap: anywhere; }
 .hc-library small { display: block; margin-top: 5px; }
 .hc-library [role=status] { color: var(--app-primary-hover); overflow-wrap: anywhere; }
@@ -103,20 +103,73 @@
 }
 .hc-library label.hc-name { font-weight: 750; color: var(--app-text-strong); }
 .hc-table .hc-inline span { min-width: 0; overflow-wrap: anywhere; padding: 5px; }
-.hc-table .hc-inline :is(input,select) {
+.hc-table .hc-inline input {
     position: absolute; inset: 0; height: 100%; min-height: 0; padding-inline: 4px;
     opacity: 0; font-weight: inherit;
 }
 .hc-table .hc-inline:has(input:is(:focus,:placeholder-shown,[aria-invalid])) span { visibility: hidden; }
 .hc-table .hc-inline input:is(:focus,:placeholder-shown,[aria-invalid]) { opacity: 1; }
 .hc-table .hc-inline:hover { box-shadow: inset 0 0 0 1px var(--app-border-strong); border-radius: 7px; }
-.hc-library .hc-table select { cursor: pointer; }
-.hc-library .hc-kind:focus-within { border-radius: 7px; outline: 2px solid var(--app-primary); }
-.hc-table :is(.hc-category,.hc-kind) span, .hc-table .hc-category input { padding-right: 18px; }
-.hc-table :is(.hc-category,.hc-kind)::after {
-    content: ""; position: absolute; right: 6px; width: 6px; height: 6px; color: var(--app-muted);
-    border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg);
-    pointer-events: none;
+.hc-library .hc-filters select[hidden], .hc-library .master-data-pagination[hidden],
+.hc-category-dialog label[hidden] { display: none; }
+.hc-library button.hc-select {
+    position: relative; width: 100%; padding-right: 26px; text-align: left;
+    font-weight: 500; min-height: 36px; color: var(--app-text);
+}
+.hc-library button.hc-select::after {
+    content: ""; position: absolute; top: 50%; right: 11px; width: 6px; height: 6px;
+    border: solid var(--app-muted); border-width: 0 1.5px 1.5px 0; transform: translateY(-70%) rotate(45deg);
+}
+.hc-library .hc-table button.hc-select {
+    background: transparent; border-color: transparent; padding: 5px 22px 5px 4px; min-height: 34px;
+}
+.hc-library .hc-editor button.hc-select { font-size: 14px; min-height: 40px; }
+.hc-library button.hc-select:is(:hover,:focus-visible,[aria-expanded=true]) {
+    background: var(--app-primary-soft); border-color: var(--app-primary); color: var(--app-text-strong);
+}
+.hc-library .unit-category-menu { font-size: 13px; line-height: 1.4; }
+.hc-library .unit-category-menu:has(.master-choice-list) { grid-template-rows: minmax(80px,1fr) auto auto auto; }
+.hc-library .master-choice-list { overflow-y: auto; overscroll-behavior: contain; }
+.hc-library .unit-category-menu button { margin: 0; }
+.hc-library .unit-category-menu [role=menuitem] { font-weight: 650; color: var(--app-primary-hover); }
+.hc-library .unit-category-menu [aria-checked=true] { background: var(--app-primary-soft); }
+.hc-library .hc-category-dialog {
+    width: min(660px, 94vw); max-width: 94vw; max-height: 86dvh; padding: 0;
+    box-sizing: border-box; overflow: auto; margin: auto; color: var(--app-text);
+    border: 1px solid var(--app-border-strong); background: var(--app-surface);
+    border-radius: 14px; box-shadow: 0 18px 60px #0005;
+}
+.hc-category-dialog::backdrop { background: rgb(0 0 0 / 58%); backdrop-filter: blur(3px); }
+.hc-library #hcCategoryManager[open] { display: flex; flex-direction: column; }
+.hc-library #hcCategoryEditor { width: min(440px, 94vw); }
+.hc-library .hc-category-dialog :is(header,footer) {
+    justify-content: space-between; padding: 15px 20px; gap: 10px; flex: none;
+}
+.hc-category-dialog h2 { font-size: 18px; margin: 0; color: var(--app-text-strong); }
+.hc-category-dialog p { margin: 0 20px 16px; color: var(--app-muted); font-size: 13px; overflow-wrap: anywhere; }
+.hc-category-dialog footer { border-top: 1px solid var(--app-border); }
+.hc-category-dialog form { margin: 0; }
+.hc-library .hc-category-dialog form footer { justify-content: end; }
+.hc-library .hc-category-dialog form :is(label,[role=alert]) { margin: 0 20px 18px; }
+.hc-library .hc-category-dialog button[data-add-category] {
+    background: var(--app-primary-soft); border-color: var(--app-primary); color: var(--app-primary-hover);
+}
+.hc-category-list { overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--app-border); }
+.hc-category-list table { width: 100%; border-spacing: 0; text-align: left; table-layout: fixed; }
+.hc-category-list :is(th,td) { padding: 8px 20px; font-size: 13px; overflow-wrap: anywhere; }
+.hc-category-list th { position: sticky; top: 0; background: var(--app-bg-soft); color: var(--app-muted); z-index: 1; }
+.hc-category-list td { border-top: 1px solid var(--app-border); }
+.hc-category-list td:first-child { font-weight: 650; }
+.hc-category-list td:nth-child(2) { color: var(--app-muted); }
+.hc-category-list :is(th,td):last-child { text-align: right; }
+.hc-library .hc-category-list button { display: inline-block; margin-left: 5px; padding: 5px 8px; min-height: 32px; }
+.hc-library .hc-category-dialog button:is(.hc-danger,[data-command=Delete]) { color: var(--app-danger); background: transparent; }
+.hc-library .hc-category-dialog button.hc-danger { border-color: var(--app-danger); }
+@media (max-width: 650px) {
+    .hc-category-list :is(th,td) { padding: 7px 8px; font-size: 12px; }
+    .hc-category-list :is(th,td):last-child { width: 100px; }
+    .hc-library .hc-category-list button { margin: 2px 0; width: 78px; min-height: 38px; }
+    .hc-library .hc-category-dialog :is(header,footer) { padding: 12px; }
 }
 .hc-library :is(.hc-table,.hc-editor) .unit-master-aliases { gap: 4px; --unit-alias-control-size: 26px; }
 :is(.hc-table,.hc-editor) .unit-master-aliases .unit-master-no-aliases { white-space: normal; }
@@ -346,7 +399,6 @@ html:has(.hc-editor[open]) { scrollbar-gutter: auto; }
     .hc-filters { grid-template-columns: 2fr 1.3fr 1.3fr 1.5fr; }
     .hc-filters .hc-actions { grid-column: span 2; justify-content: end; }
     .hc-table :is(th,td) { padding: 9px 6px; }
-    .hc-library label.hc-kind { font-size: 12px; }
 }
 @container health-library (min-width: 871px) and (max-width: 1010px) {
     .hc-table th:nth-child(2) { width: 18%; }
@@ -381,7 +433,6 @@ html:has(.hc-editor[open]) { scrollbar-gutter: auto; }
     .hc-library .hc-table tr { scroll-margin-block: 84px 165px; }
     .hc-library .hc-table td { padding-block: 5px; }
     .hc-library .hc-table td::before { margin-bottom: 2px; }
-    .hc-library label.hc-kind { font-size: 13px; }
     .hc-library .hc-table .unit-master-aliases { --unit-alias-control-size: 38px; }
     .hc-library .hc-table .hc-tag button[data-tag-remove] { width: 34px; }
     .hc-library :is(button,input,select,summary,.hc-scan-filter) { scroll-margin-block: 90px 155px; }

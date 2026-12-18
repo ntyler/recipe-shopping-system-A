@@ -3,6 +3,11 @@ const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const {screens,admin}=JSON.parse(fs.readFileSync(0,"utf8"));
 
+async function pick(tab,control,value) {
+    const trigger=await control.evaluate(el=>el.tagName)==="SELECT" ? control.locator("..").locator("button") : control;
+    await trigger.click();
+    await tab.locator(`#hcLibraryMenu [data-value="${value}"]`).click();
+}
 async function checkFloating(tab) {
     const row=tab.locator(".hc-records tr").first();
     const popup=tab.locator("#hcNames");
@@ -227,11 +232,11 @@ async function checkDetails(tab) {
     await action("toggle-all").click();
     await source.locator("[data-notes] summary").click();
     await shot("expanded");
-    await field("category").fill("Diges");
     await field("category").press("ArrowDown");
-    await field("category").press("Enter");
-    assert.equal(await field("category").inputValue(),"Digestive");
-    await field("kind").selectOption("Other");
+    await tab.keyboard.type("Diges");
+    await tab.keyboard.press("Enter");
+    assert.equal(await field("category").innerText(),"Digestive");
+    await pick(tab,field("kind"),"Other");
     const input=modal.locator("#hcNames input");
     assert.equal(await action("status").innerText(),"Active");
     await modal.locator("[data-tags=aliases] [data-tag-add]").click();
@@ -244,9 +249,9 @@ async function checkDetails(tab) {
     await input.press("Enter");
     await input.press("Escape");
     await apply.click();
-    assert.equal(await row.locator("[name=category]").inputValue(),"Digestive");
+    assert.equal(await row.locator("[name=category]").innerText(),"Digestive");
     assert.match(await row.innerText(),/DEM/);
-    assert.equal(await row.locator("[name=kind]").inputValue(),"Other");
+    assert.equal(await row.locator("[name=kind]").innerText(),"Other");
     assert.ok(await row.locator("[data-save]").isEnabled());
     await row.locator("[data-cancel]").click();
     await tab.setViewportSize({width:360,height:812});
@@ -272,19 +277,23 @@ async function checkRegistry(tab,name,menu) {
         await input.press("Enter");
         await input.press("Escape");
     };
+    assert.equal(await field("limit").inputValue(),"all");
+    assert.ok(await rows.count()>=28);
+    assert.ok(await tab.locator(".master-data-pagination").isHidden());
+    await pick(tab,field("limit"),"25");
     assert.equal(await rows.count(),25);
     await click("next");
     assert.match(await tab.locator("[data-page]").innerText(),/Page 2/);
     await click("prev");
     for (const value of ["50","100","250","all"]) {
-        await field("limit").selectOption(value);
+        await pick(tab,field("limit"),value);
         assert.ok(await rows.count()>=28);
     }
     const first=await edit("name").inputValue();
-    await field("sort").selectOption("reverse");
+    await pick(tab,field("sort"),"reverse");
     assert.notEqual(await edit("name").inputValue(),first);
-    await field("category").selectOption("thyroid");
-    await field("kind").selectOption("Medical condition");
+    await pick(tab,field("category"),"thyroid");
+    await pick(tab,field("kind"),"Medical condition");
     await field("query").fill("Hashimotos");
     assert.equal(await rows.count(),1);
     assert.equal(await rows.locator("[data-edit]").count(),0);
@@ -314,12 +323,11 @@ async function checkRegistry(tab,name,menu) {
     await chip("Remove abbreviation HcTest").click();
     assert.equal(await saveButton.count(),0);
     await edit("category").click();
-    await edit("category").fill("Diges");
-    await edit("category").press("ArrowDown");
+    await tab.keyboard.type("Diges");
     if (screens) await tab.screenshot({path:screens+"/master-category.png",animations:"disabled"});
-    await edit("category").press("Enter");
-    assert.equal(await edit("category").inputValue(),"Digestive");
-    await edit("kind").selectOption("Other");
+    await tab.keyboard.press("Enter");
+    assert.equal(await edit("category").innerText(),"Digestive");
+    await pick(tab,edit("kind"),"Other");
     await rows.locator("[data-more]").click();
     await tab.locator("#hcMore [data-details=info]").click();
     assert.match(await tab.locator("dialog [data-timestamps]").innerText(),/hc001/);
@@ -338,8 +346,8 @@ async function checkRegistry(tab,name,menu) {
     assert.equal(await rows.count(),0);
     await field("query").fill("Hashimotos");
     assert.equal(await rows.locator(".hc-archived").count(),0);
-    assert.equal(await edit("kind").inputValue(),"Medical condition");
-    assert.equal(await edit("category").inputValue(),"Thyroid");
+    assert.equal(await edit("kind").innerText(),"Medical condition");
+    assert.equal(await edit("category").innerText(),"Thyroid");
     await rows.locator("[data-details]").click();
     assert.equal(await detail("url").count(),2);
     assert.match(await detail("description").inputValue(),/thyroid/);
@@ -347,12 +355,12 @@ async function checkRegistry(tab,name,menu) {
     await edit("name").fill("Unsaved change");
     await click("cancel");
     assert.equal(await edit("name").inputValue(),"Hashimoto’s Disease");
-    await field("status").selectOption("inactive");
+    await pick(tab,field("status"),"inactive");
     assert.equal(await rows.count(),0);
     await click("new");
     assert.ok(await rows.first().evaluate(row=>row.hasAttribute("data-pinned")));
     await edit("name").fill("g.e.r.d.");
-    await edit("category").fill("Digestive");
+    await pick(tab,edit("category"),"Digestive");
     assert.ok(await tab.locator("[data-save]").isDisabled());
     assert.match(await tab.locator("#hcInlineError").innerText(),/already belongs/);
     await edit("name").fill("Example condition");
@@ -363,14 +371,14 @@ async function checkRegistry(tab,name,menu) {
     await rows.getByLabel("Remove alias Other alias").click();
     await rows.locator("[data-tags=abbreviations] [data-tag-add]").click();
     await accept("EXM");
-    await edit("kind").selectOption("Other");
+    await pick(tab,edit("kind"),"Other");
     assert.ok(await tab.locator("[data-save]").isDisabled());
     await rows.locator("[data-new-ref]").click();
     await detail("description").fill("Example description");
     await detail("url").fill("https://nih.gov.example.com/bad");
     const apply=tab.locator(".hc-editor [type=submit]");
     assert.ok(await apply.isDisabled());
-    assert.match(await tab.locator("dialog [role=alert]").innerText(),/HTTPS/);
+    assert.match(await tab.locator(".hc-editor [role=alert]").innerText(),/HTTPS/);
     await detail("url").fill("https://medlineplus.gov/");
     await detail("title").fill("Example reference");
     await detail("publisher").fill("Example publisher");
@@ -401,17 +409,21 @@ async function checkRegistry(tab,name,menu) {
     assert.ok(await tab.locator("[data-hc-alias-add]").isDisabled());
     await input.press("Escape");
     await edit("category").click();
-    await edit("category").fill("Example group");
-    await tab.locator("#hcCategories").getByText("Create “Example group”").click();
+    await tab.locator("#hcLibraryMenu").getByText("+ Add category").click();
+    await tab.locator("#hcCategoryEditor input").fill("Example group");
+    await tab.locator("#hcCategoryEditor [type=submit]").click();
+    await tab.locator("#hcCategoryEditor").waitFor({state:"hidden"});
     await edit("name").fill("Updated example");
     await edit("name").press("Enter");
     assert.ok(await saveButton.isEnabled());
     if (screens) await tab.screenshot({path:screens+"/master-active.png",animations:"disabled"});
     await click("reset");
+    assert.equal(await field("limit").inputValue(),"all");
+    await pick(tab,field("limit"),"25");
     const row=tab.locator("tr[data-id='"+id+"']");
     await click("next");
     assert.ok(await row.isVisible());
-    await field("sort").selectOption("reverse");
+    await pick(tab,field("sort"),"reverse");
     assert.equal(await row.locator("[name=name]").inputValue(),"Updated example");
     let prompted=false;
     tab.once("dialog",async d=>{prompted=d.message().includes("unsaved");await d.dismiss();});
@@ -429,12 +441,13 @@ async function checkRegistry(tab,name,menu) {
     await field("query").fill("Alternative example");
     await row.waitFor();
     assert.equal(await row.locator("[name=name]").inputValue(),"Updated example");
-    assert.equal(await row.locator("[name=category]").inputValue(),"Example group");
+    assert.equal(await row.locator("[name=category]").innerText(),"Example group");
     assert.ok(await chip("Edit abbreviation EXM").isVisible());
-    assert.equal(await row.locator("[name=kind]").inputValue(),"Other");
-    await edit("category").fill("ExampLE-group");
-    await edit("category").press("Enter");
-    assert.equal(await edit("category").inputValue(),"Example group");
+    assert.equal(await row.locator("[name=kind]").innerText(),"Other");
+    await edit("category").click();
+    await tab.keyboard.type("ExampLE");
+    await tab.keyboard.press("Enter");
+    assert.equal(await edit("category").innerText(),"Example group");
     await row.locator("[data-more]").click();
     await tab.locator("#hcMore [data-details=description]").click();
     await apply.click();
@@ -471,7 +484,7 @@ async function checkRegistry(tab,name,menu) {
         if (url.origin!==base) return route.fulfill({body:""});
         if (path==="/api/device-status") return route.fulfill({json:{ok:true}});
         if (request.method()!=="GET" && !path.endsWith("/master-data/health-conditions") &&
-            path!=="/api/master-data/health-conditions/reviews") {
+            path!=="/api/master-data/health-conditions/reviews" && path!=="/api/master-data/health-conditions/categories") {
             if (path==="/api/food_rules/suggest") suggestions.push(request.postDataJSON());
             else if (path==="/api/food_rules") writes.push(request.postDataJSON());
             else return route.fulfill({json:{ok:true}});
@@ -615,7 +628,7 @@ async function checkRegistry(tab,name,menu) {
             await change();
             assert.equal(await record.count(),0);
             await menu.getByText(/No matches/).waitFor();
-            await status.selectOption("");
+            await pick(tab,status,"");
             assert.equal(await record.locator(".hc-archived").innerText(),"Archived");
             await tab.locator(".master-data-maintenance summary").click();
             for (const code of ["description","duplicates","references","category","review","integrity","inactive"]) {
@@ -625,7 +638,7 @@ async function checkRegistry(tab,name,menu) {
             assert.match(await record.innerText(),/Irritable Bowel Syndrome/);
             await tab.reload();
             assert.equal(await status.inputValue(),"active");
-            await status.selectOption("inactive");
+            await pick(tab,status,"inactive");
             assert.equal(await record.getAttribute("data-id"),originalId);
             await record.locator("[data-more]").click();
             assert.equal(await item.innerText(),"Restore Health Condition");

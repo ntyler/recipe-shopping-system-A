@@ -110,12 +110,12 @@
 .hc-batch [data-select-conditions] { max-height: 200px; overflow-y: auto; }
 .hc-batch small { color: var(--app-muted); }
 .hc-batch progress { width: 100%; accent-color: var(--app-primary); }
-@container health-library (min-width: 1321px) {
-    .hc-filters { grid-template-columns: minmax(175px,1.5fr) repeat(2,minmax(128px,1fr)) 155px 158px 161px 76px auto; }
+@container health-library (min-width: 1401px) {
+    .hc-filters { grid-template-columns: minmax(175px,1.5fr) minmax(145px,1fr) minmax(165px,1fr) minmax(155px,1fr) minmax(172px,1fr) minmax(182px,1fr) 80px max-content; }
 }
-@container health-library (min-width: 871px) and (max-width: 1320px) {
+@container health-library (min-width: 871px) and (max-width: 1400px) {
     .hc-filters { grid-template-columns: repeat(4,minmax(0,1fr)); }
-    .hc-filters .hc-actions { grid-column: auto; }
+    .hc-filters .hc-actions { grid-column: auto; justify-content: end; }
 }
 @container health-library (min-width: 871px) and (max-width: 998px) {
     .hc-filters { grid-template-columns: repeat(3,minmax(0,1fr)); }

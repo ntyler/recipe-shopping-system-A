@@ -190,3 +190,96 @@ def test_condition_picker(rules_app, client, monkeypatch, tmp_path, admin):
         stored = draft(client)["dietary"]["conditions"]
         assert len(stored) == 1 and stored[0]["master_id"] == "hc001"
         assert stored[0]["name"] == "Personal notes"
+
+
+def test_category_registry_migrates_once_and_reassigns_active_and_archived(client, tmp_path, monkeypatch):
+    path = library._path()
+    assert tmp_path in path.parents
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = library.records()
+    legacy = {rid: dict(rows[rid], category="Legacy label", active=(rid == "hc001"))
+              for rid in ["hc001", "hc005"]}
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    loaded, state = library.admin_catalog()
+    assert library.records() == loaded and json.loads(path.read_text(encoding="utf-8")) == legacy
+    assert library.admin_catalog()[1] == state
+    url = API + "/categories"
+    assert client.post(url, json={}).status_code == 403
+    monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
+
+    def change(action, **kwargs):
+        return client.post(url, json=dict(revision=state["revision"], category_revision=state["category_revision"],
+                                          action=action, **kwargs))
+
+    def identifier(label):
+        return next(c["id"] for c in state["categories"] if c["name"] == label)
+
+    cid = identifier("Legacy label")
+    for bad in ["", "  ", "legacy-LABEL", "Légacy Label", "x" * 61, ["text"], "https://example.org"]:
+        assert change("add", name=bad).status_code == 400
+    added = change("add", name="Example   Group")
+    assert added.status_code == 200
+    assert change("add", name="Stale").status_code == 409
+    assert client.post(API, json=dict(record=legacy["hc005"], revision=state["revision"],
+                                      category_revision=state["category_revision"])).status_code == 409
+    state = library.admin_catalog()[1]
+    target = identifier("Example Group")
+    assert identifier("Legacy label") == cid and target == added.json["id"]
+    assert change("rename", id=cid, name="EXAMPLE-Group").status_code == 400
+    result = change("rename", id=cid, name="Renamed category").json
+    assert len(result["changed"]) == 2
+    state = library.admin_catalog()[1]
+    assert identifier("Renamed category") == cid
+    for options in [{}, {"confirm": True}, {"confirm": True, "replacement": cid},
+                    {"confirm": True, "replacement": "missing"}]:
+        assert change("delete", id=cid, **options).status_code == 400
+    assert library.admin_catalog()[1] == state
+    assert change("delete", id=cid, confirm=True, replacement=target).status_code == 200
+    updated, state = library.admin_catalog()
+    for rid, row in legacy.items():
+        assert updated[rid] == dict(row, category="Example Group", updated_at=updated[rid]["updated_at"])
+    assert updated["hc002"] == loaded["hc002"]
+    assert "Legacy label" not in str(state) and "Renamed category" not in str(state)
+    unused = change("add", name="Unused").json["id"]
+    state = library.admin_catalog()[1]
+    assert change("delete", id=unused, confirm=True).status_code == 200
+    assert unused not in str(library.admin_catalog()[1])
+    assert state["category_revision"] not in client.get(API).get_data(as_text=True)
+
+
+def test_new_seed_using_a_renamed_category_preserves_both_ids(client, monkeypatch, tmp_path):
+    rows, state = library.admin_catalog()
+    source = rows["hc001"]
+    cid = next(c["id"] for c in state["categories"] if c["name"] == source["category"])
+    library.change_category(dict(state, action="rename", id=cid, name="Renamed category"))
+    seed = tmp_path / "updated_seed.json"
+    seed.write_text(json.dumps([*rows.values(), dict(source, id="future")]), encoding="utf-8")
+    monkeypatch.setattr(library, "SEED", seed)
+    records, catalog = library.admin_catalog()
+    categories = {c["name"]: c["id"] for c in catalog["categories"]}
+    assert categories["Renamed category"] == cid
+    assert categories[source["category"]] != cid
+    assert records["hc001"]["category"] == "Renamed category"
+    assert records["future"]["category"] == source["category"]
+    assert catalog == library.admin_catalog()[1]
+
+
+def test_category_update_atomic_failure(client, monkeypatch):
+    rows, state = library.admin_catalog()
+    cid = next(c["id"] for c in state["categories"] if c["name"] == rows["hc001"]["category"])
+
+    def interrupted(*args):
+        raise OSError("write interrupted")
+
+    monkeypatch.setattr(library, "atomic_write_json", interrupted)
+    with pytest.raises(OSError):
+        library.change_category(dict(state, action="rename", id=cid, name="Uncommitted"))
+    assert library.admin_catalog() == (rows, state)
+
+
+def test_category_dropdowns(rules_app, client, monkeypatch, tmp_path):
+    assert tmp_path in library._path().parents
+    monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
+    script = Path(__file__).with_name("browser") / "condition_categories.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {"screens": os.getenv("RULES_QA")})
+    assert result["errors"] == []

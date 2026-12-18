@@ -1753,7 +1753,8 @@ def health_condition_catalog():
         if not isinstance(payload, dict):
             abort(400)
         try:
-            record, revision = condition_library.update(payload.get("record"), payload.get("revision"))
+            result = condition_library.save_record(payload.get("record"), payload.get("revision"),
+                                                   payload.get("category_revision"))
         except condition_library.InvalidField as error:
             return jsonify(field=error.field, error=str(error)), 400
         except condition_library.StaleLibrary:
@@ -1761,8 +1762,25 @@ def health_condition_catalog():
         except ValueError as error:
             return jsonify(error=str(error)), 400
         if not payload["record"].get("id") and payload.get("draft_key"):
-            reference_reviews.link_new_record(payload["draft_key"], active_user_id(), record)
-        response = jsonify(record=record, revision=revision)
+            reference_reviews.link_new_record(payload["draft_key"], active_user_id(), result["record"])
+        response = jsonify(result)
+    response.cache_control.no_store = True
+    return response
+
+
+@main_bp.post("/api/master-data/health-conditions/categories")
+def health_condition_categories():
+    if not active_user_id() or is_guest_session() or not is_admin_user(current_public_user()):
+        abort(403)
+    payload = request.get_json()
+    if not isinstance(payload, dict):
+        abort(400)
+    try:
+        response = jsonify(condition_library.change_category(payload))
+    except condition_library.StaleLibrary:
+        return jsonify(error="The library changed. Reload before editing categories."), 409
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     response.cache_control.no_store = True
     return response
 
@@ -1806,7 +1824,7 @@ def health_reference_review():
 def master_health_conditions():
     if not active_user_id() or is_guest_session() or not is_admin_user(current_public_user()):
         abort(403)
-    rows = condition_library.records()
+    rows, catalog = condition_library.admin_catalog()
     # Open Master submits only a public record ID, keeping selections out of URLs.
     selected = request.form.get("record", "")
     if selected and selected not in rows:
@@ -1816,6 +1834,8 @@ def master_health_conditions():
         app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
         library_css=static_asset_version("css/condition-library.css"),
         library_js=static_asset_version("js/condition-library.js"),
+        dropdown_js=static_asset_version("js/master-data-dropdown.js"),
+        categories_js=static_asset_version("js/condition-categories.js"),
         references_js=static_asset_version("js/condition-references.js"),
         reviews_js=static_asset_version("js/condition-reviews.js"),
         batch_js=static_asset_version("js/condition-review-batch.js"),
@@ -1823,9 +1843,7 @@ def master_health_conditions():
         alias_js=static_asset_version("js/master-data-alias-editor.js"),
         picker_js=static_asset_version("js/condition-picker.js"),
         kinds=condition_library.KINDS,
-        library=dict(records=list(rows.values()), revision=condition_library.revision(rows),
-                     reviews=reference_jobs.statuses(rows),
-                     selected=selected, categories=condition_library.CATEGORIES),
+        library=dict(records=list(rows.values()), reviews=reference_jobs.statuses(rows), selected=selected, **catalog),
     ))
     response.cache_control.no_store = True
     return response
@@ -2040,6 +2058,7 @@ def master_data_units_route():
         app_js_version=static_asset_version("js/app.js"),
         units_js_version=static_asset_version("js/units.js"),
         unit_categories_js_version=static_asset_version("js/unit_categories.js"),
+        dropdown_js=static_asset_version("js/master-data-dropdown.js"),
     )
 
 

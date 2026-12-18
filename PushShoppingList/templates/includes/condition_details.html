@@ -23,11 +23,10 @@
                 </label>
                 <div class="hc-pair">
                     <label>Category
-                        <input name="category" role="combobox" aria-expanded="false" aria-autocomplete="list"
-                               aria-controls="hcCategories" placeholder="Choose or type" maxlength="60" required>
+                        <button type="button" name="category" class="hc-select">Choose category</button>
                     </label>
                     <label>Condition type
-                        <select name="kind">{% for kind in kinds %}<option>{{ kind }}</option>{% endfor %}</select>
+                        <button type="button" name="kind" class="hc-select">Choose condition type</button>
                     </label>
                 </div>
                 <label>

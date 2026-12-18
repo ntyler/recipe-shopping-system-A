@@ -44,17 +44,51 @@ def _path():
     return storage_service.USER_DATA_DIR.parent / "health_condition_library.json"
 
 
-def records():
-    # Keep the seed versioned. An admin edit overrides only that specific ID.
-    base = {r["id"]: r for r in json.loads(SEED.read_text(encoding="utf-8"))}
+def _read():
+    """Read both registries from one snapshot. Upgrade flat overrides on the first write."""
+    rows = {r["id"]: r for r in json.loads(SEED.read_text(encoding="utf-8"))}
     path = _path()
-    if path.exists():
-        base.update(json.loads(path.read_text(encoding="utf-8")))
-    return base
+    stored = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    overrides = stored.get("overrides", stored)
+    rows.update(overrides)
+    categories = stored.get("categories")
+    if categories is None:
+        categories = {"seed-" + key(name): name for name in CATEGORIES}
+    # Preserve legacy display spellings and include categories added by newer seed files.
+    by_key = {key(label): cid for cid, label in categories.items()}
+    for row in rows.values():
+        label = row.get("category")
+        if label and key(label):
+            normalized = key(label)
+            if normalized not in by_key:
+                # A renamed category retains its ID even if a later seed reuses its old name.
+                cid = "seed-" + normalized
+                while cid in categories:
+                    cid += "-new"
+                by_key[normalized] = cid
+                categories[cid] = label
+            elif "categories" not in stored:
+                categories[by_key[normalized]] = label
+    return rows, overrides, categories
+
+
+def records():
+    return _read()[0]
 
 
 def revision(rows):
     return sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+
+
+def _catalog(rows, categories):
+    return dict(revision=revision(rows), category_revision=revision(categories),
+                categories=[dict(id=cid, name=name) for cid, name in
+                            sorted(categories.items(), key=lambda pair: pair[1].casefold())])
+
+
+def admin_catalog():
+    rows, _, categories = _read()
+    return rows, _catalog(rows, categories)
 
 
 def _text(value, limit):
@@ -130,7 +164,7 @@ def _references(record, previous, today):
     return urls, details
 
 
-def validate(record, rows):
+def validate(record, rows, category_names=None):
     if not isinstance(record, dict) or record.get("kind") not in KINDS or type(record.get("active")) is not bool:
         raise ValueError("Choose a valid type and status.")
     rid = record.get("id", "")
@@ -144,8 +178,9 @@ def validate(record, rows):
         for field, limit in (("name", 80), ("category", 60), ("description", 240)):
             result[field] = _text(record.get(field), limit)
         # Reuse the existing spelling without rewriting older records on read.
-        categories = {key(v): v for v in CATEGORIES}
-        categories.update({key(r["category"]): r["category"] for r in rows.values() if r.get("category")})
+        if category_names is None:
+            category_names = [r["category"] for r in rows.values() if r.get("category")]
+        categories = {key(v): v for v in category_names}
         if previous.get("category") != result["category"]:
             result["category"] = categories.get(key(result["category"]), result["category"])
         owners = {word: r["name"] for r in rows.values() if r["id"] != rid for word in names(r)}
@@ -178,15 +213,60 @@ class StaleLibrary(Exception):
     pass
 
 
-def update(record, expected):
+def save_record(record, expected, expected_categories=None):
     path = _path()
     with workspace_write_lock("health_condition_library", lock_root=path.parent / ".locks"):
-        rows = records()
-        if revision(rows) != expected:
+        rows, overrides, categories = _read()
+        if revision(rows) != expected or (expected_categories is not None and
+                                          revision(categories) != expected_categories):
             raise StaleLibrary
-        clean = validate(record, rows)
-        overrides = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        clean = validate(record, rows, categories.values())
+        # An administrator can also accept a new category from a reference review.
+        if not any(key(label) == key(clean["category"]) for label in categories.values()):
+            categories[uuid4().hex] = clean["category"]
         overrides[clean["id"]] = clean
-        atomic_write_json(path, overrides)
+        atomic_write_json(path, dict(overrides=overrides, categories=categories))
         rows[clean["id"]] = clean
-        return clean, revision(rows)
+        return dict(record=clean, **_catalog(rows, categories))
+
+
+def update(record, expected):
+    result = save_record(record, expected)
+    return result["record"], result["revision"]
+
+
+def change_category(payload):
+    """Mutate labels and all affected overrides under the library's existing lock."""
+    path = _path()
+    with workspace_write_lock("health_condition_library", lock_root=path.parent / ".locks"):
+        rows, overrides, categories = _read()
+        if payload.get("revision") != revision(rows) or payload.get("category_revision") != revision(categories):
+            raise StaleLibrary
+        action, cid = payload.get("action"), payload.get("id")
+        if action not in ("add", "rename", "delete"):
+            raise ValueError("Choose a category action.")
+        if action == "add":
+            cid = uuid4().hex
+        elif not isinstance(cid, str) or cid not in categories:
+            raise ValueError("Choose an existing category.")
+        old = categories.get(cid)
+        affected = [row for row in rows.values() if old and key(row.get("category") or "") == key(old)]
+        if action == "delete":
+            if payload.get("confirm") is not True:
+                raise ValueError("Confirm the category deletion.")
+            target = payload.get("replacement")
+            if (affected or target) and (not isinstance(target, str) or target == cid or target not in categories):
+                raise ValueError("Choose another category for the affected conditions.")
+            name = categories[target] if target else None
+            del categories[cid]
+        else:
+            name = _text(payload.get("name"), 60)
+            if any(key(label) == key(name) and other != cid for other, label in categories.items()):
+                raise ValueError("A category with this name already exists.")
+            categories[cid] = name
+        now = datetime.now(timezone.utc).isoformat()
+        for row in affected:
+            row.update(category=name, updated_at=now)
+            overrides[row["id"]] = row
+        atomic_write_json(path, dict(overrides=overrides, categories=categories))
+        return dict(id=cid, previous=old, name=name, changed=affected, **_catalog(rows, categories))
