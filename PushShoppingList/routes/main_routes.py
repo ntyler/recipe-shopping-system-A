@@ -25,6 +25,7 @@ from flask import make_response
 from flask import request
 from flask import render_template
 from flask import session
+from flask import stream_with_context
 from flask import url_for
 
 from PushShoppingList.scripts.sort_ingredients import main as sort_ingredients
@@ -1779,6 +1780,12 @@ def health_reference_review():
         if action in ("review", "decision", "details"):
             row, url = reference_reviews.draft(payload, actor)
             if action == "review":
+                if payload.get("stream") is True:
+                    lines = reference_reviews.stream(row, url, actor, retry=payload.get("retry_content") is True)
+                    response = current_app.response_class(stream_with_context(lines), mimetype="application/x-ndjson")
+                    response.cache_control.no_store = True
+                    response.headers["X-Accel-Buffering"] = "no"
+                    return response
                 reference_reviews.run(row, url, actor)
             elif action == "decision":
                 reference_reviews.decide(row, url, payload, actor)

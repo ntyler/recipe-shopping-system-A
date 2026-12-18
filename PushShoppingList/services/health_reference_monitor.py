@@ -71,6 +71,10 @@ def reserve(rid, model, inputs, outputs):
                 raise ReviewError("Missing model pricing. Scheduled AI is paused to protect the spending limit.")
             if amount + cost > current["usd"]:
                 raise ReviewError("Monthly scheduled review budget would be exceeded.")
+        # Version 1 uses the review ID as the primary key. Negative IDs reserve
+        # the single repair attempt independently without changing existing ledgers.
+        if db.execute("SELECT 1 FROM reservations WHERE review=?", (rid,)).fetchone():
+            rid = -rid
         db.execute("INSERT INTO reservations VALUES(?,?,?)", (rid, month, cost))
 
 

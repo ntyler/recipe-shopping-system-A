@@ -1,7 +1,9 @@
 """Read a public reference without ambient cookies, proxy settings or credentials."""
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from hashlib import sha256
+import html
 import http.client
+import json
 from ipaddress import ip_address, ip_network
 import re
 import socket
@@ -103,36 +105,165 @@ def fetch(url):
     raise ReviewError("Too many redirects or a slow source. Use a direct reference link.")
 
 
+FIELDS = {"title": 160, "publisher": 100, "source_date": 10}
+REVIEWED = re.compile(
+    r"\b(?:(?:last\s+)?(?:medically\s+)?reviewed(?:\s+on)?|medical review date|date reviewed|"
+    r"last review date|review date)\s*[:\-]?\s*"
+    r"([A-Za-z]{3,9}\s+(?:\d{1,2},?\s+)?\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|"
+    r"\d{4}(?:-\d{2}){0,2})(?![\w/-])", re.I)
+BRANDING = re.compile(
+    r"\s+(?:[-–—|·])\s+(?:NIDDK|NIH|CDC|FDA|MedlinePlus|National Institutes of Health|"
+    r"National Institute of Diabetes and Digestive and Kidney Diseases|Centers for Disease Control and Prevention|"
+    r"(?:U\.S\. )?Food and Drug Administration)$", re.I)
+
+
+def normalize(text):
+    # Keep the actual words and their order intact when comparing excerpts.
+    return " ".join(html.unescape(text).translate(str.maketrans("‘’“”–—\u2011", "''\"\"---")).split())
+
+
+def _date(raw):
+    for fmt in ("%B %d %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y", "%B %Y", "%b %Y",
+                "%Y-%m-%d", "%Y-%m", "%Y"):
+        try:
+            value = datetime.strptime(raw.replace(",", ""), fmt).date()
+            if value <= datetime.now(timezone.utc).date():
+                return value.isoformat()[:10 if "%d" in fmt else 4 if fmt == "%Y" else 7]
+        except ValueError:
+            continue
+    return ""
+
+
+def _review_labels(text):
+    # Neither a modification timestamp nor the year in a footer is a review date.
+    return {value: m[0] for m in REVIEWED.finditer(normalize(text)) if (value := _date(m[1]))}
+
+
 def _published(text):
-    # "Updated", copyright years and retrieval times are not review dates.
-    match = re.search(r"\b(?:last\s+|medically\s+)?reviewed(?:\s+on)?\s*[:\-]?\s*"
-                      r"([A-Za-z]{3,9}\s+(?:\d{1,2},?\s+)?\d{4}|\d{4}(?:-\d\d){0,2})(?![\d/-])", text, re.I)
-    if match:
-        raw = match[1].replace(",", "")
-        for fmt in ("%B %d %Y", "%b %d %Y", "%B %Y", "%b %Y", "%Y-%m-%d", "%Y-%m", "%Y"):
-            try:
-                value = datetime.strptime(raw, fmt).date()
-                if value <= datetime.now(timezone.utc).date():
-                    return value.isoformat()[:10 if "%d" in fmt else 7 if "%m" in fmt or " " in fmt else 4], match[0]
-            except ValueError:
+    matches = _review_labels(text)
+    return next(iter(matches.items())) if len(matches) == 1 else ("", "")
+
+
+def _structured(soup):
+    for script in soup.select('script[type="application/ld+json"]'):
+        try:
+            data = json.loads(script.string or "")
+        except (ValueError, RecursionError):
+            continue
+        for obj in data if isinstance(data, list) else [data]:
+            if not isinstance(obj, dict):
                 continue
-    return "", ""
+            graph = obj.get("@graph")
+            for item in graph if isinstance(graph, list) else [obj]:
+                if not isinstance(item, dict):
+                    continue
+                kind = item.get("@type", "Article")
+                if any(t in ("Article", "MedicalWebPage", "WebPage", "NewsArticle", "Report")
+                       for t in (kind if isinstance(kind, list) else [kind])):
+                    yield item
+
+
+def _clean(value, field):
+    if isinstance(value, str):
+        try:
+            return library._text(" ".join(value.split()), FIELDS[field])
+        except ValueError:
+            pass
+    return ""
+
+
+def _metadata(soup, main, host, structured):
+    meta = {str(tag.get("property") or tag.get("name") or tag.get("itemprop")).lower(): tag["content"]
+            for tag in soup.select("meta[content]")}
+    heading = main.find("h1") or soup.find("h1")
+    titles = [("Article heading", heading.get_text(" ", strip=True) if heading else "")]
+    titles.extend(("Structured headline", obj.get("headline") or obj.get("name")) for obj in structured)
+    titles.extend([("Open Graph title", meta.get("og:title")),
+                   ("Page title", soup.title.get_text(" ", strip=True) if soup.title else "")])
+    detected = {}
+    for method, value in titles:
+        if not isinstance(value, str):
+            continue
+        title = _clean(BRANDING.sub("", value.strip()), "title")
+        if title and title.lower() not in ("home", "health information", "untitled"):
+            detected["title"] = dict(value=title, method=method, evidence=value.strip()[:200])
+            break
+
+    organization = next(name for domain, name in PUBLISHERS.items() if host == domain or host.endswith("." + domain))
+    publisher = dict(value=organization, method="Verified domain", evidence=host)
+    # Keep the more specific institute when the upstream metadata just says NIH.
+    if organization == "National Institutes of Health":
+        for item in [obj.get("publisher") for obj in structured] + [meta.get("publisher"), meta.get("og:site_name")]:
+            value = _clean(item.get("name") if isinstance(item, dict) else item, "publisher")
+            if value:
+                publisher = dict(value=value, method="Publisher metadata", evidence=value)
+                break
+    detected["publisher"] = publisher
+
+    dates = [obj.get("lastReviewed") for obj in structured] + [meta.get("lastreviewed"), meta.get("date.reviewed")]
+    for tag in soup.select('[itemprop="lastReviewed"]'):
+        dates.append(tag.get("datetime") or tag.get("content") or tag.get_text(strip=True))
+    candidates = {}
+    for raw in dates:
+        if isinstance(raw, str):
+            raw = raw.strip()
+            value = _date(re.sub(r"(?<=\d)T\d\d:\d\d[:.\dZ+-]*$", "", raw))
+            if value:
+                candidates[value] = ("Structured review date", "lastReviewed · " + raw[:60])
+    labels = _review_labels(soup.get_text(" ", strip=True))
+    for value, evidence in labels.items():
+        candidates[value] = ("Review label", evidence)
+    # Some CMSs encode "October 2020" as an internal first-of-month timestamp.
+    # Prefer the visible precision and abstain when sources disagree.
+    precise = max(candidates, key=len, default="")
+    if precise and all(precise.startswith(day) for day in candidates):
+        value = min(labels or candidates, key=len)
+        method, evidence = candidates[value]
+        detected["source_date"] = dict(value=value, method=method, evidence=evidence)
+    return detected
+
+
+def metadata(page, info):
+    details, suggestions = {}, []
+    for field in FIELDS:
+        match = page["detected"].get(field)
+        if not match:
+            details[field] = dict(state="missing")
+            continue
+        current = info.get(field) or ""
+        same = normalize(current).casefold() == normalize(match["value"]).casefold()
+        state = "verified" if same else "conflict" if current else "proposed"
+        details[field] = dict(match, state=state)
+        if not same:
+            suggestions.append(dict(field=field, **details[field]))
+    count = len(page["detected"])
+    return dict(metadata=details, metadata_status="complete" if count == len(FIELDS) else "partial" if count else "missing",
+                suggestions=suggestions)
 
 
 def extract(url, body):
     soup = BeautifulSoup(body, "html.parser")
+    structured = list(_structured(soup))
     for node in soup.select("script,style,noscript,svg,input,textarea,button,nav,aside,template,[hidden],[aria-hidden=true]"):
         node.decompose()
-    heading = soup.find("h1") or soup.title
-    title = " ".join(heading.stripped_strings) if heading else ""
-    title = " ".join(title.split())
-    published, excerpt = _published(" ".join(soup.get_text(" ", strip=True).split()))
+    host = urlsplit(url).hostname
     main = soup.find("main") or soup.find("article") or soup.body or soup
     text = " ".join(main.get_text(" ", strip=True).split())
-    if len(text) < 80 or re.search(r"^(access denied|just a moment|page not found|captcha)", title, re.I):
+    detected = _metadata(soup, main, host, structured)
+    title = detected.get("title", {}).get("value", "")
+    if not text or any(re.search(r"^(access denied|just a moment|page not found|captcha)", part, re.I)
+                       for part in (title, text)):
         raise ReviewError("No readable article found. Check the link or choose a direct article.")
-    host = urlsplit(url).hostname
-    publisher = next(name for domain, name in PUBLISHERS.items() if host == domain or host.endswith("." + domain))
-    return dict(url=url, title=title, publisher=publisher, host=host, source_date=published, date_evidence=excerpt,
-                text=text[:24000], truncated=len(text) > 24000,
-                source_hash=sha256("\n".join((url, title, published, text)).encode()).hexdigest())
+    reviewed = detected.get("source_date", {})
+    # Weak headings require a separate AI check before they can be proposed.
+    candidates = []
+    if not title:
+        for node in main.select("h2, [role=heading], header strong")[:4]:
+            candidate = _clean(node.get_text(" ", strip=True), "title")
+            if candidate and candidate not in candidates and candidate in text[:24000]:
+                candidates.append(candidate)
+    return dict(url=url, title=title, publisher=detected["publisher"]["value"], host=host, detected=detected,
+                source_date=reviewed.get("value", ""), date_evidence=reviewed.get("evidence", ""),
+                title_candidates=candidates, text=text[:24000], truncated=len(text) > 24000,
+                source_hash=sha256("\n".join((url, title, detected["publisher"]["value"],
+                                             reviewed.get("value", ""), text)).encode()).hexdigest())

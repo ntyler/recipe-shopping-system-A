@@ -90,13 +90,17 @@ def test_invalid_evidence_and_unavailable_model(admin, monkeypatch):
     payload = example()
     page = source.fetch(payload["url"])
     checks = {k: dict(status="supported", evidence=QUOTE) for k in ai.CHECKS}
-    with pytest.raises(ValueError):
-        ai.validate(dict(checks, suggestions=[dict(field="notes", value="Invented", evidence="Not on this page")]),
-                    payload["record"], page)
+    result = ai.validate(dict(checks, suggestions=[dict(field="notes", value="Invented", evidence="Not on this page")]),
+                         payload["record"], page)
+    assert result["checks"] == checks and not result["suggestions"] and "notes" in result["problems"]
     monkeypatch.delenv("OPENAI_API_KEY")
     report = admin.post(POST, json=dict(payload, action="review")).json["result"]
-    assert report["status"] == "unavailable" and "API key" in report["error"]
-    assert "suggestions" not in report
+    assert report["status"] == "partial" and "API key" in report["error"]
+    assert report["content_status"] == "unavailable" and report["attempts"] == 0
+    assert [s["value"] for s in report["suggestions"]] == ["Celiac Disease", "NIDDK", "2020-10"]
+    choice = dict(payload, action="decision", id=report["id"], accepted=[0, 1, 2])
+    assert admin.post(POST, json=choice).json["result"]["decision"]["accepted"] == [0, 1, 2]
+    assert library.revision(library.records()) == payload["revision"]
     assert not source.extract(payload["url"], HTML.replace(b"Last Reviewed", b"Updated"))["source_date"]
     assert not source.extract(payload["url"], HTML.replace(b"2020", b"3000"))["source_date"]
 
@@ -113,7 +117,21 @@ def test_unsafe_source_and_redirect(monkeypatch):
     assert calls == ["https://www.cdc.gov/path"]
 
 
-def test_browser_review(admin, rules_app):
+def test_browser_review(admin, rules_app, monkeypatch):
+    model = ai.throttled_chat_completion
+    requests = []
+
+    def fail_initial_check(*args, **kwargs):
+        requests.append(True)
+        response = model(*args, **kwargs)
+        if len(requests) <= 2:
+            message = response.choices[0].message
+            report = json.loads(message.content)
+            report["description"]["evidence"] = "This text is unsupported."
+            message.content = json.dumps(report)
+        return response
+
+    monkeypatch.setattr(ai, "throttled_chat_completion", fail_initial_check)
     script = Path(__file__).with_name("browser") / "health_reference_reviews.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {"screens": os.getenv("RULES_QA")})
     assert result["errors"] == []
@@ -282,3 +300,178 @@ def test_ai_uses_only_public_fields_and_verbatim_dietary_text(admin, monkeypatch
     checks["relevance"] = dict(status="conflict", evidence=QUOTE)
     report = ai.validate(dict(checks, suggestions=changes), row, page)
     assert report["attention"] and all(item["field"] not in ai.LIMITS for item in report["suggestions"])
+
+
+@pytest.mark.parametrize("label", ["Reviewed on", "Last medically reviewed", "Date reviewed", "Medical review date"])
+def test_explicit_dates_only(label):
+    assert source._published(label + ": July 2023")[0] == "2023-07"
+    assert source._published("Published 2021. Last updated 2022. Copyright 2023") == ("", "")
+
+
+def test_structured_metadata_and_precision(admin):
+    url = example()["url"]
+    # A CMS may pad the date shown in the article with a synthetic day.
+    page = source.extract(url, b"""<meta name="lastReviewed" content="2020-10-01T00:00:00Z">
+        <title>Other title | NIH</title><meta property="og:title" content="Social title">""" + HTML)
+    assert page["source_date"] == "2020-10" and page["title"] == "Celiac Disease"
+    info = dict(title="CELIAC   DISEASE", publisher="My publisher")
+    report = source.metadata(page, info)
+    assert [report["metadata"][k]["state"] for k in source.FIELDS] == ["verified", "conflict", "proposed"]
+    assert [s["field"] for s in report["suggestions"]] == ["publisher", "source_date"]
+    assert info["publisher"] == "My publisher"
+    structured = b"""<script type="application/ld+json">
+      {"@graph":[{"@type":"MedicalWebPage","headline":"Structured title","publisher":{"name":"NIH Institute"},
+      "lastReviewed":"2021-05","datePublished":"2020","dateModified":"2024"}]}</script>
+      <meta property="og:title" content="Social title"><main>Article content</main>"""
+    page = source.extract("https://www.nih.gov/article", structured)
+    assert (page["title"], page["publisher"], page["source_date"]) == ("Structured title", "NIH Institute", "2021-05")
+    assert source.extract(url, b"<title>Brief overview - NIDDK</title><main>Text</main>")["title"] == "Brief overview"
+    assert source.extract(url, b'<meta property="og:title" content="Social title"><main>Text</main>')["title"] == "Social title"
+    page = source.extract(url, HTML.replace(b"Last Reviewed", b"Last Updated"))
+    assert source.metadata(page, {})["metadata_status"] == "partial"
+    assert not any(s["field"] == "source_date" for s in source.metadata(page, {})["suggestions"])
+
+
+def test_partial_response_survives_unrecoverable_ai_and_streams_first(admin, monkeypatch):
+    payload = example()
+    calls = []
+
+    def malformed(*args, **kwargs):
+        calls.append(True)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="no JSON or private data"))])
+
+    monkeypatch.setattr(ai, "throttled_chat_completion", malformed)
+    response = admin.post(POST, json=dict(payload, action="review", stream=True), buffered=False)
+    lines = iter(response.response)
+    first = json.loads(next(lines))["result"]
+    assert first["status"] == "pending" and first["metadata_status"] == "complete" and not calls
+    result = json.loads(next(lines))
+    response.close()
+    report = result["result"]
+    assert report["status"] == "partial" and report["content_status"] == "failed"
+    assert not result["last_ai"] and report["suggestions"] == first["suggestions"]
+    assert report["attempts"] == len(calls) == 2
+    assert all(d["stage"] == "validation" for d in report["diagnostics"])
+    assert "no JSON or private data" not in json.dumps(result)
+    flags = jobs.statuses()["hc005"][payload["url"]]["flags"]
+    assert {"partial", "content_failed", "missing_metadata"}.issubset(flags)
+    assert jobs.plan(dict(scope="content_failed"))[0]["total"] == 1
+
+
+def test_repair_only_failed_check_and_account_for_both_calls(admin, monkeypatch):
+    payload = example()
+    original = ai.throttled_chat_completion
+    usage, requests = [], []
+    monkeypatch.setattr(ai.usage, "record_openai_usage", lambda *a, **kw: usage.append(True))
+
+    def repair(client, body, **kwargs):
+        requests.append(body["response_format"]["json_schema"]["schema"]["required"])
+        response = original(client, body, **kwargs)
+        message = response.choices[0].message
+        result = json.loads(message.content)
+        if len(requests) == 1:
+            result["category"]["evidence"] = "Made up by AI"
+            result["name"]["evidence"] = QUOTE.replace(" ", "\u00a0 ")
+        else:
+            result = {"category": dict(status="supported", evidence=QUOTE)}
+        message.content = json.dumps(result)
+        return response
+
+    monkeypatch.setattr(ai, "throttled_chat_completion", repair)
+    monitor.configure("user-a", dict(monitor.DEFAULTS, enabled=True, calls=2))
+    result = reviews.run(payload["record"], payload["url"], "user-a", mode="scheduled", reserve=monitor.reserve)
+    assert result["status"] == "ai" and set(result["checks"]) == set(ai.CHECKS)
+    assert requests[1] == ["category"] and len(requests) == len(usage) == monitor.configure("user-a")["used"] == 2
+    assert result["diagnostics"][0]["field"] == "category"
+    assert len(result["suggestions"]) == 4
+    assert source.normalize("“This&nbsp;example” —   it’s") == '"This example" - it\'s'
+
+
+def test_bulk_metadata_only_has_no_charges_and_does_not_publish(admin, monkeypatch):
+    payload = example()
+    row = library.records()["hc005"]
+    monkeypatch.setattr(library, "records", lambda: {"hc005": row})
+    monkeypatch.setattr(ai, "throttled_chat_completion", lambda *args, **kw: pytest.fail("Unexpected model call"))
+    for scope in ("missing_metadata", "missing_publisher", "missing_source_date", "missing_title"):
+        preview, tasks = jobs.plan(dict(scope=scope, mode="metadata"))
+        assert len(tasks) == 1 and preview["cost"] == 0
+    assert jobs.plan(dict(scope="missing_title", mode="content"))[0]["token"] != preview["token"]
+    done = wait_for(jobs.start("user-a", tasks)["id"])
+    assert done["completed"] == 1 and done["suggestions"] == 3
+    report = reviews.inspect(row, payload["url"])
+    assert report["last_ai"] is None and report["result"]["status"] == "metadata"
+    assert "reference_details" not in row
+    reviews.decide(row, payload["url"], dict(id=report["result"]["id"], accepted=[1]), "user-a")
+    assert "reference_details" not in row
+
+
+def test_fallback_title_must_be_a_heading_from_this_source(admin, monkeypatch):
+    payload = example()
+    monkeypatch.setattr(source, "_request", lambda url, deadline: (url, HTML.replace(b"h1", b"h2")))
+    original = ai.throttled_chat_completion
+
+    def with_heading(client, body, **kwargs):
+        response = original(client, body, **kwargs)
+        message = response.choices[0].message
+        message.content = json.dumps(dict(json.loads(message.content), article_title="Celiac Disease"))
+        return response
+
+    monkeypatch.setattr(ai, "throttled_chat_completion", with_heading)
+    result = admin.post(POST, json=dict(payload, action="review")).json["result"]
+    assert result["metadata"]["title"]["method"] == "AI matched heading"
+    assert result["metadata"]["title"]["state"] == "proposed"
+    assert result["status"] == "ai"
+
+
+def test_independent_runs_preserve_only_current_undecided_suggestions(admin, monkeypatch):
+    payload = example()
+    row, url = payload["record"], payload["url"]
+    initial = reviews.run(row, url, "user-a", mode="metadata")
+    assert initial["attempts"] == 0
+    combined = reviews.run(row, url, "user-a", mode="content")
+    assert combined["carried"] == 3 and combined["retained"]["id"] == initial["id"]
+    assert len(combined["suggestions"]) == 4
+    metadata = reviews.run(row, url, "user-a", mode="metadata")
+    assert metadata["carried"] == 1 and metadata["retained"]["id"] == combined["id"]
+    assert reviews.inspect(row, url)["last_ai"] == combined["at"]
+    reviews.decide(row, url, dict(id=metadata["id"], accepted=[]), "user-a")
+    content = reviews.run(row, url, "user-a", mode="content")
+    assert "retained" not in content
+    assert [s["field"] for s in content["suggestions"]] == ["notes"]
+    monkeypatch.setattr(source, "_request", lambda addr, deadline: (addr, HTML.replace(b"2020", b"2019")))
+    fresh = reviews.run(row, url, "user-a", mode="metadata")
+    assert "retained" not in fresh and len(fresh["suggestions"]) == 3
+
+
+def test_budget_blocks_repair_without_losing_supported_fields(admin, monkeypatch):
+    payload = example()
+    original = ai.throttled_chat_completion
+    calls = []
+
+    def invalid(client, body, **kwargs):
+        calls.append(True)
+        response = original(client, body, **kwargs)
+        message = response.choices[0].message
+        data = json.loads(message.content)
+        data["description"]["evidence"] = "Unsupported excerpt"
+        message.content = json.dumps(data)
+        return response
+
+    monkeypatch.setattr(ai, "throttled_chat_completion", invalid)
+    monitor.configure("user-a", dict(monitor.DEFAULTS, enabled=True, calls=1))
+    result = reviews.run(payload["record"], payload["url"], "user-a", mode="scheduled", reserve=monitor.reserve)
+    assert len(calls) == 1 and "call limit" in result["error"]
+    assert result["status"] == "partial" and result["metadata_status"] == "complete"
+    assert len(result["checks"]) == 3 and len(result["suggestions"]) == 4
+    assert not reviews.inspect(payload["record"], payload["url"])["last_ai"]
+
+
+def test_conflicting_dates_and_thin_articles(admin, monkeypatch):
+    payload = example()
+    page = source.extract(payload["url"], HTML + b"<footer>Date Reviewed June 2021</footer>")
+    assert not page["source_date"]
+    monkeypatch.setattr(source, "_request", lambda addr, deadline: (addr, b"<h1>Celiac Disease</h1>"))
+    result = reviews.run(payload["record"], payload["url"], "user-a")
+    assert result["metadata_status"] == "partial" and len(result["suggestions"]) == 2
+    assert result["status"] == "partial" and result["content_status"] == "insufficient"
+    assert result["attempts"] == 0

@@ -93,6 +93,19 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
         else link.removeAttribute("href");
         get("[data-copy]").disabled=!host;
     }
+    function proposalError(name,value,limit) {
+        if (name==="source_date") {
+            const iso=value+"-01".repeat(Math.max(0,3-value.split("-").length));
+            const parsed=new Date(iso);
+            if (!/^(?!0000)\d{4}(-\d\d){0,2}$/.test(value) || isNaN(parsed) ||
+                parsed.toISOString().slice(0,10)!==iso || iso>today) {
+                return "Use a valid source date through today in YYYY, YYYY-MM or YYYY-MM-DD format.";
+            }
+        } else if (!validText(value,limit)) {
+            return "Use plain text in the "+name+" field. Keep links in the URL field.";
+        }
+        return "";
+    }
     function collect() {
         const references=[], metadata={};
         let error="";
@@ -113,17 +126,10 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
             if (!trusted(url)) fail("url","Use a direct HTTPS link from NIH, MedlinePlus, CDC or FDA.");
             else if (references.includes(url)) fail("url","Remove the duplicate URL or choose another source.");
             if (!field(card,"ref-date").validity.valid) fail("ref-date","Use a valid review date through today.");
-            if (info.source_date) {
-                const iso=info.source_date+"-01".repeat(Math.max(0,3-info.source_date.split("-").length));
-                const parsed=new Date(iso);
-                if (!/^(?!0000)\d{4}(-\d\d){0,2}$/.test(info.source_date) || isNaN(parsed) ||
-                    parsed.toISOString().slice(0,10)!==iso || iso>today) {
-                    fail("source_date","Use a valid source date through today in YYYY, YYYY-MM or YYYY-MM-DD format.");
-                }
-            }
-            for (const name of ["title","publisher","notes","dietary"]) {
-                if (info[name] && !validText(info[name],field(card,name).maxLength)) {
-                    fail(name,"Use plain text in the "+name+" field. Keep links in the URL field.");
+            for (const name of ["source_date","title","publisher","notes","dietary"]) {
+                const message=info[name] && proposalError(name,info[name],field(card,name).maxLength);
+                if (message) {
+                    fail(name,message);
                     if (name==="notes") card.querySelector("[data-notes]").open=true;
                     if (name==="dietary") card.querySelector("[data-dietary]").open=true;
                 }
@@ -197,5 +203,5 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
         tools();
     };
     add.onclick=addCard;
-    return {load,collect,expand,cards,read};
+    return {load,collect,expand,cards,read,proposalError};
 }

@@ -5,10 +5,22 @@
     </header>
     <section>
         <p>Review the public sources of saved active conditions. Open a condition’s references to approve suggestions.</p>
+        <label>Review mode
+            <select data-mode>
+                <option value="complete">Complete review</option>
+                <option value="metadata">Metadata only · No AI charge</option>
+                <option value="content">Content validation only</option>
+            </select>
+        </label>
         <label>Review scope
             <select data-scope>
                 <option value="none">All unreviewed references</option>
                 <option value="selected">Selected health conditions</option>
+                <option value="missing_metadata">Missing any metadata</option>
+                <option value="missing_title">Missing reference title</option>
+                <option value="missing_publisher">Missing publisher</option>
+                <option value="missing_source_date">Missing source review date</option>
+                <option value="content_failed">Failed content validation</option>
                 <option value="attention">References needing attention</option>
                 <option value="overdue">Overdue references</option>
                 <option value="all">All active conditions</option>

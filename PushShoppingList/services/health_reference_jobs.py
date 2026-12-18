@@ -19,7 +19,11 @@ def statuses(rows=None):
 
 def plan(payload):
     scope = payload.get("scope")
-    if scope not in ("selected", "none", "attention", "overdue", "all", "retry"):
+    mode = payload.get("mode", "complete")
+    if mode not in ("metadata", "content", "complete"):
+        raise ValueError("Choose a review mode.")
+    if scope not in ("selected", "none", "attention", "overdue", "all", "retry", "missing_title",
+                     "missing_publisher", "missing_source_date", "missing_metadata", "content_failed"):
         raise ValueError("Choose a review scope.")
     selected = payload.get("selected", [])
     if not isinstance(selected, list) or not all(isinstance(item, str) for item in selected):
@@ -39,12 +43,12 @@ def plan(payload):
         for url in row["references"]:
             if (scope == "all" or (scope == "selected" and rid in selected) or
                     (scope == "retry" and (rid, url) in retry) or scope in state[rid][url]["flags"]):
-                tasks.append(dict(id=rid, url=url, snapshot=reviews.snapshot(row, url), mode="bulk"))
-    model = ai.model()
-    unit = ai.estimate(model)
-    preview = dict(conditions=len({t["id"] for t in tasks}), total=len(tasks), model=model,
+                tasks.append(dict(id=rid, url=url, snapshot=reviews.snapshot(row, url), mode=mode))
+    model = None if mode == "metadata" else ai.model()
+    unit = 0 if mode == "metadata" else ai.estimate(model)
+    preview = dict(conditions=len({t["id"] for t in tasks}), total=len(tasks), model=model, mode=mode,
                    cost=round(len(tasks)*unit, 4) if unit is not None else None,
-                   token=library.revision([tasks, model, unit]))
+                   token=library.revision([tasks, model, unit, mode]))
     return preview, tasks
 
 
@@ -98,11 +102,13 @@ def _work(job, actor, tasks, data):
                                      previous_hash=task.get("previous_hash"))
             except ValueError as exc:
                 result = {"error": str(exc)}
+            data["suggestions"] += len(result.get("suggestions", [])) - result.get("carried", 0)
+            if result.get("status") == "partial":
+                data["partial"] += 1
             if result.get("error"):
                 data["errors"].append(dict(id=task["id"], url=url, name=data["current"], message=result["error"]))
             else:
                 data["completed"] += 1
-                data["suggestions"] += len(result.get("suggestions", []))
             if result.get("error") or result.get("status") == "attention":
                 data["attention"] += 1
             data["current"] = ""
@@ -119,7 +125,8 @@ def start(actor, tasks, scheduled=False):
     if not tasks:
         raise ValueError("No eligible references in this scope.")
     job = uuid4().hex
-    data = dict(total=len(tasks), scheduled=scheduled, current="", completed=0, errors=[], attention=0, suggestions=0)
+    data = dict(total=len(tasks), scheduled=scheduled, mode=tasks[0]["mode"], current="", completed=0,
+                errors=[], partial=0, attention=0, suggestions=0)
     with reviews.database() as db:
         _expire(db)
         if db.execute("SELECT 1 FROM batches WHERE state IN ('running','stopping')").fetchone():

@@ -1,7 +1,7 @@
 function createReviewBatch(page,data,refreshReviews) {
     const modal=page.querySelector(".hc-batch");
     const get=selector=>modal.querySelector(selector), trigger=page.querySelector("[data-batch]");
-    const scope=get("[data-scope]"), selection=get("[data-select-conditions]"), start=get("[data-start]");
+    const mode=get("[data-mode]"), scope=get("[data-scope]"), selection=get("[data-select-conditions]"), start=get("[data-start]");
     const estimate=get("[data-estimate]"), progress=get("[data-progress]"), error=get("[data-batch-error]");
     const esc=escapeHtml;
     const monitor=get(".hc-monitor");
@@ -38,7 +38,7 @@ function createReviewBatch(page,data,refreshReviews) {
     monitor.oninput=()=>get("[data-saved]").textContent="";
     let batch, preview, serial=0, timer;
     const running=()=>["running","stopping"].includes(batch?.state);
-    const options=()=>({scope:scope.value,selected:[...selection.querySelectorAll(":checked")].map(el=>el.value),
+    const options=()=>({mode:mode.value,scope:scope.value,selected:[...selection.querySelectorAll(":checked")].map(el=>el.value),
         job:batch?.id});
     async function calculate() {
         const request=++serial;
@@ -52,14 +52,14 @@ function createReviewBatch(page,data,refreshReviews) {
             preview=info;
             const cost=info.cost===null?"Pricing unavailable":`Estimated $${info.cost.toFixed(4)} USD`;
             estimate.innerHTML=`<strong>${info.conditions} condition${info.conditions===1?"":"s"} · ${info.total} reference${info.total===1?"":"s"}</strong>
-                <small>${esc(info.model)} · ${cost}</small>`;
+                <small>${info.mode==="metadata"?"Extract from source · No AI calls":esc(info.model)+" · "+cost+" for one pass. One repair attempt may add cost."}</small>`;
             start.disabled=running() || !info.total;
         } catch(e) { estimate.textContent=e.message; }
     }
     function draw() {
         clearTimeout(timer);
         const active=running();
-        scope.disabled=active;
+        mode.disabled=scope.disabled=active;
         selection.querySelectorAll("input").forEach(el=>el.disabled=active);
         if (!batch) {
             progress.hidden=true;
@@ -74,7 +74,7 @@ function createReviewBatch(page,data,refreshReviews) {
         progress.innerHTML=`<div class="hc-summary"><strong>${batch.scheduled?"Scheduled · ":""}${titles[state]}</strong>
                 <span>${done} of ${total}</span></div>
             <progress max="${total}" value="${done}" aria-label="References processed"></progress>
-            <div>${completed} completed · ${errors.length} failed · ${attention} ${attention===1?"needs":"need"} attention · ${suggestions} suggestion${suggestions===1?"":"s"}</div>
+            <div>${completed} completed · ${batch.partial || 0} partial · ${errors.length-(batch.partial || 0)} failed · ${attention} ${attention===1?"needs":"need"} attention · ${suggestions} suggestion${suggestions===1?"":"s"}</div>
             ${current?`<small>Checking ${esc(current)}…</small>`:""}
             ${errors.length?`<details><summary>View errors</summary>${errors.map(item=>`<small>${esc(item.name)} · ${esc(item.message)}</small>`).join("")}</details>`:""}
             ${active?`<button type="button" data-stop ${state==="stopping"?"disabled":""}>Cancel Review</button>`:
@@ -101,13 +101,14 @@ function createReviewBatch(page,data,refreshReviews) {
         selection.innerHTML=data.records.filter(r=>r.active).sort((a,b)=>a.name.localeCompare(b.name)).map(row=>
             `<label class="hc-check"><input type="checkbox" value="${escapeAttribute(row.id)}">${esc(row.name)}</label>`).join("");
         scope.value="none";
+        mode.value="complete";
         start.disabled=true;
         error.textContent="";
         modal.showModal();
         settings();
         poll("progress");
     };
-    scope.onchange=selection.onchange=calculate;
+    mode.onchange=scope.onchange=selection.onchange=calculate;
     start.onclick=async()=>{
         start.disabled=true;
         error.textContent="";
@@ -125,6 +126,7 @@ function createReviewBatch(page,data,refreshReviews) {
         if (e.target.matches("[data-stop]")) poll("cancel",batch.id);
         if (e.target.matches("[data-retry]")) {
             scope.value="retry";
+            mode.value=["content","metadata"].includes(batch.mode)?batch.mode:"complete";
             calculate();
             scope.focus();
         }

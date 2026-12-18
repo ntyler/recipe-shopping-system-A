@@ -99,42 +99,113 @@ def _start(row, url, actor, mode, job):
 
 
 def run(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None):
+    # The synchronous API, background jobs and streaming UI use one review pipeline.
+    for report in steps(row, url, actor, mode, job, reserve, previous_hash):
+        if report["status"] != "pending":
+            return report
+
+
+def _carry_forward(previous, result, mode, row, url):
+    """Keep pending suggestions from the other stage only for an identical draft and article."""
+    if (not previous or previous.get("decision") or previous.get("version") != ai.VERSION
+            or previous["snapshot"] != snapshot(row, url) or previous.get("source_hash") != result["source_hash"]):
+        return
+    want_metadata = mode == "content"
+    pending = [item for item in previous.get("suggestions", []) if (item["field"] in source.FIELDS) == want_metadata]
+    if not pending:
+        return
+    result["carried"] = len(pending)
+    if want_metadata:
+        result.update(metadata=previous["metadata"], metadata_status=previous["metadata_status"],
+                      suggestions=pending + result["suggestions"])
+        if result.get("error"):
+            result["status"] = "partial"
+    else:
+        result.update(checks=previous.get("checks", {}), content_status=previous["content_status"],
+                      suggestions=result["suggestions"] + pending)
+    stage = "metadata" if want_metadata else "content"
+    result["retained"] = previous.get("retained") if previous.get("retained", {}).get("stage") == stage else dict(
+        stage=stage, id=previous["id"], at=previous["at"])
+
+
+def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None):
     rid = _start(row, url, actor, mode, job)
-    result = dict(status="unavailable", version=ai.VERSION, accessible=False)
+    result = dict(status="unavailable", version=ai.VERSION, accessible=False, source_status="unavailable",
+                  metadata_status="unable", content_status="skipped", attempts=0, diagnostics=[])
     try:
         page = source.fetch(url)
-        result.update(accessible=True, destination=page["url"], source_date=page["source_date"],
-                      truncated=page["truncated"], source_hash=page["source_hash"])
-        # Different saved links can redirect to the very same article.
+        result.update(accessible=True, source_status="accessible", destination=page["url"],
+                      source_date=page["source_date"], truncated=page["truncated"], source_hash=page["source_hash"])
         with database() as db:
+            previous = _actionable(db, row, url) if mode in ("metadata", "content") else None
             for other in row["references"]:
                 if other == url:
                     continue
                 prior = next(events(db, row, other, 1), {})
-                if page["url"] == other or (prior.get("destination") == page["url"] and not prior.get("error")):
+                if page["url"] == other or (prior.get("destination") == page["url"] and prior.get("accessible")):
                     raise source.ReviewError("Duplicate destination. Keep one direct link to this article.", "duplicate")
         if mode == "link" or (mode == "compare" and previous_hash == page["source_hash"]):
             result["status"] = "checked"
         else:
-            result["model"] = ai.model()
-            budget = (lambda inputs, outputs: reserve(rid, result["model"], inputs, outputs)) if reserve else None
-            report = ai.review(row, page, actor, result["model"], budget)
             info = row.get("reference_details", {}).get(url, {})
-            report["suggestions"] = [item for item in report["suggestions"] if item["value"] != info.get(item["field"])]
-            changed = bool(previous_hash and previous_hash != page["source_hash"])
-            result.update(report, changed=changed, status="attention" if changed or report["attention"] else "ai")
+            if mode == "content":
+                result.update(metadata_status="skipped", suggestions=[])
+                page["title_candidates"] = []
+            else:
+                result.update(source.metadata(page, info))
+            if mode == "metadata":
+                result["status"] = "metadata"
+            else:
+                result.update(status="pending", content_status="pending")
+                yield dict(result, id=rid)
+                result["model"] = ai.model()
+                budget = (lambda inputs, outputs: reserve(rid, result["model"], inputs, outputs)) if reserve else None
+                report = ai.review(row, page, actor, result["model"], budget)
+                if mode != "content":
+                    result.update(source.metadata(page, info))
+                report["suggestions"] = result["suggestions"] + [
+                    item for item in report["suggestions"] if item["value"] != info.get(item["field"])]
+                changed = bool(previous_hash and previous_hash != page["source_hash"])
+                conflict = any(f["state"] == "conflict" for f in result.get("metadata", {}).values())
+                status = "attention" if changed or conflict or report["attention"] else "ai"
+                if report.get("error"):
+                    status = "partial" if result.get("metadata") or report["checks"] else "unavailable"
+                result.update(report, changed=changed, status=status)
+            if previous:
+                _carry_forward(previous, result, mode, row, url)
     except source.ReviewError as exc:
-        result.update(status=exc.status, error=str(exc))
+        result.update(status=exc.status, source_status=exc.status, error=str(exc))
+        result["diagnostics"].append(dict(stage="source", field="url", attempt=1, reason=str(exc)))
     except Exception:
-        # Do not propagate provider messages, scraped content or network details.
         result["error"] = "Review interrupted. Check the source and AI settings, then retry."
-    finished = time.time()
-    with database() as db:
-        changed = db.execute("UPDATE reviews SET outcome=?, finished=? WHERE id=? AND finished IS NULL",
-                             (json.dumps(result), finished, rid)).rowcount
-        if not changed:
-            raise ValueError("This review expired. Retry with the current record.")
-    return dict(result, id=rid, at=timestamp(finished))
+    finally:
+        # A closed stream or an unexpected provider failure must not discard source evidence.
+        if result["status"] == "pending":
+            result.setdefault("error", "Content check interrupted. Retry content validation.")
+            result.update(status="partial" if result.get("metadata") else "unavailable", content_status="unavailable")
+            result["diagnostics"].append(dict(stage="content", field="content", attempt=result["attempts"],
+                                               reason=result["error"]))
+        finished = time.time()
+        with database() as db:
+            updated = db.execute("UPDATE reviews SET outcome=?, finished=? WHERE id=? AND finished IS NULL",
+                                 (json.dumps(result), finished, rid)).rowcount
+            if not updated:
+                raise ValueError("This review expired. Retry with the current record.")
+    yield dict(result, id=rid, at=timestamp(finished))
+
+
+def stream(row, url, actor, retry=False):
+    pipeline = steps(row, url, actor, mode="retry_content" if retry else "manual")
+    # Start before sending headers so capacity and duplicate checks still return HTTP errors.
+    first = next(pipeline)
+
+    def lines():
+        with closing(pipeline):
+            if first["status"] == "pending":
+                yield json.dumps(dict(result=first)) + "\n"
+                next(pipeline)
+            yield json.dumps(inspect(row, url)) + "\n"
+    return lines()
 
 
 def events(db, row, url, limit=30):
@@ -151,11 +222,11 @@ def latest(db, row, url):
     last = assessed = success = content = None
     for entry in entries:
         last = last or entry
-        if entry["mode"] != "link":
+        if entry["mode"] not in ("link", "metadata"):
             content = content or entry
-        if entry["mode"] != "link" and entry["status"] != "checked":
+        if entry["mode"] not in ("link", "metadata") and entry["status"] != "checked":
             assessed = assessed or entry
-        if "checks" in entry:
+        if entry["mode"] != "metadata" and "checks" in entry and not entry.get("error"):
             success = entry
             break
     return last, content, assessed, success
@@ -165,7 +236,9 @@ def summary(db, row, url, days):
     last, _, assessment, success = latest(db, row, url)
     admin = row.get("reference_details", {}).get(url, {}).get("reviewed_at")
     status = "admin" if admin else "none"
-    flags = set()
+    info = row.get("reference_details", {}).get(url, {})
+    flags = {"missing_" + field for field in source.FIELDS if not info.get(field)}
+    flags.add("missing_metadata" if flags else "metadata_complete")
     at = None
     if admin:
         flags.add("admin")
@@ -185,7 +258,14 @@ def summary(db, row, url, days):
         status = "attention"
     if last and last.get("error"):
         status = "broken" if last["status"] in ("broken", "blocked") else "attention"
-    if status in ("attention", "broken", "overdue"):
+    if assessment and assessment.get("content_status") in ("failed", "unavailable"):
+        flags.add("content_failed")
+    if assessment and assessment["status"] == "partial" and status != "broken":
+        status = "partial"
+    if (last and last["mode"] == "metadata" and not last.get("decision") and status == "none"
+            and any(s["field"] in source.FIELDS for s in last.get("suggestions", []))):
+        status = "metadata_ready"
+    if status in ("attention", "broken", "overdue", "partial"):
         flags.add("attention")
     if not success and not admin:
         flags.add("none")
@@ -198,11 +278,15 @@ def summaries(rows, days=90):
         return {r["id"]: {url: summary(db, r, url, days) for url in r["references"]} for r in rows.values()}
 
 
+def _actionable(db, row, url):
+    return next((item for item in events(db, row, url, -1) if item["status"] != "checked"), None)
+
+
 def inspect(row, url):
     with database() as db:
-        last, _, assessment, success = latest(db, row, url)
+        _, _, _, success = latest(db, row, url)
         history = list(events(db, row, url))
-    result = last if last and last.get("error") else assessment
+        result = _actionable(db, row, url)
     if result and (result["condition_hash"] != condition_hash(row) or
                    (not result.get("decision") and result["snapshot"] != snapshot(row, url))):
         result = dict(result, stale=True)
@@ -215,8 +299,11 @@ def decide(row, url, payload, actor):
         raise ValueError("Check the selected suggestions.")
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
-        last, _, result, _ = latest(db, row, url)
-        if (not result or result["id"] != payload["id"] or last.get("error") or "checks" not in result
+        if db.execute("SELECT 1 FROM reviews WHERE condition_id=? AND url=? AND finished IS NULL",
+                      (row["id"], url)).fetchone():
+            raise library.StaleLibrary
+        result = _actionable(db, row, url)
+        if (not result or result["id"] != payload["id"] or not result.get("suggestions")
                 or result["snapshot"] != snapshot(row, url) or result["decision"]):
             raise library.StaleLibrary
         indices = list(range(len(result["suggestions"])))

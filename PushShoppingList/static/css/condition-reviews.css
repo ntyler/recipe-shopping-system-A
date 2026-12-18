@@ -31,23 +31,35 @@
 .hc-library .hc-history details { margin-left: 12px; }
 .hc-library .hc-history { max-height: 235px; overflow: auto; }
 .hc-library [data-comparison] { display: grid; gap: 9px; }
-.hc-library .hc-compare-head, .hc-library [data-change] {
+.hc-library :is(.hc-metadata,.hc-validation) { display: grid; gap: 8px; min-width: 0; }
+.hc-library .hc-validation { border-top: 1px solid var(--app-border); padding-top: 9px; }
+.hc-library .hc-validation > button { justify-self: start; }
+.hc-library [data-change] {
     display: grid;
-    grid-template-columns: 1.05fr 1fr 1.35fr;
+    grid-template-columns: minmax(125px, 35%) minmax(0,1fr);
     align-items: center;
-    gap: 6px;
+    gap: 3px 8px;
     font-size: 12px;
+    min-width: 0;
 }
-.hc-library [data-change] { border-top: 1px solid var(--app-border); padding-block: 9px 4px; }
-.hc-library [data-change] small { grid-column: 1/-1; }
-.hc-library [data-change] small::before { content: "Evidence · "; font-weight: 700; }
+.hc-library [data-change] :is(small,[data-before]) { grid-column: 2; }
+.hc-library [data-change] [data-before], .hc-library [data-state=partial] { color: var(--app-warning); }
+.hc-library [data-report] [data-proposed] { min-width: 0; width: 100%; background: var(--app-surface); }
+.hc-library [data-selection] { margin-right: auto; }
+.hc-library .hc-source input.hc-applied, .hc-library .hc-source textarea.hc-applied {
+    border-color: var(--app-primary);
+    background: var(--app-primary-soft);
+}
+.hc-library .hc-source:has(.hc-metadata [data-change]) [data-suggest],
+.hc-library [data-proposal-error]:empty { display: none; }
+.hc-library .hc-verdicts [data-change] { margin-top: 8px; }
 .hc-library label.hc-check { display: flex; align-items: center; gap: 6px; color: var(--app-text); }
 .hc-library .hc-check input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--app-primary); }
 .hc-library [data-change] textarea { field-sizing: content; min-height: 48px; }
 @container hc-report (max-width: 400px) {
-    .hc-library .hc-compare-head { display: none; }
+    .hc-library [data-change] :is(small,[data-before]) { grid-column: 1; }
     .hc-library [data-change] { grid-template-columns: 1fr; }
-    .hc-library [data-before]::before { content: "Current · "; color: var(--app-muted); }
+    .hc-library .hc-metadata { gap: 12px; }
     .hc-library .hc-verdicts summary span { float: none; display: block; margin-left: 15px; }
 }
 
