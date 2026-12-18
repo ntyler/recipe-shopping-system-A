@@ -1,11 +1,4 @@
 // Intake and suggestions live only in this editor instance, outside draft history.
-const dietarySections = {
-    require: ["Required", "✓", "Products need at least one match in every Required rule."],
-    avoid: ["Avoid", "×", "Any matching term excludes the product."],
-    review: ["Review", "!", "Flag matches for review without excluding them."],
-    prefer: ["Prefer", "★", "Give matches a ranking advantage among eligible products."],
-};
-
 function dietaryConflict(rule, other) {
     const normalize = value => value.toLowerCase().trim().replace(/[-\s]+/g, " ")
         .replace(/\bproducts?$/, "").trim();
@@ -22,7 +15,7 @@ function dietaryConflict(rule, other) {
     return "";
 }
 
-function createDietaryGuide(root, kinds, {primary, collect, apply, sync, message, previewSuggestions}) {
+function createDietaryGuide(root, kinds, {dietarySections, primary, collect, apply, sync, message, previewSuggestions}) {
     const find = selector => root.querySelector(selector);
     const button = (action, text, extra = "") =>
         `<button type="button" data-guide-action="${action}" ${extra}>${text}</button>`;

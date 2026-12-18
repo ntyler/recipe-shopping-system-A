@@ -368,6 +368,10 @@ def shared_page_context(active_public_user=None):
         "app_css_version": static_asset_version("css/app.css"),
         "menu_builder_css_version": static_asset_version("css/menu_builder.css"),
         "app_js_version": static_asset_version("js/app.js"),
+        "rules_editor_css_version": static_asset_version("css/rules-editor.css"),
+        "edit_history_js_version": static_asset_version("js/edit-history.js"),
+        "dietary_guide_js_version": static_asset_version("js/dietary-guide.js"),
+        "rules_editor_js_version": static_asset_version("js/rules-editor.js"),
         "firebase_auth_js_version": static_asset_version("js/firebase-auth.js"),
         "firebase_web_config": firebase_web_config(),
         "support_public_config": {

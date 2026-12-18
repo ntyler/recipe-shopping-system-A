@@ -8,6 +8,12 @@
     const save = form?.querySelector(".rules-editor-save");
     const primary = form?.querySelector(".diet-submit");
     const cancel = form?.querySelector(".rules-editor-cancel");
+    const dietarySections = {
+        require: ["Required", "✓", "Products need at least one match in every Required rule."],
+        avoid: ["Avoid", "×", "Any matching term excludes the product."],
+        review: ["Review", "!", "Flag matches for review without excluding them."],
+        prefer: ["Prefer", "★", "Give matches a ranking advantage among eligible products."],
+    };
     let session;
 
     function notice(message) {
@@ -190,7 +196,7 @@
         const scroll = fields.scrollTop;
         const prompts = [...fields.querySelectorAll("[data-rules-food-prompt]")].map(input => input.value);
         const draft = JSON.parse(session.history.current.draft);
-        if (session.guide) renderFoodLists(draft);
+        if (session.section === "food_restrictions") renderFoodLists(draft);
         else renderDraft(draft);
         fields.querySelectorAll("[data-rules-food-prompt]").forEach((input, i) => input.value = prompts[i]);
         fields.scrollTop = scroll;
@@ -244,7 +250,7 @@
         if (event.target === dialog && backdropDown) return closeRulesEditor();
         const button = event.target.closest("button");
         if (!button) return;
-        if (button === primary) return session.guide.submit();
+        if (button === primary) return session.guide?.submit();
         if (button.hasAttribute("data-close-rules")) return closeRulesEditor();
         if (button.dataset.history) return move(button.dataset.history);
         if (button.dataset.suggest) return suggestRulesFoodRule(button.dataset.suggest);
@@ -340,7 +346,12 @@
     }
 
     function renderRulesFoodRestrictionsEditor(container, foodRules) {
-        container.innerHTML = '<div data-guide></div>' + Object.entries(dietarySections).map(([key, [title, icon, help]]) => {
+        // Older rules cards only support Required and Avoid. Keep manual edits
+        // available even if the optional guide script or controls are missing.
+        const sections = Object.keys(dietarySections).filter(key =>
+            key === "require" || key === "avoid" || Array.isArray(foodRules[key]));
+        container.innerHTML = '<div data-guide></div>' + sections.map(key => {
+            const [title, icon, help] = dietarySections[key];
             const example = key === "require" ? "Organic only" : "Avoid dyes";
             return `<section>
                 <div class="rules-editor-section-heading">
@@ -360,8 +371,27 @@
             </section>`;
         }).join("");
         renderFoodLists(foodRules);
-        session.guide = createDietaryGuide(container.querySelector("[data-guide]"), session.data.dietary_kinds, {
-            primary,
+        const root = container.querySelector("[data-guide]");
+        const kinds = session.data.dietary_kinds;
+        if (primary && Object.keys(kinds || {}).length && sections.length === Object.keys(dietarySections).length &&
+                typeof createDietaryGuide === "function" && typeof previewDietarySuggestions === "function") {
+            try {
+                session.guide = initGuide(root, kinds);
+            } catch (error) {
+                console.warn("Couldn’t start dietary suggestions.", error);
+                primary.hidden = true;
+                dialog.classList.remove("diet-active");
+            }
+        }
+        if (!session.guide) {
+            container.querySelectorAll(".rules-editor-food-ai").forEach(row => row.remove());
+            root.innerHTML = "<p>AI suggestions are unavailable. You can still edit your rules manually.</p>";
+        }
+    }
+
+    function initGuide(root, kinds) {
+        return createDietaryGuide(root, kinds, {
+            dietarySections, primary,
             collect: () => collectRulesFoodRestrictions(true),
             sync: syncControls, message: setRulesEditorStatus, previewSuggestions: previewDietarySuggestions,
             apply(rules) {
@@ -373,8 +403,9 @@
     }
 
     function renderFoodLists(rules) {
-        for (const key of Object.keys(dietarySections)) {
-            fields.querySelector('[data-rules-food-list="' + key + '"]').replaceChildren();
+        for (const list of fields.querySelectorAll("[data-rules-food-list]")) {
+            const key = list.dataset.rulesFoodList;
+            list.replaceChildren();
             (rules[key] || []).forEach(rule => addRulesFoodRuleRow(key, rule));
         }
     }

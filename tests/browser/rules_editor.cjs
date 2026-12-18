@@ -363,6 +363,40 @@ const { screens } = JSON.parse(fs.readFileSync(0, "utf8"));
         },"","broth","store"));
         assert.ok(explanation.includes("⚠ Review") && explanation.includes("kelp · Ingredients"));
         assert.ok(explanation.includes("✓ Preferred"));
+
+        // A missing guide must not disable manual editing or lose saved rules.
+        await page.route("**/static/js/dietary-guide.js*", route =>
+            route.fulfill({contentType:"text/javascript", body:""}));
+        await page.reload();
+        await open(...cases[3]);
+        const foodLists = dialog.locator("[data-rules-food-list]");
+        assert.equal(await foodLists.count(),4);
+        assert.equal(await dialog.locator("[data-suggest], [data-intake]").count(),0);
+        await shown(dialog.getByText(/AI suggestions are unavailable/));
+        await reviewRules.fill("Edited manually");
+        assert.ok(await save.isEnabled());
+        await undo.click();
+        assert.equal(await reviewRules.inputValue(),"Review concentrated iodine sources");
+        assert.ok(await save.isDisabled());
+        await cancel.click();
+        await close("food_restrictions");
+
+        // A cached page may also lack the guide footer and newer categories.
+        await page.locator(".diet-submit").evaluate(button => button.remove());
+        await page.locator("#rulesEditorData").evaluate(el => {
+            const data = JSON.parse(el.textContent);
+            delete data.dietary_kinds;
+            delete data.food_rules.review;
+            delete data.food_rules.prefer;
+            el.textContent = JSON.stringify(data);
+        });
+        await open(...cases[3]);
+        assert.deepEqual(await foodLists.evaluateAll(lists => lists.map(list => list.dataset.rulesFoodList)), ["require","avoid"]);
+        await dialog.locator("[data-add-rule=avoid]").click();
+        await undo.click();
+        assert.ok(await save.isDisabled());
+        await cancel.click();
+        await close("food_restrictions");
         console.log(JSON.stringify({errors}));
     } finally {
         await browser.close();
