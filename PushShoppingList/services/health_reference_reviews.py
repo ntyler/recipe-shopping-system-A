@@ -98,9 +98,9 @@ def _start(row, url, actor, mode, job):
             raise ValueError("This reference is already being reviewed.") from None
 
 
-def run(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None):
+def run(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None, retry_failed=False):
     # The synchronous API, background jobs and streaming UI use one review pipeline.
-    for report in steps(row, url, actor, mode, job, reserve, previous_hash):
+    for report in steps(row, url, actor, mode, job, reserve, previous_hash, retry_failed):
         if report["status"] != "pending":
             return report
 
@@ -122,22 +122,25 @@ def _carry_forward(previous, result, mode, row, url):
             result["status"] = "partial"
     else:
         result.update(checks=previous.get("checks", {}), content_status=previous["content_status"],
+                      citations=previous.get("citations", {}), problems=previous.get("problems", {}),
                       suggestions=result["suggestions"] + pending)
     stage = "metadata" if want_metadata else "content"
     result["retained"] = previous.get("retained") if previous.get("retained", {}).get("stage") == stage else dict(
         stage=stage, id=previous["id"], at=previous["at"])
 
 
-def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None):
+def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None, retry_failed=False):
     rid = _start(row, url, actor, mode, job)
+    retry_failed = retry_failed or mode == "retry_content"
     result = dict(status="unavailable", version=ai.VERSION, accessible=False, source_status="unavailable",
                   metadata_status="unable", content_status="skipped", attempts=0, diagnostics=[])
     try:
         page = source.fetch(url)
         result.update(accessible=True, source_status="accessible", destination=page["url"],
-                      source_date=page["source_date"], truncated=page["truncated"], source_hash=page["source_hash"])
+                      source_date=page["source_date"], publisher=page["publisher"],
+                      passage_count=len(page["passages"]), truncated=page["truncated"], source_hash=page["source_hash"])
         with database() as db:
-            previous = _actionable(db, row, url) if mode in ("metadata", "content") else None
+            previous = _actionable(db, row, url) if retry_failed or mode in ("metadata", "content") else None
             for other in row["references"]:
                 if other == url:
                     continue
@@ -148,6 +151,17 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
             result["status"] = "checked"
         else:
             info = row.get("reference_details", {}).get(url, {})
+            retry = None
+            if retry_failed and previous and previous.get("version") == ai.VERSION:
+                previous_hash = previous.get("source_hash")
+                if (previous_hash == page["source_hash"] and previous.get("problems")
+                        and previous["condition_hash"] == condition_hash(row)
+                        and (previous["snapshot"] == snapshot(row, url) or previous.get("decision"))):
+                    retry = previous
+                    # A prior disambiguation remains valid only if the heading is still present.
+                    title = previous.get("metadata", {}).get("title", {})
+                    if title.get("method") == "AI matched heading" and title.get("value") in page["title_candidates"]:
+                        page["detected"]["title"] = {k: title[k] for k in ("method", "value", "evidence")}
             if mode == "content":
                 result.update(metadata_status="skipped", suggestions=[])
                 page["title_candidates"] = []
@@ -160,7 +174,7 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                 yield dict(result, id=rid)
                 result["model"] = ai.model()
                 budget = (lambda inputs, outputs: reserve(rid, result["model"], inputs, outputs)) if reserve else None
-                report = ai.review(row, page, actor, result["model"], budget)
+                report = ai.review(row, page, actor, result["model"], budget, previous=retry)
                 if mode != "content":
                     result.update(source.metadata(page, info))
                 report["suggestions"] = result["suggestions"] + [
@@ -168,10 +182,12 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                 changed = bool(previous_hash and previous_hash != page["source_hash"])
                 conflict = any(f["state"] == "conflict" for f in result.get("metadata", {}).values())
                 status = "attention" if changed or conflict or report["attention"] else "ai"
-                if report.get("error"):
-                    status = "partial" if result.get("metadata") or report["checks"] else "unavailable"
+                if report.get("error") or report["content_status"] in ("partial", "insufficient"):
+                    status = "partial"
+                    if not result.get("metadata") and report["content_status"] in ("failed", "unavailable"):
+                        status = "unavailable"
                 result.update(report, changed=changed, status=status)
-            if previous:
+            if previous and mode in ("content", "metadata"):
                 _carry_forward(previous, result, mode, row, url)
     except source.ReviewError as exc:
         result.update(status=exc.status, source_status=exc.status, error=str(exc))
@@ -212,6 +228,7 @@ def events(db, row, url, limit=30):
     for item in db.execute("""SELECT * FROM reviews WHERE condition_id=? AND url=? AND finished IS NOT NULL
                              ORDER BY id DESC LIMIT ?""", (row["id"], url, limit)):
         yield dict(json.loads(item["outcome"]), id=item["id"], mode=item["mode"], at=timestamp(item["finished"]),
+                   source_url=item["url"],
                    time=item["finished"], decision=json.loads(item["decision"] or "null"),
                    condition_hash=item["condition_hash"], snapshot=item["snapshot"])
 
@@ -226,7 +243,7 @@ def latest(db, row, url):
             content = content or entry
         if entry["mode"] not in ("link", "metadata") and entry["status"] != "checked":
             assessed = assessed or entry
-        if entry["mode"] != "metadata" and "checks" in entry and not entry.get("error"):
+        if entry["mode"] != "metadata" and entry.get("checks") and not entry.get("error"):
             success = entry
             break
     return last, content, assessed, success
@@ -258,10 +275,12 @@ def summary(db, row, url, days):
         status = "attention"
     if last and last.get("error"):
         status = "broken" if last["status"] in ("broken", "blocked") else "attention"
-    if assessment and assessment.get("content_status") in ("failed", "unavailable"):
+    if assessment and (assessment.get("content_status") in ("failed", "unavailable") or assessment.get("problems")):
         flags.add("content_failed")
     if assessment and assessment["status"] == "partial" and status != "broken":
         status = "partial"
+    if last and last["status"] == "checked" and assessment and last.get("source_hash") != assessment.get("source_hash"):
+        status = "attention"
     if (last and last["mode"] == "metadata" and not last.get("decision") and status == "none"
             and any(s["field"] in source.FIELDS for s in last.get("suggestions", []))):
         status = "metadata_ready"
@@ -284,10 +303,12 @@ def _actionable(db, row, url):
 
 def inspect(row, url):
     with database() as db:
-        _, _, _, success = latest(db, row, url)
+        last, _, _, success = latest(db, row, url)
         history = list(events(db, row, url))
         result = _actionable(db, row, url)
     if result and (result["condition_hash"] != condition_hash(row) or
+                   last.get("source_hash") != result.get("source_hash") or
+                   (result.get("suggestions") and result.get("version") != ai.VERSION) or
                    (not result.get("decision") and result["snapshot"] != snapshot(row, url))):
         result = dict(result, stale=True)
     return dict(result=result, last_ai=success and success["at"], history=history)
@@ -297,13 +318,30 @@ def decide(row, url, payload, actor):
     accepted = payload.get("accepted")
     if not isinstance(accepted, list) or type(payload.get("id")) is not int:
         raise ValueError("Check the selected suggestions.")
+    # Recheck the source before accepting edits. Never hold a SQLite lock during HTTPS.
+    if accepted:
+        with database() as db:
+            prior = _actionable(db, row, url)
+        if not prior or prior["id"] != payload["id"] or prior["decision"] or prior["snapshot"] != snapshot(row, url):
+            raise library.StaleLibrary
+        try:
+            page = source.fetch(url)
+        except source.ReviewError as exc:
+            raise ValueError("Cannot verify the current article. " + str(exc)) from None
+        if prior.get("source_hash") != page["source_hash"] or prior.get("version") != ai.VERSION:
+            raise ValueError("The source or review version changed. Review this article again before applying edits.")
+        for pid, citation in prior.get("citations", {}).items():
+            if page["passages"].get(pid) != citation:
+                raise library.StaleLibrary
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM reviews WHERE condition_id=? AND url=? AND finished IS NULL",
                       (row["id"], url)).fetchone():
             raise library.StaleLibrary
         result = _actionable(db, row, url)
+        last = next(events(db, row, url, 1), {})
         if (not result or result["id"] != payload["id"] or not result.get("suggestions")
+                or last.get("source_hash") != result.get("source_hash")
                 or result["snapshot"] != snapshot(row, url) or result["decision"]):
             raise library.StaleLibrary
         indices = list(range(len(result["suggestions"])))

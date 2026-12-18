@@ -43,7 +43,8 @@ def plan(payload):
         for url in row["references"]:
             if (scope == "all" or (scope == "selected" and rid in selected) or
                     (scope == "retry" and (rid, url) in retry) or scope in state[rid][url]["flags"]):
-                tasks.append(dict(id=rid, url=url, snapshot=reviews.snapshot(row, url), mode=mode))
+                tasks.append(dict(id=rid, url=url, snapshot=reviews.snapshot(row, url), mode=mode,
+                                  retry_failed=scope in ("retry", "content_failed") and mode != "metadata"))
     model = None if mode == "metadata" else ai.model()
     unit = 0 if mode == "metadata" else ai.estimate(model)
     preview = dict(conditions=len({t["id"] for t in tasks}), total=len(tasks), model=model, mode=mode,
@@ -99,17 +100,19 @@ def _work(job, actor, tasks, data):
                     raise ValueError("Record changed. Review the updated entry separately.")
                 result = reviews.run(row, url, actor, mode=task["mode"], job=job,
                                      reserve=monitor.reserve if data["scheduled"] else None,
-                                     previous_hash=task.get("previous_hash"))
+                                     previous_hash=task.get("previous_hash"), retry_failed=task.get("retry_failed", False))
             except ValueError as exc:
                 result = {"error": str(exc)}
             data["suggestions"] += len(result.get("suggestions", [])) - result.get("carried", 0)
             if result.get("status") == "partial":
                 data["partial"] += 1
-            if result.get("error"):
-                data["errors"].append(dict(id=task["id"], url=url, name=data["current"], message=result["error"]))
+            elif result.get("error"):
+                data["failed"] += 1
             else:
                 data["completed"] += 1
-            if result.get("error") or result.get("status") == "attention":
+            if result.get("error"):
+                data["errors"].append(dict(id=task["id"], url=url, name=data["current"], message=result["error"]))
+            if result.get("error") or result.get("status") in ("attention", "partial"):
                 data["attention"] += 1
             data["current"] = ""
             _write(job, data)
@@ -126,7 +129,7 @@ def start(actor, tasks, scheduled=False):
         raise ValueError("No eligible references in this scope.")
     job = uuid4().hex
     data = dict(total=len(tasks), scheduled=scheduled, mode=tasks[0]["mode"], current="", completed=0,
-                errors=[], partial=0, attention=0, suggestions=0)
+                errors=[], failed=0, partial=0, attention=0, suggestions=0)
     with reviews.database() as db:
         _expire(db)
         if db.execute("SELECT 1 FROM batches WHERE state IN ('running','stopping')").fetchone():

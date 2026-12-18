@@ -11,7 +11,7 @@ import ssl
 import time
 from urllib.parse import urljoin, urlsplit
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment, NavigableString
 
 from PushShoppingList.services import condition_library as library
 
@@ -241,10 +241,82 @@ def metadata(page, info):
                 suggestions=suggestions)
 
 
+TEXT_LIMIT = 24000
+MAX_PASSAGES = 256
+HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+BLOCKS = HEADINGS | {"p", "li", "tr", "dt", "dd", "caption", "blockquote", "figcaption",
+                     "div", "section", "header", "footer", "article", "main", "body"}
+
+
+def _blocks(main):
+    # Group adjacent inline nodes once. Keep nested lists in order and table cells together.
+    owner, parts = None, []
+    for node in main.descendants:
+        if isinstance(node, Comment):
+            continue
+        if not isinstance(node, NavigableString):
+            if node.name == "br" and parts:
+                parts.append("\n")
+            continue
+        if not node.strip() and not parts:
+            continue
+        block = node.find_parent(BLOCKS) or main
+        if owner is not block:
+            if owner is not None and parts:
+                yield owner.name, "".join(parts)
+            owner, parts = block, []
+        if block.name == "tr" and parts:
+            parts.append(" ")
+        parts.append(str(node))
+    if parts:
+        yield owner.name if owner else "p", "".join(parts)
+
+
+def _chunks(text):
+    # Prefer whole paragraphs. Split long ones only at sentence boundaries,
+    # keeping short follow-up qualifications next to the preceding statement.
+    if len(text) <= 800:
+        yield text
+        return
+    start = 0
+    for boundary in re.finditer(r'(?<=[.!?])\s+(?=[A-Z])', text):
+        if boundary.start() - start >= 480 and len(text) - boundary.end() >= 200:
+            yield text[start:boundary.start()]
+            start = boundary.end()
+    yield text[start:]
+
+
+def _passages(main, title):
+    records, section, used = [], "", 0
+    if title and not main.find("h1"):
+        records.append(dict(text=title, section="", kind="title"))
+        used = len(title) + 1
+    truncated = False
+    for kind, block in _blocks(main):
+        for line in re.split(r"\n\s*\n", block):
+            text = " ".join(line.split())
+            if not text or (records and records[-1]["kind"] == "title" and text == title):
+                continue
+            heading = kind in HEADINGS
+            for part in _chunks(text):
+                if len(records) >= MAX_PASSAGES or used + len(part) > TEXT_LIMIT:
+                    return records, True
+                # Do not split or retain an unbounded run of unpunctuated text.
+                if len(part) > 2000:
+                    truncated = True
+                    continue
+                records.append(dict(text=part, section="" if heading else section, kind=kind))
+                used += len(part) + 1
+            if heading:
+                section = text[:160]
+    return records, truncated
+
+
 def extract(url, body):
     soup = BeautifulSoup(body, "html.parser")
     structured = list(_structured(soup))
-    for node in soup.select("script,style,noscript,svg,input,textarea,button,nav,aside,template,[hidden],[aria-hidden=true]"):
+    for node in soup.select("script,style,noscript,svg,input,textarea,button,nav,aside,template,[hidden],[aria-hidden=true],"
+                            "[role=navigation],.breadcrumb,.breadcrumbs,.dk-breadcrumbs,.dk-language-dropdown"):
         node.decompose()
     host = urlsplit(url).hostname
     main = soup.find("main") or soup.find("article") or soup.body or soup
@@ -255,15 +327,20 @@ def extract(url, body):
                        for part in (title, text)):
         raise ReviewError("No readable article found. Check the link or choose a direct article.")
     reviewed = detected.get("source_date", {})
+    blocks, truncated = _passages(main, title)
+    # Include the full article and segmentation so an ID cannot silently change meaning.
+    digest = sha256(json.dumps([url, title, detected["publisher"]["value"], reviewed.get("value", ""),
+                                text, blocks], ensure_ascii=False).encode()).hexdigest()
+    passages = {f"P{i:03d}": dict(block, position=i, url=url, source_hash=digest)
+                for i, block in enumerate(blocks, 1)}
     # Weak headings require a separate AI check before they can be proposed.
     candidates = []
     if not title:
         for node in main.select("h2, [role=heading], header strong")[:4]:
             candidate = _clean(node.get_text(" ", strip=True), "title")
-            if candidate and candidate not in candidates and candidate in text[:24000]:
+            if candidate and candidate not in candidates and candidate in text[:TEXT_LIMIT]:
                 candidates.append(candidate)
     return dict(url=url, title=title, publisher=detected["publisher"]["value"], host=host, detected=detected,
                 source_date=reviewed.get("value", ""), date_evidence=reviewed.get("evidence", ""),
-                title_candidates=candidates, text=text[:24000], truncated=len(text) > 24000,
-                source_hash=sha256("\n".join((url, title, detected["publisher"]["value"],
-                                             reviewed.get("value", ""), text)).encode()).hexdigest())
+                title_candidates=candidates, text=text[:TEXT_LIMIT], truncated=truncated or len(text) > TEXT_LIMIT,
+                source_hash=digest, passages=passages)

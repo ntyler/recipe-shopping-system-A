@@ -66,7 +66,9 @@ function createReviewBatch(page,data,refreshReviews) {
             return;
         }
         const {total,completed,errors,current,attention,suggestions,state}=batch;
-        const done=completed+errors.length;
+        const partial=batch.partial || 0;
+        const failed=batch.failed ?? (errors.length-partial);
+        const done=completed+partial+failed;
         trigger.textContent=active?`Reviewing references · ${done}/${total}`:"✧ Review References with AI";
         const titles={stopping:"Stopping after current source",running:"Review in progress",complete:"Review complete",
             cancelled:"Review cancelled",interrupted:"Review interrupted"};
@@ -74,7 +76,7 @@ function createReviewBatch(page,data,refreshReviews) {
         progress.innerHTML=`<div class="hc-summary"><strong>${batch.scheduled?"Scheduled · ":""}${titles[state]}</strong>
                 <span>${done} of ${total}</span></div>
             <progress max="${total}" value="${done}" aria-label="References processed"></progress>
-            <div>${completed} completed · ${batch.partial || 0} partial · ${errors.length-(batch.partial || 0)} failed · ${attention} ${attention===1?"needs":"need"} attention · ${suggestions} suggestion${suggestions===1?"":"s"}</div>
+            <div>${completed} completed · ${partial} partial · ${failed} failed · ${attention} ${attention===1?"needs":"need"} attention · ${suggestions} suggestion${suggestions===1?"":"s"}</div>
             ${current?`<small>Checking ${esc(current)}…</small>`:""}
             ${errors.length?`<details><summary>View errors</summary>${errors.map(item=>`<small>${esc(item.name)} · ${esc(item.message)}</small>`).join("")}</details>`:""}
             ${active?`<button type="button" data-stop ${state==="stopping"?"disabled":""}>Cancel Review</button>`:
