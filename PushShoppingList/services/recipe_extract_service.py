@@ -4633,7 +4633,7 @@ def send_audio_transcription_to_openai(audio_path):
             {
                 "model": model,
                 "file": audio_file,
-                "response_format": "text",
+                "response_format": "text" if model == "whisper-1" else "json",
             },
             action_name="audio-transcription",
             model=model,
@@ -4644,7 +4644,9 @@ def send_audio_transcription_to_openai(audio_path):
             model=model,
         )
 
-    return str(response or "")
+    if isinstance(response, dict):
+        return str(response.get("text") or "")
+    return str(getattr(response, "text", response) or "")
 
 
 def write_social_downloader_error(recipe_url, error):

@@ -8,6 +8,7 @@ from datetime import timezone
 from pathlib import Path
 
 from PushShoppingList.services import master_data_url_service
+from PushShoppingList.services import openai_model_health as health
 from PushShoppingList.services import storage_service
 
 
@@ -75,6 +76,7 @@ OPENAI_MODEL_SETTINGS = (
     },
     {
         "env_var": "OPENAI_VISION_MODEL",
+        "capability": "vision",
         "feature": "Image Vision",
         "default_model": "gpt-5.5",
         "description": "Read Text, Describe Recipe, and Generate Recipe From Image for image uploads.",
@@ -148,24 +150,28 @@ OPENAI_MODEL_SETTINGS = (
     },
     {
         "env_var": "OPENAI_PING_TEXT_MODEL",
+        "capability": "text",
         "feature": "OpenAI Ping",
         "default_model": "gpt-4o-mini",
         "description": "Debug ping route used to verify basic text-model connectivity.",
     },
     {
         "env_var": "OPENAI_TRANSCRIPTION_MODEL",
+        "capability": "audio",
         "feature": "Audio Transcription",
         "default_model": "whisper-1",
         "description": "Audio transcription for social video recipe imports.",
     },
     {
         "env_var": "OPENAI_STEP_IMAGE_MODEL",
+        "capability": "image",
         "feature": "Recipe Step Images",
         "default_model": "gpt-image-1",
-        "description": "Image generation for recipe step illustrations.",
+        "description": "Illustrations for steps, ingredients and equipment.",
     },
     {
         "env_var": "OPENAI_RECIPE_TITLE_IMAGE_MODEL",
+        "capability": "image",
         "feature": "Recipe Title Images",
         "default_model": "gpt-image-1",
         "fallback_env_vars": ("OPENAI_STEP_IMAGE_MODEL",),
@@ -173,6 +179,7 @@ OPENAI_MODEL_SETTINGS = (
     },
     {
         "env_var": "OPENAI_PANTRY_IMAGE_MODEL",
+        "capability": "image",
         "feature": "Pantry Item Images",
         "default_model": "gpt-image-1",
         "fallback_env_vars": ("OPENAI_STEP_IMAGE_MODEL",),
@@ -380,66 +387,18 @@ def openai_model_usage(env_var):
         )
     return rendered_usage
 
+# Recommendations are independent of the runtime defaults and saved overrides.
 DEFAULT_RECOMMENDED_MODEL_BY_ENV = {
-    "OPENAI_MENU_MODEL": "gpt-5.5",
-    "OPENAI_MENU_CLEANUP_MODEL": "gpt-5.4-mini",
-    "OPENAI_MENU_RECIPE_MODEL": "gpt-5.5",
-    "OPENAI_MENU_FAST_RECIPE_MODEL": "gpt-4o-mini",
-    "OPENAI_MENU_FAILED_ITEM_MODEL": "gpt-5.4-mini",
-    "OPENAI_VISION_MODEL": "gpt-5.5",
-    "OPENAI_RECIPE_MODEL": "gpt-5.5-mini",
-    "OPENAI_COOKBOOK_ITEM_MODEL": "gpt-5.5-mini",
-    "OPENAI_RECIPE_CATEGORY_MODEL": "gpt-5.5-mini",
-    "OPENAI_NUTRITION_MODEL": "gpt-5.5-mini",
-    "OPENAI_RECIPE_NOTE_MODEL": "gpt-5.5-mini",
-    "OPENAI_PRODUCT_ANALYSIS_MODEL": "gpt-5.5-mini",
-    "OPENAI_INGREDIENT_REVIEW_MODEL": "gpt-5.5-mini",
-    "OPENAI_INGREDIENT_STORE_SECTION_MODEL": "gpt-5.5-mini",
-    "OPENAI_FOOD_RULES_MODEL": "gpt-5.5-mini",
-    "OPENAI_FOOD_REVIEW_MODEL": "gpt-5.5-mini",
-    "OPENAI_ADDRESS_MODEL": "gpt-5.5-mini",
-    "OPENAI_PING_TEXT_MODEL": "gpt-5.5-mini",
-    "OPENAI_TRANSCRIPTION_MODEL": "whisper-1",
-    "OPENAI_STEP_IMAGE_MODEL": "gpt-image-1",
-    "OPENAI_RECIPE_TITLE_IMAGE_MODEL": "gpt-image-1",
-    "OPENAI_PANTRY_IMAGE_MODEL": "gpt-image-1",
+    setting["env_var"]: {
+        "image": health.IMAGE, "audio": health.AUDIO,
+    }.get(health.profile(setting), health.FULL if setting["env_var"] in {
+        "OPENAI_MENU_MODEL", "OPENAI_MENU_RECIPE_MODEL", "OPENAI_VISION_MODEL"
+    } else health.MINI)
+    for setting in OPENAI_MODEL_SETTINGS
 }
-
 LOWEST_VIABLE_MODEL_BY_ENV = {
-    "OPENAI_MENU_MODEL": "gpt-5.4-mini",
-    "OPENAI_MENU_CLEANUP_MODEL": "gpt-5.4-nano",
-    "OPENAI_MENU_RECIPE_MODEL": "gpt-5.4-mini",
-    "OPENAI_MENU_FAST_RECIPE_MODEL": "gpt-4o-mini",
-    "OPENAI_MENU_FAILED_ITEM_MODEL": "gpt-5.4-mini",
-    "OPENAI_VISION_MODEL": "gpt-5.4-mini",
-    "OPENAI_RECIPE_MODEL": "gpt-5.4-nano",
-    "OPENAI_COOKBOOK_ITEM_MODEL": "gpt-5.4-nano",
-    "OPENAI_RECIPE_CATEGORY_MODEL": "gpt-5.4-nano",
-    "OPENAI_NUTRITION_MODEL": "gpt-5.4-nano",
-    "OPENAI_RECIPE_NOTE_MODEL": "gpt-5.4-nano",
-    "OPENAI_PRODUCT_ANALYSIS_MODEL": "gpt-5.4-nano",
-    "OPENAI_INGREDIENT_REVIEW_MODEL": "gpt-5.4-nano",
-    "OPENAI_INGREDIENT_STORE_SECTION_MODEL": "gpt-5.4-nano",
-    "OPENAI_FOOD_RULES_MODEL": "gpt-5.4-nano",
-    "OPENAI_FOOD_REVIEW_MODEL": "gpt-5.4-nano",
-    "OPENAI_ADDRESS_MODEL": "gpt-5.4-nano",
-    "OPENAI_PING_TEXT_MODEL": "gpt-5.4-nano",
-    "OPENAI_TRANSCRIPTION_MODEL": "whisper-1",
-    "OPENAI_STEP_IMAGE_MODEL": "gpt-image-1",
-    "OPENAI_RECIPE_TITLE_IMAGE_MODEL": "gpt-image-1",
-    "OPENAI_PANTRY_IMAGE_MODEL": "gpt-image-1",
-}
-
-LEGACY_MODEL_RECOMMENDATIONS = {
-    "gpt-4-0613": "gpt-5.5",
-    "gpt-4-0314": "gpt-5.5",
-    "gpt-4-32k": "gpt-5.5",
-    "gpt-4-32k-0613": "gpt-5.5",
-    "gpt-3.5-turbo": "gpt-5.5-mini",
-    "gpt-3.5-turbo-0125": "gpt-5.5-mini",
-    "gpt-3.5-turbo-1106": "gpt-5.5-mini",
-    "gpt-3.5-turbo-16k": "gpt-5.5-mini",
-    "gpt-4o-mini": "gpt-5.5-mini",
+    key: health.MINI if value == health.FULL else value
+    for key, value in DEFAULT_RECOMMENDED_MODEL_BY_ENV.items()
 }
 
 DEFAULT_VISIBLE_MODEL_PREFIXES = (
@@ -525,10 +484,16 @@ def load_openai_model_cache():
     except Exception:
         return {}
 
-    return payload if isinstance(payload, dict) else {}
+    if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
+        return {}
+    if not all(isinstance(name, str) and name == normalize_model_name(name) for name in payload["models"]):
+        return {}
+    if "shutdown_dates" in payload and not isinstance(payload["shutdown_dates"], dict):
+        payload.pop("shutdown_dates")
+    return payload
 
 
-def save_openai_model_cache(models):
+def save_openai_model_cache(models, shutdown_dates=None):
     clean_models = sorted({
         normalize_model_name(model)
         for model in (models or [])
@@ -536,6 +501,7 @@ def save_openai_model_cache(models):
     }, key=str.lower)
     payload = {
         "models": clean_models,
+        "shutdown_dates": shutdown_dates or {},
         "last_refreshed": utc_timestamp(),
         "total_count": len(clean_models),
     }
@@ -568,6 +534,7 @@ def save_openai_model_recommendation_cache(mappings):
     }
     payload = {
         "mappings": clean_mappings,
+        "version": 2,
         "last_refreshed": utc_timestamp(),
         "total_count": len(clean_mappings),
     }
@@ -589,6 +556,8 @@ def refresh_lowest_viable_openai_model_recommendations():
 
 def openai_model_recommendations():
     cache_payload = load_openai_model_recommendation_cache()
+    if cache_payload.get("version") != 2:
+        cache_payload = {}
     cached_mappings = cache_payload.get("mappings", {}) if isinstance(cache_payload.get("mappings"), dict) else {}
     mappings = {
         **DEFAULT_RECOMMENDED_MODEL_BY_ENV,
@@ -622,22 +591,11 @@ def openai_model_recommendations():
     }
 
 
-def proposed_model_for_row(env_var, active_model, recommendations):
-    env_var = str(env_var or "").strip()
-    active_model = normalize_model_name(active_model)
-    mappings = recommendations.get("mappings", {}) if isinstance(recommendations, dict) else {}
-    proposed = normalize_model_name(mappings.get(env_var))
-    legacy_proposed = normalize_model_name(LEGACY_MODEL_RECOMMENDATIONS.get(active_model))
-
-    if proposed:
-        if proposed == active_model:
-            return proposed, "Current model already matches recommendation."
-        return proposed, "Recommended replacement based on current OpenAI model mappings."
-
-    if legacy_proposed and legacy_proposed != active_model:
-        return legacy_proposed, "Recommended replacement based on current OpenAI model mappings."
-
-    return active_model, "No separate recommendation is configured for this route."
+def proposed_model_for_row(env_var, recommendations, checks, kind):
+    preferred = recommendations["mappings"].get(env_var)
+    if kind == "image":
+        preferred = health.IMAGE
+    return health.recommendation(kind, preferred, checks)
 
 
 def openai_model_cache_is_fresh(cache_payload):
@@ -654,71 +612,49 @@ def openai_model_cache_is_fresh(cache_payload):
 
 
 def fetch_openai_models_from_api():
+    """One list request. A missing lifecycle field is distinct from explicit null."""
     if not os.getenv("OPENAI_API_KEY"):
-        raise RuntimeError("OPENAI_API_KEY is not configured.")
-
+        raise RuntimeError("Missing API credentials")
     from openai import OpenAI
 
-    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-    return sorted(
-        {
-            normalize_model_name(getattr(model, "id", ""))
-            for model in client.models.list().data
-            if normalize_model_name(getattr(model, "id", ""))
-        },
-        key=str.lower,
-    )
+    models, shutdowns = set(), {}
+    for record in OpenAI(timeout=12, max_retries=0).models.list().data:
+        name = normalize_model_name(record.id)
+        if not name:
+            continue
+        models.add(name)
+        fields = record.model_dump(exclude_unset=True)
+        if "shutdown_date" in fields:
+            value = fields["shutdown_date"]
+            shutdowns[name] = None if value is None else str(value)
+    if not models:
+        raise ValueError("Empty model list")
+    return sorted(models), shutdowns
 
 
 def openai_model_list(force_refresh=False):
-    cache_payload = load_openai_model_cache()
-    cached_models = [
-        normalize_model_name(model)
-        for model in cache_payload.get("models", [])
-        if normalize_model_name(model)
-    ]
-
-    if not force_refresh and cached_models and openai_model_cache_is_fresh(cache_payload):
-        return {
-            "models": sorted(cached_models, key=str.lower),
-            "source": "Cached",
-            "last_refreshed": cache_payload.get("last_refreshed", ""),
-            "last_refreshed_display": format_model_cache_timestamp(cache_payload.get("last_refreshed", "")),
-            "total_count": int(cache_payload.get("total_count") or len(cached_models)),
-            "warning": "",
-        }
-
-    try:
-        live_models = fetch_openai_models_from_api()
-        fresh_cache = save_openai_model_cache(live_models)
-        return {
-            "models": live_models,
-            "source": "Live API",
-            "last_refreshed": fresh_cache.get("last_refreshed", ""),
-            "last_refreshed_display": format_model_cache_timestamp(fresh_cache.get("last_refreshed", "")),
-            "total_count": len(live_models),
-            "warning": "",
-        }
-    except Exception as exc:
-        warning = f"Unable to refresh OpenAI model list. Showing last cached list. {exc}"
-        if cached_models:
-            return {
-                "models": sorted(cached_models, key=str.lower),
-                "source": "Cached",
-                "last_refreshed": cache_payload.get("last_refreshed", ""),
-                "last_refreshed_display": format_model_cache_timestamp(cache_payload.get("last_refreshed", "")),
-                "total_count": int(cache_payload.get("total_count") or len(cached_models)),
-                "warning": warning,
-            }
-
-        return {
-            "models": [],
-            "source": "Cached",
-            "last_refreshed": "",
-            "last_refreshed_display": "Never",
-            "total_count": 0,
-            "warning": warning,
-        }
+    cache = load_openai_model_cache()
+    warning = ""
+    source = "Cached"
+    # Upgrade older ID-only caches the next time the admin opens the page.
+    if (force_refresh or not cache.get("models") or "shutdown_dates" not in cache
+            or not openai_model_cache_is_fresh(cache)):
+        try:
+            names, dates = fetch_openai_models_from_api()
+            cache = save_openai_model_cache(names, dates)
+            source = "Live API"
+        except Exception as exc:
+            detail = health.provider_error(exc)[0] if os.getenv("OPENAI_API_KEY") else "API key is missing."
+            warning = f"Model check failed. {detail} Previous results retained. Access is unverified."
+    refreshed = cache.get("last_refreshed", "")
+    return {
+        "models": cache.get("models", []),
+        "shutdown_dates": cache.get("shutdown_dates", {}),
+        "source": source, "warning": warning,
+        "last_refreshed": refreshed,
+        "last_refreshed_display": format_model_cache_timestamp(refreshed) if refreshed else "Never",
+        "total_count": len(cache.get("models", [])),
+    }
 
 
 def model_visible_by_default(model):
@@ -872,7 +808,7 @@ def openai_model_env_lines(models):
 
 def save_openai_model_local_env(models):
     clean_models = clean_openai_model_mapping(models)
-    allowed_env_vars = {setting["env_var"] for setting in unique_model_settings()}
+    allowed_env_vars = set(clean_models)
     existing_lines = []
     if LOCAL_ENV_FILE.exists():
         existing_lines = LOCAL_ENV_FILE.read_text(encoding="utf-8").splitlines()
@@ -1004,21 +940,21 @@ def model_value_for_env(env_var, default_model=None):
 def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_refresh=False):
     from PushShoppingList.services.user_account_service import is_admin_user
 
-    is_admin = is_admin_user(user)
+    if not is_admin_user(user):
+        return {"is_admin": False, "rows": [], "messages": [], "errors": []}
     sync_openai_model_environment_from_overrides()
     overrides = load_openai_model_overrides()
     recommendations = openai_model_recommendations()
-    model_list = openai_model_list(force_refresh=force_refresh) if is_admin else {
-        "models": [],
-        "source": "Cached",
-        "last_refreshed": "",
-        "last_refreshed_display": "Never",
-        "total_count": 0,
-        "warning": "",
-    }
+    model_list = openai_model_list(force_refresh=force_refresh)
     available_models = model_list.get("models", [])
+    profiles = {}
+    all_names = set(available_models) | set(recommendations["mappings"].values())
+    settings = unique_model_settings()
+    resolved = {setting["env_var"]: model_value_for_env(setting["env_var"], setting["default_model"])
+                for setting in settings}
+    all_names.update(model for model, source in resolved.values())
     rows = []
-    for setting in unique_model_settings():
+    for setting in settings:
         feature_names = [
             row["feature"]
             for row in OPENAI_MODEL_SETTINGS
@@ -1029,30 +965,30 @@ def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_re
             for row in OPENAI_MODEL_SETTINGS
             if row["env_var"] == setting["env_var"]
         ]
-        model, source = model_value_for_env(setting["env_var"], setting["default_model"])
-        proposed_model, proposed_model_reason = proposed_model_for_row(
-            setting["env_var"],
-            model,
-            recommendations,
-        )
+        env = setting["env_var"]
+        model, source = resolved[env]
+        kind = health.profile(setting)
+        if kind not in profiles:
+            profiles[kind] = {name: health.assess(name, kind, model_list) for name in sorted(all_names)}
+        checks = profiles[kind]
+        current = checks[model]
+        proposed_model, proposed_model_reason = proposed_model_for_row(env, recommendations, checks, kind)
         choices = model_choices_for_row(
-            available_models,
-            model,
-            show_advanced_models=show_advanced_models,
+            [name for name in available_models if checks[name]["selectable"]
+             and (show_advanced_models or not checks[name]["advanced"])],
+            model, show_advanced_models=True,
         )
         rows.append({
             **setting,
             "feature": " / ".join(feature_names),
             "description": " ".join(descriptions),
             "model": model,
+            "profile": kind,
+            "health": current,
             "model_groups": choices["groups"],
-            "model_choices": [
-                model
-                for group in choices["groups"]
-                for model in group["models"]
-            ],
-            "selected_available": choices["selected_available"],
-            "unavailable_warning": "" if choices["selected_available"] else "⚠ Deprecated or unavailable",
+            "model_choices": [name for group in choices["groups"] for name in group["models"]],
+            "selected_available": model in available_models,
+            "unavailable_warning": "" if current["status"] == "Supported" else current["reason"],
             "proposed_model": proposed_model,
             "proposed_model_reason": proposed_model_reason,
             "source": source,
@@ -1066,8 +1002,10 @@ def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_re
         messages.append({"category": "warning", "text": model_list["warning"]})
 
     return {
-        "is_admin": is_admin,
-        "rows": rows if is_admin else [],
+        "is_admin": True,
+        "rows": rows,
+        "health_profiles": profiles,
+        "statuses": health.STATUSES,
         "errors": [],
         "messages": messages,
         "override_file": str(MODEL_OVERRIDES_FILE),
@@ -1088,44 +1026,41 @@ def update_openai_model_settings_for_admin(user, form):
 
     if not is_admin_user(user):
         return {"ok": False, "errors": ["Admin access is required."]}
+    if (form or {}).get("action") not in (None, "", "save"):
+        return {"ok": False, "errors": ["Review your selections and use Save Models."]}
 
-    overrides = load_openai_model_overrides()
-    recommendations = openai_model_recommendations()
-    action = str((form or {}).get("action") or "").strip()
-    use_proposed_env = action.removeprefix("use_proposed:") if action.startswith("use_proposed:") else ""
-    allowed_env_vars = {setting["env_var"] for setting in unique_model_settings()}
-    if use_proposed_env not in allowed_env_vars:
-        use_proposed_env = ""
+    before = load_openai_model_overrides()
+    changes = {}
     errors = []
-    next_overrides = dict(overrides)
-
+    catalog = openai_model_list()
     for setting in unique_model_settings():
-        env_var = setting["env_var"]
-        field_name = f"model_{env_var}"
-        raw_value = str((form or {}).get(field_name) or "").strip()
-
-        if env_var == use_proposed_env:
-            raw_value, _reason = proposed_model_for_row(
-                env_var,
-                raw_value or model_value_for_env(env_var, setting["default_model"])[0],
-                recommendations,
-            )
-
-        model = normalize_model_name(raw_value)
-
-        if raw_value and not model:
-            errors.append(f"{env_var} contains unsupported characters.")
+        env = setting["env_var"]
+        key = f"model_{env}"
+        if key not in form:
             continue
-
-        if model:
-            next_overrides[env_var] = model
-        else:
-            next_overrides.pop(env_var, None)
+        raw = str(form[key]).strip()
+        saved = model_value_for_env(env, setting["default_model"])[0]
+        # Unchanged invalid assignments may be fixed incrementally. Never turn
+        # a displayed fallback, environment value or default into an override.
+        if raw == saved:
+            continue
+        if form.get("original_" + env, saved) != saved:
+            errors.append(f"{setting['feature']} changed in another session. Reload before saving.")
+            continue
+        if not raw or normalize_model_name(raw) != raw:
+            errors.append(f"{setting['feature']} requires a valid model ID.")
+            continue
+        check = health.assess(raw, health.profile(setting), catalog)
+        if not check["selectable"]:
+            errors.append(f"{setting['feature']} — {check['status']}. {check['reason']}")
+            continue
+        changes[env] = raw
 
     if errors:
         return {"ok": False, "errors": errors}
-
-    save_openai_model_overrides(next_overrides)
-    save_openai_model_local_env(next_overrides)
-    sync_openai_model_environment_from_overrides(force=True, clear_missing=True)
+    if changes:
+        next_overrides = {**before, **changes}
+        save_openai_model_local_env(next_overrides)
+        save_openai_model_overrides(next_overrides)
+        sync_openai_model_environment_from_overrides(force=True)
     return {"ok": True, "errors": []}

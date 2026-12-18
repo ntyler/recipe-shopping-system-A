@@ -544,7 +544,10 @@ def test_chatgpt_models_live_inside_account_menu_panel():
     assert "openai_model_list(force_refresh=force_refresh)" in service
     assert "openai_model_recommendations()" in service
     assert "proposed_model_for_row" in service
-    assert "Deprecated or unavailable" in service
+    assert 'data-health="{{ row.health.status }}"' in models_template
+    assert "Check Model Health" in models_template
+    assert "Apply Recommended Replacements" in models_template
+    assert 'js/openai-models.js' in account_template
     assert '"proposed_model": proposed_model' in service
     assert '"proposed_model_reason": proposed_model_reason' in service
     assert '"recommended_mapping_count": int(recommendations.get("total_count") or 0)' in service

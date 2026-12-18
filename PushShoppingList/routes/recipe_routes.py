@@ -4663,7 +4663,9 @@ def api_recipe_preview_generate_image():
     try:
         result = generate_candidate(data, openai_usage_dashboard_for_user(current_user()))
     except RecipePreviewError as exc:
-        return jsonify(ok=False, error=str(exc)), exc.status
+        return jsonify(ok=False, error=str(exc), model_settings=bool(
+            exc.details.get("model_settings") and is_admin_user(current_user())
+        )), exc.status
     response = jsonify(with_openai_usage_dashboard(result))
     response.headers["Cache-Control"] = "private, no-store"
     return response

@@ -814,6 +814,8 @@
         </div>
 
         {% if chatgpt_models_dashboard and chatgpt_models_dashboard.is_admin %}
+            <link rel="stylesheet" href="{{ url_for('static', filename='css/model-health.css', v=model_panel_css_version) }}">
+            <script defer src="{{ url_for('static', filename='js/openai-models.js', v=model_panel_js_version) }}"></script>
             {% include "sections/chatgpt_models.html" %}
         {% endif %}
 

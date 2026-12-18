@@ -296,8 +296,10 @@ def throttled_chat_completion(client, payload, action_name="", model="", kind=""
 
 
 def throttled_image_generation(client, payload, action_name="image-generation", model="", kind="vision"):
+    from PushShoppingList.services.openai_model_health import check_retirement
     payload = payload if isinstance(payload, dict) else {}
     resolved_model = str(model or payload.get("model") or "").strip()
+    check_retirement(resolved_model)
     with throttle_openai_call(
         action_name=action_name,
         model=resolved_model,

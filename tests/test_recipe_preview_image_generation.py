@@ -329,3 +329,21 @@ def test_cancel_during_generation_does_not_update_another_row(monkeypatch, tmp_p
         assert.equal(await preview.locator('.has-change').count(),0);
         assert.deepEqual(await snapshot(),draft);
     """)
+
+
+def test_retired_equipment_model_reports_admin_remedy_without_provider_call(setup, monkeypatch):
+    from PushShoppingList.services.openai_model_health import RetiredModelError
+
+    client, calls = setup
+
+    def retired(*args, **kwargs):
+        raise RetiredModelError("The configured model has retired. Choose a replacement in Chat GPT Models.")
+
+    monkeypatch.setattr(editor, "generate_recipe_detail_image_bytes", retired)
+    for admin in (False, True):
+        monkeypatch.setattr(recipe_routes, "is_admin_user", lambda user: admin)
+        response = client.post(ENDPOINT, json={"url": URL, "kind": "equipment", "item": {"equipment": "toothpick"}})
+        assert response.status_code == 422
+        assert response.json["model_settings"] is admin
+        assert "retired" in response.json["error"]
+        assert not calls

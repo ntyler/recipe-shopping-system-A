@@ -1,9 +1,11 @@
 import json
+from datetime import date
 import os
 import re
 import sys
 from pathlib import Path
 
+import pytest
 from flask import Flask
 from flask import session
 
@@ -11,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from PushShoppingList.services import openai_model_health as health
 from PushShoppingList.services import openai_model_service as models
 from PushShoppingList.services import ingredient_store_section_review_service as store_section_review
 from PushShoppingList.services import user_account_service
@@ -52,7 +55,7 @@ def configure_model_files(monkeypatch, tmp_path, available_models):
         "MODEL_RECOMMENDATION_CACHE_FILE",
         tmp_path / "openai_model_recommendation_cache.json",
     )
-    models.save_openai_model_cache(available_models)
+    models.save_openai_model_cache(available_models, dict.fromkeys(available_models))
     for setting in models.unique_model_settings():
         monkeypatch.delenv(setting["env_var"], raising=False)
 
@@ -68,7 +71,7 @@ def test_dashboard_always_includes_proposed_model_and_reason(monkeypatch, tmp_pa
     configure_model_files(
         monkeypatch,
         tmp_path,
-        ["gpt-5.5", "gpt-5.5-mini", "gpt-4o-mini"],
+        ["gpt-5.5", "gpt-5.4-mini", "gpt-4o-mini"],
     )
 
     dashboard = models.chatgpt_models_dashboard_for_user(ADMIN_USER)
@@ -76,14 +79,10 @@ def test_dashboard_always_includes_proposed_model_and_reason(monkeypatch, tmp_pa
 
     assert rows["OPENAI_MENU_MODEL"]["model"] == "gpt-5.5"
     assert rows["OPENAI_MENU_MODEL"]["proposed_model"] == "gpt-5.5"
-    assert rows["OPENAI_MENU_MODEL"]["proposed_model_reason"] == (
-        "Current model already matches recommendation."
-    )
+    assert "Full-size" in rows["OPENAI_MENU_MODEL"]["proposed_model_reason"]
     assert rows["OPENAI_RECIPE_MODEL"]["model"] == "gpt-4o-mini"
-    assert rows["OPENAI_RECIPE_MODEL"]["proposed_model"] == "gpt-5.5-mini"
-    assert rows["OPENAI_RECIPE_MODEL"]["proposed_model_reason"] == (
-        "Recommended replacement based on current OpenAI model mappings."
-    )
+    assert rows["OPENAI_RECIPE_MODEL"]["proposed_model"] == "gpt-5.4-mini"
+    assert "Lower-cost" in rows["OPENAI_RECIPE_MODEL"]["proposed_model_reason"]
     assert dashboard["recommended_mapping_count"] == len(models.DEFAULT_RECOMMENDED_MODEL_BY_ENV)
     assert dashboard["last_mapping_refreshed_display"] != ""
 
@@ -92,7 +91,7 @@ def test_dashboard_includes_all_openai_model_environment_variables(monkeypatch, 
     configure_model_files(
         monkeypatch,
         tmp_path,
-        ["gpt-5.5", "gpt-5.5-mini", "gpt-4o-mini", "whisper-1", "gpt-image-1"],
+        ["gpt-5.5", "gpt-5.4-mini", "gpt-4o-mini", "whisper-1", "gpt-image-1"],
     )
 
     dashboard = models.chatgpt_models_dashboard_for_user(ADMIN_USER)
@@ -160,11 +159,11 @@ def test_dashboard_registry_covers_model_variables_referenced_by_the_application
     assert referenced_env_vars <= registered_env_vars
 
 
-def test_use_proposed_model_persists_recommended_value(monkeypatch, tmp_path):
+def test_use_proposed_model_cannot_bypass_explicit_save(monkeypatch, tmp_path):
     configure_model_files(
         monkeypatch,
         tmp_path,
-        ["gpt-5.5", "gpt-5.5-mini", "gpt-4o-mini"],
+        ["gpt-5.5", "gpt-5.4-mini", "gpt-4o-mini"],
     )
     form = form_with_default_models()
     form["model_OPENAI_RECIPE_MODEL"] = "gpt-4o-mini"
@@ -172,19 +171,17 @@ def test_use_proposed_model_persists_recommended_value(monkeypatch, tmp_path):
 
     result = models.update_openai_model_settings_for_admin(ADMIN_USER, form)
 
-    assert result == {"ok": True, "errors": []}
-    overrides = json.loads(models.MODEL_OVERRIDES_FILE.read_text(encoding="utf-8"))
-    assert overrides["models"]["OPENAI_RECIPE_MODEL"] == "gpt-5.5-mini"
-    assert models.LOCAL_ENV_FILE.read_text(encoding="utf-8").count("OPENAI_RECIPE_MODEL") == 1
-    assert "set OPENAI_RECIPE_MODEL=gpt-5.5-mini" in models.LOCAL_ENV_FILE.read_text(encoding="utf-8")
-    assert os.environ["OPENAI_RECIPE_MODEL"] == "gpt-5.5-mini"
+    assert not result["ok"]
+    assert not models.MODEL_OVERRIDES_FILE.exists()
+    assert not models.LOCAL_ENV_FILE.exists()
+    assert "OPENAI_RECIPE_MODEL" not in os.environ
 
 
 def test_save_models_updates_environment_and_local_env_file(monkeypatch, tmp_path):
     configure_model_files(
         monkeypatch,
         tmp_path,
-        ["gpt-5.5", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-4o-mini"],
+        ["gpt-5.5", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-4o-mini", "gpt-image-2.6-flare", "gpt-transcribe"],
     )
     models.LOCAL_ENV_FILE.write_text(
         "\n".join([
@@ -198,15 +195,13 @@ def test_save_models_updates_environment_and_local_env_file(monkeypatch, tmp_pat
         + "\n",
         encoding="utf-8",
     )
-    form = form_with_default_models()
+    form = {"action": "save"}
     form["model_OPENAI_MENU_MODEL"] = "gpt-5.4-mini"
     form["model_OPENAI_RECIPE_MODEL"] = "gpt-5.4-nano"
     form["model_OPENAI_MENU_CLEANUP_MODEL"] = "gpt-5.4-nano"
-    form["model_OPENAI_TRANSCRIPTION_MODEL"] = "whisper-1"
-    form["model_OPENAI_STEP_IMAGE_MODEL"] = "gpt-image-1"
+    form["model_OPENAI_TRANSCRIPTION_MODEL"] = "gpt-transcribe"
+    form["model_OPENAI_STEP_IMAGE_MODEL"] = "gpt-image-2.6-flare"
     form["model_OPENAI_INGREDIENT_STORE_SECTION_MODEL"] = "gpt-5.4-mini"
-    form["model_OPENAI_RECIPE_TITLE_IMAGE_MODEL"] = "gpt-image-1"
-    form["model_OPENAI_PANTRY_IMAGE_MODEL"] = "gpt-image-1"
     original_store_section_model = store_section_review.MODEL
     monkeypatch.setattr(store_section_review, "MODEL", original_store_section_model)
 
@@ -216,11 +211,11 @@ def test_save_models_updates_environment_and_local_env_file(monkeypatch, tmp_pat
     assert os.environ["OPENAI_MENU_MODEL"] == "gpt-5.4-mini"
     assert os.environ["OPENAI_RECIPE_MODEL"] == "gpt-5.4-nano"
     assert os.environ["OPENAI_MENU_CLEANUP_MODEL"] == "gpt-5.4-nano"
-    assert os.environ["OPENAI_TRANSCRIPTION_MODEL"] == "whisper-1"
-    assert os.environ["OPENAI_STEP_IMAGE_MODEL"] == "gpt-image-1"
+    assert os.environ["OPENAI_TRANSCRIPTION_MODEL"] == "gpt-transcribe"
+    assert os.environ["OPENAI_STEP_IMAGE_MODEL"] == "gpt-image-2.6-flare"
     assert os.environ["OPENAI_INGREDIENT_STORE_SECTION_MODEL"] == "gpt-5.4-mini"
-    assert os.environ["OPENAI_RECIPE_TITLE_IMAGE_MODEL"] == "gpt-image-1"
-    assert os.environ["OPENAI_PANTRY_IMAGE_MODEL"] == "gpt-image-1"
+    assert "OPENAI_RECIPE_TITLE_IMAGE_MODEL" not in os.environ
+    assert "OPENAI_PANTRY_IMAGE_MODEL" not in os.environ
     assert store_section_review.MODEL == "gpt-5.4-mini"
     local_env = models.LOCAL_ENV_FILE.read_text(encoding="utf-8")
     assert "set SHOPPING_APP_SMTP_HOST=smtp.gmail.com" in local_env
@@ -229,17 +224,21 @@ def test_save_models_updates_environment_and_local_env_file(monkeypatch, tmp_pat
     assert "set OPENAI_MENU_MODEL=gpt-5.4-mini" in local_env
     assert "set OPENAI_RECIPE_MODEL=gpt-5.4-nano" in local_env
     assert "set OPENAI_MENU_CLEANUP_MODEL=gpt-5.4-nano" in local_env
-    assert "set OPENAI_TRANSCRIPTION_MODEL=whisper-1" in local_env
-    assert "set OPENAI_STEP_IMAGE_MODEL=gpt-image-1" in local_env
+    assert "set OPENAI_TRANSCRIPTION_MODEL=gpt-transcribe" in local_env
+    assert "set OPENAI_STEP_IMAGE_MODEL=gpt-image-2.6-flare" in local_env
     assert "set OPENAI_INGREDIENT_STORE_SECTION_MODEL=gpt-5.4-mini" in local_env
-    assert "set OPENAI_RECIPE_TITLE_IMAGE_MODEL=gpt-image-1" in local_env
-    assert "set OPENAI_PANTRY_IMAGE_MODEL=gpt-image-1" in local_env
+    assert "OPENAI_RECIPE_TITLE_IMAGE_MODEL" not in local_env
+    assert "OPENAI_PANTRY_IMAGE_MODEL" not in local_env
     assert local_env.count("OPENAI_MENU_MODEL") == 1
 
     dashboard = models.chatgpt_models_dashboard_for_user(ADMIN_USER)
     rows = {row["env_var"]: row for row in dashboard["rows"]}
     assert rows["OPENAI_MENU_MODEL"]["model"] == "gpt-5.4-mini"
     assert rows["OPENAI_MENU_MODEL"]["source"] == "admin override"
+    assert rows["OPENAI_RECIPE_TITLE_IMAGE_MODEL"]["model"] == "gpt-image-2.6-flare"
+    assert rows["OPENAI_RECIPE_TITLE_IMAGE_MODEL"]["source"] == "fallback: OPENAI_STEP_IMAGE_MODEL"
+    assert rows["OPENAI_PANTRY_IMAGE_MODEL"]["model"] == "gpt-image-2.6-flare"
+    assert rows["OPENAI_PANTRY_IMAGE_MODEL"]["source"] == "fallback: OPENAI_STEP_IMAGE_MODEL"
 
 
 def test_feature_specific_model_row_reports_its_active_fallback(monkeypatch, tmp_path):
@@ -301,13 +300,13 @@ def test_lowest_viable_model_refresh_updates_recommended_mappings(monkeypatch, t
     rows = {row["env_var"]: row for row in dashboard["rows"]}
 
     assert payload["mappings"]["OPENAI_MENU_MODEL"] == "gpt-5.4-mini"
-    assert payload["mappings"]["OPENAI_RECIPE_MODEL"] == "gpt-5.4-nano"
+    assert payload["mappings"]["OPENAI_RECIPE_MODEL"] == "gpt-5.4-mini"
     assert rows["OPENAI_MENU_MODEL"]["proposed_model"] == "gpt-5.4-mini"
-    assert rows["OPENAI_RECIPE_MODEL"]["proposed_model"] == "gpt-5.4-nano"
+    assert rows["OPENAI_RECIPE_MODEL"]["proposed_model"] == "gpt-5.4-mini"
 
 
 def test_unavailable_active_model_stays_visible_with_warning(monkeypatch, tmp_path):
-    configure_model_files(monkeypatch, tmp_path, ["gpt-5.5", "gpt-5.5-mini"])
+    configure_model_files(monkeypatch, tmp_path, ["gpt-5.5", "gpt-5.4-mini"])
     monkeypatch.setenv("OPENAI_MENU_MODEL", "gpt-4-0613")
 
     dashboard = models.chatgpt_models_dashboard_for_user(ADMIN_USER)
@@ -315,6 +314,110 @@ def test_unavailable_active_model_stays_visible_with_warning(monkeypatch, tmp_pa
 
     assert menu_row["model"] == "gpt-4-0613"
     assert menu_row["selected_available"] is False
-    assert menu_row["unavailable_warning"] == "⚠ Deprecated or unavailable"
+    assert menu_row["health"]["status"] == "Retired"
+    assert "Shut down" in menu_row["unavailable_warning"]
     assert menu_row["proposed_model"] == "gpt-5.5"
     assert "gpt-4-0613" in menu_row["model_choices"]
+
+
+def test_lifecycle_uses_exact_ids_dates_and_feature_capabilities():
+    model = health.IMAGE
+    today = date(2026, 12, 17)
+    catalog = {"models": [model, "new", "gpt-4o-mini", "gpt-4o-mini-other"],
+               "shutdown_dates": {model: None, "new": None, "gpt-4o-mini-other": None}}
+    assert health.assess(model, "image", catalog, today)["status"] == "Supported"
+    assert health.assess(model, "audio", catalog, today)["status"] == "Incompatible"
+    assert health.assess("new", "structured", catalog, today)["status"] == "Unverified"
+    assert health.assess("gpt-4o-mini-other", "text", catalog, today)["status"] == "Unverified"
+    assert health.assess("gpt-4o-mini", "text", catalog, today)["status"] == "Deprecated"
+    assert health.assess("gpt-image-1-mini", "image", catalog, today)["status"] == "Retired"
+    assert health.assess("gpt-image-2.5-flare", "image", catalog, today)["status"] == "Unavailable"
+    catalog["shutdown_dates"][model] = "2026-12-18"
+    assert health.assess(model, "image", catalog, today)["days"] == 1
+    assert health.assess(model, "image", catalog, date(2026, 12, 18))["status"] == "Retired"
+    del catalog["shutdown_dates"][model]
+    assert health.assess(model, "image", catalog, today)["status"] == "Unverified"
+
+
+def test_proposals_skip_retired_stale_and_incompatible_models(monkeypatch, tmp_path):
+    names = ["gpt-image-2.5-flare", health.IMAGE, health.AUDIO, health.MINI]
+    configure_model_files(monkeypatch, tmp_path, names)
+    models.MODEL_RECOMMENDATION_CACHE_FILE.write_text(json.dumps({
+        "mappings": {"OPENAI_STEP_IMAGE_MODEL": "gpt-image-1"}
+    }), encoding="utf-8")
+    monkeypatch.setenv("OPENAI_STEP_IMAGE_MODEL", "gpt-image-1-mini")
+    dashboard = models.chatgpt_models_dashboard_for_user(ADMIN_USER)
+    images = [r for r in dashboard["rows"] if r["profile"] == "image"]
+    assert len(images) == 3
+    assert all(r["proposed_model"] == health.IMAGE and r["health"]["status"] == "Retired" for r in images)
+    assert all(health.AUDIO not in r["model_choices"] for r in images)
+    models.save_openai_model_cache(names, {**dict.fromkeys(names), health.IMAGE: "2020-01-01"})
+    rows = models.chatgpt_models_dashboard_for_user(ADMIN_USER)["rows"]
+    assert all(r["proposed_model"] == "gpt-image-2.5-flare" for r in rows if r["profile"] == "image")
+    models.save_openai_model_cache([health.AUDIO], {health.AUDIO: None})
+    rows = models.chatgpt_models_dashboard_for_user(ADMIN_USER)["rows"]
+    assert not any(r["proposed_model"] for r in rows if r["profile"] == "image")
+    assert not models.MODEL_OVERRIDES_FILE.exists()
+
+
+def test_failed_check_keeps_last_good_cache_without_exposing_provider_errors(monkeypatch, tmp_path):
+    configure_model_files(monkeypatch, tmp_path, [health.IMAGE])
+    before = models.MODEL_LIST_CACHE_FILE.read_bytes()
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    monkeypatch.setenv("OPENAI_STEP_IMAGE_MODEL", health.IMAGE)
+
+    def offline():
+        raise ConnectionError("secret")
+
+    monkeypatch.setattr(models, "fetch_openai_models_from_api", offline)
+    dashboard = models.chatgpt_models_dashboard_for_user(ADMIN_USER, force_refresh=True)
+    assert "secret" not in str(dashboard)
+    assert "unverified" in dashboard["messages"][0]["text"]
+    assert all(r["health"]["status"] == "Unverified" for r in dashboard["rows"] if r["profile"] == "image")
+    assert models.MODEL_LIST_CACHE_FILE.read_bytes() == before
+
+
+def test_reject_unsafe_or_stale_changes_before_writing(monkeypatch, tmp_path):
+    configure_model_files(monkeypatch, tmp_path, [health.IMAGE, health.AUDIO, "unreviewed", health.MINI])
+    form = {"action": "save", "model_OPENAI_RECIPE_MODEL": health.MINI}
+    for invalid in ("gpt-image-1-mini", health.AUDIO, "unreviewed", "absent", "bad&model"):
+        form["model_OPENAI_STEP_IMAGE_MODEL"] = invalid
+        assert not models.update_openai_model_settings_for_admin(ADMIN_USER, form)["ok"]
+    form.update(model_OPENAI_STEP_IMAGE_MODEL=health.IMAGE, original_OPENAI_STEP_IMAGE_MODEL="other")
+    assert not models.update_openai_model_settings_for_admin(ADMIN_USER, form)["ok"]
+    assert not models.MODEL_OVERRIDES_FILE.exists()
+    assert not models.LOCAL_ENV_FILE.exists()
+
+
+def test_nonadmin_cannot_trigger_lookup_or_save(monkeypatch, tmp_path):
+    configure_model_files(monkeypatch, tmp_path, [health.IMAGE])
+    monkeypatch.setattr(models, "fetch_openai_models_from_api", lambda: pytest.fail("Non-admin API lookup"))
+    user = {"email": "nonadmin@example.com"}
+    assert not models.chatgpt_models_dashboard_for_user(user, force_refresh=True)["rows"]
+    assert not models.update_openai_model_settings_for_admin(user, {"model_OPENAI_STEP_IMAGE_MODEL": health.IMAGE})["ok"]
+    assert not models.MODEL_OVERRIDES_FILE.exists()
+
+
+def test_retired_image_is_blocked_before_provider_call(monkeypatch, tmp_path):
+    from PushShoppingList.services.openai_throttle_service import throttled_image_generation
+    configure_model_files(monkeypatch, tmp_path, [health.IMAGE])
+    with pytest.raises(health.RetiredModelError, match="Chat GPT Models"):
+        throttled_image_generation(None, {"model": "gpt-image-1-mini"})
+
+
+def test_transcription_model_accepts_json_response(monkeypatch, tmp_path):
+    from PushShoppingList.services import recipe_extract_service as extract
+    configure_model_files(monkeypatch, tmp_path, [health.AUDIO])
+    monkeypatch.setenv("OPENAI_TRANSCRIPTION_MODEL", health.AUDIO)
+    monkeypatch.setattr(extract, "get_openai_client", lambda: object())
+    monkeypatch.setattr(extract, "record_openai_usage", lambda *args, **kwargs: None)
+
+    def transcribe(client, payload, **kwargs):
+        assert payload["model"] == health.AUDIO
+        assert payload["response_format"] == "json"
+        return {"text": "Bake the bread."}
+
+    monkeypatch.setattr(extract, "throttled_audio_transcription", transcribe)
+    audio = tmp_path / "clip.mp3"
+    audio.write_bytes(b"test")
+    assert extract.send_audio_transcription_to_openai(audio) == "Bake the bread."

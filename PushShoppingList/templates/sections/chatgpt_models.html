@@ -22,6 +22,7 @@
         </div>
     </div>
 
+    <script type="application/json" data-model-health>{{ model_dashboard.get('health_profiles', {})|tojson }}</script>
     <div class="chatgpt-model-status-banner">
         <span>Available Models: {{ model_dashboard.available_models_count }}</span>
         <span>Last Refreshed: {{ model_dashboard.last_refreshed_display }}</span>
@@ -41,6 +42,20 @@
     <form class="chatgpt-model-form"
           method="POST"
           action="{{ url_for('main_bp.update_chatgpt_models_route') }}">
+        <div class="model-overview">
+            <div>
+                <strong>Model health</strong>
+                <p>Check access, compatibility and shutdown dates across all features. No content is generated.</p>
+            </div>
+            <button type="submit" name="action" value="check_health">Check Model Health</button>
+        </div>
+        <div class="model-filters" role="group" aria-label="Filter by model health">
+            {% for status in ['All', 'Issues'] + model_dashboard.get('statuses', [])|list %}
+                <button type="button" class="secondary" data-filter="{{ status }}" aria-pressed="false">
+                    {{ status }} <b></b>
+                </button>
+            {% endfor %}
+        </div>
         <div class="chatgpt-model-toolbar">
             <label class="chatgpt-model-advanced-toggle">
                 <input type="checkbox"
@@ -70,6 +85,13 @@
                 </button>
             </div>
         </div>
+        <div class="model-changes">
+            <span role="status" data-changes></span>
+            <button type="button" class="secondary" data-bulk>Apply Recommended Replacements</button>
+            <button type="button" class="secondary" data-undo disabled>Undo Pending Changes</button>
+            <button type="submit" name="action" value="save" class="chatgpt-model-save-btn">Save Models</button>
+        </div>
+        <div role="alert" data-model-error hidden></div>
         <div class="chatgpt-model-table-wrap">
             <table class="chatgpt-model-table">
                 <thead>
@@ -89,8 +111,10 @@
                                 <p>{{ row.description }}</p>
                                 <div class="chatgpt-model-meta">
                                     <span>Default: {{ row.default_model }}</span>
-                                    <span>Source: {{ row.source }}</span>
-                                    <span>Temperature: {{ "yes" if row.supports_temperature else "no" }}</span>
+                                    <span data-source>Source: {{ row.source }}</span>
+                                    {% if row.profile in ('text','structured','vision') %}
+                                        <span data-temperature>Temperature: {{ "yes" if row.supports_temperature else "no" }}</span>
+                                    {% endif %}
                                 </div>
                             </td>
                             <td class="chatgpt-model-env">
@@ -98,7 +122,13 @@
                             </td>
                             <td>
                                 <label class="sr-only" for="chatgpt_model_{{ row.env_var }}">Active Model</label>
-                                <select id="chatgpt_model_{{ row.env_var }}" name="model_{{ row.env_var }}">
+                                <select id="chatgpt_model_{{ row.env_var }}" name="model_{{ row.env_var }}"
+                                        aria-label="Active Model for {{ row.feature }}"
+                                        aria-describedby="status_{{ row.env_var }}"
+                                        data-key="{{ row.env_var }}" data-saved="{{ row.model }}"
+                                        data-profile="{{ row.profile }}" data-proposed="{{ row.proposed_model }}"
+                                        data-origin="{{ row.source }}"
+                                        data-fallbacks='{{ row.get("fallback_env_vars", [])|tojson }}'>
                                     {% for model_group in row.model_groups %}
                                         <optgroup label="{{ model_group.label }}">
                                             {% for model_choice in model_group.models %}
@@ -110,14 +140,17 @@
                                         </optgroup>
                                     {% endfor %}
                                 </select>
-                                {% if not row.selected_available %}
-                                    <span class="chatgpt-model-warning-badge">{{ row.unavailable_warning }}</span>
-                                {% endif %}
+                                <div id="status_{{ row.env_var }}" class="model-state" aria-live="polite">
+                                    <span data-health="{{ row.health.status }}">{{ row.health.status }}</span>
+                                    <small data-reason>{{ row.health.reason }}</small>
+                                    <small data-pending hidden></small>
+                                </div>
                             </td>
                             <td class="chatgpt-model-proposed">
-                                <code>{{ row.proposed_model }}</code>
+                                <code>{{ row.proposed_model or "No verified model" }}</code>
                                 <small>Reason: {{ row.proposed_model_reason }}</small>
-                                <button type="submit"
+                                <button type="button"
+                                        {% if not row.proposed_model or row.model == row.proposed_model %}disabled{% endif %}
                                         class="secondary chatgpt-model-use-proposed-btn"
                                         name="action"
                                         value="use_proposed:{{ row.env_var }}">
@@ -154,7 +187,23 @@
                 </tbody>
             </table>
         </div>
-        <button type="submit" class="chatgpt-model-save-btn">Save Models</button>
+        <p data-empty hidden>No features match this filter. Select All to see every feature.</p>
+        <div class="model-changes" data-footer>
+            <span data-changes></span>
+            <button type="button" class="secondary" data-undo disabled>Undo Pending Changes</button>
+            <button type="submit" name="action" value="save" class="chatgpt-model-save-btn">Save Models</button>
+        </div>
     </form>
+    <dialog data-review aria-labelledby="model-review-label">
+        <h3 id="model-review-label">Review recommended replacements</h3>
+        <p>Only features with issues are preselected. Review all features below, including those hidden by filters.
+           Changes take effect after Save Models. <a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noopener">Compare pricing ↗</a></p>
+        <label><input type="checkbox" data-select-all> Select all</label>
+        <div data-choices></div>
+        <div class="model-changes">
+            <button type="button" class="secondary" data-cancel>Cancel</button>
+            <button type="button" data-apply>Apply Selected</button>
+        </div>
+    </dialog>
 </section>
 {% endif %}

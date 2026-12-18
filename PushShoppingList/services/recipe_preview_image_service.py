@@ -12,6 +12,7 @@ from PIL import Image
 
 from PushShoppingList.services import recipe_edit_service as editor
 from PushShoppingList.services import storage_service
+from PushShoppingList.services.openai_model_health import model_configuration_error, provider_error
 from PushShoppingList.services.artifact_ownership_service import remove_new_local_artifact_family
 from PushShoppingList.services.recipe_preview_service import RecipePreviewError
 
@@ -135,10 +136,9 @@ def generate_candidate(data, usage):
     except editor.TitleImageGenerationError as exc:
         raise RecipePreviewError(exc.user_message, 503) from exc
     except Exception as exc:
-        if getattr(exc, "status_code", None) == 429:
-            raise RecipePreviewError("AI usage is limited. Check your allowance or try again later.", 429) from exc
-        current_app.logger.exception("Recipe preview image generation failed")
-        raise RecipePreviewError("Image generation is unavailable. Please retry.", 503) from exc
+        message, status = provider_error(exc)
+        current_app.logger.warning("Recipe image request failed (%s)", type(exc).__name__)
+        raise RecipePreviewError(message, status, model_settings=model_configuration_error(exc)) from exc
     image = _png(raw)
     proof = _signer().dumps({
         "owner": owner, "url": url, "kind": kind, "target": target,

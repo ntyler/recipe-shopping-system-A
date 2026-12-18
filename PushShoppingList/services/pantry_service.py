@@ -15,6 +15,7 @@ from PushShoppingList.services import storage_service
 from PushShoppingList.services import durable_document_runtime_service as durable_runtime
 from PushShoppingList.services.image_variant_service import ensure_webp_variants
 from PushShoppingList.services.image_variant_service import local_static_image_variants
+from PushShoppingList.services.openai_model_health import provider_error
 from PushShoppingList.services.openai_throttle_service import throttled_image_generation
 from PushShoppingList.services.openai_usage_service import record_openai_usage
 from PushShoppingList.services.recipe_extract_service import STORE_SECTION_ORDER
@@ -1252,8 +1253,8 @@ def generate_pantry_item_image(item_id, user_id=None, guest_session_id=None):
         image_bytes = request_pantry_item_image_bytes(prompt)
     except TimeoutError:
         return {"ok": False, "error": "Image generation timed out. Please try again."}
-    except Exception:
-        return {"ok": False, "error": "Image generation failed. Please try again."}
+    except Exception as exc:
+        return {"ok": False, "error": provider_error(exc)[0]}
 
     if not image_bytes:
         return {"ok": False, "error": "Image generation did not return an image. Please try again."}

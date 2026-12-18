@@ -99,6 +99,7 @@ from PushShoppingList.services.recipe_extract_service import safe_filename
 from PushShoppingList.services.recipe_extract_service import write_recipe_page_pdf
 from PushShoppingList.services.job_runtime_context import model_value_for_env as job_model_value_for_env
 from PushShoppingList.services.openai_throttle_service import throttled_chat_completion
+from PushShoppingList.services.openai_model_health import provider_error
 from PushShoppingList.services.openai_throttle_service import throttled_image_generation
 from PushShoppingList.services.purchase_mapping_service import apply_purchase_mapping_to_ingredient
 from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
@@ -8855,11 +8856,11 @@ def generate_recipe_detail_image_bytes(
                 raise
             except Exception as fallback_exc:
                 title_image_log_failure(
-                    f"fallback_openai_failed:{type(fallback_exc).__name__}:{fallback_exc}"
+                    f"fallback_openai_failed:{type(fallback_exc).__name__}"
                 )
                 raise TitleImageGenerationError(
-                    f"fallback_openai_failed:{type(fallback_exc).__name__}:{fallback_exc}",
-                    "Image generation failed. Please try again.",
+                    f"fallback_openai_failed:{type(fallback_exc).__name__}",
+                    provider_error(fallback_exc)[0],
                     error_code="RECIPE_DETAIL_IMAGE_FAILED",
                 ) from fallback_exc
         raise
@@ -8946,10 +8947,10 @@ def generate_recipe_cover_image(payload):
                     "error_code": fallback_exc.error_code,
                 }
             except Exception as fallback_exc:
-                title_image_log_failure(f"fallback_openai_failed:{type(fallback_exc).__name__}:{fallback_exc}")
+                title_image_log_failure(f"fallback_openai_failed:{type(fallback_exc).__name__}")
                 return {
                     "ok": False,
-                    "error": "Title image generation failed. Please try again.",
+                    "error": provider_error(fallback_exc)[0],
                     "error_code": "RECIPE_TITLE_IMAGE_FAILED",
                 }
         else:
@@ -8968,10 +8969,10 @@ def generate_recipe_cover_image(payload):
             "error_code": "OPENAI_TIMEOUT",
         }
     except Exception as exc:
-        title_image_log_failure(f"title_image_failed:{type(exc).__name__}:{exc}")
+        title_image_log_failure(f"title_image_failed:{type(exc).__name__}")
         return {
             "ok": False,
-            "error": "Title image generation failed. Please try again.",
+            "error": provider_error(exc)[0],
             "error_code": "RECIPE_TITLE_IMAGE_FAILED",
         }
 
@@ -10053,8 +10054,8 @@ def generate_recipe_step_image(payload):
             "local_generation_unavailable": exc.local_unavailable,
             "image_prompt": image_prompt,
         }
-    except Exception:
-        error = "Image generation failed. Please try again."
+    except Exception as exc:
+        error = provider_error(exc)[0]
         finish_recipe_image_progress("step", url, progress_target, ok=False, error=error, image_prompt=image_prompt)
         return {
             "ok": False,
@@ -10211,8 +10212,8 @@ def generate_recipe_equipment_image(payload):
             "local_generation_unavailable": exc.local_unavailable,
             "image_prompt": image_prompt,
         }
-    except Exception:
-        error = "Image generation failed. Please try again."
+    except Exception as exc:
+        error = provider_error(exc)[0]
         finish_recipe_image_progress("equipment", url, progress_target, ok=False, error=error, image_prompt=image_prompt)
         return {
             "ok": False,
@@ -10372,8 +10373,8 @@ def generate_recipe_ingredient_image(payload):
             "local_generation_unavailable": exc.local_unavailable,
             "image_prompt": image_prompt,
         }
-    except Exception:
-        error = "Image generation failed. Please try again."
+    except Exception as exc:
+        error = provider_error(exc)[0]
         finish_recipe_image_progress("ingredient", url, progress_target, ok=False, error=error, image_prompt=image_prompt)
         return {
             "ok": False,

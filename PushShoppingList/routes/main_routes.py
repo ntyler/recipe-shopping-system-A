@@ -344,6 +344,8 @@ def shared_page_context(active_public_user=None):
         "feedback_dashboard": feedback_dashboard_for_user(active_public_user),
         "openai_usage_dashboard": openai_usage_dashboard,
         "chatgpt_models_dashboard": chatgpt_models_dashboard,
+        "model_panel_css_version": static_asset_version("css/model-health.css"),
+        "model_panel_js_version": static_asset_version("js/openai-models.js"),
         "feedback_messages": session.pop("feedback_messages", []),
         "admin_support_dashboard": {
             "is_admin": is_admin_user(active_public_user),
@@ -3764,43 +3766,37 @@ def update_chatgpt_models_route():
 
     show_advanced_models = request.form.get("show_advanced_models") == "1"
     action = request.form.get("action")
-    refresh_models = action == "refresh_models"
-    refresh_mappings = action == "refresh_mappings"
-    refresh_lowest_viable_mappings = action == "refresh_lowest_viable_mappings"
-
+    panel_request = request.headers.get("X-Model-Panel") == "1"
+    refresh_models = action in ("refresh_models", "check_health")
+    errors = []
     if refresh_models:
-        session["chatgpt_model_force_refresh"] = True
-        session["chatgpt_model_show_advanced"] = show_advanced_models
-        session["chatgpt_model_messages"] = [
-            {"category": "success", "text": "Refreshing OpenAI model list."}
-        ]
-    elif refresh_mappings:
+        message = "Refreshing OpenAI model list."
+    elif action == "refresh_mappings":
         refresh_openai_model_recommendations()
-        session["chatgpt_model_show_advanced"] = show_advanced_models
-        session["chatgpt_model_messages"] = [
-            {"category": "success", "text": "Refreshing recommended model mappings."}
-        ]
-    elif refresh_lowest_viable_mappings:
+        message = "Recommended model mappings refreshed."
+    elif action == "refresh_lowest_viable_mappings":
         refresh_lowest_viable_openai_model_recommendations()
-        session["chatgpt_model_show_advanced"] = show_advanced_models
-        session["chatgpt_model_messages"] = [
-            {"category": "success", "text": "Refreshing lowest viable model mappings."}
-        ]
+        message = "Lowest viable model mappings refreshed."
     else:
         result = update_openai_model_settings_for_admin(user, request.form)
-        if result.get("ok"):
-            if str(action or "").startswith("use_proposed:"):
-                session["chatgpt_model_force_refresh"] = True
-            session["chatgpt_model_show_advanced"] = show_advanced_models
-            session["chatgpt_model_messages"] = [
-                {"category": "success", "text": "Chat GPT model settings updated."}
-            ]
-        else:
-            session["chatgpt_model_messages"] = [
-                {"category": "error", "text": error}
-                for error in result.get("errors", ["Unable to update Chat GPT model settings."])
-            ]
+        errors = result.get("errors", [])
+        message = "Chat GPT model settings updated."
 
+    if panel_request:
+        if errors:
+            return jsonify(ok=False, errors=errors), 422
+        dashboard = chatgpt_models_dashboard_for_user(
+            user, show_advanced_models=show_advanced_models, force_refresh=refresh_models
+        )
+        return jsonify(ok=True, html=render_template(
+            "sections/chatgpt_models.html", chatgpt_models_dashboard=dashboard
+        ))
+
+    session["chatgpt_model_force_refresh"] = refresh_models
+    session["chatgpt_model_show_advanced"] = show_advanced_models
+    session["chatgpt_model_messages"] = [
+        {"category": "error", "text": error} for error in errors
+    ] or [{"category": "success", "text": message}]
     return redirect(url_for("main_bp.index", account_panel="chatgpt_models", _anchor="chatGptModelsSection"))
 
 

@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from PushShoppingList.services import openai_usage_service
 from PushShoppingList.services import storage_service
@@ -314,7 +315,7 @@ def test_openai_usage_tracking_is_wired_to_app_openai_call_sites():
         "social-video-audio-image-extraction",
         "video-recipe-pdf-extraction",
         "recipe-text-extraction",
-        "recipe-image-extraction",
+        "generate_recipe_from_image",
         "recipe-file-extraction",
         "product-page-analysis",
         "rendered-html-product-reasoning",
@@ -347,3 +348,35 @@ def test_openai_usage_tracking_is_wired_to_app_openai_call_sites():
         assert f'"{feature}"' in source_text
 
     assert '"recipe-import"' in source_text
+
+
+def test_vision_usage_tracks_the_saved_model_and_request_action(tmp_path, monkeypatch):
+    from PushShoppingList.services import openai_model_service, recipe_extract_service
+    from test_openai_model_service import ADMIN_USER, configure_model_files
+
+    configure_model_files(monkeypatch, tmp_path, ["gpt-5.4-mini"])
+    result = openai_model_service.update_openai_model_settings_for_admin(
+        ADMIN_USER, {"action": "save", "model_OPENAI_VISION_MODEL": "gpt-5.4-mini"}
+    )
+    assert result["ok"]
+    monkeypatch.setattr(storage_service, "USER_DATA_DIR", tmp_path / "users")
+    monkeypatch.setattr(openai_usage_service, "active_user_id", lambda: "vision-user")
+    monkeypatch.setenv("OPENAI_API_KEY", "offline-test")
+    monkeypatch.setattr(recipe_extract_service, "openai_vision_client", lambda: object())
+    monkeypatch.setattr(recipe_extract_service, "normalize_image_bytes_for_openai",
+                        lambda *args, **kwargs: (b"test", "image/jpeg", {}))
+
+    def respond(client, payload, **kwargs):
+        assert payload["model"] == "gpt-5.4-mini"
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Recipe"))], usage=FakeUsage())
+
+    monkeypatch.setattr(recipe_extract_service, "throttled_chat_completion", respond)
+    image = tmp_path / "upload.jpg"
+    image.write_bytes(b"test")
+    assert recipe_extract_service.send_image_prompt_to_openai("Read recipe", image, "image/jpeg") == "Recipe"
+    path = openai_usage_service.openai_usage_file_for_user("vision-user")
+    record, = openai_usage_service.load_openai_usage_payload(path, user_id="vision-user")["records"]
+    assert record["model"] == "gpt-5.4-mini"
+    assert record["feature"] == "generate_recipe_from_image"
+    # Historical records still use the original label.
+    assert openai_usage_service.openai_activity_counts([{"feature": "recipe-image-extraction"}])["recipe_imports"] == 1

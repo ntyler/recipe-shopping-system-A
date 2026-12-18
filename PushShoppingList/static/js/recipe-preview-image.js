@@ -119,6 +119,7 @@ export function bindGeneration(form, {kind, name, pending, target, onChange}) {
         <div class="generation-copy">
             <strong role="status" aria-live="polite"></strong>
             <small data-instructions></small>
+            <a href="/?account_panel=chatgpt_models#chatGptModelsSection" target="_blank" rel="noopener" hidden>Open Chat GPT Models ↗</a>
             <button type="button" data-generate>${recipeEditSvgIcon('sparkles')}<span></span></button>
         </div>
         </div>
@@ -153,6 +154,7 @@ export function bindGeneration(form, {kind, name, pending, target, onChange}) {
         panel.classList.toggle('has-candidate',Boolean(candidate));
         panel.classList.toggle('is-selected',Boolean(selected && selected === candidate));
         generate.disabled = busy;
+        find('a').hidden = !failure || !find('a').hasAttribute('data-admin');
         generate.setAttribute('aria-busy',String(busy));
         use.disabled = discard.disabled = busy;
         find('.generation-actions').hidden = !candidate;
@@ -209,6 +211,7 @@ export function bindGeneration(form, {kind, name, pending, target, onChange}) {
             const data = await response.json().catch(() => null);
             if (request !== controller || !box.open) return;
             if (data?.openai_usage_dashboard) syncOpenAiUsageDashboardFromResponse(data);
+            find('a').toggleAttribute('data-admin', Boolean(data?.model_settings));
             if (!response.ok || !data?.ok) throw new Error(data?.error || 'Image generation is unavailable. Please retry.');
             if (!data.proof || !data.image?.startsWith('data:image/png;base64,')) throw new Error('The generated image is missing. Please retry.');
             const image = new Image();

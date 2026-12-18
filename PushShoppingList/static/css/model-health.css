@@ -1,0 +1,188 @@
+#chatGptModelsSection {
+    container-type: inline-size;
+    --model-line: #304352;
+    --model-green: #49de9c;
+    --model-muted: #b7c6d3;
+    scroll-margin-top: 12px;
+}
+#chatGptModelsSection [hidden] { display: none !important; }
+#chatGptModelsSection .chatgpt-model-form { grid-template-columns: minmax(0, 1fr); }
+#chatGptModelsSection :is(.model-overview, .model-changes, .model-filters) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+#chatGptModelsSection .model-overview { justify-content: space-between; }
+#chatGptModelsSection .model-overview strong { font-size: 18px; }
+#chatGptModelsSection :is(.model-overview, dialog) p {
+    margin: 4px 0;
+    line-height: 1.5;
+    color: var(--model-muted);
+    font-size: 13px;
+    font-weight: 400;
+}
+#chatGptModelsSection .model-changes {
+    padding: 12px;
+    border: 1px solid var(--model-line);
+    border-radius: 8px;
+    background: #16232e;
+}
+#chatGptModelsSection [data-changes] {
+    flex: 1 1 160px;
+    font-size: 13px;
+    color: #dbe5eb;
+}
+#chatGptModelsSection .chatgpt-model-advanced-toggle,
+#chatGptModelsSection dialog label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    cursor: pointer;
+    font-size: 13px;
+    text-transform: none;
+    letter-spacing: normal;
+}
+#chatGptModelsSection input[type=checkbox] {
+    width: 17px;
+    height: 17px;
+    margin: 0;
+    flex-shrink: 0;
+    accent-color: var(--model-green);
+}
+#chatGptModelsSection button:not(.chatgpt-models-close) {
+    margin: 0;
+    padding: 8px 12px;
+    width: auto;
+    min-height: 36px;
+    font-size: 13px;
+    line-height: 1.3;
+    border-radius: 7px;
+}
+#chatGptModelsSection :is([value=check_health], [value=save], [data-apply]):enabled {
+    color: #061d17;
+    background: var(--model-green);
+    border: 1px solid transparent;
+}
+#chatGptModelsSection :is([value=check_health], [value=save], [data-apply]):enabled:hover { background: #74eab4; }
+#chatGptModelsSection button.secondary {
+    color: #dce7ef;
+    border: 1px solid #405462;
+    background: #16232e;
+}
+#chatGptModelsSection button.secondary:hover:not(:disabled),
+#chatGptModelsSection button[aria-pressed=true],
+#chatGptModelsSection button.chatgpt-model-use-proposed-btn:not(:disabled) {
+    background: #103127;
+    color: var(--model-green);
+    border-color: #23895f;
+}
+#chatGptModelsSection button:disabled { opacity: .72; cursor: default; color: #becbda; background: #253443; }
+#chatGptModelsSection :is(.chatgpt-models-header p, .model-overview p, .chatgpt-model-advanced-toggle) {
+    color: var(--app-muted);
+}
+#chatGptModelsSection .chatgpt-model-row select { color: #eef4f9; color-scheme: dark; }
+#chatGptModelsSection .chatgpt-model-toolbar-actions { display: flex; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+#chatGptModelsSection .chatgpt-model-toolbar { display: flex; flex-wrap: wrap; min-width: 0; }
+#chatGptModelsSection button[data-filter] { display: flex; align-items: center; gap: 8px; }
+#chatGptModelsSection [data-filter] b {
+    background: #0c161e;
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 12px;
+}
+#chatGptModelsSection .model-state {
+    display: grid;
+    justify-items: start;
+    gap: 6px;
+    margin-top: 10px;
+    overflow-wrap: anywhere;
+}
+#chatGptModelsSection [data-health] {
+    font-size: 12px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: #2d3b48;
+    color: #c6d5e1;
+}
+#chatGptModelsSection :is([data-health=Supported], [data-filter=Supported] b) { background: #0e382a; color: #65e7ae; }
+#chatGptModelsSection :is([data-health=Deprecated], [data-filter=Deprecated] b) { background: #3f301b; color: #ffcd73; }
+#chatGptModelsSection :is([data-health=Retired], [data-filter=Retired] b, [data-model-error],
+    [data-health=Incompatible], [data-filter=Incompatible] b, [data-health=Unavailable], [data-filter=Unavailable] b) {
+    background: #42232e;
+    color: #ffb0b5;
+}
+#chatGptModelsSection [data-model-error] { padding: 12px; border-radius: 7px; }
+#chatGptModelsSection :is(.model-state small, .chatgpt-model-proposed small, .chatgpt-model-feature p) {
+    color: var(--model-muted);
+    font-size: 13px;
+    line-height: 1.45;
+    font-weight: 400;
+}
+#chatGptModelsSection .model-state [data-pending] { color: #8eceff; }
+#chatGptModelsSection .chatgpt-model-table { min-width: 0; }
+#chatGptModelsSection th:nth-child(1) { width: 26%; }
+#chatGptModelsSection th:nth-child(2) { width: 15%; }
+#chatGptModelsSection th:nth-child(3) { width: 20%; }
+#chatGptModelsSection th:nth-child(4) { width: 20%; }
+#chatGptModelsSection th:nth-child(5) { width: 19%; }
+#chatGptModelsSection .chatgpt-model-meta span { white-space: normal; overflow-wrap: anywhere; }
+#chatGptModelsSection .chatgpt-model-row :is(code, select) {
+    margin: 0;
+    background: #0b151f;
+    border-color: #415564;
+    font-size: 13px;
+}
+#chatGptModelsSection .chatgpt-model-env code { border: 0; background: none; padding: 0; font-size: 12px; }
+#chatGptModelsSection .chatgpt-model-proposed button { margin-top: 10px; }
+#chatGptModelsSection dialog {
+    width: min(620px, 94vw);
+    max-height: 88dvh;
+    box-sizing: border-box;
+    padding: 20px;
+    background: #16232e;
+    border: 1px solid #405462;
+    color: #eef4f9;
+    border-radius: 12px;
+}
+#chatGptModelsSection dialog[open] { display: grid; gap: 14px; grid-template-rows: auto auto auto minmax(0,1fr) auto; }
+#chatGptModelsSection dialog::backdrop { background: #030b12cf; }
+#chatGptModelsSection dialog h3 { margin: 0; }
+#chatGptModelsSection dialog a { color: var(--model-green); }
+#chatGptModelsSection dialog .model-changes { justify-content: flex-end; border: 0; padding: 0; }
+#chatGptModelsSection [data-choices] { overflow: auto; overscroll-behavior: contain; }
+#chatGptModelsSection [data-choices] label { padding: 12px 6px; border-top: 1px solid var(--model-line); }
+#chatGptModelsSection [data-choices] span { display: grid; gap: 4px; font-weight: 400; overflow-wrap: anywhere; }
+#chatGptModelsSection [data-choices] small { color: var(--model-muted); font-size: 12px; }
+
+@container (max-width: 1030px) {
+    #chatGptModelsSection :is(table, tbody, td) { display: block; width: 100%; box-sizing: border-box; }
+    #chatGptModelsSection thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+    #chatGptModelsSection .chatgpt-model-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        border-bottom: 1px solid var(--model-line);
+        padding: 10px;
+    }
+    #chatGptModelsSection .chatgpt-model-row td { border: 0; padding: 6px; }
+    #chatGptModelsSection .chatgpt-model-row td:nth-child(3)::before { content: "Active Model"; }
+    #chatGptModelsSection .chatgpt-model-row td:nth-child(4)::before { content: "Proposed Model"; }
+    #chatGptModelsSection td::before { display: block; margin-bottom: 6px; font-size: 13px; font-weight: bold; }
+    #chatGptModelsSection :is(.chatgpt-model-feature, .chatgpt-model-env, .chatgpt-model-usage) { grid-column: 1 / -1; }
+    #chatGptModelsSection .chatgpt-model-env code { min-height: auto; }
+    #chatGptModelsSection .chatgpt-model-usage-preview { display: none; }
+    #chatGptModelsSection .chatgpt-model-toolbar-actions { justify-content: flex-start; }
+}
+@container (max-width: 560px) {
+    #chatGptModelsSection .chatgpt-model-row { grid-template-columns: minmax(0, 1fr); }
+    #chatGptModelsSection .chatgpt-models-header-actions { flex-flow: row nowrap; }
+    #chatGptModelsSection .model-changes button { white-space: normal; }
+    #chatGptModelsSection .chatgpt-models-header .chatgpt-models-close { width: auto; min-height: 36px; padding: 8px 12px; font-size: 13px; }
+    #chatGptModelsSection .chatgpt-model-toolbar-actions { width: 100%; display: grid; grid-template-columns: minmax(0,1fr); }
+    #chatGptModelsSection .chatgpt-models-header, #chatGptModelsSection .chatgpt-model-status-banner { flex-wrap: wrap; }
+    #chatGptModelsSection .chatgpt-model-status-banner span { min-height: auto; border: 0; padding: 0; }
+    #chatGptModelsSection .model-changes > *, #chatGptModelsSection .chatgpt-model-toolbar-actions button { flex: 1 0 100%; }
+    #chatGptModelsSection button[data-filter] { flex: 1 0 40%; justify-content: space-between; }
+}
