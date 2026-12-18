@@ -1,10 +1,25 @@
+{% macro rules_header(key, title, impact, detail) -%}
+    <div class="rules-group-header">
+        <h3>{{ title }}</h3>
+        <button type="button" class="rules-edit-btn" data-rules-edit="{{ key }}"
+                aria-label="Edit rules for {{ title }}" aria-haspopup="dialog" aria-controls="rulesEditorModal">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4 4 4M4 20l4-1L21 6l-4-4L4 15z"/></svg>
+            Edit Rules
+        </button>
+    </div>
+    <details class="rules-impact">
+        <summary><span aria-hidden="true">i</span>{{ impact }}</summary>
+        <p>{{ detail }}</p>
+    </details>
+{%- endmacro %}
 <div id="rulesCard" class="app-card">
     <button type="button"
             class="card-collapse-toggle rules-toggle"
             data-collapse-toggle="rules"
             aria-expanded="true"
             onclick="toggleCardCollapse('rules')">
-        <span>Rules</span>
+        <span>Rules &amp; Automation</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </button>
 
     <div class="card-collapse-content rules-content"
@@ -30,14 +45,8 @@
 
         <div class="rules-grid">
             <section class="rules-group">
-                <div class="rules-group-header">
-                    <h3>Home And Stores</h3>
-                    <button type="button"
-                            class="rules-edit-btn"
-                            onclick="openRulesEditor('home_stores'); return false;">
-                        Edit rules
-                    </button>
-                </div>
+                {{ rules_header("home_stores", "Home and Stores", "Applied automatically",
+                                "Your address and enabled stores guide nearby searches. The notes below them are for reference only.") }}
                 <ul class="rules-list">
                     <li>
                         <span class="rules-label">Home location</span>
@@ -57,14 +66,8 @@
             </section>
 
             <section class="rules-group">
-                <div class="rules-group-header">
-                    <h3>Best Product Ranking</h3>
-                    <button type="button"
-                            class="rules-edit-btn"
-                            onclick="openRulesEditor('best_product_ranking'); return false;">
-                        Edit rules
-                    </button>
-                </div>
+                {{ rules_header("best_product_ranking", "Best Product Ranking", "Used by AI",
+                                "AI uses these instructions when comparing products. Editing them leaves the built-in scoring weights unchanged.") }}
                 <ul class="rules-list">
                     {% for row in ranking_rule_rows %}
                         <li>
@@ -76,14 +79,8 @@
             </section>
 
             <section class="rules-group">
-                <div class="rules-group-header">
-                    <h3>Saved Product Choices</h3>
-                    <button type="button"
-                            class="rules-edit-btn"
-                            onclick="openRulesEditor('saved_product_choices'); return false;">
-                        Edit rules
-                    </button>
-                </div>
+                {{ rules_header("saved_product_choices", "Saved Product Choices", "Display only",
+                                "These notes describe how choices work. Editing them leaves saved products, alternatives and manual overrides unchanged.") }}
                 <ul class="rules-list">
                     {% for row in saved_choice_rule_rows %}
                         <li>
@@ -95,14 +92,8 @@
             </section>
 
             <section class="rules-group">
-                <div class="rules-group-header">
-                    <h3>Food Restriction Rules</h3>
-                    <button type="button"
-                            class="rules-edit-btn"
-                            onclick="openRulesEditor('food_restrictions'); return false;">
-                        Edit rules
-                    </button>
-                </div>
+                {{ rules_header("food_restrictions", "Food Restriction Rules", "Applied automatically",
+                                "Product checks look for a match in every required rule and flag any term on the avoid list. AI also uses these rules when reviewing products.") }}
                 <div class="rules-subgroup">
                     <div class="rules-subtitle">Required</div>
                     {% if required_rules %}
@@ -149,23 +140,4 @@
             "food_rules": food_rules,
         } | tojson }}
     </script>
-</div>
-
-<div id="rulesEditorModal"
-     class="rules-editor-backdrop"
-     aria-hidden="true">
-    <div class="rules-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="rulesEditorTitle">
-        <form id="rulesEditorForm" onsubmit="return saveRulesEditor(event)">
-            <div class="rules-editor-header">
-                <h2 id="rulesEditorTitle">Edit Rules</h2>
-                <button type="button" class="rules-editor-close" onclick="closeRulesEditor()">Close</button>
-            </div>
-            <div id="rulesEditorStatus" class="rules-editor-status" aria-live="polite"></div>
-            <div id="rulesEditorFields" class="rules-editor-fields"></div>
-            <div class="rules-editor-actions">
-                <button type="button" class="rules-editor-cancel" onclick="closeRulesEditor()">Cancel</button>
-                <button type="submit" class="rules-editor-save">Save Changes</button>
-            </div>
-        </form>
-    </div>
 </div>

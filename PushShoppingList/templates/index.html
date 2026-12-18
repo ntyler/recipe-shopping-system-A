@@ -38,6 +38,7 @@
 {% endblock %}
 
 {% block app_styles %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/rules-editor.css', v=app_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/menu_builder.css', v=menu_builder_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/extraction_overlay_old.css') }}">
 {% endblock %}
@@ -441,6 +442,8 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 {% endblock %}
 
 {% block app_scripts %}
+<script src="{{ url_for('static', filename='js/edit-history.js', v=app_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/rules-editor.js', v=app_js_version) }}"></script>
 <script id="supportPublicConfig" type="application/json">{{ support_public_config|tojson }}</script>
 <script id="firebaseWebConfig" type="application/json">{{ firebase_web_config|tojson }}</script>
 <script type="module" src="{{ url_for('static', filename='js/firebase-auth.js', v=firebase_auth_js_version) }}"></script>

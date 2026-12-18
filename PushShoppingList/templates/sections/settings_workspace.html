@@ -410,6 +410,9 @@
                 </div>
             </section>
 
+            {# The lazy loader replaces only #rulesCard. Keep the dialog mounted through refreshes. #}
+            {% include "sections/rules_editor.html" %}
+
             <section id="settingsLocationPanel"
                      class="settings-panel settings-panel-flush"
                      data-settings-panel="location"

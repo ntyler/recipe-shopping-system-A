@@ -80,6 +80,7 @@ def api_suggest_food_rules_route():
         data.get("prompt", ""),
         data.get("food_rules"),
         data.get("section"),
+        preview_only=data.get("preview_only") is True,
     )
     status = 200 if result.get("ok") else 400
 
@@ -89,9 +90,14 @@ def api_suggest_food_rules_route():
 @product_bp.route("/api/rules_display/home_stores", methods=["POST"])
 def api_save_home_store_rules_route():
     data = request.get_json(silent=True) or {}
-    address = data.get("address") if isinstance(data.get("address"), dict) else {}
-    enabled_stores = data.get("enabled_stores") if isinstance(data.get("enabled_stores"), list) else []
+    if (not isinstance(data, dict) or not isinstance(data.get("address"), dict)
+            or not isinstance(data.get("enabled_stores"), list)
+            or not all(isinstance(key, str) for key in data["enabled_stores"])):
+        return jsonify(ok=False, error="Provide the home address and enabled stores."), 400
+    address = data["address"]
+    enabled_stores = data["enabled_stores"]
     saved_address = save_home_address({
+        "address_label": load_home_address()["label"],
         "address_street": address.get("street", ""),
         "address_apartment": address.get("apartment", ""),
         "address_city": address.get("city", ""),

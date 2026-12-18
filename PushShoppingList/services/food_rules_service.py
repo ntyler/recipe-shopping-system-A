@@ -145,7 +145,7 @@ def update_food_rules(rules):
     return save_food_rules(rules)
 
 
-def suggest_food_rules_from_prompt(prompt, current_rules=None, section=None):
+def suggest_food_rules_from_prompt(prompt, current_rules=None, section=None, *, preview_only=False):
     prompt = str(prompt or "").strip()
     section = normalize_rule_section(section)
 
@@ -223,11 +223,12 @@ def suggest_food_rules_from_prompt(prompt, current_rules=None, section=None):
         }
 
     merged, changes = merge_food_rules_with_changes(current_rules, additions)
-    saved = save_food_rules(merged)
+    # The Rules editor owns an unsaved draft. Other callers apply suggestions immediately.
+    result_rules = merged if preview_only else save_food_rules(merged)
 
     return {
         "ok": True,
-        "food_rules": saved,
+        "food_rules": result_rules,
         "added": additions,
         "changes": changes,
         "message": food_rule_suggestion_message(changes, prompt, section),

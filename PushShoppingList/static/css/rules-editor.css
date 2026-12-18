@@ -1,0 +1,395 @@
+/* Settings · Rules & Automation */
+#rulesCard {
+    container-type: inline-size;
+    --rule-border: 1px solid var(--app-border);
+}
+
+#settingsRulesAutomationPanel { padding: 0; }
+#settingsRulesAutomationPanel > #rulesCard {
+    padding: 0;
+    border: 0;
+    margin: 0;
+    box-shadow: none;
+    background: transparent;
+}
+#settingsRulesAutomationPanel > #rulesCard::before { display: none; }
+
+#settingsRulesAutomationPanel #rulesCard > .rules-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    margin: 0;
+    padding: 8px 4px;
+    background: var(--app-surface);
+    border: 0;
+    color: var(--app-text-strong);
+    font-size: 20px;
+    line-height: 1.3;
+    text-align: left;
+}
+#settingsRulesAutomationPanel #rulesCard > .rules-toggle:hover { color: var(--app-primary-hover); }
+#rulesCard .rules-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+#rulesCard .rules-content { margin-top: 14px; }
+#rulesCard .rules-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+#rulesCard .rules-group {
+    min-width: 0;
+    padding: 16px 18px;
+    border: var(--rule-border);
+    border-radius: var(--app-radius-lg);
+    background: var(--app-surface-soft);
+}
+
+#rulesCard .rules-group-header,
+#rulesEditorModal .rules-editor-section-heading,
+#rulesEditorModal .rules-editor-header,
+#rulesEditorModal .rules-editor-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+#rulesCard h3, #rulesEditorModal h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 750;
+    line-height: 1.35;
+    color: var(--app-text-strong);
+}
+
+#rulesCard .rules-impact {
+    margin: 6px 0 14px;
+    color: var(--app-muted);
+    font-size: 13px;
+}
+
+#rulesCard .rules-impact summary {
+    display: flex;
+    align-items: center;
+    width: fit-content;
+    list-style: none;
+    gap: 6px;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+#rulesCard .rules-impact summary::-webkit-details-marker { display: none; }
+#rulesCard .rules-impact summary span {
+    display: inline-grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    font: bold 11px/1 Georgia, serif;
+}
+
+#rulesCard .rules-impact summary:hover,
+#rulesCard .rules-impact[open] summary { color: var(--app-primary-hover); }
+#rulesCard .rules-impact p { color: var(--app-text); margin: 8px 0; line-height: 1.5; }
+
+#rulesCard :is(.rules-list, .rules-chip-list) {
+    list-style: none;
+    display: grid;
+    gap: 10px;
+    padding: 0;
+    margin: 0;
+}
+
+#rulesCard li {
+    display: grid;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    color: var(--app-text);
+    line-height: 1.45;
+}
+
+#rulesCard .rules-list li {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr);
+    gap: 12px;
+}
+
+#rulesCard li + li, #rulesCard .rules-subgroup + .rules-subgroup {
+    border-top: var(--rule-border);
+    padding-top: 10px;
+}
+
+#rulesCard .rules-subgroup + .rules-subgroup { margin-top: 14px; }
+#rulesCard :is(.rules-label, .rules-chip-list span) { font-weight: 650; color: var(--app-text-strong); }
+#rulesCard .rules-subtitle {
+    margin-bottom: 6px;
+    color: var(--app-primary-hover);
+    font-size: 12px;
+    font-weight: 750;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+}
+
+#rulesCard :is(.rules-empty, .rules-chip-list small) {
+    margin: 0;
+    font-size: 13px;
+    color: var(--app-muted);
+}
+
+@container (max-width: 860px) {
+    #rulesCard .rules-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container (max-width: 440px) {
+    #rulesCard .rules-list li { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+    #rulesCard .rules-group { padding: 12px; }
+    #rulesCard .rules-group-header { flex-wrap: wrap; }
+    #rulesCard h3 { flex: 1 1 100px; font-size: 15px; }
+    #settingsRulesAutomationPanel #rulesCard > .rules-toggle { font-size: 18px; }
+    #settingsRulesAutomationPanel #rulesCard .rules-edit-btn { min-height: 42px; padding: 7px 9px; }
+}
+
+/* Native dialogs keep keyboard focus and stacking independent of the scrollable workspace. */
+body:has(.rules-editor-dialog[open]),
+body:has(.rules-editor-dialog[open]) [data-app-content] { overflow: hidden; }
+
+dialog.rules-editor-dialog {
+    width: min(780px, calc(100vw - 32px));
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    margin: auto;
+    border: 1px solid var(--app-border-strong);
+    border-radius: var(--app-radius-lg);
+    background: var(--app-surface);
+    color: var(--app-text);
+    box-shadow: var(--app-shadow-md);
+    box-sizing: border-box;
+    overflow: hidden;
+    text-align: left;
+}
+
+.rules-editor-dialog::backdrop {
+    background: var(--app-backdrop, rgb(2 9 14 / 70%));
+    backdrop-filter: blur(3px);
+}
+
+#rulesEditorForm {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    max-height: min(900px, 92dvh);
+    padding: 0;
+    margin: 0;
+    gap: 0;
+}
+
+#rulesEditorModal .rules-editor-header {
+    padding: 18px 22px;
+    align-items: flex-start;
+    border-bottom: 1px solid var(--app-border);
+}
+
+.rules-editor-dialog :is(#rulesEditorTitle, #rulesDiscardTitle) {
+    margin: 0;
+    color: var(--app-text-strong);
+    font-size: 20px;
+    line-height: 1.25;
+    font-weight: 750;
+    text-align: left;
+}
+
+.rules-editor-dialog :is(#rulesEditorHelp, #rulesDiscardHelp) {
+    margin: 6px 0 0;
+    color: var(--app-muted);
+    font-size: 14px;
+    line-height: 1.45;
+}
+
+#rulesEditorFields {
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding: 18px;
+    padding: 18px 22px;
+}
+
+#rulesEditorFields section + section {
+    border-top: 1px solid var(--app-border);
+    margin-top: 19px;
+    padding-top: 18px;
+}
+
+#rulesEditorFields :is(.rules-editor-address-grid, .rules-editor-store-grid, .rules-editor-row) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+}
+
+#rulesEditorFields .rules-editor-address-grid :is(label:first-child, label:last-child) { grid-column: span 2; }
+#rulesEditorFields .rules-editor-store-grid { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; }
+#rulesEditorFields .rules-editor-row { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; align-items: start; }
+#rulesEditorFields .rules-editor-row + .rules-editor-row { border-top: 1px solid var(--app-border); padding-top: 12px; }
+#rulesEditorFields .rules-editor-row:not(:has(button)) { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+#rulesEditorFields label {
+    display: grid;
+    align-content: start;
+    gap: 5px;
+    min-width: 0;
+    margin: 0;
+    color: var(--app-muted);
+    font-size: 13px;
+    line-height: 18px;
+    text-transform: none;
+    font-weight: 650;
+    letter-spacing: normal;
+}
+
+#rulesEditorFields small { font-size: 12px; font-weight: 400; margin-left: 5px; color: var(--app-muted); }
+#rulesEditorFields :is(input[type=text], textarea) {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 39px;
+    height: auto;
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--app-border-strong);
+    border-radius: 6px;
+    background: var(--app-surface-soft);
+    color: var(--app-text);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.45;
+}
+
+#rulesEditorFields input::placeholder { color: var(--app-muted); opacity: 1; }
+#rulesEditorFields textarea { resize: vertical; field-sizing: content; min-height: 59px; max-height: 200px; }
+#rulesEditorFields [aria-invalid=true] { border-color: var(--app-danger); }
+#rulesEditorFields .rules-editor-store-grid label {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px 11px;
+    border: 1px solid var(--app-border);
+    border-radius: 7px;
+    background: var(--app-surface-soft);
+    color: var(--app-text);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+#rulesEditorFields .rules-editor-store-grid label:has(:checked) {
+    border-color: var(--app-primary);
+    background: var(--app-primary-soft);
+}
+
+#rulesEditorFields input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(--app-primary); flex: none; }
+#rulesEditorFields .rules-editor-food-ai { display: flex; gap: 8px; margin-top: 12px; }
+#rulesEditorStatus {
+    padding: 10px 22px;
+    background: var(--app-surface-soft);
+    color: var(--app-text);
+    line-height: 1.4;
+    font-size: 14px;
+    max-height: 15dvh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+#rulesEditorStatus:empty { display: none; }
+#rulesEditorStatus.error { color: var(--app-danger); background: var(--app-danger-soft); }
+#rulesEditorModal .rules-editor-actions { padding: 13px 22px; border-top: 1px solid var(--app-border); }
+#rulesEditorModal .rules-editor-actions > div, #rulesDiscardDialog form { display: flex; gap: 8px; }
+#rulesDiscardDialog { width: min(430px, calc(100vw - 28px)); padding: 22px; max-height: 94dvh; overflow: auto; }
+#rulesDiscardDialog form { justify-content: end; margin: 20px 0 0; flex-wrap: wrap; }
+
+#rulesCard .rules-edit-btn,
+:is(#rulesEditorModal, #rulesDiscardDialog) button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: auto;
+    flex: none;
+    min-height: 36px;
+    min-width: 36px;
+    padding: 8px 12px;
+    margin: 0;
+    border-radius: 7px;
+    border: 1px solid var(--app-border-strong);
+    color: var(--app-text);
+    background: var(--app-surface-soft);
+    font-size: 13px;
+    line-height: 1.3;
+    font-weight: 650;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: none;
+}
+
+#rulesCard .rules-edit-btn,
+#rulesEditorModal [data-add-rule], #rulesEditorModal [data-suggest] { color: var(--app-primary-hover); }
+#rulesCard .rules-edit-btn { border-color: var(--app-primary); background: var(--app-primary-soft); }
+:is(#rulesCard, #rulesEditorModal, #rulesDiscardDialog) button svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+:is(#rulesCard .rules-edit-btn, #rulesEditorModal button, #rulesDiscardDialog button):enabled:hover {
+    border-color: var(--app-primary);
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+}
+#rulesEditorModal button:disabled { opacity: .5; cursor: not-allowed; }
+#rulesEditorModal .rules-editor-close, #rulesEditorModal .rules-editor-delete-btn { padding: 7px; }
+#rulesEditorModal .rules-editor-delete-btn { margin-top: 23px; }
+#rulesEditorModal .rules-editor-delete-btn:enabled:hover,
+#rulesDiscardDialog [value=discard], #rulesDiscardDialog [value=discard]:enabled:hover {
+    border-color: var(--app-danger);
+    background: var(--app-danger-soft);
+    color: var(--app-danger);
+}
+#rulesEditorModal .rules-editor-save, #rulesEditorModal .rules-editor-save:enabled:hover {
+    color: var(--account-on-button);
+    background: var(--account-button);
+    border-color: transparent;
+}
+#rulesEditorModal .rules-editor-save:enabled:hover { background: var(--account-button-hover); }
+:is(#rulesCard, #rulesEditorModal, #rulesDiscardDialog) :is(input, textarea, button, summary):focus-visible {
+    outline: 2px solid var(--app-focus);
+    outline-offset: 2px;
+}
+
+@media (max-width: 620px) {
+    dialog.rules-editor-dialog { width: calc(100% - 16px); }
+    #rulesEditorForm { max-height: calc(100dvh - 20px); }
+    #rulesEditorFields, #rulesEditorModal .rules-editor-header, #rulesEditorModal .rules-editor-actions { padding: 12px; }
+    #rulesEditorFields .rules-editor-address-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #rulesEditorFields .rules-editor-address-grid label:last-child { grid-column: auto; }
+    #rulesEditorFields .rules-editor-row, #rulesEditorFields .rules-editor-row:not(:has(button)) {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 7px;
+    }
+    #rulesEditorFields .rules-editor-row label:nth-child(2) { grid-column: 1 / -1; }
+    #rulesEditorFields .rules-editor-delete-btn { grid-area: 1 / 2; }
+    #rulesEditorFields .rules-editor-food-ai { flex-wrap: wrap; }
+    #rulesEditorFields .rules-editor-food-ai input { flex: 1 1 160px; }
+    #rulesEditorModal .rules-editor-actions { flex-wrap: wrap; }
+    #rulesEditorModal .rules-editor-actions > div { flex: 1 0 auto; }
+    #rulesEditorModal .rules-editor-actions button { flex: 1 0 auto; }
+    :is(#rulesEditorModal, #rulesDiscardDialog) button { min-height: 42px; }
+    .rules-editor-dialog :is(#rulesEditorTitle, #rulesDiscardTitle) { font-size: 18px; }
+    #rulesEditorModal #rulesEditorHelp { font-size: 13px; }
+}
+
+@media (max-height: 460px) {
+    #rulesEditorModal .rules-editor-header, #rulesEditorModal .rules-editor-actions { padding: 8px 12px; }
+    #rulesEditorModal #rulesEditorHelp { max-height: 12dvh; overflow: auto; }
+    #rulesEditorStatus { padding: 4px 12px; }
+}

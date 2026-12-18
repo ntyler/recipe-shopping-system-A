@@ -11,13 +11,13 @@ def test_history_groups_typing_bounds_snapshots_and_preserves_file_references():
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js is required for the recipe history model")
-    script = Path(__file__).resolve().parents[1] / "PushShoppingList/static/js/recipe-edit-history.js"
-    model = script.read_text(encoding="utf-8").split("const recipeHistoryDraft", 1)[0]
+    script = Path(__file__).resolve().parents[1] / "PushShoppingList/static/js/edit-history.js"
+    model = script.read_text(encoding="utf-8")
     subprocess.run([node, "-e", model + r"""
         const assert = require('node:assert/strict');
         const file = new Blob(['test']);
         const initial = {title:'Bread',file};
-        const history = createRecipeHistory(initial);
+        const history = createEditHistory(initial);
         const group = {};
         for (const title of ['B','Bu','Bun']) history.record({title,file},'Edit title',group);
         assert.deepEqual(history.move('undo'),{title:'Bread'});

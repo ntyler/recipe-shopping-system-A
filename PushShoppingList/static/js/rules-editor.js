@@ -1,0 +1,456 @@
+// One editor survives lazy card replacement. Each opening gets an independent draft.
+(() => {
+    const dialog = document.getElementById("rulesEditorModal");
+    const discard = document.getElementById("rulesDiscardDialog");
+    const form = document.getElementById("rulesEditorForm");
+    const fields = document.getElementById("rulesEditorFields");
+    const status = document.getElementById("rulesEditorStatus");
+    const save = form?.querySelector(".rules-editor-save");
+    let session;
+
+    function notice(message) {
+        showRecipeQuantityUpdatedMessage("", "", "", message);
+    }
+
+    function setRulesEditorStatus(message = "", error = false) {
+        status.textContent = message;
+        status.classList.toggle("error", error);
+    }
+
+    function openRulesEditor(button) {
+        if (session) return;
+        if (!dialog?.isConnected || !form || !discard || !status || !save || !fields) {
+            notice("The rules editor is unavailable. Reload the page and try again.");
+            return;
+        }
+        const group = button.closest(".rules-group");
+        try {
+            const data = JSON.parse(document.getElementById("rulesEditorData").textContent);
+            const section = button.dataset.rulesEdit;
+            const title = group.querySelector("h3").textContent;
+            document.getElementById("rulesEditorTitle").textContent = "Edit " + title;
+            document.getElementById("rulesEditorHelp").textContent = group.querySelector(".rules-impact p").textContent;
+            session = {section, data, title, button, busy: false, invalid: false};
+            dialog.dataset.activeSection = section;
+            setRulesEditorStatus();
+            const initial = section === "food_restrictions" ? data.food_rules
+                : {...data.rules_display[section], address: data.home_address, enabled_stores: data.enabled_stores};
+            renderDraft(initial);
+            session.initial = capture();
+            session.history = createEditHistory({draft: session.initial});
+            syncControls();
+            dialog.showModal();
+            fields.scrollTop = 0;
+            fields.querySelector("input:not([type=hidden]), textarea")?.focus({preventScroll: true});
+        } catch (error) {
+            session = null;
+            if (dialog?.open) dialog.close();
+            console.error("Cannot open the rules editor.", error);
+            notice("Couldn’t open the rules editor. Reload the page and try again.");
+        }
+    }
+
+    function closeRulesEditor() {
+        if (!session || session.busy) return;
+        if (isDirty()) {
+            discard.returnValue = "keep";
+            discard.showModal();
+        } else {
+            finish();
+        }
+    }
+
+    function finish() {
+        const {section, button} = session;
+        session = null;
+        dialog.close();
+        fields.replaceChildren();
+        const target = button.isConnected ? button : document.querySelector('[data-rules-edit="' + section + '"]');
+        target?.focus({preventScroll: true});
+    }
+
+    document.addEventListener("click", event => {
+        const button = event.target.closest("[data-rules-edit]");
+        if (button) openRulesEditor(button);
+    });
+    if (!dialog || !form || !fields || !discard || !status || !save) return;
+
+    dialog.addEventListener("cancel", event => {
+        event.preventDefault();
+        closeRulesEditor();
+    });
+    discard.addEventListener("close", () => {
+        if (discard.returnValue === "discard" && session) finish();
+    });
+    window.addEventListener("beforeunload", event => {
+        if (!session || !isDirty()) return;
+        event.preventDefault();
+        event.returnValue = true;
+    });
+
+    // Keep incomplete rows and exact typing in history. Normalize only at the API boundary.
+    function collectRulesTextRows() {
+        return Array.from(fields.querySelectorAll("[data-rules-text-row]"), row => ({
+            key: row.dataset.key,
+            label: row.querySelector("[data-rules-row-label]").value,
+            value: row.querySelector("[data-rules-row-value]").value,
+        }));
+    }
+
+    function collectRulesHomeStoresPayload() {
+        const address = {};
+        for (const input of fields.querySelectorAll("[data-rules-address-field]")) {
+            address[input.dataset.rulesAddressField] = input.value;
+        }
+        const enabled_stores = Array.from(fields.querySelectorAll("[data-rules-store-key]:checked"),
+            input => input.dataset.rulesStoreKey);
+        return {address, enabled_stores, rows: collectRulesTextRows()};
+    }
+
+    function collectRulesFoodRestrictions(normalize = false) {
+        const rules = {};
+        for (const list of fields.querySelectorAll("[data-rules-food-list]")) {
+            rules[list.dataset.rulesFoodList] = Array.from(list.querySelectorAll("[data-rules-food-row]"), row => {
+                const label = row.querySelector("[data-rules-food-label]").value;
+                const terms = row.querySelector("[data-rules-food-terms]").value;
+                return normalize ? {label: label.trim(), terms: splitFoodRestrictionTerms(terms)} : {label, terms};
+            });
+        }
+        return rules;
+    }
+
+    function capture() {
+        if (session.section === "food_restrictions") return JSON.stringify(collectRulesFoodRestrictions());
+        if (session.section === "home_stores") return JSON.stringify(collectRulesHomeStoresPayload());
+        return JSON.stringify({rows: collectRulesTextRows()});
+    }
+
+    function renderDraft(draft) {
+        if (session.section === "home_stores") renderRulesHomeStoresEditor(fields, draft);
+        else if (session.section === "food_restrictions") renderRulesFoodRestrictionsEditor(fields, draft);
+        else renderRulesTextRowsEditor(fields, draft.rows);
+    }
+
+    function isDirty() {
+        return session.history.current.draft !== session.initial;
+    }
+
+    function syncControls() {
+        const {busy, history} = session;
+        let error = "";
+        for (const input of fields.querySelectorAll("[required]")) {
+            const valid = input.matches("[data-rules-food-terms]")
+                ? splitFoodRestrictionTerms(input.value).length > 0 : input.value.trim().length > 0;
+            input.setAttribute("aria-invalid", String(!valid));
+            if (!valid) error = "Complete each label and its text or matching terms before saving.";
+        }
+        if (session.section !== "food_restrictions" && !fields.querySelector("[data-rules-text-row]")) {
+            error = "Keep at least one rule in this section.";
+        }
+        if (error || session.invalid) setRulesEditorStatus(error, Boolean(error));
+        session.invalid = Boolean(error);
+        for (const button of fields.querySelectorAll("[data-suggest]")) {
+            button.disabled = busy || session.invalid;
+        }
+        for (const button of form.querySelectorAll("[data-history]")) {
+            button.disabled = busy || !history.next(button.dataset.history);
+        }
+        form.querySelectorAll("[data-close-rules]").forEach(button => button.disabled = busy);
+        fields.inert = busy;
+        form.setAttribute("aria-busy", String(busy));
+        save.disabled = busy || !isDirty() || Boolean(error);
+    }
+
+    function record(label, typing = false) {
+        if (!typing) session.group = null;
+        session.history.record({draft: capture()}, label, session.group);
+        setRulesEditorStatus();
+        syncControls();
+    }
+
+    function move(direction) {
+        if (session.busy || !session.history.move(direction)) return;
+        const scroll = fields.scrollTop;
+        const prompts = [...fields.querySelectorAll("[data-rules-food-prompt]")].map(input => input.value);
+        renderDraft(JSON.parse(session.history.current.draft));
+        fields.querySelectorAll("[data-rules-food-prompt]").forEach((input, i) => input.value = prompts[i]);
+        fields.scrollTop = scroll;
+        session.group = null;
+        setRulesEditorStatus();
+        syncControls();
+        // The history button just used may now be disabled.
+        if (!dialog.contains(document.activeElement) || document.activeElement.disabled) {
+            form.querySelector("[data-history]:enabled")?.focus();
+        }
+    }
+
+    fields.addEventListener("focusin", () => { session.group = {}; });
+    fields.addEventListener("input", event => {
+        if (!event.target.matches("[data-rules-food-prompt]")) record("Edit rule", event.target.type !== "checkbox");
+    });
+    // Keep Tab within the active dialog even at the browser chrome boundary.
+    for (const modal of [dialog, discard]) {
+        modal.addEventListener("keydown", event => {
+            if (event.key !== "Tab") return;
+            const controls = modal.querySelectorAll("button:enabled, input:enabled, textarea:enabled");
+            const first = controls[0], last = controls[controls.length - 1];
+            if (session.busy || (event.shiftKey ? event.target === first : event.target === last)) {
+                event.preventDefault();
+                if (!session.busy) (event.shiftKey ? last : first).focus();
+            }
+        });
+    }
+
+    dialog.addEventListener("keydown", event => {
+        if (event.isComposing) return;
+        if (event.key === "Enter" && event.target.matches("[data-rules-food-prompt]")) {
+            event.preventDefault();
+            suggestRulesFoodRule(event.target.dataset.rulesFoodPrompt);
+            return;
+        }
+        if (!(event.ctrlKey || event.metaKey) || event.altKey ||
+            event.target.matches('textarea, input[type="text"], [contenteditable=true]')) return;
+        const key = event.key.toLowerCase();
+        if (key !== "z" && key !== "y") return;
+        event.preventDefault();
+        event.stopPropagation();
+        move(key === "y" || event.shiftKey ? "redo" : "undo");
+    });
+
+    let backdropDown = false;
+    dialog.addEventListener("pointerdown", event => { backdropDown = event.target === dialog; });
+    dialog.addEventListener("click", event => {
+        if (session.busy) return;
+        if (event.target === dialog && backdropDown) return closeRulesEditor();
+        const button = event.target.closest("button");
+        if (!button) return;
+        if (button.hasAttribute("data-close-rules")) return closeRulesEditor();
+        if (button.dataset.history) return move(button.dataset.history);
+        if (button.dataset.suggest) return suggestRulesFoodRule(button.dataset.suggest);
+        if (button.dataset.addRule) {
+            const key = button.dataset.addRule;
+            const row = key === "text" ? addRulesTextRow() : addRulesFoodRuleRow(key);
+            record("Add rule");
+            row.querySelector("input").focus();
+        } else if (button.matches(".rules-editor-delete-btn")) {
+            const row = button.closest("[data-rules-text-row], [data-rules-food-row]");
+            const adjacent = row.nextElementSibling || row.previousElementSibling;
+            const add = row.closest("section").querySelector("[data-add-rule]");
+            row.remove();
+            record("Remove rule");
+            (adjacent?.querySelector("input") || add).focus();
+            if (!status.textContent) setRulesEditorStatus("Rule removed from the draft. Use Undo to restore it.");
+        }
+    });
+
+    function renderRulesHomeStoresEditor(container, draft) {
+        const address = draft.address;
+        const enabled = new Set(draft.enabled_stores);
+        const stores = session.data.available_stores;
+        const toggle = session.data.can_toggle_stores || session.data.can_manage_stores;
+        container.innerHTML = `
+            <section>
+                <h3>Home address</h3>
+                <div class="rules-editor-address-grid">
+                    ${rulesAddressInput("street", "Street", address.street)}
+                    ${rulesAddressInput("apartment", "Apartment", address.apartment)}
+                    ${rulesAddressInput("city", "City", address.city)}
+                    ${rulesAddressInput("county", "County", address.county)}
+                    ${rulesAddressInput("state", "State", address.state)}
+                    ${rulesAddressInput("zip", "ZIP / Postal code", address.zip)}
+                    ${rulesAddressInput("country", "Country", address.country)}
+                </div>
+            </section>
+            <section>
+                <h3>Enabled stores</h3>
+                <div class="rules-editor-store-grid">
+                    ${stores.map(store => `
+                        <label>
+                            <input type="checkbox" data-rules-store-key="${escapeAttribute(store.key)}"
+                                ${enabled.has(store.key) ? "checked" : ""} ${toggle ? "" : "disabled"}>
+                            <span>${escapeHtml(store.label || store.key)}</span>
+                        </label>`).join("") || "<p>No stores available.</p>"}
+                </div>
+            </section>
+            <section>
+                <h3>Search notes <small>Display only</small></h3>
+                <div id="rulesEditorRows"></div>
+            </section>`;
+        draft.rows.forEach(row => addRulesTextRow(row, false));
+    }
+
+    function rulesAddressInput(field, label, value) {
+        return `<label><span>${label}</span>
+            <input type="text" data-rules-address-field="${field}" value="${escapeAttribute(value)}">
+        </label>`;
+    }
+
+    function renderRulesTextRowsEditor(container, rows) {
+        container.innerHTML = `
+            <section>
+                <div class="rules-editor-section-heading">
+                    <h3>${session.section === "best_product_ranking" ? "Ranking criteria" : "Choice notes"}</h3>
+                    <button type="button" data-add-rule="text"><span aria-hidden="true">+</span> Add Rule</button>
+                </div>
+                <div id="rulesEditorRows"></div>
+            </section>`;
+        rows.forEach(row => addRulesTextRow(row));
+    }
+
+    function deleteButton() {
+        return `<button type="button" class="rules-editor-delete-btn" aria-label="Remove rule" title="Remove rule">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18m-12 0V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>
+        </button>`;
+    }
+
+    function addRulesTextRow(row = {}, removable = true) {
+        const item = document.createElement("div");
+        item.className = "rules-editor-row";
+        item.dataset.rulesTextRow = "1";
+        item.dataset.key = row.key || "";
+        item.innerHTML = `
+            <label><span>Label</span><input type="text" required data-rules-row-label></label>
+            <label><span>Text</span><textarea rows="2" required data-rules-row-value></textarea></label>
+            ${removable ? deleteButton() : ""}`;
+        item.querySelector("input").value = row.label || "";
+        item.querySelector("textarea").value = row.value || "";
+        fields.querySelector("#rulesEditorRows").append(item);
+        return item;
+    }
+
+    function renderRulesFoodRestrictionsEditor(container, foodRules) {
+        container.innerHTML = ["require", "avoid"].map(key => {
+            const title = key === "require" ? "Required" : "Avoid";
+            const example = key === "require" ? "Organic only" : "Avoid dyes";
+            return `<section>
+                <div class="rules-editor-section-heading">
+                    <h3>${title}</h3>
+                    <button type="button" data-add-rule="${key}"><span aria-hidden="true">+</span> Add ${title}</button>
+                </div>
+                <div class="rules-editor-food-ai">
+                    <input type="text" data-rules-food-prompt="${key}" aria-label="${title} rule prompt"
+                           placeholder="e.g. ${example}">
+                    <button type="button" data-suggest="${key}" aria-label="Ask ChatGPT for ${title} rules">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 4 2.2 6L18 12l-5.8 2L10 20l-2-6-6-2 6-2zM19 2v6m-3-3h6"/></svg>
+                        Ask ChatGPT
+                    </button>
+                </div>
+                <div data-rules-food-list="${key}"></div>
+            </section>`;
+        }).join("");
+        for (const key of ["require", "avoid"]) {
+            foodRules[key].forEach(rule => addRulesFoodRuleRow(key, rule));
+        }
+    }
+
+    function addRulesFoodRuleRow(section, rule = {}) {
+        const row = document.createElement("div");
+        row.className = "rules-editor-row";
+        row.dataset.rulesFoodRow = "1";
+        row.innerHTML = `
+            <label><span>Label</span><input type="text" required data-rules-food-label></label>
+            <label><span>Matching terms <small>Separate with commas</small></span>
+                <textarea rows="2" required data-rules-food-terms></textarea></label>
+            ${deleteButton()}`;
+        row.querySelector("input").value = rule.label || "";
+        row.querySelector("textarea").value = Array.isArray(rule.terms) ? rule.terms.join(", ") : rule.terms || "";
+        fields.querySelector('[data-rules-food-list="' + section + '"]').append(row);
+        return row;
+    }
+
+    async function post(url, payload) {
+        const response = await fetch(url, {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "X-Requested-With": "fetch"},
+            body: JSON.stringify(payload),
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data?.ok) {
+            throw new Error(data?.error || "The request failed. Check your connection and try again.");
+        }
+        return data;
+    }
+
+    async function suggestRulesFoodRule(section) {
+        if (session.busy || session.invalid) return;
+        const input = fields.querySelector('[data-rules-food-prompt="' + section + '"]');
+        const prompt = input.value.trim();
+        if (!prompt) {
+            setRulesEditorStatus("Describe the restriction you want to add.", true);
+            input.focus();
+            return;
+        }
+        session.busy = true;
+        syncControls();
+        setRulesEditorStatus("Asking ChatGPT…");
+        try {
+            const data = await post("/api/food_rules/suggest", {
+                prompt, section, food_rules: collectRulesFoodRestrictions(true), preview_only: true,
+            });
+            syncOpenAiUsageDashboardFromResponse(data);
+            // The server has already matched labels and merged terms. Preserve the other prompt.
+            const list = key => fields.querySelector('[data-rules-food-list="' + key + '"]');
+            for (const key of ["require", "avoid"]) {
+                list(key).replaceChildren();
+                data.food_rules[key].forEach(rule => addRulesFoodRuleRow(key, rule));
+            }
+            input.value = "";
+            record("Suggest restrictions");
+            setRulesEditorStatus((data.message || "Review the suggested rules.") + " Changes stay in this draft until you save.");
+        } catch (error) {
+            setRulesEditorStatus(error.message, true);
+        } finally {
+            session.busy = false;
+            syncControls();
+            input.focus({preventScroll: true});
+        }
+    }
+
+    async function saveRulesEditor(event) {
+        event.preventDefault();
+        if (!session || session.busy) return;
+        record("Edit rule");
+        if (save.disabled) return;
+        const {section, title} = session;
+        const food = section === "food_restrictions";
+        const payload = food ? {food_rules: collectRulesFoodRestrictions(true)} : JSON.parse(session.history.current.draft);
+        session.busy = true;
+        syncControls();
+        save.textContent = "Saving…";
+        setRulesEditorStatus("Saving changes…");
+        try {
+            await post(food ? "/api/food_rules" : "/api/rules_display/" + section, payload);
+        } catch (error) {
+            session.busy = false;
+            save.textContent = "Save Changes";
+            setRulesEditorStatus(error.message, true);
+            syncControls();
+            save.focus();
+            return;
+        }
+
+        // The write succeeded. A refresh error must not prompt a duplicate submission.
+        session.initial = session.history.current.draft;
+        const region = appMainScrollRegion();
+        const top = region?.scrollTop;
+        let message = title + " saved.";
+        try {
+            if (food || section === "home_stores") {
+                await refreshStoreMarkup({cacheBust: true});
+            } else {
+                await refreshLazySection("rules", {cacheBust: true});
+            }
+            if (document.getElementById("rulesCard")?.dataset.lazyLoaded !== "1") {
+                throw new Error("Rules refresh failed");
+            }
+        } catch {
+            message = "Rules saved. Reload the page to see the latest settings.";
+        }
+        save.textContent = "Save Changes";
+        finish();
+        if (region) region.scrollTop = top;
+        notice(message);
+    }
+
+    form.addEventListener("submit", saveRulesEditor);
+})();
