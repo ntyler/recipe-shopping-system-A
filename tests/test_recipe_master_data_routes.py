@@ -3154,8 +3154,11 @@ def test_store_section_manager_uses_readable_full_width_registry_and_preserves_i
     assert "Manage Store Sections" in script
     assert 'masterDataViewerUrl("/admin/master-data/store-sections")' in script
     assert 'href="/admin/master-data/store-sections"' not in script
-    assert "Store Sections" in template
-    assert "store_section_url" in template
+    tabs = Path("PushShoppingList/templates/includes/master_data_tabs.html").read_text(encoding="utf-8")
+    assert 'include "includes/master_data_tabs.html"' in template
+    assert 'include "includes/master_data_tabs.html"' in page
+    assert "Store Sections" in tabs
+    assert "store_section_url" in tabs
 
     soup = BeautifulSoup(page, "html.parser")
     category_list = soup.select_one(

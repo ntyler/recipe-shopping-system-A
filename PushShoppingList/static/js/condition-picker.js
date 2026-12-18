@@ -15,9 +15,19 @@ const ConditionLibrary = (() => {
             .map(item => item.row);
     }
 
-    function catalog() {
+    function catalog(signal) {
         let rows = [], pending;
         const known = new Map(), ids = new Map();
+        const events = new EventTarget();
+        if (signal && typeof BroadcastChannel!=="undefined") {
+            const channel = new BroadcastChannel("pantry-condition-library");
+            signal.addEventListener("abort",()=>channel.close(),{once:true});
+            channel.onmessage = async () => {
+                await pending;
+                pending = null;
+                if (await load()) events.dispatchEvent(new Event("refresh"));
+            };
+        }
         function load() {
             if (!pending) pending = fetch("/api/master-data/health-conditions", {cache:"no-store"})
                 .then(response => {
@@ -26,6 +36,8 @@ const ConditionLibrary = (() => {
                 })
                 .then(data => {
                     rows = data.records;
+                    ids.clear();
+                    known.clear();
                     for (const row of rows) {
                         ids.set(row.id, row);
                         for (const text of words(row)) known.set(key(text), row);
@@ -42,7 +54,7 @@ const ConditionLibrary = (() => {
                 (id && (c.master_id || exact(c.name)?.id) === id)
             ));
         }
-        return {load, exact, duplicate, get:id => ids.get(id), search:q => search(rows,q)};
+        return {load, events, exact, duplicate, get:id => ids.get(id), search:q => search(rows,q)};
     }
 
     function highlight(text, query) {
@@ -155,6 +167,7 @@ const ConditionLibrary = (() => {
             menu.showPopover();
             expanded(true);
             draw();
+            library.events.addEventListener("refresh",draw,{signal});
             document.addEventListener("pointerdown", e=>{if (!box.contains(e.target)) close();}, {signal,capture:true});
             modal.addEventListener("close", close, {signal});
             // The browser can scroll the focused field into view after input.

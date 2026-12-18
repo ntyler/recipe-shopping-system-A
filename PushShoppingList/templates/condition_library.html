@@ -2,43 +2,96 @@
 {% set app_page_title = "Health Conditions Master Library" %}
 {% set app_shell_mode = "route" %}
 {% set app_active_nav_item = "settings" %}
+{% set app_content_class = "master-data-app-content" %}
 {% block app_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/health-conditions.css', v=library_css) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/condition-library.css', v=library_css) }}">
 {% endblock %}
 {% block app_content %}
-<section class="hc-library" aria-labelledby="libraryTitle">
-    <a class="master-data-home-link" href="{{ url_for('main_bp.master_data_ingredients_route') }}">← Master Data</a>
-    <h1 id="libraryTitle">{{ app_page_title }}</h1>
-    <p>Shared suggestions for all accounts. Keep personal names, notes and food rules in your private settings.</p>
-    <div class="hc-library-actions">
-        <input type="search" aria-label="Search library" placeholder="Search names, aliases or abbreviations" autocomplete="off">
-        <select aria-label="Filter status"><option value="">All statuses</option><option value="true">Active</option><option value="false">Inactive</option></select>
-        <button type="button" data-new>＋ New Condition</button>
-    </div>
-    <div role="status"></div>
-    <div class="hc-records"></div>
-    <dialog aria-labelledby="libraryEdit">
-        <form autocomplete="off">
-            <h2 id="libraryEdit">Edit Condition</h2>
-            <label>Canonical name<input name="name" required maxlength="80"></label>
-            <label>Type<select name="kind">{% for kind in kinds %}<option>{{ kind }}</option>{% endfor %}</select></label>
-            <label>Category<input name="category" required maxlength="60"></label>
-            <label>Aliases, comma separated<input name="aliases"></label>
-            <label>Abbreviations, comma separated<input name="abbreviations"></label>
-            <div data-similar aria-live="polite"></div>
-            <label>Educational description<textarea name="description" maxlength="240" required rows="3"></textarea></label>
-            <label>References · One HTTPS link per line
-                <textarea name="references" required rows="3" placeholder="NIH, CDC, MedlinePlus or FDA"></textarea>
-            </label>
-            <label>Last reviewed (optional)<input type="date" name="reviewed_at"></label>
-            <label class="hc-active"><input name="active" type="checkbox" checked>Active in search</label>
-            <p>Deactivation hides this option from new searches. Existing accounts keep their saved details and links.</p>
-            <small data-timestamps></small>
-            <div role="alert"></div>
-            <div class="hc-library-actions">
-                <button type="button" data-close>Cancel</button>
-                <button type="submit">Save Condition</button>
+<section class="master-data-page master-data-inline-page hc-library" aria-labelledby="libraryTitle">
+    <header class="master-data-header">
+        <div>
+            <a class="master-data-home-link" href="{{ url_for('main_bp.index') }}#userAccountSection">Account</a>
+            <h1 id="libraryTitle">{{ app_page_title }}</h1>
+            <p>Manage standardized health conditions, alternative names, categories, and educational references used throughout AI Pantry.</p>
+        </div>
+        <div class="hc-header-actions">
+            {% with active_registry='health_conditions' %}
+                {% include "includes/master_data_tabs.html" %}
+            {% endwith %}
+            <button type="button" class="hc-primary" data-new disabled>＋ New Health Condition</button>
+        </div>
+    </header>
+    <section class="hc-panel" aria-label="Health conditions registry">
+        <div class="hc-summary">
+            <strong data-count aria-live="polite">Loading conditions…</strong>
+            <span role="status"></span>
+        </div>
+        <form class="hc-filters" autocomplete="off" role="search">
+            <label>Search<input type="search" name="query" aria-label="Search library" placeholder="Name, alias, abbreviation or category"></label>
+            <label>Category<select name="category"><option value="">All Categories</option></select></label>
+            <label>Condition Type<select name="kind"><option value="">All Condition Types</option>
+                {% for kind in kinds %}<option>{{ kind }}</option>{% endfor %}
+            </select></label>
+            <label>Status<select name="status" aria-label="Filter status">
+                <option value="">All Statuses</option><option value="active">Active</option>
+                <option value="inactive">Inactive</option><option value="references">Missing References</option>
+                <option value="review">Needs Review</option>
+            </select></label>
+            <label>Sort<select name="sort">
+                <option value="name">Health Condition A–Z</option><option value="reverse">Health Condition Z–A</option>
+                <option value="category">Category</option><option value="kind">Condition Type</option>
+                <option value="updated_at">Recently Updated</option><option value="created_at">Recently Created</option>
+                <option value="reviewed_at">Last Reviewed</option>
+            </select></label>
+            <label>Limit<select name="limit">
+                {% for size in [25,50,100,250] %}<option>{{ size }}</option>{% endfor %}
+                <option value="all">All</option>
+            </select></label>
+            <div class="hc-actions">
+                <button type="submit">Apply</button>
+                <button type="button" data-reset>Clear Filters</button>
             </div>
+        </form>
+        <div class="hc-scan-filter" hidden><strong></strong><button type="button">Clear review</button></div>
+        <div id="hcRecordError" data-error role="alert"></div>
+        <datalist id="hcCategories"></datalist>
+        <table class="hc-table" aria-label="Health conditions">
+            <thead><tr>
+                <th scope="col">Health Condition</th><th scope="col">Aliases / Abbreviations</th>
+                <th scope="col">Category</th><th scope="col">Condition Type</th>
+                <th scope="col">References</th><th scope="col">Status</th><th scope="col">Actions</th>
+            </tr></thead>
+            <tbody class="hc-records"></tbody>
+        </table>
+        <div class="hc-empty" hidden>No conditions match your filters. Clear filters to see all records.</div>
+        <div class="master-data-pagination" aria-label="Health condition pages">
+            <button type="button" data-prev>Previous</button><span data-page></span><button type="button" data-next>Next</button>
+        </div>
+    </section>
+    <details class="master-data-maintenance">
+        <summary><span>Maintenance Tools</span><span class="master-data-maintenance-chevron" aria-hidden="true"></span></summary>
+        <div class="master-data-maintenance-content">
+            <p>Select a check to see matching records above. These checks leave the library unchanged.</p>
+            <div class="hc-checks"></div>
+            <p>Needs Review includes entries missing a record or reference review date. Integrity checks cover required fields, identifiers, aliases and trusted URLs.</p>
+        </div>
+    </details>
+    <dialog aria-labelledby="libraryEdit">
+        <form autocomplete="off" novalidate>
+            <header><h2 id="libraryEdit">Condition details</h2><button type="button" data-close aria-label="Cancel details">×</button></header>
+            <div class="hc-details">
+                <label>Educational description<textarea name="description" maxlength="240" rows="3" required></textarea></label>
+                <label>Condition last reviewed (optional)<input type="date" name="reviewed_at"></label>
+                <div class="hc-summary"><h3>References</h3><button type="button" data-add-ref>＋ Add reference</button></div>
+                <p>Enter up to six direct HTTPS links from NIH, MedlinePlus, CDC or FDA. Leave unknown review dates blank.</p>
+                <div data-references></div>
+                <p data-timestamps></p>
+                <p>Use only public information. Never enter personal health details. Administrative notes are visible only to administrators.</p>
+            </div>
+            <footer><span role="alert"></span><div class="hc-actions">
+                <button type="button" data-cancel-details>Cancel</button>
+                <button type="submit" class="hc-primary">Apply Details</button>
+            </div></footer>
         </form>
     </dialog>
 </section>

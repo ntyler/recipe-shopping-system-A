@@ -64,14 +64,9 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                 </div>
             </div>
             <div class="cuisine-category-master-header-actions">
-                <nav class="master-data-tabs" aria-label="Master data">
-                    <a href="{{ master_data.ingredient_url }}">Ingredient</a>
-                    <a href="{{ master_data.equipment_url }}">Equipment</a>
-                    <a href="{{ master_data.units_url }}">Units</a>
-                    <a href="{{ master_data.types_url }}">Types</a>
-                    <a href="{{ master_data.cuisine_category_url }}" class="active" aria-current="page">Cuisine Categories</a>
-                    <a href="{{ master_data.store_section_url }}">Store Sections</a>
-                </nav>
+                {% with active_registry='cuisine_categories' %}
+                    {% include "includes/master_data_tabs.html" %}
+                {% endwith %}
                 <button type="button"
                         class="cuisine-category-master-add-toggle cuisine-category-master-header-add"
                         aria-controls="cuisineCategoryMasterInlineCreatePanel"

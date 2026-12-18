@@ -15,6 +15,21 @@ from PushShoppingList.services.file_lock_service import workspace_write_lock
 SEED = Path(__file__).resolve().parents[1] / "data" / "health_conditions.json"
 KINDS = ("Medical condition", "Food allergy", "Food intolerance", "Other")
 TRUSTED = ("nih.gov", "fda.gov", "cdc.gov", "medlineplus.gov")
+CATEGORIES = ("Autoimmune", "Thyroid", "Digestive", "Cardiovascular", "Metabolic",
+              "Kidney", "Hormonal", "Neurological", "Inflammatory", "Food allergens",
+              "Food intolerances", "Nutritional", "Other")
+PICKER_FIELDS = ("id", "name", "aliases", "abbreviations", "kind", "category", "description", "references", "active")
+
+
+class InvalidField(ValueError):
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
+
+
+def picker_records(rows):
+    # Administrative notes, review history and inactive records stay in the registry.
+    return [{k: row.get(k) for k in PICKER_FIELDS} for row in rows.values() if row["active"]]
 
 
 def key(value):
@@ -55,11 +70,49 @@ def _list(value, limit):
 
 
 def _url(value):
-    if isinstance(value, str) and len(value) <= 500 and re.fullmatch(r"https://[A-Za-z0-9.-]+/[\w./%~-]*", value):
+    if isinstance(value, str) and len(value) <= 500 and re.fullmatch(
+        r"https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]+/[\w./%~-]*", value, re.ASCII | re.I
+    ):
         host = urlsplit(value).hostname
         if any(host == domain or host.endswith("." + domain) for domain in TRUSTED):
             return value
     raise ValueError("Use direct HTTPS links to NIH, MedlinePlus, CDC or FDA pages.")
+
+
+def _review_date(value, today):
+    if value is None or value == "":
+        return None
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        try:
+            if date.fromisoformat(value) <= today:
+                return value
+        except ValueError:
+            pass
+    raise ValueError("Use a valid past or current review date.")
+
+
+def _references(record, previous, today):
+    # Keep the original URL array for existing readers and store optional
+    # administrative fields by URL. Old clients may omit the extra fields.
+    urls = [_url(s) for s in _list(record.get("references"), 6)]
+    if not urls:
+        raise ValueError("Include at least one public reference.")
+    if len(set(urls)) != len(urls):
+        raise ValueError("Remove duplicate reference URLs.")
+    metadata = record.get("reference_details", previous.get("reference_details", {}))
+    if not isinstance(metadata, dict):
+        raise ValueError("Check the reference details.")
+    details = {}
+    for url in urls:
+        item = metadata.get(url, {})
+        if not isinstance(item, dict):
+            raise ValueError("Check the reference details.")
+        if item:
+            details[url] = {"reviewed_at": _review_date(item.get("reviewed_at"), today)}
+            for field, limit in (("title", 160), ("publisher", 100), ("notes", 400)):
+                value = item.get(field, "")
+                details[url][field] = _text(value, limit) if value != "" else ""
+    return urls, details
 
 
 def validate(record, rows):
@@ -69,23 +122,40 @@ def validate(record, rows):
     if not isinstance(rid, str) or (rid and rid not in rows):
         raise ValueError("Unknown library record.")
     now = datetime.now(timezone.utc)
-    reviewed = record.get("reviewed_at") or None
-    if reviewed and (not isinstance(reviewed, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", reviewed)
-                     or date.fromisoformat(reviewed) > now.date()):
-        raise ValueError("Use a valid past or current review date.")
-    result = dict(id=rid or uuid4().hex, name=_text(record.get("name"), 80),
-                  kind=record["kind"], category=_text(record.get("category"), 60),
-                  description=_text(record.get("description"), 240), active=record["active"],
-                  created_at=rows.get(rid, {}).get("created_at", now.isoformat()),
-                  updated_at=now.isoformat(), reviewed_at=reviewed)
-    for field in ("aliases", "abbreviations"):
-        result[field] = list(dict.fromkeys(_text(s, 80) for s in _list(record.get(field, []), 30)))
-    result["references"] = list(dict.fromkeys(_url(s) for s in _list(record.get("references"), 6)))
-    if not result["references"]:
-        raise ValueError("Include at least one public reference.")
-    for other in rows.values():
-        if other["id"] != rid and names(other) & names(result):
-            raise ValueError("A name or alias already belongs to " + other["name"] + ". Review that entry first.")
+    previous = rows.get(rid, {})
+    result = dict(id=rid or uuid4().hex, kind=record["kind"], active=record["active"],
+                  created_at=previous.get("created_at", now.isoformat()), updated_at=now.isoformat())
+    try:
+        for field, limit in (("name", 80), ("category", 60), ("description", 240)):
+            result[field] = _text(record.get(field), limit)
+        # Reuse the existing spelling without rewriting older records on read.
+        categories = {key(v): v for v in CATEGORIES}
+        categories.update({key(r["category"]): r["category"] for r in rows.values() if r.get("category")})
+        if previous.get("category") != result["category"]:
+            result["category"] = categories.get(key(result["category"]), result["category"])
+        owners = {word: r["name"] for r in rows.values() if r["id"] != rid for word in names(r)}
+        seen = set()
+        for field in ("name", "aliases", "abbreviations"):
+            if field != "name":
+                result[field] = [_text(s, 80) for s in _list(record.get(field, []), 30)]
+            for value in ([result["name"]] if field == "name" else result[field]):
+                word = key(value)
+                if word in owners:
+                    raise ValueError("Already used by " + owners[word] + ". Review that entry first.")
+                # Some legacy records include a punctuation variant of their own name.
+                if word in seen and not (value in previous.get(field, []) and
+                                         word == key(previous["name"]) == key(result["name"]) and
+                                         result[field].count(value) == 1):
+                    raise ValueError("Each name, alias or abbreviation must be distinct.")
+                seen.add(word)
+        field = "reviewed_at"
+        result[field] = _review_date(record.get(field, previous.get(field)), now.date())
+        field = "references"
+        result["references"], details = _references(record, previous, now.date())
+        if details:
+            result["reference_details"] = details
+    except ValueError as exc:
+        raise InvalidField(field, str(exc)) from exc
     return result
 
 

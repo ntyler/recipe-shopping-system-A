@@ -1,0 +1,16 @@
+{# Each registry supplies its own canonical URLs with the permitted viewer scope. #}
+<nav class="master-data-tabs" aria-label="Master data">
+    {% for key, label, href in [
+        ('ingredients', 'Ingredient', master_data.ingredient_url),
+        ('equipment', 'Equipment', master_data.equipment_url),
+        ('units', 'Units', master_data.units_url),
+        ('types', 'Types', master_data.types_url),
+        ('cuisine_categories', 'Cuisine Categories', master_data.cuisine_category_url),
+        ('store_sections', 'Store Sections', master_data.store_section_url),
+        ('health_conditions', 'Health Conditions Master Library', url_for('main_bp.master_health_conditions'))
+    ] %}
+        {% if key != 'health_conditions' or (current_user and current_user.is_admin and not is_guest_demo) %}
+        <a href="{{ href }}"{% if active_registry == key %} class="active" aria-current="page"{% endif %}>{{ label }}</a>
+        {% endif %}
+    {% endfor %}
+</nav>

@@ -9,7 +9,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     const find=selector=>dialog.querySelector(selector);
     const all=selector=>Array.from(dialog.querySelectorAll(selector));
     const conditions=()=>draft.state().conditions;
-    const library=ConditionLibrary.catalog();
+    const library=ConditionLibrary.catalog(signal);
     const admin=data.can_manage_conditions;
     library.load();
     const entries=()=>draft.state().entries;

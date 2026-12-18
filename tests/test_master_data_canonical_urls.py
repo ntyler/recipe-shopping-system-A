@@ -91,6 +91,26 @@ def sign_in(client, user_id):
         session["user_id"] = user_id
 
 
+@pytest.mark.parametrize("admin", [True, False])
+def test_shared_master_data_tabs_and_current_page(master_data_app, admin):
+    client = master_data_app.test_client()
+    sign_in(client, "admin-user" if admin else "user-a")
+    library = "/admin/master-data/health-conditions"
+    expected = [*MASTER_DATA_PAGES, library] if admin else list(MASTER_DATA_PAGES)
+    for path in expected:
+        response = client.get(path, follow_redirects=True)
+        assert response.status_code == 200, path
+        nav = BeautifulSoup(response.data, "html.parser").select_one("nav.master-data-tabs")
+        links = nav.select("a")
+        assert [urlsplit(link["href"]).path for link in links] == expected
+        assert nav.select('a.active[aria-current="page"]') == [links[expected.index(path)]]
+        if admin:
+            assert links[-1].get_text(strip=True) == "Health Conditions Master Library"
+            assert links[-1]["href"] == library
+    if not admin:
+        assert client.get(library).status_code == 403
+
+
 def seed_workspace_records():
     records = (
         ("user-a", "Tomato", "Large pot", "Produce"),
@@ -1333,11 +1353,14 @@ def test_page_tabs_keep_canonical_admin_target_scope(master_data_app):
     assert response.status_code == 200
     soup = BeautifulSoup(response.get_data(as_text=True), "html.parser")
     tab_links = soup.select("nav.master-data-tabs a[href]")
-    assert len(tab_links) == len(MASTER_DATA_PAGES)
-    assert {urlsplit(link["href"]).path for link in tab_links} == set(MASTER_DATA_PAGES)
+    assert len(tab_links) == len(MASTER_DATA_PAGES) + 1
+    assert {urlsplit(link["href"]).path for link in tab_links} == {
+        *MASTER_DATA_PAGES, "/admin/master-data/health-conditions",
+    }
     for link in tab_links:
         path, params = canonical_query_from_href(link["href"])
         if path in {
+            "/admin/master-data/health-conditions",
             "/admin/master-data/equipment",
             "/admin/master-data/store-sections",
             "/admin/master-data/units",

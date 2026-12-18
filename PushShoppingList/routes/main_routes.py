@@ -1793,7 +1793,7 @@ def health_condition_catalog():
         abort(403)
     if request.method == "GET":
         rows = condition_library.records()
-        response = jsonify(records=[row for row in rows.values() if row["active"]])
+        response = jsonify(records=condition_library.picker_records(rows))
     else:
         if not is_admin_user(current_public_user()):
             abort(403)
@@ -1802,6 +1802,8 @@ def health_condition_catalog():
             abort(400)
         try:
             record, revision = condition_library.update(payload.get("record"), payload.get("revision"))
+        except condition_library.InvalidField as error:
+            return jsonify(field=error.field, error=str(error)), 400
         except condition_library.StaleLibrary:
             return jsonify(error="The library has changed. Reload before saving."), 409
         except ValueError as error:
@@ -1820,15 +1822,21 @@ def master_health_conditions():
     selected = request.form.get("record", "")
     if selected and selected not in rows:
         abort(404)
-    return render_template(
+    response = current_app.make_response(render_template(
         "condition_library.html", current_user=current_public_user(), is_guest_demo=False,
+        master_data={field + "_url": build_canonical_master_data_url(page) for field, page in (
+            ("ingredient", "ingredients"), ("equipment", "equipment"), ("units", "units"), ("types", "types"),
+            ("cuisine_category", "cuisine_categories"), ("store_section", "store_sections"))},
         app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
-        library_css=static_asset_version("css/health-conditions.css"),
+        library_css=static_asset_version("css/condition-library.css"),
         library_js=static_asset_version("js/condition-library.js"),
         picker_js=static_asset_version("js/condition-picker.js"),
         kinds=condition_library.KINDS,
-        library=dict(records=list(rows.values()), revision=condition_library.revision(rows), selected=selected),
-    )
+        library=dict(records=list(rows.values()), revision=condition_library.revision(rows),
+                     selected=selected, categories=condition_library.CATEGORIES),
+    ))
+    response.cache_control.no_store = True
+    return response
 
 
 @main_bp.route("/admin/master-data/ingredients")

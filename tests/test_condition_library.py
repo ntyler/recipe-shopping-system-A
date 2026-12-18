@@ -1,6 +1,8 @@
 """The public catalog and private health conditions have separate permissions and lifetimes."""
 import os
 from pathlib import Path
+import subprocess
+import sys
 from uuid import uuid4
 
 import pytest
@@ -55,6 +57,52 @@ def test_library_search_and_permissions(client, monkeypatch, tmp_path):
     assert client.get(PAGE).status_code == 403
     sign_in(client, "user-a")
     assert submit(active=True).status_code == 200
+
+
+def test_library_reference_details_and_category_reuse(client, monkeypatch, tmp_path):
+    assert tmp_path in library._path().parents
+    monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
+    rows = library.records()
+    revision = library.revision(rows)
+    url = rows["hc001"]["references"][0]
+    info = dict(title="Example page", publisher="NIDDK", reviewed_at="2020-01-02", notes="Admin annotation")
+    entry = dict(rows["hc001"], id="", name="Test condition", aliases=["Library alias"],
+                 abbreviations=["EXM"], category="thY-roid", reference_details={url: info})
+
+    def submit(**change):
+        return client.post(API, json={"revision": revision, "record": dict(entry, **change)})
+
+    for field, value in [
+        ("name", "HASHIMOTO’S"), ("category", " "), ("description", ""),
+        ("aliases", ["example", "Ex.Ample"]), ("abbreviations", ["library ALIAS"]),
+        ("references", [url, url]), ("references", []), ("references", ["https://bad..nih.gov/example"]),
+        ("reference_details", {url: {"reviewed_at": "2023-02-29"}}),
+        ("reference_details", {url: {"notes": "x" * 401}}),
+    ]:
+        response = submit(**{field: value})
+        assert response.status_code == 400
+        assert response.json["field"] == ("references" if field == "reference_details" else field)
+    assert library.revision(library.records()) == revision
+    saved = submit()
+    assert saved.status_code == 200
+    record = saved.json["record"]
+    assert record["category"] == "Thyroid" and record["reference_details"][url] == info
+    assert client.get(PAGE).cache_control.no_store
+    revision = saved.json["revision"]
+    # Older clients supply a list of URLs without the new per-URL fields.
+    entry.pop("reference_details")
+    saved = submit(id=record["id"], name="Renamed test condition")
+    assert saved.json["record"]["created_at"] == record["created_at"]
+    assert saved.json["record"]["reference_details"][url] == info
+    script = ("from PushShoppingList.services import condition_library as c; "
+              f"print(c.records()[{record['id']!r}]['name'])")
+    run = subprocess.run([sys.executable, "-c", script], text=True, capture_output=True, check=True,
+                         env=dict(os.environ, SHOPPING_APP_USER_DATA_DIR=str(library.storage_service.USER_DATA_DIR)))
+    assert "Renamed test condition" in run.stdout
+    sign_in(client, "user-b")
+    public = next(row for row in client.get(API).json["records"] if row["id"] == record["id"])
+    assert public["references"] == entry["references"] and public["abbreviations"] == ["EXM"]
+    assert "reference_details" not in public and "Admin annotation" not in str(public)
 
 
 def test_private_links_and_duplicate_aliases(client, tmp_path):

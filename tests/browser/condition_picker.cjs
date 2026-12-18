@@ -3,6 +3,88 @@ const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const {screens,admin}=JSON.parse(fs.readFileSync(0,"utf8"));
 
+async function checkRegistry(tab,name,menu) {
+    const table=tab.locator(".hc-table"), rows=table.locator("tbody tr");
+    const field=k=>tab.locator(".hc-filters [name="+k+"]");
+    const edit=k=>tab.locator(".hc-editing [name="+k+"]");
+    const detail=k=>tab.locator("dialog [name="+k+"]");
+    const click=k=>tab.locator(".hc-library [data-"+k+"]").click();
+    const save=async()=>{
+        await click("save");
+        await tab.locator(".hc-editing").waitFor({state:"detached"});
+    };
+    assert.equal(await tab.title(),"Health Conditions Master Library");
+    assert.equal(await tab.locator('nav.master-data-tabs a[aria-current="page"]').innerText(),"Health Conditions Master Library");
+    assert.equal(await tab.locator("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
+    assert.equal(await table.locator("th").count(),7);
+    assert.equal(await rows.count(),25);
+    await click("next");
+    assert.match(await tab.locator("[data-page]").innerText(),/Page 2/);
+    await click("prev");
+    for (const value of ["50","100","250","all"]) {
+        await field("limit").selectOption(value);
+        assert.ok(await rows.count()>=28);
+    }
+    const first=await rows.first().locator("strong").innerText();
+    await field("sort").selectOption("reverse");
+    assert.notEqual(await rows.first().locator("strong").innerText(),first);
+    await field("category").selectOption("thyroid");
+    await field("kind").selectOption("Medical condition");
+    await field("query").fill("Hashimotos");
+    assert.equal(await rows.count(),1);
+    await rows.locator("[data-edit]").click();
+    await edit("name").fill("Unsaved change");
+    await click("cancel");
+    assert.match(await table.innerText(),/Hashimoto’s Disease/);
+    await field("status").selectOption("inactive");
+    assert.equal(await rows.count(),0);
+    await click("new");
+    assert.ok(await rows.first().evaluate(row=>row.hasAttribute("data-pinned")));
+    await edit("name").fill("g.e.r.d.");
+    await edit("category").fill("Digestive");
+    await click("save");
+    assert.match(await tab.locator(".hc-library [data-error]").innerText(),/already belongs/);
+    await edit("name").fill("Example condition");
+    await edit("aliases").fill("Example alias, Other alias");
+    await edit("aliases").press("Enter");
+    await rows.getByLabel("Remove Other alias").click();
+    await edit("abbreviations").fill("EXM");
+    await edit("abbreviations").press("Enter");
+    await edit("kind").selectOption("Other");
+    await click("save");
+    await detail("description").fill("Example description");
+    await detail("url").fill("https://nih.gov.example.com/bad");
+    const apply=tab.locator("dialog [type=submit]");
+    await apply.click();
+    assert.match(await tab.locator("dialog [role=alert]").innerText(),/HTTPS/);
+    await detail("url").fill("https://medlineplus.gov/");
+    await detail("title").fill("Example reference");
+    await detail("publisher").fill("Example publisher");
+    await detail("notes").fill("Internal annotation");
+    await detail("ref-date").fill("2024-01-02");
+    await detail("reviewed_at").fill("2024-01-04");
+    await click("add-ref");
+    await tab.locator("dialog fieldset button").last().click();
+    await apply.click();
+    await name.fill("EXM");
+    await menu.getByText(/No matches/).waitFor();
+    await save();
+    await menu.getByRole("option",{name:/Example condition/}).waitFor();
+    assert.equal(await rows.count(),0);
+    await click("reset");
+    await field("query").fill("Example alias");
+    assert.equal(await rows.count(),1);
+    await rows.locator("[data-details=references]").click();
+    assert.equal(await detail("notes").inputValue(),"Internal annotation");
+    await click("close");
+    await rows.locator("[data-edit]").click();
+    await edit("name").fill("Updated example");
+    await save();
+    await menu.getByRole("option",{name:/Updated example/}).waitFor();
+    await name.fill("ibs");
+    await menu.getByRole("option",{name:/Irritable Bowel/}).waitFor();
+}
+
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const context=await browser.newContext({viewport:{width:1440,height:960},reducedMotion:"reduce"});
@@ -76,19 +158,61 @@ const {screens,admin}=JSON.parse(fs.readFileSync(0,"utf8"));
             assert.equal(tab.url(),base+"/admin/master-data/health-conditions");
             assert.equal(await tab.locator('[name="name"]').inputValue(),"Hashimoto’s Disease");
             await tab.locator("[data-close]").click();
-            if (screens) await tab.screenshot({path:screens+"/picker-library.png",animations:"disabled"});
-            await tab.setViewportSize({width:360,height:780});
+            const nav=tab.getByRole("navigation",{name:"Master data"});
+            for (const label of ["Ingredient","Units","Types","Cuisine Categories","Store Sections"]) {
+                await nav.getByText(label,{exact:true}).click();
+                await nav.locator('[aria-current=page]').filter({hasText:label}).waitFor();
+                assert.equal(await nav.getByRole("link").last().innerText(),"Health Conditions Master Library");
+            }
+            await nav.getByText("Equipment",{exact:true}).click();
+            await tab.setViewportSize({width:360,height:812});
+            await nav.getByText("Health Conditions Master Library",{exact:true}).click();
+            await tab.locator(".hc-records [data-edit]").first().waitFor();
+            for (const width of [1920,1440,1280,768,390,360]) {
+                await tab.setViewportSize({width,height:width<=390?812:960});
+                for (const theme of ["dark","light"]) {
+                    await tab.evaluate(t=>window.aiPantryTheme.setPreference(t),theme);
+                    await tab.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+                    if (screens && ((width===1440 && theme==="dark") || (width===390 && theme==="light"))) {
+                        await tab.screenshot({path:screens+"/master-"+(width===1440?"desktop":"mobile")+".png",animations:"disabled"});
+                    }
+                    if (screens && theme==="dark" && [1280,1920].includes(width)) {
+                        await tab.screenshot({path:screens+"/master-"+width+".png",animations:"disabled"});
+                    }
+                    assert.ok(await tab.locator(".hc-library").evaluate(e=>e.scrollWidth<=e.clientWidth+1), "overflow at "+width);
+                    assert.ok(await nav.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+                    if (width>=1280) assert.ok(await tab.locator(".hc-table").evaluate(
+                        table=>getComputedStyle(table).display==="table"));
+                }
+            }
             await tab.locator("[data-new]").click();
+            assert.ok(await tab.locator(".hc-records tr:first-child [name=name]").evaluate(e=>e===document.activeElement));
+            if (screens) {
+                await tab.locator(".hc-editing").evaluate(el=>el.scrollIntoView({block:"center"}));
+                await tab.screenshot({path:screens+"/master-new.png",animations:"disabled"});
+            }
+            await tab.locator(".hc-editing [data-details=description]").click();
             assert.ok(await tab.locator("dialog").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
             await tab.locator("[data-close]").click();
+            await tab.locator("[data-cancel]").click();
             await tab.setViewportSize({width:1440,height:960});
+            await checkRegistry(tab,name,menu);
             await tab.getByLabel("Search library").fill("ibs");
             assert.match(await tab.locator(".hc-records").innerText(),/Irritable Bowel Syndrome/);
-            await tab.locator(".hc-records button").click();
-            await tab.locator("[name=active]").uncheck();
-            await tab.locator("dialog [type=submit]").click();
-            await tab.locator("dialog").waitFor({state:"hidden"});
+            await tab.locator(".hc-records [data-edit]").click();
+            await tab.locator(".hc-editing [name=active]").uncheck();
+            await tab.locator("[data-save]").click();
+            await tab.locator('.hc-badge[data-active=false]').waitFor();
             assert.match(await tab.locator(".hc-records").innerText(),/Inactive/);
+            await menu.getByText(/No matches/).waitFor();
+            await tab.locator(".master-data-maintenance summary").click();
+            for (const code of ["description","duplicates","references","category","review","integrity","inactive"]) {
+                await tab.locator("[data-scan="+code+"]").click();
+                assert.ok(await tab.locator(".hc-scan-filter").isVisible());
+            }
+            assert.match(await tab.locator(".hc-records").innerText(),/Irritable Bowel Syndrome/);
+            assert.ok(!requests.some(url=>/Example%20alias|EXM|Hashimoto/.test(url)));
+            assert.equal(writes.length+suggestions.length,0);
             await tab.close();
         } else {
             await modal.locator("[data-picker-clear]").click();
@@ -187,6 +311,7 @@ const {screens,admin}=JSON.parse(fs.readFileSync(0,"utf8"));
         process.stdout.write(JSON.stringify({errors}));
     } catch (error) {
         await shot("picker-error-"+admin);
+        if (screens && admin && context.pages().length>1) await context.pages()[1].screenshot({path:screens+"/master-error.png"});
         console.error(errors);
         throw error;
     } finally {await browser.close();}

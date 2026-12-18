@@ -25257,6 +25257,23 @@ img[data-deferred-src] {
             text-decoration: none;
         }
 
+        .master-data-header .master-data-tabs {
+            min-width: 0;
+            max-width: 100%;
+            flex-wrap: wrap;
+        }
+
+        .master-data-header .master-data-tabs a {
+            text-align: center;
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
+
+        .master-data-tabs a:focus-visible {
+            outline: 2px solid var(--app-primary);
+            outline-offset: 2px;
+        }
+
         .master-data-tabs a.active {
             border-color: #2d8f70;
             background: #0f3328;
@@ -30058,6 +30075,10 @@ img[data-deferred-src] {
                 min-width: 0;
                 padding-inline: 8px;
                 text-align: center;
+            }
+
+            .master-data-tabs a:last-child:nth-child(odd) {
+                grid-column: 1 / -1;
             }
 
             .master-data-messages {
