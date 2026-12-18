@@ -552,12 +552,21 @@
                     <h3>AI Usage This Month</h3>
                     <button type="button" onclick="return toggleUsageDashboardPanel(true)">View full usage history</button>
                 </div>
+                {% set activity_counts = [
+                    ("Recipe Imports", profile_usage.monthly_recipe_import_count|default(0)),
+                    ("Pantry Scans", profile_usage.monthly_pantry_scan_count|default(0)),
+                    ("Product Searches", profile_usage.monthly_product_search_count|default(0)),
+                    ("Generated Images", profile_usage.monthly_generated_image_count|default(0))
+                ] %}
+                {% set activity_total = activity_counts|sum(attribute=1) %}
                 <div class="app-profile-usage-list">
-                    <div><span>Recipe Imports</span><strong>{{ profile_usage.monthly_recipe_import_count|default(0) }}</strong></div>
-                    <div><span>Pantry Scans</span><strong>{{ profile_usage.monthly_pantry_scan_count|default(0) }}</strong></div>
-                    <div><span>Product Searches</span><strong>{{ profile_usage.monthly_product_search_count|default(0) }}</strong></div>
-                    <div><span>Generated Images</span><strong>{{ profile_usage.monthly_generated_image_count|default(0) }}</strong></div>
+                    {% for label, count in activity_counts %}
+                        <div style="--share: {{ (100 * count / activity_total)|round(2) if activity_total else 0 }}%">
+                            <span>{{ label }}</span><strong>{{ count }}</strong>
+                        </div>
+                    {% endfor %}
                 </div>
+                <small>{{ "Bars show the share of activity in these four categories." if activity_total else "No activity recorded in these categories." }}</small>
             </section>
             <section class="app-profile-cost-card">
                 <div class="app-profile-card-header"><h3>Estimated AI Cost</h3></div>
