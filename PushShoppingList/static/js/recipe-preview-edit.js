@@ -871,7 +871,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                 if (row !== undefined) images.set(row,change);
             }
         },
-    }, signal);
+    });
     if (initialChange) {
         try {
             if (initialChange() === false) return exit(false);

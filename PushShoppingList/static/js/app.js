@@ -47770,7 +47770,7 @@ function rememberRecipeEditorSubmittedCategories(form, submittedSnapshot) {
     }
 }
 
-function rememberRecipeEditorFieldsAsSaved(form, fieldNames = []) {
+function rememberRecipeEditorFieldsAsSaved(form, fieldNames = [], {resetHistory = true} = {}) {
     if (!form || !recipeEditSavedFormSnapshots.has(form)) {
         return;
     }
@@ -47786,7 +47786,7 @@ function rememberRecipeEditorFieldsAsSaved(form, fieldNames = []) {
             savedRecipe[field] = currentRecipe[field];
         });
         recipeEditSavedFormSnapshots.set(form, JSON.stringify(saved));
-        globalThis.recipeEditHistory?.reset();
+        if (resetHistory) globalThis.recipeEditHistory?.reset();
     } catch (err) {
         // A later successful load can refresh the saved snapshot if the form changed shape.
     }

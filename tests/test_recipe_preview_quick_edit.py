@@ -892,7 +892,8 @@ def test_preview_pdf_options_sync_before_open_and_after_reconnection(monkeypatch
         assert.equal(await option(phone, 'print_bundle_info').isChecked(), false);
         assert.equal(await option(phone, 'show_favorites_rating').isChecked(), false);
 
-        await phone.locator('[data-preview-action=options]').click();
+        const options = phone.locator('[data-preview-action=options]');
+        if (await options.getAttribute('aria-expanded') === 'false') await options.click();
         await phone.route(pattern, route => route.abort());
         await option(phone, 'print_notes').check();
         await phone.locator('[data-pdf-sync-status]').filter({hasText:'sync will retry'}).waitFor({state:'attached'});
@@ -941,7 +942,9 @@ def test_print_favorite_and_rating_follow_preview_without_saving_the_draft(monke
             await page.emulateMedia({media:'screen'});
         };
         await checkPrint(false, 0);
+        await page.route(base + '/api/recipe_preview/rating',route => route.continue());
         await stars.click();
+        await page.waitForFunction(() => !integratedRecipePreview.historyBusy);
         await checkPrint(false, 3);
 
         // Opening a PDF immediately after favoriting must wait for the saved state.
@@ -971,6 +974,7 @@ def test_print_favorite_and_rating_follow_preview_without_saving_the_draft(monke
         assert.equal(await stars.getAttribute('aria-checked'), 'true');
         await option.check();
         await preview.locator('[data-preview-rating="0"]').click();
+        await page.waitForFunction(() => !integratedRecipePreview.historyBusy);
         await checkPrint(true, 0);
         await photo.evaluate(el => { el.src = 'data:image/png;base64,bm90YW5pbWFnZQ=='; });
         await photo.waitFor({state:'hidden'});
@@ -1191,6 +1195,7 @@ def test_preview_native_print_and_mobile_pdf_handoff(monkeypatch, tmp_path):
                 }},
             });
         });
+        await click('Preview Options');
         await click('Print');
         assert.deepEqual(await page.evaluate(()=>printCalls), [true,true,true]);
         assert(await help.isVisible());
@@ -1261,6 +1266,7 @@ def test_preview_print_without_native_support_retries_and_cancels(monkeypatch, t
             const revoke = URL.revokeObjectURL;
             URL.revokeObjectURL = url => { revoked.push(url); revoke(url); };
         });
+        await click('Preview Options');
         await click('Print');
         await sheet.getByText('PDF unavailable').waitFor();
         assert(await viewer.isHidden());
@@ -1285,6 +1291,7 @@ def test_preview_print_without_native_support_retries_and_cancels(monkeypatch, t
         assert.equal(await sheet.count(), 1);
         await click('Cancel',sheet);
         release();
+        await click('Preview Options');
         await click('Print');
         await viewer.waitFor();
         assert(await sheet.getByText('Share PDF').isHidden());
@@ -1327,11 +1334,11 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                         icon: button.querySelector('svg')?.getBoundingClientRect().width,
                         label: button.querySelector('.recipe-preview-action-label').getClientRects().length > 0};
                 }));
-                const inOptions = editing && width <= 440;
-                assert.deepEqual(actions.map(a => a.name), ['AI Tools', ...(editing ? ['Undo','Redo'] : []), 'Back to Editor',
+                const inOptions = width <= 440;
+                assert.deepEqual(actions.map(a => a.name), ['AI Tools', 'Undo','Redo', 'Back to Editor',
                     ...(editing ? ['Cancel', 'Save Changes'] : ['Quick Edit']),
                     ...(mobile ? ['Preview Options'] : []), ...(inOptions ? [] : ['Open PDF', 'Print'])]);
-                const titles = {'Open PDF':'Open recipe PDF in a new tab', Undo:'Nothing to undo', Redo:'Nothing to redo'};
+                const titles = {'Open PDF':'Open recipe PDF in a new tab', Undo:editing ? 'Nothing to undo' : 'Undo Change to 24 servings', Redo:'Nothing to redo'};
                 assert(actions.every(a => a.title === (titles[a.name] || a.name)
                     && a.label === (!mobile && (width >= 1366 || !['Undo','Redo'].includes(a.name)))), 'Labels at ' + width);
                 if (inOptions) {
@@ -1917,6 +1924,132 @@ def test_step_picker_ingredient_filter_and_pending_add(monkeypatch, tmp_path):
     assert len(ingredient_requirement(saved["ingredients"][7], 7)["options"]) == 2
 
 
+def test_standard_preview_history_round_trip(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(5000);
+        await page.route(/\/api\/recipe(?:_favorite|_preview\/(?:rating|shopping-list(?:\/history)?))$/,r=>r.continue());
+        const heading = preview.locator('.recipe-preview-heading');
+        const undo = heading.locator('[data-recipe-history=undo]');
+        const redo = heading.locator('[data-recipe-history=redo]');
+        const idle = () => page.waitForFunction(()=> !integratedRecipePreview.historyBusy && !recipeEditHistory.busy &&
+            !integratedRecipePreview.page.querySelector('.recipe-preview-card[aria-busy=true]'));
+        const act = async selector => { await selector.click(); await idle(); };
+        await render('Cancel',heading);
+        await idle();
+        const check = preview.locator('.recipe-task-check').first();
+        const favorite = preview.locator('[data-preview-action=favorite]');
+        const rating = preview.locator('[data-preview-rating="4"]');
+        const shopping = preview.locator('[data-preview-action=shopping]');
+        const status = preview.locator('#recipePreviewStatus');
+
+        const value = () => preview.locator('#recipePreviewServings').inputValue();
+        assert.equal(await value(),'24');
+        await act(check);
+        await act(favorite);
+        await act(rating);
+        assert.equal(await rating.getAttribute('aria-checked'),'true');
+        await act(shopping);
+        assert.equal(await undo.getAttribute('title'),'Undo Add to Shopping List');
+        assert.match(await status.innerText(),/12 items/);
+        const notice = page.locator('#recipeQuantityUpdateOverlay.is-history');
+        await page.route(base + '/api/recipe_preview/shopping-list/history', route =>
+            route.fulfill({status:503,json:{ok:false,error:'Please retry.'}}), {times:1});
+        await act(notice.getByRole('button',{name:'Undo'}));
+        assert.match(await status.innerText(),/Please retry/);
+        assert.equal(await undo.getAttribute('title'),'Undo Add to Shopping List');
+        assert(await redo.isDisabled());
+        await act(undo);
+        assert.match(await status.innerText(),/\b0 items/);
+        await act(undo);
+        assert.equal(await rating.getAttribute('aria-checked'),'false');
+        await act(undo);
+        assert.equal(await favorite.getAttribute('aria-pressed'),'false');
+        await act(undo);
+        assert(!await check.isChecked());
+        await act(undo);
+        assert.equal(await value(),'12');
+        assert.equal(await snapshot(),draft);
+        await act(undo);
+        assert(await undo.isDisabled());
+        assert.equal(await page.locator('#recipeEditDescription').inputValue(),'Original');
+        for (let i = 0; i < 6; i++) await act(redo);
+        assert(await redo.isDisabled());
+        assert.equal(await value(),'24');
+        assert(await check.isChecked());
+        assert.equal(await favorite.getAttribute('aria-pressed'),'true');
+        assert.equal(await rating.getAttribute('aria-checked'),'true');
+        assert.equal(await page.locator('#recipeEditDescription').inputValue(),'Earlier editor draft');
+        assert.match(await status.innerText(),/12 items/);
+        assert.equal(saves,0);
+
+        await click('Back to Editor',heading);
+        const editor = page.locator('.recipe-edit-header');
+        assert.equal(await editor.locator('[data-recipe-history=undo]').getAttribute('title'),'Undo Edit Description');
+        await click('Undo',editor);
+        assert.equal(await page.locator('#recipeEditForm').getAttribute('data-recipe-edit-dirty'),'false');
+        await page.goto(base + '/test-quick-edit#recipe-preview');
+        await ready();
+        assert.equal(await favorite.getAttribute('aria-pressed'),'true');
+        assert.equal(await rating.getAttribute('aria-checked'),'true');
+        assert(await undo.isDisabled() && await redo.isDisabled());
+        assert(await check.isChecked());
+    """)
+
+
+def test_standard_preview_history_checklists_and_choices(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(5000);
+        await page.route(/\/api\/recipe(?:_favorite|_preview\/(?:rating|shopping-list(?:\/history)?))$/,r=>r.continue());
+        const heading = preview.locator('.recipe-preview-heading');
+        const undo = heading.locator('[data-recipe-history=undo]');
+        const redo = heading.locator('[data-recipe-history=redo]');
+        const idle = () => page.waitForFunction(()=> !integratedRecipePreview.historyBusy && !recipeEditHistory.busy &&
+            !integratedRecipePreview.page.querySelector('.recipe-preview-card[aria-busy=true]'));
+        const act = async selector => { await selector.click(); await idle(); };
+        await render('Cancel',heading);
+        await idle();
+
+        const group = preview.locator('.recipe-preview-choice-group').last();
+        const parent = group.locator('[data-preview-choice-check]');
+        const children = group.locator('.recipe-task-check');
+        const checked = () => children.evaluateAll(nodes=>nodes.map(el=>el.checked));
+        await act(children.first());
+        assert.deepEqual(await checked(),[true,false,false]);
+        await act(parent);
+        assert.deepEqual(await checked(),[true,true,true]);
+        await page.keyboard.press('Control+z');
+        assert.deepEqual(await checked(),[true,false,false]);
+        assert(await parent.evaluate(el=>el.indeterminate));
+        await page.keyboard.press('Control+Shift+z');
+        assert(await parent.isChecked());
+        await act(undo);
+        const tool = preview.locator('.recipe-task-check[data-task-key^="equipment|"]').first();
+        await act(tool);
+        assert(await redo.isDisabled());
+        await act(undo);
+        assert(!await tool.isChecked());
+        const choice = group.locator('details[data-preview-choice]');
+        const option = () => choice.locator('[data-preview-choice-option]:checked').inputValue();
+        const first = await option();
+        await choice.locator('summary').click();
+        await act(choice.locator('[data-preview-choice-option]:not(:checked)').first());
+        const other = await option();
+        assert.notEqual(first,other);
+        assert.equal(await undo.getAttribute('title'),'Undo Change Default Bundle');
+        await act(undo);
+        assert.equal(await option(),first);
+        assert.deepEqual(await checked(),[true,false,false]);
+        await act(redo);
+        assert.equal(await option(),other);
+        await render('Quick Edit',heading);
+        assert(await undo.isDisabled());
+        await render('Cancel',heading);
+        await act(undo);
+        assert.equal(await option(),first);
+        assert.equal(saves,0);
+    """)
+
+
 def test_recipe_history_manual_and_ai_draft_round_trip(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         const heading = preview.locator('.recipe-preview-heading');
@@ -2001,7 +2134,7 @@ def test_recipe_history_manual_and_ai_draft_round_trip(monkeypatch, tmp_path):
         assert(await redo.isDisabled());
         await render('Cancel',heading);
         assert.equal(await snapshot(),draft);
-        assert.equal(await heading.locator('[data-recipe-history]').count(),0);
+        assert.equal(await heading.locator('[data-recipe-history]').count(),2);
         await click('Back to Editor',heading);
         const editor = page.locator('.recipe-edit-header');
         await click('Undo',editor);
@@ -3323,6 +3456,7 @@ const assert = require('node:assert/strict');
         const snapshot = () => page.evaluate(() => recipeEditorCurrentSaveSnapshot());
         const openPdf = async (source = page) => {
             const button = source.locator('[data-preview-action=pdf]');
+            if (!await button.isVisible()) await source.locator('[data-preview-action=options]').click();
             const [tab] = await Promise.all([source.waitForEvent('popup', {timeout:6000}), button.click()]);
             await tab.waitForURL(/^blob:/, {waitUntil:'commit', timeout:8000});
             await source.locator('.recipe-pdf-status').filter({hasText:'PDF opened in a new tab'}).waitFor({timeout:6000});

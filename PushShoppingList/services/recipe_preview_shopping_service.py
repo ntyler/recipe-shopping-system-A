@@ -53,16 +53,24 @@ def add_preview_to_shopping_list(payload):
             ),
             "shopping_preview_recipe": deepcopy(base_recipe),
         })
-        result = shopping.add_items(names)
-        records[key] = record
-        ingredient_store.save_recipe_ingredients(records)
-        shopping.save_recipe_option_selections(url, preview["ingredient_option_selections"])
-        add_recipe_urls([url])
-        ingredient_store.remove_unused_ingredients_from_shopping_list(previous_names, records)
+        if payload.get("with_history") is True:
+            from PushShoppingList.services import recipe_preview_history_service as history
+            from PushShoppingList.services.recipe_url_service import url_file_lock
+            with url_file_lock:
+                result = history.add_with_history(
+                    url, record, preview["ingredient_option_selections"], history.load_shopping_state(records),
+                )
+        else:
+            result = shopping.add_items(names)
+            records[key] = record
+            ingredient_store.save_recipe_ingredients(records)
+            shopping.save_recipe_option_selections(url, preview["ingredient_option_selections"])
+            add_recipe_urls([url])
+            ingredient_store.remove_unused_ingredients_from_shopping_list(previous_names, records)
 
     return {
         "ok": True,
-        "added": result["added"],
+        **{key: result[key] for key in ("added", "operation_id", "list_count") if key in result},
         "ingredient_count": len(names),
         "quantity": scale,
         "servings": scaled.get("servings"),

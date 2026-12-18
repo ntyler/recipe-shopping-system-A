@@ -4847,29 +4847,66 @@ def api_source_url_pdf_route():
 
 @recipe_bp.route("/api/recipe_favorite", methods=["GET", "POST"])
 def api_recipe_favorite_route():
+    from PushShoppingList.services.recipe_edit_service import _RECIPE_OUTPUT_WRITE_LOCK
+
     data = request.args if request.method == "GET" else (request.get_json(silent=True) or {})
     url = str(data.get("url") or data.get("recipe_url") or "").strip()
 
     if not url:
         return jsonify({"ok": False, "error": "Recipe URL is required."}), 400
 
-    recipe_data = load_recipe_output(url)
-    if not recipe_data:
-        return jsonify({"ok": False, "error": "Recipe was not found."}), 404
-
-    if request.method == "POST":
-        favorite_value = data.get("favorite")
-        favorite = not bool(recipe_data.get("favorite")) if favorite_value is None else bool(favorite_value)
-        recipe_data["favorite"] = favorite
-        save_recipe_output(recipe_data.get("source_url") or url, recipe_data)
-    else:
+    with _RECIPE_OUTPUT_WRITE_LOCK:
+        recipe_data = load_recipe_output(url)
+        if not recipe_data:
+            return jsonify({"ok": False, "error": "Recipe was not found."}), 404
         favorite = bool(recipe_data.get("favorite"))
+        if request.method == "POST":
+            if "expected" in data and data["expected"] is not favorite:
+                return jsonify(ok=False, favorite=favorite, error="Favorite changed elsewhere. Refresh before retrying."), 409
+            favorite_value = data.get("favorite")
+            favorite = not favorite if favorite_value is None else bool(favorite_value)
+            recipe_data["favorite"] = favorite
+            save_recipe_output(recipe_data.get("source_url") or url, recipe_data)
 
     return jsonify({
         "ok": True,
         "favorite": favorite,
         "url": recipe_data.get("source_url") or url,
     })
+
+
+@recipe_bp.route("/api/recipe_preview/rating", methods=["POST"])
+def api_recipe_preview_rating():
+    from PushShoppingList.services.recipe_edit_service import _RECIPE_OUTPUT_WRITE_LOCK, normalize_recipe_rating
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not all(type(data.get(k)) is int and 0 <= data[k] <= 5 for k in ("rating", "expected")):
+        return jsonify(ok=False, error="Provide an original and new rating from 0 to 5."), 400
+    url = str(data.get("url") or "").strip()
+    with _RECIPE_OUTPUT_WRITE_LOCK:
+        recipe = load_recipe_output(url) if url else None
+        if not recipe:
+            return jsonify(ok=False, error="Recipe was not found."), 404
+        rating = normalize_recipe_rating(recipe.get("rating"))
+        if rating != data["expected"]:
+            return jsonify(ok=False, rating=rating, error="Rating changed elsewhere. Refresh before retrying."), 409
+        recipe["rating"] = data["rating"]
+        save_recipe_output(recipe.get("source_url") or url, recipe)
+    return jsonify(ok=True, rating=data["rating"])
+
+
+@recipe_bp.route("/api/recipe_preview/shopping-list/history", methods=["POST"])
+def api_recipe_preview_shopping_history():
+    from PushShoppingList.services.recipe_preview_history_service import reverse_shopping_action
+    from PushShoppingList.services.recipe_preview_service import RecipePreviewError
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Invalid shopping list action."), 400
+    try:
+        return jsonify(reverse_shopping_action(data))
+    except RecipePreviewError as error:
+        return jsonify(ok=False, error=str(error)), error.status
 
 
 @recipe_bp.route("/api/recipe_preview/shopping-list", methods=["POST"])

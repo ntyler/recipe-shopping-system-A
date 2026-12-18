@@ -35,7 +35,30 @@ function createRecipeHistory(initial, limit = 50) {
         stack(direction === 'undo' ? 'redo' : 'undo').push(entry);
         return patch;
     }
-    return {next,record,move,get current() {return current;}};
+    // Preview interactions can have their own storage. Only move these entries
+    // between stacks after the corresponding operation has succeeded.
+    function recordAction(action) {
+        const entry = {label:action.label,action};
+        undo.push(entry);
+        if (undo.length > limit) undo.shift();
+        redo.length = 0;
+        return entry;
+    }
+    function transferActions(target, include = () => true) {
+        const keep = entry => entry.action && include(entry.action);
+        for (const entry of undo.filter(keep)) target.recordAction(entry.action);
+        const pending = redo.filter(keep);
+        if (pending.length) target.replaceRedo(pending);
+    }
+    function discardActions() {
+        for (const entries of [undo,redo]) {
+            for (let i = entries.length - 1; i >= 0; i--) if (entries[i].action) entries.splice(i,1);
+        }
+    }
+    return {next,record,move,recordAction,transferActions,discardActions,
+        replaceRedo(entries) { redo.splice(0,redo.length,...entries); },
+        rebase(fields) { current = {...current,...fields}; },
+        get current() {return current;}};
 }
 
 const recipeHistoryDraft = (() => {
@@ -204,7 +227,8 @@ globalThis.recipeEditHistory = (() => {
     const names = {undo:'Undo',redo:'Redo'};
     const preview = () => typeof integratedRecipePreview !== 'undefined' && integratedRecipePreview;
     const blocked = () => !history || restoring || form.dataset.saving === 'true' || recipeAiGenerationPending
-        || (preview() && (!quick || preview().page.inert || preview().page.querySelector('.recipe-preview-card[aria-busy=true]')));
+        || (preview() && (!preview().historyController || preview().historyBusy || preview().notesBusy || preview().aiBusy
+            || preview().page.inert || preview().page.querySelector('.recipe-preview-card[aria-busy=true]')));
     const modalOpen = () => [...document.querySelectorAll('dialog[open],#recipeSummaryEditor,[aria-modal=true]:not(.recipe-edit-dialog)')]
         .some(element => element.getClientRects().length && !element.closest('[hidden]'));
     function update() {
@@ -266,6 +290,7 @@ globalThis.recipeEditHistory = (() => {
         });
     }
     function feedback(entry,undo = false) {
+        if (entry.action?.kind === 'shopping') return undo ? 'Shopping list change undone.' : 'Shopping list change restored.';
         const [action,item] = entry.label.split(' — ');
         if (item && action.startsWith('Delete ')) return (undo ? 'Restored ' : 'Deleted ') + item;
         if (item && action.startsWith('Add ')) return (undo ? 'Removed ' : 'Added ') + item;
@@ -296,14 +321,36 @@ globalThis.recipeEditHistory = (() => {
         return 'Edit ' + ({step:'Step',equipment:'Equipment'}[kind] || 'Recipe') + ' Image';
     }
 
-    function reset() {
+    function reset(fresh = false) {
         clearTimeout(timer);
         timer = typing = null;
         dismiss();
         const snapshot = recipeEditorCurrentSaveSnapshot(form);
         lastSnapshot = snapshot;
+        const previous = history;
         history = snapshot ? createRecipeHistory(recipeHistoryDraft.capture(snapshot,quick)) : null;
+        if (!fresh && preview() && previous && history) {
+            previous.transferActions(history,action => action.kind !== 'rating' || previous.current.rating === history.current.rating);
+        }
         update();
+    }
+    function recordAction(action) {
+        if (!history || restoring || !preview()?.historyController) return;
+        flush();
+        dismiss();
+        const entry = history.recordAction(action);
+        update();
+        if (action.message) notify('undo',entry,action.message);
+    }
+    function savedRating() {
+        const saved = recipeEditSavedFormSnapshots.get(form);
+        return saved ? normalizeRecipeRatingValue(JSON.parse(saved).payload.recipe.rating) : null;
+    }
+    function acceptRating() {
+        rememberRecipeEditorFieldsAsSaved(form,['rating'],{resetHistory:false});
+        history.rebase({rating:currentRecipeRating()});
+        lastSnapshot = recipeEditorCurrentSaveSnapshot(form);
+        updateRecipeEditorDirtyState(form);
     }
     function record(explicit, snapshot = recipeEditorCurrentSaveSnapshot(form)) {
         clearTimeout(timer);
@@ -322,7 +369,7 @@ globalThis.recipeEditHistory = (() => {
         }
     }
     function observe(snapshot) {
-        if (!history || restoring || quick || form.dataset.saving === 'true') return;
+        if (!history || restoring || preview() || form.dataset.saving === 'true') return;
         if (document.getElementById('recipeSummaryEditor')) return;
         // One committed interaction may synchronously update several fields and derived totals.
         clearTimeout(timer);
@@ -332,17 +379,22 @@ globalThis.recipeEditHistory = (() => {
         if (timer) record();
         typing = null;
     }
-    function begin(context,signal) {
+    function begin(context) {
         flush();
         parent = history;
         quick = context;
-        reset();
-        const actions = preview().page.querySelector('.recipe-preview-actions');
+        reset(true);
+    }
+    function openPreview(state) {
+        flush();
+        state.historyController = new AbortController();
+        const {signal} = state.historyController;
+        const actions = state.page.querySelector('.recipe-preview-actions');
         attach(actions.querySelector('.recipe-edit-ai-tools'),signal);
         const narrow = window.matchMedia('(max-width: 440px)');
         const exports = document.createElement('div');
         exports.className = 'recipe-history-exports';
-        preview().page.querySelector('.recipe-preview-options-heading').after(exports);
+        state.page.querySelector('.recipe-preview-options-heading').after(exports);
         const pdf = actions.querySelector('[data-preview-action=pdf]');
         const print = actions.querySelector('[data-preview-action=print]');
         function place() {
@@ -351,19 +403,37 @@ globalThis.recipeEditHistory = (() => {
         }
         place();
         narrow.addEventListener('change',place,{signal});
-        signal.addEventListener('abort',() => { place(); exports.remove(); },{once:true});
+        signal.addEventListener('abort',() => {
+            place();
+            exports.remove();
+            history?.discardActions();
+            dismiss();
+        },{once:true});
     }
     function end(saved) {
+        // Save/Cancel closes the draft. Independent Preview actions such as
+        // adding to the shopping list still happened and remain reversible.
         dismiss();
+        const session = history;
         quick = null;
         history = parent;
         parent = null;
         typing = null;
         if (saved) reset();
+        else lastSnapshot = recipeEditorCurrentSaveSnapshot(form);
+        if (history) session?.transferActions(history);
+        update();
+    }
+    async function renderDraft(view,session) {
+        if (!view) return;
+        if (session) await session.refresh();
         else {
-            lastSnapshot = recipeEditorCurrentSaveSnapshot(form);
-            update();
+            view.draft = recipePreviewDraft();
+            view.selections = undefined;
+            view.page.querySelector('[data-preview-breadcrumb]').textContent = view.draft.display_name || 'Recipe';
+            await refreshIntegratedRecipePreview();
         }
+        if (view === preview() && !view.projectionReady) throw new Error('Recipe preview did not refresh');
     }
     async function move(direction,expected) {
         flush();
@@ -380,14 +450,18 @@ globalThis.recipeEditHistory = (() => {
         restoring = true;
         update();
         dismiss();
-        const patch = history.move(direction);
         try {
-            recipeHistoryDraft.restore(patch,history.current,quick);
-            lastSnapshot = recipeEditorCurrentSaveSnapshot(form);
-            if (session) await session.refresh();
+            if (entry.action) {
+                await applyRecipePreviewHistory(view,entry.action,direction);
+                history.move(direction);
+            } else {
+                const patch = history.move(direction);
+                recipeHistoryDraft.restore(patch,history.current,quick);
+                lastSnapshot = recipeEditorCurrentSaveSnapshot(form);
+                await renderDraft(view,session);
+            }
             if (view !== preview() || session !== quick) return;
-            if (session && !view.projectionReady) throw new Error('Recipe preview did not refresh');
-            if (!quick) content.scrollTop = scroll;
+            if (!view || (!quick && !view.captureReading)) content.scrollTop = scroll;
             if (view && focusKey) {
                 const [kind,index,name] = focusKey;
                 view.page.querySelector(`[data-quick-kind="${kind}"][data-quick-index="${index}"] [aria-label="${CSS.escape(name)}"]`)?.focus({preventScroll:true});
@@ -395,11 +469,16 @@ globalThis.recipeEditHistory = (() => {
             notify(direction === 'undo' ? 'redo' : 'undo',entry,feedback(entry,direction === 'undo'));
         } catch (error) {
             if (view !== preview() || session !== quick) return;
+            if (entry.action) {
+                recipePreviewStatus(error.message,true);
+                showRecipeQuantityUpdatedMessage('','','',error.message);
+                return;
+            }
             console.warn('Recipe history restore failed',error);
             const rollback = history.move(direction === 'undo' ? 'redo' : 'undo');
             recipeHistoryDraft.restore(rollback,history.current,quick);
             lastSnapshot = recipeEditorCurrentSaveSnapshot(form);
-            if (session) await session.refresh();
+            await renderDraft(view,session).catch(() => {});
             showRecipeQuantityUpdatedMessage('','','','Could not restore that recipe change.');
         } finally {
             restoring = false;
@@ -414,11 +493,12 @@ globalThis.recipeEditHistory = (() => {
     },true);
     document.addEventListener('keydown',event => {
         if (event.defaultPrevented || event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)
-            || event.target.closest('input,textarea,select,[contenteditable=true],[role=textbox]') || blocked() || modalOpen()) return;
+            || event.target.closest('input:not([type=checkbox],[type=radio]),textarea,select,[contenteditable=true],[role=textbox]') || blocked() || modalOpen()) return;
         const key = event.key.toLowerCase();
         if (key !== 'z' && !(key === 'y' && event.ctrlKey)) return;
         event.preventDefault();
         move(key === 'y' || event.shiftKey ? 'redo' : 'undo');
     });
-    return {attach,begin,end,reset,observe,record,update,flush};
+    return {attach,openPreview,begin,end,reset,observe,record,recordAction,update,flush,savedRating,acceptRating,
+        get busy() {return restoring;}};
 })();

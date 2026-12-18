@@ -291,6 +291,7 @@ function bindRecipePreviewAiTools(state) {
         busy(value) {
             state.aiBusy = value;
             page.inert = value;
+            globalThis.recipeEditHistory?.update();
             // The status line above the card can change the browser's scroll anchor.
             if (value) scrollBeforeRequest = content.scrollTop;
             else {
@@ -403,10 +404,22 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         button.title ||= label;
         button.setAttribute('aria-label', label);
     });
-    if (page.querySelector('[data-preview-action="edit"]')) state.aiTools = bindRecipePreviewAiTools(state);
+    if (page.querySelector('[data-preview-action="edit"]')) {
+        state.aiTools = bindRecipePreviewAiTools(state);
+        globalThis.recipeEditHistory?.openPreview(state);
+        import('./recipe-preview-position.js').then(({captureReadingPosition}) => {
+            state.captureReading = () => captureReadingPosition(page);
+        }).catch(() => {}); // Preserve native scrolling if the optional helper is unavailable.
+    }
     syncRecipePreviewOptions();
     page.querySelector('[data-preview-breadcrumb]').textContent = state.draft.display_name || state.draft.recipe_title || 'Recipe';
     page.addEventListener('click', handleRecipePreviewClick);
+    page.addEventListener('click',event => {
+        if (!state.historyBusy && !globalThis.recipeEditHistory?.busy) return;
+        if (event.target.closest('[data-preview-action="pdf"]') && !globalThis.recipeEditHistory?.busy) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    },true);
     page.addEventListener('change', handleRecipePreviewChange);
     page.addEventListener('input', event => {
         if (event.target.matches('[data-preview-note-field]')) syncRecipePreviewNotesDraft();
@@ -440,12 +453,14 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     const state = integratedRecipePreview;
     if (!state) return;
     const report = document.getElementById('recipeEditAiAnalysisBackdrop');
-    if (state.aiBusy || (report && !report.hidden && !recipeAiReportEditor.dismiss()) || (state.quick && !state.quick.leave())) {
+    if (state.aiBusy || state.historyBusy || globalThis.recipeEditHistory?.busy
+        || (report && !report.hidden && !recipeAiReportEditor.dismiss()) || (state.quick && !state.quick.leave())) {
         if (!history) window.history.pushState({recipePreview: true}, '', '#recipe-preview');
         return;
     }
     if (report && !report.hidden) closeRecipeEditAiAnalysis({restoreFocus: false});
     state.aiTools?.dispose();
+    state.historyController?.abort();
     state.pdfPreferences?.dispose();
     state.pdfAbort?.abort();
     clearTimeout(state.pdfNoticeTimer);
@@ -502,7 +517,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         }
         // Measure the current view only after the winning request arrives. The
         // reader may have kept scrolling during a save or preview request.
-        restoreReading = state.beginQuickRender?.();
+        restoreReading = state.beginQuickRender?.() || state.captureReading?.();
         state.model = data.recipe;
         state.selections = data.ingredient_option_selections;
         state.projectionReady = true;
@@ -666,7 +681,7 @@ function syncRecipePreviewNotesDraft() {
     }));
     state.draft.recipe_notes = sections;
     replaceRecipeEditorRecipeNotes(sections);
-    if (state.quick) globalThis.recipeEditHistory?.record();
+    if (state.historyController) globalThis.recipeEditHistory?.record();
     state.page.querySelector('[data-preview-notes-status]').textContent = 'Unsaved notes. Print uses the last saved notes.';
 }
 
@@ -675,6 +690,7 @@ async function saveRecipePreviewNotes() {
     if (!state || state.notesBusy) return;
     syncRecipePreviewNotesDraft();
     state.notesBusy = true;
+    globalThis.recipeEditHistory?.update();
     state.page.querySelector('[data-preview-notes] fieldset').disabled = true;
     state.page.querySelector('[data-preview-notes-status]').textContent = 'Saving notes…';
     try {
@@ -700,6 +716,7 @@ async function saveRecipePreviewNotes() {
         if (integratedRecipePreview === state) state.page.querySelector('[data-preview-notes-status]').textContent = error.message;
     } finally {
         state.notesBusy = false;
+        globalThis.recipeEditHistory?.update();
         if (integratedRecipePreview === state) state.page.querySelector('[data-preview-notes] fieldset').disabled = false;
     }
 }
@@ -867,6 +884,111 @@ function syncRecipePreviewOptions() {
     state.page.querySelectorAll('[data-preview-size]').forEach(button => button.setAttribute('aria-pressed', button.dataset.previewSize === state.options.text_size ? 'true' : 'false'));
 }
 
+// Keep persistent Preview actions distinct from form snapshots. A failed request
+// must leave both the displayed value and the undo cursor where they were.
+async function postRecipePreviewAction(path, payload) {
+    const response = await fetch(path, {
+        method:'POST', headers:{'Content-Type':'application/json','X-Requested-With':'fetch'},
+        body:JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.ok) throw new Error(data?.error || 'Could not update this item. Please try again.');
+    return data;
+}
+
+function displayRecipePreviewRating(state, rating) {
+    setRecipeRating(rating);
+    state.draft.rating = currentRecipeRating();
+    updateSharedRatingControl(state.page.querySelector('[data-shared-rating-control]'), state.draft.rating);
+    state.page.querySelector('[data-preview-rating="0"]').hidden = !state.draft.rating;
+    state.page.querySelector('.recipe-preview-print-rating').innerHTML = recipePreviewPrintRatingHtml(state.draft.rating);
+}
+
+function shoppingPreviewStatus(message, count) {
+    if (Number.isInteger(count)) {
+        document.querySelectorAll('[data-shopping-list-count]').forEach(node => { node.textContent = count; });
+        message += ' ' + count + (count === 1 ? ' item' : ' items') + ' on your list.';
+    }
+    const restore = integratedRecipePreview?.captureReading?.();
+    recipePreviewStatus(message);
+    restore?.();
+}
+
+async function applyRecipePreviewHistory(state, action, direction) {
+    const undo = direction === 'undo';
+    const expected = undo ? action.after : action.before;
+    const value = undo ? action.before : action.after;
+    const url = state.url;
+    switch (action.kind) {
+        case 'shopping': {
+            const data = await postRecipePreviewAction('/api/recipe_preview/shopping-list/history',
+                {operation_id:action.id, direction});
+            shoppingPreviewStatus(undo ? 'Shopping list change undone.' : 'Shopping list change restored.',data.list_count);
+            break;
+        }
+        case 'favorite': {
+            const data = await postRecipePreviewAction('/api/recipe_favorite',{url,expected,favorite:value});
+            const urls = [...new Set([url, data.url || url])];
+            applyRecipeFavoriteSyncPayload({urls,favorite:data.favorite,scope:recipeFavoriteSyncScope(),updatedAt:Date.now()});
+            publishRecipeFavoriteState(urls,data.favorite);
+            invalidateRecipeEditorCache(url);
+            break;
+        }
+        case 'rating':
+            await postRecipePreviewAction('/api/recipe_preview/rating',{url,expected,rating:value});
+            displayRecipePreviewRating(state,value);
+            globalThis.recipeEditHistory.acceptRating();
+            invalidateRecipeEditorCache(url);
+            break;
+        case 'checks':
+            for (const key of action.keys) localStorage.setItem('recipe-task-checked:' + key,value ? '1' : '0');
+            bindRecipeTaskChecks();
+            syncRecipePreviewChoiceChecks(state.page);
+            break;
+        case 'scale':
+            state.options.scale = value;
+            await refreshIntegratedRecipePreview();
+            if (!state.projectionReady) {
+                state.options.scale = expected;
+                await refreshIntegratedRecipePreview();
+                throw new Error('Could not change servings. Please try again.');
+            }
+            break;
+    }
+}
+
+async function changeRecipePreviewValue(state, action) {
+    if (state.historyBusy || globalThis.recipeEditHistory?.busy) return;
+    const changed = action.before !== action.after;
+    if (!changed && action.kind !== 'scale') return;
+    state.historyBusy = true;
+    globalThis.recipeEditHistory?.update();
+    try {
+        await applyRecipePreviewHistory(state,action,'redo');
+        if (changed && integratedRecipePreview === state) globalThis.recipeEditHistory?.recordAction(action);
+    } catch (error) {
+        if (integratedRecipePreview === state) recipePreviewStatus(error.message,true);
+    } finally {
+        state.historyBusy = false;
+        globalThis.recipeEditHistory?.update();
+    }
+}
+
+function changeRecipePreviewScale(state, scale) {
+    const base = recipeEditServingsParts(state.model?.base_servings).number;
+    const servings = Number((base * scale).toFixed(2));
+    const target = base ? servings + (servings === 1 ? ' serving' : ' servings') : scale + '×';
+    return changeRecipePreviewValue(state,{kind:'scale',before:state.options.scale,after:scale,
+        label:'Change to ' + target});
+}
+
+function recordRecipePreviewChecks(control, keys) {
+    if (!keys.length) return;
+    const name = (control.getAttribute('aria-label') || 'item').replace(/^Mark /,'').replace(/ as (prepared|ready)$/,'');
+    globalThis.recipeEditHistory?.recordAction({kind:'checks',keys,before:!control.checked,after:control.checked,
+        label:(control.checked ? 'Check ' : 'Uncheck ') + name});
+}
+
 async function handleRecipePreviewChange(event) {
     const state = integratedRecipePreview;
     if (!state) return;
@@ -891,7 +1013,7 @@ async function handleRecipePreviewChange(event) {
             return;
         }
         state.draft.ingredients = collectRecipeIngredientRows();
-        if (state.quick) globalThis.recipeEditHistory?.record('Change Default Bundle');
+        if (state.historyController) globalThis.recipeEditHistory?.record('Change Default Bundle');
         state.selections = {...state.selections, [requirementId]: optionId};
         await refreshIntegratedRecipePreview();
         if (integratedRecipePreview === state && state.projectionReady) recipePreviewStatus(state.quick
@@ -902,16 +1024,20 @@ async function handleRecipePreviewChange(event) {
     if (event.target.matches('[data-preview-choice-check]')) {
         const group = event.target.closest('.recipe-preview-choice-group');
         const checked = event.target.checked;
+        const keys = [];
         group.querySelectorAll('.recipe-task-check').forEach(item => {
             if (item.checked === checked) return;
             item.checked = checked;
-            item.dispatchEvent(new Event('change', {bubbles: true}));
+            keys.push(item.dataset.taskKey);
+            saveRecipeTaskCheckedState(item,item.closest('.recipe-task-row')?.querySelector('.recipe-task-text'),item.dataset.taskKey);
         });
         syncRecipePreviewChoiceChecks(group);
+        recordRecipePreviewChecks(event.target,keys);
         return;
     }
     if (event.target.matches('.recipe-task-check')) {
         syncRecipePreviewChoiceChecks(event.target.closest('.recipe-preview-choice-group'));
+        recordRecipePreviewChecks(event.target,[event.target.dataset.taskKey]);
         return;
     }
     if (event.target.dataset.previewOption) {
@@ -922,8 +1048,7 @@ async function handleRecipePreviewChange(event) {
     } else if (event.target.id === 'recipePreviewServings') {
         const servings = Number(event.target.value), base = recipeEditServingsParts(state.model?.base_servings).number;
         if (servings > 0 && base > 0 && servings / base <= 1000) {
-            state.options.scale = servings / base;
-            refreshIntegratedRecipePreview();
+            return changeRecipePreviewScale(state,servings / base);
         } else {
             event.target.value = recipeEditServingsParts(state.model?.servings).number || '';
             recipePreviewStatus('Enter a positive serving count within 1000x the original recipe.', true);
@@ -945,8 +1070,7 @@ async function handleRecipePreviewClick(event) {
         return;
     }
     if (button.hasAttribute('data-preview-scale')) {
-        state.options.scale = Number(button.dataset.previewScale);
-        return refreshIntegratedRecipePreview();
+        return changeRecipePreviewScale(state,Number(button.dataset.previewScale));
     }
     if (button.dataset.previewSize) {
         state.options.text_size = button.dataset.previewSize;
@@ -956,12 +1080,14 @@ async function handleRecipePreviewClick(event) {
         return refreshIntegratedRecipePreview({nutritionMode: button.dataset.previewNutritionMode});
     }
     if (button.hasAttribute('data-preview-rating')) {
-        setRecipeRating(button.dataset.previewRating);
-        state.draft.rating = currentRecipeRating();
-        if (state.quick) globalThis.recipeEditHistory?.record('Edit Rating');
-        updateSharedRatingControl(state.page.querySelector('[data-shared-rating-control]'), state.draft.rating);
-        state.page.querySelector('[data-preview-rating="0"]').hidden = !state.draft.rating;
-        state.page.querySelector('.recipe-preview-print-rating').innerHTML = recipePreviewPrintRatingHtml(state.draft.rating);
+        const before = currentRecipeRating(), after = Number(button.dataset.previewRating);
+        // A rating edited in an unsaved draft follows the draft's Save/Cancel boundary.
+        if (state.historyController && !state.quick && globalThis.recipeEditHistory.savedRating() === before) {
+            return changeRecipePreviewValue(state,{kind:'rating',before,after,
+                label:after ? 'Rate ' + after + '/5' : 'Clear Rating'});
+        }
+        displayRecipePreviewRating(state,after);
+        if (state.historyController) globalThis.recipeEditHistory?.record('Edit Rating');
         return;
     }
     switch (button.dataset.previewAction) {
@@ -990,9 +1116,14 @@ async function handleRecipePreviewClick(event) {
             syncRecipePreviewNotesDraft();
             break;
         case 'save-notes': if (!state.quick) return saveRecipePreviewNotes(); break;
-        case 'favorite':
-            state.favoriteUpdate = toggleRecipeFavorite(button, event);
+        case 'favorite': {
+            event.preventDefault();
+            event.stopPropagation();
+            const before = button.getAttribute('aria-pressed') === 'true';
+            state.favoriteUpdate = changeRecipePreviewValue(state,{kind:'favorite',before,after:!before,
+                label:before ? 'Remove from Favorites' : 'Add to Favorites'});
             return state.favoriteUpdate;
+        }
         case 'less': case 'more': {
             const input = state.page.querySelector('#recipePreviewServings');
             input.value = Math.max(0.01, Number(input.value) + (button.dataset.previewAction === 'more' ? 1 : -1));
@@ -1014,6 +1145,7 @@ async function handleRecipePreviewClick(event) {
 
 function printRecipePreview(state) {
     if (!state.projectionReady || state.disposePrint) return;
+    state.page.querySelector('[data-preview-action="options"][aria-expanded="true"]')?.click();
     // Some mobile web views expose print() but never show a system dialog.
     // Offer an alternative without guessing whether the user printed or canceled.
     const help = state.page.querySelector('.recipe-print-help');
@@ -1269,21 +1401,24 @@ async function openRecipePreviewPdf(state, button) {
 }
 
 async function addRecipePreviewToShoppingList(state, button) {
-    if (!state?.model) return;
-    state.shoppingBusy = button.disabled = true;
+    if (!state?.model || state.historyBusy || globalThis.recipeEditHistory?.busy) return;
+    state.shoppingBusy = state.historyBusy = button.disabled = true;
+    globalThis.recipeEditHistory?.update();
     recipePreviewStatus('Adding ingredients to your shopping list…');
     try {
-        const response = await fetch('/api/recipe_preview/shopping-list', {
-            method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(recipePreviewRequest(state)),
+        const data = await postRecipePreviewAction('/api/recipe_preview/shopping-list',
+            {...recipePreviewRequest(state),with_history:Boolean(state.historyController)});
+        if (integratedRecipePreview !== state) return;
+        const message = data.message || 'Ingredients added to your shopping list.';
+        shoppingPreviewStatus(message,data.list_count);
+        if (data.operation_id) globalThis.recipeEditHistory?.recordAction({
+            kind:'shopping',id:data.operation_id,label:'Add to Shopping List',message,
         });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Unable to complete this action.');
-        if (!data.ok) throw new Error(data.error || 'Unable to add ingredients.');
-        if (integratedRecipePreview === state) recipePreviewStatus(data.message || 'Ingredients added to your shopping list.');
     } catch (error) {
         if (integratedRecipePreview === state) recipePreviewStatus(error.message, true);
     } finally {
-        state.shoppingBusy = false;
+        state.shoppingBusy = state.historyBusy = false;
+        globalThis.recipeEditHistory?.update();
         if (integratedRecipePreview === state) {
             state.page.querySelector('[data-preview-action="shopping"]').disabled = !state.projectionReady;
         }
