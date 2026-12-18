@@ -16,6 +16,9 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode.css', v=app_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode-recipes.css', v=app_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode-reference.css', v=app_css_version) }}">
+    {% if master_navigation and (app_shell_mode == "spa" or master_navigation.current) %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/master-data-navigation.css', v=master_navigation_css_version) }}">
+    {% endif %}
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/ai-pantry-logo.svg') }}">
 </head>
 <body class="app-shell-body{% if app_body_class|default("") %} {{ app_body_class }}{% endif %}"
@@ -65,6 +68,10 @@
 <script src="{{ url_for('static', filename='js/model-navigation.js', v=app_js_version) }}"></script>
 {% endif %}
 <script src="{{ url_for('static', filename='js/app.js', v=app_js_version) }}"></script>
+{% if master_navigation %}
+<script type="application/json" id="masterDataShortcuts" data-owner="{{ master_navigation.owner }}">{{ master_shortcuts | tojson }}</script>
+<script src="{{ url_for('static', filename='js/master-data-navigation.js', v=master_navigation_js_version) }}"></script>
+{% endif %}
 <script src="{{ url_for('static', filename='js/ingredient-choices.js', v=app_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/meal-plan-schedule.js', v=app_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/meal-plan-panel.js', v=app_js_version) }}"></script>

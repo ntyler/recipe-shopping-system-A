@@ -23,9 +23,9 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
              data-usage-url-template="{{ master_data.usage_url_template }}"
              data-import-url="{{ master_data.import_url }}"
              data-suggest-url="{{ master_data.suggest_url }}">
+        {% include "includes/master_data_tabs.html" %}
         <header class="master-data-header">
             <div>
-                <a class="master-data-home-link" href="{{ url_for('main_bp.index') }}#userAccountSection">Account</a>
                 <h1 id="unitsTitle">Units (<span data-unit-master-total-count>{{ master_data.registry.units | length }}</span>)</h1>
                 <p>Manage canonical ingredient units and the aliases accepted across this workspace.</p>
                 <div class="unit-master-header-summary" aria-label="Unit summary">
@@ -36,9 +36,6 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                 </div>
             </div>
             <div class="unit-master-header-actions">
-                {% with active_registry='units' %}
-                    {% include "includes/master_data_tabs.html" %}
-                {% endwith %}
                 <button type="button"
                         class="unit-master-add-shortcut unit-master-header-add"
                         aria-controls="unitMasterDraft"

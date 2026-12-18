@@ -33,6 +33,7 @@ from PushShoppingList.services import equipment_registry_service as equipment_re
 from PushShoppingList.services import recipe_master_image_service as recipe_master_images
 from PushShoppingList.services import recipe_equipment_requirement_service as recipe_equipment_requirements
 from PushShoppingList.services import master_data_url_service
+from PushShoppingList.services.master_data_navigation import PAGE_ENDPOINTS as MASTER_DATA_PAGE_ENDPOINTS
 from PushShoppingList.services import ingredient_store_section_review_service as ingredient_store_section_reviews
 from PushShoppingList.services import ingredient_duplicate_review_service as ingredient_duplicate_reviews
 from PushShoppingList.services import ingredient_type_service as ingredient_types
@@ -233,17 +234,13 @@ RECIPE_VIEW_PAGE_SIZE = 8
 MASTER_DATA_PAGE_CONFIG = {
     "ingredients": {
         "title": "Ingredient",
-        "nav_label": "Ingredient",
         "empty_label": "ingredients",
-        "route_endpoint": "main_bp.master_data_ingredients_route",
         "list_func": recipe_master_data.list_ingredients,
         "count_func": recipe_master_data.count_ingredients,
     },
     "equipment": {
         "title": "Equipment",
-        "nav_label": "Equipment",
         "empty_label": "equipment",
-        "route_endpoint": "main_bp.master_data_equipment_route",
         "list_func": recipe_master_data.list_equipment,
         "count_func": recipe_master_data.count_equipment,
     },
@@ -1132,16 +1129,6 @@ def enrich_master_data_rows_with_users(rows, user_identities):
     return enriched
 
 
-MASTER_DATA_PAGE_ENDPOINTS = {
-    "ingredients": "main_bp.master_data_ingredients_route",
-    "equipment": "main_bp.master_data_equipment_route",
-    "units": "main_bp.master_data_units_route",
-    "types": "main_bp.master_data_types_route",
-    "cuisine_categories": "main_bp.master_data_cuisine_categories_route",
-    "store_sections": "main_bp.master_data_store_sections_route",
-}
-
-
 def master_data_query_values(values, name):
     if hasattr(values, "getlist"):
         return list(values.getlist(name))
@@ -1513,7 +1500,7 @@ def master_data_context(record_type, scope_info=None):
         or master_data_user_identity(scope_info["user_id"])
     )
 
-    endpoint = config["route_endpoint"]
+    endpoint = MASTER_DATA_PAGE_ENDPOINTS[record_type]
     page_name = record_type
     canonical_overrides = {
         "search": search or None,
@@ -1559,38 +1546,6 @@ def master_data_context(record_type, scope_info=None):
         parameters=request.args,
         scope_info=scope_info,
         overrides={"store_section": None},
-    )
-    store_section_url = build_canonical_master_data_url(
-        "store_sections",
-        scope_info={
-            "scope": "mine",
-            "user_id": scope_info["current_scope_user_id"],
-            "viewer_user_id": scope_info.get("viewer_user_id") or active_user_id(),
-        },
-    )
-    units_url = build_canonical_master_data_url(
-        "units",
-        scope_info={
-            "scope": "mine",
-            "user_id": scope_info["current_scope_user_id"],
-            "viewer_user_id": scope_info.get("viewer_user_id") or active_user_id(),
-        },
-    )
-    types_url = build_canonical_master_data_url(
-        "types",
-        scope_info={
-            "scope": "mine",
-            "user_id": scope_info["current_scope_user_id"],
-            "viewer_user_id": scope_info.get("viewer_user_id") or active_user_id(),
-        },
-    )
-    cuisine_category_url = build_canonical_master_data_url(
-        "cuisine_categories",
-        scope_info={
-            "scope": "mine",
-            "user_id": scope_info["current_scope_user_id"],
-            "viewer_user_id": scope_info.get("viewer_user_id") or active_user_id(),
-        },
     )
 
     row_groups = []
@@ -1666,7 +1621,6 @@ def master_data_context(record_type, scope_info=None):
     return {
         "record_type": record_type,
         "title": config["title"],
-        "nav_label": config["nav_label"],
         "empty_label": config["empty_label"],
         "route_endpoint": endpoint,
         "rows": rows,
@@ -1722,12 +1676,7 @@ def master_data_context(record_type, scope_info=None):
             if record_type == "equipment"
             else session.pop("recipe_master_data_messages", [])
         ),
-        "ingredient_url": ingredient_url,
-        "equipment_url": equipment_url,
-        "units_url": units_url,
-        "types_url": types_url,
-        "cuisine_category_url": cuisine_category_url,
-        "store_section_url": store_section_url,
+        "navigation_urls": {"ingredients": ingredient_url, "equipment": equipment_url},
         "backfill_status_url": url_for("main_bp.recipe_master_data_backfill_status_route"),
         "image_generation_url": url_for("main_bp.recipe_master_data_generate_missing_images_route"),
         "image_generation_status_url": url_for("main_bp.recipe_master_data_image_generation_status_route"),
@@ -1824,9 +1773,6 @@ def master_health_conditions():
         abort(404)
     response = current_app.make_response(render_template(
         "condition_library.html", current_user=current_public_user(), is_guest_demo=False,
-        master_data={field + "_url": build_canonical_master_data_url(page) for field, page in (
-            ("ingredient", "ingredients"), ("equipment", "equipment"), ("units", "units"), ("types", "types"),
-            ("cuisine_category", "cuisine_categories"), ("store_section", "store_sections"))},
         app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
         library_css=static_asset_version("css/condition-library.css"),
         library_js=static_asset_version("js/condition-library.js"),
@@ -2030,30 +1976,6 @@ def unit_master_data_context(scope_info):
         ),
         "import_url": url_for("main_bp.master_data_units_import_api_route"),
         "suggest_url": url_for("main_bp.master_data_units_suggest_api_route"),
-        "ingredient_url": build_canonical_master_data_url(
-            "ingredients",
-            scope_info=workspace_scope,
-        ),
-        "equipment_url": build_canonical_master_data_url(
-            "equipment",
-            scope_info=workspace_scope,
-        ),
-        "units_url": build_canonical_master_data_url(
-            "units",
-            scope_info=workspace_scope,
-        ),
-        "types_url": build_canonical_master_data_url(
-            "types",
-            scope_info=workspace_scope,
-        ),
-        "cuisine_category_url": build_canonical_master_data_url(
-            "cuisine_categories",
-            scope_info=workspace_scope,
-        ),
-        "store_section_url": build_canonical_master_data_url(
-            "store_sections",
-            scope_info=workspace_scope,
-        ),
     }
 
 
@@ -2250,30 +2172,6 @@ def ingredient_type_master_data_context(scope_info):
             type_id="__TYPE_ID__",
         ),
         "import_url": url_for("main_bp.master_data_types_import_api_route"),
-        "ingredient_url": build_canonical_master_data_url(
-            "ingredients",
-            scope_info=workspace_scope,
-        ),
-        "equipment_url": build_canonical_master_data_url(
-            "equipment",
-            scope_info=workspace_scope,
-        ),
-        "units_url": build_canonical_master_data_url(
-            "units",
-            scope_info=workspace_scope,
-        ),
-        "types_url": build_canonical_master_data_url(
-            "types",
-            scope_info=workspace_scope,
-        ),
-        "cuisine_category_url": build_canonical_master_data_url(
-            "cuisine_categories",
-            scope_info=workspace_scope,
-        ),
-        "store_section_url": build_canonical_master_data_url(
-            "store_sections",
-            scope_info=workspace_scope,
-        ),
     }
 
 
@@ -2446,30 +2344,6 @@ def cuisine_category_master_data_context(scope_info):
         ),
         "import_url": url_for(
             "main_bp.master_data_cuisine_categories_import_api_route"
-        ),
-        "ingredient_url": build_canonical_master_data_url(
-            "ingredients",
-            scope_info=workspace_scope,
-        ),
-        "equipment_url": build_canonical_master_data_url(
-            "equipment",
-            scope_info=workspace_scope,
-        ),
-        "units_url": build_canonical_master_data_url(
-            "units",
-            scope_info=workspace_scope,
-        ),
-        "types_url": build_canonical_master_data_url(
-            "types",
-            scope_info=workspace_scope,
-        ),
-        "cuisine_category_url": build_canonical_master_data_url(
-            "cuisine_categories",
-            scope_info=workspace_scope,
-        ),
-        "store_section_url": build_canonical_master_data_url(
-            "store_sections",
-            scope_info=workspace_scope,
         ),
     }
 
@@ -2646,14 +2520,6 @@ def store_section_master_data_context():
         ),
         "icon_options": recipe_master_data.INGREDIENT_STORE_SECTION_ICON_OPTIONS,
         "messages": session.pop("recipe_master_data_messages", []),
-        "ingredient_url": build_canonical_master_data_url("ingredients"),
-        "equipment_url": build_canonical_master_data_url("equipment"),
-        "units_url": build_canonical_master_data_url("units"),
-        "types_url": build_canonical_master_data_url("types"),
-        "cuisine_category_url": build_canonical_master_data_url(
-            "cuisine_categories"
-        ),
-        "store_section_url": build_canonical_master_data_url("store_sections"),
         "create_url": build_canonical_master_data_url("store_sections"),
     }
 

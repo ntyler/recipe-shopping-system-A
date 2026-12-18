@@ -105,7 +105,7 @@ def test_shared_master_data_tabs_and_current_page(master_data_app, admin):
         assert [urlsplit(link["href"]).path for link in links] == expected
         assert nav.select('a.active[aria-current="page"]') == [links[expected.index(path)]]
         if admin:
-            assert links[-1].get_text(strip=True) == "Health Conditions Master Library"
+            assert links[-1].get_text(strip=True) == "Health Conditions"
             assert links[-1]["href"] == library
     if not admin:
         assert client.get(library).status_code == 403

@@ -198,6 +198,13 @@
             normalizedDraft(draft),
             normalizedDraft(draft.baseline),
         );
+        window.addEventListener("beforeunload", event => {
+            const creating = !createForm.hidden && (createNameInput.value.trim() ||
+                createAbbreviationInput.value.trim() || createIconChoiceExplicit);
+            if (!creating && ![...rowDrafts.values()].some(draftIsDirty)) return;
+            event.preventDefault();
+            event.returnValue = "";
+        });
 
         const validateValues = (values, item = null) => {
             const normalized = normalizedDraft(values);

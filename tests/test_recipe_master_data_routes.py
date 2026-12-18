@@ -3157,8 +3157,11 @@ def test_store_section_manager_uses_readable_full_width_registry_and_preserves_i
     tabs = Path("PushShoppingList/templates/includes/master_data_tabs.html").read_text(encoding="utf-8")
     assert 'include "includes/master_data_tabs.html"' in template
     assert 'include "includes/master_data_tabs.html"' in page
-    assert "Store Sections" in tabs
-    assert "store_section_url" in tabs
+    assert "master_navigation.libraries" in tabs
+    from PushShoppingList.services.master_data_navigation import LIBRARIES
+    sections = next(lib for lib in LIBRARIES if lib.key == "store_sections")
+    assert sections.label == "Store Sections"
+    assert sections.endpoint == "main_bp.master_data_store_sections_route"
 
     soup = BeautifulSoup(page, "html.parser")
     category_list = soup.select_one(

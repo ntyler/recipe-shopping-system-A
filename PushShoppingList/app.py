@@ -37,6 +37,7 @@ from PushShoppingList.services.guest_session_service import remembered_guest_coo
 from PushShoppingList.services.guest_session_service import restore_guest_session_from_cookie
 from PushShoppingList.services.image_variant_service import generated_static_cache_seconds
 from PushShoppingList.services.image_variant_service import is_cacheable_generated_static_path
+from PushShoppingList.services import master_data_navigation
 from PushShoppingList.services.request_security_service import apply_private_no_store
 from PushShoppingList.services.sms_service import password_reset_sms_configured
 from PushShoppingList.services.user_account_service import current_public_user
@@ -431,8 +432,15 @@ def create_app(config=None):
 
     @app.context_processor
     def inject_current_user():
+        viewer = current_public_user()
+        guest = is_guest_session()
+        workspace = master_data_navigation.navigation(viewer, guest)
         return {
-            "current_user": current_public_user(),
+            "current_user": viewer,
+            "master_navigation": workspace,
+            "master_shortcuts": master_data_navigation.search_shortcuts(workspace),
+            "master_navigation_js_version": static_asset_version("js/master-data-navigation.js"),
+            "master_navigation_css_version": static_asset_version("css/master-data-navigation.css"),
             "signed_out_on_device": signed_out_on_device(),
             "explicit_login_completed": session.pop("_explicit_login_completed", False),
             "device_sign_out_js_version": static_asset_version("js/device-sign-out.js"),
@@ -444,7 +452,7 @@ def create_app(config=None):
             "two_factor_setup": pending_two_factor_setup(session.get("user_id")),
             "two_factor_backup_codes": session.pop("two_factor_backup_codes", None),
             "guest_demo": guest_banner_context(),
-            "is_guest_demo": is_guest_session(),
+            "is_guest_demo": guest,
         }
 
     @app.after_request

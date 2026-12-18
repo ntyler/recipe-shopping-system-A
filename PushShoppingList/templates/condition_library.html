@@ -9,16 +9,13 @@
 {% endblock %}
 {% block app_content %}
 <section class="master-data-page master-data-inline-page hc-library" aria-labelledby="libraryTitle">
+    {% include "includes/master_data_tabs.html" %}
     <header class="master-data-header">
         <div>
-            <a class="master-data-home-link" href="{{ url_for('main_bp.index') }}#userAccountSection">Account</a>
             <h1 id="libraryTitle">{{ app_page_title }}</h1>
             <p>Manage standardized health conditions, alternative names, categories, and educational references used throughout AI Pantry.</p>
         </div>
         <div class="hc-header-actions">
-            {% with active_registry='health_conditions' %}
-                {% include "includes/master_data_tabs.html" %}
-            {% endwith %}
             <button type="button" class="hc-primary" data-new disabled>＋ New Health Condition</button>
         </div>
     </header>

@@ -19,9 +19,9 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
              data-update-url-template="{{ master_data.update_url_template }}"
              data-usage-url-template="{{ master_data.usage_url_template }}"
              data-import-url="{{ master_data.import_url }}">
+        {% include "includes/master_data_tabs.html" %}
         <header class="master-data-header">
             <div>
-                <a class="master-data-home-link" href="{{ url_for('main_bp.index') }}#userAccountSection">Account</a>
                 <h1 id="typesTitle">Types (<span data-type-master-total-count>{{ master_data.types|length }}</span>)</h1>
                 <p>Manage the ingredient roles available across this workspace.</p>
                 <div class="type-master-header-summary" aria-label="Type summary">
@@ -31,9 +31,6 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                 </div>
             </div>
             <div class="type-master-header-actions">
-                {% with active_registry='types' %}
-                    {% include "includes/master_data_tabs.html" %}
-                {% endwith %}
                 <button type="button"
                         class="type-master-add-shortcut type-master-header-add"
                         aria-controls="typeMasterInlineCreatePanel"

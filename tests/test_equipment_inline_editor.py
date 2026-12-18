@@ -165,7 +165,7 @@ const base = process.argv[2];
             assert.deepEqual(await table.locator('thead th').allTextContents(), ['Order', 'Item', 'Aliases', 'Equipment Type', 'Used In', 'Action']);
         }
         assert.equal(await page.locator('[data-equipment-master-row]').count(), 27);
-        assert.equal(await page.locator('.master-data-updated-cell, .equipment-col-updated, .equipment-row-more, [data-equipment-master-row] [popover], [popovertarget]').count(), 0);
+        assert.equal(await page.locator('.master-data-updated-cell, .equipment-col-updated, .equipment-row-more, [data-equipment-master-row] [popover], [data-equipment-master-row] [popovertarget]').count(), 0);
         const byId = id => page.locator(`[data-equipment-master-row][data-master-record-id="${id}"]`);
         const row = byId(options.id);
         const name = row.locator('[data-equipment-row-name]'), save = row.locator('[data-equipment-row-save]');

@@ -95,7 +95,8 @@
             </header>
             <div class="global-search-result-list">
                 {% for result in group.results %}
-                <a class="global-search-result-row" href="{{ result.url }}{% if group.key == 'recipes' %}#recipe-preview{% endif %}">
+                <a class="global-search-result-row"{% if group.key == 'pages' and result.id == 'master:workspace' %} data-master-entry{% endif %}
+                   href="{{ result.url }}{% if group.key == 'recipes' %}#recipe-preview{% endif %}">
                     <span class="global-search-result-media" aria-hidden="true">
                         {% if result.thumbnail_url %}
                         <img src="{{ result.thumbnail_url }}" alt="" loading="lazy" decoding="async">

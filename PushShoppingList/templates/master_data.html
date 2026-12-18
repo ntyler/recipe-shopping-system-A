@@ -368,9 +368,9 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
 {% block app_content %}
     <section class="master-data-page master-data-inline-page{% if master_data.record_type == 'equipment' %} equipment-master-page{% else %} ingredient-master-page{% endif %}"
              aria-labelledby="masterDataTitle">
+        {% include "includes/master_data_tabs.html" %}
         <header class="master-data-header">
             <div>
-                <a class="master-data-home-link" href="{{ url_for('main_bp.index') }}#userAccountSection">Account</a>
                 <h1 id="masterDataTitle">{{ master_data.title }}</h1>
                 <p>
                     {% if master_data.record_type == 'equipment' %}
@@ -380,9 +380,6 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                     {% endif %}
                 </p>
             </div>
-            {% with active_registry=master_data.record_type %}
-                {% include "includes/master_data_tabs.html" %}
-            {% endwith %}
         </header>
 
         {% if master_data.messages %}

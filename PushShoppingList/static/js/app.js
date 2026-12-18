@@ -4072,7 +4072,7 @@ function globalAppSearchOptionUrl(form, result) {
         ]);
         if (
             url.origin === window.location.origin
-            && (privatePaths.has(url.pathname) || url.pathname.startsWith("/admin/master-data"))
+            && (privatePaths.has(url.pathname) || (url.pathname.startsWith("/admin/master-data") && !result.masterShortcut))
         ) {
             const viewerUserId = String(form?.dataset.globalSearchViewerUserId || "");
             if (viewerUserId) {
@@ -4224,12 +4224,14 @@ function globalAppSearchShortcutResults(selector, group, query = "", limit = 3) 
 }
 
 function globalAppSearchPageResults(form, query = "", limit = GLOBAL_APP_SEARCH_PAGE_LIMIT) {
-    return globalAppSearchShortcutResults(
+    const pages = globalAppSearchShortcutResults(
         ".app-sidebar-nav .app-nav-link[data-global-search-page-shortcut]",
         "pages",
         query,
         limit,
     );
+    const shortcuts = window.masterDataPageResults?.(normalizeAppShellSearchText(query)) || [];
+    return [...pages, ...shortcuts].slice(0, limit);
 }
 
 function globalAppSearchQuickActionResults(form) {
@@ -50246,6 +50248,15 @@ function initStoreSectionMasterTable() {
         if (liveRegion) liveRegion.textContent = message;
     };
     initStoreSectionMasterAddShortcut(page, announce);
+    window.addEventListener("beforeunload", event => {
+        const creating = inlineCreate && !inlineCreate.hidden && (
+            inlineCreate.querySelector('input[name="display_name"]').value.trim() ||
+            inlineCreate.querySelector('select[name="icon"] option:checked:not([selected])')
+        );
+        if (!creating && !page.querySelector("[data-store-section-master-row].is-dirty")) return;
+        event.preventDefault();
+        event.returnValue = "";
+    });
     const cellFor = (row, key) => row.querySelector(
         '[data-store-section-master-cell="' + key + '"]',
     );

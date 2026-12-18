@@ -8,7 +8,7 @@
 .hc-library [hidden], .hc-library :is([role=alert], [data-similar]):empty { display: none; }
 .hc-library .master-data-header > :first-child { flex: 1 1 390px; }
 .hc-library .master-data-header p { font-size: 13px; font-weight: 500; }
-.hc-header-actions { display: grid; justify-items: end; gap: 12px; flex: 1 1 840px; }
+.hc-header-actions { display: grid; justify-items: end; }
 .hc-library :is(button,select,textarea,input:not([type=checkbox])) {
     display: block;
     width: 100%;
@@ -358,7 +358,6 @@ html:has(.hc-editor[open]) { scrollbar-gutter: auto; }
 @container health-library (max-width: 870px) {
     .hc-library .master-data-header { display: grid; grid-template-columns: minmax(0,1fr); }
     .hc-header-actions { justify-items: stretch; }
-    .hc-library .master-data-tabs { justify-content: flex-start; }
     .hc-library .hc-header-actions button { justify-self: start; }
     .hc-filters { grid-template-columns: repeat(3,minmax(0,1fr)); }
     .hc-filters .hc-actions { grid-column: 1/-1; }

@@ -17,8 +17,8 @@ def test_ingredient_page_name_and_controls_preserve_existing_endpoints(monkeypat
     soup = BeautifulSoup(response.data, 'html.parser')
     assert soup.title.text == 'Ingredient'
     assert soup.select_one('#masterDataTitle').text == 'Ingredient'
-    assert soup.select_one('.master-data-tabs [aria-current="page"]').get_text(strip=True) == 'Ingredient'
-    assert soup.select_one('.master-data-home-link').text == 'Account'
+    assert soup.select_one('.master-data-tabs [aria-current="page"]').get_text(strip=True) == 'Ingredients'
+    assert soup.select_one('.master-data-home-link').text == 'Settings'
     table = soup.select_one('table[aria-label="Ingredient"]')
     assert [th.text for th in table.select('thead th')] == ['Order', 'Item', 'Aliases', 'Store Section', 'Used In', 'Action']
     assert 'master-data-registry-category' in table.parent['class']
@@ -66,7 +66,7 @@ def test_ingredient_name_is_used_in_shared_navigation(monkeypatch, tmp_path):
             soup = BeautifulSoup(client.get('/admin/master-data/'+page).data, 'html.parser')
             assert soup.title.text == title
             link = soup.select_one('.master-data-tabs a[href="/admin/master-data/ingredients"]')
-            assert link.get_text(strip=True) == 'Ingredient'
+            assert link.get_text(strip=True) == 'Ingredients'
             if page == 'equipment':
                 assert soup.select_one('[data-master-thumbnail-size-value]').text == '48px'
 

@@ -263,7 +263,7 @@ async function checkRegistry(tab,name,menu) {
         await tab.locator(".hc-editing").waitFor({state:"detached"});
     };
     assert.equal(await tab.title(),"Health Conditions Master Library");
-    assert.equal(await tab.locator('nav.master-data-tabs a[aria-current="page"]').innerText(),"Health Conditions Master Library");
+    assert.equal(await tab.locator('nav.master-data-tabs a[aria-current="page"]').textContent(),"Health Conditions");
     assert.equal(await tab.locator("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
     assert.equal(await table.locator("th").count(),7);
     const input=tab.locator("#hcNames input");
@@ -529,14 +529,16 @@ async function checkRegistry(tab,name,menu) {
             assert.equal(await tab.locator('tr[data-id=hc001] [name="name"]').inputValue(),"Hashimoto’s Disease");
             await tab.locator("[data-close]").click();
             const nav=tab.getByRole("navigation",{name:"Master data"});
-            for (const label of ["Ingredient","Units","Types","Cuisine Categories","Store Sections"]) {
-                await nav.getByText(label,{exact:true}).click();
+            await tab.setViewportSize({width:1920,height:960});
+            for (const label of ["Ingredients","Units","Types","Cuisine Categories","Store Sections"]) {
+                await nav.getByRole("link",{name:label,exact:true}).click();
                 await nav.locator('[aria-current=page]').filter({hasText:label}).waitFor();
-                assert.equal(await nav.getByRole("link").last().innerText(),"Health Conditions Master Library");
+                assert.equal(await nav.getByRole("link").last().innerText(),"Health Conditions");
             }
-            await nav.getByText("Equipment",{exact:true}).click();
+            await nav.getByRole("link",{name:"Equipment"}).click();
+            await tab.waitForURL("**/admin/master-data/equipment");
             await tab.setViewportSize({width:360,height:812});
-            await nav.getByText("Health Conditions Master Library",{exact:true}).click();
+            await nav.getByRole("combobox").selectOption({label:"Health Conditions"});
             await tab.locator(".hc-records [data-tag-add]").first().waitFor();
             await checkFloating(tab);
             await checkDetails(tab);

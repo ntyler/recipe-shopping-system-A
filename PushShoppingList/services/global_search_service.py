@@ -18,10 +18,14 @@ import unicodedata
 from urllib.parse import quote
 from urllib.parse import urlsplit
 
+from flask import has_request_context
+
 from PushShoppingList.services import cookbook_service
 from PushShoppingList.services import home_store_location_service
 from PushShoppingList.services import meal_plan_service
 from PushShoppingList.services import master_data_url_service
+from PushShoppingList.services import master_data_navigation
+from PushShoppingList.services.guest_session_service import is_guest_session
 from PushShoppingList.services import menu_store_service
 from PushShoppingList.services import pantry_service
 from PushShoppingList.services import recipe_ingredient_service
@@ -31,7 +35,7 @@ from PushShoppingList.services import shopping_list_service
 from PushShoppingList.services import storage_service
 from PushShoppingList.services import store_settings_service
 from PushShoppingList.services.request_security_service import build_canonical_url
-from PushShoppingList.services.user_account_service import current_user
+from PushShoppingList.services.user_account_service import current_public_user, current_user
 
 
 MIN_QUERY_LENGTH = 2
@@ -736,6 +740,13 @@ def page_candidates(query):
         )
         if not normalized_query or normalized_query in item["_search"]:
             output.append(item)
+    if normalized_query and has_request_context():
+        workspace = master_data_navigation.navigation(current_public_user(), is_guest_session())
+        for page in master_data_navigation.search_shortcuts(workspace):
+            item = candidate("pages", "master:" + page["key"], page["title"], "Page", page["url"],
+                             secondary="Settings", searchable=[page["keywords"]])
+            if normalized_query in item["_search"]:
+                output.append(item)
     return output
 
 

@@ -51,9 +51,9 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
              data-update-url-template="{{ master_data.update_url_template }}"
              data-usage-url-template="{{ master_data.usage_url_template }}"
              data-import-url="{{ master_data.import_url }}">
+        {% include "includes/master_data_tabs.html" %}
         <header class="master-data-header">
             <div>
-                <a class="master-data-home-link" href="{{ url_for('main_bp.index') }}#userAccountSection">Account</a>
                 <h1 id="cuisineCategoriesTitle">Cuisine Categories (<span data-cuisine-category-master-total-count>{{ master_data.categories|length }}</span>)</h1>
                 <p>Manage the cuisine categories available across this workspace.</p>
                 <div class="cuisine-category-master-header-summary"
@@ -64,9 +64,6 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                 </div>
             </div>
             <div class="cuisine-category-master-header-actions">
-                {% with active_registry='cuisine_categories' %}
-                    {% include "includes/master_data_tabs.html" %}
-                {% endwith %}
                 <button type="button"
                         class="cuisine-category-master-add-toggle cuisine-category-master-header-add"
                         aria-controls="cuisineCategoryMasterInlineCreatePanel"

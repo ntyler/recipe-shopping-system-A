@@ -88,6 +88,23 @@
                 </a>
                 {% endif %}
 
+                {% if master_navigation %}
+                <div class="settings-category-group-label">Data Management</div>
+                <div class="master-settings-entry">
+                    <a class="settings-category-button" data-master-entry href="{{ master_navigation.libraries[0].url }}">
+                        {{ shell.svg_icon("database") }}
+                        <span>Master Data Management</span>
+                    </a>
+                    <button type="button" class="master-settings-help" aria-label="About Master Data Management"
+                            aria-controls="masterDataHelp" aria-expanded="false" popovertarget="masterDataHelp">?</button>
+                    <div id="masterDataHelp" popover class="master-navigation-popup" role="region" aria-label="About Master Data Management">
+                        <strong>Master Data Management</strong>
+                        <p>Manage the standard names and categories AI Pantry uses across your workspace.</p>
+                        <span>{% for library in master_navigation.libraries %}{{ 'Measurement units' if library.key == 'units' else library.label }}{% if not loop.last %} · {% endif %}{% endfor %}</span>
+                    </div>
+                </div>
+                {% endif %}
+
                 <div class="settings-category-group-label">Automation</div>
                 <button type="button"
                         class="settings-category-button"
