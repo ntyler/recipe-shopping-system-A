@@ -54,10 +54,9 @@
         </form>
         <div class="hc-scan-filter" hidden><strong></strong><button type="button">Clear review</button></div>
         <div id="hcRecordError" data-error role="alert"></div>
-        <datalist id="hcCategories"></datalist>
         <table class="hc-table" aria-label="Health conditions">
             <thead><tr>
-                <th scope="col">Health Condition</th><th scope="col">Aliases / Abbreviations</th>
+                <th scope="col">Health Condition</th><th scope="col">Aliases</th><th scope="col">Abbreviations</th>
                 <th scope="col">Category</th><th scope="col">Condition Type</th>
                 <th scope="col">References</th><th scope="col">Status</th><th scope="col">Actions</th>
             </tr></thead>
@@ -76,6 +75,12 @@
             <p>Needs Review includes entries missing a record or reference review date. Integrity checks cover required fields, identifiers, aliases and trusted URLs.</p>
         </div>
     </details>
+    <div id="hcCategories" class="hc-popup" popover="auto" role="listbox" aria-label="Categories"></div>
+    <div id="hcMore" class="hc-popup" popover="auto" role="group" aria-label="Condition actions">
+        <button type="button" data-details="description">View / Edit Details</button>
+        <button type="button" data-details="references">Manage References</button>
+        <button type="button" data-details="info">View Record Information</button>
+    </div>
     <dialog aria-labelledby="libraryEdit">
         <form autocomplete="off" novalidate>
             <header><h2 id="libraryEdit">Condition details</h2><button type="button" data-close aria-label="Cancel details">×</button></header>
@@ -85,7 +90,7 @@
                 <div class="hc-summary"><h3>References</h3><button type="button" data-add-ref>＋ Add reference</button></div>
                 <p>Enter up to six direct HTTPS links from NIH, MedlinePlus, CDC or FDA. Leave unknown review dates blank.</p>
                 <div data-references></div>
-                <p data-timestamps></p>
+                <p data-timestamps tabindex="-1"></p>
                 <p>Use only public information. Never enter personal health details. Administrative notes are visible only to administrators.</p>
             </div>
             <footer><span role="alert"></span><div class="hc-actions">
@@ -98,6 +103,7 @@
 <script type="application/json" id="libraryData">{{ library|tojson }}</script>
 {% endblock %}
 {% block app_scripts %}
+<script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-picker.js', v=picker_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-library.js', v=library_js) }}"></script>
 {% endblock %}

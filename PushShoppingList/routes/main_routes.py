@@ -1830,6 +1830,7 @@ def master_health_conditions():
         app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
         library_css=static_asset_version("css/condition-library.css"),
         library_js=static_asset_version("js/condition-library.js"),
+        alias_js=static_asset_version("js/master-data-alias-editor.js"),
         picker_js=static_asset_version("js/condition-picker.js"),
         kinds=condition_library.KINDS,
         library=dict(records=list(rows.values()), revision=condition_library.revision(rows),
