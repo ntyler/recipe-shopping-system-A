@@ -83,6 +83,7 @@ from PushShoppingList.services.menu_mega_json_service import update_menu_mega_js
 from PushShoppingList.services.openai_model_service import model_value_for_env
 from PushShoppingList.services.openai_model_service import supports_custom_temperature
 from PushShoppingList.services.openai_throttle_service import throttled_audio_transcription
+from PushShoppingList.services import adaptive_menu_service as adaptive
 from PushShoppingList.services.openai_throttle_service import throttled_chat_completion
 from PushShoppingList.services.openai_usage_service import record_openai_usage
 from PushShoppingList.services.purchase_mapping_service import apply_purchase_mapping_to_ingredient
@@ -1152,6 +1153,8 @@ def set_vision_debug_error(debug, error_code, error_message, failed_status=""):
 
 
 def classify_vision_ai_exception(exc):
+    if isinstance(exc, adaptive.ExtractionError):
+        return "IMPORT_REVIEW_REQUIRED", str(exc)
     if isinstance(exc, VisionRequestError):
         result = exc.result
         return result.error_code or "AI_REQUEST_FAILED", result.error_message or "Vision AI request failed."
@@ -8258,6 +8261,11 @@ def send_prompt_to_openai(prompt_text):
             f"model={resolved_model} model_source={attempt.source} "
             f"temperature_included={temperature_included}"
         )
+        if attempt_index == 0 and adaptive.is_recipe_request():
+            routed = adaptive.complete(get_openai_client, payload, "recipe-text-extraction", "recipe",
+                                       throttled_chat_completion)
+            if routed:
+                return routed.text
         try:
             response = throttled_chat_completion(
                 get_openai_client(),
@@ -8657,7 +8665,6 @@ def call_openai_vision_image(
             f"image_bytes={len(image_bytes)} base64_length={base64_length}"
         )
         try:
-            client = openai_vision_client()
             vision_payload = {
                 "model": model,
                 "messages": [{
@@ -8674,8 +8681,21 @@ def call_openai_vision_image(
                 }],
                 **request_kwargs,
             }
+            profile = {"menu-image-extraction": "menu_recipes", "menu-image-fact-extraction": "facts",
+                       "menu-url-image-section-extraction": "sections"}.get(action_name)
+            if profile and attempt_index == 0:
+                routed = adaptive.complete(openai_vision_client, vision_payload, action_name, profile,
+                                           throttled_chat_completion, kind="vision")
+                if routed:
+                    if isinstance(debug, dict):
+                        debug.update(model=routed.model, model_source="Smart Adaptive", request_completed=True,
+                                     vision_response_received=True, failed_status="", fallback_used=routed.fallback_used)
+                    return VisionResult(ok=True, text=routed.text, model_used=routed.model,
+                                        model_source="Smart Adaptive", action_name=action_name,
+                                        fallback_used=routed.fallback_used, image_bytes=len(image_bytes),
+                                        base64_length=base64_length, debug=debug)
             response = throttled_chat_completion(
-                client,
+                openai_vision_client(),
                 vision_payload,
                 action_name=action_name,
                 model=model,
@@ -8737,7 +8757,11 @@ def call_openai_vision_image(
                 f"temperature_included={temperature_included}"
             )
             return result
+        except adaptive.ExtractionError:
+            raise
         except Exception as exc:
+            if is_job_cancelled_exception(exc):
+                raise
             result = _openai_vision_result_from_exception(
                 exc,
                 action_name,
@@ -8878,6 +8902,10 @@ def send_file_prompt_to_openai(prompt_text, file_path, mime_type, filename):
         f"[OpenAI] action=recipe-file-extraction "
         f"model={resolved_model} temperature_included={temperature_included}"
     )
+    if adaptive.is_recipe_request():
+        routed = adaptive.complete(get_openai_client, payload, "recipe-file-extraction", "recipe", throttled_chat_completion)
+        if routed:
+            return routed.text
     response = throttled_chat_completion(
         get_openai_client(),
         payload,
@@ -11086,6 +11114,7 @@ def mark_menu_recipe_import_failure(recipe_url, recipe_name="", stage="", error=
     return {"ok": True, "recipe_url": recipe_url}
 
 
+@adaptive.track_extraction
 def extract_menu_recipes_from_upload(file_storage):
     filename = Path(file_storage.filename or "uploaded-menu").name
     safe_name = f"{uuid.uuid4().hex}_{safe_filename(filename)}"
@@ -11242,8 +11271,8 @@ def extract_menu_recipes_from_upload(file_storage):
             source_type=f"menu_{import_source_type}",
             uploaded_file_path=str(upload_path),
             extracted_text=extracted_text,
-            model_used=str(debug_payload.get("model") or resolve_menu_model()),
-            model_source=str(debug_payload.get("model_source") or resolve_menu_model_source()),
+            model_used=str(adaptive.accepted_model() or debug_payload.get("model") or resolve_menu_model()),
+            model_source="Smart Adaptive" if adaptive.accepted_model() else str(debug_payload.get("model_source") or resolve_menu_model_source()),
             debug=debug_payload,
         )
         result["source_type_label"] = upload_source_type_label(import_source_type)
@@ -11254,6 +11283,8 @@ def extract_menu_recipes_from_upload(file_storage):
         result["extraction_mode_label"] = "Menu Extract"
         return result
     except Exception as exc:
+        if is_job_cancelled_exception(exc):
+            raise
         raw_error_path = RAW_FOLDER / f"{safe_filename(recipe_url)}_MENU_UPLOAD_ERROR.txt"
         raw_error_path.write_text(str(exc), encoding="utf-8")
         error_code, error_message = classify_vision_ai_exception(exc)
@@ -11287,6 +11318,7 @@ def extract_menu_recipes_from_upload(file_storage):
         )
 
 
+@adaptive.track_extraction
 def extract_recipe_from_upload(file_storage, manual_description="", upload_mode="auto"):
     filename = Path(file_storage.filename or "uploaded-recipe").name
     safe_name = f"{uuid.uuid4().hex}_{safe_filename(filename)}"
@@ -11537,7 +11569,7 @@ def extract_recipe_from_upload(file_storage, manual_description="", upload_mode=
                 page_text[:MAX_PAGE_TEXT_CHARS],
                 "This text was read from an uploaded image. Extract only the written recipe content.",
             )
-            response_text = send_prompt_to_openai(prompt_text)
+            response_text = adaptive.recipe_call(send_prompt_to_openai, prompt_text)
         elif upload_is_word_document(mime_type, filename, upload_path):
             if upload_suffix == ".docx":
                 try:
@@ -11563,10 +11595,11 @@ def extract_recipe_from_upload(file_storage, manual_description="", upload_mode=
 
             if page_text.strip():
                 prompt_text = build_prompt(recipe_url, page_text[:MAX_PAGE_TEXT_CHARS])
-                response_text = send_prompt_to_openai(prompt_text)
+                response_text = adaptive.recipe_call(send_prompt_to_openai, prompt_text)
             else:
                 prompt_text = build_upload_prompt(recipe_url, extraction_filename)
-                response_text = send_file_prompt_to_openai(
+                response_text = adaptive.recipe_call(
+                    send_file_prompt_to_openai,
                     prompt_text,
                     converted_pdf_path,
                     "application/pdf",
@@ -11589,7 +11622,7 @@ def extract_recipe_from_upload(file_storage, manual_description="", upload_mode=
                 )
 
             prompt_text = build_prompt(recipe_url, page_text[:MAX_PAGE_TEXT_CHARS])
-            response_text = send_prompt_to_openai(prompt_text)
+            response_text = adaptive.recipe_call(send_prompt_to_openai, prompt_text)
             extraction_method = "document_text"
         elif import_source_type == "pdf":
             try:
@@ -11605,10 +11638,10 @@ def extract_recipe_from_upload(file_storage, manual_description="", upload_mode=
 
             if page_text.strip():
                 prompt_text = build_prompt(recipe_url, page_text[:MAX_PAGE_TEXT_CHARS])
-                response_text = send_prompt_to_openai(prompt_text)
+                response_text = adaptive.recipe_call(send_prompt_to_openai, prompt_text)
             elif upload_can_use_openai_file_input(mime_type, filename, upload_path):
                 prompt_text = build_upload_prompt(recipe_url, filename)
-                response_text = send_file_prompt_to_openai(prompt_text, upload_path, mime_type, filename)
+                response_text = adaptive.recipe_call(send_file_prompt_to_openai, prompt_text, upload_path, mime_type, filename)
             else:
                 return build_upload_failure_result(
                     import_object,
@@ -11633,7 +11666,7 @@ def extract_recipe_from_upload(file_storage, manual_description="", upload_mode=
                 )
 
             prompt_text = build_prompt(recipe_url, page_text[:MAX_PAGE_TEXT_CHARS])
-            response_text = send_prompt_to_openai(prompt_text)
+            response_text = adaptive.recipe_call(send_prompt_to_openai, prompt_text)
             extraction_method = "document_text"
 
         if json_data is None:
@@ -11789,6 +11822,8 @@ def extract_recipe_from_upload(file_storage, manual_description="", upload_mode=
         result["detected_food_photo"] = bool(import_object.get("detected_food_photo"))
         return result
     except Exception as exc:
+        if is_job_cancelled_exception(exc):
+            raise
         raw_error_path = RAW_FOLDER / f"{safe_filename(recipe_url)}_UPLOAD_ERROR.txt"
         raw_error_path.write_text(str(exc), encoding="utf-8")
         error_code, error_message = classify_vision_ai_exception(exc)
@@ -12534,6 +12569,9 @@ def send_menu_extraction_prompt_to_openai(prompt_text, action_name="menu-extract
         f"model={resolved_model} model_source={model_resolution.source} "
         f"temperature_included={temperature_included}"
     )
+    routed = adaptive.complete(get_openai_client, payload, action_name, "menu_recipes", throttled_chat_completion)
+    if routed:
+        return routed.text
     response = throttled_chat_completion(
         get_openai_client(),
         payload,
@@ -12545,7 +12583,7 @@ def send_menu_extraction_prompt_to_openai(prompt_text, action_name="menu-extract
     return response.choices[0].message.content
 
 
-def send_menu_file_prompt_to_openai(prompt_text, file_path, mime_type, filename):
+def send_menu_file_prompt_to_openai(prompt_text, file_path, mime_type, filename, *, profile="menu_recipes"):
     file_bytes = Path(file_path).read_bytes()
     file_data = base64.b64encode(file_bytes).decode("ascii")
     model_resolution = resolve_openai_model("menu")
@@ -12556,8 +12594,8 @@ def send_menu_file_prompt_to_openai(prompt_text, file_path, mime_type, filename)
             {
                 "role": "system",
                 "content": (
-                    "You extract restaurant menus from uploaded files and infer recipe JSON. "
-                    "Return only valid JSON."
+                    "Extract visible menu facts only. Return only valid JSON." if profile == "facts"
+                    else "Extract restaurant menus and infer recipe JSON. Return only valid JSON."
                 ),
             },
             {
@@ -12582,6 +12620,9 @@ def send_menu_file_prompt_to_openai(prompt_text, file_path, mime_type, filename)
         f"model={resolved_model} model_source={model_resolution.source} "
         f"temperature_included={temperature_included}"
     )
+    routed = adaptive.complete(get_openai_client, payload, "menu-file-extraction", profile, throttled_chat_completion)
+    if routed:
+        return routed.text
     response = throttled_chat_completion(
         get_openai_client(),
         payload,
@@ -13757,14 +13798,18 @@ def extract_menu_sections_from_image_candidates(menu_url, html_text, progress_ca
                 vision_debug["image_count"] = image_count
                 vision_debug["attempt"] = attempt_number
                 vision_debug["max_attempts"] = max_retries + 1
-                vision_result = call_openai_vision_image(
-                    image_path,
-                    build_menu_image_sections_prompt(menu_url, image_url, index, image_count),
-                    "menu-url-image-section-extraction",
-                    preferred_model=resolve_menu_model(),
-                    debug=vision_debug,
-                )
+                notify = (lambda message: progress_callback(message, None)) if progress_callback else None
+                with adaptive.job_hooks(notify, cancellation_check):
+                    vision_result = call_openai_vision_image(
+                        image_path,
+                        build_menu_image_sections_prompt(menu_url, image_url, index, image_count),
+                        "menu-url-image-section-extraction",
+                        preferred_model=resolve_menu_model(),
+                        debug=vision_debug,
+                    )
                 attempt_record = vision_result.to_dict()
+                if vision_result.model_source == "Smart Adaptive":
+                    attempt_record.pop("text", None)
                 attempt_record["attempt"] = attempt_number
                 attempt_record["max_attempts"] = max_retries + 1
                 image_debug["vision_attempts"].append(attempt_record)
@@ -13868,7 +13913,7 @@ def extract_menu_sections_from_image_candidates(menu_url, html_text, progress_ca
                 debug["items_found"] += item_count
                 debug["status"] = "ok"
         except Exception as exc:
-            if is_job_cancelled_exception(exc):
+            if is_job_cancelled_exception(exc) or isinstance(exc, adaptive.ExtractionError):
                 raise
             debug["errors"].append({
                 "image_url": image_url,
@@ -17684,6 +17729,7 @@ def strip_leading_amount(value):
     return value.strip()
 
 
+@adaptive.track_extraction
 def extract_recipe_from_url(recipe_url, progress_callback=None):
     recipe_url = str(recipe_url or "").strip()
 
@@ -17760,7 +17806,8 @@ def extract_recipe_from_url(recipe_url, progress_callback=None):
             "sending webpage content to OpenAI API...",
             "No complete recipe card was found, so OpenAI is extracting from the page content.",
         )
-        response_text = send_prompt_to_openai(prompt_text)
+        with adaptive.job_hooks(progress=report):
+            response_text = adaptive.recipe_call(send_prompt_to_openai, prompt_text)
 
         raw_api_path = RAW_FOLDER / f"{safe_filename(recipe_url)}_API_RESPONSE.txt"
         raw_api_path.write_text(response_text, encoding="utf-8")
@@ -17783,6 +17830,8 @@ def extract_recipe_from_url(recipe_url, progress_callback=None):
         return build_extract_result(recipe_url, json_data, "openai")
 
     except Exception as exc:
+        if is_job_cancelled_exception(exc):
+            raise
         error_code, error_message = classify_vision_ai_exception(exc)
         openai_error_code, openai_error_param = get_openai_error_code_and_param(exc)
         print(

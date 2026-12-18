@@ -201,6 +201,8 @@
     top: calc(100% + 4px);
     left: 0;
     width: min(370px, 100%);
+    max-height: min(420px, 48dvh);
+    overflow-y: auto;
     box-sizing: border-box;
     background: #20313f;
     color: #dae6ef;
@@ -256,6 +258,65 @@
 #chatGptModelsSection [data-strategy-badge=lowest_viable] { background: #19334b; color: #9ed4ff; }
 #chatGptModelsSection [data-strategy-badge=highest_viable] { background: #352951; color: #ddc6ff; }
 #chatGptModelsSection [data-strategy-badge=stale] { background: #3f301b; color: #ffcd73; }
+#chatGptModelsSection .adaptive-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    margin-top: 9px;
+    font-size: 13px;
+    color: var(--model-muted);
+}
+#chatGptModelsSection .adaptive-counts b { color: var(--model-green); }
+#chatGptModelsSection .model-state { grid-template-columns: minmax(0, 1fr); }
+#chatGptModelsSection .adaptive-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    width: 100%;
+    justify-items: start;
+    padding-top: 6px;
+}
+#chatGptModelsSection :is(.adaptive-controls label, .proposed-fallback span) {
+    margin: 0;
+    color: var(--model-muted);
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 13px;
+    font-weight: 600;
+}
+#chatGptModelsSection .proposed-fallback { display: grid; gap: 5px; }
+#chatGptModelsSection :is([data-strategy-badge=smart_adaptive], [data-route-label]) {
+    color: #79dcff;
+    background: #10394f;
+    border-radius: 5px;
+    font-size: 12px;
+    padding: 4px 8px;
+    font-weight: 700;
+}
+#chatGptModelsSection :is([data-strategy-badge=smart_adaptive], [data-route-label])::before { content: "✧ "; }
+#chatGptModelsSection .adaptive-performance {
+    padding: 10px 14px;
+    border: 1px solid var(--model-line);
+    border-radius: 8px;
+    color: var(--app-text);
+    font-size: 14px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+#chatGptModelsSection .adaptive-performance summary { cursor: pointer; font-weight: 600; line-height: 1.6; }
+#chatGptModelsSection .adaptive-performance :is(p, dt) { color: var(--app-muted); font-size: 13px; }
+#chatGptModelsSection .adaptive-performance dl {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(min(134px, 100%), 1fr));
+}
+#chatGptModelsSection .adaptive-performance dd { margin: 4px 0; font-size: 18px; font-weight: 700; }
+#chatGptModelsSection .adaptive-performance a { display: block; color: var(--model-green); padding: 6px 0; }
+#chatGptModelsSection .adaptive-operation { margin-top: 8px; border-top: 1px solid var(--model-line); padding-top: 8px; }
+html[data-app-resolved-theme=light] #chatGptModelsSection :is([data-strategy-badge=smart_adaptive], [data-route-label]) {
+    background: #e1f5ff;
+    color: #085785;
+}
 html[data-app-resolved-theme=light] #chatGptModelsSection {
     --model-line: var(--app-border-strong);
     --model-muted: var(--app-muted);

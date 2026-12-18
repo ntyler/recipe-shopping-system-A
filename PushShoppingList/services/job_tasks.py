@@ -4673,16 +4673,19 @@ def run_doc_photo_import_job(job_id, payload):
             content_type=payload.get("content_type") or "",
         )
         ensure_not_cancelled(job_id)
-        if menu_extract:
-            update_job_progress(job_id, current_step="Extracting menu sections", progress_percent=25)
-            result = extract_menu_recipes_from_upload(uploaded)
-        else:
-            update_job_progress(job_id, current_step="Inferring ingredients", progress_percent=25)
-            result = extract_recipe_from_upload(
-                uploaded,
-                manual_description=manual_description,
-                upload_mode=upload_mode,
-            )
+        from PushShoppingList.services.adaptive_menu_service import job_hooks
+        with job_hooks(lambda message: update_job_progress(job_id, current_step=message),
+                       lambda: ensure_not_cancelled(job_id)):
+            if menu_extract:
+                update_job_progress(job_id, current_step="Extracting menu sections", progress_percent=25)
+                result = extract_menu_recipes_from_upload(uploaded)
+            else:
+                update_job_progress(job_id, current_step="Inferring ingredients", progress_percent=25)
+                result = extract_recipe_from_upload(
+                    uploaded,
+                    manual_description=manual_description,
+                    upload_mode=upload_mode,
+                )
 
     ensure_not_cancelled(job_id)
     update_job_progress(job_id, current_step="Creating recipe records", progress_percent=70)

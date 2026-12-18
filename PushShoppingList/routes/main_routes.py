@@ -3753,6 +3753,24 @@ def api_openai_usage_dashboard_route():
     })
 
 
+@main_bp.get("/admin/chatgpt-models/review/<operation>")
+def adaptive_review_download(operation):
+    from flask import send_file
+    from PushShoppingList.services.storage_service import user_data_root
+
+    user = current_public_user()
+    if not is_admin_user(user):
+        abort(403)
+    if not re.fullmatch(r"[0-9a-f]{32}", operation):
+        abort(404)
+    path = user_data_root(user["user_id"]) / "adaptive_review" / (operation + ".json")
+    if not path.is_file():
+        abort(404)
+    response = send_file(path, as_attachment=True, download_name="unverified-" + operation + ".json")
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @main_bp.route("/admin/chatgpt-models", methods=["POST"])
 def update_chatgpt_models_route():
     user = current_public_user()

@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 from PushShoppingList.services import master_data_url_service
 from PushShoppingList.services import openai_model_health as health
 from PushShoppingList.services import storage_service
+from PushShoppingList.services.file_lock_service import workspace_write_lock
 
 
 PACKAGE_DIR = Path(__file__).resolve().parent.parent
@@ -681,28 +683,30 @@ def model_choices_for_row(model_list, selected_model, show_advanced_models=False
     }
 
 
-def load_openai_model_overrides():
-    if not MODEL_OVERRIDES_FILE.exists():
-        return {}
-
+def model_configuration(strict=False):
+    """One snapshot for primary assignments and their optional adaptive fallbacks."""
     try:
-        payload = json.loads(MODEL_OVERRIDES_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+        data = json.loads(MODEL_OVERRIDES_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("models"), dict):
+            raise ValueError("Invalid model configuration")
+        models = clean_openai_model_mapping(data["models"])
+        routes = data.get("adaptive", {})
+        if not isinstance(routes, dict):
+            raise ValueError("Invalid adaptive routing")
+        if any(key not in models or key not in health.ADAPTIVE_FEATURES or not isinstance(value, str)
+               or not value.strip() for key, value in routes.items()):
+            raise ValueError("Invalid adaptive model pair")
+        return models, routes
+    except FileNotFoundError:
+        return {}, {}
+    except (OSError, ValueError):
+        if strict:
+            raise
+        return {}, {}
 
-    overrides = payload.get("models", {}) if isinstance(payload, dict) else {}
-    if not isinstance(overrides, dict):
-        return {}
 
-    allowed = {setting["env_var"] for setting in unique_model_settings()}
-    return {
-        env_var: model
-        for env_var, model in (
-            (str(key or "").strip(), normalize_model_name(value))
-            for key, value in overrides.items()
-        )
-        if env_var in allowed and model
-    }
+def load_openai_model_overrides():
+    return model_configuration()[0]
 
 
 def openai_model_overrides_signature():
@@ -729,12 +733,29 @@ def sync_openai_model_environment_from_overrides(force=False, clear_missing=Fals
     return True
 
 
-def save_openai_model_overrides(overrides):
-    MODEL_OVERRIDES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    MODEL_OVERRIDES_FILE.write_text(
-        json.dumps({"models": overrides}, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+def _atomic_replace(path, contents):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        temp_path = Path(temp.name)
+        try:
+            temp.write(contents)
+            temp.flush()
+            os.fsync(temp.fileno())
+        except Exception:
+            temp.close()
+            temp_path.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temp_path, path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def save_openai_model_overrides(overrides, adaptive=None):
+    data = {"models": overrides}
+    if adaptive:
+        data["adaptive"] = adaptive
+    _atomic_replace(MODEL_OVERRIDES_FILE, (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode())
 
 
 def batch_set_line_env_var(line):
@@ -809,7 +830,7 @@ def save_openai_model_local_env(models):
         kept_lines.extend(["", *openai_model_env_lines(clean_models)])
 
     LOCAL_ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
-    LOCAL_ENV_FILE.write_text("\n".join(kept_lines) + "\n", encoding="utf-8")
+    _atomic_replace(LOCAL_ENV_FILE, (os.linesep.join(kept_lines) + os.linesep).encode())
 
 
 def apply_openai_model_environment(models, clear_missing=True):
@@ -910,6 +931,11 @@ def _read_model(env_var, default_model, setting, overrides):
     return default_model, "default"
 
 
+def adaptive_metrics(user):
+    from PushShoppingList.services.adaptive_menu_service import performance
+    return performance(user.get("user_id")) if user.get("user_id") else {}
+
+
 def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_refresh=False,
                                       strategy=health.DEFAULT_STRATEGY):
     from PushShoppingList.services.user_account_service import is_admin_user
@@ -918,11 +944,11 @@ def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_re
         return {"is_admin": False, "rows": [], "messages": [], "errors": []}
     if strategy not in health.STRATEGIES:
         raise ValueError("Unknown recommendation strategy.")
-    overrides = load_openai_model_overrides()
+    overrides, routes = model_configuration()
     model_list = openai_model_list(force_refresh=force_refresh)
     available_models = model_list.get("models", [])
     profiles = {}
-    all_names = set(available_models)
+    all_names = set(available_models) | set(routes.values())
     settings = unique_model_settings()
     resolved = {setting["env_var"]: _read_model(setting["env_var"], setting["default_model"], setting, overrides)
                 for setting in settings}
@@ -961,6 +987,10 @@ def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_re
         for name, plan in plans.items():
             candidate, reason = health.recommendation(setting, name, checks, model)
             plan[env] = {"model": candidate, "reason": reason}
+        adaptive_choices = {}
+        if env in health.ADAPTIVE_FEATURES:
+            adaptive_choices = health.adaptive_choices(checks)
+            plans[health.ADAPTIVE][env] = health.adaptive_proposal(adaptive_choices)
         proposed = plans[strategy][env]
         choices = model_choices_for_row(
             [name for name in available_models if checks[name]["selectable"]
@@ -973,6 +1003,9 @@ def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_re
             "description": " ".join(descriptions),
             "model": model,
             "profile": kind,
+            "can_adapt": env in health.ADAPTIVE_FEATURES,
+            "adaptive_choices": adaptive_choices,
+            "fallback": routes.get(env, ""),
             "health": current,
             "model_groups": choices["groups"],
             "model_choices": [name for group in choices["groups"] for name in group["models"]],
@@ -1003,6 +1036,7 @@ def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_re
         "last_refreshed_display": model_list.get("last_refreshed_display", "Never"),
         "model_list_source": model_list.get("source", "Cached"),
         "strategies": health.STRATEGIES,
+        "adaptive_metrics": adaptive_metrics(user),
         "strategy": strategy,
         "plans": plans,
         "preference_key": hashlib.sha256(str(user.get("user_id") or user.get("email", "")).encode()).hexdigest()[:24],
@@ -1023,20 +1057,40 @@ def update_openai_model_settings_for_admin(user, form):
     if form.get("action") not in (None, "", "save"):
         return {"ok": False, "errors": ["Review your selections and use Save Models."]}
 
-    before = load_openai_model_overrides()
+    if any(key.startswith("adaptive_") and key[9:] not in health.ADAPTIVE_FEATURES for key in form):
+        return {"ok": False, "errors": ["Unknown adaptive feature."]}
+    catalog = openai_model_list()
+    try:
+        with workspace_write_lock("model-settings", timeout_seconds=5, lock_root=MODEL_OVERRIDES_FILE.parent):
+            return _save_model_form(form, catalog)
+    except (ValueError, OSError):
+        return {"ok": False, "errors": ["Could not safely update model settings. Reload and try again."]}
+
+
+def _save_model_form(form, catalog):
+    before, routes = model_configuration(strict=True)
     changes = {}
     errors = []
-    catalog = openai_model_list()
+    next_routes = routes.copy()
     for setting in unique_model_settings():
         env = setting["env_var"]
         key = f"model_{env}"
+        route_key = "adaptive_" + env
         if key not in form:
+            if route_key in form:
+                errors.append("A primary model is required.")
             continue
         raw = str(form[key]).strip()
         saved = _read_model(env, setting["default_model"], setting, before)[0]
         # Unchanged invalid assignments may be fixed incrementally. Never turn
         # a displayed fallback, environment value or default into an override.
-        if raw == saved:
+        previous = routes.get(env, "")
+        fallback = str(form.get(route_key, previous)).strip()
+        if ((previous or route_key in form) and
+                (form.get("original_fallback_" + env) != previous or form.get("original_" + env) != saved)):
+            errors.append("Menu routing changed in another session. Reload before saving.")
+            continue
+        if raw == saved and previous == fallback:
             continue
         if form.get("original_" + env, saved) != saved:
             errors.append(f"{setting['feature']} changed in another session. Reload before saving.")
@@ -1048,13 +1102,29 @@ def update_openai_model_settings_for_admin(user, form):
         if not check["selectable"] or (form.get("proposed_" + env) == "1" and check["status"] != "Supported"):
             errors.append(f"{setting['feature']} — {check['status']}. {check['reason']}")
             continue
+        if fallback:
+            checks = {name: health.assess(name, health.profile(setting), catalog) for name in (raw, fallback)}
+            if route_key not in form or fallback not in health.adaptive_choices(checks).get(raw, []):
+                errors.append("Choose a supported menu primary and a distinct, higher-capability fallback.")
+                continue
+            next_routes[env] = fallback
+        else:
+            next_routes.pop(env, None)
         changes[env] = raw
 
     if errors:
         return {"ok": False, "errors": errors}
     if changes:
         next_overrides = {**before, **changes}
+        previous_env = LOCAL_ENV_FILE.read_bytes() if LOCAL_ENV_FILE.exists() else None
         save_openai_model_local_env(next_overrides)
-        save_openai_model_overrides(next_overrides)
+        try:
+            save_openai_model_overrides(next_overrides, next_routes)
+        except OSError:
+            if previous_env is None:
+                LOCAL_ENV_FILE.unlink(missing_ok=True)
+            else:
+                _atomic_replace(LOCAL_ENV_FILE, previous_env)
+            raise
         sync_openai_model_environment_from_overrides(force=True)
     return {"ok": True, "errors": []}

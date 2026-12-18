@@ -112,10 +112,21 @@ def record_openai_usage(response, feature, model=None, metadata=None, user_id=No
     usage = extract_openai_usage(response)
     resolved_feature = str(feature or "openai-api").strip() or "openai-api"
     resolved_model = str(model or extract_response_model(response) or "").strip()
+    adaptive = isinstance(metadata, dict) and metadata.get("adaptiveOperation")
+    rates = None
+    if adaptive:
+        provider_usage = response.get("usage") if isinstance(response, dict) else getattr(response, "usage", None)
+        details = (provider_usage.get("prompt_tokens_details") if isinstance(provider_usage, dict)
+                   else getattr(provider_usage, "prompt_tokens_details", None))
+        cached = details.get("cached_tokens") if isinstance(details, dict) else getattr(details, "cached_tokens", None)
+        rates = adaptive_token_rates(resolved_model, response, usage, cached)
+        # Preserve configured account charges separately from provider cost estimates.
+        metadata = {**metadata, "cachedTokens": cached, "standardCostUsd": standard_token_cost(usage, rates)}
     billing_costs = estimate_openai_billing_costs(
         usage,
         model=resolved_model,
         feature=resolved_feature,
+        adaptive_rates=rates,
     )
 
     if not usage.get("total_tokens") and billing_costs.get("estimatedCostUsd") is None:
@@ -220,14 +231,48 @@ def estimate_usage_cost_usd(usage):
     return estimate_openai_billing_costs(usage).get("estimatedCostUsd")
 
 
-def estimate_openai_billing_costs(usage, model=None, feature=None):
+def adaptive_token_rates(model, response, usage, cached):
+    """Standard service USD per million tokens, verified 2026-12-17.
+    https://developers.openai.com/api/docs/models/gpt-5.4-mini
+    https://developers.openai.com/api/docs/models/gpt-5.5
+    """
+    from PushShoppingList.services import openai_model_health as health
+
+    tier = response.get("service_tier") if isinstance(response, dict) else getattr(response, "service_tier", None)
+    if tier not in (None, "default", "standard") or not isinstance(cached, int):
+        return None
+    family = health.BASE_MODELS.get(model, model)
+    if family == health.MINI:
+        return (0.75, 0.075, 4.50, cached)
+    if family == health.FULL:
+        if usage["prompt_tokens"] > 272000:
+            return (10.0, 1.0, 45.0, cached)
+        return (5.0, 0.50, 30.0, cached)
+    return None
+
+
+def standard_token_cost(usage, rates):
+    if not rates:
+        return None
+    input_rate, cache_rate, output_rate, cached = rates
+    tokens, output = usage["prompt_tokens"], usage["completion_tokens"]
+    if not 0 <= cached <= tokens or tokens + output <= 0:
+        return None
+    return round(((tokens - cached) * input_rate + cached * cache_rate + output * output_rate) / 1_000_000, 6)
+
+
+def estimate_openai_billing_costs(usage, model=None, feature=None, *, adaptive_rates=None):
     pricing = openai_pricing_config(model=model, feature=feature)
     input_rate = pricing.get("inputCostPer1MTokens")
     output_rate = pricing.get("outputCostPer1MTokens")
     fixed_feature_cost = pricing.get("fixedFeatureCostUsd")
     token_cost = None
 
-    if input_rate is not None and output_rate is not None:
+    if adaptive_rates and (input_rate is None or output_rate is None):
+        input_rate, _, output_rate, _ = adaptive_rates
+        pricing["pricingSource"] = "OpenAI standard rate estimate"
+        token_cost = standard_token_cost(usage, adaptive_rates)
+    elif input_rate is not None and output_rate is not None:
         token_cost = (
             (usage.get("prompt_tokens", 0) / 1_000_000) * input_rate
             + (usage.get("completion_tokens", 0) / 1_000_000) * output_rate
@@ -581,7 +626,8 @@ def openai_activity_counts(records):
 
         if feature in RECIPE_IMPORT_ACTIVITY_FEATURES:
             recipe_import_activity_count += 1
-        elif feature in RECIPE_IMPORT_FEATURES and record_type != APP_ACTIVITY_RECORD_TYPE:
+        elif (feature in RECIPE_IMPORT_FEATURES and record_type != APP_ACTIVITY_RECORD_TYPE
+              and (record.get("metadata") or {}).get("attempt") != "fallback"):
             legacy_recipe_import_count += 1
         elif feature in PRODUCT_SEARCH_FEATURES:
             counts["product_searches"] += 1

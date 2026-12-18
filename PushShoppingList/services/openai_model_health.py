@@ -15,11 +15,14 @@ FOCUSED = "gpt-6-luna"
 FLAGSHIP = "gpt-6.3-astra"
 DETAIL_IMAGE = "gpt-image-2.6-sunburst"
 
+ADAPTIVE = "smart_adaptive"
+ADAPTIVE_FEATURES = {"OPENAI_MENU_MODEL": "menu_extraction"}
 DEFAULT_STRATEGY = "recommended"
 STRATEGIES = {
     "lowest_viable": "Lowest Viable",
     DEFAULT_STRATEGY: "Recommended (Balanced)",
     "highest_viable": "Highest Viable",
+    ADAPTIVE: "Smart Adaptive",
 }
 
 # Exact retirement notices for missing models and older SDKs. Reviewed 2026-12-17.
@@ -146,6 +149,8 @@ def recommendation(setting, strategy, checks, active_model):
     """Compute one preview from this catalog, with no writes or provider calls."""
     if strategy not in STRATEGIES:
         raise ValueError("Unknown recommendation strategy.")
+    if strategy == ADAPTIVE:
+        strategy = DEFAULT_STRATEGY
     kind = profile(setting)
     order = ranked_families(setting, strategy)
     available = {name for name, check in checks.items()
@@ -192,6 +197,34 @@ def recommendation(setting, strategy, checks, active_model):
     else:
         reason = f"Full-size model for complex {PURPOSE[kind]}."
     return model, reason
+
+
+def adaptive_choices(checks):
+    """Menu URLs, images and files share this route. Every choice needs both modalities."""
+    def family(name):
+        return BASE_MODELS.get(name, name)
+
+    names = [name for name, check in checks.items()
+             if check["status"] == "Supported" and family(name) in QUALITY
+             and family(name) in COMPATIBLE["vision"] and family(name) in COMPATIBLE["structured"]]
+    # A snapshot of the same family cannot serve as an escalation.
+    return {primary: [other for other in names if QUALITY.index(family(other)) < QUALITY.index(family(primary))]
+            for primary in names}
+
+
+def adaptive_proposal(choices):
+    def preferred(names, family):
+        return family if family in names else max((n for n in names if BASE_MODELS.get(n) == family), default="")
+
+    primary = preferred(choices, MINI)
+    fallback = preferred(choices.get(primary, []), FULL)
+    # Never silently substitute a different cost tier for the preferred pair.
+    reason = "Retries once with a more capable model if menu extraction fails validation."
+    if not primary:
+        reason = "Preferred primary model is unavailable. Choose a supported model manually."
+    elif not fallback:
+        reason = "No verified fallback available. Choose a fixed model or configure another pair."
+    return {"model": primary, "fallback": fallback, "reason": reason, "adaptive": True}
 
 
 class RetiredModelError(ValueError):

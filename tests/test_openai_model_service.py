@@ -100,7 +100,7 @@ def test_dashboard_includes_all_openai_model_environment_variables(monkeypatch, 
     assert row_env_vars == EXPECTED_OPENAI_MODEL_ENV_VARS
     assert set(models.DEFAULT_RECOMMENDED_MODEL_BY_ENV) == EXPECTED_OPENAI_MODEL_ENV_VARS
     assert set(models.OPENAI_MODEL_USAGE_BY_ENV) == EXPECTED_OPENAI_MODEL_ENV_VARS
-    assert set(dashboard["plans"]) == {"lowest_viable", "recommended", "highest_viable"}
+    assert set(dashboard["plans"]) == {"lowest_viable", "recommended", "highest_viable", "smart_adaptive"}
     for plan in dashboard["plans"].values():
         assert set(plan) == EXPECTED_OPENAI_MODEL_ENV_VARS
         assert all(item["reason"] for item in plan.values())

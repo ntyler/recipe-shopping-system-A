@@ -75,6 +75,9 @@
                         Balances quality, speed, reliability and cost. Favors suitable replacements for deprecated models.
                         <strong>Highest Viable</strong>
                         Prioritizes capability and quality. Costs may increase.
+                        <strong>Smart Adaptive</strong>
+                        Starts with an efficient model and retries difficult imports once if validation fails.
+                        Fallback attempts may incur additional AI usage charges.
                         <p>Changing strategies only updates proposals. Your settings change after you apply a selection and save.</p>
                     </div>
                 </div>
@@ -96,6 +99,11 @@
                     <span><b data-total="matches"></b> Already matched</span>
                     <span><b data-total="missing"></b> No verified replacement</span>
                 </div>
+                <div class="adaptive-counts" data-adaptive-counts hidden>
+                    <span><b data-total="adaptive"></b> Adaptive</span>
+                    <span><b data-total="standard"></b> Standard</span>
+                    <span><b data-total="unpaired"></b> Missing fallback</span>
+                </div>
                 <p data-cost></p>
             </div>
         </div>
@@ -103,6 +111,43 @@
             <span></span>
             <button type="button" class="secondary" data-retry>Retry</button>
         </div>
+        {% set metrics = model_dashboard.adaptive_metrics %}
+        <details class="adaptive-performance">
+            <summary>Smart Adaptive Performance</summary>
+            {% if metrics %}
+                <p>Based on retained usage for your account. Estimates use OpenAI standard token rates in USD and exclude account fees.</p>
+                <dl>
+                    {% for name, value in metrics.stats.items() %}
+                    <div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>
+                    {% endfor %}
+                </dl>
+                {% if not metrics.priced %}<p>Cost estimate unavailable for one or more requests.</p>{% endif %}
+                <strong>Recent extractions</strong>
+                {% for op in metrics.recent %}
+                    <details class="adaptive-operation">
+                        <summary>{{ op.timestamp }} · {{ op.accepted or op.outcome }} · {{ op.milliseconds }} ms</summary>
+                        <p>{{ op.action }} · {{ op.operation }} · {{ op.outcome }}</p>
+                        {% for attempt in op.attempts %}
+                            <p>{{ attempt.role|capitalize }} · {{ attempt.model }} · {{ attempt.validation }} ·
+                               {{ attempt.milliseconds }} ms · {{ attempt.inputTokens|default("—") }} input /
+                               {{ attempt.cachedTokens if attempt.cachedTokens is defined and attempt.cachedTokens is not none else "—" }} cached / {{ attempt.outputTokens|default("—") }} output ·
+                               {{ "$%.6f"|format(attempt.cost) if attempt.cost is not none else "Cost estimate unavailable" }}</p>
+                            {% if attempt.explanation %}<p>{{ attempt.explanation }}</p>{% endif %}
+                        {% endfor %}
+                        {% if op.blocked %}<p>No verified fallback available</p>{% endif %}
+                        <p>Combined estimate · {{ "$%.6f"|format(op.cost) if op.cost is not none else "Cost estimate unavailable" }}</p>
+                    </details>
+                {% endfor %}
+                {% if metrics.drafts %}
+                    <p>Review unverified results below. The latest 20 drafts are kept separately from your recipes.</p>
+                    {% for op in metrics.drafts %}
+                        <a href="{{ url_for('main_bp.adaptive_review_download', operation=op.operation) }}">Download review draft · {{ op.timestamp }}</a>
+                    {% endfor %}
+                {% endif %}
+            {% else %}
+                <p>No adaptive imports recorded for your account yet. Apply a Smart Adaptive proposal and save to enable it.</p>
+            {% endif %}
+        </details>
         <div class="chatgpt-model-toolbar">
             <label class="chatgpt-model-advanced-toggle">
                 <input type="checkbox" name="show_advanced_models" value="1"
@@ -153,6 +198,10 @@
                                         data-key="{{ row.env_var }}" data-saved="{{ row.model }}"
                                         data-profile="{{ row.profile }}" data-proposed="{{ row.proposed_model }}"
                                         data-origin="{{ row.source }}"
+                                        {% if row.can_adapt %}
+                                        data-routing='{{ row.adaptive_choices|tojson }}'
+                                        data-saved-fallback="{{ row.fallback }}"
+                                        {% endif %}
                                         data-fallbacks='{{ row.get("fallback_env_vars", [])|tojson }}'>
                                     {% for model_group in row.model_groups %}
                                         <optgroup label="{{ model_group.label }}">
@@ -168,11 +217,26 @@
                                 <div id="status_{{ row.env_var }}" class="model-state" aria-live="polite">
                                     <span data-health="{{ row.health.status }}">{{ row.health.status }}</span>
                                     <small data-reason>{{ row.health.reason }}</small>
+                                    {% if row.can_adapt %}
+                                    <div class="adaptive-controls">
+                                        <label for="fallback_{{ row.env_var }}">Fallback for imports</label>
+                                        <select id="fallback_{{ row.env_var }}" data-fallback-for="{{ row.env_var }}"
+                                                aria-describedby="fallbackNote_{{ row.env_var }}"></select>
+                                        <span data-route-label hidden>Smart Adaptive</span>
+                                        <span data-fallback-health hidden></span>
+                                        <small id="fallbackNote_{{ row.env_var }}" data-fallback-note></small>
+                                    </div>
+                                    {% endif %}
                                     <small data-pending hidden></small>
                                 </div>
                             </td>
                             <td class="chatgpt-model-proposed">
                                 <code>{{ row.proposed_model or "No verified replacement available" }}</code>
+                                {% if row.can_adapt %}
+                                <div class="proposed-fallback" hidden data-proposed-fallback>
+                                    <span>Fallback</span><code></code>
+                                </div>
+                                {% endif %}
                                 <span data-strategy-badge>{{ model_dashboard.strategies[model_dashboard.strategy] }}</span>
                                 <small>Reason: {{ row.proposed_model_reason }}</small>
                                 <button type="button"

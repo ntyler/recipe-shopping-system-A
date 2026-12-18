@@ -35,9 +35,11 @@ def _lock_root():
 
 
 @contextlib.contextmanager
-def workspace_write_lock(name="imports", timeout_seconds=None):
+def workspace_write_lock(name="imports", timeout_seconds=None, *, lock_root=None):
     lock_name = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "-" for ch in str(name or "imports"))
-    lock_dir = _lock_root() / f"{lock_name}.lock"
+    root = _lock_root() if lock_root is None else Path(lock_root)
+    root.mkdir(parents=True, exist_ok=True)
+    lock_dir = root / f"{lock_name}.lock"
     owner_path = lock_dir / "owner.txt"
     timeout = _lock_timeout_seconds() if timeout_seconds is None else max(1, int(timeout_seconds))
     stale_after = _stale_lock_seconds()

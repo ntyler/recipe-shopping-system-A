@@ -37,6 +37,7 @@ from PushShoppingList.services.recipe_extract_service import upload_file_suffix
 from PushShoppingList.services.recipe_extract_service import upload_import_source_type
 from PushShoppingList.services.recipe_extract_service import upload_is_word_document
 from PushShoppingList.services.recipe_extract_service import upload_source_type_label
+from PushShoppingList.services import adaptive_menu_service as adaptive
 from PushShoppingList.services.openai_throttle_service import throttled_chat_completion
 from PushShoppingList.services.openai_usage_service import record_openai_usage
 
@@ -162,6 +163,9 @@ def send_menu_fact_prompt_to_openai(prompt_text, action_name="menu-fact-extracti
         f"[OpenAI] action={action_name} model={resolved_model} "
         f"model_source={model_source} temperature_included={temperature_included}"
     )
+    result = adaptive.complete(get_openai_client, payload, action_name, "facts", throttled_chat_completion)
+    if result:
+        return result.text
     response = throttled_chat_completion(
         get_openai_client(),
         payload,
@@ -434,6 +438,7 @@ def build_fact_result(
     }
 
 
+@adaptive.track_extraction
 def extract_menu_facts_from_url(menu_url):
     menu_url = str(menu_url or "").strip()
     if not menu_url:
@@ -524,6 +529,7 @@ def extract_menu_facts_from_url(menu_url):
     )
 
 
+@adaptive.track_extraction
 def extract_menu_facts_from_upload(file_storage):
     filename = Path(file_storage.filename or "uploaded-menu").name
     safe_name = f"{uuid.uuid4().hex}_{safe_filename(filename)}"
@@ -611,6 +617,7 @@ def extract_menu_facts_from_upload(file_storage):
             upload_path,
             mime_type,
             filename,
+            profile="facts",
         )
     else:
         return {

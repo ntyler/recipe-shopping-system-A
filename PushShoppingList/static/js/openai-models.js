@@ -5,9 +5,14 @@
     const all = selector => [...panel.querySelectorAll(selector)];
     const staged = new Map();
     const accepted = new Set();
+    const pendingFallbacks = new Map();
+    const adaptiveStrategy = 'smart_adaptive';
+    const fallbackFor = row => pendingFallbacks.get(row.key) ?? row.savedFallback;
+    const routeName = (model, fallback) => fallback ? model + ' → ' + fallback + ' (Smart Adaptive)' : model + ' (Fixed)';
     const strategyInput = () => find('[name=strategy]');
     const strategyName = () => strategyInput().selectedOptions[0].textContent.trim();
     const costAdvice = {
+        smart_adaptive: 'Retries difficult imports once if validation fails. Fallback attempts may incur additional AI usage charges.',
         lowest_viable: 'Prioritizes lower rates. Savings depend on your usage.',
         recommended: 'Balances quality and cost. Total cost depends on your usage.',
         highest_viable: 'Higher capability may increase operating costs.',
@@ -28,15 +33,24 @@
         const strategy = strategyInput().value;
         const plan = plans[strategy];
         for (const row of rows.values()) {
-            const {model, reason} = plan[row.key];
+            const {model, reason, fallback = '', adaptive = false} = plan[row.key];
+            row.proposedFallback = fallback;
+            row.adaptive = adaptive;
             row.proposed = model;
             row.select.dataset.proposed = model;
             const cell = row.element.querySelector('.chatgpt-model-proposed');
             cell.querySelector('code').textContent = model || 'No verified replacement available';
+            const pair = cell.querySelector('[data-proposed-fallback]');
+            if (pair) {
+                pair.hidden = !adaptive;
+                pair.querySelector('code').textContent = fallback || 'No verified fallback available';
+            }
             cell.querySelector('small').textContent = reason;
         }
         find('[data-summary-strategy]').textContent = strategyName();
-        find('[data-cost]').textContent = costAdvice[strategy] + ' Cost estimate unavailable.';
+        find('[data-adaptive-counts]').hidden = strategy !== adaptiveStrategy;
+        find('[data-cost]').textContent = costAdvice[strategy] +
+            (strategy === adaptiveStrategy ? '' : ' Cost estimate unavailable.');
         find('[data-cost]').classList.toggle('is-advisory', strategy === 'highest_viable');
     }
 
@@ -88,8 +102,11 @@
         return staged.get(fallbackKey(row, staged)) || row.saved;
     }
 
-    function stage(row, value, proposal = false) {
-        if (value === inherited(row)) staged.delete(row.key);
+    function stage(row, value, proposal = false, fallback = '') {
+        if (proposal) fallback = row.proposedFallback;
+        if (row.routing && fallback !== row.savedFallback) pendingFallbacks.set(row.key, fallback);
+        else pendingFallbacks.delete(row.key);
+        if (value === inherited(row) && !pendingFallbacks.has(row.key)) staged.delete(row.key);
         else staged.set(row.key, value);
         if (proposal && staged.has(row.key)) accepted.add(row.key);
         else accepted.delete(row.key);
@@ -110,22 +127,53 @@
         row.select.value = selected;
     }
 
+    function showRoute(row, primary) {
+        const selector = row.element.querySelector('[data-fallback-for]');
+        const value = fallbackFor(row);
+        const choices = row.routing[primary] || [];
+        const advanced = find('[name=show_advanced_models]').checked;
+        const visible = choices.filter(name => advanced || !row.checks[name].advanced);
+        if (value && !visible.includes(value)) visible.unshift(value);
+        selector.replaceChildren(new Option('Fixed · No fallback', ''),
+            ...visible.map(name => new Option(name, name)));
+        selector.value = value;
+        selector.disabled = !value && (!visible.length || stale);
+        const status = row.element.querySelector('[data-fallback-health]');
+        status.hidden = !value;
+        row.element.querySelector('[data-route-label]').hidden = !value;
+        const check = row.checks[value];
+        status.dataset.health = check?.status || 'Unavailable';
+        status.textContent = 'Fallback · ' + status.dataset.health;
+        row.element.querySelector('[data-fallback-note]').textContent = value
+            ? !choices.includes(value) ? 'Choose a supported pair or use fixed routing.'
+                : 'One validation retry may add AI charges. Changing the primary turns off the fallback.'
+            : visible.length ? 'Select a fallback to enable Smart Adaptive.' : 'No verified fallback available';
+        return value && !choices.includes(value) ? status.dataset.health === 'Supported' ? 'Incompatible' : status.dataset.health : '';
+    }
+
     function update(message = '') {
         const counts = {All: rows.size, Issues: 0};
         let pending = 0, invalid = false, visible = 0, replacements = 0, matches = 0;
+        let adaptive = 0, unpaired = 0;
         for (const row of rows.values()) {
             const {key, saved, element, proposed, select, checks} = row;
             const value = staged.get(key) || inherited(row);
-            const change = value !== saved;
+            const change = value !== saved || pendingFallbacks.has(key);
+            const fallbackIssue = row.routing ? showRoute(row, value) : '';
+            if (row.adaptive) {
+                if (row.proposedFallback && !stale) adaptive++;
+                else unpaired++;
+            }
             // A pending model may disappear from the catalog during refresh.
             if (!checks[value]) checks[value] = {status: 'Unavailable', reason: 'Missing from the refreshed list.'};
             const check = checks[value];
-            const issue = check.status !== 'Supported';
-            counts[check.status] = (counts[check.status] || 0) + 1;
+            const health = check.status === 'Supported' && fallbackIssue ? fallbackIssue : check.status;
+            const issue = health !== 'Supported';
+            counts[health] = (counts[health] || 0) + 1;
             if (issue) counts.Issues++;
             if (change) pending++;
-            if (change && (!check.selectable || (accepted.has(key) && issue))) invalid = true;
-            element.hidden = !(filter === 'All' || filter === check.status || (filter === 'Issues' && issue));
+            if (change && (fallbackIssue || (stale && fallbackFor(row)) || !check.selectable || (accepted.has(key) && issue))) invalid = true;
+            element.hidden = !(filter === 'All' || filter === health || (filter === 'Issues' && issue));
             if (!element.hidden) visible++;
             if (select.value !== value || !select.dataset.ready) {
                 options(row, value);
@@ -138,19 +186,23 @@
             element.querySelector('[data-reason]').textContent = check.reason;
             const note = element.querySelector('[data-pending]');
             note.hidden = !change;
-            note.textContent = change ? (staged.has(key) ? 'Pending' : 'Pending via fallback') + ' · Saved as ' + saved : '';
+            note.textContent = change ? (staged.has(key) ? 'Pending' : 'Pending via fallback') + ' · Saved as ' + (row.routing ? routeName(saved, row.savedFallback) : saved) : '';
             element.querySelector('[data-source]').textContent = 'Source: ' + (staged.has(key) ? 'pending override' : row.origin);
             const temperature = element.querySelector('[data-temperature]');
             if (temperature) temperature.textContent = 'Temperature: ' + (check.temperature ? 'yes' : 'no');
             const use = element.querySelector('.chatgpt-model-use-proposed-btn');
             const strategyBadge = element.querySelector('[data-strategy-badge]');
-            strategyBadge.dataset.strategyBadge = stale ? 'stale' : strategyInput().value;
-            strategyBadge.textContent = stale ? 'Unverified' : strategyName();
-            const valid = !stale && checks[proposed]?.status === 'Supported';
-            use.disabled = !valid || value === proposed;
+            const standard = strategyInput().value === adaptiveStrategy && !row.adaptive;
+            strategyBadge.dataset.strategyBadge = stale ? 'stale' : standard ? 'recommended' : strategyInput().value;
+            strategyBadge.textContent = stale ? 'Unverified' : standard ? 'Standard · Balanced' : strategyName();
+            strategyBadge.title = row.adaptive ? costAdvice.smart_adaptive : '';
+            const valid = !stale && checks[proposed]?.status === 'Supported' &&
+                (!row.adaptive || row.routing[proposed]?.includes(row.proposedFallback));
+            const same = value === proposed && fallbackFor(row) === row.proposedFallback;
+            use.disabled = !valid || same;
             use.textContent = stale ? 'Refresh required' : !valid ? 'No replacement'
-                : value === proposed ? '✓ Matches Recommendation' : 'Use Proposed Model';
-            if (valid && value === proposed) matches++;
+                : same ? '✓ Matches Recommendation' : row.adaptive ? 'Use Proposed Models' : 'Use Proposed Model';
+            if (valid && same) matches++;
             if (!use.disabled) replacements++;
         }
         for (const button of all('[data-filter]')) {
@@ -158,7 +210,7 @@
             button.setAttribute('aria-pressed', String(name === filter));
             button.querySelector('b').textContent = counts[name] || 0;
         }
-        const totals = {evaluated: rows.size, changes: replacements, matches, missing: rows.size - replacements - matches};
+        const totals = {adaptive, unpaired, standard: rows.size - adaptive - unpaired, evaluated: rows.size, changes: replacements, matches, missing: rows.size - replacements - matches};
         for (const counter of all('[data-total]')) counter.textContent = totals[counter.dataset.total];
         find('[data-empty]').hidden = visible > 0;
         find('[data-bulk]').disabled = replacements === 0;
@@ -187,11 +239,12 @@
         const profiles = JSON.parse(find('[data-model-health]').textContent);
         rows = new Map();
         for (const select of all('select[data-key]')) {
-            const {key, saved, proposed, profile, origin, fallbacks} = select.dataset;
+            const {key, saved, proposed, profile, origin, fallbacks, routing, savedFallback = ''} = select.dataset;
             const element = select.closest('tr');
-            rows.set(key, {key, saved, proposed, select, element, origin, checks: profiles[profile],
+            rows.set(key, {key, saved, proposed, select, element, origin, routing: routing && JSON.parse(routing), savedFallback, checks: profiles[profile],
                 fallbacks: JSON.parse(fallbacks), feature: element.querySelector('strong').textContent});
-            if (staged.get(key) === saved) {
+            if (staged.get(key) === saved && fallbackFor(rows.get(key)) === savedFallback) {
+                pendingFallbacks.delete(key);
                 staged.delete(key);
                 accepted.delete(key);
             }
@@ -234,15 +287,19 @@
             const {key, select, proposed, element, checks, feature} = row;
             if (element.querySelector('.chatgpt-model-use-proposed-btn').disabled) continue;
             const label = document.createElement('label');
-            const status = checks[select.value].status;
+            const status = checks[select.value].status === 'Supported' && fallbackFor(row) &&
+                !row.routing[select.value]?.includes(fallbackFor(row)) ? 'Fallback issue' : checks[select.value].status;
             const box = Object.assign(document.createElement('input'), {type: 'checkbox', value: key, checked: status !== 'Supported'});
             const detail = document.createElement('span');
             const fallback = rows.get(fallbackKey(row, rows));
             const follows = fallback && !staged.has(key) && (row.origin === 'default' || row.origin.startsWith('fallback: '));
             detail.append(Object.assign(document.createElement('strong'), {textContent: feature + ' · ' + status}),
-                document.createTextNode(select.value + ' → ' + proposed),
+                document.createTextNode(row.routing
+                    ? routeName(select.value, fallbackFor(row)) + ' → ' + routeName(proposed, row.proposedFallback)
+                    : select.value + ' → ' + proposed),
                 Object.assign(document.createElement('small'), {textContent:
                     element.querySelector('.chatgpt-model-proposed small').textContent +
+                    (fallbackFor(row) && !row.adaptive ? ' This will disable Smart Adaptive.' : '') +
                     (follows ? ' Inherits changes to ' + fallback.feature + '.' : '')}));
             label.append(box, detail);
             list.append(label);
@@ -254,7 +311,13 @@
     panel.addEventListener('change', event => {
         const target = event.target;
         if (target.matches('select[data-key]')) {
-            stage(rows.get(target.dataset.key), target.value);
+            const row = rows.get(target.dataset.key);
+            const disabled = Boolean(fallbackFor(row));
+            stage(row, target.value);
+            update(disabled ? 'Primary changed. Fallback turned off pending save.' : '');
+        } else if (target.matches('[data-fallback-for]')) {
+            const row = rows.get(target.dataset.fallbackFor);
+            stage(row, row.select.value, false, target.value);
             update();
         } else if (target.name === 'strategy') {
             preference(target.value);
@@ -263,6 +326,7 @@
             if (stale) requestAction('check_health');
         } else if (target.name === 'show_advanced_models') {
             for (const row of rows.values()) options(row, row.select.value);
+            update();
         } else if (target.closest('[data-review]')) {
             if (target.matches('[data-select-all]')) {
                 for (const box of all('[data-choices] input')) {
@@ -282,6 +346,7 @@
             update();
         } else if (button.matches('[data-undo]')) {
             staged.clear();
+            pendingFallbacks.clear();
             accepted.clear();
             update('Pending changes discarded');
         } else if (button.matches('.chatgpt-model-use-proposed-btn')) {
@@ -337,6 +402,11 @@
             for (const [key, value] of staged) {
                 data.set('model_' + key, value);
                 data.set('original_' + key, rows.get(key).saved);
+                const row = rows.get(key);
+                if (row.routing) {
+                    data.set('adaptive_' + key, fallbackFor(row));
+                    data.set('original_fallback_' + key, row.savedFallback);
+                }
                 if (accepted.has(key)) data.set('proposed_' + key, '1');
             }
         }
@@ -360,11 +430,23 @@
                 const warning = fresh.querySelector('.chatgpt-model-message.warning');
                 throw new Error(warning?.textContent || 'Could not verify the model list.');
             }
+            if (!saving) {
+                for (const select of fresh.querySelectorAll('select[data-key]')) {
+                    const {key, saved, savedFallback = ''} = select.dataset;
+                    const previous = rows.get(key);
+                    if (staged.has(key) && (saved !== previous.saved || savedFallback !== previous.savedFallback)) {
+                        throw new Error('Another session changed these models. Reload before saving.');
+                    }
+                }
+            }
             if (saving) {
                 staged.clear();
+                pendingFallbacks.clear();
                 accepted.clear();
             }
+            const expanded = find('.adaptive-performance').open;
             panel.replaceChildren(...fresh.childNodes);
+            find('.adaptive-performance').open = expanded;
             initialize('', strategy);
             find('[data-progress]').textContent = saving ? 'Models saved' : refreshing
                 ? 'Recommendations updated for ' + rows.size + ' features.' : 'Models checked';
