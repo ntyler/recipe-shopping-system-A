@@ -5,7 +5,7 @@ function createDietaryDraft(data) {
     const checks = createDietaryChecks(data);
     const originalTerms = new Map();
     const signature = p=>JSON.stringify([p.name,p.kind,[...p.rule_ids].sort()]);
-    function unpack(food, meta, approved = [], consent = {}) {
+    function unpack(food, meta, approved = [], consent = {}, pinned = []) {
         const entries = {};
         for (const [key,rows] of Object.entries(meta.rows)) rows.forEach((row,i)=>{
             const {label,terms} = food[key][i];
@@ -16,7 +16,9 @@ function createDietaryDraft(data) {
         const profiles = meta.profiles;
         const permissions = {...consent};
         for (const p of profiles) if (approved.includes(p.id)) permissions[p.id] = signature(p);
-        return {entries,profiles,consent:permissions};
+        // Manual additions carry their order through history and tool previews only.
+        // Tool results can remove rules or return them in category order.
+        return {entries,profiles,consent:permissions,pinned:pinned.filter(id=>entries[id])};
     }
     const initial = unpack(data.food_rules,data.dietary);
     let history = createEditHistory(initial);
@@ -52,7 +54,7 @@ function createDietaryDraft(data) {
     function add(key, profile) {
         const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
         const row = {id,origin:"manual",label:"",terms:"",key,independent:!profile};
-        history.record({...state(),entries:{...state().entries,[id]:row},
+        history.record({...state(),entries:{...state().entries,[id]:row},pinned:[id,...state().pinned],
             profiles:profile ? links(id,[profile]) : state().profiles},"Add rule");
         return id;
     }
@@ -69,7 +71,7 @@ function createDietaryDraft(data) {
     function remove(id) {
         const entries = {...state().entries};
         delete entries[id];
-        history.record({...state(),entries,profiles:links(id,[])},"Delete rule");
+        history.record({...state(),entries,profiles:links(id,[]),pinned:state().pinned.filter(rid=>rid!==id)},"Delete rule");
     }
     function snapshot(raw = false) {
         const empty = ()=>Object.fromEntries(["require","avoid","review","prefer"].map(k=>[k,[]]));
@@ -83,7 +85,7 @@ function createDietaryDraft(data) {
         return {food_rules,dietary:{revision,rows,profiles:raw ? structuredClone(profiles) : profiles}};
     }
     function apply(food,meta,approved,label) {
-        const next = unpack(food,meta,approved,state().consent);
+        const next = unpack(food,meta,approved,state().consent,state().pinned);
         if (!equal(state(),next)) history.record(next,label);
     }
     function confirmations(body) {

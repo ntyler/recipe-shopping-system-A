@@ -370,6 +370,32 @@
 }
 #rulesCard .fd-table tr[data-rid]:is(:hover,:focus-within) { background: var(--app-hover-bg); }
 #rulesCard .fd-table tr.fd-changed { box-shadow: inset 3px 0 var(--app-primary); background: var(--app-primary-soft); }
+#rulesCard .fd-table tr[data-pinned][data-rid],
+#rulesCard .fd-table tr.fd-just-saved[data-rid] {
+    background: var(--app-primary-soft);
+    box-shadow: inset 3px 0 var(--app-primary);
+    scroll-margin-block: calc(var(--fd-draft-height, 0px) + 60px) 12px;
+}
+#rulesCard .fd-table tr.fd-just-saved[data-rid] {
+    background: color-mix(in srgb, var(--app-primary) 24%, var(--app-surface));
+}
+#rulesCard .fd-table [data-pinned] .fd-profile-field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+#rulesCard .fd-table [data-pinned] textarea::placeholder { color: var(--app-muted); opacity: 1; }
+#rulesCard .fd-table .fd-new {
+    flex: none;
+    color: var(--app-primary-hover);
+    background: var(--app-surface);
+    border: 1px solid var(--app-primary);
+    border-radius: 5px;
+    padding: 2px 5px;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: .04em;
+}
 #rulesCard .dp-private .fd-table :is(button[data-assign],textarea,select) {
     display: block;
     scroll-margin-block: calc(var(--fd-draft-height, 0px) + 60px) 10px;
@@ -469,6 +495,16 @@
     background: var(--account-button-hover);
 }
 @container (min-width: 511px) and (max-width: 910px) {
+    #rulesCard .fd-table [data-pinned] .fd-profile-field { position: relative; }
+    #rulesCard .fd-table .fd-new {
+        position: absolute;
+        top: -6px;
+        left: 7px;
+        line-height: 1.1;
+        padding: 0 4px;
+        font-size: 9px;
+        pointer-events: none;
+    }
     #rulesCard .fd-table th, #rulesCard .fd-table td { padding-inline: 3px; }
     #rulesCard .fd-table th[data-column=key] { width: 96px; }
     #rulesCard .fd-table th[data-column=actions] { width: 68px; font-size: 12px; }
@@ -483,6 +519,8 @@
     #rulesCard .dp-private .fd-table :is(button[data-assign],textarea,select) { padding-inline: 4px; font-size: 13px; }
 }
 @container (max-width: 510px) {
+    #rulesCard .fd-table [data-pinned] td[data-column=profile] { position: relative; }
+    #rulesCard .fd-table .fd-new { position: absolute; top: -1px; left: 96px; padding-block: 0; }
     #rulesCard .fd-table table, #rulesCard .fd-table tbody, #rulesCard .fd-table .fd-extra { display: block; }
     #rulesCard .fd-table thead { display: none; }
     #rulesCard .fd-table tr[data-rid] {

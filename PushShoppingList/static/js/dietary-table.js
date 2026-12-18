@@ -5,7 +5,10 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
     const columns = {profile:"Dietary Profile",label:"Food Restriction",terms:"Matching Terms",key:"Rule Type",independent:"Independent"};
     const independentHelp = "Checked rules stay active even when their profiles are disabled. Unchecked rules need an enabled linked profile.";
     const collator = new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
-    let typing;
+    let typing, interacted;
+    const touched = new Set();
+    const missing = (r,key)=>key==="label" ? !r.label.trim() : !r.terms.length;
+    const invalid = (r,key)=>missing(r,key) && (!r.pin || touched.has(r.id+key));
     const profileText = r=>r.owners.map(p=>p.name).join(", ") || "Independent";
     const warning = r=>r.conflict.length ? "Conflict" : r.duplicate.length ? "Possible duplicate" : "";
     const trash = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
@@ -16,17 +19,20 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
         const uid = group+"-"+r.id;
         const fresh = !draft.initial.entries[r.id];
         const cell = (field,content)=>`<td data-column="${field}" data-caption="${columns[field]}">${content}</td>`;
-        const input = (field,bad)=>cell(field,`<textarea rows="1" autocomplete="off" required data-cell="${field}"
+        const input = field=>cell(field,`<textarea rows="1" autocomplete="off" required data-cell="${field}"
             ${field==="terms"?'title="Separate matching terms with commas or line breaks."':""}
-            aria-label="${columns[field]} for ${name}" aria-invalid="${bad}" placeholder="${columns[field]}">${esc(entry[field])}</textarea>`);
+            ${r.pin && field==="label" ? 'aria-describedby="fd-new-'+uid+'"' : ""}
+            aria-label="${columns[field]} for ${name}" aria-invalid="${invalid(r,field)}" placeholder="${columns[field]}">${esc(entry[field])}</textarea>`);
         const remove = fresh ? "Cancel new rule" : "Delete rule";
-        return `<tr data-rid="${r.id}" class="fd-rule ${changes.has(r.id)?"fd-changed":""}" ${fresh?"data-new":""}>
-            ${cell("profile",`<button type="button" data-assign aria-expanded="false" aria-controls="fdProfileChoices"
+        return `<tr data-rid="${r.id}" class="fd-rule ${changes.has(r.id)?"fd-changed":""}" ${fresh?"data-new":""} ${r.pin?"data-pinned":""}>
+            ${cell("profile",`<div class="fd-profile-field">
+                ${r.pin ? '<span class="fd-new" id="fd-new-'+uid+'">NEW</span>' : ""}
+                <button type="button" data-assign aria-expanded="false" aria-controls="fdProfileChoices"
                 aria-label="Dietary profiles for ${name}" aria-describedby="fd-owners-${uid}"><span id="fd-owners-${uid}">${esc(profileText(r))}</span>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></button>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></button></div>
                 <small data-inactive ${r.active?"hidden":""}>Inactive</small>`)}
-            ${input("label",!entry.label.trim())}
-            ${input("terms",!r.terms.length)}
+            ${input("label")}
+            ${input("terms")}
             ${cell("key",`<select data-cell="key" data-category="${r.key}" aria-label="Rule type for ${name}">
                 ${Object.entries(titles).map(([key,title])=>`<option value="${key}" ${r.key===key?"selected":""}>${title}</option>`).join("")}
                 </select><small class="fd-warn" ${warning(r)?"":"hidden"}>${warning(r)}</small>`)}
@@ -41,7 +47,8 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
         if (!items.length) return "";
         const {field,asc} = draft.sort || (group==="table" ? {field:"profile",asc:true} : {});
         const value = r=>field==="profile" ? profileText(r) : field==="key" ? titles[r.key] : String(draft.state().entries[r.id][field]);
-        if (field) items.sort((a,b)=>collator.compare(value(a),value(b))*(asc?1:-1));
+        if (field || draft.state().pinned.length) items.sort((a,b)=>
+            (b.pin || 0)-(a.pin || 0) || (field ? collator.compare(value(a),value(b))*(asc?1:-1) : 0));
         return `<table aria-label="Editable food restrictions">
             <thead><tr>${Object.entries(columns).map(([key,name])=>
                 `<th scope="col" data-column="${key}" aria-sort="${field===key?(asc?"ascending":"descending"):"none"}">
@@ -82,6 +89,28 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
         row.querySelector(".fd-more").setAttribute("aria-label","Actions for "+label);
     }
     list.addEventListener("focusin",()=>{typing={};},{signal});
+    // Autofocus on Add Rule alone is not an attempt to fill out a field.
+    for (const event of ["pointerdown","keydown"]) list.addEventListener(event,e=>{
+        if (e.target.matches("textarea[data-cell]")) interacted=e.target;
+    },{signal});
+    list.addEventListener("focusout",event=>{
+        const field=event.target;
+        if (field!==interacted) return;
+        interacted=null;
+        const row=field.closest("tr[data-pinned]");
+        if (!row) return;
+        const id=row.dataset.rid, key=field.dataset.cell;
+        touched.add(id+key);
+        const bad=key==="label" ? !field.value.trim() : !splitFoodRestrictionTerms(field.value).length;
+        for (const copy of list.querySelectorAll(`tr[data-rid="${id}"] [data-cell="${key}"]`))
+            copy.setAttribute("aria-invalid",String(bad));
+    },{signal});
+    function showMissing(rules) {
+        for (const r of rules) for (const key of ["label","terms"]) {
+            if (missing(r,key)) touched.add(r.id+key);
+        }
+        render(null,true);
+    }
     list.addEventListener("input",event=>{
         const field = event.target, key = field.dataset.cell;
         if (!key) return;
@@ -99,6 +128,7 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
             return;
         }
         // Do not replace the input or move the caret while a user is typing.
+        interacted=field;
         const {byId,changes} = refresh();
         const changed = byId.get(id);
         const areas = [];
@@ -106,7 +136,7 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
             const area = copy.querySelector(`[data-cell="${key}"]`);
             if (field!==area) area.value=value;
             areas.push(area);
-            area.setAttribute("aria-invalid",String(key==="label" ? !value.trim() : !changed.terms.length));
+            area.setAttribute("aria-invalid",String(invalid(changed,key)));
             copy.classList.toggle("fd-changed",changes.has(id));
             if (key==="label") labelControls(copy,value.trim() || "unnamed rule");
         }
@@ -199,5 +229,5 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
     window.addEventListener("resize",hidePicker,{signal});
     document.addEventListener("scroll",hidePicker,{capture:true,signal});
 
-    return {html,resize,showDetails,assign};
+    return {html,resize,showDetails,assign,showMissing};
 }

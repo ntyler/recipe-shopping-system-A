@@ -81,11 +81,13 @@ const {screens,size,tableCase,workspace} = JSON.parse(fs.readFileSync(0,"utf8"))
             const toolbar = find(".fd-tools");
             await search.fill("organic");
             await toolbar.locator("[data-add-rule]").click();
-            assert.equal(await search.inputValue(),"");
+            assert.equal(await search.inputValue(),"organic");
+            assert.match(await find(".fd-result").innerText(),/1 new rule shown outside filters/);
             assert.equal(await newRow.locator("[data-cell=key]").inputValue(),"review");
             assert.ok(await newRow.locator("[data-cell=independent]").isChecked());
             assert.ok(await command("save").isDisabled());
             await newRow.locator("[data-delete]").click();
+            await clear();
             await find("[data-filter=profile]").selectOption({label:"Additives"});
             await category("types");
             await find("[data-group=avoid] [data-add-rule]").click();
@@ -422,7 +424,7 @@ const {screens,size,tableCase,workspace} = JSON.parse(fs.readFileSync(0,"utf8"))
         await category("types");
         for (const [label,terms] of [["Exclude organic","organic"],["Skip nitrates","nitrates, sodium nitrate, nitrate"]]) {
             await find("[data-add-rule=avoid]").click();
-            const row=find("[data-group=avoid] tr[data-new]").last();
+            const row=find("[data-group=avoid] tr[data-new]").first();
             await row.locator("[data-cell=label]").fill(label);
             await row.locator("[data-cell=terms]").fill(terms);
         }

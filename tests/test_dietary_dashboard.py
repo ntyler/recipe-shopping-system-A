@@ -10,6 +10,24 @@ from test_ingredient_image_lightbox import run_browser
 from test_rules_editor import rules_app
 
 
+def test_pinned_rule_drafts(rules_app, client):
+    doc = draft(client)
+    rows = doc["dietary"]["rows"]
+    additives = add_profile(doc, rows["avoid"][0]["id"], "Additives", "Dietary preference")
+    add_profile(doc, rows["require"][0]["id"], "Organic", "Dietary preference")
+    assert save(client, doc).status_code == 200
+    script = Path(__file__).with_name("browser") / "dietary_pinned.cjs"
+    result = run_browser(rules_app, script.read_text(encoding="utf8"),
+                         {"screens": os.getenv("RULES_QA"), "profile": additives["id"]})
+    assert result["errors"] == []
+    saved = draft(client)
+    assert saved["food_rules"]["prefer"] == [dict(label="Whole grains", terms=["whole wheat", "oats"])]
+    assert saved["food_rules"]["review"] == [dict(label="Check color", terms=["red 40"])]
+    assert saved["dietary"]["rows"]["prefer"] == [dict(id=result["first"], independent=False, origin="manual")]
+    assert saved["dietary"]["rows"]["review"] == [dict(id=result["second"], independent=True, origin="manual")]
+    assert result["first"] in saved["dietary"]["profiles"][0]["rule_ids"]
+
+
 def test_editable_food_table(rules_app, client):
     doc = draft(client)
     rid = doc["dietary"]["rows"]["avoid"][0]["id"]
