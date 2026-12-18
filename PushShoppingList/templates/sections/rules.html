@@ -1,25 +1,15 @@
-{% macro rules_header(key, title, impact, detail) -%}
-    <div class="rules-group-header">
-        <h3>{{ title }}</h3>
-        {% if key == "food_restrictions" and dietary %}
-        {% set eligible = food_rules.values() | map('length') | sum %}
-        {% set help = "Analyze your existing food restriction rules and suggest dietary profiles to organize them. Review and approve all changes before saving." if eligible else "Add a food restriction rule before organizing profiles." %}
-        <span class="organize-trigger" data-dp-tip="organizer" aria-description="{{ help }}" {% if not eligible %}tabindex="0"{% endif %}>
-            <button type="button" class="rules-edit-btn" data-profile-command="organize" aria-haspopup="dialog"
-                    aria-description="{{ help }}" {% if not eligible %}disabled{% endif %}>
-                <span aria-hidden="true">✧</span> Organize Rules with AI
-            </button>
-        </span>
-        {% endif %}
+{% macro rules_edit(key, title) -%}
         <button type="button" class="rules-edit-btn" data-rules-edit="{{ key }}"
                 aria-label="Edit rules for {{ title }}" aria-haspopup="dialog" aria-controls="rulesEditorModal">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4 4 4M4 20l4-1L21 6l-4-4L4 15z"/></svg>
             Edit Rules
         </button>
+{%- endmacro %}
+{% macro rules_header(key, title, impact, detail) -%}
+    <div class="rules-group-header">
+        <h3>{{ title }}</h3>
+        {{ rules_edit(key, title) }}
     </div>
-    {% if key == "food_restrictions" and dietary %}
-    <p class="dp-intro">Organize food restrictions by dietary goal, health concern or personal preference. Manage related rules together.</p>
-    {% endif %}
     <details class="rules-impact">
         <summary><span aria-hidden="true">i</span>{{ impact }}</summary>
         <p>{{ detail }}</p>
@@ -102,12 +92,12 @@
                 </ul>
             </section>
 
-            <section class="rules-group">
-                {{ rules_header("food_restrictions", "Food Restriction Rules", "Applied automatically",
-                                "Required and Avoid affect eligibility. Review flags products. Prefer improves their ranking. Check incomplete labels before buying.") }}
+            <section class="rules-group food-dashboard">
+                {% set impact = "Required and Avoid affect eligibility. Review flags products. Prefer improves their ranking. Check incomplete labels before buying." %}
                 {% if dietary %}
                     {% include "sections/dietary_profiles.html" %}
                 {% else %}
+                {{ rules_header("food_restrictions", "Food Restriction Rules", "Applied automatically", impact) }}
                 {% for key, name in [("require", "Required"), ("avoid", "Avoid"), ("review", "Review"), ("prefer", "Prefer")] %}
                     <div class="rules-subgroup">
                         <div class="rules-subtitle" data-category="{{ key }}">{{ name }}</div>
@@ -137,6 +127,9 @@
             "rules_display": rules_display,
             "food_rules": food_rules,
             "dietary": dietary | default(none),
+            "active_rules": active_rules | default([]) | list,
+            "profile_guidance": profile_guidance | default({}),
+            "rule_origins": rule_origins | default({}),
             "dietary_kinds": dietary_kinds | default({}),
         } | tojson }}
     </script>

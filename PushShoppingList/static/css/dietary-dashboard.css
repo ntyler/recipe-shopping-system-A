@@ -1,0 +1,314 @@
+/* Sizes follow the settings pane, including when the application sidebar changes. */
+#rulesCard .food-dashboard {
+    --fd-columns: minmax(0, 1.65fr) minmax(112px, .75fr) minmax(70px, .45fr) minmax(0, 1.4fr);
+    --fd-indent: 28px;
+    --fd-menu-space: 44px;
+}
+#rulesCard .dp-private [hidden] { display: none; }
+#rulesCard .fd-heading, #rulesCard .fd-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+#rulesCard .fd-heading { justify-content: space-between; margin-bottom: 16px; gap: 12px; }
+#rulesCard .fd-heading > div:first-child { flex: 1 1 425px; }
+#rulesCard .fd-heading h3 { font-size: 19px; flex: initial; }
+#rulesCard .fd-heading p { margin: 0; color: var(--app-muted); }
+#rulesCard .fd-heading .dp-popover { margin: 0; font-size: 14px; }
+#rulesCard .fd-heading .dp-popover p { margin: 6px 0 12px; }
+#rulesCard .fd-heading .dp-popover p:last-child { margin-bottom: 0; }
+#rulesCard .fd-heading .dp-info { height: 30px; }
+#rulesCard .fd-heading [data-profile-command=new] {
+    background: transparent;
+    color: var(--app-text);
+    border-color: var(--app-border-strong);
+}
+#rulesCard .fd-heading [data-rules-edit] {
+    background: var(--account-button);
+    color: var(--account-on-button);
+    border-color: transparent;
+}
+#rulesCard .fd-heading [data-rules-edit]:hover { background: var(--account-button-hover); }
+#rulesCard .dp-private button:disabled { opacity: .55; cursor: default; }
+#rulesCard .dp-private :is(.fd-stats,.fd-alerts,.dp-toolbar,.fd-filters,.fd-list,.fd-menu) button:where(:not(.dp-tag)) {
+    box-sizing: border-box;
+    width: auto;
+    min-width: 0;
+    min-height: 36px;
+    border-radius: 6px;
+    box-shadow: none;
+    border: 1px solid var(--app-border-strong);
+    color: var(--app-text);
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: normal;
+    padding: 6px 12px;
+    margin: 0;
+}
+#rulesCard .dp-private :is(.fd-stats,.fd-alerts,.dp-toolbar,.fd-filters,.fd-list,.fd-menu) button:enabled:hover,
+#rulesCard .fd-heading [data-profile-command=new]:hover {
+    background: var(--app-hover-bg);
+    color: var(--app-primary-hover);
+    border-color: var(--app-primary);
+}
+#rulesCard .dp-private :is(button,select):focus-visible { outline: 2px solid var(--app-focus); outline-offset: -2px; }
+
+#rulesCard .fd-stats {
+    display: grid;
+    grid-template-columns: repeat(8,minmax(0,1fr));
+    gap: 1px;
+    margin-bottom: 16px;
+    border: var(--rule-border);
+    border-radius: 9px;
+    background: var(--app-border);
+    overflow: hidden;
+}
+#rulesCard .dp-private .fd-stats button[data-metric] {
+    display: grid;
+    align-content: start;
+    justify-items: center;
+    padding: 10px 3px;
+    color: var(--app-text-soft);
+    background: var(--app-surface);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    border: 0;
+    border-radius: 0;
+    line-height: 1.45;
+    gap: 2px;
+}
+#rulesCard .dp-private .fd-stats button[data-metric]:hover { background: var(--app-primary-soft); }
+#rulesCard .fd-stats b { font-size: 22px; line-height: 1.2; font-weight: 750; }
+#rulesCard .fd-stats b:is([data-category=active],[data-category=profiles],[data-category=independent],[data-category=conflict]) {
+    color: var(--app-text-strong);
+}
+#rulesCard .fd-list .fd-warn, #rulesCard .dp-private .fd-stats b.fd-warn { color: var(--app-warning); }
+#rulesCard .fd-alerts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 24px;
+    padding: 5px 12px;
+    margin: 0 0 14px;
+    color: var(--app-warning);
+    background: var(--app-warning-soft);
+    border-radius: 7px;
+}
+#rulesCard .dp-private .fd-alerts button[data-review] { border: 0; color: inherit; text-decoration: underline; }
+#rulesCard .dp-private .dp-toolbar button[data-profile-view] {
+    border: none;
+    min-height: 30px;
+    color: var(--app-muted);
+}
+#rulesCard .dp-private .dp-toolbar button[data-profile-view][aria-pressed=true] {
+    background: var(--app-primary-soft);
+    color: var(--app-primary-hover);
+    box-shadow: inset 0 0 0 1px var(--app-primary);
+}
+#rulesCard .fd-filters {
+    display: grid;
+    grid-template-columns: minmax(0,1.6fr) repeat(3,minmax(0,1fr)) auto;
+    gap: 9px;
+    margin-bottom: 14px;
+}
+#rulesCard .fd-filters label { position: relative; min-width: 0; margin: 0; }
+#rulesCard #fdOptions { display: contents; }
+#rulesCard .dp-private .fd-filters [data-show-filters] { display: none; }
+#rulesCard .fd-filters label svg {
+    position: absolute;
+    left: 11px;
+    top: calc(50% - 9px);
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: var(--app-muted);
+    stroke-width: 2;
+    pointer-events: none;
+}
+#rulesCard .fd-filters :is(select,input) {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    box-sizing: border-box;
+    border: 1px solid var(--app-border-strong);
+    background: var(--app-input-bg);
+    color: var(--app-text);
+    font: inherit;
+    font-weight: 500;
+    line-height: 1.35;
+    border-radius: 7px;
+    padding: 8px 10px;
+    height: 39px;
+    text-overflow: ellipsis;
+}
+#rulesCard .fd-filters input { padding-left: 37px; }
+#rulesCard .fd-filters input::placeholder { color: var(--app-muted); }
+#rulesCard .fd-result:not(:empty), #rulesCard .fd-empty-profiles { color: var(--app-muted); margin: 0 0 12px; }
+
+#rulesCard .fd-list { border: var(--rule-border); border-radius: 9px; overflow: hidden; }
+#rulesCard .fd-columns, #rulesCard .dp-private .fd-list button.fd-disclose {
+    display: grid;
+    grid-template-columns: var(--fd-columns);
+    gap: 10px;
+    align-items: center;
+    text-align: left;
+    padding: 9px 14px;
+    line-height: 1.4;
+}
+#rulesCard .fd-columns {
+    background: color-mix(in srgb,var(--app-surface) 90%,var(--app-muted));
+    padding-right: calc(14px + var(--fd-menu-space));
+    font-weight: 650;
+    color: var(--app-text-strong);
+}
+#rulesCard .fd-line {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) var(--fd-menu-space);
+    align-items: center;
+    border-top: var(--rule-border);
+}
+#rulesCard .fd-line:has(.fd-disclose:hover) { background: var(--app-hover-bg); }
+#rulesCard .dp-private .fd-list button.fd-disclose {
+    border-radius: 0;
+    border: 0;
+    background: transparent;
+    font-size: 14px;
+    font-weight: 400;
+    color: var(--app-text);
+    min-height: 48px;
+}
+#rulesCard .fd-name { display: flex; align-items: center; gap: 10px; color: var(--app-text-strong); font-weight: 650; font-size: 15px; }
+#rulesCard .fd-name svg { flex: none; stroke-width: 2.4; }
+#rulesCard .fd-disclose[aria-expanded=true] .fd-name svg { transform: rotate(90deg); }
+#rulesCard .fd-disclose:hover .fd-name { color: var(--app-primary-hover); }
+#rulesCard .fd-state { display: flex; align-items: center; gap: 7px; }
+#rulesCard .fd-state::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--app-muted); }
+#rulesCard .fd-state[data-on=true]::before { background: var(--app-primary); }
+#rulesCard .fd-number { font-variant-numeric: tabular-nums; }
+#rulesCard .fd-number span { display: none; }
+#rulesCard .fd-breakdown { color: var(--app-muted); }
+#rulesCard .fd-breakdown b { white-space: nowrap; }
+#rulesCard .dp-private .fd-list button.fd-more {
+    padding: 0;
+    border: 0;
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    color: var(--app-muted);
+}
+#rulesCard .fd-line .fd-more svg { stroke-width: 3.8; width: 19px; height: 19px; }
+#rulesCard .fd-meta, #rulesCard .fd-empty { color: var(--app-muted); padding: 10px 14px; }
+#rulesCard .fd-meta { padding: 0 14px 10px 40px; font-size: 13px; }
+#rulesCard .fd-rule { margin-left: var(--fd-indent); background: var(--app-surface); }
+#rulesCard .fd-rule .fd-name { padding-left: var(--fd-indent); font-weight: 500; font-size: 14px; }
+#rulesCard .fd-group .fd-name small { display: block; font-weight: 500; font-size: 13px; }
+#rulesCard .fd-rule .fd-name small { color: var(--app-muted); }
+#rulesCard .fd-rule .fd-flags { grid-column: 2 / 4; display: flex; gap: 6px; flex-wrap: wrap; color: var(--app-muted); font-size: 13px; }
+#rulesCard .dp-private .fd-rule button.fd-disclose { margin-left: calc(-1 * var(--fd-indent)); min-height: 44px; }
+#rulesCard .fd-detail { padding: 8px 18px 16px 40px; }
+#rulesCard .fd-detail dl { display: grid; grid-template-columns: minmax(120px, 180px) 1fr; margin: 0 0 8px; gap: 7px 12px; }
+#rulesCard .fd-detail dt { color: var(--app-muted); }
+#rulesCard .fd-detail dd { margin: 0; }
+#rulesCard .fd-guidance a { color: var(--app-primary-hover); text-decoration: underline; }
+#rulesCard .fd-guidance p { margin: 4px 0; }
+
+#rulesCard .fd-menu {
+    z-index: 1100;
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: min(280px,calc(100vw - 16px));
+    box-sizing: border-box;
+    border: 1px solid var(--app-border-strong);
+    background: var(--app-surface);
+    border-radius: 9px;
+    box-shadow: var(--app-shadow-md);
+    padding: 5px;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+#rulesCard .dp-private .fd-menu button[role=menuitem] {
+    display: block;
+    width: 100%;
+    border: none;
+    text-align: left;
+    font-size: 14px;
+    min-height: 40px;
+}
+#rulesCard .dp-private .fd-menu button[role=menuitem][data-profile-command^=remove] { color: var(--app-danger); }
+#rulesCard .dp-private .fd-menu button[data-profile-command^=remove]:hover { color: var(--app-danger); background: var(--app-danger-soft); }
+
+@container (max-width: 860px) {
+    #rulesCard .fd-stats { grid-template-columns: repeat(4,minmax(0,1fr)); }
+    #rulesCard .fd-filters { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    #rulesCard .fd-filters label { grid-column: 1 / 3; }
+    #rulesCard .fd-filters [data-clear] { grid-area: 1 / 3; }
+    #rulesCard .food-dashboard { --fd-columns: minmax(0,1.25fr) minmax(105px,.8fr) 65px minmax(0,1fr); }
+}
+@container (max-width: 510px) {
+    #rulesCard .fd-heading { align-items: start; }
+    #rulesCard .fd-columns { display: none; }
+    #rulesCard .fd-columns + .fd-group > .fd-line { border: none; }
+    #rulesCard .fd-group > .fd-line { padding-block: 3px; }
+    #rulesCard .dp-private .fd-list button.fd-disclose {
+        grid-template-columns: minmax(0,1fr) auto;
+        gap: 4px 8px;
+        padding: 9px 10px;
+    }
+    #rulesCard .fd-group .fd-name { grid-column: 1 / -1; gap: 6px; }
+    #rulesCard .fd-number span { display: inline; }
+    #rulesCard .fd-breakdown { grid-column: 1 / -1; font-size: 13px; }
+    #rulesCard .fd-breakdown:empty, #rulesCard .fd-flags:empty { display: none; }
+    #rulesCard .fd-rule .fd-flags { grid-column: 1; }
+    #rulesCard .fd-rule [data-category] { grid-column: 2; }
+    #rulesCard .fd-state, #rulesCard .fd-breakdown, #rulesCard .fd-rule .fd-flags { padding-left: 22px; }
+    #rulesCard .fd-number, #rulesCard .fd-state { font-size: 13px; }
+    #rulesCard .fd-rule { margin-left: 10px; }
+    #rulesCard .fd-rule .fd-name { padding-left: 0; }
+    #rulesCard .dp-private .fd-rule button.fd-disclose { margin: 0; }
+    #rulesCard .fd-meta, #rulesCard .fd-detail { padding: 6px 10px 14px; }
+    #rulesCard .fd-detail dl { grid-template-columns: 1fr; gap: 2px; }
+    #rulesCard .fd-detail dd { margin-bottom: 6px; }
+    #rulesCard .dp-private .fd-list button.fd-more { width: 42px; height: 42px; }
+    #rulesCard .dp-private .fd-menu button[role=menuitem] { min-height: 44px; }
+    #rulesCard .fd-heading, #rulesCard .fd-stats, #rulesCard .dp-toolbar, #rulesCard .fd-filters { margin-bottom: 10px; }
+    #rulesCard .fd-heading { gap: 8px; }
+    #rulesCard .fd-actions, #rulesCard .dp-toolbar [role=group], #rulesCard .organize-trigger { width: 100%; }
+    #rulesCard .fd-actions button, #rulesCard .dp-toolbar [role=group] button { flex: 1; }
+    #rulesCard .fd-heading .fd-actions { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+    #rulesCard .fd-heading .organize-trigger { grid-column: 1/-1; }
+    #rulesCard .fd-heading button.rules-edit-btn { width: 100%; white-space: normal; padding-inline: 6px; }
+    #rulesCard .dp-private .dp-toolbar button { padding: 6px; min-height: 38px; }
+    #rulesCard .fd-filters { grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
+    #rulesCard .fd-filters label { grid-column: 1; }
+    #rulesCard .dp-private .fd-filters [data-show-filters] { display: block; padding-inline: 9px; }
+    #rulesCard #fdOptions { grid-column: 1/-1; display: grid; gap: 6px; }
+    #rulesCard [data-show-filters][aria-expanded=false] + #fdOptions { display: none; }
+    #rulesCard .fd-filters [data-clear] { grid-area: auto; }
+    #rulesCard .fd-filters :is(input,select) { padding-inline: 6px; height: 42px; }
+    #rulesCard .fd-filters input { padding-left: 32px; font-size: 14px; }
+    #rulesCard .dp-private .fd-stats button[data-metric] { font-size: 13px; }
+    #rulesCard .fd-line, #rulesCard .fd-filters { scroll-margin-block: 12px 155px; }
+}
+@container (max-width: 355px) {
+    #rulesCard .fd-stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    #rulesCard .dp-private .fd-stats button[data-metric] {
+        display: flex;
+        align-items: center;
+        text-align: left;
+        padding: 6px;
+        gap: 5px;
+        min-height: 39px;
+        font-size: 12px;
+    }
+    #rulesCard .fd-stats b { font-size: 17px; min-width: 22px; text-align: center; }
+    #rulesCard .fd-heading button.rules-edit-btn svg { display: none; }
+    #rulesCard .fd-filters label svg { display: none; }
+    #rulesCard .fd-filters input { padding-left: 8px; }
+    #rulesCard .fd-heading > div > p { display: none; }
+}

@@ -1,6 +1,4 @@
 /* Share the settings surface, focus and action colors in both themes. */
-#rulesCard .rules-group-header:has(.organize-trigger) { flex-wrap: wrap; gap: 8px; }
-#rulesCard .rules-group-header:has(.organize-trigger) h3 { flex: 1 0 auto; max-width: 100%; }
 #rulesCard .organize-trigger { display: inline-flex; max-width: 100%; }
 #rulesCard .organize-trigger button { white-space: normal; }
 #rulesCard .organize-trigger button:disabled { opacity: .6; pointer-events: none; }

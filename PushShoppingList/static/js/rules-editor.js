@@ -44,7 +44,7 @@
             const title = group.querySelector("h3").textContent;
             document.getElementById("rulesEditorTitle").textContent = "Edit " + title;
             document.getElementById("rulesEditorHelp").textContent = group.querySelector(".rules-impact p").textContent;
-            session = {section, data, title, button:shortcut || button, busy: false, invalid: false};
+            session = {section, data, title, button:shortcut?.closest("[role=menu]")?.opener || shortcut || button, busy: false, invalid: false};
             dialog.dataset.activeSection = section;
             setRulesEditorStatus();
             const initial = section === "food_restrictions" ? data.food_rules
@@ -89,7 +89,8 @@
         session = null;
         dialog.close();
         fields.replaceChildren();
-        const target = button.isConnected ? button : document.querySelector('[data-rules-edit="' + section + '"]');
+        const replacement = button.id && document.getElementById(button.id);
+        const target = button.isConnected ? button : replacement || document.querySelector('[data-rules-edit="' + section + '"]');
         target?.focus({preventScroll: true});
     }
 

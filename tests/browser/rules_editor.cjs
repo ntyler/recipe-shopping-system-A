@@ -181,6 +181,7 @@ const { screens } = JSON.parse(fs.readFileSync(0, "utf8"));
             await close(key);
             assert.equal(writes.length,count+1);
             assert.ok(Math.abs(await top() - scroll) <= 1,"scroll changed after saving "+key);
+            if (key === "food_restrictions") await page.locator("#rulesCard [data-expand=all]").click();
             assert.ok((await page.locator("#rulesCard").innerText()).includes(updated));
             await open(key,title);
             assert.equal(await field.inputValue(),updated);

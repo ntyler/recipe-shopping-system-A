@@ -1,20 +1,4 @@
 // Intake and suggestions live only in this editor instance, outside draft history.
-function dietaryConflict(rule, other) {
-    const normalize = value => value.toLowerCase().trim().replace(/[-\s]+/g, " ")
-        .replace(/\bproducts?$/, "").trim();
-    const terms = item => item.terms.map(normalize);
-    const a = terms(rule), b = terms(other);
-    const free = value => value.match(/^(.+) free$/)?.[1] || value.match(/^free (?:from|of) (.+)$/)?.[1];
-    const same = normalize(rule.label) === normalize(other.label);
-    const overlap = a.some(t => b.includes(t));
-    const opposite = a.some(t => b.some(u => free(t) === u || free(u) === t));
-    const excludes = key => key === "avoid";
-    if ((opposite && excludes(rule.key) === excludes(other.key)) ||
-        (overlap && excludes(rule.key) !== excludes(other.key))) return "Contradiction";
-    if (same || overlap) return rule.key === other.key ? "Similar rule" : "Overlapping terms";
-    return "";
-}
-
 function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, collect, apply, sync, message, previewSuggestions}) {
     const find = selector => root.querySelector(selector);
     const button = (action, text, extra = "") =>

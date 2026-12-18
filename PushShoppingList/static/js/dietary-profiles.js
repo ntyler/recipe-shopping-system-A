@@ -1,23 +1,4 @@
-// Only the grouping preference belongs in browser storage. Profiles live in the signed-in editor.
 (() => {
-    const key = "pantry.foodRuleView";
-    function setView(view) {
-        document.documentElement.dataset.foodRuleView = view;
-        document.querySelectorAll("[data-profile-view]").forEach(button =>
-            button.setAttribute("aria-pressed", String(button.dataset.profileView === view)));
-    }
-    let preferred = "profiles";
-    try { if (localStorage.getItem(key) === "types") preferred = "types"; } catch {}
-    setView(preferred);
-    document.addEventListener("click", event => {
-        const button = event.target.closest("[data-profile-view]");
-        if (!button) return;
-        preferred = button.dataset.profileView;
-        setView(preferred);
-        try { localStorage.setItem(key, preferred); } catch {}
-    });
-    document.addEventListener("rules-loaded", () => setView(preferred));
-
     // Rules are lazy-loaded and the editor rebuilds its rows on undo. Delegate
     // the same hover, focus and click-to-pin behavior to both surfaces.
     const trigger = el => el.closest?.("[data-dp-tip]");
@@ -314,12 +295,14 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         row.remove();
     }
 
-    function confirmRemoval(row) {
+    function confirmRemoval(row, fromDashboard = false) {
         const owners = links(info(row).id);
-        if (!owners.length) return false;
-        screen("Remove this rule everywhere?", `<strong>${escapeHtml(label(row))}</strong>
+        if (!owners.length && !fromDashboard) return false;
+        screen(owners.length ? "Remove this rule everywhere?" : "Remove this rule?", `<strong>${escapeHtml(label(row))}</strong>
+            ${owners.length ? `
             <p>This removes the rule from all linked dietary profiles, including disabled ones. To remove a single link, choose Assign to Dietary Profile.</p>
-            <ul>${owners.map(p=>`<li>${escapeHtml(p.name)}</li>`).join("")}</ul>`,
+            <ul>${owners.map(p=>`<li>${escapeHtml(p.name)}</li>`).join("")}</ul>` :
+            "<p>This removes the independent rule from your draft. You can undo it before saving.</p>"}`,
             "Remove rule from draft", () => {
                 removeRow(row);
                 done("Rule removed");
@@ -494,11 +477,21 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
 
     function command(action, target) {
         const p = profiles.find(item=>item.id===target);
+        const row = () => all().find(item=>info(item).id === target);
         switch (action) {
             case "organize": return organize();
             case "new": return edit(null, target);
             case "edit": return edit(p);
-            case "assign": return assign(all().find(row=>info(row).id === target));
+            case "manage":
+                edit(p);
+                return find("[data-link]")?.focus();
+            case "assign": return assign(row());
+            case "independence":
+                assign(row());
+                return find("[data-independent]").focus();
+            case "edit-rule":
+                return row().querySelector("[data-rules-food-label]").focus();
+            case "remove-rule": return confirmRemoval(row(), true);
             case "toggle":
             case "remove": return changeProfile(p, action === "remove");
             case "alias":
