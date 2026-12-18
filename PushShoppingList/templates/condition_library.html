@@ -1,4 +1,5 @@
 {% extends "layouts/app_layout.html" %}
+{% from "partials/master_data_alias_editor.html" import accepted_alias_editor %}
 {% set app_page_title = "Health Conditions Master Library" %}
 {% set app_shell_mode = "route" %}
 {% set app_active_nav_item = "settings" %}
@@ -33,9 +34,9 @@
                 {% for kind in kinds %}<option>{{ kind }}</option>{% endfor %}
             </select></label>
             <label>Status<select name="status" aria-label="Filter status">
-                <option value="">All Statuses</option><option value="active">Active</option>
-                <option value="inactive">Inactive</option><option value="references">Missing References</option>
-                <option value="review">Needs Review</option>
+                <option value="active">Active Conditions</option>
+                <option value="inactive">Archived Conditions</option>
+                <option value="">All Conditions</option>
             </select></label>
             <label>Sort<select name="sort">
                 <option value="name">Health Condition A–Z</option><option value="reverse">Health Condition Z–A</option>
@@ -58,7 +59,7 @@
             <thead><tr>
                 <th scope="col">Health Condition</th><th scope="col">Aliases</th><th scope="col">Abbreviations</th>
                 <th scope="col">Category</th><th scope="col">Condition Type</th>
-                <th scope="col">References</th><th scope="col">Status</th><th scope="col">Actions</th>
+                <th scope="col">References</th><th scope="col">Actions</th>
             </tr></thead>
             <tbody class="hc-records"></tbody>
         </table>
@@ -80,8 +81,27 @@
         <button type="button" data-details="description">View / Edit Details</button>
         <button type="button" data-details="references">Manage References</button>
         <button type="button" data-details="info">View Record Information</button>
+        <button type="button" data-availability></button>
+        <small data-availability-help hidden>Save or cancel the row before changing its availability.</small>
+    </div>
+    <div id="hcNames" class="unit-master-editor unit-master-alias-popover"
+         role="dialog" popover="auto" aria-labelledby="hcNamesTitle" hidden>
+        <header>
+            <h2 id="hcNamesTitle"></h2>
+            <p class="unit-master-editor-permissions"></p>
+        </header>
+        {{ accepted_alias_editor('hc', 'hcNames', 80, 'Enter another alias') }}
+        <footer><button type="button" class="secondary" data-close-names>Close aliases</button></footer>
     </div>
     {% include "includes/condition_details.html" %}
+    <dialog id="hcAvailability" aria-labelledby="hcAvailabilityTitle" aria-describedby="hcAvailabilityHelp">
+        <h2 id="hcAvailabilityTitle"></h2>
+        <p id="hcAvailabilityHelp"></p>
+        <div class="hc-actions">
+            <button type="button" data-cancel-availability autofocus>Cancel</button>
+            <button type="button" class="hc-primary" data-confirm-availability></button>
+        </div>
+    </dialog>
 </section>
 <script type="application/json" id="libraryData">{{ library|tojson }}</script>
 {% endblock %}

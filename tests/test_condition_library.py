@@ -10,7 +10,7 @@ import pytest
 
 from PushShoppingList.services import condition_library as library, user_account_service as accounts
 from PushShoppingList.services import dietary_preferences
-from test_food_profiles import client, draft, save
+from test_food_profiles import add_profile, add_rule, client, draft, save
 from test_ingredient_image_lightbox import run_browser
 from test_rules_editor import rules_app
 from test_store_permissions import sign_in
@@ -137,6 +137,33 @@ def test_private_links_and_duplicate_aliases(client, tmp_path):
     other["dietary"]["conditions"] = [c]
     other["approvals"] = {"conditions": [c["id"]]}
     assert save(client, other).status_code == 400
+
+
+def test_archive_and_restore_keep_existing_condition_and_rule_links(client, tmp_path):
+    assert tmp_path in library._path().parents
+    doc = draft(client)
+    rid = add_rule(doc)
+    add_profile(doc, rid, "Seaweed", "General ingredient restriction")
+    assert save(client, doc).status_code == 200
+    doc = draft(client)
+    cid = uuid4().hex
+    link = dict(rule_id=rid, reason="Personal reminder", reference="", source="manual", confirmed=True)
+    doc["dietary"]["conditions"] = [dict(id=cid, name="Personal notes", kind="Medical condition",
+                                         archived=False, description="Private", links=[link], master_id="hc001")]
+    doc["approvals"] = {"conditions": [cid]}
+    assert save(client, doc).status_code == 200
+    before = draft(client)
+    catalog = library.records()
+    revision = library.revision(catalog)
+    for active in (False, True):
+        record, revision = library.update(dict(catalog["hc001"], active=active), revision)
+        assert record["id"] == "hc001"
+        assert any(row["id"] == "hc001" for row in client.get(API).json["records"]) == active
+        assert save(client, draft(client)).status_code == 200
+        after = draft(client)
+        assert after["food_rules"] == before["food_rules"]
+        for key in ("conditions", "profiles", "rows"):
+            assert after["dietary"][key] == before["dietary"][key]
 
 
 def test_library_names_are_not_sent_to_model(monkeypatch):

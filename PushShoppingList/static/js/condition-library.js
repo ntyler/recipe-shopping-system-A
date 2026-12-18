@@ -3,7 +3,7 @@
     const data = JSON.parse(document.getElementById("libraryData").textContent);
     const page = document.querySelector(".hc-library");
     const find = selector => page.querySelector(selector);
-    const dialog = find("dialog"), filters = find(".hc-filters"), body = find(".hc-records");
+    const dialog = find(".hc-editor"), filters = find(".hc-filters"), body = find(".hc-records");
     const {key} = ConditionLibrary;
     const esc = escapeHtml, attr = escapeAttribute;
     const field = name => filters.elements.namedItem(name);
@@ -56,7 +56,7 @@
             references:["Review Missing References",issues(r=>!r.references.length,"Add a trusted reference")],
             description:["Review Missing Descriptions",issues(r=>missing(r.description),"Add an educational description")],
             category:["Review Uncategorized Conditions",issues(r=>missing(r.category) || key(r.category)==="uncategorized","Choose a category")],
-            inactive:["Review Inactive Conditions",issues(r=>!r.active,"Hidden from new searches")],
+            inactive:["Review Archived Conditions",issues(r=>!r.active,"Hidden from new searches")],
             review:["Review Conditions Needing Verification",issues(needsReview,"Check review dates and references")],
             integrity:["Validate Library Integrity",invalid]
         };
@@ -75,7 +75,7 @@
         const matches = data.records.filter(r=>
             (!scan || checks[scan][1].has(r.id)) &&
             (!category || key(r.category)===category) && (!kind || r.kind===kind) &&
-            (!status || (status==="active" ? r.active : status==="inactive" ? !r.active : checks[status][1].has(r.id))) &&
+            (!status || (status==="active")===r.active) &&
             (!q || [...words(r),r.category,r.kind].some(text=>key(text).includes(q))));
         return matches.sort((a,b)=>{
             if (sort==="reverse") return compare(b,a);
@@ -87,7 +87,8 @@
     const labels = [...page.querySelectorAll("thead th")].map(th=>th.textContent);
     const tagLabels = {aliases:"alias", abbreviations:"abbreviation"};
     const more = find("#hcMore"), choices = find("#hcCategories");
-    let editing, tagSession, popupAnchor, initialText, dialogChanged = false;
+    const namesPanel=find("#hcNames"), namesEditor=MasterDataAliasEditor.create(namesPanel);
+    let editing, popupAnchor, initialText, dialogChanged = false;
     // Metadata keys can arrive in a different order after a reload.
     function editableValues(row) {
         return JSON.stringify([row.name,row.aliases,row.abbreviations,row.category,row.kind,row.active,
@@ -98,6 +99,7 @@
     }
     const dirty = () => !!draft && (!original || editableValues(original)!==editableValues(draft));
     const plus = (action, label) => `<span class="unit-master-alias-actions"><button type="button" data-${action}
+        ${action==="tag-add"?'aria-controls="hcNames" aria-expanded="false" aria-haspopup="dialog"':""}
         aria-label="${attr(label)}" title="${attr(label)}">+</button></span>`;
 
     function chips(name, values, expanded=false) {
@@ -117,7 +119,6 @@
                 <span class="unit-master-alias-chip-list">${chips(name,row[name])}</span>
                 ${plus("tag-add","Add "+label)}
             </div>
-            <input hidden name="${name}" aria-label="${label}" placeholder="Add ${label}" autocomplete="off">
         </div>`;
     }
     function inlineText(row,name,label,placeholder) {
@@ -134,6 +135,7 @@
         const issue=scan && checks[scan][1].get(row.id);
         const cells=[
             inlineText(row,"name","Health condition name","Condition name")+
+                (row.active?"":'<span class="hc-archived">Archived</span>')+
                 (issue?`<small class="hc-issue">${esc(issue)}</small>`:""),
             tags(row,"aliases"), tags(row,"abbreviations"),
             inlineText(row,"category","Condition category","Choose or type"),
@@ -144,8 +146,6 @@
                 <button type="button" class="hc-link" data-details="references" aria-label="${countRefs(row.references.length)} for ${title}">${countRefs(row.references.length)}</button>
                 ${row.references.length<6?plus("new-ref","Add reference"):""}
             </div>`,
-            `<label class="hc-switch"><input name="active" role="switch" type="checkbox" ${row.active?"checked":""} aria-label="Active for ${title}">
-                <span>${row.active?"Active":"Inactive"}</span></label>`,
             `<div class="hc-actions">
                 <span data-row-tools></span>
                 <button type="button" data-more title="More actions" aria-expanded="false" aria-controls="hcMore" aria-label="More actions for ${title}">•••</button>
@@ -156,7 +156,7 @@
     }
     function render(reveal) {
         closePopup();
-        tagSession=null;
+        namesEditor.close();
         if (!dirty()) draft=original=null;
         const rows = results();
         const limit = Number(field("limit").value) || rows.length || 1;
@@ -173,7 +173,8 @@
         find(".hc-empty").hidden = !!(rows.length || draft);
         find(".hc-empty").textContent = scan && !checks[scan][1].size ? "No records need attention for this check." :
             "No conditions match your filters. Clear filters to see all records.";
-        find("[data-count]").textContent = `Showing ${rows.length?start+1:0}–${Math.min(rows.length,start+limit)} of ${rows.length} health conditions`;
+        find("[data-count]").textContent = rows.length===1 ? "Showing 1 health condition" :
+            `Showing ${rows.length?start+1:0}–${Math.min(rows.length,start+limit)} of ${rows.length} health conditions`;
         find("[data-page]").textContent = `Page ${current} of ${pages}`;
         find("[data-prev]").disabled = busy || current===1;
         find("[data-next]").disabled = busy || current===pages;
@@ -193,7 +194,7 @@
             if (editing.hasAttribute("data-pinned")) editing.remove();
             else editing.outerHTML=display(original);
         }
-        tagSession=null;
+        namesEditor.close();
         editing=row;
         original=row && existing(row.dataset.id);
         draft=original ? structuredClone(original) : {
@@ -205,7 +206,7 @@
         notify("");
         if (!row) {
             render();
-            editing.scrollIntoView({block:"center"});
+            editing.scrollIntoView({block:"nearest"});
             editing.querySelector("[name=name]").focus({preventScroll:true});
         }
         return true;
@@ -219,7 +220,7 @@
         (find(`tr[data-id="${id}"] [name=name]`) || find("[data-new]")).focus({preventScroll:true});
     }
     function showError(fieldName,message) {
-        const target=editing.querySelector(`[name="${fieldName}"]`) || editing.querySelector("[data-details]");
+        const target=editing.querySelector(`[name="${fieldName}"],[data-tags="${fieldName}"] [data-tag-add]`) || editing.querySelector("[data-details]");
         const error=document.createElement("small");
         error.id="hcInlineError";
         error.className="hc-issue";
@@ -259,39 +260,41 @@
         group.querySelector(".unit-master-alias-chip-list").innerHTML=chips(name,record[name],expanded);
     }
     function startTag(group,index) {
-        const input=group.querySelector("input"), values=draft[input.name];
-        tagSession={input,index,values};
-        input.value=values[index] || "";
-        input.hidden=false;
-        input.focus();
-        input.select();
-    }
-    function updateTag() {
-        const {input,values,index}=tagSession;
-        const parts=input.value.split(/[,\n]/).map(v=>v.trim()).filter(Boolean);
-        const next=[...values];
-        if (parts.length) next.splice(index??next.length,index==null?0:1,...parts);
-        draft[input.name]=next;
-        sync();
-    }
-    function inputTag(el) {
-        updateTag();
-        if (el.value.endsWith(",")) {
-            const group=el.closest("[data-tags]");
-            finishTag();
-            startTag(group);
+        const collection=group.dataset.tags, label=tagLabels[collection];
+        const name=draft.name.trim(), title=name || "New Health Condition";
+        const record=draft;
+        const values=()=>record[collection];
+        let changed=false;
+        function change(at,count,...texts) {
+            values().splice(at,count,...texts);
+            changed=true;
         }
-    }
-    function finishTag(revert=false) {
-        if (!tagSession) return;
-        const {input,values}=tagSession;
-        const group=input.closest("[data-tags]");
-        tagSession=null;
-        if (revert) draft[input.name]=values;
-        input.hidden=true;
-        input.value="";
-        refreshChips(group);
-        sync();
+        namesEditor.open({
+            anchor:group.querySelector("[data-tag-add]"), index, collection, label, values,
+            title:`${collection==="aliases"?"Aliases":"Abbreviations"} for ${title}`,
+            placeholder:collection==="aliases"?"Enter another alias":"Enter abbreviation",
+            help:dialog.open?"Apply Changes to update the row, then save it in the library.":
+                `Use the row’s Save or Cancel for all ${label} changes.`,
+            preview:items=>name && items.length ?
+                `${items.slice(0,2).map(v=>"“"+v+"”").join(" and ")} will resolve to “${name}”.`:"",
+            validate(text,at) {
+                if (at==null && values().length>=30) return "Enter up to 30 "+collection+".";
+                if (!validText(text,80)) return "Enter plain text up to 80 characters.";
+                const other=otherOwner(text);
+                if (other) return `“${text}” already belongs to ${other.name}.`;
+                const duplicate=key(draft.name)===key(text) || Object.keys(tagLabels).some(fieldName=>
+                    draft[fieldName].some((v,i)=>(fieldName!==collection || i!==at) && key(v)===key(text)));
+                return duplicate ? "This name, alias or abbreviation is already in use." : "";
+            },
+            commit:(text,at)=>change(at ?? values().length,at==null?0:1,text),
+            remove:at=>change(at,1),
+            // Accept directly into the draft, but keep the anchor stationary during a batch.
+            onClose() {
+                if (!changed || draft!==record || !group.isConnected) return;
+                refreshChips(group,!!group.querySelector('[data-expand][aria-expanded=true]'));
+                sync();
+            }
+        });
     }
 
     // Both menus use the same viewport-aware placement as Equipment's alias editor.
@@ -360,13 +363,33 @@
         input.setAttribute("aria-activedescendant",option.id);
         option.scrollIntoView({block:"nearest"});
     }
+    const availability=find("#hcAvailability");
+    const availabilityItem=more.querySelector("[data-availability]");
+    const confirmAvailability=availability.querySelector("[data-confirm-availability]");
+    function askAvailability() {
+        if (!original || busy || dirty()) return;
+        find("#hcAvailabilityTitle").textContent=(draft.active?"Archive ":"Restore ")+draft.name+"?";
+        find("#hcAvailabilityHelp").textContent=draft.active?
+            "This condition will no longer appear in new health condition searches. Existing user associations and food restriction links will be preserved.":
+            "This condition will appear in new health condition searches again.";
+        confirmAvailability.textContent=availabilityItem.textContent;
+        availability.showModal();
+    }
+    availability.querySelector("[data-cancel-availability]").onclick=()=>availability.close();
+    confirmAvailability.onclick=()=>{
+        availability.close();
+        if (busy || dirty() || !original) return;
+        draft.active=!original.active;
+        save(true);
+    };
     more.onclick=e=>{
         const section=e.target.dataset.details;
-        if (!section) return;
+        if (!section && e.target!==availabilityItem) return;
         const anchor=popupAnchor;
         closePopup();
         anchor.focus({preventScroll:true});
-        openDetails(section);
+        if (section) openDetails(section);
+        else askAvailability();
     };
     more.onkeydown=e=>{
         if (e.key==="Escape") {
@@ -424,14 +447,13 @@
     function refreshDetails() {
         for (const name of ["name","category","kind","description"]) draft[name]=detail(name).value.trim();
         draft.reviewed_at=detail("reviewed_at").value || null;
-        draft.active=detail("active").checked;
         const {references,metadata,error}=refs.collect();
         draft.references=references;
         // Omitting this field tells the API to keep previous metadata, even after a clear.
         draft.reference_details=metadata;
-        const status=draft.active?"Active":"Inactive";
+        const status=draft.active?"Active":"Archived";
         inside("#libraryEdit").textContent=draft.id ? draft.name || "Edit Health Condition" : "New Health Condition";
-        inside("[data-status]").textContent=inside(".hc-switch span").textContent=status;
+        inside("[data-status]").textContent=status;
         inside("[data-status]").dataset.active=String(draft.active);
         inside("[data-counter]").textContent=detail("description").value.length+" / 240";
         const info=[
@@ -450,8 +472,7 @@
             el.removeAttribute("aria-describedby");
         });
         if (failure) {
-            const input=detail(failure[0]);
-            const target=input.closest("[data-tags]") || input;
+            const target=inside(`[data-tags="${failure[0]}"]`) || detail(failure[0]);
             target.setAttribute("aria-invalid","true");
             target.setAttribute("aria-describedby","hcConditionError");
         }
@@ -468,13 +489,12 @@
         inside("[data-unsaved]").hidden=!dialogChanged;
     }
     function openDetails(section) {
-        finishTag();
+        namesEditor.close();
         closePopup();
         openingDraft=draft;
         draft=structuredClone(openingDraft);
         openingValues=null;
         for (const name of ["name","category","kind","description","reviewed_at"]) detail(name).value=draft[name] || "";
-        detail("active").checked=draft.active;
         detail("reviewed_at").max=today;
         for (const name of ["aliases","abbreviations"]) inside(`[data-field="${name}"]`).innerHTML=tags(draft,name);
         const url=refs.load(draft,section);
@@ -483,7 +503,7 @@
         selectTab(info.open?"info":section==="description"?"condition":"sources");
         refreshDetails();
         // A native modal makes external popovers inert, so host the shared picker here.
-        dialog.append(choices);
+        dialog.append(choices,namesPanel);
         dialog.showModal();
         fitViewport();
         inside(".hc-details").scrollTop=0;
@@ -492,12 +512,12 @@
         (info.open?info:focus).scrollIntoView({block:"nearest"});
     }
     function closeDetails(apply=false) {
+        namesEditor.close();
         if (!apply) draft=openingDraft;
         openingDraft=null;
         dialogChanged=false;
-        tagSession=null;
         closePopup();
-        page.append(choices);
+        page.append(choices,namesPanel);
         dialog.close();
         if (apply) {
             const rowId=draft.id;
@@ -520,20 +540,18 @@
     inside("[data-cancel-details]").onclick=()=>closeDetails();
     inside("form").onsubmit=e=>{
         e.preventDefault();
-        finishTag();
+        namesEditor.close();
         refreshDetails();
         if (!inside("[type=submit]").disabled) closeDetails(true);
     };
     dialog.oninput=e=>{
         if (e.isComposing) return;
-        if (e.target===tagSession?.input) return inputTag(e.target);
         if (e.target.name==="category") suggestCategories(e.target);
         refreshDetails();
     };
     dialog.addEventListener("focusout",e=>{
         if (!dialog.open) return;
         const input=e.target;
-        if (input===tagSession?.input) finishTag();
         if (input.name==="category") {
             closePopup();
             input.value=categories.find(c=>key(c)===key(input.value)) || input.value.trim();
@@ -546,7 +564,7 @@
         const button=e.target.closest("[data-tags] button");
         if (button) {
             const group=button.closest("[data-tags]");
-            finishTag();
+            namesEditor.close();
             editTag(button,group);
         }
     };
@@ -555,6 +573,10 @@
         return key(text) && text.length<=limit && !/@|https?:|www\./i.test(text);
     }
 
+    function otherOwner(text) {
+        const term=key(text);
+        return data.records.find(r=>r.id!==draft.id && words(r).some(x=>key(x)===term));
+    }
     function validateCondition() {
         if (!validText(draft.name,80)) return ["name","Enter a valid health condition name."];
         if (!validText(draft.category,60)) return ["category","Choose or enter a valid category."];
@@ -565,7 +587,7 @@
             for (const text of entries) {
                 const word=key(text);
                 if (!validText(text,80)) return [fieldName,"Use a name or alias of up to 80 characters."];
-                const owner=data.records.find(r=>r.id!==draft.id && words(r).some(x=>key(x)===word));
+                const owner=otherOwner(text);
                 if (owner) return [fieldName,`“${text}” already belongs to ${owner.name}. Review that entry first.`];
                 const legacy=original && original[fieldName].includes(text) && word===key(original.name) &&
                     word===key(draft.name) && entries.filter(t=>t===text).length===1;
@@ -581,7 +603,7 @@
         if (!draft.references.length || !draft.references.every(trusted)) return ["references","Add a valid public reference."];
     }
 
-    async function save() {
+    async function save(availabilityOnly=false) {
         if (busy || !dirty() || validate()) return;
         const enabled=page.querySelectorAll("button:enabled,input:enabled,select:enabled");
         enabled.forEach(el=>el.disabled=true);
@@ -603,6 +625,13 @@
             enabled.forEach(el=>el.disabled=false);
         }
         if (result.error) {
+            if (availabilityOnly) {
+                draft.active=original.active;
+                find("[data-error]").textContent=result.error;
+                notify("Availability unchanged.");
+                editing.querySelector("[data-more]").focus();
+                return;
+            }
             notify("Changes remain in your draft.");
             if (result.field) showError(result.field,result.error);
             else {
@@ -622,7 +651,8 @@
         draft=original=null;
         audit();
         const visible=render(result.record.id);
-        notify("Saved "+result.record.name+(visible?".":" · Hidden by current filters."));
+        const action=availabilityOnly?(result.record.active?"Restored ":"Archived "):"Saved ";
+        notify(action+result.record.name+(visible?".":" · Hidden by current filters."));
         const edit=find(`tr[data-id="${result.record.id}"] [name=name]`);
         if (edit) {
             edit.closest("tr").focus({preventScroll:true});
@@ -636,6 +666,7 @@
     }
     function reset(code="") {
         filters.reset();
+        if (code) field("status").value=code==="inactive"?"inactive":"";
         scan=code;
         filter();
     }
@@ -658,13 +689,11 @@
         const row=input.closest("tr");
         if (!begin(row)) {
             const saved=existing(row.dataset.id);
-            if (input.type==="checkbox") input.checked=saved.active;
-            else input.value=saved[input.name];
+            input.value=saved[input.name];
             return;
         }
-        const value=input.type==="checkbox"?input.checked:input.value;
+        const value=input.value;
         draft[input.name]=value;
-        if (input.name==="active") row.querySelector(".hc-switch span").textContent=value?"Active":"Inactive";
         if (input.closest(".hc-inline")) input.previousElementSibling.textContent=value || input.placeholder;
         sync();
     }
@@ -677,13 +706,11 @@
     body.oninput=e=>{
         const el=e.target;
         if (!el.name || e.isComposing) return;
-        if (el===tagSession?.input) return inputTag(el);
         update(el);
         if (el.name==="category" && el.closest("tr")===editing) suggestCategories(el);
     };
     body.addEventListener("focusout",e=>{
         const el=e.target;
-        if (el===tagSession?.input) finishTag();
         if (el===popupAnchor && el.name==="category") closePopup();
         if (el.matches(".hc-inline input")) {
             const canonical=el.name==="category" && categories.find(c=>key(c)===key(el.value));
@@ -703,21 +730,11 @@
             return closePopup();
         }
         if (!["Enter","Escape"].includes(e.key)) return;
-        if (el===tagSession?.input) {
-            e.preventDefault();
-            const group=el.closest("[data-tags]");
-            finishTag(e.key==="Escape");
-            group.querySelector("[data-tag-add]").focus();
-        } else if (el.matches(".hc-inline input")) {
+        if (el.matches(".hc-inline input")) {
             e.preventDefault();
             if (e.key==="Escape") el.value=initialText;
             el.blur();
         }
-    };
-    // A chip editor may collapse on blur. Keep the clicked button in place
-    // until its action has been identified.
-    body.onmousedown=dialog.onmousedown=e=>{
-        if (tagSession && e.target.closest(dialog.open?"[data-tags] button":"button")) e.preventDefault();
     };
     body.onclick=e=>{
         if (busy) return;
@@ -728,11 +745,15 @@
         }
         const group=button.closest("[data-tags]");
         if (button.hasAttribute("data-expand")) return editTag(button,group);
-        finishTag();
+        namesEditor.close();
         if (button.hasAttribute("data-cancel")) return cancel();
         if (button.hasAttribute("data-save")) return save();
         if (!begin(row)) return;
         if (button.hasAttribute("data-more")) {
+            availabilityItem.hidden=!original;
+            availabilityItem.disabled=dirty();
+            availabilityItem.textContent=draft.active?"Archive Health Condition":"Restore Health Condition";
+            more.querySelector("[data-availability-help]").hidden=!original || !dirty();
             showPopup(more,button);
             more.querySelector("button").focus({preventScroll:true});
         } else if (button.dataset.details) openDetails(button.dataset.details);
@@ -760,6 +781,7 @@
     });
     try {
         audit();
+        if (data.selected && !existing(data.selected)?.active) field("status").value="inactive";
         render(data.selected);
         if (data.selected) {
             const selected=find(`tr[data-id="${data.selected}"]`);
