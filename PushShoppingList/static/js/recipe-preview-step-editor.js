@@ -123,6 +123,7 @@ export function referenceRows(kind,meta,rows,images = new Map()) {
 function bindThumbnail(box,button,kind,ref) {
     const {item = {},master,change,name} = ref;
     const sources = new Set();
+    if (change?.candidate) sources.add(change.candidate.image);
     if (change?.mode === 'upload' && change.file) {
         const url = URL.createObjectURL(change.file);
         sources.add(url);

@@ -4311,8 +4311,12 @@ def api_recipe_route():
     if _is_uploaded_recipe_url(original_url) and isinstance(recipe_payload, dict):
         recipe_payload = _recipe_with_default_serving_basis(recipe_payload)
 
+    from PushShoppingList.services.recipe_preview_service import RecipePreviewError
     try:
-        result = save_editable_recipe(original_url, recipe_payload, require_existing=True)
+        image_args = {"preview_images": data["preview_images"]} if "preview_images" in data else {}
+        result = save_editable_recipe(original_url, recipe_payload, require_existing=True, **image_args)
+    except RecipePreviewError as exc:
+        return jsonify(ok=False, success=False, error="invalid_preview_image", message=str(exc)), exc.status
     except EquipmentLinkError as exc:
         return jsonify(ok=False, success=False, error="equipment_selection_invalid",
                        message=str(exc), field_errors={"equipment": str(exc)}), 400
@@ -4646,6 +4650,23 @@ def api_recipe_step_image_route():
     status = 200 if result.get("ok") else 400
 
     return jsonify(with_openai_usage_dashboard(result)), status
+
+
+@recipe_bp.route("/api/recipe_preview/generate-image", methods=["POST"])
+def api_recipe_preview_generate_image():
+    from PushShoppingList.services.recipe_preview_image_service import generate_candidate
+    from PushShoppingList.services.recipe_preview_service import RecipePreviewError
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Invalid image request."), 400
+    try:
+        result = generate_candidate(data, openai_usage_dashboard_for_user(current_user()))
+    except RecipePreviewError as exc:
+        return jsonify(ok=False, error=str(exc)), exc.status
+    response = jsonify(with_openai_usage_dashboard(result))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @recipe_bp.route("/api/recipe_equipment_image", methods=["POST"])

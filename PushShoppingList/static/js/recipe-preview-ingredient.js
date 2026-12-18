@@ -1,6 +1,6 @@
-import {action, dialog, input} from './recipe-preview-edit-controls.js';
+import {action, dialog, input, select} from './recipe-preview-edit-controls.js';
 import {bindUnitPicker} from './recipe-preview-unit.js';
-import {ingredientPhoto} from './recipe-preview-image.js';
+import {bindGeneration, ingredientPhoto} from './recipe-preview-image.js';
 
 export function masterId(item) {
     const id = String(item.ingredient_id || item.master_ingredient_id || '');
@@ -97,7 +97,7 @@ export function openIngredientMaster(id, search) {
     window.open(masterDataViewerUrl('/admin/master-data/ingredients', {edit_ingredient_id:id, search}), '_blank', 'noopener');
 }
 
-function bindIngredientPicker(form, draft) {
+function bindIngredientPicker(form, draft, generation) {
     const box = form.closest('dialog');
     const field = form.elements.ingredient;
     const open = action('Open master ingredient', () => {
@@ -111,6 +111,7 @@ function bindIngredientPicker(form, draft) {
     const showPhoto = ingredientPhoto(form, signal);
     const currentId = () => field.value.trim() === draft.ingredient ? masterId(draft) : '';
     const update = () => {
+        generation?.sync();
         showPhoto(field.value.trim() === draft.ingredient ? draft : null, currentId());
         open.disabled = !currentId();
         open.title = open.disabled ? 'Select a master ingredient to open its record' : 'Open master ingredient';
@@ -185,8 +186,9 @@ function bindIngredientPicker(form, draft) {
     return update;
 }
 
-export function ingredientDialog(title, item, apply, {component = false, bundleName = ''} = {}) {
+export function ingredientDialog(title, item, apply, {component = false, bundleName = '', imageDraft} = {}) {
     const draft = {...item};
+    let generation;
     const checked = recipeIngredientIsOptional(item) ? 'checked' : '';
     return dialog(title, bundleName
         + '<div class="quick-ingredient-lookup">'
@@ -196,17 +198,41 @@ export function ingredientDialog(title, item, apply, {component = false, bundleN
         + input('Preparation','preparation',item.preparation) + input('Notes','notes',item.notes)
         + (component
             ? `<label class="quick-check"><input type="checkbox" name="optional" ${checked}>Optional ingredient</label>`
-            : '<label class="quick-check"><input type="checkbox" name="choices">Add alternative bundles</label>'),
+            : '<label class="quick-check"><input type="checkbox" name="choices">Add alternative bundles</label>')
+        + (imageDraft ? '<details class="quick-equipment-images" '+(imageDraft.pending ? 'open' : '')+'>'
+            + '<summary>Ingredient image</summary>'
+            + select('Image action','mode',imageDraft.pending?.mode || 'keep',
+                [['keep','No change'],['generate','Generate image']])
+            + '<small data-message hidden></small></details>' : ''),
     (data, form) => {
         if (!data.ingredient.trim()) return 'Enter an ingredient name.';
         if (data.quantity && recipeEditorNumericExpressionIsMalformed(data.quantity)) return 'Enter a valid quantity.';
+        if (generation && form.elements.mode.value === 'generate') {
+            const {change,error} = generation.read();
+            if (error) {
+                form.querySelector('.quick-equipment-images').open = true;
+                return error;
+            }
+            imageDraft.change = change;
+        }
         const next = readFields(form, draft);
         for (const key of Object.keys(item)) if (!(key in next)) delete item[key];
         Object.assign(item, next);
         return apply(data);
     }, form => {
         form.closest('dialog').classList.add('quick-ingredient');
-        const update = bindIngredientPicker(form, draft);
+        if (imageDraft) {
+            generation = bindGeneration(form, {kind:'ingredient',pending:imageDraft.pending,target:() => {
+                const item = readFields(form,draft);
+                return {name:item.ingredient,item};
+            }});
+            form.elements.mode.onchange = () => {
+                form.querySelector('[role=alert]').textContent = '';
+                generation.sync();
+                form.querySelector('.quick-generation').scrollIntoView({block:'nearest'});
+            };
+        }
+        const update = bindIngredientPicker(form, draft, generation);
         const updateUnit = bindUnitPicker(form.elements.unit);
         const advanced = action('Advanced Edit', () => {
             closeRecipeEditRowMenus();

@@ -256,8 +256,8 @@ function bindEquipmentImages(form, {row, name, local, pending, initial, expanded
     }
     toggle.onclick = () => expand(panel.inert);
     if (expanded) form.elements.mode.autofocus = true;
-    function update(mode) {
-        const captions = {upload:'Upload pending',generate:'Generation pending',remove:'Removal pending'};
+    function update(mode, accepted = false) {
+        const captions = {upload:'Upload pending',generate:accepted ? 'Image selected' : '',remove:'Removal pending'};
         find('[data-pending]').textContent = captions[mode] || '';
         if (typingName) return;
         confirm.inert = false;
@@ -271,7 +271,9 @@ function bindEquipmentImages(form, {row, name, local, pending, initial, expanded
                 + ' for ' + (field.value.trim() || 'this equipment') + '.';
         }
     }
-    const actions = bindImageFields(form,{kind:'equipment',name,local,pending,onChange:update});
+    const actions = bindImageFields(form,{kind:'equipment',name,local,pending,onChange:update,
+        target:() => ({name:identity().name,item:{equipment:identity().name,master_equipment_id:identity().id}}),
+    });
     return {
         preview(record, typing) {
             selected = record;
@@ -279,7 +281,10 @@ function bindEquipmentImages(form, {row, name, local, pending, initial, expanded
             // A query is not a selection. Invalidate the previous link immediately,
             // but keep the preview's footprint until the user picks a new record.
             if (typing) {
-                if (typingName) return;
+                if (typingName) {
+                    actions.setMaster('');
+                    return;
+                }
                 typingName = true;
                 details.style.minHeight = details.getBoundingClientRect().height + 'px';
                 if (!local) showPhoto(current, '');

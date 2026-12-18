@@ -7673,7 +7673,7 @@ def delete_generated_recipe_pdf_for_recipe_deletion(
     }
 
 
-def save_editable_recipe(original_url, payload, require_existing=False):
+def save_editable_recipe(original_url, payload, require_existing=False, *, preview_images=()):
     original_url = str(original_url or "").strip()
 
     if not original_url:
@@ -7945,7 +7945,14 @@ def save_editable_recipe(original_url, payload, require_existing=False):
     # An empty equipment list from the editor can be a deliberate deletion.
     normalize_extracted_equipment_fields(recipe_data, infer_missing="equipment" not in payload)
     log_recipe_pdf_fields("save_editable_recipe:before_write", recipe_data)
-    with recipe_source_edits.save_documents(recipe_data, source_edits, recipe_archive_pdf_path(source_url)) as upload:
+    from contextlib import ExitStack
+    with ExitStack() as artifacts:
+        paths = []
+        if preview_images:
+            from PushShoppingList.services.recipe_preview_image_service import stage_candidates
+            paths = artifacts.enter_context(stage_candidates(preview_images, original_url, source_url, recipe_data))
+        upload = artifacts.enter_context(recipe_source_edits.save_documents(recipe_data, source_edits, recipe_archive_pdf_path(source_url)))
+        new_paths = tuple(path for path in [*paths, upload] if path and new_artifact_write_kwargs(path))
         recipe_data = save_recipe_output_with_requirements(
             source_url,
             recipe_data,
@@ -7953,7 +7960,7 @@ def save_editable_recipe(original_url, payload, require_existing=False):
             previous_recipe_data=existing_data,
             destination_previous_data=target_data_before,
             force_store_sections_from_recipe=True,
-            **(new_artifact_write_kwargs(upload) if upload else {}),
+            **({"new_artifact_paths": new_paths} if new_paths else {}),
         )
 
     if identity_changed:
@@ -8481,7 +8488,7 @@ def save_recipe_cover_image_upload(original_url, uploaded_file, source_url="", f
     }
 
 
-def save_generated_recipe_cover_image(
+def prepare_generated_recipe_cover_image(
     recipe_source_url,
     recipe_data,
     image_bytes,
@@ -8512,7 +8519,7 @@ def save_generated_recipe_cover_image(
             image_path.unlink(missing_ok=True)
         except OSError:
             pass
-        return {"ok": False, "error": "Unable to save the generated title image."}
+        return None
 
     cover_image["source"] = image_source
     cover_image["provider"] = provider
@@ -8528,6 +8535,21 @@ def save_generated_recipe_cover_image(
         recipe_data["cover_image_prompt"] = image_prompt
     else:
         recipe_data.pop("cover_image_prompt", None)
+    return image_path
+
+
+def save_generated_recipe_cover_image(
+    recipe_source_url, recipe_data, image_bytes, fallback_alt, image_source, provider,
+    fallback_used=False, image_prompt="",
+):
+    image_path = prepare_generated_recipe_cover_image(
+        recipe_source_url, recipe_data, image_bytes, fallback_alt, image_source, provider,
+        fallback_used, image_prompt,
+    )
+    if not image_path:
+        return {"ok": False, "error": "Unable to save the generated title image."}
+    generated_at = recipe_data["cover_image_generated_at"]
+    image_prompt = recipe_data.get("cover_image_prompt", "")
     try:
         save_recipe_output(
             recipe_source_url,

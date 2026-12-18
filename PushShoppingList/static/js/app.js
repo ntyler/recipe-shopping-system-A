@@ -62844,7 +62844,7 @@ function promptRecipeMissingPdfOnSave() {
     });
 }
 
-async function saveRecipeEditor(event) {
+async function saveRecipeEditor(event, previewImages = []) {
     if (event) {
         event.preventDefault();
     }
@@ -62943,6 +62943,7 @@ async function saveRecipeEditor(event) {
             equipment_count: payload.recipe.equipment.length,
             nutrition_count: payload.recipe.nutrition.length,
         });
+        if (previewImages.length) payload.preview_images = previewImages;
         const response = await fetch("/api/recipe", {
             method: "POST",
             headers: {

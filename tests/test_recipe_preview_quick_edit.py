@@ -330,6 +330,7 @@ def test_unified_equipment_editor_retains_only_confirmed_image_actions(monkeypat
         assert.equal(await toggle.getAttribute('aria-expanded'),'false');
         await toggle.click();
         await mode.selectOption('generate');
+        await generatePreview(box);
         await render('Done',box);
         assert.equal(await page.evaluate(()=>integratedRecipePreview.quick.hasPendingImage('equipment')),true);
         await render('Cancel',preview.locator('.recipe-preview-heading'));
@@ -417,7 +418,7 @@ def test_quick_equipment_source_and_pending_images(monkeypatch, tmp_path):
         await dialog.locator('[data-replacement] img').waitFor();
         assert.equal(await mode.inputValue(), 'upload');
         await mode.selectOption('generate');
-        assert.match(await dialog.innerText(), /generated when you save/);
+        assert.match(await dialog.innerText(), /Review the result/);
         await click('Cancel', dialog);
         await open();
         assert.equal(await mode.inputValue(), 'upload');
@@ -2206,6 +2207,7 @@ def test_recipe_history_choices_images_and_save(monkeypatch, tmp_path):
         assert.equal(await snapshot(),edited);
         await click('Edit equipment image',row('equipment'));
         await dialog.locator('[name=mode]').selectOption('generate');
+        await generatePreview(dialog);
         await render('Done',dialog);
         assert.match(await banner.innerText(),/1 pending image/);
         await render('Move equipment down',row('equipment'));
@@ -3446,6 +3448,13 @@ const assert = require('node:assert/strict');
         const dialog = page.locator('dialog.preview-edit-dialog[open]');
         const row = (kind, n = 0) => preview.locator('[data-quick-kind="' + kind + '"]').nth(n);
         const click = (name, root = preview) => root.getByRole('button', {name, exact: true}).click();
+        const generatePreview = async root => {
+            await page.route(base+'/api/recipe_preview/generate-image', route => route.fulfill({json:{
+                ok:true, proof:'test', image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+            }}), {times:1});
+            await click('Generate Image',root);
+            await click('Use Image',root);
+        };
         const ready = () => preview.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
         const render = async (name, root) => {
             const response = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
@@ -3489,6 +3498,7 @@ SCENARIO = r"""
         await render('Done', dialog);
         await click('Edit recipe image');
         await dialog.locator('[name=mode]').selectOption('generate');
+        await generatePreview(dialog);
         await render('Done', dialog);
         await click('Edit Prep Time');
         await preview.locator('[data-summary-input="recipeEditPrepTime"]').fill('8');

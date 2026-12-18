@@ -1006,6 +1006,7 @@ body.recipe-preview-active { overflow: auto; }
     font-size: 13px; font-weight: 600; color: var(--app-primary-hover); cursor: pointer;
 }
 .quick-equipment-images summary { padding-block: 6px; }
+.quick-ingredient .quick-generation { margin-top: 10px; }
 .quick-image-dialog small, .quick-equipment-images small, .quick-ingredient-photo small, .quick-photo-status {
     color: var(--app-muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
 }
@@ -1024,6 +1025,44 @@ body.recipe-preview-active { overflow: auto; }
 .quick-ingredient-photo .quick-photo-view { display: flex; gap: 10px; width: auto; padding: 5px 10px 5px 5px; }
 .quick-ingredient-photo .quick-photo-view img { width: 48px; height: 48px; border-radius: 4px; }
 .quick-image-dialog .quick-fields { overscroll-behavior: contain; }
+.quick-row-tools .has-change img { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; }
+.preview-edit-dialog .quick-generation { display: grid; gap: 10px; min-width: 0; }
+.preview-edit-dialog .quick-generation[hidden], .preview-edit-dialog .quick-generation [hidden],
+.quick-generation:not(.has-candidate) [data-candidate] { display: none !important; }
+.generation-card {
+    display: grid; align-items: center; gap: 14px; padding: 12px; overflow-wrap: anywhere;
+    border: 1px solid var(--app-border); border-radius: 8px; background: var(--app-surface-soft);
+}
+.has-candidate .generation-card { grid-template-columns: min(38%, 116px) minmax(0, 1fr); }
+.is-selected .generation-card { border-color: var(--app-primary); }
+.quick-generation .quick-photo-view { padding: 5px; gap: 4px; }
+.quick-generation .quick-photo-view img { width: 100%; max-height: 104px; aspect-ratio: 1; height: auto; border-radius: 4px; }
+.generation-copy { display: grid; gap: 5px; justify-items: start; }
+.generation-copy strong { color: var(--app-text-strong); font-size: 14px; }
+.generation-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.preview-edit-dialog .quick-generation [data-generate] {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px; margin-top: 5px;
+    border-color: var(--app-primary); color: var(--app-primary-hover); background: var(--app-primary-soft);
+}
+.quick-generation .recipe-edit-inline-icon, .quick-generation svg { width: 15px; height: 15px; }
+.preview-edit-dialog .quick-generation [data-use] {
+    color: #06251b; background: var(--app-primary); border-color: var(--app-primary);
+}
+.preview-edit-dialog .quick-generation [data-use]:hover { background: var(--app-primary-hover); }
+.quick-generation button[aria-busy=true] .recipe-edit-inline-icon { display: none; }
+.quick-generation button[aria-busy=true]::before {
+    content: ""; width: 13px; height: 13px; border: 2px solid currentColor;
+    border-radius: 50%; border-right-color: transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .quick-generation button[aria-busy=true]::before { animation: quick-image-spin 800ms linear infinite; }
+    @keyframes quick-image-spin { to { transform: rotate(360deg); } }
+}
+@media (max-width: 560px) {
+    .generation-card { padding: 8px; gap: 10px; }
+    .preview-edit-dialog .quick-generation button { min-height: 44px; }
+    .quick-generation .quick-photo-view span { font-size: 12px; }
+}
 @media (max-width: 560px) {
     .quick-image-dialog .quick-fields { padding: 14px; gap: 12px; }
     .quick-image-dialog .quick-photo-view img { height: clamp(100px, 21dvh, 164px); }

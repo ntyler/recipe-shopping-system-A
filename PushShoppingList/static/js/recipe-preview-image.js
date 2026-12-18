@@ -72,7 +72,7 @@ export function showPhoto(container, url, alt, empty = 'No image available') {
 }
 
 // The ingredient picker already owns the link and the master selection.
-// Images are read-only here, including for alternative bundle components.
+// Keep the original image visible for comparison with a generated candidate.
 export function ingredientPhoto(form, signal) {
     const photo = document.createElement('div');
     photo.className = 'quick-ingredient-photo';
@@ -105,6 +105,166 @@ export function ingredientPhoto(form, signal) {
     };
 }
 
+// Keep the candidate in this dialog until Use Image and Done. The signed
+// bytes can travel with the existing row-based draft and its history.
+export function bindGeneration(form, {kind, name, pending, target, onChange}) {
+    const box = form.closest('dialog');
+    const mode = form.elements.mode;
+    const done = form.querySelector('button[type=submit]');
+    const panel = document.createElement('div');
+    panel.className = 'quick-generation';
+    panel.hidden = true;
+    panel.innerHTML = `<div class="generation-card">
+        <div data-candidate></div>
+        <div class="generation-copy">
+            <strong role="status" aria-live="polite"></strong>
+            <small data-instructions></small>
+            <button type="button" data-generate>${recipeEditSvgIcon('sparkles')}<span></span></button>
+        </div>
+        </div>
+        <div class="generation-actions" hidden>
+            <button type="button" data-discard>Discard</button>
+            <button type="button" class="is-primary" data-use>Use Image</button>
+        </div>
+        <small>Each generation may use your AI allowance. Save Changes keeps the image on this recipe only.</small>`;
+    form.querySelector('[data-message]').after(panel);
+    const find = selector => panel.querySelector(selector);
+    const photo = find('[data-candidate]');
+    const generate = find('[data-generate]');
+    const use = find('[data-use]');
+    const discard = find('[data-discard]');
+    const instructions = find('[data-instructions]');
+    const alert = form.querySelector('[role=alert]');
+    const subject = () => target?.() || {name, item:{}};
+    const identity = () => {
+        const {name,item} = subject();
+        return JSON.stringify([name,item.master_equipment_id || item.ingredient_id || item.master_ingredient_id || '']);
+    };
+    let key = identity();
+    let selected = pending?.candidate || null;
+    let candidate = selected, request, failure = '';
+    function paint() {
+        const active = mode.value === 'generate';
+        panel.hidden = !active;
+        const busy = Boolean(request);
+        mode.disabled = busy;
+        done.disabled = busy;
+        if (!active) return;
+        panel.classList.toggle('has-candidate',Boolean(candidate));
+        panel.classList.toggle('is-selected',Boolean(selected && selected === candidate));
+        generate.disabled = busy;
+        generate.setAttribute('aria-busy',String(busy));
+        use.disabled = discard.disabled = busy;
+        find('.generation-actions').hidden = !candidate;
+        use.hidden = candidate === selected;
+        find('strong').textContent = busy ? 'Generating image for ' + subject().name + '…'
+            : failure ? 'Generation failed' : !candidate ? 'Generate an image for ' + (subject().name || 'this ' + kind)
+            : candidate === selected ? 'Image selected' : 'Generated preview';
+        instructions.textContent = busy ? 'You can close this dialog. The request may still count toward your allowance.'
+            : failure || (!candidate ? 'Review the result before applying it to your recipe.'
+            : selected === candidate ? 'Click Done to apply it to your draft.' : 'Review this image before using it.');
+        generate.lastElementChild.textContent = busy ? 'Generating…' : failure ? 'Retry' : candidate ? 'Regenerate' : 'Generate Image';
+        if (candidate && photo.querySelector('img')?.getAttribute('src') !== candidate.image) {
+            showPhoto(photo,candidate.image,'Generated preview for ' + subject().name);
+        } else if (!candidate) photo.replaceChildren();
+        onChange?.('generate',Boolean(selected && candidate === selected));
+    }
+    function cancelRequest() {
+        request?.abort();
+        request = null;
+    }
+    function sync() {
+        const next = identity();
+        if (key !== next) {
+            key = next;
+            cancelRequest();
+            candidate = selected = null;
+            failure = alert.textContent = '';
+        }
+        paint();
+    }
+    box.addEventListener('close',cancelRequest,{once:true});
+    generate.onclick = async () => {
+        if (request || mode.value !== 'generate') return;
+        sync();
+        alert.textContent = '';
+        const {name:label,item,position} = subject();
+        if (!label.trim()) {
+            alert.textContent = 'Enter a valid ' + kind + ' name first.';
+            return;
+        }
+        const controller = new AbortController();
+        request = controller;
+        const original = key;
+        const timeout = setTimeout(() => controller.abort(), 180000);
+        failure = '';
+        paint();
+        try {
+            const {display_name,description,servings,ingredients,equipment} = integratedRecipePreview.draft;
+            const response = await fetch('/api/recipe_preview/generate-image', {
+                method:'POST', headers:{'Content-Type':'application/json'},signal:controller.signal,
+                body:JSON.stringify({url:recipeEditorCurrentUrl(),kind,item,position,
+                    context:{display_name,description,servings,ingredients,equipment},...recipeImageProviderPayload()}),
+            });
+            const data = await response.json().catch(() => null);
+            if (request !== controller || !box.open) return;
+            if (data?.openai_usage_dashboard) syncOpenAiUsageDashboardFromResponse(data);
+            if (!response.ok || !data?.ok) throw new Error(data?.error || 'Image generation is unavailable. Please retry.');
+            if (!data.proof || !data.image?.startsWith('data:image/png;base64,')) throw new Error('The generated image is missing. Please retry.');
+            const image = new Image();
+            image.src = data.image;
+            await image.decode().catch(() => { throw new Error('The generated image could not be opened. Please retry.'); });
+            if (request !== controller || original !== identity() || !box.open) return;
+            candidate = {image:data.image,proof:data.proof};
+        } catch (error) {
+            if (request !== controller || !box.open) return;
+            failure = controller.signal.aborted ? 'Image generation timed out. Please retry.'
+                : error instanceof TypeError ? 'Unable to reach the image service. Check your connection and retry.' : error.message;
+        } finally {
+            clearTimeout(timeout);
+            if (request === controller && box.open) {
+                request = null;
+                sync();
+                (candidate && !failure ? use : generate).focus({preventScroll:true});
+                panel.scrollIntoView({block:'nearest'});
+            }
+        }
+    };
+    use.onclick = () => {
+        selected = candidate;
+        failure = alert.textContent = '';
+        paint();
+        done.focus({preventScroll:true});
+    };
+    discard.onclick = () => {
+        if (candidate === selected) selected = null;
+        candidate = selected;
+        failure = alert.textContent = '';
+        if (!candidate) {
+            mode.value = 'keep';
+            mode.dispatchEvent(new Event('change',{bubbles:true}));
+            mode.focus({preventScroll:true});
+        } else {
+            paint();
+            generate.focus({preventScroll:true});
+        }
+    };
+    return {
+        sync,
+        read() {
+            sync();
+            if (request) return {error:'Wait for generation to finish or cancel.'};
+            if (!candidate || candidate !== selected) {
+                return {error:candidate ? 'Choose Use Image or Discard before clicking Done.'
+                    : 'Generate and select an image or choose a different image action.'};
+            }
+            return {change:pending?.candidate === selected ? pending : {
+                kind, mode:'generate', candidate:selected, instruction:subject().item.instruction,
+            }};
+        },
+    };
+}
+
 // Image actions are staged until the containing dialog accepts its draft.
 // Replacement URLs belong to one dialog, even when the File survives reopening.
 export function imageFields(local, pending) {
@@ -116,11 +276,12 @@ export function imageFields(local, pending) {
         + '<small data-message role="status"></small>';
 }
 
-export function bindImageFields(form, {kind, name, local, pending, onChange}) {
+export function bindImageFields(form, {kind, name, local, pending, onChange, target}) {
     const mode = form.elements.mode;
     const upload = form.elements.image;
     const replacement = form.querySelector('[data-replacement]');
     const message = form.querySelector('[data-message]');
+    const generation = bindGeneration(form,{kind,name,pending,onChange,target});
     let file = pending?.file;
     let objectUrl, inherited;
     function updateAction() {
@@ -128,13 +289,14 @@ export function bindImageFields(form, {kind, name, local, pending, onChange}) {
         upload.parentNode.hidden = !uploading;
         replacement.parentElement.hidden = !(uploading && file);
         let text = 'Image changes apply when you save the recipe.';
-        if (mode.value === 'generate') text = 'A new image will be generated when you save the recipe.';
+        message.hidden = mode.value === 'generate';
         if (mode.value === 'remove') text = inherited
             ? 'Saving will remove the recipe image and show the master image.'
             : 'Saving will remove the image from this recipe.';
         if (uploading && file) text = file.name + ' will be applied when you save the recipe.';
         message.textContent = text;
-        onChange?.(mode.value);
+        if (!message.hidden) onChange?.(mode.value);
+        generation.sync();
     }
     function updateFile() {
         if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -147,6 +309,7 @@ export function bindImageFields(form, {kind, name, local, pending, onChange}) {
     mode.onchange = () => {
         form.querySelector('[role=alert]').textContent = '';
         updateAction();
+        if (mode.value === 'generate') form.querySelector('.quick-generation').scrollIntoView({block:'nearest'});
     };
     upload.onchange = () => {
         form.querySelector('[role=alert]').textContent = '';
@@ -164,6 +327,7 @@ export function bindImageFields(form, {kind, name, local, pending, onChange}) {
             updateAction();
         },
         read() {
+            if (mode.value === 'generate') return generation.read();
             if (mode.value === 'upload') {
                 if (!file) return {error:'Choose an image to upload.'};
                 const preview = replacement.querySelector('img');
@@ -201,7 +365,12 @@ export function editImage(images, row, kind, refresh) {
         const box = form.closest('dialog');
         box.classList.add('quick-image-dialog');
         bindViewer(box);
-        fields = bindImageFields(form, {kind,name,local,pending});
+        fields = bindImageFields(form, {kind,name,local,pending,
+            target:() => cover ? {name:name || title,item:{}} : {
+                name, item:{instruction:row.querySelector('[data-field=text]').value.trim()},
+                position:Number(row.querySelector('[data-field=step_number]').value) || 1,
+            },
+        });
         form.querySelector('.quick-image-heading strong').textContent = name || title;
         showPhoto(form.querySelector('[data-current]'), imageUrl(local), name, local ? 'Image unavailable' : 'No image available');
         if (local) form.querySelector('[data-origin]').textContent = 'Source · ' + sourceName(source);

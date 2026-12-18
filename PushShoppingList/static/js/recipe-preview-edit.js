@@ -192,8 +192,7 @@ function classifications(refresh) {
     });
 }
 
-// Image endpoints persist immediately. Defer requests until the recipe has
-// saved and resolve the final position of each row before the form is rebuilt.
+// Existing upload/remove endpoints operate on the newly saved recipe.
 async function saveImage({kind, mode, file, index}) {
     const cover = kind === 'cover';
     const row = cover ? null : rows(kind)[index];
@@ -208,9 +207,7 @@ async function saveImage({kind, mode, file, index}) {
     }
     if (mode === 'remove') return cover ? removeRecipeCoverImage(byId('recipeEditCoverRemove'))
         : removeRecipeDetailImage(recipeImagePanelRemoveButton(panel));
-    if (cover) return generateRecipeCoverImage(byId('recipeEditCoverGenerate'));
-    const generate = recipeImagePanelGenerateButton(panel);
-    return kind === 'step' ? generateRecipeStepImage(generate) : generateRecipeEquipmentImage(generate);
+    return false;
 }
 
 
@@ -219,6 +216,11 @@ async function saveImage({kind, mode, file, index}) {
 function editableIngredient(row, item = collectRecipeIngredientRows()[rows('ingredient').indexOf(row)]) {
     const next = addRecipeIngredientRow(item, {persistedIndex: recipeIngredientModalPersistedIndex(row), deferChoiceInitialization: true});
     next.recipeIngredientColumnViewCanonicalOrder = row.recipeIngredientColumnViewCanonicalOrder;
+    const images = integratedRecipePreview.quick?.images;
+    if (images?.has(row)) {
+        images.set(next,images.get(row));
+        images.delete(row);
+    }
     row.replaceWith(next);
     reindex('ingredient');
     return next;
@@ -262,14 +264,18 @@ function updateStepReferences(kind, previous, next, sourceRow) {
 
 function editIngredient(row, refresh) {
     if (row && recipeChoiceGroups(row).length) return editChoices(row, refresh);
+    const images = integratedRecipePreview.quick.images;
+    const imageDraft = {pending:row ? images.get(row) : null};
     const item = row ? collectRecipeIngredientRows()[rows('ingredient').indexOf(row)] : {};
     if (row?.dataset.imageSource) item.ingredient_image_source = row.dataset.imageSource;
     return ingredientDialog(row ? 'Edit ingredient' : 'Add ingredient', item, data => {
         if (row) updateStepReferences('ingredient', recipeIngredientDirectField(row,'ingredient').value, item.ingredient,row);
         const result = row ? editableIngredient(row,item) : addRecipeIngredientRow(item);
+        if (imageDraft.change) images.set(result,imageDraft.change);
+        else images.delete(result);
         if (data.choices) editChoices(result, refresh, item);
         else refresh();
-    });
+    }, {imageDraft});
 }
 
 function moveActions(name, index, count, move) {
@@ -507,6 +513,13 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
     }
 
     function sync(label) {
+        // A newly authored instruction can no longer use a preview signed for the previous text.
+        for (const [row, change] of images) {
+            if (change.instruction && change.instruction !== textField(row).value.trim()) {
+                images.delete(row);
+                report('The instruction changed. Generate a new step image if needed.');
+            }
+        }
         state.draft = recipePreviewDraft();
         state.selections = undefined;
         page.querySelector('[data-preview-breadcrumb]').textContent = state.draft.display_name || 'Recipe';
@@ -569,7 +582,11 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         let saved = false;
         let message = '';
         try {
-            const result = await saveRecipeEditor();
+            // Resolve accepted images by row at commit time. The server writes
+            // them in the same save as their recipe, never on a second AI call.
+            const generated = pending.filter(change => change.candidate)
+                .map(({index,candidate}) => ({index,...candidate}));
+            const result = await saveRecipeEditor(undefined,generated);
             if (!result) {
                 const summary = byId('recipeEditValidationSummary');
                 const errors = summary.hidden ? '' : [...summary.querySelectorAll('li')].map(el => el.textContent).join(' ');
@@ -586,6 +603,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             }
             hideRecipeSaveProgressOverlay();
             for (const change of pending) {
+                if (change.candidate) continue;
                 report('Updating images…');
                 const ok = await saveImage(change);
                 if (!ok) message += ` The ${change.kind} image was not updated.`;
@@ -608,7 +626,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
 
     function openEquipment(row, expanded = false) {
         const name = row ? textField(row).value : '';
-        equipmentDialog({row,name,expanded,pending:images.get(row)}, item => {
+        equipmentDialog({row,name,expanded,pending:row ? images.get(row) : null}, item => {
             if (row) {
                 row.recipeEquipmentMaster = item.equipment_master;
                 row.recipeEquipmentLinkedText = item.equipment_master ? item.equipment : '';
@@ -633,7 +651,12 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         strip.className = 'quick-row-tools';
         const name = kind === 'reflection' ? 'reflection note' : kind;
         if (kind === 'ingredient' || kind === 'step') {
-            strip.append(action('Edit ' + name, () => editRow(kind,row), kind === 'step' ? 'settings' : 'edit'));
+            const edit = action('Edit ' + name, () => editRow(kind,row), kind === 'step' ? 'settings' : 'edit');
+            if (kind === 'ingredient' && images.get(row)?.candidate) {
+                edit.classList.add('has-change');
+                edit.title = 'Edit ingredient and selected image';
+            }
+            strip.append(edit);
         }
         if (kind === 'equipment' || kind === 'step') {
             const image = action('Edit ' + name + ' image', () => {
@@ -641,6 +664,14 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                 else editImage(images,row,kind,refresh);
             }, 'image');
             image.classList.toggle('has-change',images.has(row));
+            const candidate = images.get(row)?.candidate;
+            if (candidate) {
+                const thumbnail = new Image();
+                thumbnail.alt = '';
+                thumbnail.src = candidate.image;
+                image.replaceChildren(thumbnail);
+                image.title = 'Edit selected ' + kind + ' image';
+            }
             strip.append(image);
         }
         strip.append(...moveActions(name, index, count, async delta => {
@@ -748,7 +779,8 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                         row.recipeStepMetadata = {...row.recipeStepMetadata,equipment_used_manual:true};
                     }
                     updateRecipeInstructionReadSummary(row);
-                    sync();
+                    if (images.get(row)?.candidate) refresh();
+                    else sync();
                 },true);
                 steps.decorate(body,row);
             } else if (kind === 'equipment') {
@@ -800,7 +832,14 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         inlineText(description,byId('recipeEditDescription'),'Description',() => sync(),true);
         const image = action('Edit recipe image', () => editImage(images,null,'cover',refresh),'image','Edit image');
         image.classList.add('quick-photo');
-        one('[data-preview-image]').append(image);
+        const cover = one('[data-preview-image]');
+        if (images.get(null)?.candidate) {
+            const photo = new Image();
+            photo.alt = state.draft.display_name || 'Recipe';
+            photo.src = images.get(null).candidate.image;
+            cover.querySelector('img, .recipe-preview-no-image')?.replaceWith(photo);
+        }
+        cover.append(image);
         const tags = one('.recipe-preview-tags');
         const assignmentLine = one('.recipe-preview-assignment');
         for (const [node,label,open] of [[tags,'Edit classification and tags',() => classifications(refresh)],
@@ -858,7 +897,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         notes.after(reflection);
         decorateRows('reflection',reflection,':scope > div');
     }
-    state.quick = {decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh,
+    state.quick = {decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
         hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
     globalThis.recipeEditHistory?.begin({
         refresh,
