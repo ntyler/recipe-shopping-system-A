@@ -324,12 +324,12 @@ async function checkRegistry(tab,name,menu) {
     await tab.locator("#hcMore [data-details=info]").click();
     assert.match(await tab.locator("dialog [data-timestamps]").innerText(),/hc001/);
     await detail("description").fill("Unsaved description");
-    await tab.locator("dialog [type=submit]").click();
+    await tab.locator(".hc-editor [type=submit]").click();
     await rows.locator("[data-new-ref]").click();
     assert.equal(await detail("url").count(),3);
     assert.ok(await detail("url").last().evaluate(el=>el===document.activeElement));
     await detail("url").last().fill("https://medlineplus.gov/");
-    await tab.locator("dialog [type=submit]").click();
+    await tab.locator(".hc-editor [type=submit]").click();
     assert.match(await rows.locator("[data-details]").innerText(),/3 references/);
     await field("query").fill("unrelated");
     assert.equal(await rows.count(),1);
@@ -368,7 +368,7 @@ async function checkRegistry(tab,name,menu) {
     await rows.locator("[data-new-ref]").click();
     await detail("description").fill("Example description");
     await detail("url").fill("https://nih.gov.example.com/bad");
-    const apply=tab.locator("dialog [type=submit]");
+    const apply=tab.locator(".hc-editor [type=submit]");
     assert.ok(await apply.isDisabled());
     assert.match(await tab.locator("dialog [role=alert]").innerText(),/HTTPS/);
     await detail("url").fill("https://medlineplus.gov/");
@@ -470,7 +470,8 @@ async function checkRegistry(tab,name,menu) {
         if (path==="/static/js/firebase-auth.js") return route.fulfill({contentType:"text/javascript",body:""});
         if (url.origin!==base) return route.fulfill({body:""});
         if (path==="/api/device-status") return route.fulfill({json:{ok:true}});
-        if (request.method()!=="GET" && !path.endsWith("/master-data/health-conditions")) {
+        if (request.method()!=="GET" && !path.endsWith("/master-data/health-conditions") &&
+            path!=="/api/master-data/health-conditions/reviews") {
             if (path==="/api/food_rules/suggest") suggestions.push(request.postDataJSON());
             else if (path==="/api/food_rules") writes.push(request.postDataJSON());
             else return route.fulfill({json:{ok:true}});

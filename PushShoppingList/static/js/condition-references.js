@@ -14,7 +14,8 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
     function read(card) {
         const value=name=>field(card,name).value.trim();
         return {url:value("url"),title:value("title"),publisher:value("publisher"),
-            notes:value("notes"), reviewed_at:value("ref-date") || null};
+            notes:value("notes"), source_date:value("source_date"), dietary:value("dietary"),
+            reviewed_at:value("ref-date") || null};
     }
     function tools() {
         const count=list.childElementCount;
@@ -36,7 +37,7 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
         card.querySelector("[data-ref-error]").id=fields.id+"Error";
         card.querySelector("[data-fold]").setAttribute("aria-controls",fields.id);
         field(card,"url").value=url;
-        for (const name of ["title","publisher","notes"]) field(card,name).value=info[name] || "";
+        for (const name of ["title","publisher","notes","source_date","dietary"]) field(card,name).value=info[name] || "";
         field(card,"ref-date").max=today;
         field(card,"ref-date").value=info.reviewed_at || "";
         expand(card,expanded);
@@ -82,7 +83,7 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
         get("[data-domain]").textContent=record.publisher?host:"";
         const date=get("[data-review]");
         date.classList.toggle("hc-unreviewed",!record.reviewed_at);
-        date.textContent=record.reviewed_at ? "Reviewed "+record.reviewed_at : "Not reviewed";
+        date.textContent=record.reviewed_at ? "Admin reviewed "+record.reviewed_at : "No admin review";
         get("[data-notes] summary span").textContent=record.notes?"(1)":"";
         const link=get("[data-open-ref]");
         link.hidden=!host;
@@ -112,10 +113,19 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
             if (!trusted(url)) fail("url","Use a direct HTTPS link from NIH, MedlinePlus, CDC or FDA.");
             else if (references.includes(url)) fail("url","Remove the duplicate URL or choose another source.");
             if (!field(card,"ref-date").validity.valid) fail("ref-date","Use a valid review date through today.");
-            for (const name of ["title","publisher","notes"]) {
+            if (info.source_date) {
+                const iso=info.source_date+"-01".repeat(Math.max(0,3-info.source_date.split("-").length));
+                const parsed=new Date(iso);
+                if (!/^(?!0000)\d{4}(-\d\d){0,2}$/.test(info.source_date) || isNaN(parsed) ||
+                    parsed.toISOString().slice(0,10)!==iso || iso>today) {
+                    fail("source_date","Use a valid source date through today in YYYY, YYYY-MM or YYYY-MM-DD format.");
+                }
+            }
+            for (const name of ["title","publisher","notes","dietary"]) {
                 if (info[name] && !validText(info[name],field(card,name).maxLength)) {
                     fail(name,"Use plain text in the "+name+" field. Keep links in the URL field.");
                     if (name==="notes") card.querySelector("[data-notes]").open=true;
+                    if (name==="dietary") card.querySelector("[data-dietary]").open=true;
                 }
             }
             card.querySelector("[data-ref-error]").textContent=errors.join(" ");
@@ -187,5 +197,5 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
         tools();
     };
     add.onclick=addCard;
-    return {load,collect};
+    return {load,collect,expand,cards,read};
 }

@@ -42,12 +42,15 @@
             <section id="panel-sources" data-panel="sources" aria-label="References">
                 <div class="hc-summary">
                     <h3>References <span data-count-refs></span></h3>
-                    <button type="button" data-add-ref>{{ svg_icon("plus") }} Add Reference</button>
+                    <div class="hc-actions">
+                        <button type="button" class="hc-ai" data-review-all>✧ Review All with AI</button>
+                        <button type="button" data-add-ref>{{ svg_icon("plus") }} Add Reference</button>
+                    </div>
                 </div>
                 <div class="hc-summary hc-ref-tools">
                     <details>
                         <summary>Source requirements</summary>
-                        <p>Use up to six direct HTTPS links from NIH, MedlinePlus, CDC or FDA. Leave unknown review dates blank. Only enter public information.</p>
+                        <p>Use up to six direct HTTPS links from NIH, MedlinePlus, CDC or FDA. Leave unknown review dates blank. AI reviews use the public condition fields and article text. Keep personal details out of the library.</p>
                     </details>
                     <button type="button" data-toggle-all hidden>Expand all</button>
                 </div>
@@ -99,6 +102,11 @@
                     </label>
                     <button type="button" data-copy title="Copy URL" aria-label="Copy URL">{{ svg_icon("image-copy") }}</button>
                 </div>
+                <div class="hc-summary">
+                    <span data-ai-date>AI review pending</span>
+                    <button type="button" class="hc-ai" data-review-one>✧ Review with AI</button>
+                </div>
+                <section data-report aria-live="polite" aria-label="AI reference review"></section>
                 <label>Reference title<input name="title" maxlength="160" placeholder="Title as shown on the source page"></label>
                 <div class="hc-pair">
                     <div>
@@ -107,8 +115,14 @@
                         </label>
                         <button type="button" data-suggest hidden></button>
                     </div>
-                    <label>Reference last reviewed<input type="date" name="ref-date"></label>
+                    <label>Source last reviewed<input name="source_date" maxlength="10" placeholder="YYYY, YYYY-MM or YYYY-MM-DD"></label>
                 </div>
+                <label>Last administrator review<input type="date" name="ref-date"></label>
+                <details data-dietary>
+                    <summary>Educational dietary considerations</summary>
+                    <textarea name="dietary" rows="3" aria-label="Educational dietary considerations" maxlength="400"></textarea>
+                    <small>For reference only. Shopping rules stay unchanged.</small>
+                </details>
                 <details data-notes>
                     <summary>Administrative notes <span></span></summary>
                     <textarea name="notes" aria-label="Administrative notes" rows="3" maxlength="400" placeholder="Visible to library administrators only"></textarea>

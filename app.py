@@ -107,6 +107,9 @@ def run_waitress_server():
 
 
 if __name__ == "__main__":
+    from PushShoppingList.services.health_reference_monitor import start_monitor
+
+    start_monitor()
     server = os.getenv("SHOPPING_APP_SERVER", "waitress").strip().lower()
 
     if server in {"flask", "flask-dev", "development"} or env_truthy("SHOPPING_APP_USE_FLASK_DEV_SERVER"):

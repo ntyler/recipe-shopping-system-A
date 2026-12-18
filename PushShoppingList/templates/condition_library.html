@@ -6,6 +6,7 @@
 {% set app_content_class = "master-data-app-content" %}
 {% block app_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/condition-library.css', v=library_css) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/condition-reviews.css', v=reviews_css) }}">
 {% endblock %}
 {% block app_content %}
 <section class="master-data-page master-data-inline-page hc-library" aria-labelledby="libraryTitle">
@@ -16,6 +17,7 @@
             <p>Manage standardized health conditions, alternative names, categories, and educational references used throughout AI Pantry.</p>
         </div>
         <div class="hc-header-actions">
+            <button type="button" class="hc-ai" data-batch>✧ Review References with AI</button>
             <button type="button" class="hc-primary" data-new disabled>＋ New Health Condition</button>
         </div>
     </header>
@@ -34,6 +36,15 @@
                 <option value="active">Active Conditions</option>
                 <option value="inactive">Archived Conditions</option>
                 <option value="">All Conditions</option>
+            </select></label>
+            <label>Review status<select name="review">
+                <option value="">All Review Statuses</option>
+                <option value="none">Not Reviewed</option>
+                <option value="ai">Reviewed by AI</option>
+                <option value="admin">Administrator Reviewed</option>
+                <option value="attention">Needs Review</option>
+                <option value="overdue">Review Overdue</option>
+                <option value="broken">Broken References</option>
             </select></label>
             <label>Sort<select name="sort">
                 <option value="name">Health Condition A–Z</option><option value="reverse">Health Condition Z–A</option>
@@ -91,6 +102,7 @@
         <footer><button type="button" class="secondary" data-close-names>Close aliases</button></footer>
     </div>
     {% include "includes/condition_details.html" %}
+    {% include "includes/condition_review_batch.html" %}
     <dialog id="hcAvailability" aria-labelledby="hcAvailabilityTitle" aria-describedby="hcAvailabilityHelp">
         <h2 id="hcAvailabilityTitle"></h2>
         <p id="hcAvailabilityHelp"></p>
@@ -103,6 +115,8 @@
 <script type="application/json" id="libraryData">{{ library|tojson }}</script>
 {% endblock %}
 {% block app_scripts %}
+<script src="{{ url_for('static', filename='js/condition-reviews.js', v=reviews_js) }}"></script>
+<script src="{{ url_for('static', filename='js/condition-review-batch.js', v=batch_js) }}"></script>
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-picker.js', v=picker_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-references.js', v=references_js) }}"></script>

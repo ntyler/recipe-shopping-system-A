@@ -1,0 +1,147 @@
+"""One bounded library batch at a time, with durable progress and per-source outcomes."""
+import json
+import logging
+import threading
+import time
+from uuid import uuid4
+
+from PushShoppingList.services import condition_library as library, health_reference_ai as ai
+from PushShoppingList.services import health_reference_reviews as reviews, user_account_service as accounts
+from PushShoppingList.services import health_reference_monitor as monitor
+
+LOG = logging.getLogger(__name__)
+ACTIVE = ("running", "stopping")
+
+
+def statuses(rows=None):
+    return reviews.summaries(rows if rows is not None else library.records(), monitor.settings()["review_days"])
+
+
+def plan(payload):
+    scope = payload.get("scope")
+    if scope not in ("selected", "none", "attention", "overdue", "all", "retry"):
+        raise ValueError("Choose a review scope.")
+    selected = payload.get("selected", [])
+    if not isinstance(selected, list) or not all(isinstance(item, str) for item in selected):
+        raise ValueError("Choose the conditions to include.")
+    retry = set()
+    if scope == "retry":
+        previous = progress(payload.get("job"))
+        if previous and previous["state"] not in ACTIVE:
+            retry = {(item["id"], item["url"]) for item in previous["errors"]}
+    rows = library.records()
+    state = statuses(rows)
+    tasks = []
+    for row in rows.values():
+        rid = row["id"]
+        if not row["active"]:
+            continue
+        for url in row["references"]:
+            if (scope == "all" or (scope == "selected" and rid in selected) or
+                    (scope == "retry" and (rid, url) in retry) or scope in state[rid][url]["flags"]):
+                tasks.append(dict(id=rid, url=url, snapshot=reviews.snapshot(row, url), mode="bulk"))
+    model = ai.model()
+    unit = ai.estimate(model)
+    preview = dict(conditions=len({t["id"] for t in tasks}), total=len(tasks), model=model,
+                   cost=round(len(tasks)*unit, 4) if unit is not None else None,
+                   token=library.revision([tasks, model, unit]))
+    return preview, tasks
+
+
+def _expire(db):
+    db.execute("""UPDATE batches SET state='interrupted' WHERE state IN ('running','stopping') AND updated<?""",
+               (time.time()-900,))
+
+
+def progress(job=None, cancel=False):
+    if job is not None and not isinstance(job, str):
+        raise ValueError("Invalid batch.")
+    with reviews.database() as db:
+        _expire(db)
+        if cancel and job:
+            db.execute("UPDATE batches SET state='stopping' WHERE id=? AND state='running'", (job,))
+        row = (db.execute("SELECT * FROM batches WHERE id=?", (job,)) if job else
+               db.execute("SELECT * FROM batches ORDER BY started DESC LIMIT 1")).fetchone()
+        if row:
+            return dict(json.loads(row["data"]), id=row["id"], state=row["state"], at=reviews.timestamp(row["started"]))
+
+
+def _write(job, data, state=None):
+    with reviews.database() as db:
+        db.execute("""UPDATE batches SET updated=?, data=?, state=COALESCE(?,state)
+                      WHERE id=? AND state IN ('running','stopping')""",
+                   (time.time(), json.dumps(data), state, job))
+
+
+def _work(job, actor, tasks, data):
+    state = "complete"
+    try:
+        for task in tasks:
+            if data["scheduled"]:
+                config = monitor.settings()
+                if not config["enabled"] or config.get("actor") != actor:
+                    state = "cancelled"
+                    break
+            if progress(job)["state"] != "running" or not accounts.is_admin_user(accounts.find_user_by_id(actor)):
+                state = "cancelled"
+                break
+            row = library.records().get(task["id"])
+            url = task["url"]
+            data["current"] = row["name"] if row else "Unknown condition"
+            _write(job, data)
+            try:
+                if (not row or not row["active"] or url not in row["references"]
+                        or reviews.snapshot(row, url) != task["snapshot"]):
+                    raise ValueError("Record changed. Review the updated entry separately.")
+                result = reviews.run(row, url, actor, mode=task["mode"], job=job,
+                                     reserve=monitor.reserve if data["scheduled"] else None,
+                                     previous_hash=task.get("previous_hash"))
+            except ValueError as exc:
+                result = {"error": str(exc)}
+            if result.get("error"):
+                data["errors"].append(dict(id=task["id"], url=url, name=data["current"], message=result["error"]))
+            else:
+                data["completed"] += 1
+                data["suggestions"] += len(result.get("suggestions", []))
+            if result.get("error") or result.get("status") == "attention":
+                data["attention"] += 1
+            data["current"] = ""
+            _write(job, data)
+    except Exception:
+        LOG.exception("Reference review batch interrupted")
+        state = "interrupted"
+    finally:
+        data["current"] = ""
+        _write(job, data, state)
+
+
+def start(actor, tasks, scheduled=False):
+    if not tasks:
+        raise ValueError("No eligible references in this scope.")
+    job = uuid4().hex
+    data = dict(total=len(tasks), scheduled=scheduled, current="", completed=0, errors=[], attention=0, suggestions=0)
+    with reviews.database() as db:
+        _expire(db)
+        if db.execute("SELECT 1 FROM batches WHERE state IN ('running','stopping')").fetchone():
+            raise ValueError("A library review is already running. Check progress before starting another.")
+        now = time.time()
+        db.execute("INSERT INTO batches VALUES(?,?,?,?,?,?)", (job, actor, now, now, "running", json.dumps(data)))
+    threading.Thread(target=_work, args=(job, actor, tasks, data), daemon=True, name="health-reference-batch").start()
+    return progress(job)
+
+
+def handle(action, payload, actor):
+    if action == "monitor":
+        return monitor.configure(actor, payload.get("settings"))
+    if action in ("preview", "start"):
+        preview, tasks = plan(payload)
+        if action == "preview":
+            return preview
+        if payload.get("token") != preview["token"]:
+            raise ValueError("Review scope or model changed. Preview the review again.")
+        return dict(batch=start(actor, tasks))
+    if action in ("progress", "cancel"):
+        return dict(batch=progress(payload.get("job"), cancel=action == "cancel"))
+    if action == "statuses":
+        return dict(statuses=statuses())
+    raise ValueError("Unknown reference review action.")

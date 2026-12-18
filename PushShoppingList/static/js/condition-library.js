@@ -14,6 +14,29 @@
     const countRefs = n => n+" reference"+(n===1?"":"s");
     const compare = (a,b) => a.name.localeCompare(b.name, undefined, {sensitivity:"base"});
     const existing = id => data.records.find(row=>row.id===id);
+    const reviewEntries=row=>Object.values(data.reviews[row.id] || {});
+    const matchesReview=(row,code)=>reviewEntries(row).some(entry=>entry.flags.includes(code));
+    function reviewLabel(row) {
+        const names={broken:"Broken link",attention:"Needs review",overdue:"Review overdue",none:"Not reviewed",
+            ai:"Reviewed by AI",admin:"Admin reviewed"};
+        const entries=reviewEntries(row);
+        const status=Object.keys(names).find(code=>entries.some(e=>e.status===code));
+        return status?`<span class="hc-review-label" data-state="${status}">${names[status]}</span>`:"";
+    }
+    async function refreshReviews() {
+        try {
+            const {statuses}=await healthReviewRequest("statuses");
+            if (!statuses) throw new Error("Review status unavailable.");
+            data.reviews=statuses;
+            if (field("review").value && !dialog.open && !busy && !dirty() && !popupAnchor &&
+                !body.contains(document.activeElement) && !namesPanel.matches(":popover-open")) render();
+            else for (const row of body.rows) {
+                const entry=existing(row.dataset.id);
+                if (entry) row.querySelector("[data-table-review]").innerHTML=reviewLabel(entry);
+            }
+        } catch { notify("Reload the library to see updated review statuses."); }
+    }
+    createReviewBatch(page,data,refreshReviews);
     let current = 1, draft, original, busy = false, scan = "", categories, checks;
     const missing = value => !value?.trim();
     const trusted = url => /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*(?:nih\.gov|medlineplus\.gov|cdc\.gov|fda\.gov)\/[\w./%~-]*$/i.test(url) &&
@@ -76,6 +99,7 @@
             (!scan || checks[scan][1].has(r.id)) &&
             (!category || key(r.category)===category) && (!kind || r.kind===kind) &&
             (!status || (status==="active")===r.active) &&
+            (!field("review").value || matchesReview(r,field("review").value)) &&
             (!q || [...words(r),r.category,r.kind].some(text=>key(text).includes(q))));
         return matches.sort((a,b)=>{
             if (sort==="reverse") return compare(b,a);
@@ -94,7 +118,7 @@
         return JSON.stringify([row.name,row.aliases,row.abbreviations,row.category,row.kind,row.active,
             row.description,row.reviewed_at,row.references.map(url=>{
                 const info=row.reference_details?.[url];
-                return [url,info?.title,info?.publisher,info?.notes,info?.reviewed_at];
+                return [url,info?.title,info?.publisher,info?.notes,info?.reviewed_at,info?.source_date || "",info?.dietary || ""];
             })]);
     }
     const dirty = () => !!draft && (!original || editableValues(original)!==editableValues(draft));
@@ -145,7 +169,7 @@
             `<div class="unit-master-aliases hc-refs">
                 <button type="button" class="hc-link" data-details="references" aria-label="${countRefs(row.references.length)} for ${title}">${countRefs(row.references.length)}</button>
                 ${row.references.length<6?plus("new-ref","Add reference"):""}
-            </div>`,
+            </div><div data-table-review>${reviewLabel(row)}</div>`,
             `<div class="hc-actions">
                 <span data-row-tools></span>
                 <button type="button" data-more title="More actions" aria-expanded="false" aria-controls="hcMore" aria-label="More actions for ${title}">•••</button>
@@ -198,7 +222,8 @@
         editing=row;
         original=row && existing(row.dataset.id);
         draft=original ? structuredClone(original) : {
-            id:"",name:"",category:"",kind:kinds[0],aliases:[],abbreviations:[],
+            id:"",draftKey:Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join(""),
+            name:"",category:"",kind:kinds[0],aliases:[],abbreviations:[],
             active:true,description:"",references:[],reviewed_at:null
         };
         find("[data-new]").disabled=!original;
@@ -405,6 +430,8 @@
     const compact=window.matchMedia("(max-width: 860px)");
     const tabs=[...dialog.querySelectorAll("[data-tab]")];
     const refs=createConditionReferences(dialog,{trusted,validText,today,refresh:refreshDetails});
+    const reviews=createConditionReviews(dialog,{refs,data,current:()=>draft,refresh:refreshDetails,
+        redrawTags:name=>inside(`[data-field="${name}"]`).innerHTML=tags(draft,name)});
     let openingDraft, openingValues, activeTab, backdropDown;
 
     function selectTab(name) {
@@ -487,6 +514,7 @@
         openingValues ??= values;
         dialogChanged=openingValues!==values;
         inside("[data-unsaved]").hidden=!dialogChanged;
+        reviews.refresh();
     }
     function openDetails(section) {
         namesEditor.close();
@@ -505,6 +533,7 @@
         // A native modal makes external popovers inert, so host the shared picker here.
         dialog.append(choices,namesPanel);
         dialog.showModal();
+        reviews.load();
         fitViewport();
         inside(".hc-details").scrollTop=0;
         const focus=info.open?info.querySelector("summary"):activeTab==="sources"?url:detail("name");
@@ -519,6 +548,7 @@
         closePopup();
         page.append(choices,namesPanel);
         dialog.close();
+        refreshReviews();
         if (apply) {
             const rowId=draft.id;
             render();
@@ -614,7 +644,7 @@
         try {
             const response=await fetch("/api/master-data/health-conditions",{
                 method:"POST",headers:{"Content-Type":"application/json"},
-                body:JSON.stringify({record:draft,revision:data.revision})
+                body:JSON.stringify({record:draft,revision:data.revision,draft_key:draft.draftKey})
             });
             result=await response.json();
             if (!response.ok || !result.record) result={error:result.error || "Unable to save. Check your access.",field:result.field};
@@ -643,6 +673,7 @@
         if (original) data.records[data.records.indexOf(original)]=result.record;
         else data.records.push(result.record);
         data.revision=result.revision;
+        refreshReviews();
         if (typeof BroadcastChannel!=="undefined") {
             const channel=new BroadcastChannel("pantry-condition-library");
             channel.postMessage("refresh");
