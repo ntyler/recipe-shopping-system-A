@@ -6,7 +6,7 @@ from flask import request
 from PushShoppingList.services.food_rules_service import annotate_product_food_rules
 from PushShoppingList.services.food_rules_service import load_food_rules
 from PushShoppingList.services.dietary_preferences import preview_dietary_rules
-from PushShoppingList.services.food_rules_service import update_food_rules
+from PushShoppingList.services.food_profiles_service import save_settings, ProfileError
 from PushShoppingList.services.home_address_service import load_home_address
 from PushShoppingList.services.home_address_service import save_home_address
 from PushShoppingList.services.product_selection_service import clear_product_choices
@@ -68,7 +68,7 @@ def api_save_food_rules_route():
     incoming = data.get("food_rules", data) if isinstance(data, dict) else None
     if not isinstance(incoming, dict) or not all(isinstance(incoming.get(key), list) for key in ("require", "avoid")):
         return jsonify(ok=False, error="Invalid food rules."), 400
-    # Persist only the label and product terms, never the intake or review metadata.
+    # Product-facing rules contain only label and terms. Profile metadata is validated separately.
     for section in ("require", "avoid", "review", "prefer"):
         rows = incoming.get(section, [])
         if not isinstance(rows, list):
@@ -78,7 +78,12 @@ def api_save_food_rules_route():
                     or not row["label"].strip() or not isinstance(row.get("terms"), list)
                     or not row["terms"] or not all(isinstance(t, str) and t.strip() for t in row["terms"])):
                 return jsonify(ok=False, error="Complete each label and its matching terms."), 400
-    rules = update_food_rules(incoming)
+    try:
+        rules = save_settings(incoming, data.get("dietary"), data.get("approvals"))
+    except ProfileError as error:
+        return jsonify(ok=False, error=str(error), checks=error.checks), error.status
+    except OSError:
+        return jsonify(ok=False, error="Couldn’t save the rules. Your draft is still available."), 503
 
     return jsonify({
         "ok": True,

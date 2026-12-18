@@ -552,3 +552,119 @@ dialog.rules-editor-dialog {
     #rulesEditorFields .diet-actions button, #rulesEditorFields [data-guide] .rules-editor-food-ai button { flex: 1; white-space: normal; }
     #rulesEditorFields .rules-editor-section-heading { flex-wrap: wrap; }
 }
+
+/* Only the grouping preference is remembered on this device. */
+html:not([data-food-rule-view=types]) .dp-by-type,
+html[data-food-rule-view=types] .dp-by-profile,
+#rulesEditorFields.dp-managing > :not(.dp-flow) { display: none; }
+@media print {
+    .dp-private, #rulesEditorModal, #rulesEditorModal::backdrop { display: none !important; }
+}
+#rulesCard .dp-private, #rulesEditorFields :is(.dp-panel, .dp-flow, .dp-picker) {
+    font-size: 14px;
+    color: var(--app-text);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+:is(#rulesEditorFields, #rulesCard) :is(.dp-line, .dp-actions, .dp-tags, .dp-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+}
+:is(#rulesEditorFields, #rulesCard) .dp-line { justify-content: space-between; }
+#rulesCard .dp-toolbar { margin: 14px 0; }
+#rulesCard .dp-toolbar [role=group] {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 9px;
+    border: 1px solid var(--app-border);
+    background: var(--app-surface);
+}
+#rulesCard .dp-private button, #rulesEditorFields [data-profile-command], #rulesEditorFields [data-use-alias] {
+    margin: 0;
+    width: fit-content;
+    border: 1px solid var(--app-border);
+    background: var(--app-surface-soft);
+    color: var(--app-primary-hover);
+    border-radius: 6px;
+    padding: 6px 10px;
+    min-height: 32px;
+    font-size: 13px;
+    font-weight: 650;
+    line-height: 1.35;
+    white-space: normal;
+    cursor: pointer;
+}
+#rulesCard .dp-private button:hover, #rulesEditorFields [data-profile-command]:hover,
+#rulesCard .dp-private [data-profile-view][aria-pressed=true] {
+    background: var(--app-primary-soft);
+    color: var(--app-primary-hover);
+    border-color: var(--app-primary);
+}
+#rulesCard .dp-private [data-profile-view] { border-color: transparent; background: transparent; color: var(--app-muted); }
+:is(#rulesEditorFields, #rulesCard) .dp-actions { margin-top: 12px; }
+:is(#rulesEditorFields, #rulesCard) .dp-actions [data-profile-command=remove] { color: var(--app-danger); }
+:is(#rulesEditorFields, #rulesCard) .dp-box, #rulesEditorFields .dp-picker {
+    border: 1px solid var(--app-border);
+    padding: 12px 14px;
+    margin-top: 10px;
+    border-radius: 9px;
+    background: var(--app-surface);
+}
+#rulesEditorFields :is(.dp-box,.dp-picker) { background: var(--app-surface-soft); }
+#rulesEditorFields .dp-panel { padding-bottom: 3px; }
+#rulesEditorFields .dp-picker { margin: 0; }
+:is(#rulesEditorFields, #rulesCard) .dp-box > summary {
+    cursor: pointer;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--app-text-strong);
+}
+#rulesCard .dp-box > small { font-size: 13px; color: var(--app-muted); }
+#rulesCard .dp-box ul { margin-top: 10px; }
+#rulesCard .dp-box ul:empty { display: none; }
+#rulesCard .dp-why { font-size: 13px; }
+#rulesCard .dp-why :is(summary,a) { color: var(--app-primary-hover); cursor: pointer; font-weight: 650; }
+#rulesCard .dp-why p { margin-block: 6px; color: var(--app-text); }
+#rulesCard .dp-why small { display: block; }
+#rulesCard .dp-private .rules-chip-list > li {
+    grid-template-columns: minmax(0,1fr) auto;
+    align-items: center;
+    gap: 4px 10px;
+}
+#rulesCard .dp-private li > :is(.dp-line, small, .dp-tags), #rulesCard .dp-private li:has(.dp-why[open]) > * { grid-column: 1/-1; }
+#rulesCard .dp-private .dp-line b, #rulesCard .dp-tags { font-size: 12px; }
+#rulesCard .dp-box > .dp-tags { gap: 12px; margin: 9px 0; }
+:is(#rulesEditorFields, #rulesCard) :is(.dp-tag,.dp-state), #rulesCard .dp-private .dp-tags .dp-tag {
+    display: inline-block;
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: light-dark(#38568c,#b1ceff);
+    background: light-dark(#e9f1ff,#20304a);
+}
+:is(#rulesEditorFields,#rulesCard) .dp-state { margin-left: 6px; background: var(--app-surface-soft); color: var(--app-muted); }
+:is(#rulesEditorFields,#rulesCard) .dp-state[data-enabled=true] { color: var(--app-primary-hover); background: var(--app-primary-soft); }
+#rulesEditorFields .dp-row { grid-column: 1/-1; font-size: 12px; }
+#rulesEditorFields .dp-row button { font-size: 12px; padding: 3px 7px; min-height: 28px; }
+#rulesEditorFields .dp-flow { display: grid; gap: 14px; }
+#rulesEditorFields .dp-flow fieldset { border: 1px solid var(--app-border); border-radius: 8px; margin: 0; min-width: 0; }
+#rulesEditorFields .dp-flow legend { color: var(--app-text); font-weight: 650; }
+#rulesEditorFields .dp-flow select { font: inherit; width: 100%; padding: 9px; color: var(--app-text); background: var(--app-surface-soft); border: 1px solid var(--app-border-strong); border-radius: 6px; }
+#rulesEditorFields .dp-flow [data-profile-command=commit] { color: var(--account-on-button); background: var(--account-button); }
+#rulesEditorFields :is(.dp-flow, .dp-panel) p { margin: 4px 0; color: var(--app-muted); font-size: 13px; }
+#rulesEditorFields .dp-check { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--app-text); padding-block: 8px; }
+#rulesEditorFields .dp-check input[type=checkbox] { min-height: 0; margin: 0; }
+#rulesEditorFields .dp-picker small { display: block; margin: 5px 0 0; }
+#rulesEditorFields .dp-picker [data-new-name] { margin-top: 10px; }
+@container (max-width: 500px) {
+    #rulesCard .dp-private .rules-chip-list > li { grid-template-columns: minmax(0,1fr); }
+    #rulesCard .dp-box { padding: 9px; }
+    #rulesCard .dp-private button { padding-inline: 7px; }
+}
+@media (max-width: 620px) {
+    #rulesEditorFields .dp-row button, #rulesEditorFields [data-profile-command], #rulesCard .dp-private button { min-height: 38px; }
+}

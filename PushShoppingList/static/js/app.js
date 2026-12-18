@@ -7981,6 +7981,7 @@ async function loadLazySection(sectionName, options = {}) {
             nextElement.dataset.lazyUrl = placeholder.dataset.lazyUrl || requestUrl.pathname;
             nextElement.dataset.lazyLoaded = "1";
             placeholder.replaceWith(nextElement);
+            if (sectionName === "rules") document.dispatchEvent(new Event("rules-loaded"));
             if (userRequestedLoad && options.persistExpanded !== false) {
                 setLazySectionSavedState(sectionName, true);
             }

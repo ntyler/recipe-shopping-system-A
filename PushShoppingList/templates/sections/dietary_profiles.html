@@ -1,0 +1,107 @@
+{% set categories = {"require":"Required", "avoid":"Avoid", "review":"Review", "prefer":"Prefer"} %}
+{% set effects = {
+    "require":"A product needs at least one matching term for this rule to qualify.",
+    "avoid":"A match excludes the product from automatic selection.",
+    "review":"Matches are flagged for review without automatically excluding the product.",
+    "prefer":"Matches improve ranking among eligible products."
+} %}
+{% macro profile_action(action, text, id="") -%}
+<button type="button" data-profile-command="{{ action }}" data-target="{{ id }}">{{ text }}</button>
+{%- endmacro %}
+{% macro explanation(p) %}
+    {% set source = profile_guidance[p.id] %}
+    {% if source.note %}<p>{{ source.note }}</p>{% endif %}
+    {% if source.url %}
+        <a href="{{ source.url }}" target="_blank" rel="noopener noreferrer">Read {{ source.publisher }} guidance ↗</a>
+        <small>Background information only. Check the product label and discuss individual needs with your healthcare professional.</small>
+    {% endif %}
+{% endmacro %}
+{% macro rule_item(key, rule, row, show_category=false) %}
+    <li>
+        <div class="dp-line">
+            <span>{{ rule.label }}</span>
+            {% if show_category %}<b data-category="{{ key }}">{{ categories[key] }}</b>{% endif %}
+            {% if row.id not in active_rules %}<small>Inactive</small>{% endif %}
+        </div>
+        <small>{{ rule.terms | join(", ") }}</small>
+        <div class="dp-tags">
+            {% for p in dietary.profiles if row.id in p.rule_ids %}
+                <span class="dp-tag">{{ p.name }}{% if not p.enabled %} · Off{% endif %}</span>
+            {% endfor %}
+            {% if row.independent %}<span class="dp-tag">Independent</span>{% endif %}
+            <small>{{ rule_origins[row.origin] }}</small>
+        </div>
+        <details class="dp-why">
+            <summary>Why this rule?</summary>
+            <p>{{ rule_origins[row.origin] }} · {{ categories[key] }}</p>
+            <p>{{ effects[key] }}</p>
+            {% if row.id not in active_rules %}<p>No enabled profile currently activates this rule.</p>{% endif %}
+            {% for p in dietary.profiles if row.id in p.rule_ids %}
+                <strong>{{ p.name }} · {{ "Active" if p.enabled else "Disabled" }}</strong>
+                {{ explanation(p) }}
+            {% endfor %}
+            {% if row.independent %}<p>This rule stays active independently of profiles.</p>{% endif %}
+        </details>
+        {{ profile_action("assign", "Assign to Profile", row.id) }}
+    </li>
+{% endmacro %}
+<div class="dp-private">
+    <div class="dp-line dp-toolbar">
+        <div role="group" aria-label="Group dietary rules">
+            <button type="button" data-profile-view="profiles">By Profile</button>
+            <button type="button" data-profile-view="types">By Rule Type</button>
+        </div>
+        {{ profile_action("new", "+ New Profile") }}
+    </div>
+    <div class="dp-by-profile">
+        {% for p in dietary.profiles %}
+        <details class="dp-box" open>
+            <summary>{{ p.name }} <span class="dp-state" data-enabled="{{ p.enabled | lower }}">{{ "Active" if p.enabled else "Disabled" }}</span></summary>
+            <small>{{ p.kind }} · {{ p.rule_ids | length }} associated rule{{ "" if p.rule_ids | length == 1 else "s" }}</small>
+            <div class="dp-tags">
+                {% for key, title in categories.items() %}
+                    <b data-category="{{ key }}">{{ dietary.rows[key] | selectattr('id', 'in', p.rule_ids) | list | length }} {{ title }}</b>
+                {% endfor %}
+            </div>
+            <ul class="rules-chip-list">
+                {% for key in categories %}
+                    {% for rule in food_rules[key] %}
+                        {% set row = dietary.rows[key][loop.index0] %}
+                        {% if row.id in p.rule_ids %}{{ rule_item(key, rule, row, true) }}{% endif %}
+                    {% endfor %}
+                {% endfor %}
+            </ul>
+            <div class="dp-actions">
+                {{ profile_action("edit", "Edit Profile", p.id) }}
+                {{ profile_action("toggle", "Disable" if p.enabled else "Enable", p.id) }}
+                {{ profile_action("remove", "Remove", p.id) }}
+            </div>
+        </details>
+        {% else %}
+        <p class="rules-empty">Group related rules by preference, or keep them independent.</p>
+        {% endfor %}
+        <details class="dp-box" open>
+            <summary>Independent Rules</summary>
+            <ul class="rules-chip-list">
+                {% for key in categories %}
+                    {% for rule in food_rules[key] %}
+                        {% set row = dietary.rows[key][loop.index0] %}
+                        {% if row.independent %}{{ rule_item(key, rule, row, true) }}{% endif %}
+                    {% endfor %}
+                {% endfor %}
+            </ul>
+        </details>
+    </div>
+    <div class="dp-by-type">
+        {% for key, title in categories.items() %}
+        <div class="rules-subgroup">
+            <div class="rules-subtitle" data-category="{{ key }}">{{ title }}</div>
+            <ul class="rules-chip-list">
+                {% for rule in food_rules[key] %}
+                    {{ rule_item(key, rule, dietary.rows[key][loop.index0]) }}
+                {% else %}<li class="rules-empty">No {{ title|lower }} rules.</li>{% endfor %}
+            </ul>
+        </div>
+        {% endfor %}
+    </div>
+</div>

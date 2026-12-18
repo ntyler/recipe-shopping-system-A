@@ -123,7 +123,6 @@ def get_openai_client():
 
 def load_food_rules():
     if not FOOD_RULES_FILE.exists():
-        save_food_rules(DEFAULT_FOOD_RULES)
         return deepcopy_rules(DEFAULT_FOOD_RULES)
 
     try:
@@ -134,24 +133,21 @@ def load_food_rules():
     if not isinstance(data, dict):
         return deepcopy_rules(DEFAULT_FOOD_RULES)
 
-    return normalize_food_rules(data)
+    rules = normalize_food_rules(data)
+    if "_dietary" in data:
+        from PushShoppingList.services.food_profiles_service import effective_rules
+        return effective_rules(rules, data["_dietary"])
+    return rules
 
 
 def save_food_rules(rules):
-    normalized = normalize_food_rules(rules)
-    FOOD_RULES_FILE.write_text(
-        json.dumps(normalized, indent=2, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    return normalized
+    from PushShoppingList.services.food_profiles_service import save_settings
+    return save_settings(normalize_food_rules(rules))
 
 
 def update_food_rules(rules):
-    # Older clients only submit the two original lists.
-    if "review" not in rules or "prefer" not in rules:
-        existing = load_food_rules()
-        rules = {**{key: existing.get(key, []) for key in ("review", "prefer")}, **rules}
-    return save_food_rules(rules)
+    from PushShoppingList.services.food_profiles_service import save_settings
+    return save_settings(rules)
 
 
 def request_food_rule_json(messages):

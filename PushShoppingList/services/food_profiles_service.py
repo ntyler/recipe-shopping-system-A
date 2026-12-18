@@ -1,0 +1,219 @@
+"""Private settings metadata. Product checks only receive effective_rules()."""
+from datetime import datetime, timezone
+import json
+import re
+from uuid import NAMESPACE_URL, uuid4, uuid5
+
+from PushShoppingList.services.dietary_preferences import (
+    HEALTH, KINDS, classify, guidance, HASHIMOTO, DIABETES, ALLERGY, SODIUM,
+)
+from PushShoppingList.services.durable_document_runtime_service import atomic_write_json
+from PushShoppingList.services.file_lock_service import workspace_write_lock
+from PushShoppingList.services import food_rules_service as food
+from PushShoppingList.services.product_food_checks import CATEGORIES
+from PushShoppingList.services.storage_service import active_user_id
+
+ORIGINS = {"manual": "Manually added", "ai": "AI suggestion",
+           "guidance": "Built-in guidance", "legacy": "Existing rule"}
+SOURCES = {HASHIMOTO: "NIDDK", DIABETES: "NIDDK", ALLERGY: "FDA", SODIUM: "FDA"}
+HARD = ("require", "avoid")
+
+
+class ProfileError(ValueError):
+    def __init__(self, message="Invalid dietary profile settings.", status=400, checks=None):
+        super().__init__(message)
+        self.status = status
+        self.checks = checks
+
+
+def check(valid, message="Invalid dietary profile settings."):
+    if not valid:
+        raise ProfileError(message)
+
+
+def identifier(value):
+    check(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value))
+    return value
+
+
+def id_list(values):
+    check(isinstance(values, list))
+    identifiers = [identifier(value) for value in values]
+    check(len(identifiers) == len(set(identifiers)))
+    return identifiers
+
+
+def is_health(profile):
+    return profile["kind"] in HEALTH or classify(profile["name"]) in HEALTH
+
+
+def active_ids(meta):
+    active = {row["id"] for rows in meta["rows"].values() for row in rows if row["independent"]}
+    for profile in meta["profiles"]:
+        if profile["enabled"]:
+            active.update(profile["rule_ids"])
+    return active
+
+
+def effective_rules(rules, meta):
+    active = active_ids(meta)
+    return {key: [rule for rule, row in zip(rules[key], meta["rows"][key]) if row["id"] in active]
+            for key in CATEGORIES}
+
+
+def _read():
+    try:
+        data = json.loads(food.FOOD_RULES_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = food.DEFAULT_FOOD_RULES
+    except (OSError, ValueError):
+        raise ProfileError("Couldn’t read your saved rules. No changes were made.", 409) from None
+    check(isinstance(data, dict))
+    rules = food.normalize_food_rules(data)
+    if "_dietary" in data:
+        meta = data["_dietary"]
+        check(all(len(meta["rows"][key]) == len(rules[key]) for key in CATEGORIES))
+        return rules, meta
+    # Stable for every read of the same legacy version. Do not rewrite on GET.
+    revision = uuid5(NAMESPACE_URL, str(food.FOOD_RULES_FILE) + json.dumps(rules, sort_keys=True))
+    rows = {key: [{"id": uuid5(revision, f"{key}/{i}").hex, "independent": True, "origin": "legacy"}
+                  for i in range(len(rules[key]))] for key in CATEGORIES}
+    return rules, {"revision": revision.hex, "profiles": [], "rows": rows}
+
+
+def editor_context():
+    rules, meta = _read()
+    # Resolve guidance from the consented name only. Never accept source URLs,
+    # free-form medical notes or private intake answers from the client.
+    guidance_by_id = {}
+    for profile in meta["profiles"]:
+        note, url = guidance(profile["name"], profile["kind"])
+        guidance_by_id[profile["id"]] = {"note": note, "url": url if url in SOURCES else "",
+                                         "publisher": SOURCES.get(url, "")}
+    return {"food_rules": rules, "dietary": meta, "active_rules": active_ids(meta),
+            "profile_guidance": guidance_by_id, "rule_origins": ORIGINS}
+
+
+def _indexed(rules, meta):
+    return {row["id"]: (key, rule) for key in CATEGORIES
+            for rule, row in zip(rules[key], meta["rows"][key])}
+
+
+def _validate(rules, incoming, old_rules, old, approvals):
+    check(isinstance(incoming, dict) and isinstance(approvals, dict))
+    if incoming.get("revision") != old["revision"]:
+        raise ProfileError("Rules have changed. Reload before editing again.", 409)
+    check(isinstance(incoming.get("profiles"), list) and isinstance(incoming.get("rows"), dict))
+    profiles = []
+    saved = {p["id"]: p for p in old["profiles"]}
+    names = set()
+    consent = set(id_list(approvals.get("consent", [])))
+    now = datetime.now(timezone.utc).isoformat()
+    for p in incoming["profiles"]:
+        check(isinstance(p, dict) and isinstance(p.get("name"), str))
+        name = " ".join(p["name"].split())
+        check(0 < len(name) <= 80 and not re.search(r"https?://|@|www\.", name, re.I),
+              "Use a short profile name without contact details or links.")
+        check(name.casefold() not in names, "Use a distinct name for each profile.")
+        names.add(name.casefold())
+        check(isinstance(p.get("kind"), str) and p["kind"] in KINDS and type(p.get("enabled")) is bool)
+        pid = identifier(p.get("id"))
+        before = saved.get(pid, {})
+        clean = dict(id=pid, name=name, kind=p["kind"], enabled=p["enabled"],
+                     rule_ids=id_list(p.get("rule_ids")))
+        if is_health(clean) and (name != before.get("name") or p["kind"] != before.get("kind")
+                                 or set(clean["rule_ids"]) - set(before.get("rule_ids", []))):
+            check(pid in consent, "Confirm storage of this health profile and its rule assignments.")
+        clean["created_at"] = before.get("created_at", now)
+        clean["updated_at"] = now if any(before.get(k) != v for k, v in clean.items()) else before["updated_at"]
+        profiles.append(clean)
+    check(len({p["id"] for p in profiles}) == len(profiles))
+    rows, seen = {}, set()
+    linked = {rid for p in profiles for rid in p["rule_ids"]}
+    prior = _indexed(old_rules, old)
+    diagnoses = {p["name"].casefold() for p in profiles if p["kind"] == "Medical condition"}
+    for key in CATEGORIES:
+        values = incoming["rows"].get(key)
+        check(isinstance(values, list) and len(values) == len(rules[key]))
+        rows[key] = []
+        for row, rule in zip(values, rules[key]):
+            check(isinstance(row, dict) and type(row.get("independent")) is bool)
+            rid = identifier(row.get("id"))
+            check(rid not in seen and (row["independent"] or rid in linked))
+            seen.add(rid)
+            origin = row.get("origin")
+            check(isinstance(origin, str) and origin in ORIGINS)
+            if prior.get(rid) != (key, rule):
+                check(all(classify(text) not in HEALTH and text.casefold() not in diagnoses
+                          for text in [rule["label"], *rule["terms"]]),
+                      "Keep health information in a private profile. Use only product labels and terms in rules.")
+            rows[key].append(dict(id=rid, independent=row["independent"], origin=origin))
+    check(linked <= seen)
+    meta = {"rows": rows, "profiles": profiles}
+    current = _indexed(rules, meta)
+    for profile in profiles:
+        if any(prior.get(rid) != current[rid] for rid in profile["rule_ids"]):
+            profile["updated_at"] = now
+
+    # Check changes to existing restrictions as well as newly linked hard rules.
+    old_active, new_active = active_ids(old), active_ids(meta)
+    protected = {rid for p in old["profiles"] + profiles if is_health(p) for rid in p["rule_ids"]}
+    confirmed = set(id_list(approvals.get("eligibility", [])))
+    checks = []
+    for rid in sorted(protected - confirmed):
+        before = prior.get(rid) if rid in old_active else None
+        after = current.get(rid) if rid in new_active else None
+        if before == after or not any(pair and pair[0] in HARD for pair in (before, after)):
+            continue
+        key, rule = after or before
+        checks.append({"id": rid, "label": rule["label"], "category": key,
+                       "action": "Deactivate" if not after else "Change" if before else "Activate"})
+    if checks:
+        raise ProfileError("Confirm each change to product eligibility.", 409, checks)
+    return meta
+
+
+def _legacy_update(incoming, rules, meta):
+    # Old clients see only active rules. Never let a partial payload drop a
+    # disabled rule or silently detach a rule from its profile.
+    active = active_ids(meta)
+    linked = {rid for p in meta["profiles"] for rid in p["rule_ids"]}
+    for key, proposed in food.normalize_food_rules(incoming).items():
+        if key not in incoming:
+            continue
+        pairs = list(zip(rules[key], meta["rows"][key]))
+        hidden = [(rule, row) for rule, row in pairs if row["id"] not in active]
+        visible = [(rule, row) for rule, row in pairs if row["id"] in active]
+        result = []
+        for rule in proposed:
+            match = next((pair for pair in visible if pair[0] == rule), None)
+            if match:
+                visible.remove(match)
+                result.append(match)
+            else:
+                if any(rule == old for old, _ in hidden):
+                    raise ProfileError("Use Rules & Automation to reactivate a disabled profile rule.", 409)
+                check(all(classify(value) not in HEALTH for value in [rule["label"], *rule["terms"]]),
+                      "Use food labels and terms without health information.")
+                result.append((rule, {"id": uuid4().hex, "independent": True, "origin": "manual"}))
+        if any(row["id"] in linked for _, row in visible):
+            raise ProfileError("Edit profile rules in Rules & Automation to preserve their assignments.", 409)
+        rules[key] = [rule for rule, row in result + hidden]
+        meta["rows"][key] = [row for rule, row in result + hidden]
+    return rules, meta
+
+
+def save_settings(incoming, metadata=None, approvals=None):
+    if metadata is not None and not active_user_id():
+        raise ProfileError("Sign in to save profiles.", 403)
+    with workspace_write_lock("food-rules", timeout_seconds=5):
+        old_rules, old = _read()
+        if metadata is None:
+            rules, meta = _legacy_update(incoming, old_rules, old)
+        else:
+            check(all(key in incoming for key in CATEGORIES))
+            rules = food.normalize_food_rules(incoming)
+            meta = _validate(rules, metadata, old_rules, old, approvals if approvals is not None else {})
+        meta["revision"] = uuid4().hex
+        atomic_write_json(food.FOOD_RULES_FILE, {**rules, "_dietary": meta})
+    return effective_rules(rules, meta)

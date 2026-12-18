@@ -8,7 +8,7 @@ from PushShoppingList.services.product_food_checks import CATEGORIES, LIMIT
 
 # Shared with the browser for local routing. The user can classify unrecognized input.
 KINDS = {
-    "Medical condition": r"\b(hashimoto\w*|thyroid\w*|hypothyroid\w*|diabet\w*|prediabet\w*|celiac|coeliac|high blood pressure|hypertension|high cholesterol|crohn\w*|ibs|pcos|gout|kidney|renal|disease|disorder|syndrome|diagnos\w*|cancer|pregnan\w*|medication)\b",
+    "Medical condition": r"\b(hashimoto\w*|thyroid\w*|hypothyroid\w*|diabet\w*|prediabet\w*|celiac|coeliac|high blood pressure|hypertension|high cholesterol|crohn\w*|ibs|pcos|gout|kidney(?![\s-]+beans?\b)|renal|disease|disorder|syndrome|diagnos\w*|cancer|pregnan\w*|medication)\b",
     "Food allergy": r"\b(allerg\w*|anaphyla\w*)\b",
     "Food intolerance": r"\b(intoleran\w*|sensitiv\w*)\b",
     "Religious or ethical preference": r"\b(halal|kosher|vegan|vegetarian)\b",

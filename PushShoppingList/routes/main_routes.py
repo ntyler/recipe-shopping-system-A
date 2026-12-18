@@ -42,6 +42,7 @@ from PushShoppingList.services import ingredient_editor_service as ingredient_ed
 from PushShoppingList.services import master_image_preview_service as master_image_preview
 from PushShoppingList.services import ingredient_deletion_service as ingredient_deletion
 from PushShoppingList.services.dietary_preferences import KINDS as DIETARY_KINDS
+from PushShoppingList.services.food_profiles_service import editor_context as food_editor_context
 from PushShoppingList.services.food_rules_service import load_food_rules
 from PushShoppingList.services.food_rules_service import shopping_item_food_rule_status
 from PushShoppingList.services.feedback_service import feedback_dashboard_for_user
@@ -371,6 +372,7 @@ def shared_page_context(active_public_user=None):
         "rules_editor_css_version": static_asset_version("css/rules-editor.css"),
         "edit_history_js_version": static_asset_version("js/edit-history.js"),
         "dietary_guide_js_version": static_asset_version("js/dietary-guide.js"),
+        "dietary_profiles_js_version": static_asset_version("js/dietary-profiles.js"),
         "rules_editor_js_version": static_asset_version("js/rules-editor.js"),
         "firebase_auth_js_version": static_asset_version("js/firebase-auth.js"),
         "firebase_web_config": firebase_web_config(),
@@ -739,13 +741,13 @@ def store_options_context():
 
 def rules_context():
     store_settings = load_store_settings()
-    food_rules = load_food_rules()
+    settings = food_editor_context() if active_user_id() else {"food_rules": load_food_rules()}
 
     return {
         "home_address": load_home_address(),
         "available_stores": store_settings["stores"],
         "enabled_stores": store_settings["enabled_stores"],
-        "food_rules": food_rules,
+        **settings,
         "rules_display": load_rules_display(),
         "dietary_kinds": DIETARY_KINDS,
     }

@@ -25,7 +25,7 @@
         status.classList.toggle("error", error);
     }
 
-    function openRulesEditor(button) {
+    function openRulesEditor(button, shortcut) {
         if (session) return;
         if (!dialog?.isConnected || !form || !discard || !status || !save || !fields) {
             notice("The rules editor is unavailable. Reload the page and try again.");
@@ -35,10 +35,16 @@
         try {
             const data = JSON.parse(document.getElementById("rulesEditorData").textContent);
             const section = button.dataset.rulesEdit;
+            if (section === "food_restrictions" && (shortcut || data.dietary?.profiles?.length) &&
+                (typeof createDietaryProfiles !== "function" ||
+                 !Object.keys(dietarySections).every(key => Array.isArray(data.food_rules[key])))) {
+                notice("Dietary profiles could not load. Reload the page to edit these rules.");
+                return;
+            }
             const title = group.querySelector("h3").textContent;
             document.getElementById("rulesEditorTitle").textContent = "Edit " + title;
             document.getElementById("rulesEditorHelp").textContent = group.querySelector(".rules-impact p").textContent;
-            session = {section, data, title, button, busy: false, invalid: false};
+            session = {section, data, title, button:shortcut || button, busy: false, invalid: false};
             dialog.dataset.activeSection = section;
             setRulesEditorStatus();
             const initial = section === "food_restrictions" ? data.food_rules
@@ -46,11 +52,13 @@
             renderDraft(initial);
             const state = captureState();
             session.initial = state.draft;
+            session.initialProfiles = state.dietary;
             session.history = createEditHistory(state);
             syncControls();
             dialog.showModal();
             fields.scrollTop = 0;
             fields.querySelector("input:not([type=hidden]), textarea")?.focus({preventScroll: true});
+            if (shortcut) session.profiles?.command(shortcut.dataset.profileCommand, shortcut.dataset.target);
         } catch (error) {
             session = null;
             if (dialog?.open) dialog.close();
@@ -61,6 +69,7 @@
 
     function closeRulesEditor() {
         if (!session || session.busy || session.guide?.busy()) return;
+        if (session.profiles?.active()) return session.profiles.close();
         if (session.guide?.active()) {
             session.guide.cancel();
             fields.querySelector("[data-intake]").focus();
@@ -84,6 +93,8 @@
     }
 
     document.addEventListener("click", event => {
+        const shortcut = event.target.closest("#rulesCard [data-profile-command]");
+        if (shortcut) return openRulesEditor(shortcut.closest(".rules-group").querySelector("[data-rules-edit]"), shortcut);
         const button = event.target.closest("[data-rules-edit]");
         if (button) openRulesEditor(button);
     });
@@ -141,6 +152,7 @@
 
     function captureState() {
         const state = {draft: capture()};
+        if (session.profiles) state.dietary = JSON.stringify(session.profiles.snapshot());
         if (session.section === "food_restrictions") {
             // Positional markers belong only to this exact history snapshot.
             // Neither the dirty check nor the API payload includes them.
@@ -157,16 +169,18 @@
     }
 
     function isDirty() {
-        return session.history.current.draft !== session.initial;
+        return session.history.current.draft !== session.initial ||
+            session.history.current.dietary !== session.initialProfiles;
     }
 
     function syncControls() {
         if (!session.history) return;
         const {history, guide} = session;
         const busy = session.busy || guide?.busy() || false;
-        const guiding = Boolean(guide?.active());
+        const managing = session.profiles?.active();
+        const guiding = Boolean(guide?.active() || managing);
         if (save.hidden !== guiding) {
-            cancel.setAttribute("aria-label", guiding ? "Cancel suggestions" : "Cancel");
+            cancel.setAttribute("aria-label", managing ? "Cancel profile changes" : guiding ? "Cancel suggestions" : "Cancel");
             save.hidden = guiding;
             form.querySelector("[role=group]").hidden = guiding;
         }
@@ -193,6 +207,7 @@
         form.setAttribute("aria-busy", String(busy));
         const start = fields.querySelector(".diet-start");
         if (start) start.inert = session.invalid;
+        fields.querySelectorAll("[data-profile-command]:not(.dp-flow *)").forEach(el => el.disabled = session.invalid);
         save.disabled = busy || guiding || !isDirty() || Boolean(error);
     }
 
@@ -206,12 +221,13 @@
 
     function move(direction) {
         const entry = session.history.next(direction);
-        if (session.busy || session.guide?.active() || !session.history.move(direction)) return;
+        if (session.busy || session.guide?.active() || session.profiles?.active() || !session.history.move(direction)) return;
         const scroll = fields.scrollTop;
         const prompts = [...fields.querySelectorAll("[data-rules-food-prompt]")].map(input => input.value);
         const draft = JSON.parse(session.history.current.draft);
         if (session.section === "food_restrictions") {
             renderFoodLists(draft);
+            if (session.profiles) session.profiles.restore(JSON.parse(session.history.current.dietary));
             const badges = JSON.parse(session.history.current.badges);
             fields.querySelectorAll("[data-rules-food-row]").forEach((row, i) => {
                 if (badges[i]) markFoodRule(row, badges[i]);
@@ -223,7 +239,10 @@
         setRulesEditorStatus();
         syncControls();
         if (entry.dietChanges) {
-            if (direction === "redo") showAppliedRules(entry.dietChanges);
+            if (direction === "redo") {
+                if (entry.profileChanges) session.profiles.draw(entry.profileChanges.expand);
+                showAppliedRules(entry.dietChanges, entry.profileChanges);
+            }
             else setRulesEditorStatus("Undid dietary suggestions. Your previous draft is restored.");
         }
         // The history button just used may now be disabled.
@@ -234,6 +253,7 @@
 
     fields.addEventListener("focusin", () => { session.group = {}; });
     fields.addEventListener("input", event => {
+        if (event.target.closest(".dp-flow")) return;
         if (!event.target.closest("[data-guide]") && !event.target.matches("[data-rules-food-prompt]")) record("Edit rule", event.target.type !== "checkbox");
     });
     // Keep Tab within the active dialog even at the browser chrome boundary.
@@ -273,6 +293,7 @@
         if (event.target === dialog && backdropDown) return closeRulesEditor();
         const button = event.target.closest("button");
         if (!button) return;
+        if (button.dataset.profileCommand) return session.profiles.command(button.dataset.profileCommand,button.dataset.target);
         if (button === primary) return session.guide?.submit();
         if (button.hasAttribute("data-close-rules")) return closeRulesEditor();
         if (button.dataset.history) return move(button.dataset.history);
@@ -282,12 +303,14 @@
         if (button.dataset.addRule) {
             const key = button.dataset.addRule;
             const row = key === "text" ? addRulesTextRow() : addRulesFoodRuleRow(key);
+            session.profiles?.draw();
             record("Add rule");
             row.querySelector("input").focus();
         } else if (button.matches(".rules-editor-delete-btn")) {
             const row = button.closest("[data-rules-text-row], [data-rules-food-row]");
             const adjacent = row.nextElementSibling || row.previousElementSibling;
             const add = row.closest("section").querySelector("[data-add-rule]");
+            if (session.profiles?.confirmRemoval(row)) return;
             row.remove();
             record("Remove rule");
             (adjacent?.querySelector("input") || add).focus();
@@ -398,6 +421,12 @@
         renderFoodLists(foodRules);
         const root = container.querySelector("[data-guide]");
         const kinds = session.data.dietary_kinds;
+        if (session.data.dietary && sections.length === Object.keys(dietarySections).length &&
+                typeof createDietaryProfiles === "function") {
+            session.profiles = createDietaryProfiles(fields, session.data, dietarySections, {
+                record, message:setRulesEditorStatus, sync:syncControls, retry: ids => saveRulesEditor(null, ids)
+            });
+        }
         if (primary && Object.keys(kinds || {}).length && sections.length === Object.keys(dietarySections).length &&
                 typeof createDietaryGuide === "function" && typeof previewDietarySuggestions === "function") {
             try {
@@ -416,7 +445,7 @@
 
     function initGuide(root, kinds) {
         return createDietaryGuide(root, kinds, {
-            dietarySections, primary,
+            dietarySections, primary, profiles:session.profiles,
             collect: () => collectRulesFoodRestrictions(true),
             sync: syncControls, message: setRulesEditorStatus, previewSuggestions: previewDietarySuggestions,
             apply: applyDietaryRules,
@@ -435,6 +464,7 @@
 
     function applyDietaryRules(rules) {
         const changes = [];
+        const profileChanges = session.profiles?.apply(rules);
         for (const list of fields.querySelectorAll("[data-rules-food-list]")) {
             const key = list.dataset.rulesFoodList;
             const previous = [...list.children];
@@ -449,17 +479,20 @@
                         row.querySelector("[data-rules-food-terms]").value = rule.terms.join(", ");
                     }
                 } else addRulesFoodRuleRow(key, rule);
+                if (rule.info) list.children[index].profileInfo = rule.info;
                 if (rule.operation) {
                     const action = rule.operation === "added" ? "Suggested" : "Updated";
-                    markFoodRule(list.children[index], rule.fromAI ? "AI " + action : action);
+                    markFoodRule(list.children[index], rule.operation === "linked" ? "Linked" : rule.fromAI ? "AI " + action : action);
                     changes.push({key, index, operation: rule.operation, count: rule.replaced || 1});
                 }
             });
         }
+        session.profiles?.draw(profileChanges.expand);
         const entry = record("Apply dietary suggestions");
         if (!entry) return;
         entry.dietChanges = changes;
-        showAppliedRules(changes);
+        entry.profileChanges = profileChanges;
+        showAppliedRules(changes, profileChanges);
     }
 
     function focusFoodRule(key) {
@@ -473,13 +506,13 @@
         row.querySelector("[data-rules-food-label]").focus({preventScroll: true});
     }
 
-    function showAppliedRules(changes) {
+    function showAppliedRules(changes, profileChanges) {
         const groups = new Map();
         for (const {key, index} of changes) {
             groups.set(key, (groups.get(key) || 0) + 1);
             fields.querySelector(`[data-rules-food-list="${key}"]`).children[index].classList.add("diet-highlight");
         }
-        const summary = ["added", "merged", "replaced"].map(operation => {
+        const summary = ["added", "merged", "replaced", "linked"].map(operation => {
             const n = changes.reduce((sum, change) => sum + (change.operation === operation ? change.count : 0), 0);
             return n ? `${n} rule${n === 1 ? "" : "s"} ${operation}` : "";
         }).filter(Boolean).join(", ");
@@ -491,7 +524,7 @@
                 aria-label="Go to ${title}, ${n} changed">${icon} ${title} · ${n}</button>`;
         });
         status.innerHTML = `<div class="diet-success">
-            <span><strong>${result}</strong> Save Changes to activate.</span>
+            <span><strong>${profileChanges?.text || ""}${result}</strong> Save Changes to activate.</span>
             <button type="button" data-undo-suggestions aria-label="Undo dietary suggestions">Undo</button>
             <div class="diet-jumps">${jumps.join("")}</div></div>`;
         status.scrollTop = 0;
@@ -529,7 +562,9 @@
         });
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.ok) {
-            throw new Error(data?.error || "The request failed. Check your connection and try again.");
+            const error = new Error(data?.error || "The request failed. Check your connection and try again.");
+            error.checks = data?.checks;
+            throw error;
         }
         return data;
     }
@@ -547,14 +582,19 @@
         session.guide.begin(prompt, section);
     }
 
-    async function saveRulesEditor(event) {
-        event.preventDefault();
-        if (!session || session.busy || session.guide?.active()) return;
+    async function saveRulesEditor(event, eligibility = []) {
+        event?.preventDefault();
+        if (!session || session.busy || session.guide?.active() || session.profiles?.active()) return;
         record("Edit rule");
         if (save.disabled) return;
         const {section, title} = session;
         const food = section === "food_restrictions";
         const payload = food ? {food_rules: collectRulesFoodRestrictions(true)} : JSON.parse(session.history.current.draft);
+        if (session.profiles) {
+            payload.dietary = session.profiles.snapshot();
+            if (!eligibility.length && session.profiles.previewChecks(payload.food_rules, payload.dietary)) return;
+            payload.approvals = {consent:session.profiles.approvals(), eligibility};
+        }
         session.busy = true;
         syncControls();
         save.textContent = "Saving…";
@@ -564,6 +604,7 @@
         } catch (error) {
             session.busy = false;
             save.textContent = "Save Changes";
+            if (session.profiles && error.checks?.length) return session.profiles.confirmChecks(error.checks);
             setRulesEditorStatus(error.message, true);
             syncControls();
             save.focus();
@@ -572,6 +613,7 @@
 
         // The write succeeded. A refresh error must not prompt a duplicate submission.
         session.initial = session.history.current.draft;
+        session.initialProfiles = session.history.current.dietary;
         const region = appMainScrollRegion();
         const top = region?.scrollTop;
         let message = title + " saved.";

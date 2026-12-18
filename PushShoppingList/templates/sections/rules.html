@@ -92,6 +92,9 @@
             <section class="rules-group">
                 {{ rules_header("food_restrictions", "Food Restriction Rules", "Applied automatically",
                                 "Required and Avoid affect eligibility. Review flags products. Prefer improves their ranking. Check incomplete labels before buying.") }}
+                {% if dietary %}
+                    {% include "sections/dietary_profiles.html" %}
+                {% else %}
                 {% for key, name in [("require", "Required"), ("avoid", "Avoid"), ("review", "Review"), ("prefer", "Prefer")] %}
                     <div class="rules-subgroup">
                         <div class="rules-subtitle" data-category="{{ key }}">{{ name }}</div>
@@ -106,6 +109,7 @@
                         {% endif %}
                     </div>
                 {% endfor %}
+                {% endif %}
             </section>
         </div>
     </div>
@@ -119,6 +123,7 @@
             "can_toggle_stores": true,
             "rules_display": rules_display,
             "food_rules": food_rules,
+            "dietary": dietary | default(none),
             "dietary_kinds": dietary_kinds | default({}),
         } | tojson }}
     </script>
