@@ -1,0 +1,50 @@
+{% extends "layouts/app_layout.html" %}
+{% set app_page_title = "Health Conditions Master Library" %}
+{% set app_shell_mode = "route" %}
+{% set app_active_nav_item = "settings" %}
+{% block app_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/health-conditions.css', v=library_css) }}">
+{% endblock %}
+{% block app_content %}
+<section class="hc-library" aria-labelledby="libraryTitle">
+    <a class="master-data-home-link" href="{{ url_for('main_bp.master_data_ingredients_route') }}">← Master Data</a>
+    <h1 id="libraryTitle">{{ app_page_title }}</h1>
+    <p>Shared suggestions for all accounts. Keep personal names, notes and food rules in your private settings.</p>
+    <div class="hc-library-actions">
+        <input type="search" aria-label="Search library" placeholder="Search names, aliases or abbreviations" autocomplete="off">
+        <select aria-label="Filter status"><option value="">All statuses</option><option value="true">Active</option><option value="false">Inactive</option></select>
+        <button type="button" data-new>＋ New Condition</button>
+    </div>
+    <div role="status"></div>
+    <div class="hc-records"></div>
+    <dialog aria-labelledby="libraryEdit">
+        <form autocomplete="off">
+            <h2 id="libraryEdit">Edit Condition</h2>
+            <label>Canonical name<input name="name" required maxlength="80"></label>
+            <label>Type<select name="kind">{% for kind in kinds %}<option>{{ kind }}</option>{% endfor %}</select></label>
+            <label>Category<input name="category" required maxlength="60"></label>
+            <label>Aliases, comma separated<input name="aliases"></label>
+            <label>Abbreviations, comma separated<input name="abbreviations"></label>
+            <div data-similar aria-live="polite"></div>
+            <label>Educational description<textarea name="description" maxlength="240" required rows="3"></textarea></label>
+            <label>References · One HTTPS link per line
+                <textarea name="references" required rows="3" placeholder="NIH, CDC, MedlinePlus or FDA"></textarea>
+            </label>
+            <label>Last reviewed (optional)<input type="date" name="reviewed_at"></label>
+            <label class="hc-active"><input name="active" type="checkbox" checked>Active in search</label>
+            <p>Deactivation hides this option from new searches. Existing accounts keep their saved details and links.</p>
+            <small data-timestamps></small>
+            <div role="alert"></div>
+            <div class="hc-library-actions">
+                <button type="button" data-close>Cancel</button>
+                <button type="submit">Save Condition</button>
+            </div>
+        </form>
+    </dialog>
+</section>
+<script type="application/json" id="libraryData">{{ library|tojson }}</script>
+{% endblock %}
+{% block app_scripts %}
+<script src="{{ url_for('static', filename='js/condition-picker.js', v=picker_js) }}"></script>
+<script src="{{ url_for('static', filename='js/condition-library.js', v=library_js) }}"></script>
+{% endblock %}

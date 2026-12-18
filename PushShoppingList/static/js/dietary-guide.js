@@ -63,7 +63,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             </details></div>`);
     }
 
-    function begin(text, target = category) {
+    function begin(text, target = category, kind = detect(text)) {
         text = text.trim();
         if (!text) {
             message("Enter a preference first.", true);
@@ -74,7 +74,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             return message("That preference is already listed.", true);
         }
         if (entries.length >= 8) return message("Review up to eight preferences at a time.", true);
-        entries.push({text, target, kind:detect(text), answer:""});
+        entries.push({text, target, kind, answer:""});
         questions();
         [...root.querySelectorAll("[data-answer]")].at(-1)?.focus();
     }
@@ -185,6 +185,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             <div class="diet-actions">${button("back","Edit answers")}${preview.used_ai ? button("generate","Regenerate Suggestions") : ""}
             </div>
             ${notice}`);
+        health?.attachPickers(root);
         checkSelection();
     }
 
@@ -400,7 +401,8 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             if (el.matches("[data-health-choice],[data-health-name]")) {
                 card.querySelector("[data-health-confirm]").checked=false;
                 conditionOverrides.set(assignmentKey(preview.suggestions[card.dataset.card]),{
-                    id:card.querySelector("[data-health-choice]").value,name:card.querySelector("[data-health-name]").value
+                    id:card.querySelector("[data-health-choice]").value,name:card.querySelector("[data-health-name]").value,
+                    master_id:card.querySelector("[data-health-name]").dataset.master
                 });
             }
             // An explicit condition link makes a second new health profile redundant.

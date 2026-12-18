@@ -2,6 +2,7 @@
 import json
 import re
 
+from PushShoppingList.services import condition_library
 from PushShoppingList.services.food_rules_service import request_food_rule_json
 from PushShoppingList.services import dietary_topics as topics
 from PushShoppingList.services.openai_model_health import provider_error
@@ -138,6 +139,8 @@ def preview_dietary_rules(payload):
     values = payload.get("requests")
     if not isinstance(values, list) or not 1 <= len(values) <= 8:
         return {"ok": False, "error": "Enter between one and eight preferences."}, 400
+    known = {term: row["kind"] for row in condition_library.records().values()
+             if row["kind"] in HEALTH for term in condition_library.names(row)}
     entries, requests, suggestions = [], {}, []
     for i, value in enumerate(values):
         if not isinstance(value, dict):
@@ -146,7 +149,7 @@ def preview_dietary_rules(payload):
         if (not isinstance(text, str) or not text.strip() or len(text) > 240
                 or not isinstance(answer, str) or len(answer) > 400):
             return {"ok": False, "error": "Check the length of each preference and answer."}, 400
-        detected = classify(text)
+        detected = known.get(condition_library.key(text), classify(text))
         kind = value.get("kind") or detected
         if not isinstance(kind, str) or kind not in KINDS:
             return {"ok": False, "error": "Choose a preference type."}, 400
@@ -167,7 +170,7 @@ def preview_dietary_rules(payload):
                     instruction = match[1]
             if not instruction:
                 continue
-            if classify(instruction) in HEALTH:
+            if classify(instruction) in HEALTH or condition_library.key(instruction) in known:
                 return {"ok": False, "error": "Use only food or label instructions in the answer. Leave diagnoses out."}, 400
         else:
             instruction = " ".join((text.strip(), answer.strip())).strip()

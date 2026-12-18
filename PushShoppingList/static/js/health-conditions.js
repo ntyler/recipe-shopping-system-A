@@ -3,12 +3,15 @@ function healthRuleLink(rule_id, source="manual", reason="", reference="") {
     return {rule_id,source,reason,reference,confirmed:true};
 }
 
-function createHealthConditions({root,draft,data,signal,healthView,render,onPrivacy,showRules,titles}) {
+function createHealthConditions({root,draft,data,signal,healthView,render,onPrivacy,showRules,titles,askCondition}) {
     const esc=escapeHtml, attr=escapeAttribute;
     const dialog=root.querySelector(".hc-dialog");
     const find=selector=>dialog.querySelector(selector);
     const all=selector=>Array.from(dialog.querySelectorAll(selector));
     const conditions=()=>draft.state().conditions;
+    const library=ConditionLibrary.catalog();
+    const admin=data.can_manage_conditions;
+    library.load();
     const entries=()=>draft.state().entries;
     const checks=createDietaryChecks(data);
     const sensitive=p=>checks.health(p.kind,p.name);
@@ -114,6 +117,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     function manage() {
         const linked=new Set(conditions().flatMap(c=>c.links.map(l=>l.rule_id)));
         page("Manage Health Conditions",`<p>${help}</p>
+            ${admin?'<a href="/admin/master-data/health-conditions" target="_blank" rel="noopener noreferrer">Health Conditions Master Library ↗</a>':""}
             <div class="hc-line"><strong>${conditions().length} condition${conditions().length===1?"":"s"} · ${linked.size} linked rule${linked.size===1?"":"s"}</strong>${button("new","＋ New Health Condition")}</div>
             ${conditions().length?search("conditions"):"<p>No health conditions yet. Create one to keep track of related restrictions.</p>"}
             ${conditions().map(c=>`<section data-hc-item>
@@ -131,27 +135,112 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     function edit(c,rid) {
         const rows=Object.values(entries());
         const selected=new Map((c?.links || []).map(l=>[l.rule_id,l]));
+        let autoDescription="", previousKind=c?.kind || data.condition_kinds[0];
+        let duplicate, ask=false;
         page(c?"Edit Health Condition":"New Health Condition",`<p>${privacy}</p>
-            <label>Name or private nickname<input data-hc-name required maxlength="80" list="hcExamples" value="${attr(c?.name||"")}" placeholder="e.g. Hashimoto’s or My thyroid notes"></label>
-            <datalist id="hcExamples"><option>Hashimoto’s</option><option>Celiac disease</option><option>Diabetes</option><option>Hypertension</option></datalist>
+            ${ConditionLibrary.field({value:c?.name,master:c?.master_id,admin})}
+            <div data-nickname-box hidden>
+                <label>Private nickname (optional)<input data-nickname maxlength="80" placeholder="Use this name in your rules"></label>
+                <button type="button" data-unlink-master>Remove library link</button>
+            </div>
+            <section data-duplicate hidden>
+                <strong></strong>
+                <div class="fd-actions">
+                    <button type="button" data-use-condition>Use Existing Condition</button>
+                    <button type="button" data-edit-condition>Edit Existing Condition</button>
+                    <button type="button" data-cancel-condition>Cancel</button>
+                </div>
+            </section>
             <label>Type<select data-hc-kind>${options(data.condition_kinds.map(k=>[k,k]),c?.kind)}</select></label>
             <label>Description (optional)<textarea rows="2" maxlength="240" data-hc-description>${esc(c?.description||"")}</textarea></label>
+            <div data-ask-condition hidden>
+                <button type="button">✧ Suggest Food Restrictions with AI</button>
+                <p>Apply this condition to the draft and review the library name before sharing. Your nickname and notes stay private.</p>
+            </div>
             <strong>Linked food restrictions</strong><p>${help} Use the table’s Health Conditions column to edit individual reasons.</p>
             ${rows.length?search("rules"):"<p>Add a rule later to link it here.</p>"}
             ${rows.map(r=>`<div data-hc-item>${check(r.id,titles[r.key]+" · "+label(r),selected.has(r.id)||r.id===rid)}</div>`).join("")}`,
             "Apply to Draft",()=>{
-                const name=find("[data-hc-name]").value.trim().replace(/\s+/g," ");
+                const name=displayName();
                 const description=find("[data-hc-description]").value.trim();
-                if (!name || conditions().some(other=>other.id!==c?.id && normalize(other.name)===normalize(name)))
-                    return error("Enter a unique name.");
+                if (!name) return error("Enter a name.");
+                if (checkDuplicate()) return find("[data-duplicate]").scrollIntoView({block:"nearest"});
+                const master=library.get(input.dataset.master);
+                const match=library.exact(name);
+                if (match && master && match.id!==master.id) return error("That nickname matches a different condition.");
                 if (/https?:\/\/|@|www\./i.test(name+description)) return error("Leave out contact details and links.");
                 const ids=new Set(all("input:checked").map(el=>el.value));
                 const links=[...selected.values()].filter(l=>ids.has(l.rule_id));
                 for (const id of ids) if (!selected.has(id)) links.push(healthRuleLink(id));
                 const next={...(c || {id:uid(),archived:false}),name,kind:find("[data-hc-kind]").value,description,links};
+                if (input.dataset.master || c?.master_id) next.master_id=input.dataset.master;
                 commit(c?conditions().map(p=>p===c?next:p):[...conditions(),next],"Edit health condition",rid);
+                if (ask && master) askCondition(next,master);
             },rid?()=>assign(rid):manage);
-        find("[data-hc-name]").focus();
+        const input=find("[data-hc-name]"), nickname=find("[data-nickname]");
+        const kind=find("[data-hc-kind]"), description=find("[data-hc-description]");
+        const displayName=()=>((input.dataset.master && nickname.value.trim()) || input.value).trim().replace(/\s+/g," ");
+        function checkDuplicate() {
+            const name=displayName();
+            duplicate=library.duplicate(conditions(),name,input.dataset.master,c?.id);
+            if (c && c.name===name && (c.master_id || "")===input.dataset.master) duplicate=null;
+            find("[data-duplicate]").hidden=!duplicate;
+            if (duplicate) find("[data-duplicate] strong").textContent=nameOf(duplicate)+" already exists.";
+            return duplicate;
+        }
+        find("[data-use-condition]").onclick=()=>{
+            if (rid && !duplicate.links.some(l=>l.rule_id===rid)) {
+                const links=[...duplicate.links,healthRuleLink(rid)];
+                commit(conditions().map(item=>item===duplicate?{...item,links}:item),"Link existing condition",rid);
+            } else {
+                manage();
+                find(`[data-hc=edit][data-cid="${duplicate.id}"]`).focus();
+            }
+        };
+        find("[data-edit-condition]").onclick=()=>edit(duplicate,rid);
+        find("[data-cancel-condition]").onclick=()=>{
+            find("[data-duplicate]").hidden=true;
+            input.focus();
+            input.select();
+        };
+        find("[data-unlink-master]").onclick=()=>{
+            input.value=displayName();
+            input.dispatchEvent(new Event("input",{bubbles:true}));
+            input.focus();
+        };
+        find("[data-ask-condition] button").onclick=()=>{
+            ask=true;
+            find("form").requestSubmit();
+            ask=false;
+        };
+        nickname.oninput=checkDuplicate;
+        ConditionLibrary.attach(find(".hc-combo"),library,{
+            existing:row=>library.duplicate(conditions(),row.name,row.id,c?.id),
+            onChange(row,initial) {
+                error("");
+                if (initial && row && c?.master_id===row.id) {
+                    if (input.value!==row.name) nickname.value=input.value;
+                    input.value=row.name;
+                    if (description.value===row.description) autoDescription=row.description;
+                } else if (!initial) {
+                    if (!description.value || description.value===autoDescription) {
+                        description.value=autoDescription=row?.description || "";
+                    }
+                    if (row) {
+                        if (c && !c.master_id && !library.exact(c.name) && !nickname.value) nickname.value=c.name;
+                        kind.value=row.kind;
+                    } else {
+                        nickname.value="";
+                        if (find("[data-nickname-box]").hidden) previousKind=kind.value;
+                        kind.value=previousKind;
+                    }
+                }
+                find("[data-nickname-box]").hidden=!input.dataset.master;
+                find("[data-ask-condition]").hidden=!row || !!c?.archived || row.kind==="Other";
+                checkDuplicate();
+            }
+        });
+        input.focus();
     }
     function assign(rid) {
         const links=new Map();
@@ -232,34 +321,60 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     const conditionKey=name=>normalize(name).replace(/^hashimoto(?:'s|s)?(?: disease| thyroiditis)?$/,"hashimoto");
     function picker(entry,context,condition,override) {
         const active=conditions().filter(c=>!c.archived);
-        const match=condition || (context.medical && active.find(c=>conditionKey(c.name)===conditionKey(entry.text)));
+        const matched=library.exact(entry.text);
+        const match=condition || (context.medical && (library.duplicate(active,entry.text,matched?.id) ||
+            active.find(c=>conditionKey(c.name)===conditionKey(entry.text))));
         const selected=override?.id ?? (match?.id || (context.medical?"new":""));
         // Never copy a free-form intake into a new condition name.
         const recognized=/^(hashimoto(?:'s|s)?(?: disease| thyroiditis)?|celiac disease|(?:type [12] )?diabetes|hypertension|high blood pressure)$/;
-        const name=override?.name ?? (context.medical && recognized.test(normalize(entry.text)) ? entry.text : "");
+        const name=override?.name ?? (context.medical && (matched || recognized.test(normalize(entry.text))) ? entry.text : "");
         return `<details class="dp-box" data-health-picker ${selected?"open":""}>
             <summary>Health Condition Assignment (optional)</summary>
             <label>Health condition<select data-health-choice>${options([["","No additional condition"],
                 ...active.map(c=>[c.id,c.name]),["new","New Health Condition"]],selected)}</select></label>
-            <label data-health-new>Condition or private nickname<input data-health-name type="text" autocomplete="off" maxlength="80" value="${attr(name)}"></label>
+            <div data-health-new>${ConditionLibrary.field({guide:true,value:name,master:override?.master_id,admin})}
+                <button type="button" data-health-use hidden>Use Existing Condition</button>
+            </div>
             <label class="diet-check" data-health-storage><input type="checkbox" data-health-confirm>Link this rule to the selected condition in my private draft.</label>
             <small data-health-help>${help}</small></details>`;
+    }
+    function attachPickers(container) {
+        for (const box of container.querySelectorAll("[data-health-new] .hc-combo")) {
+            const card=box.closest("[data-card]");
+            const use=card.querySelector("[data-health-use]");
+            use.onclick=()=>{
+                const select=card.querySelector("[data-health-choice]");
+                select.value=use.dataset.healthUse;
+                select.dispatchEvent(new Event("input",{bubbles:true}));
+                select.focus();
+            };
+            ConditionLibrary.attach(box,library,{
+                existing:row=>library.duplicate(conditions(),row.name,row.id),
+                onChange(row) {
+                    const duplicate=library.duplicate(conditions(),box.querySelector("input").value,row?.id);
+                    use.hidden=!duplicate || duplicate.archived;
+                    use.dataset.healthUse=duplicate?.id || "";
+                }
+            });
+        }
     }
     function readPicker(card,context,fromAI) {
         const id=card.querySelector("[data-health-choice]").value;
         const name=card.querySelector("[data-health-name]").value.trim();
+        const master=id==="new" && library.get(card.querySelector("[data-health-name]").dataset.master);
         const confirm=card.querySelector("[data-health-confirm]");
         card.querySelector("[data-health-new]").hidden=id!=="new";
         card.querySelector("[data-health-storage]").hidden=!id;
         const invalid=id==="new" && (!name || /https?:\/\/|@|www\./i.test(name) ||
-            conditions().some(c=>normalize(c.name)===normalize(name)));
+            !!library.duplicate(conditions(),name,master?.id));
         card.querySelector("[data-health-help]").textContent=confirm.checked && invalid ?
             "Enter a unique name or choose an existing condition." : help+" Unchecked suggestions add no new condition links.";
         if (!id || !confirm.checked) return null;
-        const chosenName=id==="new"?name:conditions().find(c=>c.id===id)?.name || "";
+        const chosen=conditions().find(c=>c.id===id);
+        const chosenName=id==="new"?name:library.get(chosen?.master_id)?.name || chosen?.name || "";
         const reference=Object.keys(refs).find(k=>refs[k].url===context.source &&
             (k==="thyroid"?conditionKey(chosenName)==="hashimoto":normalize(chosenName).includes(k))) || "";
-        return {id,name,invalid,kind:data.condition_kinds.includes(context.kind)?context.kind:"Other",reference,
+        return {id,name,invalid,master,kind:data.condition_kinds.includes(context.kind)?context.kind:"Other",reference,
             source:fromAI?"ai":context.source?"guidance":"manual"};
     }
     function remap(merged) {
@@ -282,6 +397,8 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                 let c=current.find(c=>pending.id==="new"?normalize(c.name)===normalize(pending.name):c.id===pending.id);
                 if (!c) {
                     c={id:uid(),name:pending.name,kind:pending.kind,description:"",archived:false,links:[]};
+                    if (pending.master) Object.assign(c,{master_id:pending.master.id,
+                        kind:pending.master.kind,description:pending.master.description});
                     current.push(c);
                 }
                 if (!c.links.some(l=>l.rule_id===row.info.id))
@@ -300,7 +417,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             const linked=group.members.find(m=>c.links.some(l=>l.rule_id===m.id));
             for (const m of group.members) {
                 if (!entries()[m.id] || c.links.some(l=>l.rule_id===m.id)) continue;
-                const name=conditionKey(c.name);
+                const name=conditionKey(library.get(c.master_id)?.name || c.name);
                 const term=normalize(m.term);
                 const reference=name==="hashimoto" && /\b(seaweed|iodine)\b/.test(topic) && /^(kelp|dulse|seaweed|iodine)$/.test(term) ? "thyroid" :
                     /^celiac( disease)?$/.test(name) && /\b(gluten|wheat)\b/.test(topic) && /\b(gluten|wheat|barley|rye)\b/.test(term) ? "celiac" :
@@ -347,5 +464,5 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         });
     }
     return {index,cell,matches,details,description,assign,visibleProfiles,sensitive,manage,suggest,
-        picker,readPicker,withSuggestions,remap,get hidden(){return healthView.hidden;}};
+        picker,attachPickers,readPicker,withSuggestions,remap,get hidden(){return healthView.hidden;}};
 }

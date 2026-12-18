@@ -101,6 +101,9 @@ function dietaryDashboardModel(data) {
             conflict:r=>r.conflict.length, duplicate:r=>r.duplicate.length
         };
         const health = createHealthConditions({root,draft,data,signal,healthView,render,titles,
+            askCondition(condition,master) {
+                tool(find(".fd-tools [data-ask]"),"ask",null,{condition,master});
+            },
             showRules(cid) {
                 view="conditions";
                 Object.keys(filters).forEach(k=>filters[k]="");
@@ -392,7 +395,7 @@ function dietaryDashboardModel(data) {
             }
             tool(button,"remove-rule",id);
         }
-        function tool(button,command,target) {
+        function tool(button,command,target,request) {
             if (health.hidden && (draft.state().profiles.some(health.sensitive) || ["ask","organize"].includes(command)))
                 return sync("Show health details to use this tool.");
             if (invalid && !["remove-rule","assign","independence"].includes(command)) {
@@ -403,7 +406,8 @@ function dietaryDashboardModel(data) {
             const group = button.closest("[data-group]")?.dataset.group;
             const snapshot = draft.snapshot(true);
             const options = {
-                command,target,button,snapshot,saved:data.dietary,health,condition:groups.get(group)?.condition,
+                command,target,button,snapshot,saved:data.dietary,health,master:request?.master,
+                condition:request?.condition || groups.get(group)?.condition,
                 category:button.dataset.ask || "",profile:profileMap.get(group)?.id,
                 apply(food,meta,consent,label,affected) {
                     if (tableDraft!==draft) return;

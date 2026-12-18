@@ -1,0 +1,511 @@
+[
+  {
+    "id": "hc001",
+    "name": "Hashimoto’s Disease",
+    "aliases": [
+      "Hashimoto’s",
+      "Hashimoto’s Thyroiditis",
+      "Hashimoto thyroiditis",
+      "Hashimoto disease",
+      "Chronic lymphocytic thyroiditis"
+    ],
+    "abbreviations": [],
+    "kind": "Medical condition",
+    "category": "Thyroid",
+    "description": "An autoimmune condition that affects the thyroid gland.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/endocrine-diseases/hashimotos-disease",
+      "https://medlineplus.gov/ency/article/000371.htm"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc002",
+    "name": "Hypothyroidism",
+    "aliases": [
+      "Underactive thyroid"
+    ],
+    "abbreviations": [],
+    "kind": "Medical condition",
+    "category": "Thyroid",
+    "description": "The thyroid produces too little thyroid hormone.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/endocrine-diseases/hypothyroidism"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc003",
+    "name": "Hyperthyroidism",
+    "aliases": [
+      "Overactive thyroid"
+    ],
+    "abbreviations": [],
+    "kind": "Medical condition",
+    "category": "Thyroid",
+    "description": "The thyroid produces too much thyroid hormone.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/endocrine-diseases/hyperthyroidism"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc004",
+    "name": "Graves’ Disease",
+    "aliases": [
+      "Graves disease"
+    ],
+    "abbreviations": [],
+    "kind": "Medical condition",
+    "category": "Thyroid",
+    "description": "An autoimmune condition that can cause an overactive thyroid.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/endocrine-diseases/graves-disease"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc005",
+    "name": "Celiac Disease",
+    "aliases": [
+      "Coeliac disease"
+    ],
+    "abbreviations": [],
+    "kind": "Medical condition",
+    "category": "Digestive",
+    "description": "An immune reaction to gluten that damages the small intestine.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/digestive-diseases/celiac-disease"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc006",
+    "name": "Type 1 Diabetes",
+    "aliases": [
+      "Type I diabetes",
+      "Diabetes mellitus type 1"
+    ],
+    "abbreviations": [
+      "T1D",
+      "T1DM"
+    ],
+    "kind": "Medical condition",
+    "category": "Metabolic",
+    "description": "The body produces little or no insulin.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/diabetes/overview/what-is-diabetes/type-1-diabetes"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc007",
+    "name": "Type 2 Diabetes",
+    "aliases": [
+      "Type II diabetes",
+      "Diabetes mellitus type 2"
+    ],
+    "abbreviations": [
+      "T2D",
+      "T2DM"
+    ],
+    "kind": "Medical condition",
+    "category": "Metabolic",
+    "description": "Blood sugar rises when the body cannot use insulin effectively or make enough.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/diabetes/overview/what-is-diabetes/type-2-diabetes"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc008",
+    "name": "Prediabetes",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Medical condition",
+    "category": "Metabolic",
+    "description": "Blood sugar is elevated but below the range for diabetes.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/diabetes/overview/what-is-diabetes/prediabetes-insulin-resistance"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc009",
+    "name": "Hypertension",
+    "aliases": [
+      "High blood pressure"
+    ],
+    "abbreviations": [
+      "HTN"
+    ],
+    "kind": "Medical condition",
+    "category": "Cardiovascular",
+    "description": "Blood pressure stays elevated over time.",
+    "references": [
+      "https://medlineplus.gov/highbloodpressure.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc010",
+    "name": "High Cholesterol",
+    "aliases": [
+      "Hypercholesterolemia"
+    ],
+    "abbreviations": [],
+    "kind": "Medical condition",
+    "category": "Cardiovascular",
+    "description": "Cholesterol levels in the blood are elevated.",
+    "references": [
+      "https://medlineplus.gov/cholesterol.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc011",
+    "name": "Chronic Kidney Disease",
+    "aliases": [],
+    "abbreviations": [
+      "CKD"
+    ],
+    "kind": "Medical condition",
+    "category": "Kidney",
+    "description": "Lasting kidney damage or reduced kidney function.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/kidney-disease/chronic-kidney-disease-ckd"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc012",
+    "name": "Crohn’s Disease",
+    "aliases": [
+      "Crohn disease",
+      "Crohn’s"
+    ],
+    "abbreviations": [],
+    "kind": "Medical condition",
+    "category": "Digestive",
+    "description": "A form of inflammatory bowel disease that can affect different parts of the digestive tract.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/digestive-diseases/crohns-disease"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc013",
+    "name": "Ulcerative Colitis",
+    "aliases": [],
+    "abbreviations": [
+      "UC"
+    ],
+    "kind": "Medical condition",
+    "category": "Digestive",
+    "description": "A form of inflammatory bowel disease affecting the lining of the large intestine.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/digestive-diseases/ulcerative-colitis"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc014",
+    "name": "Irritable Bowel Syndrome",
+    "aliases": [],
+    "abbreviations": [
+      "IBS"
+    ],
+    "kind": "Medical condition",
+    "category": "Digestive",
+    "description": "A digestive disorder involving abdominal pain and changes in bowel habits.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/digestive-diseases/irritable-bowel-syndrome"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc015",
+    "name": "Gastroesophageal Reflux Disease",
+    "aliases": [
+      "Chronic acid reflux"
+    ],
+    "abbreviations": [
+      "GERD"
+    ],
+    "kind": "Medical condition",
+    "category": "Digestive",
+    "description": "Reflux that causes recurring symptoms or complications.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/digestive-diseases/acid-reflux-ger-gerd-adults"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc016",
+    "name": "Gout",
+    "aliases": [
+      "Gouty arthritis"
+    ],
+    "abbreviations": [],
+    "kind": "Medical condition",
+    "category": "Joint health",
+    "description": "A form of arthritis caused by urate crystals in joints.",
+    "references": [
+      "https://medlineplus.gov/gout.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc017",
+    "name": "Polycystic Ovary Syndrome",
+    "aliases": [
+      "Polyendocrine metabolic ovary syndrome"
+    ],
+    "abbreviations": [
+      "PCOS",
+      "PMOS"
+    ],
+    "kind": "Medical condition",
+    "category": "Hormonal",
+    "description": "A hormonal condition that can affect ovulation and metabolism.",
+    "references": [
+      "https://medlineplus.gov/polycysticovarysyndrome.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc018",
+    "name": "Lactose Intolerance",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food intolerance",
+    "category": "Digestive",
+    "description": "Digestive symptoms after consuming lactose, a sugar in milk.",
+    "references": [
+      "https://www.niddk.nih.gov/health-information/digestive-diseases/lactose-intolerance"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc019",
+    "name": "Peanut Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to peanut proteins.",
+    "references": [
+      "https://www.fda.gov/food/food-labeling-nutrition/food-allergies"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc020",
+    "name": "Tree Nut Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to tree nut proteins.",
+    "references": [
+      "https://www.fda.gov/food/food-labeling-nutrition/food-allergies"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc021",
+    "name": "Milk Allergy",
+    "aliases": [
+      "Cow’s milk allergy"
+    ],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to milk proteins.",
+    "references": [
+      "https://www.fda.gov/food/food-labeling-nutrition/food-allergies"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc022",
+    "name": "Egg Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to egg proteins.",
+    "references": [
+      "https://www.fda.gov/food/food-labeling-nutrition/food-allergies"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc023",
+    "name": "Soy Allergy",
+    "aliases": [
+      "Soybean allergy"
+    ],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to soy proteins.",
+    "references": [
+      "https://www.fda.gov/food/food-labeling-nutrition/food-allergies"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc024",
+    "name": "Wheat Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to wheat proteins.",
+    "references": [
+      "https://www.fda.gov/food/food-labeling-nutrition/food-allergies"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc025",
+    "name": "Fish Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to fish proteins.",
+    "references": [
+      "https://www.fda.gov/food/food-labeling-nutrition/food-allergies"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc026",
+    "name": "Shellfish Allergy",
+    "aliases": [
+      "Crustacean shellfish allergy"
+    ],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to shellfish. The FDA major allergen list specifies crustacean shellfish.",
+    "references": [
+      "https://www.fda.gov/food/food-labeling-nutrition/food-allergies"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc027",
+    "name": "Sesame Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to sesame proteins.",
+    "references": [
+      "https://www.fda.gov/food/food-labeling-nutrition/food-allergies"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc028",
+    "name": "Iron Deficiency Anemia",
+    "aliases": [],
+    "abbreviations": [
+      "IDA"
+    ],
+    "kind": "Medical condition",
+    "category": "Nutritional",
+    "description": "Anemia caused by insufficient iron to make hemoglobin.",
+    "references": [
+      "https://www.nhlbi.nih.gov/health/anemia/iron-deficiency-anemia"
+    ],
+    "active": true,
+    "created_at": "2026-12-18T19:57:03Z",
+    "updated_at": "2026-12-18T19:57:03Z",
+    "reviewed_at": null
+  }
+]

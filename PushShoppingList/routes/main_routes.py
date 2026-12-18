@@ -215,6 +215,7 @@ from PushShoppingList.services.user_account_service import SUPPORT_ADMIN_EMAILS
 from PushShoppingList.services.user_account_service import SUPPORT_EMAIL
 from PushShoppingList.services.user_account_service import current_public_user
 from PushShoppingList.services.user_account_service import is_admin_user
+from PushShoppingList.services import condition_library
 from PushShoppingList.services.user_account_service import load_users
 from PushShoppingList.services.user_account_service import public_two_factor_recovery_user
 from PushShoppingList.services.user_account_service import user_display_name
@@ -382,6 +383,7 @@ def shared_page_context(active_public_user=None):
         "dietary_draft_js_version": static_asset_version("js/dietary-draft.js"),
         "dietary_dashboard_css_version": static_asset_version("css/dietary-dashboard.css"),
         "health_conditions_js_version": static_asset_version("js/health-conditions.js"),
+        "condition_picker_js_version": static_asset_version("js/condition-picker.js"),
         "health_conditions_css_version": static_asset_version("css/health-conditions.css"),
         "rules_editor_js_version": static_asset_version("js/rules-editor.js"),
         "firebase_auth_js_version": static_asset_version("js/firebase-auth.js"),
@@ -1782,6 +1784,50 @@ def render_master_data_page(record_type, scope_info):
         master_data_js_version=static_asset_version("js/master-data.js"),
         equipment_css_version=static_asset_version("css/equipment-rows.css"),
         equipment_js_version=static_asset_version("js/equipment-rows.js"),
+    )
+
+
+@main_bp.route("/api/master-data/health-conditions", methods=["GET", "POST"])
+def health_condition_catalog():
+    if not active_user_id() or is_guest_session():
+        abort(403)
+    if request.method == "GET":
+        rows = condition_library.records()
+        response = jsonify(records=[row for row in rows.values() if row["active"]])
+    else:
+        if not is_admin_user(current_public_user()):
+            abort(403)
+        payload = request.get_json()
+        if not isinstance(payload, dict):
+            abort(400)
+        try:
+            record, revision = condition_library.update(payload.get("record"), payload.get("revision"))
+        except condition_library.StaleLibrary:
+            return jsonify(error="The library has changed. Reload before saving."), 409
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        response = jsonify(record=record, revision=revision)
+    response.cache_control.no_store = True
+    return response
+
+
+@main_bp.route("/admin/master-data/health-conditions", methods=["GET", "POST"])
+def master_health_conditions():
+    if not active_user_id() or is_guest_session() or not is_admin_user(current_public_user()):
+        abort(403)
+    rows = condition_library.records()
+    # Open Master submits only a public record ID, keeping selections out of URLs.
+    selected = request.form.get("record", "")
+    if selected and selected not in rows:
+        abort(404)
+    return render_template(
+        "condition_library.html", current_user=current_public_user(), is_guest_demo=False,
+        app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
+        library_css=static_asset_version("css/health-conditions.css"),
+        library_js=static_asset_version("js/condition-library.js"),
+        picker_js=static_asset_version("js/condition-picker.js"),
+        kinds=condition_library.KINDS,
+        library=dict(records=list(rows.values()), revision=condition_library.revision(rows), selected=selected),
     )
 
 

@@ -107,7 +107,7 @@ function createDietaryDraft(data) {
             consent:sensitive.map(p=>p.id),
             conditions:body.dietary.conditions.filter(c=>{
                 const old = initial.conditions.find(item=>item.id===c.id);
-                return !old || ["name","kind","description"].some(k=>old[k]!==c[k]) ||
+                return !old || ["name","kind","description","master_id"].some(k=>old[k]!==c[k]) ||
                     c.links.some(link=>!old.links.some(item=>equal(link,item)));
             }),
             pending:sensitive.filter(p=>state().consent[p.id]!==signature(p)),

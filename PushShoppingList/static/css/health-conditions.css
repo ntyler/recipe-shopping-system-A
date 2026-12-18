@@ -97,6 +97,111 @@
 #rulesCard .hc-dialog [role=alert]:empty { display: none; }
 #rulesEditorModal [data-health-picker] summary { cursor: pointer; font-weight: 600; }
 #rulesEditorModal [data-health-picker]:not([open]) { display: block; }
+
+/* Use the same active-option behavior as ingredient search. A popover keeps
+   the list above the dialog's scrollable body without changing its height. */
+:is(#rulesCard .hc-dialog, #rulesEditorModal) :is(.hc-combo [hidden], [data-health-new][hidden], [data-duplicate][hidden], [data-nickname-box][hidden], [data-ask-condition][hidden]) { display: none; }
+.hc-combo { min-width: 0; display: grid; gap: 5px; }
+.hc-caption, .hc-results [role=option] > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+}
+.hc-input { position: relative; }
+:is(#rulesCard .hc-dialog, #rulesEditorModal) .hc-combo input[role=combobox] {
+    margin: 0;
+    width: 100%;
+    padding-right: 73px;
+    min-height: 41px;
+    box-sizing: border-box;
+}
+:is(#rulesCard .hc-dialog, #rulesEditorModal) .hc-combo button {
+    min-height: 26px;
+    background: transparent;
+    border: 0;
+    width: auto;
+    padding: 3px 5px;
+    margin: 0;
+    font-size: 13px;
+    color: var(--app-primary-hover);
+}
+:is(#rulesCard .hc-dialog, #rulesEditorModal) .hc-combo button:disabled { color: var(--app-muted); cursor: default; }
+:is(#rulesCard .hc-dialog, #rulesEditorModal) .hc-input button {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    inset: 3px 3px 3px auto;
+    width: 34px;
+    color: var(--app-muted);
+    font: 18px/1 system-ui;
+}
+:is(#rulesCard .hc-dialog, #rulesEditorModal) .hc-input [data-picker-clear] { right: 37px; }
+:is(#rulesCard .hc-dialog, #rulesEditorModal) .hc-input button:hover { background: var(--app-primary-soft); color: var(--app-text); }
+.hc-results[popover] {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    box-sizing: border-box;
+    padding: 4px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--app-border-strong);
+    border-radius: 9px;
+    box-shadow: 0 12px 30px rgb(0 0 0 / 24%);
+    background: var(--app-surface);
+    color: var(--app-text);
+    font: 14px/1.4 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+}
+.hc-results [role=option], .hc-empty { border-radius: 6px; padding: 9px 11px; cursor: pointer; }
+.hc-results [role=option]:is(:hover,.is-active,[aria-selected=true]) { background: var(--app-primary-soft); }
+.hc-results [role=option].is-active { box-shadow: inset 3px 0 var(--app-primary); }
+.hc-results [role=option] span { color: var(--app-primary-hover); font-size: 12px; font-weight: 600; }
+.hc-results [role=option] small, .hc-empty, .hc-selection { color: var(--app-muted); font-size: 13px; }
+.hc-results mark { color: inherit; font-weight: 700; background: color-mix(in srgb, var(--app-primary) 23%, transparent); border-radius: 2px; }
+.hc-announcement { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
+.hc-selection summary { color: var(--app-primary-hover); cursor: pointer; }
+#rulesCard .hc-dialog [data-nickname-box] { display: grid; gap: 6px; justify-items: start; }
+#rulesCard .hc-dialog [data-nickname-box] label { width: 100%; }
+#rulesCard .hc-dialog textarea[data-hc-description] { height: auto; min-height: 76px; resize: vertical; }
+#rulesCard .hc-dialog [data-unlink-master] { border: 0; padding: 0; font-size: 12px; min-height: 24px; color: var(--app-muted); }
+#rulesCard .hc-dialog [data-ask-condition] p { font-size: 12px; margin-top: 4px; }
+#rulesCard .hc-dialog [data-ask-condition] button { color: var(--app-primary-hover); }
+#rulesCard .hc-dialog [data-duplicate] .fd-actions { flex-wrap: wrap; }
+
+.hc-library { max-width: 1040px; margin: 0 auto; padding: 20px; color: var(--app-text); }
+.hc-library h1 { color: var(--app-text-strong); font-size: clamp(21px,3vw,28px); margin: 14px 0 6px; text-align: left; }
+.hc-library :is(small,p,[role=status], [data-similar]) { display: block; color: var(--app-muted); font-size: 14px; margin: 4px 0; }
+.hc-library :is(input:not([type=checkbox]),select,textarea,button) {
+    box-sizing: border-box; min-width: 0; width: 100%; margin: 0; padding: 9px 12px;
+    background: var(--app-input-bg); color: var(--app-text); font: inherit;
+    border: 1px solid var(--app-border-strong); border-radius: 7px;
+}
+.hc-library .hc-library-actions button, .hc-library .hc-records button { cursor: pointer; font-weight: 600; width: auto; }
+.hc-library button:hover { border-color: var(--app-primary); }
+.hc-library :is(button[data-new],button[type=submit]) { background: var(--app-primary); color: var(--app-on-primary,#091811); }
+.hc-library-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 20px 0 12px; }
+.hc-library-actions input[type=search] { flex: 1 1 240px; }
+.hc-library .hc-library-actions select { width: auto; }
+.hc-library form textarea { height: auto; resize: vertical; }
+@media (max-width: 520px) {
+    .hc-library { padding: 10px; }
+    .hc-library .hc-library-actions > :is(input,select,button) { flex: 1 1 auto; }
+    .hc-library .hc-library-actions input[type=search] { flex-basis: 100%; }
+    .hc-records > div { font-size: 14px; }
+}
+.hc-records { margin-top: 12px; border: 1px solid var(--app-border); border-radius: 10px; background: var(--app-surface); }
+.hc-records > div { display: grid; align-items: center; gap: 12px; grid-template-columns: minmax(0,1fr) auto auto; padding: 12px 16px; overflow-wrap: anywhere; }
+.hc-records > div + div { border-top: 1px solid var(--app-border); }
+.hc-library dialog { width: min(520px,92vw); margin: auto; max-height: 86dvh; padding: 20px; background: var(--app-surface); color: var(--app-text); border-radius: 12px; border: 1px solid var(--app-border); }
+.hc-library dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.hc-library form { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
+.hc-library form label { display: grid; gap: 5px; font-size: 14px; }
+.hc-library form .hc-active { display: flex; align-items: center; }
+.hc-library form [role=alert] { color: var(--app-danger); }
+.hc-library form .hc-library-actions { justify-content: flex-end; margin: 0; }
 @container (min-width: 861px) {
     #rulesCard .dp-private:not(.hc-hidden) .fd-filters { grid-template-columns: minmax(0,1.5fr) repeat(4,minmax(0,1fr)) auto; }
 }

@@ -10,6 +10,7 @@ from PushShoppingList.services.dietary_preferences import (
 from PushShoppingList.services.durable_document_runtime_service import atomic_write_json
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services import food_rules_service as food
+from PushShoppingList.services import condition_library
 from PushShoppingList.services.product_food_checks import CATEGORIES
 from PushShoppingList.services.storage_service import active_user_id
 
@@ -17,7 +18,7 @@ ORIGINS = {"manual": "Manually Added", "ai": "AI Suggested",
            "guidance": "Built-in Guidance", "legacy": "Previously Saved"}
 SOURCES = {HASHIMOTO: "NIDDK", DIABETES: "NIDDK", ALLERGY: "FDA", SODIUM: "FDA"}
 HARD = ("require", "avoid")
-CONDITION_KINDS = ("Medical condition", "Food allergy", "Food intolerance", "Other")
+CONDITION_KINDS = condition_library.KINDS
 # Links are private context only. Store keys, never user- or model-supplied URLs.
 HEALTH_REFERENCES = {"thyroid", "diabetes", "celiac", "allergy", "sodium"}
 
@@ -118,6 +119,9 @@ def _conditions(incoming, old, approvals, seen, now):
     values = incoming.get("conditions", list(saved.values()))
     check(isinstance(values, list) and len(values) <= 100)
     approved = set(id_list(approvals.get("conditions", [])))
+    catalog = condition_library.records() if values else {}
+    aliases = {word: rid for rid, row in catalog.items() for word in condition_library.names(row)}
+    identities = {}
     result, names, ids = [], set(), set()
     for value in values:
         check(isinstance(value, dict))
@@ -132,8 +136,25 @@ def _conditions(incoming, old, approvals, seen, now):
         check(value.get("kind") in CONDITION_KINDS and type(value.get("archived")) is bool)
         clean = dict(id=cid, name=name, kind=value["kind"], archived=value["archived"],
                      description=_private_text(value.get("description", ""), 240))
+        master = value.get("master_id", before.get("master_id", ""))
+        check(isinstance(master, str))
+        if master:
+            check(master == before.get("master_id") or catalog.get(master, {}).get("active"),
+                  "Choose an active health condition or enter a custom name.")
+            clean["master_id"] = master
+        # Detect equivalent spellings without inferring a link on a legacy record.
+        normalized = condition_library.key(name) or key
+        match = aliases.get(normalized)
+        changed = name != before.get("name") or master != before.get("master_id", "")
+        check(not changed or not match or not master or master == match,
+              "That nickname matches a different library condition.")
+        for identity in {("name", normalized), ("master", master or match)}:
+            if identity[1]:
+                check(identity not in identities or not (changed or identities[identity]),
+                      "This health condition already exists. Use the existing condition.")
+                identities[identity] = changed
         previous = {link["rule_id"]: link for link in before.get("links", [])}
-        needs_consent = any(clean[k] != before.get(k) for k in ("name", "kind", "description"))
+        needs_consent = changed or any(clean[k] != before.get(k) for k in ("kind", "description"))
         links, assigned = [], set()
         check(isinstance(value.get("links"), list))
         for item in value["links"]:
@@ -154,7 +175,7 @@ def _conditions(incoming, old, approvals, seen, now):
             links.append(link)
         check(not needs_consent or cid in approved, "Confirm storage of each private condition and its links.")
         clean.update(links=links, created_at=before.get("created_at", now))
-        clean["updated_at"] = now if any(before.get(k) != v for k, v in clean.items()) else before["updated_at"]
+        clean["updated_at"] = now if changed or any(before.get(k) != v for k, v in clean.items()) else before["updated_at"]
         result.append(clean)
     return result
 

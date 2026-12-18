@@ -381,6 +381,9 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
                 </p>
             </div>
             <nav class="master-data-tabs" aria-label="Master data">
+                {% if master_data.is_admin %}
+                <a href="{{ url_for('main_bp.master_health_conditions') }}">Health Conditions</a>
+                {% endif %}
                 <a href="{{ master_data.ingredient_url }}"
                    class="{% if master_data.record_type == 'ingredients' %}active{% endif %}"
                    {% if master_data.record_type == 'ingredients' %}aria-current="page"{% endif %}>
