@@ -91,6 +91,17 @@ def _review_date(value, today):
     raise ValueError("Use a valid past or current review date.")
 
 
+def source_date(value, today):
+    """Retain the publisher's original ISO precision, including year or month only."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}){0,2}", value):
+        try:
+            if date.fromisoformat(value + "-01" * (2 - value.count("-"))) <= today:
+                return value
+        except ValueError:
+            pass
+    raise ValueError("Use a source review date through today in YYYY, YYYY-MM or YYYY-MM-DD format.")
+
+
 def _references(record, previous, today):
     # Keep the original URL array for existing readers and store optional
     # administrative fields by URL. Old clients may omit the extra fields.
@@ -109,6 +120,10 @@ def _references(record, previous, today):
             raise ValueError("Check the reference details.")
         if item:
             details[url] = {"reviewed_at": _review_date(item.get("reviewed_at"), today)}
+            if item.get("source_date"):
+                details[url]["source_date"] = source_date(item["source_date"], today)
+            if item.get("dietary"):
+                details[url]["dietary"] = _text(item["dietary"], 400)
             for field, limit in (("title", 160), ("publisher", 100), ("notes", 400)):
                 value = item.get(field, "")
                 details[url][field] = _text(value, limit) if value != "" else ""

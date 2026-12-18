@@ -146,6 +146,12 @@ OPENAI_MODEL_SETTINGS = (
         "description": "Food restriction and rule checks.",
     },
     {
+        "env_var": "OPENAI_HEALTH_REFERENCE_MODEL",
+        "feature": "Health Condition Reference Review",
+        "description": "Review public health references and suggest evidence-backed updates for administrators.",
+        "default_model": "gpt-5.4-mini",
+    },
+    {
         "env_var": "OPENAI_DIETARY_PROFILE_MODEL",
         "feature": "Dietary Profile Organization",
         "description": "Group food rules into dietary profiles for review before saving.",
@@ -325,6 +331,14 @@ OPENAI_MODEL_USAGE_BY_ENV = {
         "detail": "Food restriction checks",
         "href": "/#settingsRulesAutomationPanel",
         "surfaces": ("Food rules", "Restrictions"),
+    },
+    "OPENAI_HEALTH_REFERENCE_MODEL": {
+        "kind": "settings",
+        "icon": "REF",
+        "title": "Health Conditions Master Library",
+        "detail": "Reference checks and suggested changes",
+        "href": "/admin/master-data/health-conditions",
+        "surfaces": ("References", "AI review"),
     },
     "OPENAI_DIETARY_PROFILE_MODEL": {
         "kind": "settings",
