@@ -17,6 +17,9 @@ ORIGINS = {"manual": "Manually Added", "ai": "AI Suggested",
            "guidance": "Built-in Guidance", "legacy": "Previously Saved"}
 SOURCES = {HASHIMOTO: "NIDDK", DIABETES: "NIDDK", ALLERGY: "FDA", SODIUM: "FDA"}
 HARD = ("require", "avoid")
+CONDITION_KINDS = ("Medical condition", "Food allergy", "Food intolerance", "Other")
+# Links are private context only. Store keys, never user- or model-supplied URLs.
+HEALTH_REFERENCES = {"thyroid", "diabetes", "celiac", "allergy", "sodium"}
 
 
 class ProfileError(ValueError):
@@ -91,12 +94,73 @@ def editor_context():
         guidance_by_id[profile["id"]] = {"note": note, "url": url if url in SOURCES else "",
                                          "publisher": SOURCES.get(url, "")}
     return {"food_rules": rules, "dietary": meta, "active_rules": active_ids(meta),
-            "profile_guidance": guidance_by_id, "rule_origins": ORIGINS}
+            "profile_guidance": guidance_by_id, "rule_origins": ORIGINS,
+            "condition_kinds": CONDITION_KINDS}
 
 
 def _indexed(rules, meta):
     return {row["id"]: (key, rule) for key in CATEGORIES
             for rule, row in zip(rules[key], meta["rows"][key])}
+
+
+def _private_text(value, limit):
+    check(isinstance(value, str))
+    text = " ".join(value.split())
+    check(len(text) <= limit and not re.search(r"https?://|@|www\.", text, re.I),
+          "Keep private names and reasons short, without contact details or links.")
+    return text
+
+
+def _conditions(incoming, old, approvals, seen, now):
+    # Older editors omit this entire field. Preserve associations by stable ID,
+    # including when a row moves to a different rule type.
+    saved = {c["id"]: c for c in old.get("conditions", [])}
+    values = incoming.get("conditions", list(saved.values()))
+    check(isinstance(values, list) and len(values) <= 100)
+    approved = set(id_list(approvals.get("conditions", [])))
+    result, names, ids = [], set(), set()
+    for value in values:
+        check(isinstance(value, dict))
+        cid = identifier(value.get("id"))
+        check(cid not in ids)
+        ids.add(cid)
+        before = saved.get(cid, {})
+        name = _private_text(value.get("name"), 80)
+        key = name.casefold().replace("’", "'")
+        check(name and key not in names, "Use a distinct name for each health condition.")
+        names.add(key)
+        check(value.get("kind") in CONDITION_KINDS and type(value.get("archived")) is bool)
+        clean = dict(id=cid, name=name, kind=value["kind"], archived=value["archived"],
+                     description=_private_text(value.get("description", ""), 240))
+        previous = {link["rule_id"]: link for link in before.get("links", [])}
+        needs_consent = any(clean[k] != before.get(k) for k in ("name", "kind", "description"))
+        links, assigned = [], set()
+        check(isinstance(value.get("links"), list))
+        for item in value["links"]:
+            check(isinstance(item, dict))
+            rid = identifier(item.get("rule_id"))
+            if rid not in seen and "conditions" not in incoming:
+                continue
+            check(rid in seen and rid not in assigned, "Choose a valid rule once per health condition.")
+            assigned.add(rid)
+            reference = item.get("reference", "")
+            check(isinstance(reference, str) and (not reference or reference in HEALTH_REFERENCES))
+            check(item.get("source") in ("manual", "ai", "guidance") and item.get("confirmed") is True,
+                  "Confirm each health condition link before saving.")
+            link = dict(rule_id=rid, reason=_private_text(item.get("reason", ""), 240),
+                        source=item["source"], reference=reference, confirmed=True)
+            if previous.get(rid) != link:
+                needs_consent = True
+            links.append(link)
+        check(not needs_consent or cid in approved, "Confirm storage of each private condition and its links.")
+        clean.update(links=links, created_at=before.get("created_at", now))
+        clean["updated_at"] = now if any(before.get(k) != v for k, v in clean.items()) else before["updated_at"]
+        result.append(clean)
+    return result
+
+
+def _condition_rules(meta):
+    return {link["rule_id"] for c in meta.get("conditions", []) for link in c["links"]}
 
 
 def _validate(rules, incoming, old_rules, old, approvals):
@@ -149,8 +213,14 @@ def _validate(rules, incoming, old_rules, old, approvals):
                       "Keep health information in a private dietary profile. Use only product labels and terms in rules.")
             rows[key].append(dict(id=rid, independent=row["independent"], origin=origin))
     check(linked <= seen)
-    meta = {"rows": rows, "profiles": profiles}
+    conditions = _conditions(incoming, old, approvals, seen, now)
+    meta = {"rows": rows, "profiles": profiles, "conditions": conditions}
     current = _indexed(rules, meta)
+    medical_names = {c["name"].casefold() for c in conditions if c["kind"] == "Medical condition"}
+    for rid, pair in current.items():
+        if prior.get(rid) != pair:
+            check(all(text.casefold() not in medical_names for text in [pair[1]["label"], *pair[1]["terms"]]),
+                  "Keep private condition names out of grocery labels and matching terms.")
     for profile in profiles:
         if any(prior.get(rid) != current[rid] for rid in profile["rule_ids"]):
             profile["updated_at"] = now
@@ -158,6 +228,7 @@ def _validate(rules, incoming, old_rules, old, approvals):
     # Check changes to existing restrictions as well as newly linked hard rules.
     old_active, new_active = active_ids(old), active_ids(meta)
     protected = {rid for p in old["profiles"] + profiles if is_health(p) for rid in p["rule_ids"]}
+    protected.update(_condition_rules(old) | _condition_rules(meta))
     confirmed = set(id_list(approvals.get("eligibility", [])))
     checks = []
     for rid in sorted(protected - confirmed):
@@ -178,6 +249,7 @@ def _legacy_update(incoming, rules, meta):
     # disabled rule or silently detach a rule from its profile.
     active = active_ids(meta)
     linked = {rid for p in meta["profiles"] for rid in p["rule_ids"]}
+    linked.update(_condition_rules(meta))
     for key, proposed in food.normalize_food_rules(incoming).items():
         if key not in incoming:
             continue

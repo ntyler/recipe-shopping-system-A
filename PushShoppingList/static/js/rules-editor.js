@@ -113,7 +113,7 @@ async function refreshSavedRules(section, title) {
         if (command==="organize") {
             if (typeof openDietaryOrganizer!=="function") return notice("Reload to use the organizer.");
             return openDietaryOrganizer({
-                draft:food,meta,saved,kinds,categories:dietarySections,
+                draft:food,meta,saved,kinds,categories:dietarySections,health:tool.health,
                 cancel:()=>button.focus({preventScroll:true}),
                 apply:(rules,profiles,consent)=>tool.apply(rules,profiles,consent,"Organize dietary profiles")
             });
@@ -127,7 +127,7 @@ async function refreshSavedRules(section, title) {
         dialog.dataset.activeSection=session.section;
         dialog.dataset.dietaryTool=command;
         document.getElementById("rulesEditorTitle").textContent=asking ? "Ask AI" : "Manage Dietary Profiles";
-        const context = tool.category ? dietarySections[tool.category][0] : meta.profiles.find(p=>p.id===tool.profile)?.name;
+        const context = tool.condition?.name || (tool.category ? dietarySections[tool.category][0] : meta.profiles.find(p=>p.id===tool.profile)?.name);
         document.getElementById("rulesEditorHelp").textContent=(asking && context ? context+" · " : "")+
             "Apply changes to your draft, then save them on the dashboard.";
         fields.innerHTML='<div data-guide></div>';
@@ -147,6 +147,7 @@ async function refreshSavedRules(section, title) {
                 rows.map(r=>({label:r.label.trim(),terms:splitFoodRestrictionTerms(r.terms)}))]));
             session.guide=createDietaryGuide(root,kinds,{
                 dietarySections,primary,profiles,collect,category:tool.category,profile:tool.profile,
+                health:tool.health,condition:tool.condition,
                 sync:syncControls,message:setRulesEditorStatus,previewSuggestions:previewDietarySuggestions,
                 apply(rules) {
                     profiles.apply(rules);
@@ -160,7 +161,8 @@ async function refreshSavedRules(section, title) {
                         });
                     }
                     const affected = Object.values(rules).flat().find(item=>item.operation)?.info.id;
-                    applyTool(next,{...meta,rows},profiles.approvals(),"Apply dietary suggestions",affected);
+                    const conditions=tool.health.withSuggestions(rules);
+                    applyTool(next,{...meta,rows,conditions},profiles.approvals(),"Apply dietary suggestions",affected);
                 }
             });
         }

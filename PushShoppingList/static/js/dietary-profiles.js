@@ -2,7 +2,7 @@
     // Rules are lazy-loaded and the editor rebuilds its rows on undo. Delegate
     // the same hover, focus and click-to-pin behavior to both surfaces.
     const trigger = el => el.closest?.("[data-dp-tip]");
-    let owner, tip, pinned, timer;
+    let owner, tip, pinned, timer, anchor;
     function dismiss() {
         clearTimeout(timer);
         if (!owner) return;
@@ -10,7 +10,7 @@
         tip.hidden = true;
         if (owner.dataset.dpTip === "help") owner.setAttribute("aria-expanded","false");
         else tip.remove();
-        owner = tip = null;
+        owner = tip = anchor = null;
         pinned = false;
     }
     function explain(button) {
@@ -32,6 +32,7 @@
         tip.hidden = false;
         tip.showPopover?.();
         const rect = button.getBoundingClientRect();
+        anchor = rect;
         const center = rect.left + (rect.width - tip.offsetWidth) / 2;
         const below = rect.bottom + 8;
         const above = rect.top - 8;
@@ -80,7 +81,11 @@
         }
     }, true);
     document.addEventListener("scroll", event => {
-        if (owner && !tip.contains(event.target) && event.target.contains?.(owner)) dismiss();
+        if (!owner || tip.contains(event.target) || !event.target.contains?.(owner)) return;
+        // A scroll into view may finish before pointerover, with its scroll event
+        // delivered afterward. The tooltip is already at the correct coordinates.
+        const rect = owner.getBoundingClientRect();
+        if (rect.top !== anchor.top || rect.left !== anchor.left) dismiss();
     }, true);
     window.addEventListener("resize", dismiss);
 })();
@@ -94,6 +99,7 @@ function createDietaryChecks(data) {
     // Preview before the first write. The server independently checks these IDs on save.
     function eligibilityState(rules, meta) {
         const protectedIds = new Set(meta.profiles.filter(p=>health(p.kind,p.name)).flatMap(p=>p.rule_ids));
+        for (const c of meta.conditions || []) for (const link of c.links) protectedIds.add(link.rule_id);
         const enabled = new Set(meta.profiles.filter(p=>p.enabled).flatMap(p=>p.rule_ids));
         const active = new Map();
         for (const [category, rows] of Object.entries(meta.rows)) rows.forEach((row,i) => {

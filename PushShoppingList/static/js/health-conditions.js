@@ -1,0 +1,351 @@
+// Health context belongs to the private draft. No condition can activate a grocery rule.
+function healthRuleLink(rule_id, source="manual", reason="", reference="") {
+    return {rule_id,source,reason,reference,confirmed:true};
+}
+
+function createHealthConditions({root,draft,data,signal,healthView,render,onPrivacy,showRules,titles}) {
+    const esc=escapeHtml, attr=escapeAttribute;
+    const dialog=root.querySelector(".hc-dialog");
+    const find=selector=>dialog.querySelector(selector);
+    const all=selector=>Array.from(dialog.querySelectorAll(selector));
+    const conditions=()=>draft.state().conditions;
+    const entries=()=>draft.state().entries;
+    const checks=createDietaryChecks(data);
+    const sensitive=p=>checks.health(p.kind,p.name);
+    const refs={
+        thyroid:{title:"NIDDK · Hashimoto’s Disease",url:"https://www.niddk.nih.gov/health-information/endocrine-diseases/hashimotos-disease"},
+        diabetes:{title:"NIDDK · Healthy Living with Diabetes",url:"https://www.niddk.nih.gov/health-information/diabetes/overview/healthy-living-with-diabetes"},
+        celiac:{title:"NIDDK · Eating, Diet, & Nutrition for Celiac Disease",url:"https://www.niddk.nih.gov/health-information/digestive-diseases/celiac-disease/eating-diet-nutrition"},
+        allergy:{title:"FDA · Food Allergies",url:"https://www.fda.gov/food/food-labeling-nutrition/food-allergies"},
+        sodium:{title:"FDA · Sodium in Your Diet",url:"https://www.fda.gov/food/nutrition-education-resources-materials/sodium-your-diet"}
+    };
+    const filter=healthView.filter;
+    const source={manual:"Manually linked",ai:"AI suggestion",guidance:"Built-in guidance"};
+    const uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+    const normalize=s=>s.trim().replace(/\s+/g," ").replaceAll("’","'").toLowerCase();
+    const nameOf=c=>c.name+(c.archived?" · Archived":"");
+    const label=r=>r.label || "New rule";
+    const help="Links explain why you chose a rule. They never change which products qualify.";
+    const privacy="Use a nickname if you prefer. Your condition, description and rule links stay in your account settings.";
+    const button=(key,text,id="")=>`<button type="button" data-hc="${key}" data-cid="${id}">${text}</button>`;
+    const check=(value,text,on=false)=>`<label class="hc-check"><input type="checkbox" value="${value}" ${on?"checked":""}>${esc(text)}</label>`;
+    const options=(items,selected)=>items.map(([v,name])=>`<option value="${attr(v)}" ${selected===v?"selected":""}>${esc(name)}</option>`).join("");
+    const search=what=>`<input type="search" data-hc-search placeholder="Search ${what}" aria-label="Search ${what}">`;
+    const reference=key=>refs[key] ? `<a href="${attr(refs[key].url)}" target="_blank" rel="noopener noreferrer">${esc(refs[key].title)} ↗</a>` : "";
+    const refOptions=[["","No reference"],...Object.entries(refs).map(([k,v])=>[k,v.title])];
+    const manager=root.querySelector('[data-hc="manage"]');
+    const filterButton=root.querySelector('[data-hc="filter"]');
+    const privacyButton=root.querySelector('[data-hc="privacy"]');
+    let pending;
+    function visibleProfiles(profiles) {
+        return healthView.hidden ? profiles.map((p,i)=>sensitive(p) ? {...p,name:"Private profile "+(i+1),kind:"Private"} : p) : profiles;
+    }
+    function index(rules,byId,revealId) {
+        const hidden=healthView.hidden;
+        root.classList.toggle("hc-hidden",hidden);
+        for (const el of [manager,filterButton,root.querySelector("[data-profile-view=conditions]")]) el.hidden=hidden;
+        privacyButton.textContent=hidden?"Show health details":"Hide health details";
+        privacyButton.setAttribute("aria-pressed",String(hidden));
+        for (const r of rules) r.conditions=[];
+        if (hidden) {
+            filterButton.textContent="All Conditions";
+            filterButton.removeAttribute("title");
+            return filter.clear();
+        }
+        for (const c of conditions()) for (const link of c.links) byId.get(link.rule_id).conditions.push(c);
+        const reveal=byId.get(revealId);
+        if (reveal && !reveal.pin && !matches(reveal)) filter.clear();
+        const linked=rules.filter(r=>r.conditions.length).length;
+        manager.textContent="Manage Health Conditions"+(conditions().length?" ("+conditions().length+")":"");
+        manager.title=linked+" linked rules · "+(rules.length-linked)+" unlinked";
+        const labels=new Map([["linked","With a condition"],["none","No condition"],...conditions().map(c=>[c.id,nameOf(c)])]);
+        for (const key of filter) if (!labels.has(key)) filter.delete(key);
+        filterButton.textContent=filter.size>1 ? filter.size+" conditions" : labels.get([...filter][0]) || "All Conditions";
+        filterButton.title=[...filter].map(k=>labels.get(k)).join(", ") || "Filter by health condition";
+        filterButton.classList.toggle("hc-selected",!!filter.size);
+    }
+    const matches=r=>!filter.size || filter.has(r.conditions.length?"linked":"none") || r.conditions.some(c=>filter.has(c.id));
+    function cell(r) {
+        const first=r.conditions[0], extra=r.conditions.length-1;
+        return `<button type="button" data-hc="link" aria-haspopup="dialog" aria-label="Health conditions for ${attr(label(r))}"
+            title="${attr(r.conditions.map(nameOf).join(", ") || "Link a health condition")}" class="${first?"hc-selected":""}">
+            <span>${first?esc(nameOf(first)):"＋ Link"}</span>${extra>0?`<b>+${extra}</b>`:""}</button>`;
+    }
+    function details(r) {
+        if (healthView.hidden) return "";
+        return r.conditions.map(c=>{
+            const link=c.links.find(l=>l.rule_id===r.id);
+            return `<div class="fd-guidance"><strong>${esc(nameOf(c))}</strong> · ${source[link.source]} · Confirmed by you
+                <p>${esc(link.reason || "No reason provided.")}</p>${reference(link.reference)}
+                <p>Personal context only. A link does not establish medical suitability.</p></div>`;
+        }).join("");
+    }
+    function description(c) {
+        return c.description ? `<div class="fd-meta">${esc(c.description)}</div>` : "";
+    }
+    function page(title,body,action,submit,back) {
+        dialog.innerHTML=`<form autocomplete="off">
+            <header><h2 tabindex="-1" id="hcTitle">${esc(title)}</h2>${button("close","×")}</header>
+            <div class="hc-body">${body}</div>
+            <footer><span role="alert"></span><div class="fd-actions">
+                ${button(back?"back":"close",back?"Back":action?"Cancel":"Done")}
+                ${action?`<button type="submit">${action}</button>`:""}</div></footer></form>`;
+        find("header button").setAttribute("aria-label","Close health conditions");
+        if (back) find("[data-hc=back]").onclick=back;
+        find("form").onsubmit=e=>{e.preventDefault();submit?.();};
+        if (!dialog.open) dialog.showModal();
+        find("h2").focus();
+        const field=find("[data-hc-search]");
+        if (field) field.oninput=()=>{
+            const query=normalize(field.value);
+            for (const el of all("[data-hc-item]")) el.hidden=!normalize(el.textContent).includes(query);
+        };
+    }
+    function error(text) {
+        find("[role=alert]").textContent=text;
+    }
+    function commit(next,title,rid) {
+        draft.setConditions(next,title);
+        dialog.close();
+        render();
+        const trigger=rid && root.querySelector(`tr[data-rid="${rid}"] [data-hc=link]`);
+        (trigger || manager).focus({preventScroll:true});
+    }
+    function manage() {
+        const linked=new Set(conditions().flatMap(c=>c.links.map(l=>l.rule_id)));
+        page("Manage Health Conditions",`<p>${help}</p>
+            <div class="hc-line"><strong>${conditions().length} condition${conditions().length===1?"":"s"} · ${linked.size} linked rule${linked.size===1?"":"s"}</strong>${button("new","＋ New Health Condition")}</div>
+            ${conditions().length?search("conditions"):"<p>No health conditions yet. Create one to keep track of related restrictions.</p>"}
+            ${conditions().map(c=>`<section data-hc-item>
+                <div class="hc-line"><strong>${esc(nameOf(c))}</strong>${button("edit","Edit &amp; link rules",c.id)}</div>
+                <p>${esc(c.kind)} · ${c.links.length} linked ${c.links.length===1?"rule":"rules"}</p>
+                ${c.description?`<p>${esc(c.description)}</p>`:""}
+                ${c.links.map(l=>`<div class="hc-link"><div><b>${esc(label(entries()[l.rule_id]))}</b> · ${titles[entries()[l.rule_id].key]}</div>
+                    <p>${esc(entries()[l.rule_id].terms)}</p>
+                    ${l.reason?`<p>${esc(l.reason)}</p>`:""}
+                    <p>${source[l.source]} ${reference(l.reference)}</p></div>`).join("")}
+                <div class="fd-actions">${c.links.length?button("show","View rules",c.id):""}${button("archive",c.archived?"Restore":"Archive",c.id)}${button("remove","Remove",c.id)}</div>
+            </section>`).join("")}
+            <p>${privacy} Archiving keeps existing links and excludes the condition from new suggestions.</p>`);
+    }
+    function edit(c,rid) {
+        const rows=Object.values(entries());
+        const selected=new Map((c?.links || []).map(l=>[l.rule_id,l]));
+        page(c?"Edit Health Condition":"New Health Condition",`<p>${privacy}</p>
+            <label>Name or private nickname<input data-hc-name required maxlength="80" list="hcExamples" value="${attr(c?.name||"")}" placeholder="e.g. Hashimoto’s or My thyroid notes"></label>
+            <datalist id="hcExamples"><option>Hashimoto’s</option><option>Celiac disease</option><option>Diabetes</option><option>Hypertension</option></datalist>
+            <label>Type<select data-hc-kind>${options(data.condition_kinds.map(k=>[k,k]),c?.kind)}</select></label>
+            <label>Description (optional)<textarea rows="2" maxlength="240" data-hc-description>${esc(c?.description||"")}</textarea></label>
+            <strong>Linked food restrictions</strong><p>${help} Use the table’s Health Conditions column to edit individual reasons.</p>
+            ${rows.length?search("rules"):"<p>Add a rule later to link it here.</p>"}
+            ${rows.map(r=>`<div data-hc-item>${check(r.id,titles[r.key]+" · "+label(r),selected.has(r.id)||r.id===rid)}</div>`).join("")}`,
+            "Apply to Draft",()=>{
+                const name=find("[data-hc-name]").value.trim().replace(/\s+/g," ");
+                const description=find("[data-hc-description]").value.trim();
+                if (!name || conditions().some(other=>other.id!==c?.id && normalize(other.name)===normalize(name)))
+                    return error("Enter a unique name.");
+                if (/https?:\/\/|@|www\./i.test(name+description)) return error("Leave out contact details and links.");
+                const ids=new Set(all("input:checked").map(el=>el.value));
+                const links=[...selected.values()].filter(l=>ids.has(l.rule_id));
+                for (const id of ids) if (!selected.has(id)) links.push(healthRuleLink(id));
+                const next={...(c || {id:uid(),archived:false}),name,kind:find("[data-hc-kind]").value,description,links};
+                commit(c?conditions().map(p=>p===c?next:p):[...conditions(),next],"Edit health condition",rid);
+            },rid?()=>assign(rid):manage);
+        find("[data-hc-name]").focus();
+    }
+    function assign(rid) {
+        const links=new Map();
+        for (const c of conditions()) {
+            const link=c.links.find(l=>l.rule_id===rid);
+            if (link) links.set(c.id,link);
+        }
+        const choices=conditions().filter(c=>!c.archived || links.has(c.id));
+        page("Link Health Conditions",`<strong>${esc(label(entries()[rid]))}</strong><p>${help} Select any that apply or leave all unchecked.</p>
+            <div class="hc-line">${button("create-linked","＋ New Health Condition",rid)}${choices.length?button("clear","Clear all"):""}</div>
+            ${choices.length?search("conditions"):"<p>Create a condition to link this rule.</p>"}
+            ${choices.map(c=>{
+                const link=links.get(c.id);
+                return `<section data-hc-item>${check(c.id,nameOf(c),link)}
+                    <div class="hc-reason">
+                        <label>Why this rule? (optional)<input maxlength="240" data-reason value="${attr(link?.reason||"")}"></label>
+                        <label>Background reading (optional)<select data-ref>${options(refOptions,link?.reference)}</select></label>
+                        <p>${source[link?.source || "manual"]} · For personal reference only</p>
+                    </div></section>`;
+            }).join("")}`,choices.length?"Apply to Draft":"",()=>{
+                const next=conditions().map(c=>{
+                    const el=find(`[value="${c.id}"]`);
+                    const old=links.get(c.id);
+                    if (!el?.checked) return old?{...c,links:c.links.filter(l=>l!==old)}:c;
+                    const panel=el.closest("section");
+                    const reason=panel.querySelector("[data-reason]").value.trim();
+                    const ref=panel.querySelector("[data-ref]").value;
+                    if (old && old.reason===reason && old.reference===ref) return c;
+                    const link=healthRuleLink(rid,"manual",reason,ref);
+                    return {...c,links:old?c.links.map(l=>l===old?link:l):[...c.links,link]};
+                });
+                if (next.some(c=>c.links.some(l=>/https?:\/\/|@|www\./i.test(l.reason)))) return error("Leave out contact details and links.");
+                commit(next,"Link health conditions",rid);
+            });
+    }
+    function filterPage() {
+        page("Filter by Health Condition",`<p>Show rules linked to any selected condition. Leave all unchecked to show every rule.</p>
+            ${check("linked","With a condition",filter.has("linked"))}${check("none","No condition",filter.has("none"))}
+            ${conditions().length?search("conditions"):""}
+            ${conditions().map(c=>`<div data-hc-item>${check(c.id,nameOf(c),filter.has(c.id))}</div>`).join("")}
+            ${button("clear","Clear all")}`,"Apply Filter",()=>{
+                filter.clear();
+                for (const el of all("input:checked")) filter.add(el.value);
+                dialog.close();
+                render(null,true);
+            });
+    }
+    root.addEventListener("click",e=>{
+        const b=e.target.closest("[data-hc]");
+        if (!b) return;
+        const c=conditions().find(c=>c.id===b.dataset.cid);
+        switch(b.dataset.hc) {
+            case "privacy":
+                healthView.hidden=!healthView.hidden;
+                try {localStorage.setItem("pantry.hideHealthDetails",String(healthView.hidden));} catch {}
+                return onPrivacy();
+            case "close": return dialog.close();
+            case "manage": return manage();
+            case "show":
+                dialog.close();
+                return showRules(c.id);
+            case "filter": return filterPage();
+            case "clear": return all("input:checked").forEach(el=>el.checked=false);
+            case "new": return edit();
+            case "create-linked": return edit(null,b.dataset.cid);
+            case "edit": return edit(c);
+            case "link": return assign(b.closest("tr").dataset.rid);
+            case "archive": return commit(conditions().map(p=>p===c?{...c,archived:!c.archived}:p),"Change archive status");
+            case "remove": return page("Remove health condition?",`<p>Remove ${esc(c.name)} and its ${c.links.length} links? Your food rules, profiles and product checks will stay the same.</p>`,
+                "Remove",()=>commit(conditions().filter(p=>p!==c),"Remove health condition"),manage);
+        }
+    },{signal});
+    dialog.addEventListener("close",()=>{pending?.abort();dialog.replaceChildren();});
+    signal.addEventListener("abort",()=>pending?.abort());
+
+    // A suggestion can only refer to an explicit intake or a condition chosen by the user.
+    // Never infer someone's condition from a product or a pre-existing restriction.
+    const conditionKey=name=>normalize(name).replace(/^hashimoto(?:'s|s)?(?: disease| thyroiditis)?$/,"hashimoto");
+    function picker(entry,context,condition,override) {
+        const active=conditions().filter(c=>!c.archived);
+        const match=condition || (context.medical && active.find(c=>conditionKey(c.name)===conditionKey(entry.text)));
+        const selected=override?.id ?? (match?.id || (context.medical?"new":""));
+        // Never copy a free-form intake into a new condition name.
+        const recognized=/^(hashimoto(?:'s|s)?(?: disease| thyroiditis)?|celiac disease|(?:type [12] )?diabetes|hypertension|high blood pressure)$/;
+        const name=override?.name ?? (context.medical && recognized.test(normalize(entry.text)) ? entry.text : "");
+        return `<details class="dp-box" data-health-picker ${selected?"open":""}>
+            <summary>Health Condition Assignment (optional)</summary>
+            <label>Health condition<select data-health-choice>${options([["","No additional condition"],
+                ...active.map(c=>[c.id,c.name]),["new","New Health Condition"]],selected)}</select></label>
+            <label data-health-new>Condition or private nickname<input data-health-name type="text" autocomplete="off" maxlength="80" value="${attr(name)}"></label>
+            <label class="diet-check" data-health-storage><input type="checkbox" data-health-confirm>Link this rule to the selected condition in my private draft.</label>
+            <small data-health-help>${help}</small></details>`;
+    }
+    function readPicker(card,context,fromAI) {
+        const id=card.querySelector("[data-health-choice]").value;
+        const name=card.querySelector("[data-health-name]").value.trim();
+        const confirm=card.querySelector("[data-health-confirm]");
+        card.querySelector("[data-health-new]").hidden=id!=="new";
+        card.querySelector("[data-health-storage]").hidden=!id;
+        const invalid=id==="new" && (!name || /https?:\/\/|@|www\./i.test(name) ||
+            conditions().some(c=>normalize(c.name)===normalize(name)));
+        card.querySelector("[data-health-help]").textContent=confirm.checked && invalid ?
+            "Enter a unique name or choose an existing condition." : help+" Unchecked suggestions add no new condition links.";
+        if (!id || !confirm.checked) return null;
+        const chosenName=id==="new"?name:conditions().find(c=>c.id===id)?.name || "";
+        const reference=Object.keys(refs).find(k=>refs[k].url===context.source &&
+            (k==="thyroid"?conditionKey(chosenName)==="hashimoto":normalize(chosenName).includes(k))) || "";
+        return {id,name,invalid,kind:data.condition_kinds.includes(context.kind)?context.kind:"Other",reference,
+            source:fromAI?"ai":context.source?"guidance":"manual"};
+    }
+    function remap(merged) {
+        return conditions().map(c=>{
+            const links=c.links.filter(l=>!merged.has(l.rule_id));
+            for (const l of c.links) {
+                const id=merged.get(l.rule_id);
+                if (id && !links.some(link=>link.rule_id===id)) links.push({...l,rule_id:id});
+            }
+            return {...c,links};
+        });
+    }
+    function withSuggestions(rules) {
+        const merged=new Map();
+        for (const row of Object.values(rules).flat())
+            for (const id of row.replacedIds || []) if (id!==row.info.id) merged.set(id,row.info.id);
+        const current=remap(merged);
+        for (const row of Object.values(rules).flat()) {
+            for (const pending of row.conditionLinks || []) {
+                let c=current.find(c=>pending.id==="new"?normalize(c.name)===normalize(pending.name):c.id===pending.id);
+                if (!c) {
+                    c={id:uid(),name:pending.name,kind:pending.kind,description:"",archived:false,links:[]};
+                    current.push(c);
+                }
+                if (!c.links.some(l=>l.rule_id===row.info.id))
+                    c.links.push(healthRuleLink(row.info.id,pending.source,"",pending.reference));
+            }
+        }
+        return current;
+    }
+
+    // Only grocery terms and categories reach the existing organizer. The local
+    // comparison uses a small set of reviewed topics or the user's own linked rules.
+    function propose(groups,selected) {
+        const proposals=[];
+        for (const c of selected) for (const group of groups) {
+            const topic=normalize(group.name);
+            const linked=group.members.find(m=>c.links.some(l=>l.rule_id===m.id));
+            for (const m of group.members) {
+                if (!entries()[m.id] || c.links.some(l=>l.rule_id===m.id)) continue;
+                const name=conditionKey(c.name);
+                const term=normalize(m.term);
+                const reference=name==="hashimoto" && /\b(seaweed|iodine)\b/.test(topic) && /^(kelp|dulse|seaweed|iodine)$/.test(term) ? "thyroid" :
+                    /^celiac( disease)?$/.test(name) && /\b(gluten|wheat)\b/.test(topic) && /\b(gluten|wheat|barley|rye)\b/.test(term) ? "celiac" :
+                    /^(hypertension|high blood pressure)$/.test(name) && /\b(sodium|salt)\b/.test(topic) && /\b(sodium|salt)\b/.test(term) ? "sodium" :
+                    /^(type [12] )?diabetes$/.test(name) && /\bsugars?\b/.test(topic) && /\bsugars?\b/.test(term) ? "diabetes" : "";
+                if (!reference && !linked) continue;
+                const reason=linked ? "Grouped with a rule you already linked under “"+group.name+"”." :
+                    "The term “"+m.term+"” fits the grocery topic “"+group.name+"”. Review this connection.";
+                proposals.push({c,link:healthRuleLink(m.id,"ai",reason,reference)});
+            }
+        }
+        return proposals;
+    }
+    function suggest() {
+        const active=conditions().filter(c=>!c.archived);
+        const rows=Object.values(entries());
+        if (!active.length) return page("Suggest Health Condition Associations",
+            `<p>Add or restore a condition first. AI Pantry will only suggest links to conditions you choose.</p>${button("manage","Manage Health Conditions")}`);
+        page("Suggest Health Condition Associations",`<p>Choose conditions to compare locally. AI groups your grocery terms. AI Pantry checks for related rules using existing links and a limited set of background topics.</p>
+            ${active.map(c=>check(c.id,c.name)).join("")}
+            <details><summary>Review ${rows.length} rules before sharing</summary>${rows.map(r=>`<p>${titles[r.key]} · ${esc(r.terms)}</p>`).join("")}</details>
+            <p>Only matching terms and rule categories go to OpenAI. Remove private information from those fields first. Analysis may use your AI allowance.</p>
+            ${check("share","I agree to share these terms and categories for this analysis.")}`,"Analyze Rules",async()=>{
+            const selected=active.filter(c=>find(`[value="${c.id}"]`).checked);
+            if (!selected.length || !find('[value="share"]').checked) return error("Choose a condition and confirm sharing.");
+            pending=new AbortController();
+            const controller=pending;
+            page("Analyzing grocery terms","<p>Checking for possible links…</p>");
+            try {
+                const groups=await requestDietaryGroups(rows,new Set(Object.keys(draft.initial.entries)),draft.revision,false,controller.signal);
+                if (controller.signal.aborted) return;
+                const suggestions=propose(groups,selected);
+                if (!suggestions.length) return page("No new links found","<p>You can still link rules manually. No conditions or rules have changed.</p>");
+                page("Review Suggested Links",`<p>Choose each link individually. Suggestions are for organizing your rules only. Confirm medical questions with a healthcare professional.</p>
+                    ${suggestions.map(({c,link},i)=>`<section>${check(i,c.name+" · "+label(entries()[link.rule_id]))}
+                        <p>${esc(link.reason)}</p>${reference(link.reference)}</section>`).join("")}`,"Apply Selected Links",()=>{
+                    const chosen=all("input:checked").map(input=>suggestions[input.value]);
+                    if (!chosen.length) return error("Select at least one link.");
+                    commit(conditions().map(c=>({...c,links:c.links.concat(chosen.filter(s=>s.c===c).map(s=>s.link))})),"Apply suggested health links");
+                });
+            } catch (e) {
+                if (!controller.signal.aborted) page("Couldn’t suggest links",`<p>${esc(e.message)}</p><p>Your draft is unchanged. Try again or link rules manually.</p>`,null,null,suggest);
+            } finally { if (pending===controller) pending=null; }
+        });
+    }
+    return {index,cell,matches,details,description,assign,visibleProfiles,sensitive,manage,suggest,
+        picker,readPicker,withSuggestions,remap,get hidden(){return healthView.hidden;}};
+}

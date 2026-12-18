@@ -1,5 +1,20 @@
+// Only grocery categories and terms are sent for grouping. IDs are replaced on the server.
+async function requestDietaryGroups(candidates,savedIds,revision,suggest_categories,signal) {
+    const rules=candidates.map(r=>({id:r.id,category:r.key,terms:splitFoodRestrictionTerms(r.terms)}));
+    const response=await fetch("/api/food_rules/organize",{
+        method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"fetch"},
+        body:JSON.stringify({rules,consent:true,revision,suggest_categories,
+            new_ids:rules.filter(r=>!savedIds.has(r.id)).map(r=>r.id)}),signal
+    });
+    const result=await response.json().catch(()=>null);
+    if (!response.ok || !result?.ok || result.revision!==revision)
+        throw new Error(result?.error || "The request failed. Check your connection and try again.");
+    if (result.openai_usage_dashboard) syncOpenAiUsageDashboardFromResponse(result);
+    return result.profiles;
+}
+
 // A private, disposable preview. The editor owns history and the only save operation.
-function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, cancel}) {
+function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, cancel, health}) {
     const dialog = document.createElement("dialog");
     dialog.id = "dietaryOrganizer";
     dialog.className = "rules-editor-dialog";
@@ -65,7 +80,11 @@ function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, can
         return true;
     }
     function setup() {
-        page(`<label>Rules to analyze<select data-scope>
+        page(`${health?`<label>Organize with AI<select data-organize-mode>
+                <option value="profiles">Organize Dietary Profiles</option>
+                <option value="suggest">Suggest Health Condition Associations</option>
+                <option value="manage">Review Existing Associations</option>
+            </select></label>`:""}<label>Rules to analyze<select data-scope>
             ${options([["independent","Independent rules only"],["all","All existing rules"],
                 ["selected","Selected rules only"],["assigned","Review existing profile assignments"]],scope)}
             </select></label>
@@ -79,6 +98,12 @@ function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, can
             <p>Analysis may use your AI allowance. Review suggestions before saving. Label matches cannot establish medical suitability.</p>
             ${check("data-share","I agree to share these terms and categories for this analysis.")}
             </section>`, (suggestions ? button("resume","Back to review") : "") + action("analyze","Analyze Rules"));
+        if (health) find("[data-organize-mode]").onchange=e=>{
+            if (e.target.value==="profiles") return;
+            stop();
+            if (e.target.value==="suggest") health.suggest();
+            else health.manage();
+        };
         updateScope();
     }
     function updateScope() {
@@ -95,36 +120,24 @@ function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, can
     async function analyze(request) {
         if (pending || !request) return;
         const {candidates, config} = request;
-        const rules = candidates.map(r=>({id:r.id,category:r.key,terms:splitFoodRestrictionTerms(r.terms)}));
         const controller = pending = new AbortController();
         const back = suggestions ? button("resume","Back to review") : button("setup","Back");
         page(`<div class="org-loading"><progress aria-label="Analyzing rules"></progress>
-            <h3>Analyzing ${rules.length} rules…</h3><p>Cancel to discard the results. A request already sent may still count toward usage.</p></div>`, "");
+            <h3>Analyzing ${candidates.length} rules…</h3><p>Cancel to discard the results. A request already sent may still count toward usage.</p></div>`, "");
         try {
-            const response = await fetch("/api/food_rules/organize", {
-                method:"POST", headers:{"Content-Type":"application/json","X-Requested-With":"fetch"},
-                body:JSON.stringify({rules, consent:true, revision:meta.revision, suggest_categories:config.categories,
-                    new_ids:rules.filter(r=>!savedIds.has(r.id)).map(r=>r.id)}),
-                signal:controller.signal
-            });
-            const result = await response.json().catch(()=>null);
+            const proposed = await requestDietaryGroups(candidates,savedIds,meta.revision,config.categories,controller.signal);
             if (controller.signal.aborted) return;
-            if (!response.ok || !result?.ok || result.revision !== meta.revision) {
-                page("<h3>Analysis unavailable</h3><p>Your draft is unchanged.</p>", back + action("retry","Retry"));
-                message(result?.error || "The request failed. Check your connection and try again.");
-                return;
-            }
             approved = request;
             selected = candidates;
-            suggestions = result.profiles;
+            suggestions = proposed;
             settings = config;
-            if (result.openai_usage_dashboard) syncOpenAiUsageDashboardFromResponse(result);
             buildProposal();
             review({reset:true});
         } catch (error) {
             if (!controller.signal.aborted) {
-                page("<h3>Couldn’t complete the analysis</h3><p>Check your connection and try again. Your draft is unchanged.</p>",
+                page("<h3>Analysis unavailable</h3><p>Your draft is unchanged.</p>",
                     back + action("retry","Retry"));
+                message(error.message);
             }
         } finally {
             pending = null;
@@ -410,7 +423,9 @@ function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, can
             lists[key] = records.map(({id,independent,origin})=>({id,independent,origin}));
         }
         close();
-        apply(next,{revision:meta.revision,profiles:plan.profiles,rows:lists},plan.consent.map(p=>p.id),plan.changes);
+        const result={revision:meta.revision,profiles:plan.profiles,rows:lists};
+        if (health) result.conditions=health.remap(merged);
+        apply(next,result,plan.consent.map(p=>p.id),plan.changes);
     }
     const parent = el => groups?.find(p=>p.id===el.closest("[data-pid]")?.dataset.pid);
     dialog.oninput = event => {

@@ -1,0 +1,163 @@
+/* Private rule context shares the dashboard's existing container and theme. */
+#rulesCard .dp-toolbar { flex-wrap: wrap; gap: 8px; }
+#rulesCard .dp-private .hc-tools { gap: 5px; }
+#rulesCard .dp-private .hc-tools button { font-size: 13px; padding: 5px 10px; }
+#rulesCard .dp-private .hc-tools [data-hc=privacy] { color: var(--app-muted); border-color: transparent; }
+#rulesCard .dp-private .fd-filters [data-hc=filter] {
+    text-align: left;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    background: var(--app-input-bg);
+}
+#rulesCard .fd-filters [data-hc=filter]::after { content: "⌄"; float: right; }
+#rulesCard .dp-private .fd-table button[data-hc=link] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 3px;
+    width: 100%;
+    padding: 5px 7px;
+    border: 1px dashed var(--app-border);
+    color: var(--app-muted);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+#rulesCard .dp-private .fd-table [data-hc=link] b { flex: none; }
+#rulesCard .dp-private :is(.fd-table,.fd-filters) button[data-hc].hc-selected {
+    border: 1px solid var(--app-border-strong);
+    background: var(--app-primary-soft);
+    color: var(--app-primary-hover);
+}
+#rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=condition] { width: 15%; }
+#rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=profile] { width: 16%; }
+#rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=label] { width: 19%; }
+#rulesCard .hc-dialog {
+    padding: 0;
+    width: min(570px,calc(100vw - 24px));
+    max-width: none;
+    max-height: none;
+    box-sizing: border-box;
+    border-radius: 14px;
+    border: 1px solid var(--app-border-strong);
+    margin: auto;
+    background: var(--app-surface);
+    color: var(--app-text);
+    box-shadow: 0 18px 52px rgb(0 0 0 / 24%);
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+#rulesCard .hc-dialog::backdrop { background: rgb(0 0 0 / 60%); backdrop-filter: blur(3px); }
+#rulesCard .hc-dialog form { margin: 0; display: flex; flex-direction: column; max-height: min(82dvh,780px); }
+#rulesCard .hc-dialog :is(header,footer,.hc-line) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+#rulesCard .hc-dialog :is(header,footer) { padding: 12px 18px; flex: none; }
+#rulesCard .hc-dialog header { border-bottom: var(--rule-border); }
+#rulesCard .hc-dialog footer { border-top: var(--rule-border); flex-wrap: wrap; }
+#rulesCard .hc-dialog h2 { margin: 0; font-size: 18px; color: var(--app-text-strong); outline: 0; }
+#rulesCard .hc-dialog .hc-body {
+    display: grid;
+    gap: 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 18px;
+    grid-template-columns: minmax(0,1fr);
+}
+#rulesCard .hc-dialog p { color: var(--app-muted); margin: 0; }
+#rulesCard .hc-dialog :is(.hc-link,section) { display: grid; gap: 7px; }
+#rulesCard .hc-dialog section { background: var(--app-input-bg); border: var(--rule-border); padding: 12px; border-radius: 9px; }
+#rulesCard .hc-dialog .hc-link { padding-block: 7px; border-top: var(--rule-border); }
+#rulesCard .hc-dialog label { display: grid; gap: 5px; margin: 0; font-size: 14px; }
+#rulesCard .hc-dialog .hc-check { display: flex; align-items: center; gap: 10px; min-height: 30px; cursor: pointer; }
+#rulesCard .hc-dialog .hc-reason { display: grid; gap: 10px; }
+#rulesCard .hc-dialog section:not(:has(:checked)) .hc-reason { display: none; }
+#rulesCard .hc-dialog :is(input:not([type=checkbox]),textarea,select) {
+    width: 100%; min-width: 0; padding: 9px; box-sizing: border-box; margin: 0;
+    border: 1px solid var(--app-border-strong); border-radius: 6px;
+    background: var(--app-input-bg); color: var(--app-text); font: inherit;
+}
+#rulesCard .hc-dialog input[type=checkbox] { width: 17px; height: 17px; flex: none; margin: 0; accent-color: var(--app-primary); }
+#rulesCard .hc-dialog button {
+    width: auto; min-height: 36px; margin: 0; padding: 6px 11px; border-radius: 6px;
+    background: transparent; color: var(--app-text); border: 1px solid var(--app-border-strong);
+    font: inherit; font-weight: 600; font-size: 13px; cursor: pointer;
+}
+#rulesCard .hc-dialog button:hover { border-color: var(--app-primary); }
+#rulesCard .hc-dialog footer .fd-actions { margin-left: auto; }
+#rulesCard .hc-dialog button[type=submit] { background: var(--account-button); color: var(--account-on-button); }
+#rulesCard .hc-dialog :is([data-hc=new],a) { color: var(--app-primary-hover); }
+#rulesCard .hc-dialog :is([role=alert],[data-hc=remove]) { color: var(--app-danger); }
+#rulesCard .hc-dialog [role=alert]:empty { display: none; }
+#rulesEditorModal [data-health-picker] summary { cursor: pointer; font-weight: 600; }
+#rulesEditorModal [data-health-picker]:not([open]) { display: block; }
+@container (min-width: 861px) {
+    #rulesCard .dp-private:not(.hc-hidden) .fd-filters { grid-template-columns: minmax(0,1.5fr) repeat(4,minmax(0,1fr)) auto; }
+}
+@container (min-width: 511px) and (max-width: 860px) {
+    #rulesCard .dp-private:not(.hc-hidden) .fd-filters { grid-template-columns: repeat(4,minmax(0,1fr)); }
+    #rulesCard .dp-private:not(.hc-hidden) .fd-filters label { grid-column: 1 / 4; }
+    #rulesCard .dp-private:not(.hc-hidden) .fd-filters [data-clear] { grid-area: 1 / 4; }
+}
+@container (min-width: 511px) and (max-width: 1030px) {
+    #rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=key] { width: 110px; }
+    #rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=independent] { width: 93px; }
+    #rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=actions] { width: 74px; }
+    #rulesCard .dp-private .fd-table select[data-category] { font-size: 13px; padding-inline: 5px; }
+    #rulesCard .dp-private:not(.hc-hidden) .fd-table th button[data-sort] { font-size: 12px; padding: 0; overflow-wrap: anywhere; }
+    #rulesCard .dp-private:not(.hc-hidden) .fd-table th button[data-sort] svg { display: none; }
+    #rulesCard .dp-private .fd-table button[data-hc=link] { padding-inline: 3px; font-size: 12px; }
+    #rulesCard .dp-private .fd-table .fd-row-tools button { width: 30px; }
+}
+/* Leave enough width to read ingredient lists with both assignment fields present. */
+@container (min-width: 511px) and (max-width: 805px) {
+    #rulesCard .dp-private:not(.hc-hidden) .fd-table {
+        & :is(table,tbody,.fd-extra) { display: block; }
+        & thead { display: none; }
+        & tr[data-rid] {
+            display: grid;
+            grid-template-columns: minmax(0,1fr) minmax(0,1.45fr) 115px 74px;
+            grid-template-areas: "profile condition key actions" "label terms terms terms" "independent independent independent independent";
+            align-items: start;
+            gap: 6px;
+            padding: 10px;
+            border-top: var(--rule-border);
+        }
+        & td { display: block; min-width: 0; padding: 0; border: none; }
+        & td[data-column=profile] { grid-area: profile; }
+        & td[data-column=condition] { grid-area: condition; }
+        & td[data-column=key] { grid-area: key; }
+        & td[data-column=actions] { grid-area: actions; padding-top: 20px; }
+        & td[data-column=label] { grid-area: label; }
+        & td[data-column=terms] { grid-area: terms; }
+        & td[data-column=independent] { grid-area: independent; }
+        & td[data-caption]:not([data-column=independent])::before {
+            content: attr(data-caption);
+            display: block;
+            line-height: 20px;
+            font-size: 12px;
+            color: var(--app-muted);
+        }
+        & .fd-independent { justify-content: start; min-height: 28px; }
+        & .fd-independent span { display: inline; font-size: 13px; }
+    }
+}
+@container (max-width: 585px) {
+    #rulesCard .dp-private:not(.hc-hidden) .dp-toolbar [role=group] { width: 100%; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+    #rulesCard .dp-private .fd-table button[data-hc=link] { min-height: 42px; }
+    #rulesCard .hc-dialog .hc-line { flex-wrap: wrap; }
+    #rulesCard .hc-dialog .hc-body { padding: 12px; }
+}
+@container (max-width: 510px) {
+    #rulesCard .dp-by-condition .fd-group:not(:has(.fd-disclose[aria-expanded=true])) .fd-group-tools { display: none; }
+    #rulesCard .dp-private .dp-by-condition .fd-group-tools button { flex: 1; padding-inline: 3px; }
+    #rulesCard .dp-by-condition td[data-column=label] { grid-area: 1 / 1; }
+    #rulesCard .dp-by-condition td[data-column=terms] { grid-area: 2 / 1 / 3 / -1; }
+    #rulesCard .dp-by-condition td[data-column=profile] { grid-column: 1 / -1; }
+}

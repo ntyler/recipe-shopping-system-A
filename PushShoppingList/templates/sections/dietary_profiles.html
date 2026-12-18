@@ -13,10 +13,12 @@
                     <strong>What is a Dietary Profile?</strong>
                     <p>A dietary profile groups related food rules by goal, health concern or personal preference.</p>
                     <p>One rule can belong to several profiles. It applies once while any linked profile is enabled. Independent rules apply even if all their profiles are disabled.</p>
+                    <strong>Health conditions</strong>
+                    <p>Link a condition to explain why you chose a rule. Links never change eligibility or ranking. Hide health details when sharing your screen.</p>
                     <p>Saving a health condition is optional. You can use a private or custom name. Profiles cannot determine medical suitability.</p>
                 </div>
             </div>
-            <p>Manage your dietary profiles, ingredient restrictions, and shopping preferences.</p>
+            <p>Manage your dietary profiles and food rules. Link health conditions to explain your choices.</p>
         </div>
         <div class="fd-actions fd-tools">
             <button type="button" class="rules-edit-btn" data-add-rule hidden>＋ Add Rule</button>
@@ -42,7 +44,12 @@
         <div role="group" aria-label="Food rule view">
             <button type="button" data-profile-view="table">Table View</button>
             <button type="button" data-profile-view="profiles">By Dietary Profile</button>
+            <button type="button" data-profile-view="conditions">By Health Condition</button>
             <button type="button" data-profile-view="types">By Rule Type</button>
+        </div>
+        <div class="fd-actions hc-tools">
+            <button type="button" data-hc="manage" aria-haspopup="dialog">Manage Health Conditions</button>
+            <button type="button" data-hc="privacy" aria-pressed="false">Hide health details</button>
         </div>
         <div class="fd-actions" data-group-actions>
             <button type="button" data-expand="all">Expand All</button>
@@ -61,6 +68,7 @@
                 <option value="enabled">Active Profiles</option>
                 {% for p in dietary.profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
             </select>
+            <button type="button" data-hc="filter" aria-haspopup="dialog">All Conditions</button>
             <select aria-label="Rule type" data-filter="type">
                 <option value="">All Rule Types</option>
                 <option value="require">Required</option>
@@ -93,6 +101,7 @@
         </div>
     </div>
     <div class="fd-list"></div>
+    <dialog class="hc-dialog" aria-labelledby="hcTitle"></dialog>
     <div id="fdProfileChoices" class="fd-assign" popover="auto" role="group" aria-label="Assign dietary profiles"></div>
     <dialog class="fd-confirm" aria-labelledby="fdConfirmTitle">
         <form method="dialog">

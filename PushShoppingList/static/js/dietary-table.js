@@ -1,8 +1,8 @@
-// All three views render these same controls. Group-specific DOM IDs keep shared rows accessible.
-function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,placePopover,signal,focusRule,requestDelete}) {
+// All views render these same controls. Group-specific DOM IDs keep shared rows accessible.
+function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,placePopover,signal,focusRule,requestDelete,health}) {
     const esc = escapeHtml, attr = escapeAttribute;
     const picker = root.querySelector(".fd-assign");
-    const columns = {profile:"Dietary Profile",label:"Food Restriction",terms:"Matching Terms",key:"Rule Type",independent:"Independent"};
+    const columns = {profile:"Dietary Profile",condition:"Health Conditions",label:"Food Restriction",terms:"Matching Terms",key:"Rule Type",independent:"Independent"};
     const independentHelp = "Checked rules stay active even when their profiles are disabled. Unchecked rules need an enabled linked profile.";
     const collator = new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
     let typing, interacted;
@@ -31,6 +31,7 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
                 aria-label="Dietary profiles for ${name}" aria-describedby="fd-owners-${uid}"><span id="fd-owners-${uid}">${esc(profileText(r))}</span>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></button></div>
                 <small data-inactive ${r.active?"hidden":""}>Inactive</small>`)}
+            ${health.hidden ? "" : cell("condition",health.cell(r))}
             ${input("label")}
             ${input("terms")}
             ${cell("key",`<select data-cell="key" data-category="${r.key}" aria-label="Rule type for ${name}">
@@ -46,11 +47,12 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
     function html(items,group,changes) {
         if (!items.length) return "";
         const {field,asc} = draft.sort || (group==="table" ? {field:"profile",asc:true} : {});
-        const value = r=>field==="profile" ? profileText(r) : field==="key" ? titles[r.key] : String(draft.state().entries[r.id][field]);
+        const value = r=>field==="condition" ? r.conditions.map(c=>c.name).join(", ") :
+            field==="profile" ? profileText(r) : field==="key" ? titles[r.key] : String(draft.state().entries[r.id][field]);
         if (field || draft.state().pinned.length) items.sort((a,b)=>
             (b.pin || 0)-(a.pin || 0) || (field ? collator.compare(value(a),value(b))*(asc?1:-1) : 0));
         return `<table aria-label="Editable food restrictions">
-            <thead><tr>${Object.entries(columns).map(([key,name])=>
+            <thead><tr>${Object.entries(columns).filter(([key])=>key!=="condition" || !health.hidden).map(([key,name])=>
                 `<th scope="col" data-column="${key}" aria-sort="${field===key?(asc?"ascending":"descending"):"none"}">
                     <button type="button" data-sort="${key}" ${key==="independent"?`title="${independentHelp}"`:""}>${name}
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-6-6 6 6 6-6"/></svg>
@@ -79,6 +81,7 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
         signal.addEventListener("abort",()=>observer.disconnect());
     }
     function labelControls(row, label) {
+        row.querySelector("[data-hc=link]")?.setAttribute("aria-label","Health conditions for "+label);
         row.querySelector("[data-assign]").setAttribute("aria-label","Dietary profiles for "+label);
         row.querySelector("[data-cell=label]").setAttribute("aria-label","Food Restriction for "+label);
         row.querySelector("[data-cell=terms]").setAttribute("aria-label","Matching Terms for "+label);
@@ -172,7 +175,7 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
     function showDetails(row,html,why) {
         let detail = row.nextElementSibling;
         if (!detail?.classList.contains("fd-extra")) {
-            row.insertAdjacentHTML("afterend",`<tr class="fd-extra"><td colspan="6">
+            row.insertAdjacentHTML("afterend",`<tr class="fd-extra"><td colspan="${row.cells.length}">
                 <button type="button" data-close-detail>Close details</button>${html}</td></tr>`);
             detail = row.nextElementSibling;
         }
@@ -189,7 +192,7 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
         const choice = (id,name,checked)=>`<label><input type="checkbox" value="${id}" ${checked?"checked":""}>${esc(name)}</label>`;
         picker.innerHTML = `<strong>Dietary profiles</strong>
             ${profiles.length?'<input type="search" data-search-profiles placeholder="Search profiles" aria-label="Search dietary profiles">':""}
-            ${profiles.map(p=>choice(p.id,p.name+(p.enabled?"":" · Disabled"),p.rule_ids.includes(id))).join("") ||
+            ${health.visibleProfiles(profiles).map(p=>choice(p.id,p.name+(p.enabled?"":" · Disabled"),p.rule_ids.includes(id))).join("") ||
                 "<p>Choose New Dietary Profile to create your first profile.</p>"}
             ${choice("independent","Keep active independently",entry.independent && !unlink)}
             <p role="status"></p><div class="fd-actions">

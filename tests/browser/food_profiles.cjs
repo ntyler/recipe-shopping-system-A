@@ -127,6 +127,8 @@ const {screens} = JSON.parse(fs.readFileSync(0,"utf8"));
         assert.equal(await help.getAttribute("aria-expanded"),"false");
         await box.locator("[data-dp-tip=legacy]").first().hover();
         await summary.locator(".dp-badge-tip").waitFor();
+        // A delayed scroll event should leave a correctly positioned tooltip open.
+        await page.locator("#appContent").evaluate(el=>el.dispatchEvent(new Event("scroll")));
         assert.match(await summary.locator(".dp-badge-tip").innerText(),/before dietary profiles/);
         await page.keyboard.press("Escape");
         await button(summary,"new").click();
