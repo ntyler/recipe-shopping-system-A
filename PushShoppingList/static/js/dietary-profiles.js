@@ -85,13 +85,45 @@
     window.addEventListener("resize", dismiss);
 })();
 
-function createDietaryProfiles(fields, data, categories, {record, message, sync, retry, organize}) {
-    const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
-    const title = key => categories[key][0];
+function createDietaryChecks(data) {
     const healthKinds = ["Medical condition", "Food allergy", "Food intolerance"];
     const detectedHealth = name => healthKinds.find(k =>
         data.dietary_kinds[k] && new RegExp(data.dietary_kinds[k], "i").test(name));
     const health = (kind, name) => healthKinds.includes(kind) || Boolean(detectedHealth(name));
+
+    // Preview before the first write. The server independently checks these IDs on save.
+    function eligibilityState(rules, meta) {
+        const protectedIds = new Set(meta.profiles.filter(p=>health(p.kind,p.name)).flatMap(p=>p.rule_ids));
+        const enabled = new Set(meta.profiles.filter(p=>p.enabled).flatMap(p=>p.rule_ids));
+        const active = new Map();
+        for (const [category, rows] of Object.entries(meta.rows)) rows.forEach((row,i) => {
+            if (row.independent || enabled.has(row.id)) {
+                const {label,terms} = rules[category][i];
+                active.set(row.id, {category,label,terms});
+            }
+        });
+        return {protectedIds, active};
+    }
+
+    const initial = eligibilityState(data.food_rules, data.dietary);
+    function eligibilityChecks(rules, meta) {
+        const next = eligibilityState(rules, meta);
+        const checks = [];
+        for (const id of new Set([...initial.protectedIds, ...next.protectedIds])) {
+            const before = initial.active.get(id), after = next.active.get(id);
+            if (JSON.stringify(before) === JSON.stringify(after) ||
+                ![before, after].some(v=>["require","avoid"].includes(v?.category))) continue;
+            checks.push({...after || before, id, action:!after ? "Deactivate" : before ? "Change" : "Activate"});
+        }
+        return checks;
+    }
+    return {health, detectedHealth, eligibilityChecks};
+}
+
+function createDietaryProfiles(fields, data, categories, {record, message, sync, retry, organize}) {
+    const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
+    const title = key => categories[key][0];
+    const {health, detectedHealth, eligibilityChecks} = createDietaryChecks(data);
     const names = value => value.trim().replace(/\s+/g," ").toLowerCase();
     const find = selector => flow.querySelector(selector);
     const all = () => [...fields.querySelectorAll("[data-rules-food-row]")];
@@ -356,30 +388,8 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         impact();
     }
 
-    // Preview before the first write. The server independently checks these IDs on save.
-    function eligibilityState(rules, meta) {
-        const protectedIds = new Set(meta.profiles.filter(p=>health(p.kind,p.name)).flatMap(p=>p.rule_ids));
-        const enabled = new Set(meta.profiles.filter(p=>p.enabled).flatMap(p=>p.rule_ids));
-        const active = new Map();
-        for (const [category, rows] of Object.entries(meta.rows)) rows.forEach((row,i) => {
-            if (row.independent || enabled.has(row.id)) {
-                const {label,terms} = rules[category][i];
-                active.set(row.id, {category,label,terms});
-            }
-        });
-        return {protectedIds, active};
-    }
-
-    const initial = eligibilityState(data.food_rules, data.dietary);
     function previewChecks(rules, meta) {
-        const next = eligibilityState(rules, meta);
-        const checks = [];
-        for (const id of new Set([...initial.protectedIds, ...next.protectedIds])) {
-            const before = initial.active.get(id), after = next.active.get(id);
-            if (JSON.stringify(before) === JSON.stringify(after) ||
-                ![before, after].some(v=>["require","avoid"].includes(v?.category))) continue;
-            checks.push({...after || before, id, action:!after ? "Deactivate" : before ? "Change" : "Activate"});
-        }
+        const checks = eligibilityChecks(rules, meta);
         if (checks.length) confirmChecks(checks);
         return checks.length > 0;
     }

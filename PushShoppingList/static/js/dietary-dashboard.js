@@ -64,8 +64,11 @@ function dietaryDashboardModel(data) {
 
     // Only the view preference is persisted. Filters and disclosure state survive
     // a lazy refresh in the same page, without storing dietary data on disk.
-    let view = "profiles";
-    try { if (localStorage.getItem("pantry.foodRuleView") === "types") view = "types"; } catch {}
+    let view = "table", tableDraft;
+    try {
+        const saved = localStorage.getItem("pantry.foodRuleView");
+        if (["profiles","types"].includes(saved)) view = saved;
+    } catch {}
     const filters = {search:"", profile:"", type:"", status:""};
     const expanded = new Set(), details = new Set(), searchClosed = new Set();
     let listeners, showFilters = false;
@@ -83,6 +86,10 @@ function dietaryDashboardModel(data) {
         const active = rules.filter(r=>r.active);
         const enabled = profiles.filter(p=>p.enabled);
         const profileMap = new Map(profiles.map(p=>[p.id,p]));
+        if (tableDraft?.revision !== data.dietary.revision) tableDraft = {revision:data.dietary.revision};
+        const table = createDietaryRuleTable({
+            root, list, data, rules, titles, more, render, placePopover, signal, draft:tableDraft
+        });
         const categories = Object.keys(titles);
         const statuses = {
             active:r=>r.active, inactive:r=>!r.active, independent:r=>r.independent,
@@ -127,7 +134,6 @@ function dietaryDashboardModel(data) {
                 p.enabled ? "This dietary profile keeps the rule active." : "This dietary profile is disabled.")).join(" ");
             return `<div class="fd-detail">
                 <dl>
-                    <dt>Matching terms</dt><dd>${esc(r.terms.join(", "))}</dd>
                     <dt>Dietary profiles</dt><dd>${owners || "Unassigned"}</dd>
                     <dt>Independent activation</dt><dd>${r.independent ? "Enabled" : "Off · Follows linked profiles"}</dd>
                     <dt>Origin</dt><dd>${badge(r.origin,data.rule_origins[r.origin],originHelp[r.origin])}</dd>
@@ -146,17 +152,20 @@ function dietaryDashboardModel(data) {
         function ruleRow(r, group) {
             const id = group+"-"+r.id;
             const open = details.has(id);
-            const ownerText = view === "types" ? r.owners.map(p=>p.name).join(", ") || "Unassigned" : "";
-            const flags = [!r.active && "Inactive", r.independent && group!=="independent" && "Independent",
-                r.owners.length>1 && "Shared", !r.owners.length && view==="profiles" && "Unassigned"].filter(Boolean);
+            const terms = r.terms.join(", ") || "No matching terms configured";
+            const status = !r.active ? "Inactive" : profileMap.get(group)?.enabled === false ? "Active" : "";
             return `<div class="fd-rule" data-rid="${r.id}">
                 <div class="fd-line">
-                    <button type="button" class="fd-disclose" aria-expanded="${open}" aria-controls="detail-${id}">
-                        <span class="fd-name">${chevron}<span>${esc(r.label)}${ownerText ? `<small>${esc(ownerText)}</small>` : ""}</span></span>
-                        <span class="fd-flags">${flags.join(" · ")}
+                    <button type="button" class="fd-disclose" aria-expanded="${open}" aria-controls="detail-${id}"
+                            aria-labelledby="label-${id} category-${id}" aria-describedby="terms-${id}">
+                        ${chevron}
+                        <span class="fd-name" id="label-${id}">
+                            <span>${esc(r.label)}</span>
+                            ${status ? `<small>${status}</small>` : ""}
                             ${r.conflict.length ? '<b class="fd-warn">Conflict</b>' : ""}
                             ${r.duplicate.length ? '<b class="fd-warn">Possible duplicate</b>' : ""}</span>
-                        <b data-category="${r.key}">${titles[r.key]}</b>
+                        <b id="category-${id}" data-category="${r.key}">${titles[r.key]}</b>
+                        <small class="fd-terms" id="terms-${id}">${esc(terms)}</small>
                     </button>${more(id,r.label)}
                 </div>
                 <div id="detail-${id}" ${open?"":"hidden"}>${open?ruleDetails(r):""}</div>
@@ -210,7 +219,7 @@ function dietaryDashboardModel(data) {
             const matchProfile = p=>!profile || (profile==="enabled" ? p.enabled : profile===p.id);
             const matches = r=>(!type || type===r.key) && (!status || statuses[status](r))
                 && (!query || r.search.includes(query)) && (!profile || r.owners.some(matchProfile));
-            const filtered = rules.filter(matches);
+            const filtered = (view==="table" ? table.rows() : rules).filter(matches);
             const ids = new Set(filtered.map(r=>r.id));
             const filtering = Boolean(profile || type || status || query);
             groups = new Map();
@@ -223,7 +232,7 @@ function dietaryDashboardModel(data) {
                 for (const p of profiles.filter(matchProfile)) add(p.id,p.name,p.rule_ids.map(id=>byId.get(id)),p);
                 if (!profile && rules.some(statuses.independent))
                     add("independent","Independent Rules",rules.filter(statuses.independent));
-            } else {
+            } else if (view==="types") {
                 for (const key of categories) add(key,titles[key],rules.filter(r=>r.key===key));
             }
             for (const input of inputs) if (input.value!==filters[input.dataset.filter]) input.value=filters[input.dataset.filter];
@@ -233,8 +242,11 @@ function dietaryDashboardModel(data) {
             for (const button of root.querySelectorAll("[data-profile-view]"))
                 button.setAttribute("aria-pressed",String(button.dataset.profileView===view));
             for (const button of root.querySelectorAll("[data-expand]")) button.disabled=!groups.size;
+            find("[data-group-actions]").hidden = view==="table";
             find("[data-clear]").disabled = !filtering;
-            find(".fd-result").textContent = filtering && groups.size ? plural(filtered.length,"matching rule")+" of "+rules.length : "";
+            find(".fd-result").textContent = filtering && filtered.length ? plural(filtered.length,"matching rule")+" of "+rules.length : "";
+            if (view==="table") return table.draw(filtered,filtering);
+            find(".fd-draft").hidden = true;
             list.className = "fd-list "+(view==="profiles"?"dp-by-profile":"dp-by-type");
             if (!groups.size) {
                 list.innerHTML = `<div class="fd-empty">${filtering ? "No matching restrictions. Try another search or clear your filters." :
@@ -262,7 +274,7 @@ function dietaryDashboardModel(data) {
         function quickFilter(key) {
             Object.keys(filters).forEach(k=>filters[k]="");
             if (key==="profiles") {
-                view = "profiles";
+                if (!table.dirty()) view = "profiles";
                 filters.profile = "enabled";
             } else if (categories.includes(key)) {
                 filters.type=key;
@@ -283,7 +295,7 @@ function dietaryDashboardModel(data) {
         function showMenu(button, last = false) {
             if (!menu.hidden && menu.opener===button) return closeMenu(true);
             closeMenu();
-            const group = groups.get(button.closest("[data-group]").dataset.group);
+            const group = groups.get(button.closest("[data-group]")?.dataset.group);
             const rid = button.closest("[data-rid]")?.dataset.rid;
             const options = rid ? [
                 ["details","View Details"],["edit-rule","Edit Rule"],["why","Why This Rule?"],
@@ -299,16 +311,22 @@ function dietaryDashboardModel(data) {
             menu.innerHTML = options.map(([key,text])=>{
                 const command = ["details","why","filter","editor"].includes(key) ? `data-local="${key}"` :
                     `data-profile-command="${key}" data-target="${rid||group.key}" aria-haspopup="dialog"`;
-                return `<button type="button" role="menuitem" tabindex="-1" ${command}>${text}</button>`;
+                const blocked = table.dirty() && !["details","why"].includes(key);
+                return `<button type="button" role="menuitem" tabindex="-1" ${command} ${blocked?"disabled":""}>${text}</button>`;
             }).join("");
             menu.hidden=false;
             menu.showPopover?.();
+            placePopover(menu,button);
+            const optionsEnabled = menu.querySelectorAll("button:enabled");
+            optionsEnabled[last ? optionsEnabled.length-1 : 0].focus({preventScroll:true});
+        }
+        function placePopover(panel,button) {
             const box=button.getBoundingClientRect();
             const above=box.top-12, below=innerHeight-box.bottom-12;
-            menu.style.maxHeight=Math.max(above,below)+"px";
-            menu.style.left=Math.max(8,Math.min(box.right-menu.offsetWidth,innerWidth-menu.offsetWidth-8))+"px";
-            menu.style.top=(menu.offsetHeight<=below ? box.bottom+4 : box.top-menu.offsetHeight-4)+"px";
-            (last ? menu.lastElementChild : menu.firstElementChild).focus({preventScroll:true});
+            panel.style.maxHeight=Math.max(above,below)+"px";
+            const x = panel===menu ? box.right-panel.offsetWidth : box.left;
+            panel.style.left=Math.max(8,Math.min(x,innerWidth-panel.offsetWidth-8))+"px";
+            panel.style.top=(panel.offsetHeight<=below ? box.bottom+4 : box.top-panel.offsetHeight-4)+"px";
         }
         document.addEventListener("pointerdown", e=>{
             if (!menu.hidden && !menu.contains(e.target) && !menu.opener.contains(e.target)) closeMenu();
@@ -333,7 +351,7 @@ function dietaryDashboardModel(data) {
                 event.preventDefault();
                 return closeMenu(true);
             }
-            const items = [...menu.children], i=items.indexOf(target);
+            const items = [...menu.querySelectorAll("button:enabled")], i=items.indexOf(target);
             const next = {Home:0,End:items.length-1,ArrowDown:(i+1)%items.length,ArrowUp:(i+items.length-1)%items.length};
             if (Object.hasOwn(next,key)) {
                 event.preventDefault();
@@ -351,6 +369,11 @@ function dietaryDashboardModel(data) {
                 if (!d.local) return;
                 if (d.local==="editor") return find("[data-rules-edit]").click();
                 if (d.local==="filter") return quickFilter("independent");
+                if (view==="table") {
+                    const row = menu.opener.closest("[data-rid]");
+                    const rule = table.rows().find(r=>r.id===row.dataset.rid);
+                    return table.showDetails(row,ruleDetails(rule),d.local==="why");
+                }
                 const toggle=menu.opener.parentElement.querySelector(".fd-disclose");
                 const panel=disclose(toggle,true);
                 const why=panel.querySelector(".dp-why");

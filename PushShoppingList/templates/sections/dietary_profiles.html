@@ -35,11 +35,12 @@
     <div class="fd-stats" aria-label="Dietary rule totals" role="group"></div>
     <div class="fd-alerts" hidden></div>
     <div class="dp-line dp-toolbar">
-        <div role="group" aria-label="Group dietary rules">
+        <div role="group" aria-label="Food rule view">
+            <button type="button" data-profile-view="table">Table View</button>
             <button type="button" data-profile-view="profiles">By Dietary Profile</button>
             <button type="button" data-profile-view="types">By Rule Type</button>
         </div>
-        <div class="fd-actions">
+        <div class="fd-actions" data-group-actions>
             <button type="button" data-expand="all">Expand All</button>
             <button type="button" data-expand="none">Collapse All</button>
         </div>
@@ -80,6 +81,26 @@
     {% if not dietary.profiles and available %}
     <p class="fd-empty-profiles">You haven't created any dietary profiles yet. Choose <b>New Dietary Profile</b> to group related rules, or keep them independent.</p>
     {% endif %}
+    <div class="fd-draft" hidden>
+        <span role="status"></span>
+        <div class="fd-actions">
+            <button type="button" data-table-action="undo">Undo</button>
+            <button type="button" data-table-action="redo">Redo</button>
+            <button type="button" data-table-action="discard">Discard</button>
+            <button type="button" data-table-action="save">Save Changes</button>
+        </div>
+    </div>
     <div class="fd-list"></div>
+    <div id="fdProfileChoices" class="fd-assign" popover="auto" role="group" aria-label="Assign dietary profiles"></div>
+    <dialog class="fd-confirm" aria-labelledby="fdConfirmTitle">
+        <form method="dialog">
+            <h3 id="fdConfirmTitle">Review rule changes</h3>
+            <div data-checks></div>
+            <div class="fd-actions">
+                <button type="submit" value="cancel" formnovalidate autofocus>Back</button>
+                <button type="submit" value="confirm">Confirm and save</button>
+            </div>
+        </form>
+    </dialog>
     <div class="fd-menu" role="menu" popover="manual" hidden></div>
 </div>

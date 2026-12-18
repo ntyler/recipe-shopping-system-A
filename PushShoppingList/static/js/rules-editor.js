@@ -1,3 +1,37 @@
+// The inline table and dialog use the same write and post-save refresh path.
+async function postRulesChange(section, payload) {
+    const url = section === "food_restrictions" ? "/api/food_rules" : "/api/rules_display/" + section;
+    const response = await fetch(url, {
+        method: "POST",
+        headers: {"Content-Type": "application/json", "X-Requested-With": "fetch"},
+        body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.ok) {
+        const error = new Error(data?.error || "The request failed. Check your connection and try again.");
+        error.checks = data?.checks;
+        throw error;
+    }
+    return data;
+}
+
+async function refreshSavedRules(section, title) {
+    let message = title + " saved.";
+    try {
+        if (section === "food_restrictions" || section === "home_stores") {
+            await refreshStoreMarkup({cacheBust: true});
+        } else {
+            await refreshLazySection("rules", {cacheBust: true});
+        }
+        if (document.getElementById("rulesCard")?.dataset.lazyLoaded !== "1") {
+            throw new Error("Rules refresh failed");
+        }
+    } catch {
+        message = "Rules saved. Reload the page to see the latest settings.";
+    }
+    return message;
+}
+
 // One editor survives lazy card replacement. Each opening gets an independent draft.
 (() => {
     const dialog = document.getElementById("rulesEditorModal");
@@ -586,21 +620,6 @@
         return row;
     }
 
-    async function post(url, payload) {
-        const response = await fetch(url, {
-            method: "POST",
-            headers: {"Content-Type": "application/json", "X-Requested-With": "fetch"},
-            body: JSON.stringify(payload),
-        });
-        const data = await response.json().catch(() => null);
-        if (!response.ok || !data?.ok) {
-            const error = new Error(data?.error || "The request failed. Check your connection and try again.");
-            error.checks = data?.checks;
-            throw error;
-        }
-        return data;
-    }
-
     function suggestRulesFoodRule(section) {
         if (session.busy || session.invalid || session.guide?.active()) return;
         const input = fields.querySelector('[data-rules-food-prompt="' + section + '"]');
@@ -632,7 +651,7 @@
         save.textContent = "Saving…";
         setRulesEditorStatus("Saving changes…");
         try {
-            await post(food ? "/api/food_rules" : "/api/rules_display/" + section, payload);
+            await postRulesChange(section, payload);
         } catch (error) {
             session.busy = false;
             save.textContent = "Save Changes";
@@ -648,19 +667,7 @@
         session.initialProfiles = session.history.current.dietary;
         const region = appMainScrollRegion();
         const top = region?.scrollTop;
-        let message = title + " saved.";
-        try {
-            if (food || section === "home_stores") {
-                await refreshStoreMarkup({cacheBust: true});
-            } else {
-                await refreshLazySection("rules", {cacheBust: true});
-            }
-            if (document.getElementById("rulesCard")?.dataset.lazyLoaded !== "1") {
-                throw new Error("Rules refresh failed");
-            }
-        } catch {
-            message = "Rules saved. Reload the page to see the latest settings.";
-        }
+        const message = await refreshSavedRules(section, title);
         save.textContent = "Save Changes";
         finish();
         if (region) region.scrollTop = top;
