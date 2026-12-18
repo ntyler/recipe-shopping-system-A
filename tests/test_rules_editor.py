@@ -48,6 +48,8 @@ def rules_app(tmp_path, monkeypatch):
     def suggest(*args, **kwargs):
         request = json.loads(args[1]["messages"][-1]["content"])
         message = SimpleNamespace(content=json.dumps({"suggestions": [
+            {"index": row["index"], "category": "require", "label": "Gluten-free", "terms": ["gluten-free"]}
+            if row["instruction"] == "Gluten-free" else
             {"index": row["index"], "category": "avoid", "label": "No dyes", "terms": ["red 40"]}
             for row in request
         ]}))

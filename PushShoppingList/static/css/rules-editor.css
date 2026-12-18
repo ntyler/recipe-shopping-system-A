@@ -468,7 +468,82 @@ dialog.rules-editor-dialog {
 #rulesEditorFields [data-guide] select:focus-visible { outline: 2px solid var(--app-focus); }
 #rulesEditorFields [data-guide] button.diet-main { background: var(--account-button); color: var(--account-on-button); }
 #rulesEditorFields [data-guide] button.diet-main:enabled:hover { background: var(--account-button-hover); color: var(--account-on-button); }
+
+/* Share category cues between the proposal, affected rows and footer links. */
+#rulesEditorModal [data-tone=require] { --diet-accent: var(--app-primary-hover); }
+#rulesEditorModal [data-tone=avoid] { --diet-accent: var(--app-danger); }
+#rulesEditorModal [data-tone=review] { --diet-accent: var(--app-warning); }
+#rulesEditorModal [data-tone=prefer] { --diet-accent: light-dark(#125da2, #81bbff); }
+#rulesEditorFields .diet-summary {
+    border-block: 1px solid var(--app-border);
+    padding-block: 12px;
+}
+#rulesEditorFields .diet-summary .diet-actions { margin: 0; }
+#rulesEditorFields [data-count] { margin-left: auto; font-size: 13px; }
+#rulesEditorFields .diet-summary details { margin-top: 10px; }
+#rulesEditorFields [data-shopping] {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
+    gap: 12px;
+    padding-top: 12px;
+    font-size: 13px;
+}
+#rulesEditorFields [data-shopping] ul { margin: 4px 0 0; padding-left: 18px; }
+#rulesEditorFields [data-shopping] strong, #rulesEditorFields [data-destination] { color: var(--diet-accent); }
+#rulesEditorFields .diet-totals, #rulesEditorStatus .diet-jumps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+}
+#rulesEditorFields .diet-totals:not(:empty) { margin-top: 10px; }
+#rulesEditorFields .diet-impact {
+    padding: 9px 12px;
+    border-radius: 6px;
+    border-left: 3px solid var(--diet-accent);
+    background: color-mix(in srgb, var(--diet-accent) 7%, transparent);
+}
+#rulesEditorFields .diet-impact [data-purpose] { margin: 3px 0 0; color: var(--app-text); font-size: 13px; }
+#rulesEditorFields .diet-chip, #rulesEditorFields .diet-badge, #rulesEditorStatus [data-jump-rule] {
+    color: var(--diet-accent);
+    background: color-mix(in srgb, var(--diet-accent) 9%, transparent);
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 700;
+}
+#rulesEditorFields .rules-editor-row[data-diet-change] {
+    border-left: 3px solid var(--diet-accent);
+    border-top: 0;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--diet-accent) 4%, transparent);
+    padding: 12px;
+}
+#rulesEditorFields .diet-badge { display: inline-block; margin-left: 6px; padding: 1px 6px; }
+@media (prefers-reduced-motion: no-preference) {
+    #rulesEditorFields .diet-highlight { animation: diet-applied 4s ease-out; }
+    @keyframes diet-applied {
+        0%, 35% { background-color: color-mix(in srgb, var(--diet-accent) 18%, transparent); }
+    }
+}
+#rulesEditorStatus:has(.diet-success) { border-top: 1px solid var(--app-border); max-height: 24dvh; }
+#rulesEditorStatus .diet-success {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 10px;
+    font-size: 13px;
+}
+#rulesEditorStatus .diet-jumps { grid-column: 1 / -1; }
+#rulesEditorStatus [data-jump-rule] { min-height: 30px; border-color: transparent; }
+#rulesEditorStatus [data-jump-rule]:hover { border-color: var(--diet-accent); }
+#rulesEditorStatus [data-undo-suggestions] { min-height: 30px; padding: 4px 10px; }
 @media (max-width: 620px) {
+    #rulesEditorStatus:has(.diet-success) { padding: 8px 12px; }
+    #rulesEditorStatus :is([data-jump-rule], [data-undo-suggestions]) { min-height: 36px; }
+    #rulesEditorFields [data-count] { flex-basis: 100%; }
+    #rulesEditorFields .rules-editor-row[data-diet-change] { padding: 9px; }
     #rulesEditorFields .diet-pair { grid-template-columns: minmax(0, 1fr); }
     #rulesEditorModal.diet-active .rules-editor-actions button.diet-submit { flex: 2 1 auto; white-space: normal; }
     #rulesEditorModal.diet-active .rules-editor-actions > div:last-child { min-width: 0; flex-basis: 100%; }

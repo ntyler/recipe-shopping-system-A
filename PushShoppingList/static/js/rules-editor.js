@@ -44,8 +44,9 @@
             const initial = section === "food_restrictions" ? data.food_rules
                 : {...data.rules_display[section], address: data.home_address, enabled_stores: data.enabled_stores};
             renderDraft(initial);
-            session.initial = capture();
-            session.history = createEditHistory({draft: session.initial});
+            const state = captureState();
+            session.initial = state.draft;
+            session.history = createEditHistory(state);
             syncControls();
             dialog.showModal();
             fields.scrollTop = 0;
@@ -138,6 +139,17 @@
         return JSON.stringify({rows: collectRulesTextRows()});
     }
 
+    function captureState() {
+        const state = {draft: capture()};
+        if (session.section === "food_restrictions") {
+            // Positional markers belong only to this exact history snapshot.
+            // Neither the dirty check nor the API payload includes them.
+            state.badges = JSON.stringify(Array.from(fields.querySelectorAll("[data-rules-food-row]"),
+                row => row.dataset.dietChange || ""));
+        }
+        return state;
+    }
+
     function renderDraft(draft) {
         if (session.section === "home_stores") renderRulesHomeStoresEditor(fields, draft);
         else if (session.section === "food_restrictions") renderRulesFoodRestrictionsEditor(fields, draft);
@@ -186,23 +198,34 @@
 
     function record(label, typing = false) {
         if (!typing) session.group = null;
-        session.history.record({draft: capture()}, label, session.group);
+        const entry = session.history.record(captureState(), label, session.group);
         setRulesEditorStatus();
         syncControls();
+        return entry;
     }
 
     function move(direction) {
+        const entry = session.history.next(direction);
         if (session.busy || session.guide?.active() || !session.history.move(direction)) return;
         const scroll = fields.scrollTop;
         const prompts = [...fields.querySelectorAll("[data-rules-food-prompt]")].map(input => input.value);
         const draft = JSON.parse(session.history.current.draft);
-        if (session.section === "food_restrictions") renderFoodLists(draft);
-        else renderDraft(draft);
+        if (session.section === "food_restrictions") {
+            renderFoodLists(draft);
+            const badges = JSON.parse(session.history.current.badges);
+            fields.querySelectorAll("[data-rules-food-row]").forEach((row, i) => {
+                if (badges[i]) markFoodRule(row, badges[i]);
+            });
+        } else renderDraft(draft);
         fields.querySelectorAll("[data-rules-food-prompt]").forEach((input, i) => input.value = prompts[i]);
         fields.scrollTop = scroll;
         session.group = null;
         setRulesEditorStatus();
         syncControls();
+        if (entry.dietChanges) {
+            if (direction === "redo") showAppliedRules(entry.dietChanges);
+            else setRulesEditorStatus("Undid dietary suggestions. Your previous draft is restored.");
+        }
         // The history button just used may now be disabled.
         if (!dialog.contains(document.activeElement) || document.activeElement.disabled) {
             form.querySelector("[data-history]:enabled")?.focus();
@@ -253,6 +276,8 @@
         if (button === primary) return session.guide?.submit();
         if (button.hasAttribute("data-close-rules")) return closeRulesEditor();
         if (button.dataset.history) return move(button.dataset.history);
+        if (button.hasAttribute("data-undo-suggestions")) return move("undo");
+        if (button.dataset.jumpRule) return focusFoodRule(button.dataset.jumpRule);
         if (button.dataset.suggest) return suggestRulesFoodRule(button.dataset.suggest);
         if (button.dataset.addRule) {
             const key = button.dataset.addRule;
@@ -394,12 +419,83 @@
             dietarySections, primary,
             collect: () => collectRulesFoodRestrictions(true),
             sync: syncControls, message: setRulesEditorStatus, previewSuggestions: previewDietarySuggestions,
-            apply(rules) {
-                renderFoodLists(rules);
-                record("Apply dietary suggestions");
-                setRulesEditorStatus("Suggestions applied to this draft. Use Save Changes to keep them.");
-            },
+            apply: applyDietaryRules,
         });
+    }
+
+    function markFoodRule(row, description) {
+        row.dataset.dietChange = description;
+        row.dataset.tone = row.parentElement.dataset.rulesFoodList;
+        const heading = row.querySelector("label span");
+        const badge = heading.querySelector(".diet-badge") || document.createElement("span");
+        badge.className = "diet-badge";
+        badge.textContent = "✧ " + description;
+        heading.append(badge);
+    }
+
+    function applyDietaryRules(rules) {
+        const changes = [];
+        for (const list of fields.querySelectorAll("[data-rules-food-list]")) {
+            const key = list.dataset.rulesFoodList;
+            const previous = [...list.children];
+            list.replaceChildren();
+            rules[key].forEach((rule, index) => {
+                // Reuse untouched controls to preserve manual typing and earlier badges.
+                const row = previous[rule.sourceIndex];
+                if (row) {
+                    list.append(row);
+                    row.classList.remove("diet-highlight");
+                    if (rule.operation === "merged") {
+                        row.querySelector("[data-rules-food-terms]").value = rule.terms.join(", ");
+                    }
+                } else addRulesFoodRuleRow(key, rule);
+                if (rule.operation) {
+                    const action = rule.operation === "added" ? "Suggested" : "Updated";
+                    markFoodRule(list.children[index], rule.fromAI ? "AI " + action : action);
+                    changes.push({key, index, operation: rule.operation, count: rule.replaced || 1});
+                }
+            });
+        }
+        const entry = record("Apply dietary suggestions");
+        if (!entry) return;
+        entry.dietChanges = changes;
+        showAppliedRules(changes);
+    }
+
+    function focusFoodRule(key) {
+        const row = fields.querySelector(`[data-rules-food-list="${key}"] .diet-highlight`);
+        if (!row) return;
+        const bounds = row.getBoundingClientRect();
+        const heading = row.closest("section").querySelector(".rules-editor-section-heading").getBoundingClientRect();
+        const top = bounds.bottom - heading.top + 36 <= fields.clientHeight
+            ? heading.top - 16 : bounds.top - Math.min(64, fields.clientHeight / 5);
+        fields.scrollTop += top - fields.getBoundingClientRect().top;
+        row.querySelector("[data-rules-food-label]").focus({preventScroll: true});
+    }
+
+    function showAppliedRules(changes) {
+        const groups = new Map();
+        for (const {key, index} of changes) {
+            groups.set(key, (groups.get(key) || 0) + 1);
+            fields.querySelector(`[data-rules-food-list="${key}"]`).children[index].classList.add("diet-highlight");
+        }
+        const summary = ["added", "merged", "replaced"].map(operation => {
+            const n = changes.reduce((sum, change) => sum + (change.operation === operation ? change.count : 0), 0);
+            return n ? `${n} rule${n === 1 ? "" : "s"} ${operation}` : "";
+        }).filter(Boolean).join(", ");
+        const result = changes.every(change => change.operation === "added")
+            ? `${summary} to your draft.` : `Draft updated. ${summary}.`;
+        const jumps = [...groups].map(([key, n]) => {
+            const [title, icon] = dietarySections[key];
+            return `<button type="button" data-jump-rule="${key}" data-tone="${key}"
+                aria-label="Go to ${title}, ${n} changed">${icon} ${title} · ${n}</button>`;
+        });
+        status.innerHTML = `<div class="diet-success">
+            <span><strong>${result}</strong> Save Changes to activate.</span>
+            <button type="button" data-undo-suggestions aria-label="Undo dietary suggestions">Undo</button>
+            <div class="diet-jumps">${jumps.join("")}</div></div>`;
+        status.scrollTop = 0;
+        focusFoodRule(changes[0].key);
     }
 
     function renderFoodLists(rules) {

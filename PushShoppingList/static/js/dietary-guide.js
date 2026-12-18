@@ -139,7 +139,8 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, collect, app
     function review() {
         const categories = Object.fromEntries(Object.entries(dietarySections).map(([k,v])=>[k,v[0]]));
         screen("review", `<h3 tabindex="-1">Review Dietary Suggestions</h3>
-            <p>${preview.used_ai ? "AI suggestions" : "Guidance only · No AI request was needed"}. Only checked rules go into your draft.</p>
+            <p>${preview.used_ai ? "Apply checked suggestions to your draft." : "Guidance only · No AI request was needed."}
+                Choose <strong>Save Changes</strong> in the editor to activate them.</p>
             ${entries.map(({text, answer},i) => {
                 const {note, source, kind} = preview.entries[i];
                 return `<div class="diet-context"><strong>${escapeHtml(text)}</strong> · ${escapeHtml(kind)}
@@ -148,17 +149,26 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, collect, app
                     ${source ? `<a rel="noopener noreferrer" target="_blank" href="${escapeAttribute(source)}">Read ${source.includes("niddk.nih.gov") ? "NIDDK" : "FDA"} guidance ↗</a>` : ""}
                 </div>`;
             }).join("")}
-            <div class="diet-actions">${button("all","Select All") }${button("none","Clear All")}
-            <small data-count></small></div>
+            <div class="diet-summary">
+                <div class="diet-actions">${button("all","Select All")}${button("none","Clear All")}
+                    <strong data-count aria-live="polite" aria-atomic="true"></strong>
+                </div>
+                <div class="diet-totals" data-totals aria-live="polite" aria-atomic="true"></div>
+                <details><summary>How this affects your shopping</summary><div data-shopping></div></details>
+            </div>
             ${preview.entries.some(entry=>entry.medical) ? "<p>Health suggestions must be selected individually. Confirm each Required or Avoid rule separately.</p>" : ""}
             <div data-cards>${preview.suggestions.map((item, i) => {
                 return `<article class="diet-entry" data-card="${i}">
-                    <div class="diet-line">${checkbox("selected",escapeHtml(entries[item.index].text))}
+                    <div class="diet-line">${checkbox("selected",escapeHtml(entries[item.index].text), `aria-describedby="dietImpact${i}"`)}
                         ${button("delete","Remove", 'aria-label="Remove suggestion '+ (i+1) +'"')}</div>
                     <div class="diet-pair"><label>Category<select data-category>${options(categories,item.category)}</select></label>
                         <label>Label<input type="text" data-label maxlength="120" value="${escapeAttribute(item.label)}"></label></div>
                     <label>Matching terms · Separate with commas<textarea data-terms rows="2">${escapeHtml(item.terms.join(", "))}</textarea></label>
-                    <p data-purpose></p><small>${escapeHtml(item.limits)}</small>
+                    <div class="diet-impact" data-impact id="dietImpact${i}">
+                        <strong data-destination></strong>
+                        <p data-purpose></p>
+                    </div>
+                    <small>${escapeHtml(item.limits)}</small>
                     <div data-conflict></div>
                     <div data-confirmation hidden>${checkbox("confirm","I confirm this restriction should affect product eligibility.")}</div>
                 </article>`;
@@ -170,23 +180,80 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, collect, app
         checkSelection();
     }
 
+    function describeImpact(card, key, label, terms, action, conflicts) {
+        const [title, icon] = dietarySections[key];
+        const destination = {
+            keep: "Keep existing rules · Skip this suggestion",
+            replace: `Replace ${conflicts} rule${conflicts === 1 ? "" : "s"} with one in ${title}`,
+            merge: `Merge terms into ${title}`,
+            unchanged: `Already in ${title}`,
+        }[action] || (conflicts ? `Resolve conflicts for ${title}` : `Will be added to ${title}`);
+        const impact = card.querySelector("[data-impact]");
+        impact.dataset.tone = key;
+        impact.querySelector("[data-destination]").textContent = `${icon}  ${destination}`;
+        const match = terms.map(term => `“${term}”`).join(" or ");
+        const effect = {
+            require: `Only products whose information matches ${match} can be selected automatically.`,
+            avoid: `Products matching ${match} are excluded from automatic selection.`,
+            review: `Products matching ${match} are flagged for review and can still qualify.`,
+            prefer: `Eligible products matching ${match} rank higher.`,
+        }[key];
+        impact.querySelector("[data-purpose]").textContent = action === "keep" || action === "unchanged"
+            ? "This suggestion won’t change your draft."
+            : label && terms.length ? `${label} · ${effect}` : "Enter a label and matching terms to preview the effect.";
+    }
+
+    function showSummary(rules, selected, total, skipped, invalid) {
+        const text = `${selected} of ${total} suggestion${total === 1 ? "" : "s"} selected`;
+        find("[data-count]").textContent = text + (skipped ? ` · ${skipped} skipped` : "");
+        const explanations = {
+            require: "Products must match every Required rule. Adding requirements can narrow your choices.",
+            avoid: "A match with any Avoid rule excludes a product.",
+            review: "Matches are flagged for review without excluding products.",
+            prefer: "Matches rank higher among eligible products.",
+        };
+        const totals = [], groups = [];
+        for (const [key, rows] of Object.entries(rules)) {
+            if (!rows.length) continue;
+            const [title, icon] = dietarySections[key];
+            const counts = ["added", "merged", "replaced"].map(op => {
+                const count = rows.filter(row => row.operation === op).length;
+                if (!count) return "";
+                if (op === "added") return `+${count}`;
+                return `${count} ${op === "merged" ? "merge" : "replacement"}${count === 1 ? "" : "s"}`;
+            }).filter(Boolean);
+            if (counts.length) totals.push(`<span class="diet-chip" data-tone="${key}">${icon} ${title} · ${counts.join(", ")}</span>`);
+            const labels = rows.map(row => {
+                const change = {added:"New", merged:"Merged", replaced:"Replacement"}[row.operation];
+                return `<li>${escapeHtml(row.label)}${change ? ` <strong>(${change})</strong>` : ""}</li>`;
+            });
+            groups.push(`<div data-tone="${key}"><strong>${icon} ${title}</strong>
+                <p>${explanations[key]}</p><ul>${labels.join("")}</ul></div>`);
+        }
+        find("[data-totals]").innerHTML = totals.join("") +
+            (invalid ? "<span>Resolve checked suggestions below. Only ready changes are shown.</span>" : "");
+        find("[data-shopping]").innerHTML = groups.join("") || "<p>No rules in your draft yet.</p>";
+    }
+
     // Rebuild the proposed batch against the unchanged draft on every edit.
     // A conflicting row must be resolved before it can modify the working copy.
     function checkSelection() {
         const rules = collect();
-        let count = 0, invalid = false;
+        // Indices refer to the unmodified editor rows, even after a replacement.
+        for (const rows of Object.values(rules)) rows.forEach((row, index) => row.sourceIndex = index);
+        let selectedCount = 0, skipped = 0, invalid = false;
         const cards = root.querySelectorAll("[data-card]");
         find("[data-empty]").hidden = !!cards.length;
         for (const card of cards) {
             const field = name => card.querySelector(`[data-${name}]`);
-            const {index, reason, category:original} = preview.suggestions[card.dataset.card];
+            const {index, reason} = preview.suggestions[card.dataset.card];
+            // A review can mix built-in guidance and generated suggestions.
+            const fromAI = preview.used_ai && !(reason && reason === preview.entries[index].note);
             const key = field("category").value;
             const label = field("label").value.trim();
             const terms = splitFoodRestrictionTerms(field("terms").value);
             const selected = field("selected").checked;
             const hard = preview.entries[index].medical && ["require","avoid"].includes(key);
-            field("purpose").textContent = key === original && reason !== preview.entries[index].note
-                ? reason : dietarySections[key][2];
             field("confirmation").hidden = !hard;
             const conflict = field("conflict");
             const matches = [];
@@ -200,6 +267,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, collect, app
             const complete = label && terms.length && !medical(detect(label)) && terms.every(t=>!medical(detect(t)));
             if (conflict.dataset.signature !== signature) {
                 conflict.dataset.signature = signature;
+                field("confirm").checked = false;
                 conflict.replaceChildren();
                 if (!complete) conflict.textContent = "Enter a food label and matching terms without medical details.";
                 else if (matches.length) {
@@ -212,23 +280,43 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, collect, app
                         <select data-resolution>${options(choices,"")}</select></label>`;
                 }
             }
+            let action = field("resolution")?.value;
+            const existing = matches[0]?.row;
+            if (action === "replace" && matches.length === 1 && matches[0].category === key &&
+                    existing.label === label && JSON.stringify(existing.terms) === JSON.stringify(terms)) {
+                action = "unchanged";
+            }
+            const merging = action === "merge";
+            const combined = merging ? [...new Set([...existing.terms, ...terms])] : terms;
+            describeImpact(card, key, merging ? existing.label : label, complete ? combined : [], action, matches.length);
             if (!selected) continue;
-            const action = field("resolution")?.value;
-            if (action === "keep") continue;
+            selectedCount++;
+            if (action === "keep" || action === "unchanged") {
+                skipped++;
+                continue;
+            }
             if (!complete || (matches.length && !action) || (hard && !field("confirm").checked)) {
                 invalid = true;
                 continue;
             }
-            if (action === "replace") {
-                for (const {category,row} of matches) rules[category].splice(rules[category].indexOf(row),1);
+            if (merging) {
+                existing.terms = combined;
+                existing.operation ||= "merged";
+                existing.fromAI ||= fromAI;
+            } else {
+                let replaced = 0;
+                if (action === "replace") {
+                    for (const {category,row} of matches) {
+                        replaced += row.replaced || (row.sourceIndex === undefined ? 0 : 1);
+                        rules[category].splice(rules[category].indexOf(row),1);
+                    }
+                }
+                rules[key].push({label, terms, fromAI, replaced, operation: replaced ? "replaced" : "added"});
             }
-            if (action === "merge") {
-                const row = matches[0].row;
-                row.terms = [...new Set([...row.terms, ...terms])];
-            } else rules[key].push({label, terms});
-            count++;
         }
-        find("[data-count]").textContent = invalid ? "Resolve checked rules below." : count+" ready";
+        showSummary(rules, selectedCount, cards.length, skipped, invalid);
+        const count = invalid ? 0 : selectedCount - skipped;
+        primary.textContent = count ? `Apply ${count} Suggestion${count === 1 ? "" : "s"}` : "Apply Selected Suggestions";
         primary.disabled = invalid || count === 0;
         find("[data-guide-action=all]").disabled = ![...cards].some(card=>!preview.entries[preview.suggestions[card.dataset.card].index].medical);
         return !invalid && count ? rules : null;
@@ -249,7 +337,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, collect, app
             primary.disabled = !find("[data-consent]").checked;
         }
         if (mode === "review") {
-            if (el.matches("[data-category], [data-label], [data-terms], [data-selected]"))
+            if (el.matches("[data-category], [data-label], [data-terms], [data-selected], [data-resolution]"))
                 el.closest("[data-card]").querySelector("[data-confirm]").checked = false;
             checkSelection();
         }
