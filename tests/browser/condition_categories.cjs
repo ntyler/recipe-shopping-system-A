@@ -33,8 +33,25 @@ const base=process.argv[2];
                 el.scrollWidth<=el.clientWidth+1 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
         }),"control fits viewport and receives clicks");
     }
+    async function inlineStyles(control) {
+        return control.evaluate(async el=>{
+            await Promise.allSettled(el.getAnimations().map(animation=>animation.finished));
+            const style=getComputedStyle(el);
+            const properties=["backgroundColor","borderColor","borderRadius","color","fontSize","fontWeight",
+                "lineHeight","minHeight","padding","textAlign","boxShadow"];
+            return Object.fromEntries(properties.map(key=>[key,style[key]]));
+        });
+    }
     try {
         await tab.goto(base+"/test-rules");
+        await tab.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+        await tab.goto(base+"/admin/master-data/units");
+        const unit=tab.locator('[data-unit-row-activate="category"]').first();
+        const idleStyle=await inlineStyles(unit);
+        await unit.hover();
+        const hoverStyle=await inlineStyles(unit);
+        await shot("units");
+        await tab.mouse.move(0,0);
         const url=base+"/admin/master-data/health-conditions";
         await tab.goto(url);
         assert.equal(tab.url(),url);
@@ -42,7 +59,6 @@ const base=process.argv[2];
         assert.equal(await tab.locator("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
         assert.ok(await tab.locator(".hc-records tr").count()>=28);
         assert.equal(await tab.locator("#hcFilter-limit").innerText(),"All");
-        await tab.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
         for (const width of [1920, 1728, 1440, 1280, 1680]) {
             await tab.setViewportSize({width,height:1040});
             assert.ok(await tab.locator(".hc-filters").evaluate(el=>el.scrollWidth<=el.clientWidth+1),
@@ -50,6 +66,22 @@ const base=process.argv[2];
             if (width===1920) await shot("wide");
         }
         await shot("all");
+        const kind=row.locator("[name=kind]");
+        for (const control of [cat,kind]) {
+            assert.deepEqual(await inlineStyles(control),idleStyle);
+            assert.equal(await control.evaluate(el=>getComputedStyle(el,"::after").opacity),"0");
+            await control.hover();
+            assert.deepEqual(await inlineStyles(control),hoverStyle);
+            assert.equal(await control.evaluate(el=>getComputedStyle(el,"::after").opacity),"1");
+            await shot("hover-"+await control.getAttribute("name"));
+            await tab.mouse.move(0,0);
+        }
+        await kind.press("ArrowDown");
+        assert.equal(await option("Medical condition").getAttribute("aria-checked"),"true");
+        await option("Food allergy").click();
+        assert.equal(await kind.innerText(),"Food allergy");
+        await row.locator("[data-cancel]").click();
+        assert.equal(await kind.innerText(),"Medical condition");
         for (const trigger of await tab.locator(".hc-filters button.hc-select").all()) {
             await trigger.click();
             await fit(menu);
@@ -122,6 +154,11 @@ const base=process.argv[2];
             await tab.evaluate(value=>window.aiPantryTheme.setPreference(value),theme);
             assert.ok(await tab.locator(".hc-library").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
             await cat.evaluate(el=>el.scrollIntoView({block:"center"}));
+            for (const control of [cat,kind]) {
+                assert.equal(await control.evaluate(el=>getComputedStyle(el,"::after").opacity),"1");
+                assert.ok((await control.boundingBox()).height>=44);
+            }
+            await shot("inline-"+width);
             await cat.click();
             await fit(menu);
             await fit(command("Manage categories…"));
