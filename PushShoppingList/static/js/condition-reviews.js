@@ -24,6 +24,13 @@ async function healthReviewRequest(action, options={}, onPreview) {
     return body;
 }
 
+const healthReviewLabels = {
+    verified:"Verified",enhanced:"Verified with optional enhancements",update:"Updates recommended",
+    attention:"Administrator attention required",conflict:"Conflicting information",insufficient:"Insufficient evidence",
+    partial:"Partially reviewed",source_unavailable:"Source unavailable",ai_unavailable:"AI unavailable",
+    pending:"Review in progress",none:"Not reviewed",metadata:"Metadata only",checked:"Source checked"
+};
+
 function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
     const esc=escapeHtml, attr=escapeAttribute;
     const all=dialog.querySelector("[data-review-all]");
@@ -31,7 +38,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         notes:"Administrative notes",dietary:"Educational dietary considerations",description:"Educational description",
         aliases:"Alias",abbreviations:"Abbreviation",category:"Category"};
     const checks={relevance:"Condition relevance",name:"Condition name",description:"Description",category:"Category"};
-    const verdicts={supported:"Supported",unknown:"Insufficient evidence",conflict:"Conflicting information",
+    const verdicts={supported:"Verified",unknown:"Insufficient evidence",conflict:"Conflicting information",
         unverified:"Unable to verify",skipped:"Not evaluated"};
     const limits={title:160,publisher:100,source_date:10,notes:400,dietary:400,description:240,aliases:80,abbreviations:80,category:60};
     const state=new WeakMap();
@@ -66,6 +73,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         attention:"Needs administrator review",pending:"Checking…",skipped:"Not evaluated"};
     const statusLabels={partial:"Partially reviewed",ai:"Reviewed by AI",metadata:"Metadata only",pending:"Review in progress",
         attention:"Needs review",unavailable:"Unavailable",blocked:"Blocked",broken:"Broken link",duplicate:"Duplicate source"};
+    const reviewLabel=entry=>healthReviewLabels[entry.overall] || statusLabels[entry.status] || entry.status;
     const label=field=>field.startsWith("suggested_")?"Suggested "+(fieldNames[field.slice(10)] || "change"):
         checks[field] || fieldNames[field] || ({article_title:"Reference title",suggestions:"Suggestions",
         content:"Content",url:"Source"}[field] || field);
@@ -85,7 +93,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
     function diagnostics(entry) {
         if (!entry || entry.status==="pending") return "";
         const rows=(entry.diagnostics || []).map(d=>`<li>
-            <strong>${esc(label(d.field))}</strong> · ${esc(d.stage)} · Attempt ${d.attempt}
+            <strong>${esc(label(d.field))}</strong>${d.excluded?" · Unsupported suggestion excluded":""} · ${esc(d.stage)} · Attempt ${d.attempt}
             ${d.passage_ids?.length?" · "+esc(d.passage_ids.join(", ")):""}
             <div>${esc(d.reason)}</div></li>`).join("");
         return `<details class="hc-diagnostics"><summary>Technical diagnostics</summary>
@@ -99,30 +107,111 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
     function history(entries) {
         if (!entries?.length) return "";
         return `<details class="hc-history"><summary>Review history (${entries.length})</summary>
-        ${entries.map(entry=>`<details><summary>${esc(time(entry.at))} · ${esc(entry.mode.replaceAll("_"," "))} · ${esc(statusLabels[entry.status] || entry.status)}</summary>
+        ${entries.map(entry=>`<details><summary>${esc(time(entry.at))} · ${esc(entry.mode.replaceAll("_"," "))} · ${esc(reviewLabel(entry))}</summary>
             ${entry.error?esc(entry.error):""}
+            ${entry.decision?.changes?`<small>Draft decision · ${esc(time(entry.decision.at))} · Separate from library save</small>`:""}
+            ${entry.decision?.changes?.map(change=>`<div class="hc-audit">
+                <strong>${esc(fieldNames[change.field])} · ${esc(actions[change.action])}</strong>
+                <div>Current at review · ${esc(displayValue(change.previous))}</div>
+                <div>Proposed · ${esc(displayValue(change.proposed))}</div>
+                <div>Recommendation · ${esc(recommended[change.recommendation])}</div>
+                <div>Draft decision · ${esc(displayValue(change.final))}</div>
+                <small>${esc(provenance[change.validation])} ${esc(change.passage_ids.join(", "))}</small>
+                ${change.passage_ids.length?`<details><summary>Supporting passages for proposal</summary>${evidence(entry,change)}</details>`:""}
+            </div>`).join("") || ""}
+            ${entry.excluded?.map(d=>`<div>Unsupported suggestion excluded · ${esc(label(d.field))} · ${esc(d.reason)}</div>`).join("") || ""}
             ${Object.entries(entry.metadata || {}).map(([k,v])=>`<div>${fieldNames[k]} · ${esc(v.method || "Not found")} · ${esc(v.evidence || "")}</div>`).join("")}
-            ${Object.entries(entry.checks || {}).map(([k,v])=>`<details><summary>${checks[k]} · ${verdicts[v.status]}</summary>${evidence(entry,v)}</details>`).join("")}
-            ${(entry.suggestions || []).map((s,i)=>`<div><b>${fieldNames[s.field]}</b> · ${esc(s.value)}
+            ${Object.entries(entry.checks || {}).map(([k,v])=>`<details><summary>${esc(checks[k] || fieldNames[k] || k)} · ${esc(verdicts[v.status] || v.status)}</summary>${evidence(entry,v)}</details>`).join("")}
+            ${(entry.decision?.changes?[]:entry.suggestions || []).map((s,i)=>`<div><b>${fieldNames[s.field]}</b> · ${esc(s.value)}
                 ${entry.decision?(entry.decision.accepted.includes(i)?" · Accepted for draft":" · Rejected"):""}
                 ${s.passage_ids?`<details><summary>Supporting passages</summary>${evidence(entry,s)}</details>`:""}</div>`).join("")}
             ${diagnostics(entry)}
         </details>`).join("")}</details>`;
     }
+    const recommended={missing:"Missing information",enhancement:"Enhancement available",add:"Enhancement available",
+        update:"Update recommended",correction:"Correction required",metadata:"Different source value",compare:"Review alternative"};
+    const provenance={source:"Source metadata",excerpt:"Verbatim source excerpt",summary:"AI summary · Check the cited text",
+        term:"Name found in the source",combined:"Combined source excerpts",recheck:"Manual edit · Requires revalidation",
+        unchanged:"Current value retained"};
+    const actions={replace:"Replace",add:"Add",merge:"Merge",manual:"Edit manually",keep:"Keep current"};
+    const displayValue=value=>Array.isArray(value)?value.join(", "):value || "Blank";
     function suggestion(card,item,i) {
         const {field,state:status}=item;
         const value=currentValue(card,field);
-        const text=Array.isArray(value)?value.join(", "):value;
         const metadata=metadataFields.includes(field);
-        const safe=metadata && !text && status==="proposed";
-        const control=metadata?"input":"textarea";
+        const safe=metadata && !value && status==="proposed";
         const input=`data-proposed maxlength="${limits[field]}" aria-label="Suggested ${attr(fieldNames[field])}"`;
-        return `<div data-change="${i}" data-field-key="${field}" ${safe?"data-safe":""}>
-            <label class="hc-check"><input type="checkbox" data-select-change ${safe?"checked":""}>${fieldNames[field]}</label>
-            ${control==="input"?`<input ${input} value="${attr(item.value)}">`:`<textarea rows="2" ${input}>${esc(item.value)}</textarea>`}
-            ${text?`<span data-before>${metadata?"Different from current value":"Current"} · ${esc(text)}</span>`:""}
-            <small>${metadata?esc(item.method || "Source")+" · "+esc(item.evidence):"AI suggestion · Check the original text below."}</small>
+        const key=`data-change="${i}" data-field-key="${field}"`;
+        if (metadata) {
+            return `<div ${key} ${safe?"data-safe":""}>
+                <label class="hc-check"><input type="checkbox" data-select-change ${safe?"checked":""}>${fieldNames[field]}</label>
+                <input ${input} value="${attr(item.value)}">
+                ${value?`<span data-before>Current · ${esc(value)}</span>`:""}
+                <small>${safe?"Missing information":"Different source value"} · ${esc(item.method || "Source")} · ${esc(item.evidence)}</small>
+                <small data-manual hidden>Manual edit · Requires revalidation</small>
+            </div>`;
+        }
+        const adding=["aliases","abbreviations"].includes(field);
+        const allowed=adding?["keep","add"]:["keep","replace",...(item.merge?["merge"]:[]),"manual"];
+        return `<div class="hc-reconcile" ${key} data-choice="keep">
+            <input type="checkbox" data-select-change hidden>
+            <div class="hc-reason">${esc(item.reason || "Compare the proposal with the source.")}</div>
+            <div class="hc-side-by-side">
+                <div><strong>Current</strong><div>${esc(displayValue(value))}</div></div>
+                <div><strong>Proposed</strong><div>${esc(item.value)}</div>
+                    <small>${esc(provenance[item.validation] || "AI suggestion")}</small></div>
+            </div>
+            <div class="hc-actions" role="group" aria-label="${attr(fieldNames[field])} decision">
+                ${allowed.map(action=>`<button type="button" data-choose="${action}" aria-pressed="${action==="keep"}">${actions[action]}</button>`).join("")}
+            </div>
+            ${item.merge_error?`<small>${esc(item.merge_error)}</small>`:""}
+            <div data-preview hidden>
+                <strong data-preview-title></strong>
+                <textarea rows="3" ${input} readonly>${esc(item.value)}</textarea>
+                <small data-preview-note></small>
+            </div>
         </div>`;
+    }
+    function choose(line,action,item,restore) {
+        const input=line.querySelector("[data-proposed]");
+        const manual=action==="manual", merge=action==="merge";
+        if (line.dataset.choice==="manual") line.dataset.manual=input.value;
+        line.dataset.choice=action;
+        line.querySelector("[data-select-change]").checked=action!=="keep";
+        for (const b of line.querySelectorAll("[data-choose]")) b.setAttribute("aria-pressed",String(b.dataset.choose===action));
+        line.querySelector("[data-preview]").hidden=!(merge || manual);
+        line.querySelector("[data-preview-title]").textContent=merge?"Merge preview":"Edit proposed text";
+        line.querySelector("[data-preview-note]").textContent=merge?
+            "Complete source excerpts · "+item.merge.passage_ids.join(", "):provenance.recheck;
+        input.readOnly=!manual;
+        input.value=restore ?? (merge?item.merge.value:manual?line.dataset.manual ?? item.value:item.value);
+        if (manual && restore==null) input.focus({preventScroll:true});
+    }
+    function metadataMatches(card,field,item) {
+        if (!item?.value) return false;
+        return item.state==="verified" || currentValue(card,field)===item.value;
+    }
+    function overview(card,result) {
+        if (result.status==="pending") return "";
+        const items=result.suggestions || [], findings=result.checks || {};
+        const count=Object.values(findings).filter(v=>v.status==="supported").length;
+        const excluded=result.excluded?.length || 0;
+        const enhancements=items.filter(s=>["enhancement","add"].includes(s.recommendation)).length;
+        const missing=items.filter(s=>s.recommendation==="missing" && !currentValue(card,s.field)).length;
+        const pieces=[];
+        if (result.metadata) {
+            const verified=metadataFields.filter(k=>metadataMatches(card,k,result.metadata[k])).length;
+            pieces.push(verified===3?"✓ Reference metadata verified":verified+" of 3 metadata fields match");
+        }
+        if (result.content_status!=="skipped") pieces.push((count===4?"✓ ":"")+count+" of 4 core checks supported");
+        if (missing) pieces.push(missing+" missing "+(missing===1?"field":"fields"));
+        if (enhancements) pieces.push("↑ "+enhancements+" optional enhancement"+(enhancements===1?"":"s"));
+        if (excluded) pieces.push("ⓘ "+excluded+" unsupported suggestion"+(excluded===1?"":"s")+" excluded");
+        if (result.handled?.length) pieces.push(result.handled.length+" previous decision"+(result.handled.length===1?"":"s")+" retained");
+        return `<div class="hc-overview">${pieces.map(text=>`<span>${esc(text)}</span>`).join("")}</div>
+            ${result.reused?"<small>Article and draft unchanged. Previous decisions retained. Run a fresh review to reconsider them.</small>":""}
+            ${result.overall==="conflict"?'<strong data-state="conflict">Correction required · Review the conflicting evidence before making changes.</strong>':""}
+            ${enhancements && !result.decision?'<button type="button" data-enhancements>Review enhancements</button>':""}`;
     }
     function metadataPanel(card,result) {
         const changes=result.suggestions || [];
@@ -131,7 +220,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         const summary={complete:"Complete",partial:"Partial",missing:"Missing",unable:"Unable to extract"};
         const unchanged=metadataFields.map(field=>{
             const item=result.metadata?.[field];
-            if (item?.state==="verified") return `<small data-state="supported">✓ ${fieldNames[field]} verified · ${esc(item.value)}</small>`;
+            if (metadataMatches(card,field,item)) return `<small data-state="supported">✓ ${fieldNames[field]} verified · ${esc(item.value)}</small>`;
             if (item?.state==="missing") return `<small>${fieldNames[field]} · No verified value found</small>`;
             return "";
         }).join("");
@@ -146,7 +235,6 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         if (status==="skipped") return "";
         const pending=status==="pending", problems=result.problems || {};
         const retry=["failed","unavailable"].includes(status) || Object.keys(problems).length>0;
-        const supported=Object.values(result.checks || {}).filter(c=>c.status==="supported").length;
         const findings=Object.entries(checks).map(([key,title])=>{
             const check=result.checks?.[key], problem=problems[key];
             const state=check?.status || (problem?"unverified":"skipped");
@@ -159,12 +247,20 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
                 ${state==="unknown"?"<p>The article did not provide enough evidence for this finding.</p>":""}
             </details>`;
         }).join("");
+        const existing=(result.supplementary || []).map(item=>`<details data-existing><summary>
+            Existing ${esc(fieldNames[item.field].toLowerCase())}${item.term?" · "+esc(item.term):""}
+            <span data-state="${attr(item.status)}">${item.status==="unknown"?"No exact match":verdicts[item.status]}</span></summary>
+            ${item.status==="supported"?evidence(result,item):item.status==="unknown"?
+                "This wording was absent from the passages checked. No change is needed.":
+                "The review could not establish that this article covers the condition. Existing information stays unchanged."}
+        </details>`).join("");
         const changes=(result.suggestions || []).map((s,i)=>{
             if (metadataFields.includes(s.field)) return "";
             return `<details data-edit-finding="${s.field}"><summary>${fieldNames[s.field]}
-                <span data-state="attention">${result.decision?(result.decision.accepted.includes(i)?"Accepted for draft":"Dismissed"):"Review suggestion"}</span></summary>
+                <span data-state="${attr(s.recommendation || "compare")}">${result.decision?(result.decision.accepted.includes(i)?"Accepted for draft":"Kept current"):recommended[s.recommendation] || "Review alternative"}</span></summary>
                 ${result.decision?`<p>Suggested · ${esc(s.value)}</p>`:suggestion(card,s,i)}
-                ${evidence(result,s)}</details>`;
+                <details class="hc-evidence"><summary>Supporting passages</summary>
+                ${evidence(result,s.merge || s)}</details></details>`;
         }).join("");
         const issues=Object.entries(problems).filter(([key])=>!checks[key]).map(([key,reason])=>
             `<details><summary>${esc(label(key))}<span data-state="unverified">Unable to verify</span></summary>
@@ -174,29 +270,33 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
                 <span data-state="${attr(status)}">${contentLabels[status]}</span></div>
             ${result.error || result.notice?`<small>${esc(result.error || result.notice)}</small>`:""}
             ${result.truncated?"<small>Only part of the article was available for analysis.</small>":""}
-            ${pending?"":`<small>${supported} of ${Object.keys(checks).length} checks supported</small>
-                <div class="hc-verdicts">${findings}${changes}${issues}</div>
+            ${pending?"":`
+                <div class="hc-verdicts">${changes}${findings}${issues}${existing}</div>
                 <div class="hc-actions">
                     <button type="button" data-toggle-evidence>View Supporting Evidence</button>
-                    ${retry?'<button type="button" data-retry-content>Retry Unverified Fields</button>':""}
+                    ${retry?'<button type="button" data-retry-content>Retry Failed Checks</button>':""}
                 </div>`}
         </div>`;
     }
     function selection(card) {
         const panel=report(card), accept=panel.querySelector("[data-accept]");
         if (!accept) return;
-        const count=panel.querySelectorAll("[data-select-change]:checked").length;
+        const names=[];
+        let missingOnly=true;
         let message="";
         for (const line of panel.querySelectorAll("[data-change]")) {
-            if (!line.querySelector("[data-select-change]").checked) continue;
             const input=line.querySelector("[data-proposed]");
-            message=refs.proposalError(line.dataset.fieldKey,input.value.trim(),input.maxLength);
-            if (message) break;
+            if (line.querySelector("[data-manual]")) line.querySelector("[data-manual]").hidden=input.value===input.defaultValue;
+            if (!line.querySelector("[data-select-change]").checked) continue;
+            if (!line.hasAttribute("data-safe") || input.value!==input.defaultValue) missingOnly=false;
+            names.push(fieldNames[line.dataset.fieldKey] + (line.dataset.choice?" · "+actions[line.dataset.choice]:""));
+            message ||= refs.proposalError(line.dataset.fieldKey,input.value.trim(),input.maxLength);
         }
         panel.querySelector("[data-proposal-error]").textContent=message;
-        accept.textContent=count && !panel.querySelector(".hc-validation [data-select-change]:checked")?"Apply Selected Metadata":"Apply Selected";
+        const count=names.length;
+        accept.textContent=count && missingOnly?"Apply Missing Metadata":"Apply Selected Changes";
         accept.disabled=!count || !!message || !!state.get(card)?.busy;
-        panel.querySelector("[data-selection]").textContent=`${count} selected`;
+        panel.querySelector("[data-selection]").textContent=`${count} selected`+(count?" · "+names.join(", "):"");
     }
     function paint(card) {
         const item=state.get(card), {result,last_ai}=item;
@@ -207,24 +307,26 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         if (result?.stale || item.stale) {
             html="This review is out of date. Review the current article again before applying suggestions.";
         } else if (result && (!result.accessible || result.source_status==="duplicate")) {
-            html=`<strong class="hc-issue">${esc(statusLabels[result.status] || "Source unavailable")} · ${esc(result.error || "Check this reference.")}</strong>`;
+            html=`<strong class="hc-issue">${esc(reviewLabel(result))} · ${esc(result.error || "Check this reference.")}</strong>`;
         } else if (result) {
             const pending=result.status==="pending";
-            html=`<div class="hc-summary"><strong class="hc-review-label" data-state="${attr(result.status)}">${esc(statusLabels[result.status] || result.status)}</strong>
+            html=`<div class="hc-summary"><strong class="hc-review-label" data-state="${attr(result.overall || result.status)}">${esc(reviewLabel(result))}</strong>
                 <a target="_blank" rel="noopener noreferrer" href="${attr(result.destination)}">Source accessible ↗</a></div>
+                ${overview(card,result)}
                 ${result.changed?"<strong>Source content changed since the previous review.</strong>":""}
                 ${result.retained?`<small>Includes pending ${esc(result.retained.stage)} suggestions from ${esc(time(result.retained.at))}.</small>`:""}
                 <div data-comparison>${metadataPanel(card,result)}${contentPanel(card,result)}
-                ${result.decision?`<small>${result.decision.accepted.length} accepted for draft · ${result.decision.rejected.length} rejected</small>`:
+                ${result.decision?`<small>${result.decision.accepted.length} accepted for draft · ${result.decision.rejected.length} kept current</small>`:
                    result.suggestions?.length?`<span data-proposal-error class="hc-issue"></span><div class="hc-actions">
                         <small data-selection></small>
-                        <button type="button" data-dismiss ${pending?"disabled":""}>Dismiss</button>
+                        <button type="button" data-dismiss ${pending?"disabled":""}>Keep All Current Values</button>
                         <button type="button" class="hc-primary" data-accept disabled>Apply Selected</button></div>
-                        <small>Only selected values go into your draft. Applying dismisses the rest.</small>`:""}
+                        <small>Only selected changes enter the draft. All other fields keep their current values.</small>`:""}
                 </div>`;
         }
         // Keep the live inputs (including caret and unchecked choices) across the streamed update.
         const template=document.createElement("template");
+        if (result && result.status!=="pending") html+='<button type="button" data-fresh>Run Fresh Review</button>';
         template.innerHTML=html+history(item.history)+diagnostics(result);
         // The metadata preview temporarily omits all content edits. Keep choices only
         // for identical suggestions from the same source, including multiple aliases.
@@ -233,13 +335,17 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             item.edits ??= new Map();
             for (const line of panel.querySelectorAll("[data-field-key]")) {
                 item.edits.set(keyFor(line),{value:line.querySelector("[data-proposed]").value,
-                    selected:line.querySelector("[data-select-change]").checked,
+                    choice:line.dataset.choice, selected:line.querySelector("[data-select-change]").checked,
                     open:line.closest("details[data-edit-finding]")?.open});
             }
             for (const target of template.content.querySelectorAll("[data-field-key]")) {
                 const previous=item.edits.get(keyFor(target));
                 if (!previous) continue;
-                target.querySelector("[data-proposed]").value=previous.value;
+                if (previous.choice) {
+                    const next=result.suggestions[Number(target.dataset.change)];
+                    if (previous.choice==="merge" && previous.value!==next.merge?.value) continue;
+                    choose(target,previous.choice,next,previous.value);
+                } else target.querySelector("[data-proposed]").value=previous.value;
                 target.querySelector("[data-select-change]").checked=previous.selected;
                 if (previous.open) target.closest("details[data-edit-finding]").open=true;
             }
@@ -284,7 +390,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             if (valid(card)) { update(); selection(card); }
         }
     }
-    async function review(cards,retry=false) {
+    async function review(cards,retry=false,fresh=false) {
         refresh();
         const problem=dialog.querySelector("[role=alert]").textContent;
         const invalid=dialog.querySelectorAll('[aria-invalid="true"]');
@@ -297,23 +403,26 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         const keys=cards.map(signature);
         for (const [i,card] of cards.entries()) {
             if (!valid(card) || signature(card)!==keys[i] || state.get(card)?.busy) break;
-            await request(card,"review",{retry_content:retry});
+            await request(card,"review",{retry_content:retry,fresh});
         }
     }
     async function decide(card,accept) {
         const item=state.get(card);
         if (!item || item.busy || item.key!==signature(card) || item.stale) return;
-        const accepted=[], edits=[];
+        const accepted=[], choices={};
         for (const line of card.querySelectorAll("[data-change]")) {
             if (!accept || !line.querySelector("[data-select-change]").checked) continue;
             const index=Number(line.dataset.change), input=line.querySelector("[data-proposed]");
             if (!input.value.trim()) return input.focus();
             accepted.push(index);
-            edits.push([item.result.suggestions[index].field,input.value.trim()]);
+            const proposal=item.result.suggestions[index];
+            const value=input.value.trim();
+            choices[index]={action:line.dataset.choice || (value===proposal.value?"replace":"manual"),value};
         }
         if (accept && !accepted.length) return;
-        if (!await request(card,"decision",{accepted,id:item.result.id})) return;
-        const changesCondition=edits.some(([name])=>["aliases","abbreviations","description","category"].includes(name));
+        if (!await request(card,"decision",{accepted,choices,id:item.result.id})) return;
+        const decisions=state.get(card).result.decision?.changes || [];
+        const edits=decisions.filter(c=>c.action!=="keep").map(c=>[c.field,c.action==="add"?c.proposed:c.final]);
         for (const [field,text] of edits) {
             if (["aliases","abbreviations"].includes(field)) {
                 current()[field].push(text);
@@ -328,10 +437,15 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             }
         }
         if (accept) {
-            if (!changesCondition) state.get(card).key=signature(card);
+            state.get(card).key=signature(card);
             refresh();
+            if (decisions.some(c=>c.validation==="recheck" || (c.action!=="keep" && ["description","category","aliases","abbreviations"].includes(c.field)))) {
+                state.get(card).result.stale=true;
+            }
+            paint(card);
             const confirmation=document.createElement("strong");
-            confirmation.textContent="Selected changes added. Apply Changes, then save the row to publish.";
+            confirmation.textContent="Selected changes added. Apply Changes, then save the row to publish."+
+                (decisions.some(c=>c.validation==="recheck")?" Manual edits require revalidation.":"");
             report(card).prepend(confirmation);
         }
     }
@@ -348,7 +462,9 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         if (button.matches("[data-metadata],[data-clear-selection]")) {
             const select=button.matches("[data-metadata]");
             for (const line of card.querySelectorAll("[data-change]")) {
-                line.querySelector("[data-select-change]").checked=select && line.hasAttribute("data-safe");
+                if (line.dataset.choice) choose(line,"keep",state.get(card).result.suggestions[Number(line.dataset.change)]);
+                else line.querySelector("[data-select-change]").checked=select && line.hasAttribute("data-safe") &&
+                    line.querySelector("[data-proposed]").value===line.querySelector("[data-proposed]").defaultValue;
             }
             selection(card);
             return;
@@ -359,6 +475,20 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             const open=findings.some(el=>!el.open);
             findings.forEach(el=>el.open=open);
             if (open) findings[0]?.scrollIntoView({block:"nearest"});
+        }
+        if (button.matches("[data-fresh]")) review([card],false,true);
+        if (button.matches("[data-enhancements]")) {
+            const finding=report(card).querySelector('[data-edit-finding]:has([data-state=enhancement],[data-state=add])');
+            if (finding) {
+                finding.open=true;
+                finding.querySelector("summary").focus({preventScroll:true});
+                finding.scrollIntoView({block:"center"});
+            }
+        }
+        if (button.matches("[data-choose]")) {
+            const line=button.closest("[data-change]");
+            choose(line,button.dataset.choose,state.get(card).result.suggestions[Number(line.dataset.change)]);
+            selection(card);
         }
         if (button.matches("[data-review-one]")) review([card]);
         if (button.matches("[data-retry-content]")) review([card],true);

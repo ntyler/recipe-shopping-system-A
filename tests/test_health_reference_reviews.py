@@ -448,7 +448,7 @@ def test_independent_runs_preserve_only_current_undecided_suggestions(admin, mon
     reviews.decide(row, url, dict(id=metadata["id"], accepted=[]), "user-a")
     content = reviews.run(row, url, "user-a", mode="content")
     assert "retained" not in content
-    assert [s["field"] for s in content["suggestions"]] == ["notes"]
+    assert content["suggestions"] == [] and content["handled"] == ["notes"]
     monkeypatch.setattr(source, "_request", lambda addr, deadline: (addr, HTML.replace(b"2020", b"2019")))
     fresh = reviews.run(row, url, "user-a", mode="metadata")
     assert "retained" not in fresh and len(fresh["suggestions"]) == 3
@@ -600,7 +600,7 @@ def test_insufficient_or_conflicting_evidence_needs_no_repair(admin, monkeypatch
     assert len(report["suggestions"]) == 3
 
 
-def test_one_suggestion_repair_does_not_repeat_checks_or_other_edits(admin, monkeypatch):
+def test_unsupported_optional_alias_excluded_without_retry(admin, monkeypatch):
     payload = example()
     original = ai.throttled_chat_completion
     requests = []
@@ -620,11 +620,13 @@ def test_one_suggestion_repair_does_not_repeat_checks_or_other_edits(admin, monk
 
     monkeypatch.setattr(ai, "throttled_chat_completion", answer)
     report = admin.post(POST, json=dict(payload, action="review")).json["result"]
-    assert len(requests) == 2 and requests[1]["required"] == ["suggestions"]
-    assert requests[1]["properties"]["suggestions"]["items"]["properties"]["field"]["enum"] == ["aliases"]
+    assert len(requests) == 1 and report["attempts"] == 1
+    assert not report["problems"] and report["excluded"] == report["diagnostics"]
     assert report["diagnostics"][0]["field"] == "suggested_aliases"
     assert "absent" in report["diagnostics"][0]["reason"]
-    assert [i["field"] for i in report["suggestions"]][-2:] == ["notes", "aliases"]
+    assert [i["field"] for i in report["suggestions"]] == ["title", "publisher", "source_date", "notes"]
+    assert report["status"] == "ai" and report["overall"] == "enhanced"
+    assert report["supplementary"][0]["status"] == "unknown"
     assert report["content_status"] == "supported" and len(report["checks"]) == 4
 
 
@@ -640,11 +642,12 @@ def test_stale_source_rejected_even_when_last_event_was_link_only(admin, monkeyp
     assert admin.post(POST, json=dict(action, accepted=[])).status_code == 409
 
 
-def test_v2_review_remains_readable_without_migrating_history(admin):
+@pytest.mark.parametrize("version", ["1", "2", "3"])
+def test_legacy_review_remains_readable_without_migrating_history(admin, version):
     payload = example()
     row, url = payload["record"], payload["url"]
     rid = reviews._start(row, url, "user-a", "manual", None)
-    legacy = dict(version="2", status="ai", model="old", accessible=True,
+    legacy = dict(version=version, status="ai", model="old", accessible=True,
                   destination=url, checks={"description": dict(status="supported", evidence=QUOTE)},
                   suggestions=[dict(field="title", value="Old title", evidence="Old heading")])
     with reviews.database() as db:
@@ -652,7 +655,7 @@ def test_v2_review_remains_readable_without_migrating_history(admin):
     info = admin.post(POST, json=dict(payload, action="details")).json
     assert info["result"]["stale"] and info["history"][0]["checks"] == legacy["checks"]
     current = admin.post(POST, json=dict(payload, action="review")).json
-    assert current["result"]["version"] == "3" and current["history"][1]["version"] == "2"
+    assert current["result"]["version"] == "4" and current["history"][1]["version"] == version
     assert current["history"][1]["checks"] == legacy["checks"]
 
 

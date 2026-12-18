@@ -8,6 +8,7 @@ import time
 
 from PushShoppingList.services import condition_library as library
 from PushShoppingList.services import health_reference_ai as ai
+from PushShoppingList.services import health_reference_reconciliation as reconciliation
 from PushShoppingList.services import health_reference_source as source
 
 
@@ -129,6 +130,18 @@ def _carry_forward(previous, result, mode, row, url):
         stage=stage, id=previous["id"], at=previous["at"])
 
 
+def _decisions(db, row, url, page):
+    """Stop at a different article revision. Never reuse decisions as validation findings."""
+    changes = []
+    for event in events(db, row, url, -1):
+        if event.get("source_hash") and event["source_hash"] != page["source_hash"]:
+            break
+        decision = event.get("decision")
+        if decision and event.get("version") == ai.VERSION and decision.get("context") == reconciliation.context(row):
+            changes.extend(decision.get("changes", []))
+    return changes
+
+
 def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None, retry_failed=False):
     rid = _start(row, url, actor, mode, job)
     retry_failed = retry_failed or mode == "retry_content"
@@ -140,14 +153,22 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                       source_date=page["source_date"], publisher=page["publisher"],
                       passage_count=len(page["passages"]), truncated=page["truncated"], source_hash=page["source_hash"])
         with database() as db:
-            previous = _actionable(db, row, url) if retry_failed or mode in ("metadata", "content") else None
+            previous = _actionable(db, row, url)
+            decisions = [] if mode in ("fresh", "link") else _decisions(db, row, url, page)
             for other in row["references"]:
                 if other == url:
                     continue
                 prior = next(events(db, row, other, 1), {})
                 if page["url"] == other or (prior.get("destination") == page["url"] and prior.get("accessible")):
                     raise source.ReviewError("Duplicate destination. Keep one direct link to this article.", "duplicate")
-        if mode == "link" or (mode == "compare" and previous_hash == page["source_hash"]):
+        if (mode == "manual" and previous and previous.get("decision") and not retry_failed
+                and previous["mode"] in ("manual", "fresh", "complete", "retry_content")
+                and previous.get("content_status") == "supported" and previous.get("version") == ai.VERSION
+                and previous["snapshot"] == snapshot(row, url) and previous.get("source_hash") == page["source_hash"]
+                and previous.get("model") == ai.model()):
+            # A link check is not a new AI assessment and must not reset its age.
+            result.update(status="checked", reused=previous["id"])
+        elif mode == "link" or (mode == "compare" and previous_hash == page["source_hash"]):
             result["status"] = "checked"
         else:
             info = row.get("reference_details", {}).get(url, {})
@@ -156,7 +177,8 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                 previous_hash = previous.get("source_hash")
                 if (previous_hash == page["source_hash"] and previous.get("problems")
                         and previous["condition_hash"] == condition_hash(row)
-                        and (previous["snapshot"] == snapshot(row, url) or previous.get("decision"))):
+                        and (previous["snapshot"] == snapshot(row, url) or
+                             _matches_decision(previous, row, url, metadata_only=True))):
                     retry = previous
                     # A prior disambiguation remains valid only if the heading is still present.
                     title = previous.get("metadata", {}).get("title", {})
@@ -171,15 +193,18 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                 result["status"] = "metadata"
             else:
                 result.update(status="pending", content_status="pending")
-                yield dict(result, id=rid)
+                preview = dict(result, id=rid)
+                reconciliation.reconcile(row, url, page, preview, decisions)
+                yield preview
                 result["model"] = ai.model()
                 budget = (lambda inputs, outputs: reserve(rid, result["model"], inputs, outputs)) if reserve else None
-                report = ai.review(row, page, actor, result["model"], budget, previous=retry)
+                report = ai.review(row, page, actor, result["model"], budget, previous=retry, info=info)
                 if mode != "content":
                     result.update(source.metadata(page, info))
                 report["suggestions"] = result["suggestions"] + [
                     item for item in report["suggestions"] if item["value"] != info.get(item["field"])]
-                changed = bool(previous_hash and previous_hash != page["source_hash"])
+                prior_hash = previous_hash or (previous or {}).get("source_hash")
+                changed = bool(prior_hash and prior_hash != page["source_hash"])
                 conflict = any(f["state"] == "conflict" for f in result.get("metadata", {}).values())
                 status = "attention" if changed or conflict or report["attention"] else "ai"
                 if report.get("error") or report["content_status"] in ("partial", "insufficient"):
@@ -189,6 +214,9 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                 result.update(report, changed=changed, status=status)
             if previous and mode in ("content", "metadata"):
                 _carry_forward(previous, result, mode, row, url)
+            reconciliation.reconcile(row, url, page, result, decisions)
+            if result["overall"] in ("update", "conflict") and result["status"] == "ai":
+                result["status"] = "attention"
     except source.ReviewError as exc:
         result.update(status=exc.status, source_status=exc.status, error=str(exc))
         result["diagnostics"].append(dict(stage="source", field="url", attempt=1, reason=str(exc)))
@@ -201,6 +229,7 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
             result.update(status="partial" if result.get("metadata") else "unavailable", content_status="unavailable")
             result["diagnostics"].append(dict(stage="content", field="content", attempt=result["attempts"],
                                                reason=result["error"]))
+        result.setdefault("overall", reconciliation.overall(result))
         finished = time.time()
         with database() as db:
             updated = db.execute("UPDATE reviews SET outcome=?, finished=? WHERE id=? AND finished IS NULL",
@@ -210,8 +239,31 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
     yield dict(result, id=rid, at=timestamp(finished))
 
 
-def stream(row, url, actor, retry=False):
-    pipeline = steps(row, url, actor, mode="retry_content" if retry else "manual")
+def _matches_decision(previous, row, url, metadata_only=False):
+    """Trust only the exact source values accepted from this review. A manual edit needs a new check."""
+    decision = previous.get("decision") or {}
+    changes = [c for c in decision.get("changes", []) if c["action"] != "keep"]
+    if not changes:
+        return False
+    info = dict(row.get("reference_details", {}).get(url, {}))
+    for change in changes:
+        field = change["field"]
+        if (field in ai.PUBLIC or (metadata_only and field not in source.FIELDS)
+                or change["validation"] not in ("source", "excerpt", "combined")
+                or info.get(field) != change["final"]):
+            return False
+        info[field] = change["previous"]
+    return previous["snapshot"] == snapshot(dict(row, reference_details={url: info}), url)
+
+
+def _outdated(result, last, row, url):
+    return (result.get("version") != ai.VERSION
+            or last.get("source_hash") != result.get("source_hash")
+            or (result["snapshot"] != snapshot(row, url) and not _matches_decision(result, row, url)))
+
+
+def stream(row, url, actor, retry=False, fresh=False):
+    pipeline = steps(row, url, actor, mode="fresh" if fresh else "retry_content" if retry else "manual")
     # Start before sending headers so capacity and duplicate checks still return HTTP errors.
     first = next(pipeline)
 
@@ -279,7 +331,8 @@ def summary(db, row, url, days):
         flags.add("content_failed")
     if assessment and assessment["status"] == "partial" and status != "broken":
         status = "partial"
-    if last and last["status"] == "checked" and assessment and last.get("source_hash") != assessment.get("source_hash"):
+    outdated = assessment and _outdated(assessment, last, row, url)
+    if outdated and status not in ("broken", "partial"):
         status = "attention"
     if (last and last["mode"] == "metadata" and not last.get("decision") and status == "none"
             and any(s["field"] in source.FIELDS for s in last.get("suggestions", []))):
@@ -289,7 +342,12 @@ def summary(db, row, url, days):
     if not success and not admin:
         flags.add("none")
     flags.add(status)
-    return dict(status=status, flags=sorted(flags), at=at)
+    overall = (assessment or {}).get("overall")
+    if status == "broken":
+        overall = "source_unavailable"
+    elif outdated and overall != "conflict":
+        overall = "attention"
+    return dict(status=status, flags=sorted(flags), at=at, overall=overall)
 
 
 def summaries(rows, days=90):
@@ -306,11 +364,10 @@ def inspect(row, url):
         last, _, _, success = latest(db, row, url)
         history = list(events(db, row, url))
         result = _actionable(db, row, url)
-    if result and (result["condition_hash"] != condition_hash(row) or
-                   last.get("source_hash") != result.get("source_hash") or
-                   (result.get("suggestions") and result.get("version") != ai.VERSION) or
-                   (not result.get("decision") and result["snapshot"] != snapshot(row, url))):
+    if result and _outdated(result, last, row, url):
         result = dict(result, stale=True)
+    if result and last.get("reused") == result["id"]:
+        result = dict(result, reused=True)
     return dict(result=result, last_ai=success and success["at"], history=history)
 
 
@@ -344,9 +401,7 @@ def decide(row, url, payload, actor):
                 or last.get("source_hash") != result.get("source_hash")
                 or result["snapshot"] != snapshot(row, url) or result["decision"]):
             raise library.StaleLibrary
-        indices = list(range(len(result["suggestions"])))
-        if any(type(i) is not int or i not in indices for i in accepted):
-            raise ValueError("Unknown suggestion.")
-        decision = dict(accepted=accepted, rejected=[i for i in indices if i not in accepted], at=timestamp(time.time()))
+        decision = reconciliation.decision(row, url, result, accepted, payload.get("choices", {}))
+        decision["at"] = timestamp(time.time())
         db.execute("UPDATE reviews SET decision=? WHERE id=?", (json.dumps(dict(decision, actor=actor)), result["id"]))
     return decision

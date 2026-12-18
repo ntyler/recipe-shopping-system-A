@@ -1799,13 +1799,15 @@ def health_reference_review():
             row, url = reference_reviews.draft(payload, actor)
             if action == "review":
                 if payload.get("stream") is True:
-                    lines = reference_reviews.stream(row, url, actor, retry=payload.get("retry_content") is True)
+                    lines = reference_reviews.stream(row, url, actor, retry=payload.get("retry_content") is True,
+                                                    fresh=payload.get("fresh") is True)
                     response = current_app.response_class(stream_with_context(lines), mimetype="application/x-ndjson")
                     response.cache_control.no_store = True
                     response.headers["X-Accel-Buffering"] = "no"
                     return response
-                reference_reviews.run(row, url, actor,
-                                      mode="retry_content" if payload.get("retry_content") is True else "manual")
+                mode = "fresh" if payload.get("fresh") is True else (
+                    "retry_content" if payload.get("retry_content") is True else "manual")
+                reference_reviews.run(row, url, actor, mode=mode)
             elif action == "decision":
                 reference_reviews.decide(row, url, payload, actor)
             result = reference_reviews.inspect(row, url)

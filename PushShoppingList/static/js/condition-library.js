@@ -20,7 +20,13 @@
         const names={broken:"Broken link",partial:"Partially reviewed",attention:"Needs review",overdue:"Review overdue",none:"Not reviewed",
             metadata_ready:"Metadata ready",ai:"Reviewed by AI",admin:"Admin reviewed"};
         const entries=reviewEntries(row);
+        const critical=entries.find(e=>e.overall==="conflict");
+        if (critical) return '<span class="hc-review-label" data-state="conflict">Conflicting information</span>';
         const status=Object.keys(names).find(code=>entries.some(e=>e.status===code));
+        const overall=["source_unavailable","ai_unavailable","insufficient","partial","update","attention","enhanced","verified"]
+            .find(value=>entries.some(e=>e.status===status && e.overall===value));
+        if (healthReviewLabels[overall] && !["overdue","admin","metadata_ready"].includes(status))
+            return `<span class="hc-review-label" data-state="${attr(overall)}">${healthReviewLabels[overall]}</span>`;
         if (status==="none" && entries.every(e=>e.flags.includes("metadata_complete"))) return '<span class="hc-review-label">Metadata complete</span>';
         return status?`<span class="hc-review-label" data-state="${status}">${names[status]}</span>`:"";
     }
