@@ -7,37 +7,12 @@ from PushShoppingList.services import food_rules_service as food
 from PushShoppingList.services import openai_model_health as health
 from PushShoppingList.services import openai_model_service as models
 from PushShoppingList.services.dietary_preferences import HEALTH, classify
+from PushShoppingList.services.dietary_topics import KINDS, PURPOSES, WORDS, grocery_topic
 from PushShoppingList.services.product_food_checks import CATEGORIES
 from PushShoppingList.services.storage_service import active_user_id
 
 MODEL_KEY = "OPENAI_DIETARY_PROFILE_MODEL"
 ACTION = "dietary-profile-organization"
-KINDS = ("Dietary preference", "General ingredient restriction", "Nutritional goal")
-# Limit provider-authored titles to neutral grocery language. User-defined names,
-# diagnoses, reasons, account IDs and even persistent rule IDs stay out of the prompt.
-WORDS = """added additives additive artificial bakery baking beverages breakfast caffeine
-cereals certified chocolate choices claims clean color colors coloring colour corn cooking
-curing dairy drinks dye dyes eggs emulsifiers enhancers everyday fats fat fiber fish
-flavor flavoring flavors flour food foods free fresh fruit fruits gluten grain grains
-herbs household hydrogenated ingredient ingredients label labels lactose legumes local low
-meat meats milk mineral minerals natural nut nuts nutrition oil oils organic other pantry
-personal plant based poultry preference preferences preservation preservative preservatives
-processed processing products produce protein proteins reduced refined salt seafood seeds
-shopping simple snacks sodium sources soy spices sugar sugars sweetener sweeteners sweets
-syrup syrups texture vegetables vegan vegetarian wheat whole and avoidance review checks
-restrictions alternatives substitutes acid acids antioxidants seasoning seasonings iodine
-seaweed cocoa nitrates nitrites cured fortification agents sweetening sweetened
-unsweetened soft""".split()
-PURPOSES = {
-    "source": "Check how products are sourced or produced.",
-    "preservation": "Group ingredients used to preserve foods or extend shelf life.",
-    "sweetening": "Compare sweetening ingredients across products.",
-    "composition": "Check for related ingredients in product descriptions and labels.",
-    "processing": "Review ingredients used in food processing.",
-    "claim": "Check for related claims on product labels.",
-    "nutrition": "Review related nutrients or per-serving targets.",
-    "flavor": "Group ingredients used for flavor or color.",
-}
 
 
 def _object(**fields):
@@ -97,10 +72,8 @@ def _validated(raw, rows, allow_categories):
     for group in groups:
         valid(isinstance(group, dict) and set(group) == set(GROUP["properties"]))
         words, kind, members = group["words"], group["kind"], group["members"]
-        valid(isinstance(words, list) and 1 <= len(words) <= 5 and all(w in WORDS for w in words))
-        name = " ".join(words).title().replace(" And ", " and ").replace("Gluten Free", "Gluten-Free")
-        valid(kind in KINDS and group["purpose"] in PURPOSES and name.casefold() not in names)
-        valid(len(name) <= 80 and classify(name) not in HEALTH)
+        name = grocery_topic(words, kind, group["purpose"])["name"]
+        valid(name.casefold() not in names and classify(name) not in HEALTH)
         names.add(name.casefold())
         valid(isinstance(members, list) and 0 < len(members) <= len(rows))
         links = []

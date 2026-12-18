@@ -119,7 +119,8 @@ async function refreshSavedRules(section, title) {
             });
         }
         const asking = command==="ask";
-        if (asking && (typeof createDietaryGuide!=="function" || typeof previewDietarySuggestions!=="function")) {
+        if (asking && (typeof createDietaryGuide!=="function" || typeof previewDietarySuggestions!=="function" ||
+                typeof recommendDietaryProfile!=="function")) {
             return notice("Suggestions are unavailable. You can still add rules manually.");
         }
         session = {section:"food_restrictions",tool,button,data};
@@ -158,7 +159,8 @@ async function refreshSavedRules(section, title) {
                             return {label:prior?.label ?? item.label,terms:item.terms};
                         });
                     }
-                    applyTool(next,{...meta,rows},profiles.approvals(),"Apply dietary suggestions");
+                    const affected = Object.values(rules).flat().find(item=>item.operation)?.info.id;
+                    applyTool(next,{...meta,rows},profiles.approvals(),"Apply dietary suggestions",affected);
                 }
             });
         }

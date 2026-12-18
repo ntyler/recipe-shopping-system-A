@@ -44,8 +44,10 @@ def test_shared_dietary_workspace(rules_app, client):
     assert saved["food_rules"]["review"] == [dict(label="Check acidity", terms=["citric acid"])]
     assert saved["dietary"]["rows"]["review"][0]["id"] == rid
     profiles = saved["dietary"]["profiles"]
-    assert [p["id"] for p in profiles] == [p["id"] for p in doc["dietary"]["profiles"]]
-    assert all(p["rule_ids"] == [rid] for p in profiles)
+    assert [p["id"] for p in profiles[:-1]] == [p["id"] for p in doc["dietary"]["profiles"]]
+    assert all(p["rule_ids"] == [rid] for p in profiles[:-1])
+    assert profiles[-1]["name"] == "Artificial Colors"
+    assert profiles[-1]["rule_ids"] == [saved["dietary"]["rows"]["prefer"][0]["id"]]
     assert saved["food_rules"]["prefer"] == [dict(label="No dyes", terms=["red 40"])]
     assert len(saved["food_rules"]["avoid"]) == len(doc["food_rules"]["avoid"]) - 1
 

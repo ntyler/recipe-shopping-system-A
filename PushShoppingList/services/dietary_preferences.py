@@ -3,6 +3,7 @@ import json
 import re
 
 from PushShoppingList.services.food_rules_service import request_food_rule_json
+from PushShoppingList.services import dietary_topics as topics
 from PushShoppingList.services.openai_model_health import provider_error
 from PushShoppingList.services.product_food_checks import CATEGORIES, LIMIT
 
@@ -54,11 +55,30 @@ Return {"suggestions":[{"index":0,"category":"review","label":"Check for kelp","
 Use the original index. Categories: require (must match), avoid (exclude), review (flag),
 prefer (rank higher). Use review for uncertainty. Use only short, neutral food labels and
 direct product terms or close synonyms. Preserve explicit free-from claims. No personal
-information, conditions, medical advice, explanations, URLs or other fields.
+information, conditions, medical advice, explanations, URLs or unspecified fields.
 Do not infer dietary rules from a diagnosis. Skip vague entries and return [] for no suggestions.
 Include the original food term verbatim alongside any synonyms, especially for review requests.
 Only use quantitative rules for explicit per serving targets with a mass and comparator.
-Use the format "sodium > 140 mg/serving" with the actual requested values. Never invent limits."""
+Use the format "sodium > 140 mg/serving" with the actual requested values. Never invent limits.
+Optionally include a neutral grocery grouping hint within each suggestion as
+"profile":{"words":["whole","grains"],"kind":"Dietary preference","purpose":"composition","confidence":"high"}.
+Use high or medium confidence for the grouping only. Omit the hint if uncertain.
+Use 1-5 lowercase grocery words, never an ID, condition or personal name.
+Allowed kinds: """ + ", ".join(topics.KINDS) + ". Purposes: " + ", ".join(topics.PURPOSES) + "."
+
+
+def _profile_hint(value):
+    # This hint is optional. A bad hint must not invalidate otherwise usable rules.
+    if (not isinstance(value, dict) or set(value) != {"words", "kind", "purpose", "confidence"}
+            or value["confidence"] not in ("high", "medium")):
+        return None
+    try:
+        topic = topics.grocery_topic(value["words"], value["kind"], value["purpose"])
+    except ValueError:
+        return None
+    if classify(topic["name"]) in HEALTH:
+        return None
+    return {**topic, "confidence": value["confidence"]}
 
 
 def _safe_text(value, size):
@@ -76,7 +96,7 @@ def _validate(data, requests, entries):
         raise ValueError()
     result = []
     for row in rows:
-        if not isinstance(row, dict) or set(row) != {"index", "category", "label", "terms"}:
+        if not isinstance(row, dict) or set(row) - {"profile"} != {"index", "category", "label", "terms"}:
             raise ValueError()
         index, category, raw = row["index"], row["category"], row["terms"]
         if type(index) is not int or index not in requests or category not in CATEGORIES:
@@ -105,6 +125,10 @@ def _validate(data, requests, entries):
             label = "Check for " + terms[0]
         result.append({"index": index, "category": category, "label": label, "terms": terms,
                        "reason": PURPOSE[category], "limits": LABEL_NOTICE})
+        if not entries[index]["medical"]:
+            hint = _profile_hint(row.get("profile"))
+            if hint:
+                result[-1]["profile_hint"] = hint
     return result
 
 
@@ -150,14 +174,19 @@ def preview_dietary_rules(payload):
         target = value.get("target")
         requests[i] = {"index": i, "instruction": instruction,
                        "target": "review" if medical else target if target in CATEGORIES else "auto"}
+    warning = ""
     if requests:
         try:
             data = request_food_rule_json([{"role": "system", "content": SYSTEM},
                                            {"role": "user", "content": json.dumps(list(requests.values()))}])
             suggestions.extend(_validate(data, requests, entries))
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
-            return {"ok": False, "error": "The suggestions could not be verified. Try again or enter a manual rule."}, 422
+            warning, status = "The suggestions could not be verified. Try again or enter a manual rule.", 422
         except Exception as exc:
-            message, status = provider_error(exc)
-            return {"ok": False, "error": message}, status
-    return {"ok": True, "entries": entries, "suggestions": suggestions, "used_ai": bool(requests)}, 200
+            warning, status = provider_error(exc)
+        if warning and not suggestions:
+            return {"ok": False, "error": warning}, status
+    result = {"ok": True, "entries": entries, "suggestions": suggestions, "used_ai": bool(requests) and not warning}
+    if warning:
+        result["warning"] = warning
+    return result, 200

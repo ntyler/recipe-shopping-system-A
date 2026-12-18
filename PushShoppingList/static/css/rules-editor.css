@@ -747,6 +747,31 @@ dialog.rules-editor-dialog {
 #rulesEditorFields .dp-check input[type=checkbox] { min-height: 0; margin: 0; }
 #rulesEditorFields .dp-picker small { display: block; margin: 5px 0 0; }
 #rulesEditorFields .dp-picker [data-new-name] { margin-top: 10px; }
+#rulesEditorFields .dp-assignment-heading {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--app-text-strong);
+}
+#rulesEditorFields .dp-picker .dp-basis {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 7px;
+    border-radius: 5px;
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+}
+#rulesEditorFields .dp-picker [data-new-name] .dp-line { margin-top: 4px; }
+#rulesEditorFields .dp-picker [data-use-alias] { font-size: 12px; min-height: 30px; }
+#rulesEditorFields .dp-picker [data-associations] { color: var(--app-text); font-weight: 600; }
+#rulesEditorFields .dp-picker [data-additional] { margin-top: 8px; font-size: 14px; }
+#rulesEditorFields .dp-picker [data-activation] { margin-top: 4px; }
+#rulesEditorFields .dp-picker .dp-check { font-size: 14px; font-weight: 500; }
+#rulesEditorFields .dp-picker [data-warning=true] { color: var(--app-warning); }
+#rulesEditorFields .dp-picker [data-storage] { margin-top: 10px; border-top: 1px solid var(--app-border); }
+#rulesEditorFields .dp-picker [data-storage] small, #rulesEditorFields .dp-picker [data-activation] + small { margin-top: 0; }
 @media (max-width: 620px) {
     #rulesEditorFields .dp-row button[data-profile-command], #rulesEditorFields [data-profile-command] { min-height: 38px; }
     :is(#rulesEditorFields, #rulesCard) button.dp-tag { min-height: 30px; }

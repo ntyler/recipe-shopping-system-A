@@ -419,53 +419,109 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
             });
     }
 
-    // Opt in per card. Do not prefill arbitrary intake text into a stored name.
-    function picker(entry, context) {
-        const kind = context.kind;
-        const defaultName = /^hashimoto['’]?s?( disease| thyroiditis)?$/i.test(entry.text) ? "Hashimoto’s Disease" :
-            /^gluten[- ]free$/i.test(entry.text) ? "Gluten-free" :
-            /^diabetes$/i.test(entry.text) ? "Diabetes" : /^low sodium$/i.test(entry.text) ? "Low sodium" : privateName;
-        return `<div class="dp-picker" data-new-id="${id()}">
-            <label>Dietary Profile Assignment<select data-destination-profile>
-                <option value="">Independent rule</option>
-                <option value="new">Create a New Dietary Profile</option>
-                ${options(profiles.map(p=>[p.id,p.name+(p.enabled ? "" : " · Disabled")]))}
-            </select></label>
-            <div data-new-name hidden><label>Dietary Profile Name<input type="text" data-profile-name maxlength="80"
-                autocomplete="off" value="${escapeAttribute(defaultName)}"></label>
-                <small>${escapeHtml(kind)}</small>
-                <button type="button" data-use-alias>Use private name</button>
+    // Match once per review. Subsequent edits belong to the user.
+    function picker(entry, context, item, profile, rules, override) {
+        const rec = recommendDietaryProfile({entry,context,item,profile,rules,profiles,health});
+        const proposed = override?.id ?? rec.id ?? (rec.type==="new" ? "new" : "");
+        const kind = override?.kind ?? rec.kind;
+        const source = override ? "Manually selected" : {context:"Selected profile",existing:"Existing profile match",new:"Suggested new profile",
+            ai:"AI recommended",independent:"Independent rule"}[rec.source];
+        const ordered = [...profiles].sort((a,b)=>Number(b.id===rec.id)-Number(a.id===rec.id));
+        const names = ordered.map(p=>[p.id,p.name+(p.enabled ? "" : " · Disabled")]);
+        const newLabel = rec.type==="new" ? "New · "+rec.name : "Create a New Dietary Profile";
+        const other = [...ordered].sort((a,b)=>Number(rec.additional.includes(b.id))-Number(rec.additional.includes(a.id)));
+        return `<div class="dp-picker" data-new-id="${id()}" data-kind-name="${escapeAttribute(kind)}">
+            <label><span class="dp-assignment-heading">Dietary Profile Assignment
+                <span class="dp-basis" data-basis>${source}</span></span>
+                <select data-destination-profile>
+                    ${options([...names,["new",newLabel],["","Independent rule"]],proposed)}
+                </select>
+            </label>
+            <small data-reason ${override ? "hidden" : ""}>${rec.source==="ai" ?
+                (rec.confidence==="high" ? "High" : "Medium")+" grouping confidence · " : ""}${escapeHtml(rec.reason)}</small>
+            <div data-new-name hidden>
+                <label>Dietary Profile Name<input type="text" data-profile-name maxlength="80"
+                    autocomplete="off" value="${escapeAttribute(override?.name ?? (rec.type==="new" ? rec.name : privateName))}"></label>
+                <div class="dp-line"><small>${escapeHtml(kind)}</small>
+                    <button type="button" data-use-alias>Use private name</button>
+                </div>
             </div>
+            <small data-associations hidden></small>
+            <details data-additional hidden><summary>Additional profiles</summary>
+                ${other.map(p=>choice(`data-also="${p.id}"`,p.name+(p.enabled?"":" · Disabled")+
+                    (rec.additional.includes(p.id)?" · Suggested":""),override?.additional.includes(p.id))).join("")}
+            </details>
+            <div data-activation>${choice("data-rule-independent"+(override?.manual ? ` data-manual="${override.manual}"` : ""),
+                "Keep active independently",override?.independent)}</div>
+            <small data-assignment-info role="status"></small>
             <div data-storage hidden>${choice("data-store-profile",privacy)}<small>${privacyHelp}</small></div>
-            <small data-assignment-info></small>
         </div>`;
     }
 
-    function destination(card, context) {
-        const input = card.querySelector("[data-destination-profile]");
-        const value = input.value;
-        const name = card.querySelector("[data-profile-name]").value.trim().replace(/\s+/g," ");
-        const target = value === "new" ? {id:card.querySelector(".dp-picker").dataset.newId, name, kind:context.kind, enabled:true}
+    function destination(card, context, matches) {
+        const field = key=>card.querySelector("[data-"+key+"]");
+        const select = field("destination-profile");
+        const value = select.value;
+        const name = field("profile-name").value.trim().replace(/\s+/g," ");
+        const picker = card.querySelector(".dp-picker");
+        if (value==="new") select.querySelector('[value="new"]').textContent=name ? "New · "+name : "Create a New Dietary Profile";
+        const target = value === "new" ? {id:picker.dataset.newId,name,kind:picker.dataset.kindName,enabled:true}
             : profiles.find(p=>p.id===value);
-        const sensitive = target && (context.medical || health(target.kind,target.name));
-        card.querySelector("[data-new-name]").hidden = value !== "new";
-        card.querySelector("[data-storage]").hidden = !sensitive;
-        const error = value === "new" && (!name || profiles.some(p=>names(p.name)===names(name)))
+        const existing = new Map(matches.flatMap(({row})=>row.owners.map(p=>[p.id,p])));
+        const owners = new Map(existing);
+        if (target) owners.set(target.id,target);
+        const linked = field("associations");
+        linked.hidden = !existing.size;
+        linked.textContent = "Existing links · "+[...existing.values()].map(p=>p.name).join(", ");
+        const more = field("additional");
+        let available = 0, selected = 0;
+        for (const input of more.querySelectorAll("[data-also]")) {
+            const pid = input.dataset.also;
+            const label = input.closest("label");
+            label.hidden = pid===value || existing.has(pid);
+            if (label.hidden) continue;
+            available++;
+            if (input.checked) {
+                const p = profiles.find(p=>p.id===pid);
+                if (p) owners.set(pid,p);
+                selected++;
+            }
+        }
+        more.hidden = !available;
+        more.querySelector("summary").textContent = "Additional profiles"+(selected ? " ("+selected+")" : "");
+        const added = [...owners.values()].filter(p=>!existing.has(p.id));
+        const independent = field("rule-independent");
+        const wasIndependent = matches.some(({row})=>row.info?.independent ?? row.independent);
+        if (!independent.dataset.manual) independent.checked = matches.length ? wasIndependent : !value;
+        if (!owners.size) independent.checked = true;
+        field("activation").hidden = !owners.size;
+        const active = independent.checked || [...owners.values()].some(p=>p.enabled);
+        const sensitive = [...owners.values()].some(p=>health(p.kind,p.name)) || (context.medical && !!owners.size);
+        const storage = added.some(p=>health(p.kind,p.name) || context.medical) ||
+            (matches.length>1 && [...existing.values()].some(p=>health(p.kind,p.name)));
+        field("new-name").hidden = value!=="new";
+        field("storage").hidden = !storage;
+        const consent = field("store-profile");
+        const scope = JSON.stringify([name,value,[...owners.keys()],matches.map(m=>m.row.info?.id)]);
+        if (consent.scope!==scope) consent.checked=false;
+        consent.scope=scope;
+        const error = value==="new" && (!name || profiles.some(p=>names(p.name)===names(name)))
             ? "Enter a distinct name or select an existing dietary profile."
-            : (sensitive && !card.querySelector("[data-store-profile]").checked)
-                ? "Confirm private storage or choose Independent rule." : "";
-        card.querySelector("[data-assignment-info]").textContent = error ||
-            (target && !target.enabled ? "This dietary profile is disabled. The rule needs another enabled dietary profile or an independent assignment to apply." :
-                value === "new" ? "" : target ? "This rule will be linked to the selected dietary profile." :
-                "No new dietary profile information will be stored. Existing links are preserved.");
-        return {target, error};
+            : storage && !consent.checked ? "Confirm private storage to apply this assignment." : "";
+        const info = field("assignment-info");
+        info.dataset.warning = String(!active || Boolean(error));
+        info.textContent = [!active ? "All linked profiles are disabled. This rule will be inactive." :
+            independent.checked ? "This rule stays active even if all linked profiles are disabled." :
+            "This rule applies while any linked profile is active.",error].filter(Boolean).join(" ");
+        return {target,added,independent:independent.checked,changed:matches.length && wasIndependent!==independent.checked,
+            sensitive,active,error};
     }
 
     function prepare(rules) {
         const state = snapshot();
         for (const [key,rows] of Object.entries(rules)) rows.forEach((row,i)=>{
             const meta = state.rows[key][i];
-            row.info = meta;
+            row.info = {...meta};
             row.owners = links(meta.id);
         });
     }
@@ -474,7 +530,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         const created = [], touched = new Set();
         const ids = new Set();
         for (const rule of Object.values(rules).flat()) {
-            const origin = rule.fromAI ? "ai" : "guidance";
+            const origin = rule.manual ? "manual" : rule.fromAI ? "ai" : "guidance";
             const meta = rule.info ||= {id:id(), independent:rule.independent, origin};
             if (rule.operation && rule.operation !== "linked") meta.origin = origin;
             ids.add(meta.id);

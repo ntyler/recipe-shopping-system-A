@@ -347,13 +347,13 @@ function dietaryDashboardModel(data) {
             const options = {
                 command,target,button,snapshot,saved:data.dietary,
                 category:button.dataset.ask || "",profile:profileMap.get(group)?.id,
-                apply(food,meta,consent,label) {
+                apply(food,meta,consent,label,affected) {
                     if (tableDraft!==draft) return;
                     draft.apply(food,meta,consent,label);
-                    const added = Object.keys(draft.state().entries).find(id=>!byId.has(id));
+                    const reveal = affected || Object.keys(draft.state().entries).find(id=>!byId.has(id));
                     if (command==="new") setOpen(meta.profiles.at(-1).id,true);
-                    render(added);
-                    if (added) focusRule(added,"label",group);
+                    render(reveal);
+                    if (reveal) focusRule(reveal,"label",group);
                     else if (button.id) document.getElementById(button.id)?.focus({preventScroll:true});
                 }
             };

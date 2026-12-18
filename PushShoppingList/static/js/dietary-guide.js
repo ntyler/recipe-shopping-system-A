@@ -19,6 +19,9 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
     // JSON keys may be sorted by the template engine. Keep the more specific checks first.
     const detect = text => Object.keys(prompts).find(kind => kinds[kind] && new RegExp(kinds[kind], "i").test(text)) || "Other";
     let entries = [], preview, mode = "start", busy = false;
+    // Keep explicit assignments local to this intake. Never carry approvals across reviews.
+    const overrides = new Map();
+    const assignmentKey = item => JSON.stringify([entries[item.index],item.category,item.label,[...item.terms].sort()]);
     const options = (labels, selected) => Object.entries(labels).map(([value, name]) =>
         `<option value="${escapeAttribute(value)}" ${value === selected ? "selected" : ""}>${escapeHtml(name)}</option>`).join("");
     const notice = `<p class="diet-notice">AI-generated suggestions are for information only. Review dietary changes with a qualified healthcare professional. Product information may be incomplete.</p>`;
@@ -39,6 +42,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
 
     function start() {
         entries = [];
+        overrides.clear();
         preview = null;
         screen("start", `<div class="diet-start">
             <h3 tabindex="-1">Health &amp; Dietary Preferences</h3>
@@ -111,6 +115,8 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             if (mode === "questions") {
                 primary.disabled = false;
                 primary.textContent = "Retry";
+                if (!find("[data-guide-action=manual]"))
+                    root.insertAdjacentHTML("beforeend",button("manual","Enter rules manually"));
             } else checkSelection();
         } finally {
             busy = false;
@@ -120,10 +126,23 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
         }
     }
 
+    function manualReview() {
+        preview = {
+            manual:true,
+            entries:entries.map(({text,kind,answer})=>({kind,medical:medical(kind)||medical(detect(text))||medical(detect(answer))})),
+            suggestions:entries.map((_,index)=>({index,category:"review",label:"",terms:[],
+                limits:"Enter a food label and matching terms. Leave personal or medical information out."}))
+        };
+        review();
+    }
+
     function review() {
+        const draft = collect();
+        profiles?.prepare(draft);
         const categories = Object.fromEntries(Object.entries(dietarySections).map(([k,v])=>[k,v[0]]));
         screen("review", `<h3 tabindex="-1">Review Dietary Suggestions</h3>
-            <p>${preview.used_ai ? "Apply checked suggestions to your draft." : "Guidance only · No AI request was needed."}
+            ${preview.warning ? `<p role="alert">${escapeHtml(preview.warning)} Showing available guidance only.</p>` : ""}
+            <p>${preview.manual ? "Manual entry · No additional AI request." : preview.warning ? "" : preview.used_ai ? "Apply checked suggestions to your draft." : "Guidance only · No AI request was needed."}
                 Choose <strong>Save Changes</strong> to activate them.</p>
             ${entries.map(({text, answer},i) => {
                 const {note, source, kind} = preview.entries[i];
@@ -153,7 +172,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
                         <p data-purpose></p>
                     </div>
                     <small>${escapeHtml(item.limits)}</small>
-                    ${profiles?.picker(entries[item.index],preview.entries[item.index]) || ""}
+                    ${profiles?.picker(entries[item.index],preview.entries[item.index],item,profile,draft,overrides.get(assignmentKey(item))) || ""}
                     <div data-conflict></div>
                     <div data-transfer-box hidden>${checkbox("transfer","Keep the listed dietary profile links on the replacement rule.")}</div>
                     <div data-confirmation hidden>${checkbox("confirm","I confirm this restriction should affect product eligibility.")}</div>
@@ -163,7 +182,6 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             <div class="diet-actions">${button("back","Edit answers")}${preview.used_ai ? button("generate","Regenerate Suggestions") : ""}
             </div>
             ${notice}`);
-        if (profile) for (const select of root.querySelectorAll("[data-destination-profile]")) select.value=profile;
         checkSelection();
     }
 
@@ -173,7 +191,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             keep: "Keep existing rules · Skip this suggestion",
             replace: `Replace ${conflicts} rule${conflicts === 1 ? "" : "s"} with one in ${title}`,
             merge: `Merge terms into ${title}`,
-            link: `Link existing ${title} rule to this dietary profile`,
+            link: `Reuse the existing ${title} rule and update its assignments`,
             unchanged: `Already in ${title}`,
         }[action] || (conflicts ? `Resolve conflicts for ${title}` : `Will be added to ${title}`);
         const impact = card.querySelector("[data-impact]");
@@ -240,17 +258,12 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
         for (const card of cards) {
             const field = name => card.querySelector(`[data-${name}]`);
             const {index, reason} = preview.suggestions[card.dataset.card];
-            const assignment = profiles?.destination(card, preview.entries[index]) || {};
-            const target = assignment.target;
-            const owners = target ? [target] : [];
             // A review can mix built-in guidance and generated suggestions.
             const fromAI = preview.used_ai && !(reason && reason === preview.entries[index].note);
             const key = field("category").value;
             const label = field("label").value.trim();
             const terms = splitFoodRestrictionTerms(field("terms").value);
             const selected = field("selected").checked;
-            const hard = preview.entries[index].medical && ["require","avoid"].includes(key);
-            field("confirmation").hidden = !hard;
             const conflict = field("conflict");
             const matches = [];
             for (const [category, rows] of Object.entries(rules)) {
@@ -259,40 +272,54 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
                     if (type) matches.push({type,category,row});
                 }
             }
-            const signature = JSON.stringify([key, label, terms, matches, target?.id]);
+            const assignment = profiles?.destination(card, preview.entries[index],matches) ||
+                {added:[],independent:true,active:true};
+            const {target,added:owners,independent} = assignment;
+            const existing = matches[0]?.row;
+            const equivalent = matches.length===1 && matches[0].category===key &&
+                matches[0].type==="Similar rule" && sameDietaryTerms(terms,existing.terms);
+            const canLink = equivalent && (owners.length || assignment.changed);
+            const signature = JSON.stringify([key,label,terms,matches,owners.map(p=>p.id),independent]);
             const complete = label && terms.length && !medical(detect(label)) && terms.every(t=>!medical(detect(t)));
-            if (conflict.dataset.signature !== signature) {
-                conflict.dataset.signature = signature;
+            if (conflict.signature !== signature) {
+                const prior = field("resolution");
+                conflict.signature = signature;
                 field("confirm").checked = false;
                 field("transfer").checked = false;
                 conflict.replaceChildren();
                 if (!complete) conflict.textContent = "Enter a food label and matching terms without medical details.";
                 else if (matches.length) {
                     const choices = {"":"Choose how to resolve", keep:"Keep existing · ignore suggestion", replace:"Replace listed rules"};
-                    if (target && matches.length === 1 && matches[0].category === key &&
-                        matches[0].row.terms.length === terms.length && terms.every(t => matches[0].row.terms.includes(t)) &&
-                        !matches[0].row.owners.some(p => p.id === target.id))
-                        choices.link = "Link existing rule without duplicating it";
+                    if (canLink) choices.link = "Recommended · Link existing rule without duplicating it";
                     if (matches.length === 1 && matches[0].category === key && matches[0].type === "Similar rule"
-                        && terms.some(t => !matches[0].row.terms.includes(t)))
+                        && terms.some(t => !existing.terms.includes(t)) && !equivalent)
                         choices.merge = "Merge terms into existing rule";
+                    const unchanged = equivalent && !canLink && existing.label===label;
+                    if (unchanged) choices.unchanged = "Already in your rules · No change";
+                    const resolution = prior?.dataset.manual && prior.value==="keep" ? "keep" :
+                        canLink ? "link" : unchanged ? "unchanged" : "";
                     conflict.innerHTML = `<label>${matches.map(({type,category,row}) =>
                         escapeHtml(type+" with "+dietarySections[category][0]+" — "+row.label+
                             (row.owners?.length ? " · Affects "+row.owners.map(p=>p.name).join(", ") : ""))).join("<br>")}
-                        <select data-resolution>${options(choices,"")}</select></label>`;
+                        <select data-resolution>${options(choices,resolution)}</select></label>`;
+                    if (resolution==="keep") field("resolution").dataset.manual="true";
                 }
             }
             let action = field("resolution")?.value;
-            const existing = matches[0]?.row;
-            if (action === "replace" && matches.length === 1 && matches[0].category === key &&
-                    existing.label === label && JSON.stringify(existing.terms) === JSON.stringify(terms)) {
-                action = field("resolution")?.querySelector('[value="link"]') ? "link" : "unchanged";
-            }
+            if (action === "replace" && equivalent && existing.label===label)
+                action = canLink ? "link" : "unchanged";
             const transfer = action === "replace" && matches.some(({row})=>row.owners?.length);
             field("transfer-box").hidden = !transfer;
+            const hardType = k=>k==="require" || k==="avoid";
+            const hard = (hardType(key) && (assignment.sensitive || preview.entries[index].medical ||
+                action==="merge" || action==="replace" || action==="link" || assignment.changed)) ||
+                (action==="replace" && matches.some(m=>hardType(m.category)));
+            field("confirmation").hidden = !hard || action==="keep" || action==="unchanged";
             const merging = action === "merge";
             const combined = merging ? [...new Set([...existing.terms, ...terms])] : terms;
-            describeImpact(card, key, merging ? existing.label : label, complete ? combined : [], action, matches.length);
+            describeImpact(card, key, merging || action==="link" ? existing.label : label, complete ? combined : [], action, matches.length);
+            if (!assignment.active && action!=="keep") field("purpose").textContent =
+                "Inactive until you enable a linked profile or independent activation.";
             if (!selected) continue;
             selectedCount++;
             if (action === "keep" || action === "unchanged") {
@@ -317,15 +344,15 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
                 if (merging) existing.terms = combined;
                 existing.operation ||= merging ? "merged" : "linked";
                 existing.fromAI ||= fromAI;
-                if (target) existing.owners.push(target);
+                existing.owners.push(...owners);
+                if (existing.info) existing.info.independent=independent;
+                else existing.independent=independent;
             } else {
                 let replaced = 0;
-                let independent = !target && !transfer;
                 let info;
                 if (action === "replace") {
                     for (const {category,row} of matches) {
                         owners.push(...(row.owners || []));
-                        independent ||= Boolean(row.info?.independent || row.independent);
                         info ||= row.info;
                         replaced += row.replaced || (row.sourceIndex === undefined ? 0 : 1);
                         rules[category].splice(rules[category].indexOf(row),1);
@@ -333,7 +360,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
                 }
                 // Retain the original rule identity, including when it moves between categories.
                 if (info) info = {...info, independent};
-                rules[key].push({label, terms, info, owners, independent, fromAI, replaced, operation: replaced ? "replaced" : "added"});
+                rules[key].push({label, terms, info, owners, independent, fromAI, manual:preview.manual, replaced, operation: replaced ? "replaced" : "added"});
             }
         }
         showSummary(rules, selectedCount, cards.length, skipped, invalid);
@@ -359,11 +386,35 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             primary.disabled = !find("[data-consent]").checked;
         }
         if (mode === "review") {
-            if (el.matches("[data-destination-profile], [data-profile-name]"))
-                el.closest("[data-card]").querySelector("[data-store-profile]").checked = false;
-            if (el.matches("[data-resolution]")) el.closest("[data-card]").querySelector("[data-transfer]").checked = false;
-            if (el.matches("[data-category], [data-label], [data-terms], [data-selected], [data-resolution], [data-destination-profile], [data-profile-name]"))
-                el.closest("[data-card]").querySelector("[data-confirm]").checked = false;
+            const card = el.closest("[data-card]");
+            if (el.matches("[data-destination-profile], [data-profile-name], [data-also], [data-rule-independent]")) {
+                const independent = card.querySelector("[data-rule-independent]");
+                card.querySelector("[data-store-profile]").checked = false;
+                card.querySelector("[data-basis]").textContent = "Manually selected";
+                card.querySelector("[data-reason]").hidden = true;
+                if (el.matches("[data-destination-profile]")) {
+                    if (independent.dataset.manual==="independent") delete independent.dataset.manual;
+                    if (!el.value) {
+                        independent.checked=true;
+                        independent.dataset.manual="independent";
+                        for (const box of card.querySelectorAll("[data-also]")) box.checked=false;
+                    }
+                }
+                if (el===independent) independent.dataset.manual="true";
+                const picker = card.querySelector(".dp-picker");
+                overrides.set(assignmentKey(preview.suggestions[card.dataset.card]),{
+                    id:card.querySelector("[data-destination-profile]").value,
+                    name:card.querySelector("[data-profile-name]").value,
+                    kind:picker.dataset.kindName,
+                    additional:[...card.querySelectorAll("[data-also]:checked")].map(box=>box.dataset.also),
+                    independent:independent.checked, manual:independent.dataset.manual
+                });
+            }
+            if (el.matches("[data-resolution]")) {
+                el.dataset.manual="true";
+                card.querySelector("[data-transfer]").checked = false;
+            }
+            if (!el.matches("[data-confirm], [data-transfer], [data-store-profile]")) card.querySelector("[data-confirm]").checked = false;
             checkSelection();
         }
     });
@@ -392,6 +443,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
                 if (entries.length) questions(); else start();
                 break;
             case "generate": generate(); break;
+            case "manual": manualReview(); break;
             case "back": questions(); break;
             case "delete":
                 el.closest("[data-card]").remove();
