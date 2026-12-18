@@ -4,7 +4,74 @@
     const find = selector => panel.querySelector(selector);
     const all = selector => [...panel.querySelectorAll(selector)];
     const staged = new Map();
-    let rows, filter = 'All', busy = false;
+    const accepted = new Set();
+    const strategyInput = () => find('[name=strategy]');
+    const strategyName = () => strategyInput().selectedOptions[0].textContent.trim();
+    const costAdvice = {
+        lowest_viable: 'Prioritizes lower rates. Savings depend on your usage.',
+        recommended: 'Balances quality and cost. Total cost depends on your usage.',
+        highest_viable: 'Higher capability may increase operating costs.',
+    };
+    let rows, plans, expiry, retry, helpEvents, filter = 'All', busy = false, stale = false;
+
+    function preference(value) {
+        const key = 'aiPantry.modelStrategy.' + find('[data-model-plans]').dataset.preference;
+        try {
+            if (value) localStorage.setItem(key, value);
+            else return localStorage.getItem(key);
+        } catch {
+            // Preference storage can be disabled by the browser.
+        }
+    }
+
+    function selectPlan() {
+        const strategy = strategyInput().value;
+        const plan = plans[strategy];
+        for (const row of rows.values()) {
+            const {model, reason} = plan[row.key];
+            row.proposed = model;
+            row.select.dataset.proposed = model;
+            const cell = row.element.querySelector('.chatgpt-model-proposed');
+            cell.querySelector('code').textContent = model || 'No verified replacement available';
+            cell.querySelector('small').textContent = reason;
+        }
+        find('[data-summary-strategy]').textContent = strategyName();
+        find('[data-cost]').textContent = costAdvice[strategy] + ' Cost estimate unavailable.';
+        find('[data-cost]').classList.toggle('is-advisory', strategy === 'highest_viable');
+    }
+
+    function help(open) {
+        find('#modelStrategyHelp').hidden = !open;
+        find('[data-strategy-info]').setAttribute('aria-expanded', String(open));
+    }
+
+    function bindHelp() {
+        const info = find('[data-strategy-info]');
+        const group = info.parentElement;
+        let pinned = false;
+        info.addEventListener('pointerenter', event => {
+            if (event.pointerType !== 'touch') help(true);
+        });
+        group.addEventListener('pointerleave', () => {
+            if (!pinned && !info.matches(':focus-visible')) help(false);
+        });
+        info.addEventListener('focus', () => help(true));
+        info.addEventListener('blur', () => { pinned = false; help(false); });
+        info.addEventListener('click', () => { pinned = !pinned; help(pinned); });
+        document.addEventListener('pointerdown', event => {
+            if (!group.contains(event.target) && !find('#modelStrategyHelp').hidden) {
+                pinned = false;
+                help(false);
+            }
+        }, {signal: helpEvents.signal});
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !find('#modelStrategyHelp').hidden) {
+                pinned = false;
+                help(false);
+                event.stopPropagation();
+            }
+        }, {signal: helpEvents.signal});
+    }
 
     // Only explicit choices are submitted. Project any changes to inherited
     // features without turning the children into independent overrides.
@@ -21,9 +88,11 @@
         return staged.get(fallbackKey(row, staged)) || row.saved;
     }
 
-    function stage(row, value) {
+    function stage(row, value, proposal = false) {
         if (value === inherited(row)) staged.delete(row.key);
         else staged.set(row.key, value);
+        if (proposal && staged.has(row.key)) accepted.add(row.key);
+        else accepted.delete(row.key);
     }
 
     function options(row, selected) {
@@ -43,7 +112,7 @@
 
     function update(message = '') {
         const counts = {All: rows.size, Issues: 0};
-        let pending = 0, invalid = false, visible = 0, replacements = 0;
+        let pending = 0, invalid = false, visible = 0, replacements = 0, matches = 0;
         for (const row of rows.values()) {
             const {key, saved, element, proposed, select, checks} = row;
             const value = staged.get(key) || inherited(row);
@@ -55,7 +124,7 @@
             counts[check.status] = (counts[check.status] || 0) + 1;
             if (issue) counts.Issues++;
             if (change) pending++;
-            if (change && !check.selectable) invalid = true;
+            if (change && (!check.selectable || (accepted.has(key) && issue))) invalid = true;
             element.hidden = !(filter === 'All' || filter === check.status || (filter === 'Issues' && issue));
             if (!element.hidden) visible++;
             if (select.value !== value || !select.dataset.ready) {
@@ -72,11 +141,16 @@
             note.textContent = change ? (staged.has(key) ? 'Pending' : 'Pending via fallback') + ' · Saved as ' + saved : '';
             element.querySelector('[data-source]').textContent = 'Source: ' + (staged.has(key) ? 'pending override' : row.origin);
             const temperature = element.querySelector('[data-temperature]');
-            if (temperature) temperature.textContent = 'Temperature: ' + (value.startsWith('gpt-5') ? 'no' : 'yes');
+            if (temperature) temperature.textContent = 'Temperature: ' + (check.temperature ? 'yes' : 'no');
             const use = element.querySelector('.chatgpt-model-use-proposed-btn');
-            const valid = checks[proposed]?.status === 'Supported';
+            const strategyBadge = element.querySelector('[data-strategy-badge]');
+            strategyBadge.dataset.strategyBadge = stale ? 'stale' : strategyInput().value;
+            strategyBadge.textContent = stale ? 'Unverified' : strategyName();
+            const valid = !stale && checks[proposed]?.status === 'Supported';
             use.disabled = !valid || value === proposed;
-            use.textContent = !valid ? 'No replacement' : value === proposed ? '✓ Matches recommendation' : 'Use Proposed Model';
+            use.textContent = stale ? 'Refresh required' : !valid ? 'No replacement'
+                : value === proposed ? '✓ Matches Recommendation' : 'Use Proposed Model';
+            if (valid && value === proposed) matches++;
             if (!use.disabled) replacements++;
         }
         for (const button of all('[data-filter]')) {
@@ -84,16 +158,32 @@
             button.setAttribute('aria-pressed', String(name === filter));
             button.querySelector('b').textContent = counts[name] || 0;
         }
+        const totals = {evaluated: rows.size, changes: replacements, matches, missing: rows.size - replacements - matches};
+        for (const counter of all('[data-total]')) counter.textContent = totals[counter.dataset.total];
         find('[data-empty]').hidden = visible > 0;
         find('[data-bulk]').disabled = replacements === 0;
         for (const undo of all('[data-undo]')) undo.disabled = !staged.size;
-        for (const save of all('[value=save]')) save.disabled = !staged.size || invalid;
+        for (const save of all('[value=save]')) save.disabled = !staged.size || invalid || (stale && accepted.size > 0);
         const summary = pending ? pending + ' pending · ' + counts.Issues + ' remaining issues' : 'No pending changes';
         const guidance = invalid ? 'Review unsupported selections before saving.' : message;
         for (const output of all('[data-changes]')) output.textContent = [guidance, summary].filter(Boolean).join(' · ');
     }
 
-    function initialize(message) {
+    function initialize(message, selectedStrategy) {
+        const source = find('[data-model-plans]');
+        plans = JSON.parse(source.textContent);
+        const selected = selectedStrategy || preference();
+        if (Object.hasOwn(plans, selected)) strategyInput().value = selected;
+        stale = source.dataset.unverified === '1';
+        clearTimeout(expiry);
+        if (!stale) {
+            expiry = setTimeout(() => {
+                if (!busy) showFailure('Model information expired. Refresh to verify proposals.', 'check_health');
+            }, Math.max(0, Date.parse(source.dataset.validUntil) - Date.now()));
+        }
+        helpEvents?.abort();
+        helpEvents = new AbortController();
+        bindHelp();
         const profiles = JSON.parse(find('[data-model-health]').textContent);
         rows = new Map();
         for (const select of all('select[data-key]')) {
@@ -101,9 +191,14 @@
             const element = select.closest('tr');
             rows.set(key, {key, saved, proposed, select, element, origin, checks: profiles[profile],
                 fallbacks: JSON.parse(fallbacks), feature: element.querySelector('strong').textContent});
-            if (staged.get(key) === saved) staged.delete(key);
+            if (staged.get(key) === saved) {
+                staged.delete(key);
+                accepted.delete(key);
+            }
         }
+        selectPlan();
         update(message);
+        if (stale) showFailure('Unable to verify proposals. Check access and retry.', 'check_health');
     }
 
     function reviewCount() {
@@ -131,6 +226,8 @@
     }
 
     function review() {
+        find('[data-review-strategy]').textContent = strategyName();
+        find('[data-review-cost]').textContent = costAdvice[strategyInput().value];
         const list = find('[data-choices]');
         list.replaceChildren();
         for (const row of rows.values()) {
@@ -159,6 +256,11 @@
         if (target.matches('select[data-key]')) {
             stage(rows.get(target.dataset.key), target.value);
             update();
+        } else if (target.name === 'strategy') {
+            preference(target.value);
+            selectPlan();
+            update();
+            if (stale) requestAction('check_health');
         } else if (target.name === 'show_advanced_models') {
             for (const row of rows.values()) options(row, row.select.value);
         } else if (target.closest('[data-review]')) {
@@ -180,65 +282,105 @@
             update();
         } else if (button.matches('[data-undo]')) {
             staged.clear();
+            accepted.clear();
             update('Pending changes discarded');
         } else if (button.matches('.chatgpt-model-use-proposed-btn')) {
             const row = rows.get(button.closest('tr').querySelector('select').dataset.key);
-            stage(row, row.proposed);
+            stage(row, row.proposed, true);
             update();
-        } else if (button.matches('[data-bulk]')) review();
+        } else if (button.matches('[data-clear-all]')) {
+            const toggle = find('[data-select-all]');
+            toggle.checked = false;
+            toggle.dispatchEvent(new Event('change', {bubbles: true}));
+        } else if (button.matches('[data-retry]')) requestAction(retry);
+        else if (button.matches('[data-bulk]')) review();
         else if (button.matches('[data-cancel]')) find('[data-review]').close();
         else if (button.matches('[data-apply]')) {
             const selected = all('[data-choices] input:checked:enabled').map(box => rows.get(box.value));
             selected.sort((a, b) => a.fallbacks.length - b.fallbacks.length);
-            for (const row of selected) stage(row, row.proposed);
+            for (const row of selected) stage(row, row.proposed, true);
             find('[data-review]').close();
             update('Review before saving');
         }
     });
 
-    panel.addEventListener('submit', async event => {
+    function showFailure(message, action) {
+        retry = action;
+        if (action !== 'save') {
+            stale = true;
+            find('[data-review]').close();
+            clearTimeout(expiry);
+        }
+        const alert = find('[data-model-error]');
+        alert.querySelector('span').textContent = message;
+        alert.hidden = false;
+        update();
+    }
+
+    panel.addEventListener('submit', event => {
         event.preventDefault();
-        if (busy) return;
-        const form = event.target;
-        const action = event.submitter?.value;
-        if (!action) return;
+        if (event.submitter) requestAction(event.submitter.value);
+    });
+
+    async function requestAction(action) {
+        if (busy || !action) return;
+        const form = find('form');
         const saving = action === 'save';
+        if (saving && find('[value=save]').disabled) return;
+        const refreshing = action === 'refresh_recommendations';
+        const strategy = strategyInput().value;
         const data = new FormData();
         data.set('action', action);
+        data.set('strategy', strategy);
         if (find('[name=show_advanced_models]').checked) data.set('show_advanced_models', '1');
         if (saving) {
             for (const [key, value] of staged) {
                 data.set('model_' + key, value);
                 data.set('original_' + key, rows.get(key).saved);
+                if (accepted.has(key)) data.set('proposed_' + key, '1');
             }
         }
         busy = true;
         form.inert = true;
         form.setAttribute('aria-busy', 'true');
         find('[data-model-error]').hidden = true;
-        for (const output of all('[data-changes]')) output.textContent = saving ? 'Saving…' : 'Checking models…';
+        const progress = find('[data-progress]');
+        progress.textContent = saving ? 'Saving…' : refreshing ? 'Refreshing recommendations…' : 'Checking models…';
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 30000);
         try {
-            const response = await fetch(form.getAttribute('action'), {method: 'POST', headers: {'X-Model-Panel': '1'}, body: data});
+            const response = await fetch(form.getAttribute('action'), {
+                method: 'POST', headers: {'X-Model-Panel': '1'}, body: data, signal: controller.signal,
+            });
             const result = await response.json();
             if (!response.ok || !result.ok) throw new Error(result.errors?.join(' ') || result.error || 'Unable to update models.');
             const fresh = new DOMParser().parseFromString(result.html, 'text/html').querySelector('[data-chatgpt-models-panel]');
             if (!fresh) throw new Error('Unable to read model status. Reload to verify settings.');
-            if (saving) staged.clear();
+            if (!saving && result.unverified) {
+                const warning = fresh.querySelector('.chatgpt-model-message.warning');
+                throw new Error(warning?.textContent || 'Could not verify the model list.');
+            }
+            if (saving) {
+                staged.clear();
+                accepted.clear();
+            }
             panel.replaceChildren(...fresh.childNodes);
-            const refreshMessage = action.includes('mappings') ? 'Recommendations refreshed' : 'Models checked';
-            initialize(saving ? 'Models saved' : find('.chatgpt-model-message.warning') ? 'Check incomplete' : refreshMessage);
-            find('[value="' + action + '"]')?.focus({preventScroll: true});
+            initialize('', strategy);
+            find('[data-progress]').textContent = saving ? 'Models saved' : refreshing
+                ? 'Recommendations updated for ' + rows.size + ' features.' : 'Models checked';
+            find('button[value="' + action + '"]')?.focus({preventScroll: true});
         } catch (error) {
-            update();
-            const alert = find('[data-model-error]');
-            alert.textContent = error instanceof SyntaxError ? 'Unable to read the response. Check your session.' : error.message;
-            alert.hidden = false;
-            alert.scrollIntoView({block: 'nearest'});
+            const detail = error instanceof SyntaxError ? 'Check your session and try again.'
+                : error.name === 'AbortError' ? 'Request timed out.' : error.message;
+            showFailure(saving ? detail : 'Previous proposals are unverified. ' + detail, action);
+            find('[data-model-error]').scrollIntoView({block: 'nearest'});
         } finally {
+            clearTimeout(timer);
+            progress.textContent = '';
             form.inert = false;
             form.removeAttribute('aria-busy');
             busy = false;
         }
-    });
+    }
     initialize();
 })();

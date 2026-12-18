@@ -1,10 +1,10 @@
+import hashlib
 import json
 import os
 import re
 import sys
 import time
-from datetime import datetime
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from PushShoppingList.services import master_data_url_service
@@ -40,24 +40,28 @@ _APPLIED_MODEL_OVERRIDES_SIGNATURE = None
 OPENAI_MODEL_SETTINGS = (
     {
         "env_var": "OPENAI_MENU_MODEL",
+        "workload": "complex",
         "feature": "Import Recipe URLs (Menu)",
         "default_model": "gpt-5.5",
         "description": "Recipe URL imports and menu-driven text/document recipe extraction.",
     },
     {
         "env_var": "OPENAI_MENU_MODEL",
+        "workload": "complex",
         "feature": "Import Doc / Photo (Menu)",
         "default_model": "gpt-5.5",
         "description": "Uploaded documents and non-vision menu import extraction.",
     },
     {
         "env_var": "OPENAI_MENU_CLEANUP_MODEL",
+        "workload": "focused",
         "feature": "Menu Cleanup / Equipment",
         "default_model": "gpt-4o-mini",
         "description": "One-call menu item normalization plus likely equipment prediction before lightweight menu stubs are saved.",
     },
     {
         "env_var": "OPENAI_MENU_RECIPE_MODEL",
+        "workload": "complex",
         "feature": "Menu Recipe Generation (Full)",
         "default_model": "gpt-5.5",
         "description": "Full background enrichment that turns imported menu item stubs into detailed AI-inferred recipes.",
@@ -76,6 +80,7 @@ OPENAI_MODEL_SETTINGS = (
     },
     {
         "env_var": "OPENAI_VISION_MODEL",
+        "workload": "complex",
         "capability": "vision",
         "feature": "Image Vision",
         "default_model": "gpt-5.5",
@@ -95,6 +100,7 @@ OPENAI_MODEL_SETTINGS = (
     },
     {
         "env_var": "OPENAI_RECIPE_CATEGORY_MODEL",
+        "workload": "focused",
         "feature": "Recipe Categories",
         "default_model": "gpt-4o-mini",
         "description": "Cookbook/category suggestions for imported and edited recipes.",
@@ -125,6 +131,7 @@ OPENAI_MODEL_SETTINGS = (
     },
     {
         "env_var": "OPENAI_INGREDIENT_STORE_SECTION_MODEL",
+        "workload": "focused",
         "feature": "Ingredient Store-Section Review",
         "default_model": "gpt-4o-mini",
         "fallback_env_vars": ("OPENAI_INGREDIENT_REVIEW_MODEL", "OPENAI_RECIPE_MODEL"),
@@ -144,12 +151,14 @@ OPENAI_MODEL_SETTINGS = (
     },
     {
         "env_var": "OPENAI_ADDRESS_MODEL",
+        "workload": "focused",
         "feature": "Home Address",
         "default_model": "gpt-4o-mini",
         "description": "Address completion when local parsing needs help.",
     },
     {
         "env_var": "OPENAI_PING_TEXT_MODEL",
+        "workload": "focused",
         "capability": "text",
         "feature": "OpenAI Ping",
         "default_model": "gpt-4o-mini",
@@ -387,7 +396,8 @@ def openai_model_usage(env_var):
         )
     return rendered_usage
 
-# Recommendations are independent of the runtime defaults and saved overrides.
+# Legacy cookbook inference reads this mapping when no model is configured.
+# Admin previews never write the file or use it for strategy recommendations.
 DEFAULT_RECOMMENDED_MODEL_BY_ENV = {
     setting["env_var"]: {
         "image": health.IMAGE, "audio": health.AUDIO,
@@ -396,11 +406,6 @@ DEFAULT_RECOMMENDED_MODEL_BY_ENV = {
     } else health.MINI)
     for setting in OPENAI_MODEL_SETTINGS
 }
-LOWEST_VIABLE_MODEL_BY_ENV = {
-    key: health.MINI if value == health.FULL else value
-    for key, value in DEFAULT_RECOMMENDED_MODEL_BY_ENV.items()
-}
-
 DEFAULT_VISIBLE_MODEL_PREFIXES = (
     "gpt-",
     "o",
@@ -422,6 +427,7 @@ DEFAULT_EXCLUDED_MODEL_MARKERS = (
 )
 
 MODEL_GROUPS = (
+    ("GPT-6 Models", lambda model: model.startswith("gpt-6")),
     ("GPT-5 Models", lambda model: model.startswith("gpt-5")),
     ("GPT-4 Models", lambda model: model.startswith("gpt-4")),
     ("Reasoning Models", lambda model: re.match(r"^o\d", model) is not None),
@@ -444,7 +450,7 @@ def unique_model_settings():
 
 def supports_custom_temperature(model):
     normalized_model = str(model or "").strip().lower()
-    return not normalized_model.startswith("gpt-5")
+    return not normalized_model.startswith(("gpt-5", "gpt-6"))
 
 
 def normalize_model_name(value):
@@ -525,35 +531,6 @@ def load_openai_model_recommendation_cache():
     return payload if isinstance(payload, dict) else {}
 
 
-def save_openai_model_recommendation_cache(mappings):
-    clean_mappings = {
-        env_var: normalize_model_name(model)
-        for env_var, model in (mappings or {}).items()
-        if env_var in {setting["env_var"] for setting in unique_model_settings()}
-        and normalize_model_name(model)
-    }
-    payload = {
-        "mappings": clean_mappings,
-        "version": 2,
-        "last_refreshed": utc_timestamp(),
-        "total_count": len(clean_mappings),
-    }
-    MODEL_RECOMMENDATION_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    MODEL_RECOMMENDATION_CACHE_FILE.write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    return payload
-
-
-def refresh_openai_model_recommendations():
-    return save_openai_model_recommendation_cache(DEFAULT_RECOMMENDED_MODEL_BY_ENV)
-
-
-def refresh_lowest_viable_openai_model_recommendations():
-    return save_openai_model_recommendation_cache(LOWEST_VIABLE_MODEL_BY_ENV)
-
-
 def openai_model_recommendations():
     cache_payload = load_openai_model_recommendation_cache()
     if cache_payload.get("version") != 2:
@@ -589,13 +566,6 @@ def openai_model_recommendations():
             if normalize_model_name(mappings.get(env_var))
         ]),
     }
-
-
-def proposed_model_for_row(env_var, recommendations, checks, kind):
-    preferred = recommendations["mappings"].get(env_var)
-    if kind == "image":
-        preferred = health.IMAGE
-    return health.recommendation(kind, preferred, checks)
 
 
 def openai_model_cache_is_fresh(cache_payload):
@@ -917,42 +887,54 @@ def model_value_for_env(env_var, default_model=None):
         (candidate for candidate in unique_model_settings() if candidate["env_var"] == env_var),
         {},
     )
-    override = load_openai_model_overrides().get(env_var, "")
-    env_model = str(os.getenv(env_var, "")).strip()
-    if override:
-        if env_model != override:
-            os.environ[env_var] = override
-            refresh_openai_model_runtime_bindings()
-            return override, "admin override"
-        return override, "admin override"
+    model, source = _read_model(env_var, default_model, setting, load_openai_model_overrides())
+    if source == "admin override" and os.getenv(env_var) != model:
+        os.environ[env_var] = model
+        refresh_openai_model_runtime_bindings()
+    return model, source
 
+
+def _read_model(env_var, default_model, setting, overrides):
+    """Resolve saved and inherited assignments without touching runtime bindings."""
+    if overrides.get(env_var):
+        return overrides[env_var], "admin override"
+    env_model = str(os.getenv(env_var, "")).strip()
     if env_model:
         return env_model, "environment"
 
     for fallback_env_var in setting.get("fallback_env_vars", ()):
-        fallback_model = str(os.getenv(fallback_env_var, "")).strip()
+        fallback_model = overrides.get(fallback_env_var) or str(os.getenv(fallback_env_var, "")).strip()
         if fallback_model:
             return fallback_model, f"fallback: {fallback_env_var}"
 
     return default_model, "default"
 
 
-def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_refresh=False):
+def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_refresh=False,
+                                      strategy=health.DEFAULT_STRATEGY):
     from PushShoppingList.services.user_account_service import is_admin_user
 
     if not is_admin_user(user):
         return {"is_admin": False, "rows": [], "messages": [], "errors": []}
-    sync_openai_model_environment_from_overrides()
+    if strategy not in health.STRATEGIES:
+        raise ValueError("Unknown recommendation strategy.")
     overrides = load_openai_model_overrides()
-    recommendations = openai_model_recommendations()
     model_list = openai_model_list(force_refresh=force_refresh)
     available_models = model_list.get("models", [])
     profiles = {}
-    all_names = set(available_models) | set(recommendations["mappings"].values())
+    all_names = set(available_models)
     settings = unique_model_settings()
-    resolved = {setting["env_var"]: model_value_for_env(setting["env_var"], setting["default_model"])
+    resolved = {setting["env_var"]: _read_model(setting["env_var"], setting["default_model"], setting, overrides)
                 for setting in settings}
-    all_names.update(model for model, source in resolved.values())
+    all_names.update(model for model, _ in resolved.values())
+    # Share only the model catalog cache. Generate all previews from one
+    # health snapshot for instant switching, without stale mapping files.
+    plans = {name: {} for name in health.STRATEGIES}
+    now = datetime.now(timezone.utc)
+    valid_until = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    if model_list["last_refreshed"] and not model_list["warning"]:
+        refreshed = datetime.fromisoformat(model_list["last_refreshed"].replace("Z", "+00:00"))
+        valid_until = min(valid_until, refreshed.astimezone(timezone.utc) + timedelta(seconds=MODEL_LIST_CACHE_TTL_SECONDS))
     rows = []
     for setting in settings:
         feature_names = [
@@ -969,10 +951,17 @@ def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_re
         model, source = resolved[env]
         kind = health.profile(setting)
         if kind not in profiles:
-            profiles[kind] = {name: health.assess(name, kind, model_list) for name in sorted(all_names)}
+            profiles[kind] = {
+                name: {**health.assess(name, kind, model_list, now.date()),
+                       "temperature": supports_custom_temperature(name)}
+                for name in sorted(all_names)
+            }
         checks = profiles[kind]
         current = checks[model]
-        proposed_model, proposed_model_reason = proposed_model_for_row(env, recommendations, checks, kind)
+        for name, plan in plans.items():
+            candidate, reason = health.recommendation(setting, name, checks, model)
+            plan[env] = {"model": candidate, "reason": reason}
+        proposed = plans[strategy][env]
         choices = model_choices_for_row(
             [name for name in available_models if checks[name]["selectable"]
              and (show_advanced_models or not checks[name]["advanced"])],
@@ -989,8 +978,8 @@ def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_re
             "model_choices": [name for group in choices["groups"] for name in group["models"]],
             "selected_available": model in available_models,
             "unavailable_warning": "" if current["status"] == "Supported" else current["reason"],
-            "proposed_model": proposed_model,
-            "proposed_model_reason": proposed_model_reason,
+            "proposed_model": proposed["model"],
+            "proposed_model_reason": proposed["reason"],
             "source": source,
             "is_override": setting["env_var"] in overrides,
             "supports_temperature": supports_custom_temperature(model),
@@ -1013,10 +1002,13 @@ def chatgpt_models_dashboard_for_user(user, show_advanced_models=False, force_re
         "last_refreshed": model_list.get("last_refreshed", ""),
         "last_refreshed_display": model_list.get("last_refreshed_display", "Never"),
         "model_list_source": model_list.get("source", "Cached"),
-        "recommended_mapping_count": int(recommendations.get("total_count") or 0),
-        "last_mapping_refreshed": recommendations.get("last_refreshed", ""),
-        "last_mapping_refreshed_display": recommendations.get("last_refreshed_display", "Never"),
-        "mapping_source": recommendations.get("source", "Bundled"),
+        "strategies": health.STRATEGIES,
+        "strategy": strategy,
+        "plans": plans,
+        "preference_key": hashlib.sha256(str(user.get("user_id") or user.get("email", "")).encode()).hexdigest()[:24],
+        "valid_until": valid_until.isoformat(),
+        "recommendations_checked": format_model_cache_timestamp(now.isoformat()),
+        "unverified": bool(model_list["warning"]),
         "show_advanced_models": bool(show_advanced_models),
     }
 
@@ -1026,7 +1018,9 @@ def update_openai_model_settings_for_admin(user, form):
 
     if not is_admin_user(user):
         return {"ok": False, "errors": ["Admin access is required."]}
-    if (form or {}).get("action") not in (None, "", "save"):
+    if form.get("strategy", health.DEFAULT_STRATEGY) not in health.STRATEGIES:
+        return {"ok": False, "errors": ["Unknown recommendation strategy."]}
+    if form.get("action") not in (None, "", "save"):
         return {"ok": False, "errors": ["Review your selections and use Save Models."]}
 
     before = load_openai_model_overrides()
@@ -1039,7 +1033,7 @@ def update_openai_model_settings_for_admin(user, form):
         if key not in form:
             continue
         raw = str(form[key]).strip()
-        saved = model_value_for_env(env, setting["default_model"])[0]
+        saved = _read_model(env, setting["default_model"], setting, before)[0]
         # Unchanged invalid assignments may be fixed incrementally. Never turn
         # a displayed fallback, environment value or default into an override.
         if raw == saved:
@@ -1051,7 +1045,7 @@ def update_openai_model_settings_for_admin(user, form):
             errors.append(f"{setting['feature']} requires a valid model ID.")
             continue
         check = health.assess(raw, health.profile(setting), catalog)
-        if not check["selectable"]:
+        if not check["selectable"] or (form.get("proposed_" + env) == "1" and check["status"] != "Supported"):
             errors.append(f"{setting['feature']} — {check['status']}. {check['reason']}")
             continue
         changes[env] = raw

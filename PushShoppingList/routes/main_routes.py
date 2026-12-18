@@ -159,8 +159,7 @@ from PushShoppingList.services.store_settings_service import clean_store_setting
 from PushShoppingList.services.store_settings_service import load_store_settings
 from PushShoppingList.services.firebase_auth_service import firebase_web_config
 from PushShoppingList.services.openai_model_service import chatgpt_models_dashboard_for_user
-from PushShoppingList.services.openai_model_service import refresh_lowest_viable_openai_model_recommendations
-from PushShoppingList.services.openai_model_service import refresh_openai_model_recommendations
+from PushShoppingList.services.openai_model_health import DEFAULT_STRATEGY, STRATEGIES
 from PushShoppingList.services.openai_model_service import update_openai_model_settings_for_admin
 from PushShoppingList.services.openai_throttle_service import throttled_chat_completion
 from PushShoppingList.services.openai_usage_service import openai_usage_dashboard_for_user
@@ -3766,17 +3765,16 @@ def update_chatgpt_models_route():
 
     show_advanced_models = request.form.get("show_advanced_models") == "1"
     action = request.form.get("action")
+    strategy = request.form.get("strategy", DEFAULT_STRATEGY)
+    if strategy not in STRATEGIES:
+        return jsonify(ok=False, error="Unknown recommendation strategy."), 400
     panel_request = request.headers.get("X-Model-Panel") == "1"
     refresh_models = action in ("refresh_models", "check_health")
     errors = []
     if refresh_models:
         message = "Refreshing OpenAI model list."
-    elif action == "refresh_mappings":
-        refresh_openai_model_recommendations()
-        message = "Recommended model mappings refreshed."
-    elif action == "refresh_lowest_viable_mappings":
-        refresh_lowest_viable_openai_model_recommendations()
-        message = "Lowest viable model mappings refreshed."
+    elif action == "refresh_recommendations":
+        message = "Recommendations refreshed."
     else:
         result = update_openai_model_settings_for_admin(user, request.form)
         errors = result.get("errors", [])
@@ -3786,9 +3784,9 @@ def update_chatgpt_models_route():
         if errors:
             return jsonify(ok=False, errors=errors), 422
         dashboard = chatgpt_models_dashboard_for_user(
-            user, show_advanced_models=show_advanced_models, force_refresh=refresh_models
+            user, show_advanced_models=show_advanced_models, force_refresh=refresh_models, strategy=strategy
         )
-        return jsonify(ok=True, html=render_template(
+        return jsonify(ok=True, unverified=dashboard["unverified"], html=render_template(
             "sections/chatgpt_models.html", chatgpt_models_dashboard=dashboard
         ))
 

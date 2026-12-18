@@ -508,13 +508,14 @@ def test_chatgpt_models_live_inside_account_menu_panel():
     assert "optgroup label=\"{{ model_group.label }}\"" in models_template
     assert "Show Advanced Models" in models_template
     assert "Refresh Model List" in models_template
-    assert "Refresh Recommended Mappings" in models_template
-    assert "Refresh Lowest Viable Mappings" in models_template
-    assert 'value="refresh_lowest_viable_mappings"' in models_template
+    assert "Refresh Recommended Mappings" not in models_template
+    assert "Refresh Lowest Viable Mappings" not in models_template
+    assert 'value="refresh_recommendations"' in models_template
+    assert 'id="modelStrategy"' in models_template
+    assert 'data-model-plans' in models_template
     assert "Available Models:" in models_template
     assert "Last Refreshed:" in models_template
-    assert "Recommended Mappings:" in models_template
-    assert "Last Mapping Refresh:" in models_template
+    assert "Recommendations checked" in models_template
     assert "Source:" in models_template
     assert "<th scope=\"col\">Feature</th>" in models_template
     assert "<p>{{ row.description }}</p>" in models_template
@@ -535,22 +536,21 @@ def test_chatgpt_models_live_inside_account_menu_panel():
     assert "Open location" in models_template
     assert "type=\"text\"" not in models_template
     assert "account_panel=\"chatgpt_models\"" in route
-    assert "refresh_lowest_viable_mappings" in route
-    assert "refresh_openai_model_recommendations" in route
-    assert "refresh_mappings" in route
+    assert 'action == "refresh_recommendations"' in route
+    assert 'strategy not in STRATEGIES' in route
     assert "chatgpt_model_force_refresh" in route
     assert "OPENAI_MODEL_CHOICES" not in service
     assert "fetch_openai_models_from_api" in service
     assert "openai_model_list(force_refresh=force_refresh)" in service
     assert "openai_model_recommendations()" in service
-    assert "proposed_model_for_row" in service
+    assert "health.recommendation(" in service
     assert 'data-health="{{ row.health.status }}"' in models_template
     assert "Check Model Health" in models_template
-    assert "Apply Recommended Replacements" in models_template
+    assert "Apply Proposed Models" in models_template
     assert 'js/openai-models.js' in account_template
-    assert '"proposed_model": proposed_model' in service
-    assert '"proposed_model_reason": proposed_model_reason' in service
-    assert '"recommended_mapping_count": int(recommendations.get("total_count") or 0)' in service
+    assert '"proposed_model": proposed["model"]' in service
+    assert '"proposed_model_reason": proposed["reason"]' in service
+    assert '"plans": plans' in service
     assert '"model_groups": choices["groups"]' in service
     assert '"usage": openai_model_usage(setting["env_var"])' in service
     assert ".chatgpt-models-card" in css

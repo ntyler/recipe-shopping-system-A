@@ -79,12 +79,12 @@ def test_dashboard_always_includes_proposed_model_and_reason(monkeypatch, tmp_pa
 
     assert rows["OPENAI_MENU_MODEL"]["model"] == "gpt-5.5"
     assert rows["OPENAI_MENU_MODEL"]["proposed_model"] == "gpt-5.5"
-    assert "Full-size" in rows["OPENAI_MENU_MODEL"]["proposed_model_reason"]
+    assert "supported fit" in rows["OPENAI_MENU_MODEL"]["proposed_model_reason"]
     assert rows["OPENAI_RECIPE_MODEL"]["model"] == "gpt-4o-mini"
     assert rows["OPENAI_RECIPE_MODEL"]["proposed_model"] == "gpt-5.4-mini"
     assert "Lower-cost" in rows["OPENAI_RECIPE_MODEL"]["proposed_model_reason"]
-    assert dashboard["recommended_mapping_count"] == len(models.DEFAULT_RECOMMENDED_MODEL_BY_ENV)
-    assert dashboard["last_mapping_refreshed_display"] != ""
+    assert dashboard["strategy"] == "recommended"
+    assert dashboard["recommendations_checked"]
 
 
 def test_dashboard_includes_all_openai_model_environment_variables(monkeypatch, tmp_path):
@@ -99,9 +99,11 @@ def test_dashboard_includes_all_openai_model_environment_variables(monkeypatch, 
 
     assert row_env_vars == EXPECTED_OPENAI_MODEL_ENV_VARS
     assert set(models.DEFAULT_RECOMMENDED_MODEL_BY_ENV) == EXPECTED_OPENAI_MODEL_ENV_VARS
-    assert set(models.LOWEST_VIABLE_MODEL_BY_ENV) == EXPECTED_OPENAI_MODEL_ENV_VARS
     assert set(models.OPENAI_MODEL_USAGE_BY_ENV) == EXPECTED_OPENAI_MODEL_ENV_VARS
-    assert dashboard["recommended_mapping_count"] == len(EXPECTED_OPENAI_MODEL_ENV_VARS)
+    assert set(dashboard["plans"]) == {"lowest_viable", "recommended", "highest_viable"}
+    for plan in dashboard["plans"].values():
+        assert set(plan) == EXPECTED_OPENAI_MODEL_ENV_VARS
+        assert all(item["reason"] for item in plan.values())
 
     rows = {row["env_var"]: row for row in dashboard["rows"]}
     assert rows["OPENAI_MENU_MODEL"]["usage"] == {
@@ -288,21 +290,54 @@ def test_model_value_syncs_changed_override_file_without_restart(monkeypatch, tm
     assert rows["OPENAI_MENU_MODEL"]["source"] == "admin override"
 
 
-def test_lowest_viable_model_refresh_updates_recommended_mappings(monkeypatch, tmp_path):
-    configure_model_files(
-        monkeypatch,
-        tmp_path,
-        ["gpt-5.4-mini", "gpt-5.4-nano", "gpt-5.5"],
-    )
+def test_strategy_previews_use_one_catalog_without_writing_models(monkeypatch, tmp_path):
+    names = [health.FOCUSED, health.MINI, health.FULL, health.FLAGSHIP, health.IMAGE,
+             health.DETAIL_IMAGE, health.AUDIO, "unreviewed", "gpt-image-1-mini"]
+    configure_model_files(monkeypatch, tmp_path, names)
+    monkeypatch.setenv("OPENAI_STEP_IMAGE_MODEL", "gpt-image-1-mini")
+    monkeypatch.setattr(models, "fetch_openai_models_from_api", lambda: pytest.fail("Unexpected lookup"))
+    models.MODEL_RECOMMENDATION_CACHE_FILE.write_text("{}", encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    dashboard = models.chatgpt_models_dashboard_for_user(ADMIN_USER, strategy="lowest_viable")
+    plans = dashboard["plans"]
+    for row in dashboard["rows"]:
+        env = row["env_var"]
+        assert row["proposed_model"] == plans["lowest_viable"][env]["model"]
+        for plan in plans.values():
+            model = plan[env]["model"]
+            assert dashboard["health_profiles"][row["profile"]][model]["status"] == "Supported"
 
-    payload = models.refresh_lowest_viable_openai_model_recommendations()
-    dashboard = models.chatgpt_models_dashboard_for_user(ADMIN_USER)
-    rows = {row["env_var"]: row for row in dashboard["rows"]}
+    def picks(key):
+        return [plans[s]["OPENAI_" + key]["model"] for s in ("lowest_viable", "recommended", "highest_viable")]
 
-    assert payload["mappings"]["OPENAI_MENU_MODEL"] == "gpt-5.4-mini"
-    assert payload["mappings"]["OPENAI_RECIPE_MODEL"] == "gpt-5.4-mini"
-    assert rows["OPENAI_MENU_MODEL"]["proposed_model"] == "gpt-5.4-mini"
-    assert rows["OPENAI_RECIPE_MODEL"]["proposed_model"] == "gpt-5.4-mini"
+    assert picks("RECIPE_MODEL") == [health.FOCUSED, health.MINI, health.FLAGSHIP]
+    assert picks("MENU_MODEL") == [health.MINI, health.FULL, health.FLAGSHIP]
+    assert picks("TRANSCRIPTION_MODEL") == [health.AUDIO] * 3
+    for key in ("STEP_IMAGE_MODEL", "RECIPE_TITLE_IMAGE_MODEL", "PANTRY_IMAGE_MODEL"):
+        assert picks(key) == [health.IMAGE, health.IMAGE, health.DETAIL_IMAGE]
+    assert all(not models.supports_custom_temperature(name) for name in (health.FOCUSED, health.FLAGSHIP))
+    assert os.environ["OPENAI_STEP_IMAGE_MODEL"] == "gpt-image-1-mini"
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_strategies_never_use_ineligible_models_and_revalidate_on_save(monkeypatch, tmp_path):
+    names = [health.FOCUSED, health.IMAGE, health.DETAIL_IMAGE, "unreviewed"]
+    configure_model_files(monkeypatch, tmp_path, names)
+    monkeypatch.setenv("OPENAI_STEP_IMAGE_MODEL", "gpt-image-1-mini")
+    with pytest.raises(ValueError, match="strategy"):
+        models.chatgpt_models_dashboard_for_user(ADMIN_USER, strategy="invalid")
+    form = {"action": "save", "strategy": "invalid", "model_OPENAI_STEP_IMAGE_MODEL": health.IMAGE,
+            "proposed_OPENAI_STEP_IMAGE_MODEL": "1"}
+    assert not models.update_openai_model_settings_for_admin(ADMIN_USER, form)["ok"]
+    models.save_openai_model_cache(names, {**dict.fromkeys(names), health.IMAGE: "2099-01-01"})
+    form["strategy"] = "recommended"
+    assert not models.update_openai_model_settings_for_admin(ADMIN_USER, form)["ok"]
+    for plan in models.chatgpt_models_dashboard_for_user(ADMIN_USER)["plans"].values():
+        assert plan["OPENAI_STEP_IMAGE_MODEL"]["model"] == health.DETAIL_IMAGE
+        assert not plan["OPENAI_MENU_MODEL"]["model"]
+        assert not plan["OPENAI_TRANSCRIPTION_MODEL"]["model"]
+    assert not models.MODEL_OVERRIDES_FILE.exists()
+    assert not models.LOCAL_ENV_FILE.exists()
 
 
 def test_unavailable_active_model_stays_visible_with_warning(monkeypatch, tmp_path):

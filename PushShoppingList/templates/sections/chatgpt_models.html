@@ -23,12 +23,15 @@
     </div>
 
     <script type="application/json" data-model-health>{{ model_dashboard.get('health_profiles', {})|tojson }}</script>
+    <script type="application/json" data-model-plans
+            data-preference="{{ model_dashboard.preference_key }}"
+            data-valid-until="{{ model_dashboard.valid_until }}"
+            data-unverified="{{ '1' if model_dashboard.unverified else '0' }}">{{ model_dashboard.plans|tojson }}</script>
     <div class="chatgpt-model-status-banner">
         <span>Available Models: {{ model_dashboard.available_models_count }}</span>
         <span>Last Refreshed: {{ model_dashboard.last_refreshed_display }}</span>
-        <span>Recommended Mappings: {{ model_dashboard.recommended_mapping_count }}</span>
-        <span>Last Mapping Refresh: {{ model_dashboard.last_mapping_refreshed_display }}</span>
         <span>Source: {{ model_dashboard.model_list_source }}</span>
+        <span>Recommendations checked {{ model_dashboard.recommendations_checked }}</span>
     </div>
 
     {% if model_dashboard.messages %}
@@ -47,7 +50,10 @@
                 <strong>Model health</strong>
                 <p>Check access, compatibility and shutdown dates across all features. No content is generated.</p>
             </div>
-            <button type="submit" name="action" value="check_health">Check Model Health</button>
+            <div class="chatgpt-model-toolbar-actions">
+                <button type="submit" class="secondary chatgpt-model-refresh-btn" name="action" value="refresh_models">Refresh Model List</button>
+                <button type="submit" name="action" value="check_health">Check Model Health</button>
+            </div>
         </div>
         <div class="model-filters" role="group" aria-label="Filter by model health">
             {% for status in ['All', 'Issues'] + model_dashboard.get('statuses', [])|list %}
@@ -56,42 +62,61 @@
                 </button>
             {% endfor %}
         </div>
+        <div class="model-strategy">
+            <div class="strategy-selector">
+                <div class="strategy-heading">
+                    <label for="modelStrategy">Model Recommendation Strategy</label>
+                    <button type="button" aria-label="About recommendation strategies" aria-describedby="modelStrategyHelp"
+                            aria-expanded="false" data-strategy-info>i</button>
+                    <div id="modelStrategyHelp" role="tooltip" hidden>
+                        <strong>Lowest Viable</strong>
+                        Prioritizes low cost while meeting the needs of each feature.
+                        <strong>Recommended (Balanced)</strong>
+                        Balances quality, speed, reliability and cost. Favors suitable replacements for deprecated models.
+                        <strong>Highest Viable</strong>
+                        Prioritizes capability and quality. Costs may increase.
+                        <p>Changing strategies only updates proposals. Your settings change after you apply a selection and save.</p>
+                    </div>
+                </div>
+                <div class="strategy-controls">
+                    <select name="strategy" id="modelStrategy">
+                        {% for value, label in model_dashboard.strategies.items() %}
+                            <option value="{{ value }}" {% if value == model_dashboard.strategy %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                    <button type="submit" name="action" class="secondary chatgpt-model-refresh-btn"
+                            value="refresh_recommendations">Refresh Recommendations</button>
+                </div>
+            </div>
+            <div class="strategy-summary" aria-live="polite" aria-atomic="true">
+                <span class="sr-only" data-summary-strategy></span>
+                <div class="strategy-totals">
+                    <span><b data-total="evaluated"></b> Evaluated</span>
+                    <span><b data-total="changes"></b> Proposed changes</span>
+                    <span><b data-total="matches"></b> Already matched</span>
+                    <span><b data-total="missing"></b> No verified replacement</span>
+                </div>
+                <p data-cost></p>
+            </div>
+        </div>
+        <div class="model-feedback" role="alert" hidden data-model-error>
+            <span></span>
+            <button type="button" class="secondary" data-retry>Retry</button>
+        </div>
         <div class="chatgpt-model-toolbar">
             <label class="chatgpt-model-advanced-toggle">
-                <input type="checkbox"
-                       name="show_advanced_models"
-                       value="1"
+                <input type="checkbox" name="show_advanced_models" value="1"
                        {% if model_dashboard.show_advanced_models %}checked{% endif %}>
                 <span>Show Advanced Models</span>
             </label>
-            <div class="chatgpt-model-toolbar-actions">
-                <button type="submit"
-                        class="secondary chatgpt-model-refresh-btn"
-                        name="action"
-                        value="refresh_models">
-                    Refresh Model List
-                </button>
-                <button type="submit"
-                        class="secondary chatgpt-model-refresh-btn"
-                        name="action"
-                        value="refresh_mappings">
-                    Refresh Recommended Mappings
-                </button>
-                <button type="submit"
-                        class="secondary chatgpt-model-refresh-btn"
-                        name="action"
-                        value="refresh_lowest_viable_mappings">
-                    Refresh Lowest Viable Mappings
-                </button>
-            </div>
+            <span role="status" data-progress></span>
         </div>
         <div class="model-changes">
             <span role="status" data-changes></span>
-            <button type="button" class="secondary" data-bulk>Apply Recommended Replacements</button>
+            <button type="button" class="secondary" data-bulk>Apply Proposed Models</button>
             <button type="button" class="secondary" data-undo disabled>Undo Pending Changes</button>
             <button type="submit" name="action" value="save" class="chatgpt-model-save-btn">Save Models</button>
         </div>
-        <div role="alert" data-model-error hidden></div>
         <div class="chatgpt-model-table-wrap">
             <table class="chatgpt-model-table">
                 <thead>
@@ -147,7 +172,8 @@
                                 </div>
                             </td>
                             <td class="chatgpt-model-proposed">
-                                <code>{{ row.proposed_model or "No verified model" }}</code>
+                                <code>{{ row.proposed_model or "No verified replacement available" }}</code>
+                                <span data-strategy-badge>{{ model_dashboard.strategies[model_dashboard.strategy] }}</span>
                                 <small>Reason: {{ row.proposed_model_reason }}</small>
                                 <button type="button"
                                         {% if not row.proposed_model or row.model == row.proposed_model %}disabled{% endif %}
@@ -195,10 +221,14 @@
         </div>
     </form>
     <dialog data-review aria-labelledby="model-review-label">
-        <h3 id="model-review-label">Review recommended replacements</h3>
-        <p>Only features with issues are preselected. Review all features below, including those hidden by filters.
-           Changes take effect after Save Models. <a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noopener">Compare pricing ↗</a></p>
-        <label><input type="checkbox" data-select-all> Select all</label>
+        <h3 id="model-review-label">Review proposed models · <span data-review-strategy></span></h3>
+        <p>Features with health issues are preselected. This review includes rows hidden by filters.
+            Save Models makes the changes active. <span data-review-cost></span>
+            <a href="https://developers.openai.com/api/docs/pricing" target="_blank" rel="noopener">Compare pricing ↗</a></p>
+        <div class="model-selection-actions">
+            <label><input type="checkbox" data-select-all> Select All</label>
+            <button type="button" class="secondary" data-clear-all>Clear All</button>
+        </div>
         <div data-choices></div>
         <div class="model-changes">
             <button type="button" class="secondary" data-cancel>Cancel</button>

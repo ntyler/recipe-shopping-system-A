@@ -2604,7 +2604,7 @@ def api_debug_openai_ping():
         payload = {
             "model": model,
             "messages": [{"role": "user", "content": "Return the word OK."}],
-            "max_tokens": 8,
+            "max_completion_tokens": 8,
             "response_format": {"type": "text"},
         }
         if supports_custom_temperature(model):

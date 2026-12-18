@@ -11,6 +11,16 @@ IMAGE = "gpt-image-2.6-flare"
 AUDIO = "gpt-transcribe"
 MINI = "gpt-5.4-mini"
 FULL = "gpt-5.5"
+FOCUSED = "gpt-6-luna"
+FLAGSHIP = "gpt-6.3-astra"
+DETAIL_IMAGE = "gpt-image-2.6-sunburst"
+
+DEFAULT_STRATEGY = "recommended"
+STRATEGIES = {
+    "lowest_viable": "Lowest Viable",
+    DEFAULT_STRATEGY: "Recommended (Balanced)",
+    "highest_viable": "Highest Viable",
+}
 
 # Exact retirement notices for missing models and older SDKs. Reviewed 2026-12-17.
 # https://developers.openai.com/api/docs/deprecations
@@ -41,9 +51,9 @@ SNAPSHOTS = {
     "gpt-4o-mini-transcribe": ("2025-03-20", "2025-12-15"),
 }
 BASE_MODELS = {f"{name}-{stamp}": name for name, dates in SNAPSHOTS.items() for stamp in dates}
-IMAGES = (IMAGE, "gpt-image-2.6-sunburst", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2")
+IMAGES = (IMAGE, DETAIL_IMAGE, "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2")
 TRANSCRIPTION = (AUDIO, "whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe")
-CHAT = (MINI, FULL, "gpt-5.4", "gpt-5.2", "gpt-5.1", "gpt-5.4-nano", "gpt-4o-mini",
+CHAT = (FOCUSED, FLAGSHIP, MINI, FULL, "gpt-5.4", "gpt-5.2", "gpt-5.1", "gpt-5.4-nano", "gpt-4o-mini",
         "gpt-4o", "gpt-4.1", "gpt-4.1-mini")
 COMPATIBLE = {"image": IMAGES, "audio": TRANSCRIPTION, "vision": CHAT, "structured": CHAT, "text": CHAT}
 PURPOSE = {"image": "image generation", "audio": "file transcription", "vision": "image input",
@@ -94,22 +104,94 @@ def assess(model, kind, catalog, today=None):
             "shutdown": deadline.isoformat() if deadline else "", "days": days}
 
 
-def recommendation(kind, preferred, checks):
-    candidates = [preferred, *COMPATIBLE[kind], *sorted(BASE_MODELS)]
-    for model in candidates:
-        if checks.get(model, {}).get("status") != "Supported":
-            continue
-        base = BASE_MODELS.get(model, model)
-        if base == IMAGE:
-            reason = "Fast image previews with the Images API."
-        elif base == MINI:
-            reason = f"Lower-cost alternative to GPT-5.5 for {PURPOSE[kind]}."
-        elif base == FULL:
-            reason = f"Full-size model for {PURPOSE[kind]}. Costs more than GPT-5.4 mini."
+# Reviewed 2026-12-17 against https://developers.openai.com/api/docs/models/<id>
+# and https://developers.openai.com/api/docs/pricing. Policy preferences are
+# workload choices, not measured benchmarks. Only exact, reviewed families
+# participate. Lower standard text input AND output rates come first. All
+# have >=400k context, image input, structured output and Chat Completions.
+# Keep new, unpriced families out of the economy list until reviewed.
+ECONOMY = (FOCUSED, MINI, "gpt-5.2", "gpt-5.4", FULL, FLAGSHIP)
+QUALITY = (FLAGSHIP, FULL, "gpt-5.4", "gpt-5.2", MINI, FOCUSED)
+# The reviewed 2.5/2.6 families share token rates. Break ties in favor
+# of fast iteration for economy, detailed composition for quality.
+IMAGE_FAST = (IMAGE, "gpt-image-2.5-flare", DETAIL_IMAGE, "gpt-image-2.5-sunburst")
+IMAGE_DETAIL = (DETAIL_IMAGE, "gpt-image-2.5-sunburst", IMAGE, "gpt-image-2.5-flare")
+
+
+def ranked_families(setting, strategy):
+    kind = profile(setting)
+    if kind == "image":
+        return IMAGE_DETAIL if strategy == "highest_viable" else IMAGE_FAST
+    if kind == "audio":
+        # Only this reviewed model supports the file workflow without a shutdown.
+        return (AUDIO,)
+
+    workload = setting.get("workload", "standard")
+    if strategy == "lowest_viable":
+        order = ECONOMY
+    elif strategy == "highest_viable":
+        order = QUALITY
+    elif workload == "complex":
+        order = (FULL, "gpt-5.4", "gpt-5.2", MINI, FLAGSHIP)
+    elif workload == "focused":
+        order = ECONOMY
+    else:
+        order = (MINI, "gpt-5.4", "gpt-5.2", FULL, FLAGSHIP, FOCUSED)
+    # Reserve multi-item extraction, full recipe generation and detailed
+    # image understanding for models reviewed for more than focused tasks.
+    return tuple(key for key in order if workload != "complex" or key != FOCUSED)
+
+
+def recommendation(setting, strategy, checks, active_model):
+    """Compute one preview from this catalog, with no writes or provider calls."""
+    if strategy not in STRATEGIES:
+        raise ValueError("Unknown recommendation strategy.")
+    kind = profile(setting)
+    order = ranked_families(setting, strategy)
+    available = {name for name, check in checks.items()
+                 if check["status"] == "Supported" and BASE_MODELS.get(name, name) in COMPATIBLE[kind]}
+    # Prefer a stable alias within each family. A snapshot must pass its own
+    # lifecycle and access checks, independent of its parent alias.
+    for family in order:
+        model = family if family in available else max(
+            (key for key in available if BASE_MODELS.get(key) == family), default=""
+        )
+        if model:
+            break
+    else:
+        return "", f"No verified replacement available for {PURPOSE[kind]}."
+
+    workload = setting.get("workload", "standard")
+    if strategy == DEFAULT_STRATEGY and active_model in available:
+        # Keep an existing healthy fit, including a deliberately pinned snapshot.
+        active = BASE_MODELS.get(active_model, active_model)
+        fits = active == family or (kind in ("vision", "structured", "text") and (
+            (workload == "complex" and active in (FULL, "gpt-5.4", "gpt-5.2"))
+            or (workload == "focused" and active in (MINI, FOCUSED))
+        ))
+        if fits:
+            return active_model, f"Your saved model is a supported fit for {PURPOSE[kind]}."
+
+    if kind == "audio":
+        reason = "Supports file transcription with the current audio request format."
+    elif kind == "image":
+        if strategy == "lowest_viable":
+            reason = "Reviewed image models share token rates. Fast generation breaks the tie."
+        elif "sunburst" in family:
+            reason = "Prioritizes detailed composition and visual precision."
         else:
-            reason = f"Available for {PURPOSE[kind]} with no scheduled retirement."
-        return model, reason
-    return "", f"No verified replacement for {PURPOSE[kind]}."
+            reason = "Fast image generation for recipe and pantry previews."
+    elif strategy == "lowest_viable":
+        reason = f"Lowest reviewed input and output rates for this {PURPOSE[kind]} workload."
+    elif strategy == "highest_viable":
+        reason = f"Prioritizes capability for {PURPOSE[kind]}. May increase costs."
+    elif family == FOCUSED:
+        reason = "Efficient for focused tasks and high request volumes."
+    elif family == MINI:
+        reason = f"Lower-cost option for routine {PURPOSE[kind]}."
+    else:
+        reason = f"Full-size model for complex {PURPOSE[kind]}."
+    return model, reason
 
 
 class RetiredModelError(ValueError):
