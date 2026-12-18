@@ -1,4 +1,5 @@
 """The public catalog and private health conditions have separate permissions and lifetimes."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -154,7 +155,8 @@ def test_condition_picker(rules_app, client, monkeypatch, tmp_path, admin):
     if admin:
         monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
     script = Path(__file__).with_name("browser") / "condition_picker.cjs"
-    result = run_browser(rules_app, script.read_text(encoding="utf8"), {
+    # Avoid passing the browser suite through Windows' command line length limit.
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
         "screens": os.getenv("RULES_QA"), "admin": admin})
     assert result["errors"] == []
     if not admin:

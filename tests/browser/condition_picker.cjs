@@ -3,6 +3,158 @@ const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const {screens,admin}=JSON.parse(fs.readFileSync(0,"utf8"));
 
+async function checkDetails(tab) {
+    const row=tab.locator("tr[data-id=hc001]");
+    const modal=tab.locator("dialog[open]");
+    const field=k=>modal.locator("[name="+k+"]");
+    const action=k=>modal.locator("[data-"+k+"]");
+    const apply=modal.locator("[type=submit]");
+    const shot=async name=>{
+        if (screens) await tab.screenshot({path:screens+"/library-"+name+".png",animations:"disabled"});
+    };
+    async function open(section) {
+        await row.locator("[data-more]").click();
+        await tab.locator("#hcMore [data-details="+section+"]").click();
+        await modal.waitFor();
+    }
+    await tab.setViewportSize({width:1440,height:960});
+    await tab.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+    await tab.locator(".hc-records tr").filter({has:tab.locator('input[value="Celiac Disease"]')}).locator("[data-details]").click();
+    await modal.waitFor();
+    assert.equal(await action("fold").count(),1);
+    assert.ok(await action("toggle-all").isHidden());
+    await shot("celiac");
+    await action("close").click();
+    await open("description");
+    assert.equal(await action("fold").count(),2);
+    assert.equal(await modal.locator("[data-fold][aria-expanded=true]").count(),1);
+    assert.equal(await action("record-info").getAttribute("open"),null);
+    assert.ok(await field("name").evaluate(e=>e===document.activeElement));
+    assert.ok(await action("unsaved").isHidden());
+    for (const width of [1920,1440,1280,1024,768,390,360]) {
+        await tab.setViewportSize({width,height:width<=390?812:960});
+        for (const theme of ["dark","light"]) {
+            await tab.evaluate(t=>window.aiPantryTheme.setPreference(t),theme);
+            await tab.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+            for (const panel of ["condition","sources","info"]) {
+                if (width<=860) await action("tab="+panel).click();
+                const visible=action("panel="+panel);
+                assert.ok(await visible.isVisible(),width+" "+panel);
+                assert.ok(await visible.evaluate(e=>e.scrollWidth<=e.clientWidth+1),width+" "+panel+" overflow");
+                assert.ok(await modal.evaluate(el=>{
+                    const box=el.getBoundingClientRect(), body=el.querySelector(".hc-details").getBoundingClientRect();
+                    return box.left>=0 && box.right<=innerWidth+1 && box.top>=0 && box.bottom<=innerHeight+1 &&
+                        el.scrollWidth<=el.clientWidth+1 && el.querySelector("header").getBoundingClientRect().bottom<=body.top+1 &&
+                        el.querySelector("footer").getBoundingClientRect().top>=body.bottom-1;
+                }),"Dialog bounds at "+width);
+                if (width===390 && theme==="light" && panel!=="info") await shot("mobile-"+panel);
+            }
+            if (width===1440 && theme==="dark") await shot("desktop");
+        }
+    }
+    await action("tab=info").press("ArrowLeft");
+    assert.ok(await action("panel=sources").isVisible());
+    await action("add-ref").click();
+    assert.ok(await field("url").last().evaluate(e=>e===document.activeElement));
+    await field("url").last().fill("https://www.cdc.gov/");
+    await field("publisher").last().fill("A".repeat(100));
+    await field("title").last().fill("B".repeat(160));
+    assert.ok(await modal.locator(".hc-details").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.ok(await action("unsaved").isVisible());
+    tab.once("dialog",async popup=>popup.dismiss());
+    await action("close").click();
+    assert.ok(await modal.isVisible());
+    await action("tab=condition").click();
+    await field("description").fill("");
+    assert.ok(await apply.isDisabled());
+    assert.ok(await action("tab=condition").evaluate(e=>e.classList.contains("hc-invalid")));
+    await action("cancel-details").click();
+    assert.equal(await row.locator("[data-save]").count(),0);
+    await tab.setViewportSize({width:1440,height:960});
+    await tab.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+    const parent=row.locator("[name=name]");
+    await parent.fill("Prior draft");
+    await open("references");
+    assert.ok(await field("url").first().evaluate(e=>e===document.activeElement));
+    await field("name").fill("Canceled change");
+    const confirm=accept=>tab.once("dialog",async popup=>accept?popup.accept():popup.dismiss());
+    confirm(false);
+    await tab.keyboard.press("Escape");
+    assert.ok(await modal.isVisible());
+    confirm(true);
+    await tab.mouse.click(8,8);
+    await modal.waitFor({state:"hidden"});
+    assert.equal(await parent.inputValue(),"Prior draft");
+    await row.locator("[data-cancel]").click();
+    await open("description");
+    await action("toggle-all").click();
+    assert.ok(await field("url").last().isVisible());
+    await action("toggle-all").click();
+    assert.ok(await field("url").first().isHidden());
+    await action("fold").first().click();
+    const source=modal.locator(".hc-source").first();
+    await source.locator("[data-suggest]").click();
+    assert.equal(await field("publisher").first().inputValue(),"NIDDK");
+    await field("publisher").first().fill("Manual publisher");
+    await field("url").first().fill("https://www.cdc.gov/");
+    assert.equal(await field("publisher").first().inputValue(),"Manual publisher");
+    await field("url").first().fill(await field("url").last().inputValue());
+    assert.ok(await field("url").last().isVisible());
+    assert.ok(await apply.isDisabled());
+    await field("url").first().fill("https://www.cdc.gov/");
+    await field("ref-date").first().fill("2099-12-12");
+    assert.ok(await apply.isDisabled());
+    await field("ref-date").first().fill("2024-04-01");
+    await field("reviewed_at").fill("2099-12-12");
+    assert.ok(await apply.isDisabled());
+    await field("reviewed_at").fill("");
+    assert.ok(await apply.isEnabled());
+    await tab.context().grantPermissions(["clipboard-read","clipboard-write"],{origin:process.argv[2]});
+    await source.locator("[data-copy]").click();
+    await source.getByText("URL copied").waitFor();
+    assert.equal(await tab.evaluate(()=>navigator.clipboard.readText()),"https://www.cdc.gov/");
+    await source.locator("[data-options]").click();
+    confirm(false);
+    await action("menu-remove").click();
+    assert.equal(await action("fold").count(),2);
+    confirm(true);
+    await source.locator("[data-remove-ref]").click();
+    assert.equal(await action("fold").count(),1);
+    for (let i=0;i<5;i++) await action("add-ref").click();
+    assert.equal(await action("fold").count(),6);
+    assert.ok(await action("add-ref").isDisabled());
+    assert.ok(await action("ref-limit").isVisible());
+    await action("cancel-details").click();
+    await open("description");
+    await action("toggle-all").click();
+    await action("toggle-all").click();
+    await shot("collapsed");
+    await action("toggle-all").click();
+    await source.locator("[data-notes] summary").click();
+    await shot("expanded");
+    await field("category").fill("Diges");
+    await field("category").press("ArrowDown");
+    await field("category").press("Enter");
+    assert.equal(await field("category").inputValue(),"Digestive");
+    await field("kind").selectOption("Other");
+    await field("active").uncheck();
+    await modal.locator("[data-tags=aliases] [data-tag-add]").click();
+    await field("aliases").fill("I.B.S.");
+    assert.ok(await apply.isDisabled());
+    await field("aliases").press("Escape");
+    assert.ok(await modal.isVisible());
+    await modal.locator("[data-tags=abbreviations] [data-tag-add]").click();
+    await field("abbreviations").fill("DEM");
+    await field("abbreviations").press("Enter");
+    await apply.click();
+    assert.equal(await row.locator("[name=category]").inputValue(),"Digestive");
+    assert.ok(!await row.locator("[name=active]").isChecked());
+    assert.equal(await row.locator("[name=kind]").inputValue(),"Other");
+    assert.ok(await row.locator("[data-save]").isEnabled());
+    await row.locator("[data-cancel]").click();
+    await tab.setViewportSize({width:360,height:812});
+}
+
 async function checkRegistry(tab,name,menu) {
     const table=tab.locator(".hc-table"), rows=table.locator("tbody tr");
     const field=k=>tab.locator(".hc-filters [name="+k+"]");
@@ -116,16 +268,17 @@ async function checkRegistry(tab,name,menu) {
     await detail("description").fill("Example description");
     await detail("url").fill("https://nih.gov.example.com/bad");
     const apply=tab.locator("dialog [type=submit]");
-    await apply.click();
+    assert.ok(await apply.isDisabled());
     assert.match(await tab.locator("dialog [role=alert]").innerText(),/HTTPS/);
     await detail("url").fill("https://medlineplus.gov/");
     await detail("title").fill("Example reference");
     await detail("publisher").fill("Example publisher");
+    await tab.locator("dialog [data-notes] summary").click();
     await detail("notes").fill("Internal annotation");
     await detail("ref-date").fill("2024-01-02");
     await detail("reviewed_at").fill("2024-01-04");
     await click("add-ref");
-    await tab.locator("dialog fieldset button").last().click();
+    await tab.locator("dialog [data-remove-ref]").last().click();
     await apply.click();
     await name.fill("EXM");
     await menu.getByText(/No matches/).waitFor();
@@ -186,6 +339,18 @@ async function checkRegistry(tab,name,menu) {
     await tab.locator("#hcMore [data-details=description]").click();
     await apply.click();
     assert.equal(await saveButton.count(),0);
+    await row.locator("[data-details=references]").click();
+    await tab.locator("dialog [data-notes] summary").click();
+    for (const key of ["title","publisher","notes","ref-date"]) await detail(key).fill("");
+    await apply.click();
+    await save();
+    await tab.reload();
+    await field("query").fill("Alternative example");
+    await row.locator("[data-details=references]").click();
+    for (const key of ["title","publisher","notes","ref-date"]) assert.equal(await detail(key).inputValue(),"");
+    assert.equal(await detail("url").inputValue(),"https://medlineplus.gov/");
+    assert.equal(await detail("reviewed_at").inputValue(),"2024-01-04");
+    await click("close");
     await name.fill("ibs");
     await menu.getByRole("option",{name:/Irritable Bowel/}).waitFor();
 }
@@ -273,6 +438,7 @@ async function checkRegistry(tab,name,menu) {
             await tab.setViewportSize({width:360,height:812});
             await nav.getByText("Health Conditions Master Library",{exact:true}).click();
             await tab.locator(".hc-records [data-tag-add]").first().waitFor();
+            await checkDetails(tab);
             for (const width of [1920,1440,1280,768,390,360]) {
                 await tab.setViewportSize({width,height:width<=390?812:960});
                 for (const theme of ["dark","light"]) {

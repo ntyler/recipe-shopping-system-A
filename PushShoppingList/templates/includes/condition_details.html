@@ -1,0 +1,127 @@
+{% from "includes/app_shell_macros.html" import svg_icon %}
+<dialog class="hc-editor" aria-labelledby="libraryEdit">
+    <form autocomplete="off" novalidate>
+        <header>
+            <div class="hc-heading">
+                <div><h2 id="libraryEdit">New Health Condition</h2><span data-status></span></div>
+                <p>Health Conditions Master Library</p>
+            </div>
+            <button type="button" data-close aria-label="Close details">×</button>
+        </header>
+        <div class="hc-tabs" role="tablist" aria-label="Condition details">
+            {% for key, label in [('condition','Condition'),('sources','References'),('info','Record Info')] %}
+            <button type="button" role="tab" id="tab-{{ key }}" aria-controls="panel-{{ key }}" data-tab="{{ key }}">
+                {{ label }}{% if key == 'sources' %} <span data-count-refs></span>{% endif %}
+            </button>
+            {% endfor %}
+        </div>
+        <div class="hc-details">
+            <section id="panel-condition" data-panel="condition" aria-label="Condition information">
+                <h3>Condition information</h3>
+                <label>Health condition
+                    <input name="name" maxlength="80" required placeholder="Condition name">
+                </label>
+                <div class="hc-pair">
+                    <label>Category
+                        <input name="category" role="combobox" aria-expanded="false" aria-autocomplete="list"
+                               aria-controls="hcCategories" placeholder="Choose or type" maxlength="60" required>
+                    </label>
+                    <label>Condition type
+                        <select name="kind">{% for kind in kinds %}<option>{{ kind }}</option>{% endfor %}</select>
+                    </label>
+                </div>
+                <label>
+                    <span class="hc-summary">Educational description <span data-counter></span></span>
+                    <textarea name="description" maxlength="240" rows="4" required placeholder="Describe the condition in plain language"></textarea>
+                </label>
+                <div class="hc-tag-field">Aliases<div data-field="aliases"></div></div>
+                <div class="hc-tag-field">Abbreviations<div data-field="abbreviations"></div></div>
+                <div class="hc-pair">
+                    <label>Condition last reviewed<input type="date" name="reviewed_at"></label>
+                    <div class="hc-tag-field">Status
+                        <label class="hc-switch"><input name="active" role="switch" type="checkbox" aria-label="Active condition"><span></span></label>
+                    </div>
+                </div>
+                <p class="hc-issue" id="hcConditionError" data-condition-error></p>
+            </section>
+            <section id="panel-sources" data-panel="sources" aria-label="References">
+                <div class="hc-summary">
+                    <h3>References <span data-count-refs></span></h3>
+                    <button type="button" data-add-ref>{{ svg_icon("plus") }} Add Reference</button>
+                </div>
+                <div class="hc-summary hc-ref-tools">
+                    <details>
+                        <summary>Source requirements</summary>
+                        <p>Use up to six direct HTTPS links from NIH, MedlinePlus, CDC or FDA. Leave unknown review dates blank. Only enter public information.</p>
+                    </details>
+                    <button type="button" data-toggle-all hidden>Expand all</button>
+                </div>
+                <p data-ref-limit hidden>Maximum of six references reached.</p>
+                <div data-references></div>
+                <p data-ref-empty hidden>Add at least one trusted reference to continue.</p>
+            </section>
+            <section id="panel-info" data-panel="info" aria-label="Record information">
+                <details data-record-info>
+                    <summary>Record information</summary>
+                    <dl data-timestamps></dl>
+                </details>
+            </section>
+        </div>
+        <footer>
+            <div>
+                <strong data-unsaved hidden>Unsaved changes</strong>
+                <p role="alert"></p>
+                <p data-help>Apply changes to your draft, then save the row in the library.</p>
+            </div>
+            <div class="hc-actions">
+                <button type="button" data-cancel-details>Cancel</button>
+                <button type="submit" class="hc-primary">Apply Changes</button>
+            </div>
+        </footer>
+    </form>
+    <div class="hc-popup" data-ref-menu popover="auto" role="group" aria-label="Reference actions">
+        <button type="button" data-menu-copy>Copy URL</button>
+        <button type="button" data-menu-remove>Remove reference</button>
+    </div>
+    <template id="hcReference">
+        <article class="hc-source">
+            <div class="hc-source-head">
+                <button type="button" data-fold>
+                    {{ svg_icon("chevron-right") }}
+                    <span>
+                        <strong data-publisher></strong>
+                        <span data-source-title></span>
+                        <span class="hc-source-meta"><span data-domain></span><span data-review></span></span>
+                    </span>
+                </button>
+                <a data-open-ref target="_blank" rel="noopener noreferrer" aria-label="Open source in new tab" title="Open source">{{ svg_icon("external-link") }}</a>
+                <button type="button" data-options aria-label="Reference actions" aria-expanded="false">•••</button>
+            </div>
+            <div class="hc-source-fields">
+                <div>
+                    <label>Reference URL
+                        <input type="url" name="url" required maxlength="500" placeholder="https://" spellcheck="false">
+                    </label>
+                    <button type="button" data-copy title="Copy URL" aria-label="Copy URL">{{ svg_icon("image-copy") }}</button>
+                </div>
+                <label>Reference title<input name="title" maxlength="160" placeholder="Title as shown on the source page"></label>
+                <div class="hc-pair">
+                    <div>
+                        <label>Publisher or organization
+                            <input name="publisher" maxlength="100" placeholder="Publisher">
+                        </label>
+                        <button type="button" data-suggest hidden></button>
+                    </div>
+                    <label>Reference last reviewed<input type="date" name="ref-date"></label>
+                </div>
+                <details data-notes>
+                    <summary>Administrative notes <span></span></summary>
+                    <textarea name="notes" aria-label="Administrative notes" rows="3" maxlength="400" placeholder="Visible to library administrators only"></textarea>
+                </details>
+                <button type="button" data-remove-ref>{{ svg_icon("trash") }} Remove reference</button>
+            </div>
+            <p data-ref-error class="hc-issue"></p>
+            <p role="status"></p>
+        </article>
+    </template>
+</dialog>

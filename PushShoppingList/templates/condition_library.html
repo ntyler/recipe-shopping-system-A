@@ -81,29 +81,13 @@
         <button type="button" data-details="references">Manage References</button>
         <button type="button" data-details="info">View Record Information</button>
     </div>
-    <dialog aria-labelledby="libraryEdit">
-        <form autocomplete="off" novalidate>
-            <header><h2 id="libraryEdit">Condition details</h2><button type="button" data-close aria-label="Cancel details">×</button></header>
-            <div class="hc-details">
-                <label>Educational description<textarea name="description" maxlength="240" rows="3" required></textarea></label>
-                <label>Condition last reviewed (optional)<input type="date" name="reviewed_at"></label>
-                <div class="hc-summary"><h3>References</h3><button type="button" data-add-ref>＋ Add reference</button></div>
-                <p>Enter up to six direct HTTPS links from NIH, MedlinePlus, CDC or FDA. Leave unknown review dates blank.</p>
-                <div data-references></div>
-                <p data-timestamps tabindex="-1"></p>
-                <p>Use only public information. Never enter personal health details. Administrative notes are visible only to administrators.</p>
-            </div>
-            <footer><span role="alert"></span><div class="hc-actions">
-                <button type="button" data-cancel-details>Cancel</button>
-                <button type="submit" class="hc-primary">Apply Details</button>
-            </div></footer>
-        </form>
-    </dialog>
+    {% include "includes/condition_details.html" %}
 </section>
 <script type="application/json" id="libraryData">{{ library|tojson }}</script>
 {% endblock %}
 {% block app_scripts %}
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-picker.js', v=picker_js) }}"></script>
+<script src="{{ url_for('static', filename='js/condition-references.js', v=references_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-library.js', v=library_js) }}"></script>
 {% endblock %}

@@ -16,7 +16,8 @@
     const existing = id => data.records.find(row=>row.id===id);
     let current = 1, draft, original, busy = false, scan = "", categories, checks;
     const missing = value => !value?.trim();
-    const trusted = url => /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*(?:nih\.gov|medlineplus\.gov|cdc\.gov|fda\.gov)\/[\w./%~-]*$/i.test(url);
+    const trusted = url => /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*(?:nih\.gov|medlineplus\.gov|cdc\.gov|fda\.gov)\/[\w./%~-]*$/i.test(url) &&
+        URL.canParse(url);
     const needsReview = row => !row.reviewed_at || !row.references.length ||
         row.references.some(url=>!row.reference_details?.[url]?.reviewed_at);
 
@@ -229,6 +230,7 @@
         target.setAttribute("aria-describedby",error.id);
     }
     function sync() {
+        if (dialog.open) return refreshDetails();
         const changed=dirty();
         const failure=changed && validate();
         find("[data-error]").textContent="";
@@ -253,7 +255,7 @@
 
     function refreshChips(group, expanded=true) {
         const name=group.dataset.tags, row=group.closest("tr");
-        const record=row===editing?draft:existing(row.dataset.id);
+        const record=!row || row===editing?draft:existing(row.dataset.id);
         group.querySelector(".unit-master-alias-chip-list").innerHTML=chips(name,record[name],expanded);
     }
     function startTag(group,index) {
@@ -271,6 +273,14 @@
         if (parts.length) next.splice(index??next.length,index==null?0:1,...parts);
         draft[input.name]=next;
         sync();
+    }
+    function inputTag(el) {
+        updateTag();
+        if (el.value.endsWith(",")) {
+            const group=el.closest("[data-tags]");
+            finishTag();
+            startTag(group);
+        }
     }
     function finishTag(revert=false) {
         if (!tagSession) return;
@@ -366,115 +376,186 @@
         }
     };
 
-    function addReference(url="", info={}) {
-        const container = find("[data-references]");
-        const fieldset=document.createElement("fieldset");
-        fieldset.innerHTML=`<legend>Reference</legend>
-            <label>URL<input type="url" name="url" maxlength="500" required placeholder="https://" value="${attr(url)}"></label>
-            <label>Title<input name="title" maxlength="160" value="${attr(info.title||"")}"></label>
-            <label>Publisher or organization<input name="publisher" maxlength="100" value="${attr(info.publisher||"")}"></label>
-            <label>Reference last reviewed<input type="date" max="${today}" name="ref-date" value="${attr(info.reviewed_at||"")}"></label>
-            <label>Administrative notes<textarea name="notes" rows="2" maxlength="400">${esc(info.notes||"")}</textarea></label>
-            <div class="hc-actions">
-                <a target="_blank" rel="noopener noreferrer">Open reference ↗</a>
-                <button type="button">Remove reference</button>
-            </div>`;
-        const input=fieldset.querySelector("input"), link=fieldset.querySelector("a");
-        input.oninput=()=>{
-            const value=input.value.trim();
-            link.hidden=!trusted(value);
-            if (link.hidden) link.removeAttribute("href"); else link.href=value;
-        };
-        input.oninput();
-        fieldset.querySelector("button").onclick=()=>{
-            dialogChanged=true;
-            fieldset.remove();
-            find("[data-add-ref]").disabled=false;
-            find("[data-add-ref]").focus();
-        };
-        container.append(fieldset);
-        find("[data-add-ref]").disabled=container.children.length>=6;
-        return input;
-    }
+    // Edit a working copy. The existing table draft stays intact until Apply.
+    const inside=selector=>dialog.querySelector(selector);
+    const detail=name=>inside(`[name="${name}"]`);
+    const compact=window.matchMedia("(max-width: 860px)");
+    const tabs=[...dialog.querySelectorAll("[data-tab]")];
+    const refs=createConditionReferences(dialog,{trusted,validText,today,refresh:refreshDetails});
+    let openingDraft, openingValues, activeTab, backdropDown;
 
+    function selectTab(name) {
+        activeTab=name;
+        for (const tab of tabs) {
+            const selected=tab.dataset.tab===name;
+            tab.setAttribute("aria-selected",String(selected));
+            tab.tabIndex=selected?0:-1;
+            const panel=inside("#"+tab.getAttribute("aria-controls"));
+            panel.hidden=compact.matches && !selected;
+            if (compact.matches) panel.setAttribute("role","tabpanel");
+            else panel.removeAttribute("role");
+        }
+        if (compact.matches && name==="info") inside("[data-record-info]").open=true;
+        inside(".hc-details").scrollTop=0;
+    }
+    for (const [index,tab] of tabs.entries()) {
+        tab.onclick=()=>selectTab(tab.dataset.tab);
+        tab.onkeydown=e=>{
+            const next={ArrowRight:index+1,ArrowLeft:index-1,Home:0,End:tabs.length-1}[e.key];
+            if (next==null) return;
+            e.preventDefault();
+            const target=tabs[(next+tabs.length)%tabs.length];
+            target.focus();
+            target.click();
+        };
+    }
+    compact.onchange=()=>{
+        if (dialog.open) selectTab(document.activeElement.closest("[data-panel]")?.dataset.panel || activeTab);
+    };
+    function fitViewport() {
+        if (!window.visualViewport || !dialog.open) return;
+        const {height,offsetTop}=window.visualViewport;
+        dialog.style.setProperty("--hc-height",height+"px");
+        dialog.style.setProperty("--hc-top",offsetTop+"px");
+    }
+    window.visualViewport?.addEventListener("resize",fitViewport);
+    window.visualViewport?.addEventListener("scroll",fitViewport);
+
+    function refreshDetails() {
+        for (const name of ["name","category","kind","description"]) draft[name]=detail(name).value.trim();
+        draft.reviewed_at=detail("reviewed_at").value || null;
+        draft.active=detail("active").checked;
+        const {references,metadata,error}=refs.collect();
+        draft.references=references;
+        // Omitting this field tells the API to keep previous metadata, even after a clear.
+        draft.reference_details=metadata;
+        const status=draft.active?"Active":"Inactive";
+        inside("#libraryEdit").textContent=draft.id ? draft.name || "Edit Health Condition" : "New Health Condition";
+        inside("[data-status]").textContent=inside(".hc-switch span").textContent=status;
+        inside("[data-status]").dataset.active=String(draft.active);
+        inside("[data-counter]").textContent=detail("description").value.length+" / 240";
+        const info=[
+            ["Record ID",draft.id || "Assigned on save"],["Created",draft.created_at?.slice(0,10)],
+            ["Last modified",draft.updated_at?.slice(0,10)],["Condition last reviewed",draft.reviewed_at || "Not reviewed"],
+            ["References",String(references.length)],["Status",status]
+        ];
+        inside("[data-timestamps]").innerHTML=info.map(([label,value])=>
+            `<div><dt>${label}</dt><dd>${esc(value || "—")}</dd></div>`).join("");
+
+        const failure=validateCondition() ||
+            (!validText(draft.description,240) && ["description","Enter a plain text educational description."]) ||
+            (!detail("reviewed_at").validity.valid && ["reviewed_at","Choose a valid condition review date through today."]);
+        inside("#panel-condition").querySelectorAll("[aria-invalid]").forEach(el=>{
+            el.removeAttribute("aria-invalid");
+            el.removeAttribute("aria-describedby");
+        });
+        if (failure) {
+            const input=detail(failure[0]);
+            const target=input.closest("[data-tags]") || input;
+            target.setAttribute("aria-invalid","true");
+            target.setAttribute("aria-describedby","hcConditionError");
+        }
+        inside("[data-condition-error]").textContent=failure?.[1] || "";
+        inside("[data-tab=condition]").classList.toggle("hc-invalid",!!failure);
+        inside("[data-tab=sources]").classList.toggle("hc-invalid",!!error);
+        const message=inside("[role=alert]");
+        const problem=failure?.[1] || error;
+        if (message.textContent!==problem) message.textContent=problem;
+        inside("[type=submit]").disabled=!!(failure || error);
+        const values=editableValues(draft);
+        openingValues ??= values;
+        dialogChanged=openingValues!==values;
+        inside("[data-unsaved]").hidden=!dialogChanged;
+    }
     function openDetails(section) {
-        dialogChanged=false;
-        find("#libraryEdit").textContent=draft.name.trim() || "New Health Condition";
-        find("dialog [name=description]").value=draft.description || "";
-        const date=find("dialog [name=reviewed_at]");
-        date.value=draft.reviewed_at || "";
-        date.max=today;
-        const info=find("[data-timestamps]");
-        info.textContent=draft.id ?
-            `Record ID ${draft.id} · Created ${draft.created_at.slice(0,10)} · Updated ${draft.updated_at.slice(0,10)}`:
-            "A permanent record ID will be assigned on Save.";
-        find("[data-references]").replaceChildren();
-        for (const url of draft.references) addReference(url,draft.reference_details?.[url]);
-        if (!draft.references.length || section==="new-ref") addReference();
-        dialog.querySelectorAll("[aria-invalid]").forEach(el=>el.removeAttribute("aria-invalid"));
-        find("dialog [role=alert]").textContent="";
+        finishTag();
+        closePopup();
+        openingDraft=draft;
+        draft=structuredClone(openingDraft);
+        openingValues=null;
+        for (const name of ["name","category","kind","description","reviewed_at"]) detail(name).value=draft[name] || "";
+        detail("active").checked=draft.active;
+        detail("reviewed_at").max=today;
+        for (const name of ["aliases","abbreviations"]) inside(`[data-field="${name}"]`).innerHTML=tags(draft,name);
+        const url=refs.load(draft,section);
+        const info=inside("[data-record-info]");
+        info.open=section==="info";
+        selectTab(info.open?"info":section==="description"?"condition":"sources");
+        refreshDetails();
+        // A native modal makes external popovers inert, so host the shared picker here.
+        dialog.append(choices);
         dialog.showModal();
-        find(".hc-details").scrollTop=0;
-        const focus=section==="new-ref"?find("dialog fieldset:last-child [name=url]"):
-            section==="references"?find("dialog [name=url]"):
-            section==="info"?info:find(`dialog [name="${section}"]`);
-        focus.focus();
-        focus.scrollIntoView({block:"nearest"});
+        fitViewport();
+        inside(".hc-details").scrollTop=0;
+        const focus=info.open?info.querySelector("summary"):activeTab==="sources"?url:detail("name");
+        focus.focus({preventScroll:true});
+        (info.open?info:focus).scrollIntoView({block:"nearest"});
     }
-    function closeDetails() {
+    function closeDetails(apply=false) {
+        if (!apply) draft=openingDraft;
+        openingDraft=null;
         dialogChanged=false;
+        tagSession=null;
+        closePopup();
+        page.append(choices);
         dialog.close();
+        if (apply) {
+            const rowId=draft.id;
+            render();
+            if (editing) notify("Changes applied to draft. Save the row to update the library.");
+            (editing?.querySelector("[data-save]:enabled") || find(`tr[data-id="${rowId}"] [data-more]`))?.focus();
+        }
     }
-    dialog.oncancel=e=>{e.preventDefault();closeDetails();};
-    find("[data-close]").onclick=find("[data-cancel-details]").onclick=closeDetails;
-    find("[data-add-ref]").onclick=()=>addReference().focus();
-    find("dialog form").onsubmit=e=>{
+    function dismiss() {
+        if (!dialogChanged || window.confirm("Discard unsaved changes in this dialog?")) closeDetails();
+    }
+    function outside(e) {
+        if (e.target!==dialog) return false;
+        const rect=dialog.getBoundingClientRect();
+        return e.clientX<rect.left || e.clientX>rect.right || e.clientY<rect.top || e.clientY>rect.bottom;
+    }
+    dialog.onpointerdown=e=>{backdropDown=outside(e);};
+    dialog.oncancel=e=>{e.preventDefault();dismiss();};
+    inside("[data-close]").onclick=dismiss;
+    inside("[data-cancel-details]").onclick=()=>closeDetails();
+    inside("form").onsubmit=e=>{
         e.preventDefault();
-        const alert=find("dialog [role=alert]");
-        function fail(input,message) {
-            alert.textContent=message;
-            input.setAttribute("aria-invalid","true");
-            input.focus();
-        }
-        const description=find("dialog [name=description]"), date=find("dialog [name=reviewed_at]");
-        if (!validText(description.value,240)) return fail(description,"Enter an educational description.");
-        if (!date.validity.valid) return fail(date,"Choose a valid date through today.");
-        const details={}, urls=[];
-        for (const group of dialog.querySelectorAll("fieldset")) {
-            const input=name=>group.querySelector(`[name="${name}"]`);
-            const url=input("url").value.trim();
-            if (!trusted(url)) return fail(input("url"),"Use a direct HTTPS page from NIH, MedlinePlus, CDC or FDA.");
-            if (urls.includes(url)) return fail(input("url"),"Remove the duplicate URL.");
-            if (!input("ref-date").validity.valid) return fail(input("ref-date"),"Choose a valid reference review date through today.");
-            urls.push(url);
-            const info={title:input("title").value.trim(),publisher:input("publisher").value.trim(),
-                notes:input("notes").value.trim(),reviewed_at:input("ref-date").value || null};
-            for (const name of ["title","publisher","notes"]) {
-                if (info[name] && !validText(info[name],input(name).maxLength)) {
-                    return fail(input(name),"Use plain text here. Keep links in the URL field.");
-                }
-            }
-            if (Object.values(info).some(Boolean)) details[url]=info;
-        }
-        if (!urls.length) return fail(find("[data-add-ref]"),"Add at least one public reference.");
-        Object.assign(draft,{description:description.value.trim(),reviewed_at:date.value||null,references:urls});
-        if (Object.keys(details).length) draft.reference_details=details;
-        else delete draft.reference_details;
-        closeDetails();
-        find("[data-error]").textContent="";
-        render();
-        const target=editing?.querySelector("[data-save]:enabled") || editing?.querySelector("[name=name]");
-        target?.focus();
+        finishTag();
+        refreshDetails();
+        if (!inside("[type=submit]").disabled) closeDetails(true);
     };
     dialog.oninput=e=>{
-        dialogChanged=true;
-        e.target.removeAttribute("aria-invalid");
+        if (e.isComposing) return;
+        if (e.target===tagSession?.input) return inputTag(e.target);
+        if (e.target.name==="category") suggestCategories(e.target);
+        refreshDetails();
     };
+    dialog.addEventListener("focusout",e=>{
+        if (!dialog.open) return;
+        const input=e.target;
+        if (input===tagSession?.input) finishTag();
+        if (input.name==="category") {
+            closePopup();
+            input.value=categories.find(c=>key(c)===key(input.value)) || input.value.trim();
+            refreshDetails();
+        }
+    });
+    dialog.onclick=e=>{
+        if (backdropDown && outside(e)) return dismiss();
+        if (e.target.name==="category") suggestCategories(e.target,true);
+        const button=e.target.closest("[data-tags] button");
+        if (button) {
+            const group=button.closest("[data-tags]");
+            finishTag();
+            editTag(button,group);
+        }
+    };
+
     function validText(text,limit) {
         return key(text) && text.length<=limit && !/@|https?:|www\./i.test(text);
     }
 
-    function validate() {
+    function validateCondition() {
         if (!validText(draft.name,80)) return ["name","Enter a valid health condition name."];
         if (!validText(draft.category,60)) return ["category","Choose or enter a valid category."];
         const seen=new Set();
@@ -492,6 +573,10 @@
                 seen.add(word);
             }
         }
+    }
+    function validate() {
+        const failure=validateCondition();
+        if (failure) return failure;
         if (missing(draft.description)) return ["description","Use + to add a description and reference."];
         if (!draft.references.length || !draft.references.every(trusted)) return ["references","Add a valid public reference."];
     }
@@ -592,15 +677,7 @@
     body.oninput=e=>{
         const el=e.target;
         if (!el.name || e.isComposing) return;
-        if (el===tagSession?.input) {
-            updateTag();
-            if (el.value.endsWith(",")) {
-                const group=el.closest("[data-tags]");
-                finishTag();
-                startTag(group);
-            }
-            return;
-        }
+        if (el===tagSession?.input) return inputTag(el);
         update(el);
         if (el.name==="category" && el.closest("tr")===editing) suggestCategories(el);
     };
@@ -614,12 +691,16 @@
             if (el.value!==initialText || (el.closest("tr")===editing && el.value!==draft[el.name])) update(el);
         }
     });
-    body.onkeydown=e=>{
+    body.onkeydown=dialog.onkeydown=e=>{
         const el=e.target;
         if (e.isComposing || busy) return;
         if (el.name==="category" && ["ArrowDown","ArrowUp","Enter"].includes(e.key)) {
             e.preventDefault();
             return categoryKeys(el,e);
+        }
+        if (e.key==="Escape" && el===popupAnchor) {
+            e.preventDefault();
+            return closePopup();
         }
         if (!["Enter","Escape"].includes(e.key)) return;
         if (el===tagSession?.input) {
@@ -635,8 +716,8 @@
     };
     // A chip editor may collapse on blur. Keep the clicked button in place
     // until its action has been identified.
-    body.onmousedown=e=>{
-        if (tagSession && e.target.closest("button")) e.preventDefault();
+    body.onmousedown=dialog.onmousedown=e=>{
+        if (tagSession && e.target.closest(dialog.open?"[data-tags] button":"button")) e.preventDefault();
     };
     body.onclick=e=>{
         if (busy) return;
@@ -646,12 +727,7 @@
             return;
         }
         const group=button.closest("[data-tags]");
-        if (button.hasAttribute("data-expand")) {
-            const expanded=button.getAttribute("aria-expanded")!=="true";
-            refreshChips(group,expanded);
-            group.querySelector("[data-expand]")?.focus({preventScroll:true});
-            return;
-        }
+        if (button.hasAttribute("data-expand")) return editTag(button,group);
         finishTag();
         if (button.hasAttribute("data-cancel")) return cancel();
         if (button.hasAttribute("data-save")) return save();
@@ -661,15 +737,22 @@
             more.querySelector("button").focus({preventScroll:true});
         } else if (button.dataset.details) openDetails(button.dataset.details);
         else if (button.hasAttribute("data-new-ref")) openDetails("new-ref");
-        else if (group) {
-            if (button.hasAttribute("data-tag-remove")) {
-                draft[group.dataset.tags].splice(Number(button.dataset.tagRemove),1);
-                refreshChips(group);
-                sync();
-                group.querySelector("[data-tag-add]").focus({preventScroll:true});
-            } else startTag(group,button.hasAttribute("data-tag-edit")?Number(button.dataset.tagEdit):undefined);
-        }
+        else if (group) editTag(button,group);
     };
+    function editTag(button,group) {
+        if (button.hasAttribute("data-expand")) {
+            const expanded=button.getAttribute("aria-expanded")!=="true";
+            refreshChips(group,expanded);
+            group.querySelector("[data-expand]")?.focus({preventScroll:true});
+            return;
+        }
+        if (button.hasAttribute("data-tag-remove")) {
+            draft[group.dataset.tags].splice(Number(button.dataset.tagRemove),1);
+            refreshChips(group);
+            sync();
+            group.querySelector("[data-tag-add]").focus({preventScroll:true});
+        } else startTag(group,button.hasAttribute("data-tag-edit")?Number(button.dataset.tagEdit):undefined);
+    }
     window.addEventListener("beforeunload",e=>{
         if (!dirty() && !dialogChanged) return;
         e.preventDefault();
