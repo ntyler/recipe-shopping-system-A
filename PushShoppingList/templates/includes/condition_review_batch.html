@@ -8,12 +8,19 @@
         <label>Review mode
             <select data-mode>
                 <option value="complete">Complete review</option>
+                <option value="resolve">Resolve Verification Gaps</option>
                 <option value="metadata">Metadata only · No AI charge</option>
                 <option value="content">Content validation only</option>
             </select>
         </label>
         <label>Review scope
             <select data-scope>
+                <option value="unverified" hidden>All unverified conditions</option>
+                <option value="partial" hidden>Partially verified conditions</option>
+                <option value="insufficient" hidden>Insufficient evidence</option>
+                <option value="technical" hidden>Verification errors</option>
+                <option value="missing" hidden>Conditions with missing references</option>
+                <option value="older" hidden>Conditions using outdated validation rules</option>
                 <option value="none">All unreviewed references</option>
                 <option value="selected">Selected health conditions</option>
                 <option value="missing_metadata">Missing any metadata</option>
@@ -28,11 +35,32 @@
             </select>
         </label>
         <div data-select-conditions hidden></div>
+        <fieldset data-gap-options hidden>
+            <legend>Resolution options</legend>
+            <label class="hc-check"><input type="checkbox" name="evidence_only">Recheck saved evidence only · Free</label>
+            <div class="hc-gap-limits">
+                <label>Candidate articles per condition<select name="searches">
+                    <option value="">Use settings</option><option>1</option><option>2</option><option>3</option>
+                </select></label>
+                <label>AI attempts per article<select name="attempts">
+                    <option value="">Use settings</option><option>1</option><option>2</option>
+                </select></label>
+                <label>Batch limit in USD<input type="number" name="batchUsd" step="0.01" min="0.01" max="10000" placeholder="Optional"></label>
+            </div>
+            <label class="hc-check"><input type="checkbox" name="recheck" checked>Reevaluate outdated results</label>
+            <label class="hc-check"><input type="checkbox" name="preserve" checked>Preserve verified findings</label>
+            <label class="hc-check"><input type="checkbox" name="discover" checked>Find supporting references</label>
+            <label class="hc-check"><input type="checkbox" name="descriptions" checked>Suggest evidence-supported descriptions</label>
+            <label class="hc-check"><input type="checkbox" name="reuse" checked>Recheck earlier suggestions</label>
+            <label class="hc-check"><input type="checkbox" checked disabled>Require administrator approval for changes</label>
+            <small>Model and attempt limits come from AI Model Management. A dollar limit pauses calls when pricing is unavailable.</small>
+        </fieldset>
         <div class="hc-summary">
             <div data-estimate aria-live="polite"></div>
             <button type="button" class="hc-primary" data-start disabled>Start Review</button>
         </div>
         <section data-progress hidden aria-live="polite"></section>
+        <div data-background hidden><button type="button">Close and continue in background</button></div>
         <details data-monitor>
             <summary>Automatic monitoring <span data-enabled></span></summary>
             <form class="hc-monitor" autocomplete="off">

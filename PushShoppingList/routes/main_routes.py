@@ -1860,6 +1860,7 @@ def master_health_conditions():
         reviews_js=static_asset_version("js/condition-reviews.js"),
         combined_js=static_asset_version("js/condition-combined.js"),
         batch_js=static_asset_version("js/condition-review-batch.js"),
+        gaps_js=static_asset_version("js/condition-gaps.js"),
         reviews_css=static_asset_version("css/condition-reviews.css"),
         alias_js=static_asset_version("js/master-data-alias-editor.js"),
         picker_js=static_asset_version("js/condition-picker.js"),

@@ -124,7 +124,7 @@ def related_links(url, links):
     """Keep one hop of topic-specific article links. Never treat link text as evidence."""
     origin = urlsplit(url)
     sections = ("definition", "facts", "overview", "symptoms", "causes", "diagnosis",
-                "treatment", "eating", "diet", "nutrition")
+                "treatment", "eating", "diet", "nutrition", "allergy", "allergies")
     found = []
     for target, label in links.items():
         dest = urlsplit(target)
@@ -144,7 +144,7 @@ def _index_links(url, body):
     soup = _soup(body)
     main = soup.find("main") or soup.find("article") or soup
     links = {}
-    for anchor in main.find_all("a", href=True, limit=1200):
+    for anchor in main.find_all("a", href=True, limit=4000):
         try:
             target = library._url(urljoin(url, anchor["href"].split("#")[0]))
         except ValueError:
@@ -388,8 +388,9 @@ def extract(url, body):
     text = " ".join(main.get_text(" ", strip=True).split())
     detected = _metadata(soup, main, host, structured)
     title = detected.get("title", {}).get("value", "")
-    if not text or any(re.search(r"^(access denied|just a moment|page not found|captcha)", part, re.I)
-                       for part in (title, text)):
+    if not text or any(re.search(r"^(access denied|just a moment|page not found|captcha|checking your browser|"
+                                 r"verify (?:that )?you(?:'re| are) human|security check|robot check|recaptcha|"
+                                 r"enable javascript and cookies)", part, re.I) for part in (title, text)):
         raise ReviewError("No readable article found. Check the link or choose a direct article.")
     reviewed = detected.get("source_date", {})
     blocks, truncated = _passages(main, title)
@@ -405,7 +406,12 @@ def extract(url, body):
             candidate = _clean(node.get_text(" ", strip=True), "title")
             if candidate and candidate not in candidates and candidate in text[:TEXT_LIMIT]:
                 candidates.append(candidate)
+    # Lists of links are useful for discovery, but cannot establish clinical claims.
+    navigation_only = bool(main.find("a")) and not any(
+        node.strip() for node in main.find_all(string=True) if not isinstance(node, Comment)
+        and not node.find_parent(["a", *HEADINGS]) and re.search(r"\w", node))
     return dict(url=url, title=title, publisher=detected["publisher"]["value"], host=host, detected=detected,
+                navigation_only=navigation_only,
                 source_date=reviewed.get("value", ""), date_evidence=reviewed.get("evidence", ""),
                 title_candidates=candidates, text=text[:TEXT_LIMIT], truncated=truncated or len(text) > TEXT_LIMIT,
                 source_hash=digest, passages=passages)

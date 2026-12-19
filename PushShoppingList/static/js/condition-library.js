@@ -15,7 +15,7 @@
     const compare = (a,b) => a.name.localeCompare(b.name, undefined, {sensitivity:"base"});
     const existing = id => data.records.find(row=>row.id===id);
     const reviewEntries=row=>Object.values(data.reviews[row.id] || {});
-    const matchesReview=(row,code)=>Object.hasOwn(combinedLabels,code) ? data.combined?.[row.id]===code :
+    const matchesReview=(row,code)=>Object.hasOwn(combinedLabels,code) ? (data.combined?.[row.id] || "none")===code :
         reviewEntries(row).some(entry=>entry.flags.includes(code));
     function reviewLabel(row) {
         if (row===draft && dirty()) return '<button type="button" class="hc-review-label" data-open-combined>Draft · View assessment</button>';
@@ -42,6 +42,7 @@
             if (!statuses) throw new Error("Review status unavailable.");
             data.reviews=statuses;
             data.combined=combined;
+            gaps.refresh();
             if (field("review").value && !find('dialog[open]') && !busy && !dirty() && !popupAnchor &&
                 !body.contains(document.activeElement) && !namesPanel.matches(":popover-open")) render();
             else for (const row of body.rows) {
@@ -51,6 +52,21 @@
         } catch { notify("Reload the library to see updated review statuses."); }
     }
     createReviewBatch(page,data,refreshReviews);
+    const gaps=createGapQueue(page,data,code=>{
+        filters.reset();
+        scan="";
+        field("review").value=code;
+        filter();
+    },(id,changes)=>{
+        if (busy || dirty()) throw new Error("Save or cancel your current row before opening another draft.");
+        filters.reset();
+        scan="";
+        render(id);
+        const row=[...body.rows].find(el=>el.dataset.id===id);
+        if (!row || !begin(row)) throw new Error("Reload the library before opening this entry.");
+        find(".hc-queue").close();
+        openDetails("combined",changes);
+    });
     let current = 1, draft, original, busy = false, scan = "", checks;
     const missing = value => !value?.trim();
     const trusted = url => /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*(?:nih\.gov|medlineplus\.gov|cdc\.gov|fda\.gov)\/[\w./%~-]*$/i.test(url) &&
@@ -614,12 +630,13 @@
         inside("[data-unsaved]").hidden=!dialogChanged;
         reviews.refresh();
     }
-    function openDetails(section) {
+    function openDetails(section,changes) {
         namesEditor.close();
         closePopup();
         openingDraft=draft;
         draft=structuredClone(openingDraft);
-        openingSnapshot=null;
+        openingSnapshot=changes?structuredClone(openingDraft):null;
+        if (changes) Object.assign(draft,structuredClone(changes));
         registryChanged=false;
         for (const name of ["name","category","kind","description","reviewed_at"]) detail(name).value=draft[name] || "";
         detail("reviewed_at").max=today;
@@ -886,6 +903,7 @@
         audit();
         if (data.selected && !existing(data.selected)?.active) field("status").value="inactive";
         render(data.selected);
+        gaps.refresh();
         if (data.selected) {
             const selected=find(`tr[data-id="${data.selected}"]`);
             begin(selected);

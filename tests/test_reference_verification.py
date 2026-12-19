@@ -139,7 +139,7 @@ def test_limits_and_model_routing(kidney, admin, monkeypatch):
     default = settings().json
     assert default["settings"] == policy.DEFAULTS
     values = dict(default["settings"], secondary="secondary-model", escalate=True, automatic=True)
-    for change in [dict(secondary="invalid"), dict(attempts=1), dict(attempts=True), dict(searches=3)]:
+    for change in [dict(secondary="invalid"), dict(attempts=1), dict(attempts=True), dict(searches=4)]:
         assert settings(settings=dict(values, **change), revision=default["revision"]).status_code == 400
     saved = settings(settings=values, revision=default["revision"]).json
     assert settings(settings=values, revision=default["revision"]).status_code == 409

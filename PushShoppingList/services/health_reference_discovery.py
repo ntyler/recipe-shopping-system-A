@@ -11,7 +11,7 @@ from PushShoppingList.services import health_reference_combined as combined, hea
 from PushShoppingList.services import health_reference_reconciliation as reconciliation
 from PushShoppingList.services import health_reference_policy as policy
 
-MAX_CANDIDATES = 2
+MAX_CANDIDATES = 3
 LIFETIME = 1800
 
 
@@ -64,25 +64,42 @@ def _preview(context, action):
                 token=library.revision([context["scope"], action, count, estimate]))
 
 
-def _search(row, context):
+def _search(row, context, checkpoint=None):
     assessment = context["assessment"]
     excluded = set(row["references"]) | {s.get("destination") for s in assessment["sources"]}
+    excluded.update(context.get("exclude", ()))
     pool = dict.fromkeys(context["urls"] + context["linked"], "")
     failures = 0
     for url in context["refresh"]:
+        if checkpoint:
+            checkpoint()
         try:
             pool.update(dict.fromkeys(source.fetch(url).get("related_links", []), ""))
         except source.ReviewError:
             failures += 1
-    for index in context["indexes"]:
-        try:
-            pool.update(source.fetch(index, include_links=True)["links"])
-        except source.ReviewError:
+    def add_index(index):
+        nonlocal failures
+        cache = context.get("index_links", {})
+        if checkpoint:
+            checkpoint()
+        if index not in cache:
+            try:
+                cache[index] = source.fetch(index, include_links=True)["links"]
+            except source.ReviewError:
+                cache[index] = None
+        if cache[index] is None:
             failures += 1
+        else:
+            pool.update(cache[index])
+        excluded.add(index)
+
+    for index in context["indexes"]:
+        add_index(index)
     terms = " ".join([row["name"], *row["aliases"], *row["abbreviations"]])
     # Publisher slugs typically collapse possessives ("Crohn’s" -> "crohns").
     keywords = set(re.findall(r"\w+", re.sub(r"['’]", "", terms.lower())))
     keywords -= {"and", "of", "the", "disease", "disorder", "syndrome"}
+    trigger = ai.evidence._trigger(row)
     missing = {w.lower() for c in assessment["unresolved"] for w in re.findall(r"\w+", c["claim"])
                if len(w) > 3}
     fields = {gap["field"] for gap in assessment["unresolved"]}
@@ -93,21 +110,34 @@ def _search(row, context):
         missing.update(("diagnosis", "criteria", "evaluation", "duration"))
 
     def score(url):
-        words = set(re.findall(r"\w+", (urlsplit(url).path + " " + pool[url]).lower()))
+        label = re.sub(r"['’]", "", (urlsplit(url).path + " " + pool[url]).lower().replace("-", " "))
+        words = set(re.findall(r"\w+", label))
+        if trigger and not trigger.search(label) and url not in context["urls"]:
+            return 0
         if not keywords & words and url not in context["urls"]:
             return 0
         priority = 5 if words & {"definition", "facts", "overview"} else 2 if words & {"diagnosis", "causes"} else 0
-        return len(keywords & words) * 3 + len(missing & words) + int(url in context["urls"]) + priority
+        return (len(keywords & words) * 3 + len(missing & words) + int(url in context["urls"]) + priority
+                + 8 * bool(trigger and trigger.search(label)))
 
     eligible = [url for url in pool if url not in excluded and score(url)]
+    if "index_links" in context and not eligible:
+        # Use the same public directory for everyone. No condition names or
+        # private draft values are transmitted in search requests.
+        fallback = "https://medlineplus.gov/" + ("foodallergy.html" if trigger else "all_healthtopics.html")
+        if fallback not in context["indexes"]:
+            add_index(fallback)
+            eligible = [url for url in pool if url not in excluded and score(url)]
     pages = []
     for url in sorted(eligible, key=score, reverse=True)[:5]:
+        if checkpoint:
+            checkpoint()
         try:
             page = source.fetch(url)
         except source.ReviewError:
             failures += 1
             continue
-        if page["url"] in excluded or not page["title"] or page["truncated"]:
+        if page["url"] in excluded or not page["title"] or page["truncated"] or page.get("navigation_only"):
             continue
         excluded.add(page["url"])
         # Search results, anchors and snippets never count as evidence. Rank actual pages.
@@ -124,13 +154,13 @@ def _search(row, context):
             if local["status"] != "conflict":
                 covered.update((field, c["claim"]) for c in local["supported_claims"])
         matched = sum((g["field"], g["claim"]) in covered for g in assessment["unresolved"])
-        rank = score(url) + 20 * fills_duration + 10 * matched
+        rank = score(url) + 20 * fills_duration + 10 * matched + 6 * bool(ai.evidence._named(page["title"], row))
         pages.append((rank, page))
     return [page for _, page in sorted(pages, key=lambda item: -item[0])], failures
 
 
 def _candidate(row, context, report):
-    if (not report.get("article_title") or report.get("error") or report.get("problems")
+    if (not report.get("checks") or not report.get("article_title") or report.get("error") or report.get("problems")
             or not report.get("accessible") or not report.get("source_hash")
             or report.get("reference_id") != library.revision(report.get("destination"))
             or any(c.get("status") == "conflict" for c in report.get("checks", {}).values())
@@ -243,17 +273,96 @@ def _pending(db, row, actor, context):
                 break
 
 
-def _discover(row, actor, context):
-    pages, failures = _search(row, context)
+def history(db, row, actor, context):
+    """Keep proposals findable even when a later review changes the search key."""
+    seen = set(row["references"]) | {s.get("destination") for s in context["assessment"]["sources"]}
+    ready = {p["id"] for p, _ in _pending(db, row, actor, context)}
+    for entry in db.execute("""SELECT * FROM reviews WHERE mode='discovery' AND actor=? AND finished IS NOT NULL
+                             AND (condition_hash=? OR json_extract(outcome,'$.candidate_for')=?)
+                             ORDER BY id DESC""", (actor, reviews.condition_hash(row), row["id"])):
+        report = dict(json.loads(entry["outcome"]), id=entry["id"])
+        if (entry["url"] in seen or report.get("candidate_for") not in (None, row["id"])):
+            continue
+        seen.add(entry["url"])
+        if entry["decision"]:
+            continue
+        matches = entry["condition_hash"] == reviews.condition_hash(row)
+        # Historical results are never evidence for the current combined status.
+        proposal = _candidate(row, dict(context, model=report.get("model")), report) if matches and report.get("checks") else None
+        if not proposal:
+            continue
+        proposal.update(ready=entry["id"] in ready, discovered=reviews.timestamp(entry["finished"]),
+                        expired=entry["finished"] <= time.time() - LIFETIME)
+        yield proposal, report
+
+
+def refresh_candidate(row, actor, context, rid, dismiss=False):
+    """Check the full source again and bind an unchanged proposal to the current assessment."""
+    with reviews.database() as db:
+        item = next(((p, r) for p, r in history(db, row, actor, context) if p["id"] == rid), None)
+    if not item:
+        raise library.StaleLibrary
+    proposal, report = item
+    url = proposal["url"]
+    if not dismiss:
+        try:
+            page = source.fetch(url)
+        except source.ReviewError as exc:
+            raise ValueError(str(exc)) from None
+        if (page["url"] != url or report["source_hash"] != page["source_hash"]
+                or report["model"] != context["model"] or page["truncated"]
+                or any(page["passages"].get(k) != p for k, p in report["citations"].items())):
+            raise ValueError("The article or model changed. Run Resolve Verification Gaps again.")
+        if report.get("validator_revision") != ai.VALIDATOR_REVISION or report.get("rechecked_fields"):
+            checks = ai.replay_checks(row, page, report)
+            if set(checks) != set(ai.CHECKS):
+                raise ValueError("Earlier evidence needs a new review. Run Resolve Verification Gaps.")
+            report.update(checks=checks, validator_revision=ai.VALIDATOR_REVISION, suggestions=[])
+            report.pop("rechecked_fields", None)
+            report.update(content_status="supported", attention=False, status="ai")
+            report["overall"] = reconciliation.overall(report)
+            report["summary"] = reconciliation.summary(report, row["name"])
+        # Recheck supported claims against the full article for opposing passages.
+        for gap in proposal["resolves"]:
+            field = gap["field"]
+            match = ai.evidence.assess(field, "supported", row, page["passages"], page)
+            if match["status"] == "conflict":
+                raise ValueError("Conflicting passages require administrator review.")
+    with reviews.database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if (_context(db, row, actor)["scope"] != context["scope"]
+                or not any(p["id"] == rid for p, _ in history(db, row, actor, context))):
+            raise library.StaleLibrary
+        now = time.time()
+        decision = dict(at=reviews.timestamp(now), actor=actor, proposal="dismissed" if dismiss else "revalidated")
+        db.execute("UPDATE reviews SET decision=? WHERE id=?", (json.dumps(decision), rid))
+        if not dismiss:
+            report.pop("id")
+            report.update(candidate_for=row["id"], previous_review=rid, attempts=0, calls=[])
+            db.execute("""INSERT INTO reviews
+                (condition_id,url,condition_hash,snapshot,actor,mode,started,finished,outcome)
+                VALUES(?,?,?,?,?,'discovery',?,?,?)""",
+                ("candidate-" + context["scope"], url, reviews.condition_hash(row),
+                 reviews.snapshot(row, url), actor, now, now, json.dumps(report)))
+
+
+def _discover(row, actor, context, *, budget=None, limit=None, covered=()):
+    pages, failures = _search(row, context, budget.checkpoint if budget else None)
     attempts = reviewed = 0
     inconclusive = conflict = False
     failed_checks = set()
-    limit = _preview(context, "discover")["max_sources"]
+    if limit is None:
+        limit = _preview(context, "discover")["max_sources"]
+    remaining = {(g["field"], g["claim_id"]) for g in context["assessment"]["unresolved"]} - set(covered)
     for page in pages:
-        if reviewed >= limit:
+        if reviewed >= limit or not remaining or (budget and (budget.blocked or conflict)):
             break
+        if budget:
+            budget.data["activity"] = "Evaluating supporting references"
+            budget.checkpoint()
         url = page["url"]
-        proposed = dict(row, id="candidate-" + context["scope"], references=[url], reference_details={})
+        proposed = dict(row, id="candidate-" + context["scope"], candidate_for=row["id"],
+                        references=[url], reference_details={})
         # Respect dismissals and avoid paying again for the same unhelpful article.
         with reviews.database() as db:
             previous = next(reviews.events(db, proposed, url, 1), None)
@@ -265,7 +374,7 @@ def _discover(row, actor, context):
                 conflict |= previous.get("overall") == "conflict"
                 inconclusive |= previous.get("checks", {}).get("relevance", {}).get("status") == "supported"
                 continue
-        result = reviews.run(proposed, url, actor, mode="discovery", fetched_page=page,
+        result = reviews.run(proposed, url, actor, mode="discovery", fetched_page=page, reserve=budget,
                              approved_policy=(context["model"], context["limits"]))
         reviewed += 1
         attempts += result.get("attempts", 0)
@@ -276,8 +385,8 @@ def _discover(row, actor, context):
         proposal = _candidate(row, context, result)
         conflict |= result.get("overall") == "conflict"
         inconclusive |= result.get("checks", {}).get("relevance", {}).get("status") == "supported"
-        if proposal and len(proposal["resolves"]) == len(context["assessment"]["unresolved"]):
-            break
+        if proposal:
+            remaining.difference_update((g["field"], g["claim_id"]) for g in proposal["resolves"])
     return dict(failures=failures, attempts=attempts, failed_checks=sorted(failed_checks),
                 inconclusive=inconclusive, conflict=conflict)
 

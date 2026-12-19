@@ -22,6 +22,14 @@
         </div>
     </header>
     <section class="hc-panel" aria-label="Health conditions registry">
+        <div class="hc-dashboard" aria-label="Verification coverage" role="group">
+            <div data-gap-coverage></div>
+            <div data-gap-counts></div>
+            <div class="hc-actions">
+                <button type="button" data-queue>Review pending suggestions</button>
+                <button type="button" class="hc-ai" data-resolve>Resolve Verification Gaps</button>
+            </div>
+        </div>
         <div class="hc-summary">
             <strong data-count aria-live="polite">Loading conditions…</strong>
             <span role="status"></span>
@@ -41,7 +49,7 @@
                 <option value="conflict">Conflicting Information</option>
                 <option value="stale">Review Out of Date</option>
                 <option value="insufficient">Insufficient Evidence</option>
-                <option value="technical">Check Incomplete</option>
+                <option value="technical">Verification Error</option>
                 <option value="none">Not Reviewed</option>
                 <option value="ai">Reviewed by AI</option>
                 <option value="admin">Administrator Reviewed</option>
@@ -50,7 +58,7 @@
                 <option value="broken">Broken References</option>
                 <option value="missing_metadata">Missing Metadata</option>
                 <option value="metadata_complete">Metadata Complete</option>
-                <option value="partial">Partially Reviewed</option>
+                <option value="partial">Partially Verified</option>
                 <option value="content_failed">Content Validation Failed</option>
             </select></label>
             <label>Sort<select name="sort">
@@ -140,6 +148,29 @@
     </div>
     {% include "includes/condition_details.html" %}
     {% include "includes/condition_review_batch.html" %}
+    <dialog class="hc-queue" aria-labelledby="queueTitle">
+        <header>
+            <h2 id="queueTitle">Review pending suggestions</h2>
+            <button type="button" data-close-queue aria-label="Close review queue">×</button>
+        </header>
+        <section>
+            <p>Review the evidence before approving. Changes stay in a draft until you apply and save each row.</p>
+            <div class="hc-summary">
+                <label>Show<select data-queue-filter>
+                    <option value="">All proposals</option><option value="reference">References</option>
+                    <option value="description">Descriptions</option><option value="metadata">Metadata</option>
+                    <option value="names">Aliases and abbreviations</option><option value="category">Categories</option>
+                    <option value="conflict">Conflicts</option><option value="draft">Approved drafts</option>
+                </select></label>
+                <div class="hc-actions">
+                    <button type="button" class="hc-ai" data-accept-all disabled>Accept all</button>
+                    <button type="button" class="hc-primary" data-approve disabled>Approve selected</button>
+                </div>
+            </div>
+            <div data-queue-message aria-live="polite"></div>
+            <div data-queue-items></div>
+        </section>
+    </dialog>
     <dialog id="hcAvailability" aria-labelledby="hcAvailabilityTitle" aria-describedby="hcAvailabilityHelp">
         <h2 id="hcAvailabilityTitle"></h2>
         <p id="hcAvailabilityHelp"></p>
@@ -157,6 +188,7 @@
 <script src="{{ url_for('static', filename='js/condition-reviews.js', v=reviews_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-combined.js', v=combined_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-review-batch.js', v=batch_js) }}"></script>
+<script src="{{ url_for('static', filename='js/condition-gaps.js', v=gaps_js) }}"></script>
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-picker.js', v=picker_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-references.js', v=references_js) }}"></script>

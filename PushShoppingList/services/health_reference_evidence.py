@@ -748,11 +748,32 @@ def _blood_sugar(text):
     return re.sub(r"\bhigher than normal\b", "elevated", text, flags=re.I)
 
 
+def _clinical_phrases(text):
+    """Normalize whole phrases only, keeping modifiers, polarity and the object."""
+    text = re.sub(r"\bpain in (?:your |the )?abdomen\b", "abdominal pain", text, flags=re.I)
+    text = re.sub(r"\bchanges? in (?:your |the )?bowel movements?\b", "changes in bowel habits", text, flags=re.I)
+    text = re.sub(r"\b(?:immunological|allergic immune) (?:response|reaction)\b", "immune reaction", text, flags=re.I)
+    return re.sub(r"\brepeated symptoms\b", "recurring symptoms", text, flags=re.I)
+
+
+def _symptom_pair(claim, line, row):
+    # "including" attaches the pair to the subject only in a direct definition.
+    if not re.fullmatch(r"involving abdominal pain and changes in bowel habits", claim, re.I):
+        return False
+    return bool(re.fullmatch(
+        rf"(?:{_subject_pattern(row)}(?: \(\w+\))?|this (?:condition|disorder)|it) "
+        r"(?:is a group of symptoms that occur together, including|involves|causes) "
+        r"(?:repeated |recurring )?abdominal pain and changes in bowel habits(?:, which may be .+)?", line, re.I))
+
+
 def _match(claim, line, row, field, trigger):
     if not scope_matches(row, field, "", [dict(text=line, section="")]):
         return False
     if field == "category":
         return _classification(claim, line, row, trigger)
+    claim, line = _clinical_phrases(claim), _clinical_phrases(line)
+    if _symptom_pair(claim, line, row):
+        return True
     # Preserve comparisons and the object of the quantity. Do not treat any
     # occurrence of glucose or insulin elsewhere in the paragraph as evidence.
     if re.search(r"\bblood (?:glucose|sugar)\b", claim, re.I):

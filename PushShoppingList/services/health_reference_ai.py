@@ -15,7 +15,7 @@ from PushShoppingList.services.health_reference_source import HEADINGS, REVIEWED
 MODEL_KEY = "OPENAI_HEALTH_REFERENCE_MODEL"
 FEATURE = "health-reference-review"
 VERSION = "8"
-VALIDATOR_REVISION = 5
+VALIDATOR_REVISION = 6
 CLAIM_SCHEMA = 3  # Keep the v8 history format. Derive field citations on the server.
 FIELD_LIMIT = 8
 CLAIM_LIMIT = 3
@@ -109,6 +109,14 @@ scope restrictions. Decline support whenever the supplied passages are insuffici
 Never infer an allergy from an intolerance or generalize a class-wide claim to a specific condition.
 Only suggest edits when relevance is directly supported. Provide up to eight directly supported suggestions
 with 1-3 distinct passage IDs each.
+When resolving gaps, prioritize unresolved_claims. Compare each clause in context,
+including plain-language equivalents, specific triggers, direction, population and
+qualifiers. A general list of foods cannot establish a trigger-specific reaction.
+If propose_description is false, omit description suggestions. If true and important
+details remain unsupported, offer a concise, neutral educational alternative only
+when all its claims have direct evidence. Keep the original meaning and important
+qualifications. Never give individual advice, omit safety details or change the
+subject to simplify verification. If that is impossible, omit the suggestion.
 Compare meaning, not wording. Preserve a supported current description or category. Omit
 restatements, alternate wording, subsets and already known names. For dietary comparisons,
 current_passages identifies the exact source passages already present. If no passage matches
@@ -434,8 +442,11 @@ def _suggestion(change, field, source, row):
     elif _only_metadata(passages):
         raise EvidenceError("A heading or review date alone cannot support an educational edit.")
     elif field in ("description", "category"):
-        proposed = evidence.assess(field, "supported", dict(row, **{field: value}), passages, source)
-        if proposed["status"] != "supported":
+        replacement = dict(row, **{field: value})
+        proposed = evidence.assess(field, "supported", replacement, passages, source)
+        if (proposed["status"] != "supported" or source.get("truncated")
+                or not evidence.scope_matches(replacement, field, source.get("title", ""), passages.values())
+                or (field == "description" and re.search(r"\b(?:you|your|should|must|take|avoid)\b", value, re.I))):
             raise UnsupportedEdit("The cited text does not directly support the proposed value.")
     relation = change.get("relation")
     return dict(field=field, value=value, passage_ids=list(passages),
@@ -663,8 +674,57 @@ def _focus(data, fields, checks):
         for key in sorted(fields)}
 
 
+def replay_checks(row, source, previous):
+    """Recheck earlier supported verdicts using only the original claim citations."""
+    if (previous.get("version") != VERSION or previous.get("source_hash") != source["source_hash"]
+            or previous.get("destination") != source["url"] or source.get("truncated")
+            or any(source["passages"].get(pid) != p for pid, p in previous.get("citations", {}).items())):
+        return {}
+    retained = {}
+    for field in CHECKS:
+        check = previous.get("checks", {}).get(field, {})
+        history = next((item for item in reversed(previous.get("assessments", []))
+                        if item.get("field") == field and item.get("validated") == check.get("status")
+                        and item.get("passage_ids") == check.get("passage_ids")), {})
+        provider = check.get("provider_status", history.get("provider", check.get("status")))
+        if (field in previous.get("problems", {}) or check.get("status") == "conflict"
+                or provider != "supported"):
+            continue
+        targets = evidence.claim_targets(row, field)
+        mapping = check.get("claim_citations", {})
+        links = {c["claim_id"]: c["passage_ids"] for c in check.get("supported_claims", [])}
+        # Revision 4 dropped the mapping for downgraded claims. Resolve one
+        # missing link from that field's validated citations, then check it
+        # again in isolation. Never replace a supplied mapping.
+        missing = [t for t in targets if t["claim_id"] not in links]
+        if not mapping and len(missing) == 1 and previous.get("validator_revision") == 4:
+            ids = check.get("passage_ids", [])
+            if not ids or not set(ids) <= set(previous["citations"]) or len(ids) > FIELD_LIMIT:
+                continue
+            passages = {pid: source["passages"][pid] for pid in ids}
+            proof = evidence.assess(field, "supported", row, passages, source)
+            if proof["status"] == "supported":
+                for fact in proof["supported_claims"]:
+                    if fact["claim"] == missing[0]["claim"]:
+                        links[missing[0]["claim_id"]] = fact["passage_ids"]
+        claims = {t["claim_id"]: dict(evidence_type="semantic_equivalence",
+                                       passage_ids=mapping.get(t["claim_id"], links.get(t["claim_id"], [])))
+                  for t in targets}
+        if not all(set(c["passage_ids"]) <= set(previous["citations"]) for c in claims.values()):
+            continue
+        try:
+            updated = _check(dict(claims=claims), field, row, source, [])
+        except EvidenceError:
+            continue
+        if updated["status"] == "supported":
+            updated["claims"] = list(_claim_details(updated, targets, source))
+            retained[field] = updated
+    return retained
+
+
 def review(row, source, user_id, model_name, reserve=None, previous=None, info=None, policy=None, opinion=None):
-    if not source["passages"] or _only_metadata(source["passages"]) or len(source["text"]) < 80:
+    if (not source["passages"] or source.get("navigation_only") or _only_metadata(source["passages"])
+            or len(source["text"]) < 80):
         message = "Too little article text for content validation. Check the source directly."
         return dict(attempts=0, checks={}, suggestions=[], attention=True, content_status="insufficient",
                     diagnostics=[dict(stage="source", field="content", attempt=1, reason=message)], notice=message)
@@ -698,9 +758,12 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
         report.update(checks=previous["checks"], problems=previous["problems"])
         if not previous.get("decision"):
             report["suggestions"] = [s for s in previous["suggestions"] if s["field"] in LIMITS]
-        if previous.get("claim_schema") == CLAIM_SCHEMA:
+        if previous.get("claim_schema") == CLAIM_SCHEMA and not previous.get("local_replay"):
             data["retry_feedback"] = previous["problems"]
     policy = policy or {}
+    if "gaps" in policy:
+        data["unresolved_claims"] = policy["gaps"]
+        data["propose_description"] = policy["descriptions"]
     limit = min(2, max(1, policy.get("attempts", 2)))
     secondary = policy.get("secondary") if policy.get("escalate") else None
     attempts = 0
@@ -750,6 +813,10 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
                 unresolved.update({"suggested_" + k: str(exc) for k in targets})
                 report["problems"] = unresolved
             continue
+        if (not policy.get("descriptions", True) and isinstance(output, dict)
+                and isinstance(output.get("suggestions"), list)):
+            output["suggestions"] = [s for s in output["suggestions"]
+                                     if not isinstance(s, dict) or s.get("field") != "description"]
         updated = validate(output, row, source, fields, report, targets)
         issues = updated.pop("issues")
         diagnostics.extend(dict(item, stage=item.get("stage", "validation"), attempt=attempt, model=active_model)
@@ -766,7 +833,7 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
             disagreement = verdict != check["status"]
             if ((verdict == "supported" or verdict == "unknown" and key in reconciled
                  or key == "category" and data["category_candidates"] and verdict in ("unknown", "indirect"))
-                    and not independent and not previous and not updated["problems"]
+                    and not independent and (not previous or previous.get("local_replay")) and not updated["problems"]
                     and updated["checks"].get("relevance", {}).get("status") == "supported"
                     and _dispute(key, check, row, source)):
                 disputed.add(key)
@@ -796,7 +863,7 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
             break
         report = updated
         if not report["problems"]:
-            if (disputed and not previous and not source["truncated"]
+            if (disputed and (not previous or previous.get("local_replay")) and not source["truncated"]
                     and not any(c["status"] == "conflict" for c in report["checks"].values())):
                 report["opinion_fields"] = sorted(disputed)
                 if attempt == limit:
@@ -820,5 +887,7 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
         report["opinion_fields"] = []
     if previous:
         report["previous_review"] = previous["id"]
+        if previous.get("local_replay"):
+            report["rechecked_fields"] = list(previous["checks"])
     report.update(assessments=assessments, claim_schema=CLAIM_SCHEMA, calls=calls)
     return _finish(report, source, attempts, diagnostics)

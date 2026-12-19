@@ -38,6 +38,17 @@ def database():
                 PRAGMA user_version = 1;
                 COMMIT;
             """)
+        if db.execute("PRAGMA user_version").fetchone()[0] < 2:
+            db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE INDEX IF NOT EXISTS candidate_history ON reviews(actor,mode,id DESC);
+                CREATE TABLE IF NOT EXISTS review_drafts (
+                    actor TEXT NOT NULL, condition_id TEXT NOT NULL, baseline TEXT NOT NULL,
+                    changes TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY(actor,condition_id)
+                );
+                PRAGMA user_version = 2;
+                COMMIT;
+            """)
         yield db
 
 
@@ -207,6 +218,8 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                       related_links=page.get("related_links", []))
         with database() as db:
             previous = _actionable(db, row, url)
+            if mode == "resolve":
+                previous = latest(db, row, url)[2]
             decisions = [] if mode in ("fresh", "link") else _decisions(db, row, url, page)
             for other in row["references"]:
                 if other == url:
@@ -233,7 +246,7 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
             # target IDs. A failed citation list can be retried without discarding
             # those checks only when the original document and citations still match.
             if (retry_failed and previous and previous.get("version") == ai.VERSION
-                    and previous.get("validator_revision") in (4, ai.VALIDATOR_REVISION)
+                    and previous.get("validator_revision") in (4, 5, ai.VALIDATOR_REVISION)
                     and previous.get("destination") == page["url"]
                     and all(page["passages"].get(pid) == p for pid, p in previous.get("citations", {}).items())
                     and previous.get("model") == ai.model()):
@@ -264,16 +277,41 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                     limits = policy.active(db, result["model"])
                 if approved_policy and approved_policy != (result["model"], limits):
                     raise source.ReviewError("Review settings changed. Check the new estimate and try again.")
+                if mode == "discovery":
+                    result["candidate_for"] = row.get("candidate_for")
+                if reserve and hasattr(reserve, "review_policy"):
+                    limits = reserve.review_policy(limits)
+                    result["gap_descriptions"] = limits["descriptions"]
                 if mode == "opinion" and (not previous or str(previous["id"]) != job):
                     raise source.ReviewError("The review changed. Reopen the reference.")
                 budget = (lambda model, inputs, outputs: reserve(rid, model, inputs, outputs)) if reserve else None
                 report = None
+                if (mode == "resolve" and limits.get("preserve") and previous
+                        and previous["condition_hash"] == condition_hash(row)
+                        and previous.get("model") == result["model"]
+                        and previous.get("reference_id") == result["reference_id"]):
+                    retained = ai.replay_checks(row, page, previous)
+                    pending = {k: "Review this field." for k in ai.CHECKS if k not in retained}
+                    if not pending:
+                        report = ai._finish(dict(checks=retained, suggestions=[], attention=False,
+                                                 previous_review=previous["id"], rechecked_fields=list(retained),
+                                                 problems={}, claim_schema=ai.CLAIM_SCHEMA), page, 0, [])
+                    elif retained:
+                        retry = dict(previous, checks=retained, local_replay=True, suggestions=[],
+                                     problems=dict(pending, suggestions="Review unresolved fields."))
                 if (mode == "revalidate" and previous and previous["condition_hash"] == condition_hash(row)
                         and previous["snapshot"] == snapshot(row, url)):
                     report = recheck_duration(row, previous, page)
+                if not report and mode == "resolve" and limits["attempts"] == 0:
+                    raise source.ReviewError("The saved citations could not resolve every check for this source. "
+                                             "Use an AI review or add a more specific article.", "checked")
                 if not report:
                     report = ai.review(row, page, actor, result["model"], budget, previous=retry, info=info,
                                        policy=limits, opinion=previous if mode == "opinion" else None)
+                if getattr(reserve, "blocked", None) and report.get("error"):
+                    # The preview budget stopped a call before submission. This is
+                    # a link check, never an assessment that replaces valid findings.
+                    raise source.ReviewError(reserve.blocked, "checked")
                 for claim in report.get("checks", {}).get("description", {}).get("supported_claims", []):
                     for item in claim.get("duration_evidence", []):
                         item.update(reference_id=result["reference_id"], source_hash=page["source_hash"])
@@ -296,8 +334,11 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
             if result["overall"] in ("update", "conflict") and result["status"] == "ai":
                 result["status"] = "attention"
     except source.ReviewError as exc:
-        result.update(status=exc.status, source_status=exc.status, error=str(exc))
-        result["diagnostics"].append(dict(stage="source", field="url", attempt=1, reason=str(exc)))
+        if exc.status == "checked":
+            result.update(status="checked", content_status="skipped", notice=str(exc))
+        else:
+            result.update(status=exc.status, source_status=exc.status, error=str(exc))
+            result["diagnostics"].append(dict(stage="source", field="url", attempt=1, reason=str(exc)))
     except Exception:
         result["error"] = "Review interrupted. Check the source and AI settings, then retry."
     finally:

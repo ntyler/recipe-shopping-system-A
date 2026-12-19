@@ -5,6 +5,26 @@ function createReviewBatch(page,data,refreshReviews) {
     const estimate=get("[data-estimate]"), progress=get("[data-progress]"), error=get("[data-batch-error]");
     const esc=escapeHtml;
     const monitor=get(".hc-monitor");
+    const controls=get("[data-gap-options]");
+    const resolving=()=>mode.value==="resolve";
+    const scopes=new Set(["unverified","partial","insufficient","technical","missing","older"]);
+    function chooseMode(value, next) {
+        mode.value=value;
+        controls.hidden=!resolving();
+        modal.classList.toggle("hc-resolving",resolving());
+        for (const opt of scope.options) opt.hidden=opt.value==="retry" ||
+            (!["selected","all"].includes(opt.value) && scopes.has(opt.value)!==resolving());
+        scope.value=next || (resolving()?"unverified":"none");
+    }
+    function gapOptions() {
+        const values={};
+        for (const input of controls.querySelectorAll("[name]")) {
+            if(input.disabled) continue;
+            if(input.type==="checkbox") values[input.name]=input.checked;
+            else if(input.value) values[input.name==="batchUsd"?"usd":input.name]=Number(input.value);
+        }
+        return values;
+    }
     async function settings(values) {
         const button=monitor.querySelector("button");
         button.disabled=true;
@@ -39,13 +59,22 @@ function createReviewBatch(page,data,refreshReviews) {
     let batch, preview, serial=0, timer;
     const running=()=>["running","stopping"].includes(batch?.state);
     const options=()=>({mode:mode.value,scope:scope.value,selected:[...selection.querySelectorAll(":checked")].map(el=>el.value),
-        job:batch?.id});
+        job:batch?.id,...(resolving()?gapOptions():{})});
     async function calculate() {
         const request=++serial;
+        const local=resolving() && get("[name=evidence_only]").checked;
+        for (const key of ["attempts","batchUsd","preserve","recheck","discover","descriptions"]) {
+            get(`[name=${key}]`).disabled=local;
+        }
         start.disabled=true;
         selection.hidden=scope.value!=="selected";
         error.textContent="";
         estimate.textContent="Calculating scope…";
+        preview=null;
+        if (resolving() && !local && !get("[name=batchUsd]").validity.valid) {
+            estimate.textContent="Enter a valid dollar amount or leave the budget blank.";
+            return;
+        }
         try {
             const info=await healthReviewRequest("preview",options());
             if (serial!==request) return;
@@ -55,12 +84,32 @@ function createReviewBatch(page,data,refreshReviews) {
                 <small>${info.mode==="metadata"?"Extract from source · No AI calls":esc(info.model)+" · "+cost+
                     " for one pass · Up to "+info.max_calls+" AI calls"+(info.secondary?" · Second attempt with "+esc(info.secondary):"")+
                     (info.estimated_with_retry==null?"":" · Estimated $"+info.estimated_with_retry.toFixed(4)+" with all attempts")}</small>`;
-            start.disabled=running() || !info.total;
-        } catch(e) { estimate.textContent=e.message; }
+            if (resolving()) {
+                for(const key of ["searches","attempts"]) {
+                    const limit=info["max_"+key], select=get(`[name="${key}"]`);
+                    select.options[0].textContent=`${limit} · Default`;
+                    for(const option of select.options) option.disabled=Number(option.value)>limit;
+                }
+                estimate.innerHTML=`<strong>${info.conditions} eligible · ${info.unresolved} unresolved claims</strong>
+                    <small>${info.verified} of ${info.active} active conditions verified</small>
+                    <small>Up to ${info.attached} attached articles and ${info.candidates} candidates</small>
+                    <small>Primary · ${esc(info.model)} &nbsp; Secondary · ${esc(info.secondary || "Off")}</small>
+                    <small>Estimated up to ${info.estimated_calls} first attempts · ${info.max_calls} calls maximum</small>
+                    <small>${cost}${info.cost==null?" · Call limits still apply":" for one pass"}${info.estimated_with_retry==null?"":" · Estimated $"+info.estimated_with_retry.toFixed(4)+" with retries"}</small>`;
+            }
+            if (local) estimate.innerHTML=`<strong>${info.conditions} eligible · ${info.unresolved} unresolved claims</strong>
+                <small>Refetch up to ${info.attached} attached articles and check earlier suggestions against their original citations.</small>
+                <small>No AI calls or new searches. Unresolved checks stay open.</small>`;
+            start.disabled=running() || !info.total || (resolving() && info.options.usd!=null && info.estimated_with_retry==null);
+        } catch(e) { if(request===serial) estimate.textContent=e.message; }
     }
     function draw() {
         clearTimeout(timer);
         const active=running();
+        controls.disabled=active;
+        controls.hidden=active || !resolving();
+        selection.hidden=active || scope.value!=="selected";
+        get("[data-background]").hidden=!active;
         mode.disabled=scope.disabled=active;
         selection.querySelectorAll("input").forEach(el=>el.disabled=active);
         if (!batch) {
@@ -72,7 +121,7 @@ function createReviewBatch(page,data,refreshReviews) {
         const failed=batch.failed ?? (errors.length-partial);
         const done=completed+partial+failed;
         trigger.textContent=active?`Reviewing references · ${done}/${total}`:"✧ Review References with AI";
-        const titles={stopping:"Stopping after current source",running:"Review in progress",complete:"Review complete",
+        const titles={limited:"Review limit reached",stopping:"Stopping after current source",running:"Review in progress",complete:"Review complete",
             cancelled:"Review cancelled",interrupted:"Review interrupted"};
         progress.hidden=false;
         progress.innerHTML=`<div class="hc-summary"><strong>${batch.scheduled?"Scheduled · ":""}${titles[state]}</strong>
@@ -83,6 +132,23 @@ function createReviewBatch(page,data,refreshReviews) {
             ${errors.length?`<details><summary>View errors</summary>${errors.map(item=>`<small>${esc(item.name)} · ${esc(item.message)}</small>`).join("")}</details>`:""}
             ${active?`<button type="button" data-stop ${state==="stopping"?"disabled":""}>Cancel Review</button>`:
                 errors.length?'<button type="button" data-retry>Retry failed references</button>':""}`;
+        if (batch.mode==="resolve") {
+            const rows=batch.results || [];
+            progress.innerHTML=`<div class="hc-summary"><strong>${active?"Resolving verification gaps":titles[state]}</strong>
+                <span>${done} of ${total} conditions</span></div>
+                <progress max="${total}" value="${done}" aria-label="Conditions processed"></progress>
+                <div>${batch.newly_verified} newly verified · ${batch.improved} improved · ${failed} technical errors</div>
+                <div>${batch.candidates} references proposed · ${batch.descriptions} description suggestions</div>
+                <div>${batch.awaiting} awaiting approval · ${batch.calls} of ${batch.max_calls} AI calls</div>
+                ${current?`<strong>${esc(current)}</strong><small>${esc(batch.activity)}</small>`:""}
+                ${batch.notice?`<small>${esc(batch.notice)}</small>`:""}
+                ${active?`<button type="button" data-stop ${state==="stopping"?"disabled":""}>Cancel Review</button>`:
+                `<details><summary>View results</summary>${rows.map(r=>`<div class="hc-gap-result"><strong>${esc(r.name)} · ${esc(combinedLabels[r.after])}</strong>
+                    ${r.unresolved.length?`<small>Needs evidence · ${esc(r.unresolved.map(c=>c.claim).join(", "))}</small>`:""}
+                    ${[...r.notes,...r.errors].map(t=>`<small>${esc(t)}</small>`).join("")}</div>`).join("")}</details>
+                <div class="hc-actions"><button type="button" data-show-queue>Review pending suggestions</button>
+                ${errors.length?'<button type="button" data-retry>Retry technical errors</button>':""}</div>`}`;
+        }
         if (active) {
             start.disabled=true;
             timer=setTimeout(()=>poll("progress",batch.id),1500);
@@ -92,6 +158,10 @@ function createReviewBatch(page,data,refreshReviews) {
         try {
             const result=await healthReviewRequest(action,{job});
             batch=result.batch;
+            if (running() && batch.mode==="resolve") {
+                chooseMode("resolve");
+                estimate.textContent="Review in progress. You can close this window.";
+            }
             draw();
             if (!running()) refreshReviews();
             if (modal.open && !running()) calculate();
@@ -100,26 +170,46 @@ function createReviewBatch(page,data,refreshReviews) {
             if (running()) timer=setTimeout(()=>poll("progress",job),6000);
         }
     }
-    trigger.onclick=()=>{
+    function openBatch(value="complete") {
         clearTimeout(timer);
         selection.innerHTML=data.records.filter(r=>r.active).sort((a,b)=>a.name.localeCompare(b.name)).map(row=>
             `<label class="hc-check"><input type="checkbox" value="${escapeAttribute(row.id)}">${esc(row.name)}</label>`).join("");
-        scope.value="none";
-        mode.value="complete";
+        chooseMode(value);
         start.disabled=true;
         error.textContent="";
         modal.showModal();
         settings();
         poll("progress");
     };
-    mode.onchange=scope.onchange=selection.onchange=calculate;
+    trigger.onclick=()=>openBatch();
+    page.querySelector("[data-resolve]").onclick=()=>openBatch("resolve");
+    mode.onchange=()=>{chooseMode(mode.value);calculate();};
+    scope.onchange=selection.onchange=controls.onchange=calculate;
+    get("[name=evidence_only]").onchange=e=>{
+        for (const name of ["preserve","recheck","discover","descriptions"]) {
+            const box=get(`[name=${name}]`);
+            if(e.target.checked) {
+                box.dataset.saved=String(box.checked);
+                box.checked=["preserve","recheck"].includes(name);
+            } else box.checked=box.dataset.saved==="true";
+        }
+    };
+    get("[name=batchUsd]").oninput=calculate;
     start.onclick=async()=>{
+        if (!preview || running()) return;
+        if (resolving()) {
+            const question=preview.options.evidence_only?
+                `Recheck stored evidence for ${preview.conditions} conditions? This will refresh source pages without any AI calls.`:
+                `Review ${preview.conditions} conditions with up to ${preview.max_calls} AI calls? ${preview.cost==null?"Pricing unavailable. Charges may apply.":"Estimated $"+preview.cost.toFixed(4)+" for one pass. Retries may add cost."}`;
+            if (!window.confirm(question+" No changes will be published.")) return;
+        }
         start.disabled=true;
         error.textContent="";
         try {
-            const result=await healthReviewRequest("start",{...options(),token:preview.token});
+            const result=await healthReviewRequest("start",{...options(),token:preview.token,confirmed:resolving()});
             batch=result.batch;
             draw();
+            if (running()) progress.scrollIntoView({block:"nearest"});
             if (!running()) { refreshReviews(); calculate(); }
         } catch(e) {
             await calculate();
@@ -127,13 +217,17 @@ function createReviewBatch(page,data,refreshReviews) {
         }
     };
     progress.onclick=e=>{
+        if(e.target.matches("[data-show-queue]")) { modal.close(); page.querySelector("[data-queue]").click(); }
         if (e.target.matches("[data-stop]")) poll("cancel",batch.id);
         if (e.target.matches("[data-retry]")) {
-            scope.value="retry";
-            mode.value=["content","metadata"].includes(batch.mode)?batch.mode:"complete";
+            if(batch.mode==="resolve") {
+                chooseMode("resolve","selected");
+                for (const box of selection.querySelectorAll("input")) box.checked=batch.errors.some(r=>r.id===box.value);
+            } else chooseMode(["content","metadata"].includes(batch.mode)?batch.mode:"complete","retry");
             calculate();
             scope.focus();
         }
     };
     get("[data-done]").onclick=()=>modal.close();
+    get("[data-background] button").onclick=()=>modal.close();
 }

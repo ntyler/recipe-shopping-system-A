@@ -6,7 +6,7 @@ from PushShoppingList.services import health_reference_ai as ai
 from PushShoppingList.services import openai_model_health as health, openai_model_service as models
 
 
-DEFAULTS = dict(secondary="", escalate=False, automatic=False, attempts=2, searches=2)
+DEFAULTS = dict(secondary="", escalate=False, automatic=False, attempts=2, searches=3)
 
 
 def choices(primary):
@@ -56,8 +56,8 @@ def configure(db, payload):
             raise library.StaleLibrary
         if (not isinstance(values, dict) or values.keys() != DEFAULTS.keys()
                 or any(type(values[k]) is not type(v) for k, v in DEFAULTS.items())
-                or values["attempts"] not in (1, 2) or values["searches"] not in (1, 2)):
-            raise ValueError("Choose one or two attempts and one or two candidate articles.")
+                or values["attempts"] not in (1, 2) or values["searches"] not in (1, 2, 3)):
+            raise ValueError("Choose one or two attempts and up to three candidate articles.")
         if values["secondary"] and values["secondary"] not in options:
             raise ValueError("Refresh AI Model Management and select a supported, higher-capability model.")
         if values["escalate"] and (values["attempts"] < 2 or not values["secondary"]):

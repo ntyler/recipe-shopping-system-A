@@ -347,7 +347,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
         const changes=(result.suggestions || []).map((s,i)=>{
             if (metadataFields.includes(s.field)) return "";
             return `<details data-edit-finding="${s.field}"><summary>${fieldNames[s.field]}
-                <span data-state="${attr(s.recommendation || "compare")}">${result.decision?(result.decision.accepted.includes(i)?"Accepted for draft":"Kept current"):recommended[s.recommendation] || "Review alternative"}</span></summary>
+                <span data-state="${attr(s.recommendation || "compare")}">${result.decision?.deferred?.includes(i)?"Pending review":result.decision?(result.decision.accepted.includes(i)?"Accepted for draft":"Kept current"):recommended[s.recommendation] || "Review alternative"}</span></summary>
                 ${result.decision?`<p>Suggested · ${esc(s.value)}</p>`:suggestion(card,s,i)}
                 <details class="hc-evidence"><summary>Supporting passages</summary>
                 ${evidence(result,s.merge || s)}</details></details>`;
@@ -445,7 +445,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
                 ${result.changed?"<strong>Source content changed since the previous review.</strong>":""}
                 ${result.retained?`<small>Includes pending ${esc(result.retained.stage)} suggestions from ${esc(time(result.retained.at))}.</small>`:""}
                 <div data-comparison>${metadataPanel(card,result)}${contentPanel(card,result)}
-                ${result.decision?`<small>${result.decision.accepted.length} accepted for draft · ${result.decision.rejected.length} kept current</small>`:
+                ${result.decision?`<small>${result.decision.accepted.length} accepted for draft · ${result.decision.rejected.length} kept current${result.decision.deferred?.length?` · ${result.decision.deferred.length} pending review`:""}</small>`:
                    result.suggestions?.length?`<span data-proposal-error class="hc-issue"></span><div class="hc-actions">
                         <small data-selection></small>
                         <button type="button" data-dismiss ${pending?"disabled":""}>Keep All Current Values</button>

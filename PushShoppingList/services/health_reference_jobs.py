@@ -10,6 +10,8 @@ from PushShoppingList.services import health_reference_reviews as reviews, user_
 from PushShoppingList.services import health_reference_monitor as monitor
 from PushShoppingList.services import health_reference_combined as combined
 from PushShoppingList.services import health_reference_policy as policy
+from PushShoppingList.services import health_reference_gaps as gaps
+from PushShoppingList.services import health_reference_queue as queue
 
 LOG = logging.getLogger(__name__)
 ACTIVE = ("running", "stopping")
@@ -23,7 +25,9 @@ def catalog(rows):
     return dict(reviews=statuses(rows), combined=combined.summaries(rows))
 
 
-def plan(payload):
+def plan(payload, actor=None):
+    if payload.get("mode") == "resolve":
+        return gaps.plan(payload, actor)
     scope = payload.get("scope")
     mode = payload.get("mode", "complete")
     if mode not in ("metadata", "content", "complete"):
@@ -90,8 +94,46 @@ def _write(job, data, state=None):
                    (time.time(), json.dumps(data), state, job))
 
 
+def _resolve_one(job, actor, task, data, row, index_links):
+    def checkpoint():
+        if (progress(job)["state"] != "running" or not accounts.is_admin_user(accounts.find_user_by_id(actor))
+                or library.revision(library.records().get(task["id"])) != task["snapshot"]):
+            raise gaps.Stopped()
+        _write(job, data)
+
+    try:
+        if not row or not row["active"]:
+            raise ValueError("This condition changed. Preview again.")
+        item = gaps.resolve(row, actor, task, data, checkpoint, index_links)
+    except ValueError as exc:
+        item = dict(id=task["id"], name=data["current"], after="technical", errors=[str(exc)],
+                    notes=[], unresolved=[], candidates=0, descriptions=0, proposals=0)
+    if item["errors"] or item["after"] == "technical":
+        data["failed"] += 1
+        data["errors"].append(dict(id=task["id"], name=data["current"],
+                                   message=" ".join(item["errors"]) or "Retry incomplete checks."))
+    elif item["after"] == "verified":
+        data["completed"] += 1
+    else:
+        data["partial"] += 1
+    if item["after"] == "verified":
+        data["newly_verified"] += int(item.get("before") != "verified")
+    elif item.get("improved"):
+        data["improved"] += 1
+    data["attention"] += int(item["after"] != "verified")
+    data["candidates"] += item["candidates"]
+    data["descriptions"] += item["descriptions"]
+    data["suggestions"] += item["proposals"]
+    data["awaiting"] += int(bool(item["proposals"]))
+    data["results"].append(item)
+    data["current"] = data["activity"] = ""
+    _write(job, data)
+    return item.get("stopped")
+
+
 def _work(job, actor, tasks, data):
     state = "complete"
+    index_links = {}
     try:
         for task in tasks:
             if data["scheduled"]:
@@ -103,9 +145,16 @@ def _work(job, actor, tasks, data):
                 state = "cancelled"
                 break
             row = library.records().get(task["id"])
-            url = task["url"]
             data["current"] = row["name"] if row else "Unknown condition"
             _write(job, data)
+            if task["mode"] == "resolve":
+                reason = _resolve_one(job, actor, task, data, row, index_links)
+                if reason:
+                    data["notice"] = reason
+                    state = "cancelled" if reason == "Review cancelled." else "limited"
+                    break
+                continue
+            url = task["url"]
             try:
                 if (not row or not row["active"] or url not in row["references"]
                         or reviews.snapshot(row, url) != task["snapshot"]):
@@ -129,6 +178,8 @@ def _work(job, actor, tasks, data):
                 data["attention"] += 1
             data["current"] = ""
             _write(job, data)
+    except gaps.Stopped:
+        state = "cancelled"
     except Exception:
         LOG.exception("Reference review batch interrupted")
         state = "interrupted"
@@ -143,6 +194,10 @@ def start(actor, tasks, scheduled=False):
     job = uuid4().hex
     data = dict(total=len(tasks), scheduled=scheduled, mode=tasks[0]["mode"], current="", completed=0,
                 errors=[], failed=0, partial=0, attention=0, suggestions=0)
+    if data["mode"] == "resolve":
+        data.update(results=[], calls=0, candidates=0, descriptions=0, awaiting=0, reserved=0,
+                    improved=0, newly_verified=0, activity="", options=tasks[0]["options"],
+                    max_calls=sum((len(t["urls"])+t["search_limit"])*t["options"]["attempts"] for t in tasks))
     with reviews.database() as db:
         _expire(db)
         if db.execute("SELECT 1 FROM batches WHERE state IN ('running','stopping')").fetchone():
@@ -154,14 +209,18 @@ def start(actor, tasks, scheduled=False):
 
 
 def handle(action, payload, actor):
+    if action in ("queue", "stage", "refresh_candidate", "dismiss_proposal", "discard_stage"):
+        return queue.handle(action, payload, actor)
     if action == "monitor":
         return monitor.configure(actor, payload.get("settings"))
     if action in ("preview", "start"):
-        preview, tasks = plan(payload)
+        preview, tasks = plan(payload, actor)
         if action == "preview":
             return preview
         if payload.get("token") != preview["token"]:
             raise ValueError("Review scope or model changed. Preview the review again.")
+        if preview["mode"] == "resolve" and payload.get("confirmed") is not True:
+            raise ValueError("Confirm the batch limits first.")
         return dict(batch=start(actor, tasks))
     if action in ("progress", "cancel"):
         return dict(batch=progress(payload.get("job"), cancel=action == "cancel"))
