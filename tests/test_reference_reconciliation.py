@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from test_health_reference_reviews import (admin, ai, API, example, HTML, library, POST,
+from test_health_reference_reviews import (admin, ai, API, example, finding, HTML, library, POST,
                                           reviews, rules_app, run_browser, source)
 
 FIRST = "The article describes how a registered dietitian can help with meal planning."
@@ -105,6 +105,22 @@ def test_respect_decisions_allow_fresh_and_reassess_changes(admin, audit, action
     assert "Local draft only" not in str(state["calls"])
 
 
+def test_version_five_decision_retained_without_reusing_its_checks(admin, audit):
+    payload, state = audit
+    result = review(admin, payload)
+    assert decide(admin, payload, result).status_code == 200
+    with reviews.database() as db:
+        raw = db.execute("SELECT outcome FROM reviews WHERE id=?", (result["id"],)).fetchone()[0]
+        previous = dict(json.loads(raw), version="5")
+        previous["checks"]["description"] = {"status": "unknown", "passage_ids": []}
+        db.execute("UPDATE reviews SET outcome=? WHERE id=?", (json.dumps(previous), result["id"]))
+    current = review(admin, payload)
+    assert len(state["calls"]) == 2 and current["version"] == "6"
+    assert current["checks"]["description"]["status"] == "supported"
+    assert current["handled"] == ["dietary"] and not current["suggestions"]
+    assert review(admin, payload, fresh=True)["suggestions"][0]["value"] == SECOND
+
+
 def test_review_follows_exact_accepted_values_only(admin, audit):
     payload, state = audit
     row, url = payload["record"], payload["url"]
@@ -153,7 +169,8 @@ def test_overlong_merge_and_changed_source(admin, audit):
 def test_conflict_overrides_optional_findings(admin, audit):
     payload, state = audit
     state["body"] = state["body"].replace(b"An immune reaction", b"Revised overview. Not an immune reaction")
-    state["checks"]["description"] = dict(status="conflict", basis="contradiction", passage_ids=["P002"])
+    state["checks"]["description"] = finding(ai.evidence.targets(payload["record"], "description"),
+                                             ["P002"], "conflict", "contradiction")
     state["suggestions"].append(dict(field="description", passage_ids=["P002"],
                                      value="Revised overview.", relation="equivalent"))
     result = review(admin, payload)

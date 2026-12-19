@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from test_health_reference_reviews import admin, ai, library, POST, reviews, rules_app, run_browser, source
+from test_health_reference_reviews import finding as response_field, admin, ai, library, POST, reviews, rules_app, run_browser, source
 
 
 ARTICLE = b"""<main><h1>Food Allergies</h1>
@@ -15,17 +15,17 @@ ARTICLE = b"""<main><h1>Food Allergies</h1>
 <p>Content current as of March 2024.</p></main>"""
 
 
-def finding(basis, *ids, status="supported"):
-    return dict(status=status, basis=basis, passage_ids=list(ids))
+def finding(kind, *ids, status="supported", value="Egg Allergy"):
+    return response_field([value], list(ids), status, kind)
 
 
 @pytest.fixture
 def broad(admin, monkeypatch):
     state = dict(calls=[], html=ARTICLE, output=dict(
         relevance=finding("explicit_relationship", "P002"),
-        name=finding("context", "P002", status="indirect"),
-        description=finding("statement", "P002", "P003"),
-        category=finding("statement", "P002"), suggestions=[]))
+        name=finding("contextual_support", "P002", status="indirect"),
+        description=finding("exact_match", "P002", "P003", value="An immune reaction to egg proteins"),
+        category=finding("classification_relationship", "P002", value="Food allergens"), suggestions=[]))
     monkeypatch.setattr(source, "_request", lambda url, deadline: (url, state["html"]))
 
     def provider(client, payload, **kwargs):
@@ -37,7 +37,8 @@ def broad(admin, monkeypatch):
         keys = contract["schema"]["required"]
         for key in set(keys).intersection(ai.CHECKS):
             check = contract["schema"]["properties"][key]
-            assert set(check["required"]) == {"status", "basis", "passage_ids"}
+            assert set(check["required"]) == {"status", "evidence_type", "passage_ids", "explanation",
+                                              "supported_claims", "unsupported_claims"}
             assert not check["additionalProperties"]
         state["calls"].append(keys)
         output = {k: state["output"][k] for k in keys}
@@ -51,7 +52,7 @@ def broad(admin, monkeypatch):
 def test_broad_reference_and_recheck(admin, broad):
     payload, state = broad
     report = admin.post(POST, json=dict(payload, action="review")).json["result"]
-    assert report["version"] == "5" and report["overall"] == "partial"
+    assert report["version"] == "6" and report["overall"] == "partial"
     assert report["attempts"] == 1 and not report["problems"] and not report["diagnostics"]
     assert report["summary"]["technical"] == 0
     assert report["summary"]["metadata_available"] == 2
@@ -69,7 +70,7 @@ def test_broad_reference_and_recheck(admin, broad):
     repeat = admin.post(POST, json=dict(payload, action="review", retry_content=True)).json["result"]
     assert repeat["reused"] and len(state["calls"]) == 1
     state["html"] = ARTICLE.replace(b"Food Allergies", b"Egg Allergy")
-    state["output"]["name"] = finding("direct_name", "P001")
+    state["output"]["name"] = finding("exact_match", "P001")
     fresh = admin.post(POST, json=dict(payload, action="review", fresh=True)).json["result"]
     assert fresh["content_status"] == "supported" and len(state["calls"]) == 2
     assert library.revision(library.records()) == payload["revision"]
@@ -92,7 +93,7 @@ def test_broad_reference_and_recheck(admin, broad):
 def test_name_and_relevance_are_distinct_even_if_model_overclaims(broad, text, outcome):
     payload, _ = broad
     page = source.extract(payload["url"], ("<main>" + text + "</main>").encode())
-    item = finding("direct_name", *page["passages"])
+    item = finding("exact_match", *page["passages"])
     report = ai.validate(dict(relevance=item, name=item), payload["record"], page, ["relevance", "name"])
     assert not report["problems"]
     assert report["checks"]["relevance"]["status"] == outcome
@@ -104,7 +105,7 @@ def test_known_name_and_abbreviation_match_whole_terms(broad):
     row = dict(payload["record"], aliases=["Alternate Name"], abbreviations=["ON"])
     page = source.extract(payload["url"], b"<p>Alternate-name</p><p>ON</p><p>on the table</p><p>Alternate namesake</p>")
     for pid, expected in zip(page["passages"], ("supported", "supported", "unknown", "unknown")):
-        check = ai.validate({"name": finding("known_name", pid)}, row, page, ["name"])["checks"]["name"]
+        check = ai.validate({"name": finding("known_alias", pid)}, row, page, ["name"])["checks"]["name"]
         assert check["status"] == expected
 
 
@@ -135,7 +136,7 @@ def test_valid_citation_does_not_certify_invented_edits(admin, broad):
 
 def test_indirect_evidence_keeps_its_lower_strength(admin, broad):
     payload, state = broad
-    state["output"]["relevance"] = finding("context", "P002", status="indirect")
+    state["output"]["relevance"] = finding("contextual_support", "P002", status="indirect")
     state["output"]["suggestions"] = [dict(field="dietary", value="", passage_ids=["P002"], relation="new")]
     result = admin.post(POST, json=dict(payload, action="review")).json["result"]
     assert result["checks"]["relevance"]["status"] == "indirect"
@@ -145,8 +146,8 @@ def test_indirect_evidence_keeps_its_lower_strength(admin, broad):
 
 def test_unsupported_claims_and_optional_names(admin, broad):
     payload, state = broad
-    state["output"].update(description=finding("statement", "P002"),
-                           category=finding("contradiction", "P002", status="conflict"),
+    state["output"].update(description=finding("exact_match", "P002", value="An immune reaction to egg proteins"),
+                           category=finding("contradiction", "P002", status="conflict", value="Food allergens"),
                            suggestions=[dict(field="aliases", value="Eggs", passage_ids=["P002"], relation="new")])
     result = admin.post(POST, json=dict(payload, action="review")).json["result"]
     assert result["checks"]["description"]["status"] != "supported"
@@ -158,12 +159,12 @@ def test_unsupported_claims_and_optional_names(admin, broad):
 
 def test_invalid_basis_retries_only_the_malformed_check(admin, broad):
     payload, state = broad
-    state["output"]["name"]["basis"] = "<script>untrusted</script>"
+    state["output"]["name"]["evidence_type"] = "<script>untrusted</script>"
     result = admin.post(POST, json=dict(payload, action="review")).json["result"]
     assert state["calls"][1:] == [["name"]]
     assert "untrusted" not in json.dumps(result)
     assert result["summary"]["technical"] == 1 and result["summary"]["core"]["supported"] == 3
-    state["output"]["name"]["basis"] = "context"
+    state["output"]["name"]["evidence_type"] = "contextual_support"
     result = admin.post(POST, json=dict(payload, action="review", retry_content=True)).json["result"]
     assert state["calls"][2:] == [["name"]]
     assert result["summary"]["technical"] == 0 and result["checks"]["name"]["status"] == "indirect"

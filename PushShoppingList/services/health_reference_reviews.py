@@ -138,7 +138,7 @@ def _decisions(db, row, url, page):
         if event.get("source_hash") and event["source_hash"] != page["source_hash"]:
             break
         decision = event.get("decision")
-        if (decision and event.get("version") in ("4", ai.VERSION)
+        if (decision and event.get("version") in ("4", "5", ai.VERSION)
                 and event.get("source_hash") == page["source_hash"]
                 and decision.get("context") == reconciliation.context(row)):
             changes.extend(decision.get("changes", []))

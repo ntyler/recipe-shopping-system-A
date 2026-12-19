@@ -68,8 +68,8 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         all.disabled=busy || !refs.cards().length;
     }
     const metadataFields=["title","publisher","source_date"];
-    const contentLabels={supported:"Supported",partial:"Partially verified",failed:"Technical validation failure",
-        unavailable:"AI unavailable",conflict:"Conflicting information",insufficient:"Insufficient evidence",unverified:"Citations could not be validated",
+    const contentLabels={supported:"Verified",partial:"Partially verified",failed:"Check incomplete",
+        unavailable:"AI unavailable",conflict:"Conflicting information",insufficient:"Insufficient evidence",unverified:"Check incomplete",
         attention:"Needs administrator review",pending:"Checking…",skipped:"Not evaluated"};
     const statusLabels={partial:"Partially reviewed",ai:"Reviewed by AI",metadata:"Metadata only",pending:"Review in progress",
         attention:"Needs review",unavailable:"Unavailable",blocked:"Blocked",broken:"Broken link",duplicate:"Duplicate source"};
@@ -77,6 +77,28 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
     const label=field=>field.startsWith("suggested_")?"Suggested "+(fieldNames[field.slice(10)] || "change"):
         checks[field] || fieldNames[field] || ({article_title:"Reference title",suggestions:"Suggestions",
         content:"Content",url:"Source"}[field] || field);
+    const evidenceTypes={
+        exact_match:"Direct wording",known_alias:"Recorded alias",abbreviation:"Recorded abbreviation",
+        semantic_equivalence:"Equivalent wording",explicit_relationship:"Explicit relationship",
+        classification_relationship:"Classification",contextual_support:"Related context",
+        partial_support:"Partial support",contradiction:"Contradiction",
+        insufficient_evidence:"Insufficient evidence",not_applicable:"Not applicable"
+    };
+    function findingDetails(check) {
+        if (!check) return "";
+        const type=evidenceTypes[check.evidence_type];
+        const supported=check.supported_claims || [], gaps=check.unsupported_claims || [];
+        const showClaims=supported.length+gaps.length>1;
+        return `<div class="hc-finding-details">
+            ${type?`<small>Evidence · ${esc(type)}</small>`:""}
+            ${check.explanation?`<div>${esc(check.explanation)}</div>`:""}
+            ${showClaims?supported.map(c=>`<div class="hc-claim"><strong data-claim="supported">✓ Supported</strong>
+                <span>${esc(c.claim)}</span> <small>${esc(c.passage_ids.join(", "))}</small></div>`).join(""):""}
+            ${gaps.length?`<div class="hc-claim"><strong data-claim="${check.status==="conflict"?"conflict":"indirect"}">
+                Unconfirmed</strong> <span>${esc(gaps.join(", "))}</span></div>`:""}
+            ${check.recommended_action?`<div><strong>Next step</strong> · ${esc(check.recommended_action)}</div>`:""}
+        </div>`;
+    }
     function evidence(result,item) {
         const links=(item.passage_ids || []).map(pid=>{
             const passage=result.citations?.[pid];
@@ -121,7 +143,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             </div>`).join("") || ""}
             ${entry.excluded?.map(d=>`<div>Unsupported suggestion excluded · ${esc(label(d.field))} · ${esc(d.reason)}</div>`).join("") || ""}
             ${Object.entries(entry.metadata || {}).map(([k,v])=>`<div>${fieldNames[k]} · ${esc(v.method || "Not found")} · ${esc(v.evidence || v.explanation || "")}</div>`).join("")}
-            ${Object.entries(entry.checks || {}).map(([k,v])=>`<details><summary>${esc(checks[k] || fieldNames[k] || k)} · ${esc(verdicts[v.status] || v.status)}</summary>${esc(v.explanation || "")}${evidence(entry,v)}</details>`).join("")}
+            ${Object.entries(entry.checks || {}).map(([k,v])=>`<details><summary>${esc(checks[k] || fieldNames[k] || k)} · ${esc(verdicts[v.status] || v.status)}</summary>${findingDetails(v)}${evidence(entry,v)}</details>`).join("")}
             ${(entry.decision?.changes?[]:entry.suggestions || []).map((s,i)=>`<div><b>${fieldNames[s.field]}</b> · ${esc(s.value)}
                 ${entry.decision?(entry.decision.accepted.includes(i)?" · Accepted for draft":" · Rejected"):""}
                 ${s.passage_ids?`<details><summary>Supporting passages</summary>${evidence(entry,s)}</details>`:""}</div>`).join("")}
@@ -245,15 +267,18 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         if (status==="skipped") return "";
         const pending=status==="pending", problems=result.problems || {};
         const retry=["failed","unavailable","unverified"].includes(status) || Object.keys(problems).length>0;
-        const findings=Object.entries(checks).map(([key,title])=>{
+        const priority=key=>({conflict:0,unverified:1,indirect:2,unknown:2,supported:3,not_applicable:4})[
+            result.checks?.[key]?.status || "unverified"] ?? 4;
+        const findings=Object.entries(checks).sort(([a],[b])=>priority(a)-priority(b)).map(([key,title])=>{
             const check=result.checks?.[key], problem=problems[key];
             const state=check?.status || (problem || retry?"unverified":status==="insufficient"?"unknown":"skipped");
             const value=currentValue(card,key==="relevance"?"name":key);
             return `<details data-finding="${key}"><summary>${title}
                 <span data-state="${state}">${verdicts[state]}</span></summary>
                 <div>Current · ${esc(value || "Blank")}</div>
-                ${check?.explanation?`<p>${esc(check.explanation)}</p>`:""}
+                ${findingDetails(check)}
                 ${problem?`<p>${esc(problem)}</p>`:""}
+                ${check?.passage_ids?.length?"<strong>Supporting passages</strong>":""}
                 ${check?evidence(result,check):""}
                 ${!check?.passage_ids?.length && !problem && state==="unknown"?
                     `<a href="${attr(result.destination)}" target="_blank" rel="noopener noreferrer">Check original reference ↗</a>`:""}

@@ -84,6 +84,9 @@ def _compare(item, row, url, page, report):
         action = "missing"
     elif same(value, old):
         return False
+    elif field in ("category", "description") and verdict == "supported":
+        # A verified field needs no replacement just because the source uses different words.
+        return False
     elif field in source.FIELDS:
         action = "metadata"
     elif verdict == "conflict":
@@ -164,6 +167,9 @@ def summary(report, name):
         action = f"This source is relevant. To verify the name, add a reference that explicitly names {name}."
     elif counts["indirect"] or counts["unknown"] or status == "insufficient":
         action = "The source provides limited evidence. Check a more specific reference for the unresolved fields."
+        gaps = [c.get("recommended_action") for c in checks.values() if c.get("requires_human_review")]
+        if len(gaps) == 1 and gaps[0]:
+            action = gaps[0]
     elif counts["not_applicable"]:
         action = "Some fields are blank. Review suggested additions before filling them in."
     elif report.get("truncated"):
