@@ -429,6 +429,11 @@ html:has(.hc-editor[open]) { scrollbar-gutter: auto; }
 .hc-library [data-food-panel] .hc-actions button { font-size: 12px; }
 .hc-library [data-food-open] [data-proof=true] { color: var(--app-primary-hover); }
 .hc-library [data-food-open] [data-proof=false] { color: var(--app-warning); }
+.hc-library [data-food-pending][data-ready=false] { color: var(--app-warning); }
+.hc-library [data-food-pending][data-ready=true] { color: var(--app-primary-hover); }
+.hc-queue .hc-food-option { border-left: 3px solid var(--app-primary); padding: 8px 12px; background: var(--app-surface); }
+.hc-queue .hc-food-option p { color: var(--app-text); }
+.hc-queue [data-act=flags], .hc-queue [data-act=ready] { justify-self: start; }
 .hc-library :is([data-match-panel],[data-match-queue]) { margin-top: 14px; min-width: 0; overflow-wrap: anywhere; }
 .hc-library [data-match-panel] small { display: block; margin-bottom: 8px; }
 .hc-library [data-match-row] { padding: 10px 0; border-top: 1px solid var(--app-border); }

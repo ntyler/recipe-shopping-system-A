@@ -1,7 +1,7 @@
 const fs=require("node:fs");
 const assert=require("node:assert/strict");
 const {chromium}=require(process.argv[1]);
-const base=process.argv[2], {screens}=JSON.parse(fs.readFileSync(0,"utf8"));
+const base=process.argv[2], {screens,discussion}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page=await browser.newPage({viewport:{width:1920,height:1000}});
@@ -37,6 +37,47 @@ const base=process.argv[2], {screens}=JSON.parse(fs.readFileSync(0,"utf8"));
         await page.goto(base+"/admin/master-data/health-conditions");
         assert.equal(await page.title(),"Health Conditions Master Library");
         assert.equal(await q("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
+        if(discussion) {
+            const action=name=>list.locator(`[data-act="${name}"]`);
+            await row.locator("[data-food-pending]").waitFor();
+            assert.match(await row.innerText(),/1 needs review/);
+            await row.locator("[data-food-pending]").click();
+            await list.locator("[data-food-filter]").selectOption("issues");
+            assert.ok(await action("accept_all").isDisabled());
+            await action("revalidate_all").click();
+            await list.getByText(/No AI calls/).waitFor();
+            assert.doesNotMatch(await list.innerText(),/Revalidate first/);
+            assert.ok(await action("review_flag").isEnabled());
+            for(const [width,theme] of [[1920,"dark"],[390,"light"]]) {
+                await page.setViewportSize({width,height:width===390?844:1000});
+                await page.evaluate(t=>window.aiPantryTheme.setPreference(t),theme);
+                if(width===390) await action("review_flag").evaluate(el=>el.scrollIntoView({block:"center"}));
+                else await q(".hc-queue").evaluate(el=>el.scrollTop=0);
+                assert.ok(await q(".hc-queue").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+                await shot("discussion"+width);
+            }
+            decline=true;
+            await action("review_flag").click();
+            assert.ok(await action("accept").isDisabled());
+            decline=false;
+            await action("review_flag").click();
+            await action("ready").click();
+            await list.getByText(/Draft · Ready to approve/).waitFor();
+            assert.ok(await action("publish_all").isDisabled());
+            await q("[data-close-queue]").click();
+            await page.reload();
+            await row.locator("[data-food-pending]").click();
+            assert.ok(await action("accept").isEnabled());
+            await action("accept").click();
+            await list.getByText(/Saved 1 to the shared library/).waitFor();
+            await q("[data-close-queue]").click();
+            await page.reload();
+            await row.locator("[data-food-open]").waitFor();
+            assert.match(await row.locator("[data-food-open]").innerText(),/Review/);
+            assert.equal(await row.locator("[data-food-pending]").count(),0);
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         await row.locator("[data-food-add]").click();
         await menu.getByText("+ Add food restriction",{exact:true}).click();
         await form.locator("[name=foodName]").fill("Test ingredient");

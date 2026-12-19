@@ -192,6 +192,8 @@ def _article(task, row, page, data, actor, checkpoint):
 
     request = dict(condition=row["name"], aliases=row["aliases"], abbreviations=row["abbreviations"],
                    title=page["title"], targets=task["targets"], exclude=task["exclude"],
+                   headings=[pid for pid,p in page["passages"].items() if p["kind"] in source.HEADINGS | {"title","heading"}],
+                   list_introductions={pid:p["introduced_by"] for pid,p in page["passages"].items() if p.get("introduced_by")},
                    passages={pid:p["text"] for pid,p in page["passages"].items()})
     try:
         output = ai._request(request, SCHEMA, model, actor, reserve, instructions=INSTRUCTIONS,

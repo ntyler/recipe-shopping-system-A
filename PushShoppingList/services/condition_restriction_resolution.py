@@ -113,8 +113,10 @@ def recheck(item, row, food, articles, actor, *, initial=False, contexts=()):
         for url, article in articles.items():
             for blocks, meta in _contexts(article, candidate["name"], contexts):
                 passage = "\n".join(b["text"] for b in blocks)
-                if len(passage) > 8010 or not any(evidence._instruction(s, candidate["name"])
-                        for s in re.split(r"(?<=[.!?])\s+", passage.replace("\n", " "))):
+                if len(passage) > 8010 or not any(evidence._instruction(s, candidate["name"]) or
+                        (candidate["type"] == "Review" and evidence._discussion(
+                            row, s, passage.replace("\n", " "), candidate["name"]))
+                        for s in evidence._sentences(blocks, candidate["name"])):
                     continue
                 prior_ids = {b["pid"] for b in item.get("citations", [])} or {item["pid"]}
                 same = url == item["url"] and article["hash"] == item["source_hash"]
@@ -160,7 +162,7 @@ def recheck(item, row, food, articles, actor, *, initial=False, contexts=()):
             candidate["held"] = True
             candidate.pop("approved_at", None)
     if not initial:
-        candidate.update(rechecked_at=foods.now(), rechecked_by=actor)
+        candidate.update(rechecked_at=foods.now(), rechecked_by=actor, recheck_version=evidence.EVIDENCE_VERSION)
     if candidate["url"] in articles:
         article = articles[candidate["url"]]
         if article.get("blocks") and candidate["source_hash"] == article["hash"]:

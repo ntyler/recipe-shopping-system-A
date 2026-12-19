@@ -205,7 +205,7 @@ def _explain(p, status, duplicate, preserved):
 
 
 def catalog(rows, food, actor=None):
-    from PushShoppingList.services.condition_dietary_evidence import clean_name
+    from PushShoppingList.services.condition_dietary_evidence import clean_name, review_option, EVIDENCE_VERSION
     sources = _sources(rows, food)
     groups = _group(food, rows, sources)
     items, queue, history = {}, [], []
@@ -259,11 +259,14 @@ def catalog(rows, food, actor=None):
         if valid and status in (WAITING, MISSING) and not preserved:
             seen.add((cid, name))
         allowed = valid and status in (WAITING, MISSING) and not duplicate and not preserved
+        alternative = review_option(p, food, row) if allowed and status == MISSING and not p.get("approved_at") and not (
+            current and current["approved"] and current["type"] != "Review") else ""
         queue.append(dict({k: v for k, v in p.items() if k not in (
                               "draft_by", "approved_by", "rechecked_by", "evidence_history")}, current=current, status=status,
                           draft=draft, duplicate=duplicate, blocked_reason=reason, eligible=eligible, preserved=preserved,
                           approved_draft=eligible and draft and not p.get("held") and bool(p.get("approved_at")),
                           can_draft=allowed and not draft, can_resolve=allowed and status == MISSING,
+                          review_option=alternative, rechecked=p.get("recheck_version") == EVIDENCE_VERSION,
                           can_recheck=valid and status in (WAITING, MISSING) and not preserved and not p.get("approved_at")))
     view = dict(revision=library.revision(food), definitions=definitions(food), links=items, queue=queue, history=history)
     if actor:
@@ -325,7 +328,7 @@ def _publish(food, rows, approved, actor):
 
 
 PUBLISH = {"publish", "publish_all", "accept", "accept_all"}
-DECISIONS = PUBLISH | {"stage", "stage_all", "unstage", "dismiss", "edit", "save_draft", "save_all",
+DECISIONS = PUBLISH | {"stage", "stage_all", "unstage", "dismiss", "edit", "save_draft", "save_all", "review_flag",
                        "revalidate", "revalidate_all"}
 
 
@@ -345,7 +348,7 @@ def scoped(queue, ids):
 def _select(view, payload):
     action = payload["action"]
     bulk = action.endswith("_all")
-    if (bulk or action == "accept") and payload.get("confirmed") is not True:
+    if (bulk or action in ("accept", "review_flag")) and payload.get("confirmed") is not True:
         raise ValueError("Confirm this action first.")
     chosen = scoped(view["queue"], payload.get("ids")) if bulk else [
         p for p in view["queue"] if p["id"] == payload.get("id")]
@@ -366,6 +369,8 @@ def _select(view, payload):
         chosen = available
     if action in ("revalidate", "revalidate_all"):
         chosen = [p for p in chosen if p["can_recheck"]]
+    if action == "review_flag":
+        chosen = [p for p in chosen if p["review_option"]]
     if not chosen:
         raise ValueError("No eligible suggestions. Refresh and review the current evidence.")
     return chosen
@@ -393,12 +398,17 @@ def _decide(food, rows, payload, actor):
             approved.append(item)
         elif action == "dismiss":
             p.update(closed="dismissed", closed_at=now(), closed_by=actor)
-        elif action == "edit":
+        elif action in ("edit", "review_flag"):
             if item["approved_draft"] or item["status"] == STALE:
                 raise ValueError("Release the approved draft or refresh the outdated source before editing.")
             p.setdefault("original", {k: p[k] for k in ("name", "type", "explanation", "verdict")})
-            validate_edit(p, payload, food, rows[cid])
+            values = dict(p, type="Review") if action == "review_flag" else payload
+            validate_edit(p, values, food, rows[cid])
             resolution.recheck(p, rows[cid], food, resolution.stored(food, rows[cid]), actor)
+            if action == "review_flag":
+                if p["verdict"] != WAITING:
+                    raise ValueError("The saved articles do not agree. Check the evidence before changing the classification.")
+                p.update(draft_by=actor, held=True)
         elif action == "unstage":
             for key in ("draft_by", "approved_at", "approved_by", "held"):
                 p.pop(key, None)

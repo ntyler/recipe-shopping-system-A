@@ -617,3 +617,90 @@ def test_resolver_keeps_target_scope_and_uses_adjacent_article_context(admin, ar
     ready = next(i for i in get(admin)["queue"] if i["id"] == p["id"])
     assert ready["eligible"] and ready["url"] == extra and len(ready["citations"]) == 2
     assert not public(admin)
+
+
+@pytest.fixture
+def discussion_queue(admin, article, monkeypatch):
+    warning = "Eating foods such as sample grain, sample spice or sample sugar may worsen celiac disease."
+    intro = "Talk with your health care team about"
+    body = ARTICLE.replace(SENTENCE.encode(), (warning + " " + intro + "</p><ul>"
+        "<li>what foods to limit or avoid</li><li>any supplements you take</li></ul><p>Other topics.").encode())
+    monkeypatch.setattr(source, "_request", lambda url, deadline: (url, body))
+    article[:] = [dict(finding(text=warning), passage_ids=["P004","P005"])]
+    batch(admin)
+    draft, = act(admin, "save_all", confirmed=True)["queue"]
+    return draft
+
+
+def test_discussion_flag_requires_consent_and_save(admin, discussion_queue):
+    p = discussion_queue
+    assert p["review_option"] and not p["eligible"] and p["draft"]
+    checked, = act(admin, "revalidate_all", confirmed=True)["queue"]
+    assert checked["type"] == "Avoid" and checked["rechecked"] and not checked["eligible"]
+    act(admin, "accept_all", confirmed=True, status=400)
+    act(admin, "review_flag", id=p["id"], status=400)
+    draft, = act(admin, "review_flag", id=p["id"], confirmed=True)["queue"]
+    assert draft["type"] == "Review" and draft["eligible"] and draft["draft"]
+    assert not draft["approved_draft"] and not public(admin)
+    assert draft["original"]["type"] == "Avoid"
+    act(admin, "publish_all", confirmed=True, status=400)
+    act(admin, "accept", id=p["id"], confirmed=True)
+    item, = public(admin)
+    assert item["type"] == "Review" and "health care team" in item["qualification"]
+
+
+def test_browser_discussion_draft(admin, discussion_queue, rules_app):
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens":os.getenv("RULES_QA"), "discussion":True})
+    assert result["errors"] == []
+
+
+@pytest.mark.parametrize("sentence,followup", [
+    ("Eating foods such as sample grain may worsen celiac disease.", ""),
+    ("Eating foods such as sample grain may worsen a different illness.", "Talk with your doctor about what foods to limit or avoid"),
+    ("Eating foods such as sample grain oil may worsen celiac disease.", "Talk with your doctor about what foods to limit or avoid"),
+    ("Eating foods such as sample grain may worsen celiac disease.", "Talk with your doctor about your medicines."),
+    ("Your doctor may recommend sample grain.", ""),
+    ("This article mentions sample grain.", "Talk with your doctor about what foods to limit or avoid"),
+])
+def test_no_review_flag_for_unrelated_discussion(admin, sentence, followup):
+    row = library.records()[CID]
+    assert dietary.evidence(row, "sample grain", "Review", sentence, sentence+" "+followup, row["name"]) == food.MISSING
+
+
+def test_review_list_uses_governing_text_not_sibling_bullets(admin, article, monkeypatch):
+    body = ARTICLE.replace(SENTENCE.encode(), b"Talk with your health care team about</p>"
+        b"<ul><li>what other foods to limit or avoid</li><li>any supplements you take</li>"
+        b"<li>any sample grain you consume</li></ul><p>Other topics.")
+    monkeypatch.setattr(source, "_request", lambda url, deadline:(url,body))
+    article[:] = [dict(finding(kind="Review"), passage_ids=["P004","P005","P007"])]
+    batch(admin)
+    current, = get(admin)["queue"]
+    assert current["eligible"] and current["type"] == "Review"
+    assert current["explanation"] == "Talk with your health care team about any sample grain you consume"
+    act(admin, "accept_all", confirmed=True)
+    assert public(admin)[0]["type"] == "Review"
+
+
+def test_heading_recovery_requires_real_body_and_valid_ids(admin, article, monkeypatch):
+    body = ARTICLE.replace(SENTENCE.encode(), b"Article intro.</p><h2>Dietary guidance</h2><p>Avoid sample grain.")
+    monkeypatch.setattr(source, "_request", lambda url, deadline:(url,body))
+    article[:] = [dict(finding(), passage_ids=ids) for ids in (
+        ["P005","P006"], ["P005"], ["P001","P006"], ["P999","P006"])]
+    results = batch(admin)
+    assert len(results["results"][0]["rejected"]) == 3
+    proposal, = get(admin)["queue"]
+    assert proposal["eligible"] and proposal["pid"] == "P006"
+    act(admin, "accept_all", confirmed=True)
+    assert public(admin)[0]["type"] == "Avoid"
+
+
+def test_professional_monitoring_cannot_become_avoidance(admin):
+    row = library.records()[CID]
+    sentence = "Advise patients on regulating fluid intake."
+    for kind in food.TYPES:
+        status = dietary.evidence(row, "fluid", kind, sentence, sentence, row["name"])
+        assert status == (food.WAITING if kind == "Review" else food.MISSING)
+    with pytest.raises(ValueError, match="medicine"):
+        dietary.clean_name("cough syrups")

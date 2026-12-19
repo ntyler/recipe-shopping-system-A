@@ -905,6 +905,7 @@
         namesEditor.close();
         if (button.hasAttribute("data-cancel")) return cancel();
         if (button.hasAttribute("data-save")) return save();
+        if (button.hasAttribute("data-food-pending")) return food.click(button);
         if (!begin(row)) return;
         if (button.closest("[data-food-chips]")) return food.click(button);
         if (button.hasAttribute("data-more")) {
