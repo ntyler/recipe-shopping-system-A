@@ -9,6 +9,7 @@ from PushShoppingList.services import condition_library as library, health_refer
 from PushShoppingList.services import health_reference_reviews as reviews, user_account_service as accounts
 from PushShoppingList.services import health_reference_monitor as monitor
 from PushShoppingList.services import health_reference_combined as combined
+from PushShoppingList.services import health_reference_policy as policy
 
 LOG = logging.getLogger(__name__)
 ACTIVE = ("running", "stopping")
@@ -52,7 +53,13 @@ def plan(payload):
                                   retry_failed=scope in ("retry", "content_failed") and mode != "metadata"))
     model = None if mode == "metadata" else ai.model()
     unit = 0 if mode == "metadata" else ai.estimate(model)
+    with reviews.database() as db:
+        limits = policy.active(db, model) if model else None
+    if limits:
+        for task in tasks:
+            task["approved_policy"] = (model, limits)
     preview = dict(conditions=len({t["id"] for t in tasks}), total=len(tasks), model=model, mode=mode,
+                   **(policy.preview(limits, model, len(tasks)) if limits else {}),
                    cost=round(len(tasks)*unit, 4) if unit is not None else None,
                    token=library.revision([tasks, model, unit, mode]))
     return preview, tasks
@@ -104,6 +111,7 @@ def _work(job, actor, tasks, data):
                         or reviews.snapshot(row, url) != task["snapshot"]):
                     raise ValueError("Record changed. Review the updated entry separately.")
                 result = reviews.run(row, url, actor, mode=task["mode"], job=job,
+                                     approved_policy=task.get("approved_policy"),
                                      reserve=monitor.reserve if data["scheduled"] else None,
                                      previous_hash=task.get("previous_hash"), retry_failed=task.get("retry_failed", False))
             except ValueError as exc:

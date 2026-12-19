@@ -91,6 +91,7 @@ def due(current, now):
                     continue
                 if (not success or success["time"] <= now-current["review_days"]*86400
                         or success["version"] != ai.VERSION or success["model"] != model
+                        or success.get("validator_revision") != ai.VALIDATOR_REVISION
                         or success["condition_hash"] != reviews.condition_hash(row)):
                     mode = "scheduled"
                 elif not content or content["time"] <= now-current["change_days"]*86400:

@@ -32,7 +32,8 @@ def kidney(admin, monkeypatch):
         request = json.loads(payload["messages"][1]["content"])
         schema = payload["response_format"]["json_schema"]["schema"]
         keys = schema["required"]
-        assert payload["model"] == "mock-model" and not payload["store"]
+        expected = state.get("secondary", "mock-model") if "independent_review" in request else "mock-model"
+        assert payload["model"] == expected and not payload["store"]
         state["requests"].append((keys, request))
         targets = request["claim_targets"]
         assert targets["description"] == [dict(claim_id="C01", claim="Lasting"),

@@ -221,6 +221,7 @@ from PushShoppingList.services import condition_library
 from PushShoppingList.services import health_reference_reviews as reference_reviews
 from PushShoppingList.services import health_reference_jobs as reference_jobs
 from PushShoppingList.services import health_reference_discovery as reference_discovery
+from PushShoppingList.services import health_reference_policy as reference_policy
 from PushShoppingList.services.user_account_service import load_users
 from PushShoppingList.services.user_account_service import public_two_factor_recovery_user
 from PushShoppingList.services.user_account_service import user_display_name
@@ -1805,9 +1806,12 @@ def health_reference_review():
         abort(400)
     action = payload.get("action")
     try:
-        if action in ("combined", "discover", "add_candidate", "dismiss_candidate", "revalidate"):
+        if action == "review_settings":
+            with reference_reviews.database() as db:
+                result = reference_policy.configure(db, payload)
+        elif action in ("combined", "discover", "add_candidate", "dismiss_candidate", "revalidate"):
             result = reference_discovery.handle(action, payload, actor)
-        elif action in ("review", "decision", "details"):
+        elif action in ("review", "decision", "details", "opinion"):
             row, url = reference_reviews.draft(payload, actor)
             if action == "review":
                 if payload.get("stream") is True:
@@ -1820,6 +1824,8 @@ def health_reference_review():
                 mode = "fresh" if payload.get("fresh") is True else (
                     "retry_content" if payload.get("retry_content") is True else "manual")
                 reference_reviews.run(row, url, actor, mode=mode)
+            elif action == "opinion":
+                reference_reviews.second_opinion(row, url, actor, payload)
             elif action == "decision":
                 reference_reviews.decide(row, url, payload, actor)
             result = reference_reviews.inspect(row, url)

@@ -42,7 +42,7 @@ def test_model_health_panel(monkeypatch, tmp_path):
         assert client.post(path, data={"action": "refresh_recommendations"}).status_code == 403
     assert client.post(path, data={"action": "refresh_recommendations", "strategy": "typo"}).status_code == 400
     assert not checks
-    report = run_browser(app, SCENARIO, {"screens": os.getenv("MODEL_QA")})
+    report = run_browser(app, SCENARIO, {"screens": os.getenv("MODEL_QA"), "count": len(models.unique_model_settings())})
     print(report)
     assert report["errors"] == []
     assert report["warnings"] == []
@@ -80,6 +80,7 @@ const options = JSON.parse(require('fs').readFileSync(0, 'utf8'));
                 }
                 writes++;
             }
+            else if (pathname === '/api/master-data/health-conditions/reviews') return route.continue();
             else if (request.method() !== 'GET') return route.fulfill({json:{ok:true}});
             return route.continue();
         });
@@ -101,15 +102,44 @@ const options = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         assert.equal(await page.title(), 'Shopping List');
         assert(page.url().endsWith('/?account_panel=chatgpt_models#chatGptModelsSection'));
         assert.equal(await panel.locator('h3').first().innerText(), 'AI Model Management');
-        assert.equal(await panel.locator('select[data-key]').count(), 23);
+        assert.equal(await panel.locator('select[data-key]').count(), options.count);
+        const policy = panel.locator('[data-reference-policy]');
+        await policy.locator('summary').click();
+        await policy.locator('[data-policy-fields]').waitFor();
+        assert.equal(await policy.locator('[data-policy-primary]').innerText(), 'gpt-5.4-mini');
+        assert.equal(await policy.locator('[data-automatic]').isChecked(), false);
+        assert.equal(await policy.locator('[data-escalate]').isDisabled(), true);
+        await policy.locator('[data-secondary]').selectOption('gpt-5.5');
+        await policy.locator('[data-escalate]').check();
+        await policy.locator('[data-automatic]').check();
+        await policy.locator('[data-searches]').selectOption('1');
+        assert.match(await policy.locator('[data-policy-price]').innerText(), /4 AI calls/);
+        await policy.locator('[data-save-policy]').click();
+        await policy.getByText('Verification settings saved.').waitFor();
+        await page.reload();
+        await policy.locator('summary').click();
+        await policy.locator('[data-policy-fields]').waitFor();
+        assert.equal(await policy.locator('[data-escalate]').isChecked(), true);
+        assert.equal(await policy.locator('[data-automatic]').isChecked(), true);
+        assert.equal(await page.locator('vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay').count(),0);
+        for(const width of [1600,390]) {
+            await page.setViewportSize({width,height:width===390?844:1000});
+            const anchor = width===390 ? policy.locator('[data-automatic]') : policy;
+            await anchor.evaluate(e=>e.scrollIntoView({block:'center'}));
+            await policy.locator('[data-save-policy]').click({trial:true,timeout:3000});
+            assert(await policy.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+            if(options.screens) await page.screenshot({path:options.screens+'/verification-settings-'+width+'.png'});
+        }
+        await page.setViewportSize({width:1600,height:1000});
+        await policy.locator('summary').click();
         assert.match(await row('DIETARY_PROFILE_MODEL').innerText(), /Organize Rules with AI/);
         const strategy = panel.locator('#modelStrategy');
         const suggestion = key => row(key).locator('.chatgpt-model-proposed > code').textContent();
         const total = async key => Number(await panel.locator('[data-total='+key+']').textContent());
         assert.equal(await strategy.inputValue(), 'recommended');
-        assert.equal(await total('evaluated'), 23);
+        assert.equal(await total('evaluated'), options.count);
         assert.equal(await total('missing'), 0);
-        assert.equal(await total('changes')+await total('matches'), 23);
+        assert.equal(await total('changes')+await total('matches'), options.count);
         const info = panel.locator('[data-strategy-info]');
         await info.hover();
         assert(await panel.locator('#modelStrategyHelp').isVisible());
@@ -125,7 +155,7 @@ const options = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         await strategy.selectOption('highest_viable');
         assert.equal(await suggestion('RECIPE_MODEL'), 'gpt-6.3-astra');
         assert.equal(await suggestion('STEP_IMAGE_MODEL'), 'gpt-image-2.6-sunburst');
-        assert.equal(await panel.locator('[data-strategy-badge=highest_viable]').count(),23);
+        assert.equal(await panel.locator('[data-strategy-badge=highest_viable]').count(),options.count);
         assert((await panel.locator('[data-cost]').innerText()).includes('increase'));
         assert(await panel.locator('[value=save]').first().isDisabled());
         assert.equal(await step.inputValue(),'gpt-image-1-mini');
@@ -159,7 +189,7 @@ const options = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         assert.equal(await suggestion('MENU_MODEL'), 'gpt-5.4-mini');
         assert.equal(await menu.locator('[data-proposed-fallback] code').innerText(),'gpt-5.5');
         assert.equal(await total('adaptive'), 1);
-        assert.equal(await total('standard'), 22);
+        assert.equal(await total('standard'), options.count - 1);
         assert.equal(await total('unpaired'), 0);
         assert.equal(await fallback.inputValue(), '');
         await verifyLayout('adaptive');

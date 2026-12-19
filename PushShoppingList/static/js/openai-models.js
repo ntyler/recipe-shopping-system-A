@@ -233,7 +233,77 @@
         for (const output of all('[data-changes]')) output.textContent = [guidance, summary].filter(Boolean).join(' · ');
     }
 
+    function initializeReferencePolicy() {
+        const box = find('[data-reference-policy]');
+        if (!box || box.dataset.bound) return;
+        box.dataset.bound = 'true';
+        const control = name => box.querySelector('[data-' + name + ']');
+        const fields = control('policy-fields'), status = control('policy-status');
+        const secondary = control('secondary'), attempts = control('attempts');
+        const escalate = control('escalate'), searches = control('searches'), automatic = control('automatic');
+        let policy;
+
+        function calculate() {
+            const unavailable = !secondary.value || attempts.value === '1';
+            if (unavailable) escalate.checked = false;
+            escalate.disabled = unavailable;
+            control('policy-hint').textContent = !policy.models.length
+                ? 'No higher-capability model is available in the verified catalog. Use Check Model Health to refresh it.'
+                : unavailable ? 'Choose a secondary model and two attempts to enable escalation.'
+                : escalate.checked ? 'A second attempt can use ' + secondary.value + '.'
+                : 'Both attempts use the primary model.';
+            const primaryPrice = policy.prices[policy.primary];
+            const retry = attempts.value === '1' ? 0 : policy.prices[escalate.checked ? secondary.value : policy.primary];
+            const articles = 1 + (automatic.checked ? Number(searches.value) : 0);
+            const cost = primaryPrice == null || retry == null ? 'Pricing unavailable' :
+                'Estimated $' + ((primaryPrice + retry) * articles).toFixed(4) + ' with all attempts';
+            control('policy-price').textContent = cost + ' · Up to ' + (articles * attempts.value) +
+                ' AI calls for one reference' + (automatic.checked ? ' including discovery' : '');
+        }
+
+        async function configure(save) {
+            if (fields.inert) return;
+            const data = {action: 'review_settings'};
+            if (save) {
+                data.revision = policy.revision;
+                data.settings = {secondary: secondary.value, attempts: Number(attempts.value),
+                    searches: Number(searches.value), escalate: escalate.checked, automatic: automatic.checked};
+            }
+            status.textContent = save ? 'Saving…' : 'Loading verification settings…';
+            fields.inert = true;
+            try {
+                const response = await fetch('/api/master-data/health-conditions/reviews', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+                });
+                const value = await response.json();
+                if (!response.ok) throw new Error(value.error || 'Could not load verification settings.');
+                policy = value;
+                control('policy-primary').textContent = policy.primary;
+                secondary.replaceChildren(new Option('Use primary model', ''),
+                    ...policy.models.map(name => new Option(name, name)));
+                const saved = policy.settings;
+                secondary.value = policy.models.includes(saved.secondary) ? saved.secondary : '';
+                attempts.value = saved.attempts;
+                searches.value = saved.searches;
+                automatic.checked = saved.automatic;
+                escalate.checked = saved.escalate;
+                calculate();
+                status.textContent = saved.secondary && !secondary.value
+                    ? 'The saved secondary model is unavailable. Escalation is paused.'
+                    : save ? 'Verification settings saved.' : '';
+                fields.hidden = false;
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                fields.inert = false;
+            }
+        }
+        box.addEventListener('toggle', () => { if (box.open && !policy) configure(false); });
+        fields.addEventListener('change', () => { calculate(); status.textContent = 'Unsaved verification settings'; });
+        control('save-policy').addEventListener('click', () => configure(true));
+    }
     function initialize(message, selectedStrategy) {
+        initializeReferencePolicy();
         const source = find('[data-model-plans]');
         plans = JSON.parse(source.textContent);
         const selected = selectedStrategy || preference();

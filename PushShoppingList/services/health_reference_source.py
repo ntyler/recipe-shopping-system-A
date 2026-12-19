@@ -94,8 +94,10 @@ def fetch(url, include_links=False):
             url, body = _request(url, deadline)
             if body is not None:
                 page = extract(url, body)
+                links = _index_links(url, body)
+                page["related_links"] = related_links(url, links)
                 if include_links:
-                    page["links"] = _index_links(url, body)
+                    page["links"] = links
                 return page
     except ReviewError:
         raise
@@ -118,8 +120,27 @@ def _soup(body):
     return BeautifulSoup(body, "html.parser")
 
 
+def related_links(url, links):
+    """Keep one hop of topic-specific article links. Never treat link text as evidence."""
+    origin = urlsplit(url)
+    sections = ("definition", "facts", "overview", "symptoms", "causes", "diagnosis",
+                "treatment", "eating", "diet", "nutrition")
+    found = []
+    for target, label in links.items():
+        dest = urlsplit(target)
+        if (dest.hostname != origin.hostname or dest.query or dest.path.rstrip("/") == origin.path.rstrip("/")
+                or re.search(r"\.(?:pdf|docx?|zip|mp4)$", dest.path, re.I)):
+            continue
+        words = re.findall(r"\w+", (dest.path.split("/")[-1] + " " + label).lower())
+        rank = next((i for i, section in enumerate(sections) if section in words), None)
+        if rank is not None:
+            same_topic = dest.path.startswith(origin.path.rstrip("/") + "/")
+            found.append((not same_topic, rank, target))
+    return [target for _, _, target in sorted(found)[:12]]
+
+
 def _index_links(url, body):
-    """Only retain ordinary article links from an explicitly configured publisher index."""
+    """Only retain approved, direct public links."""
     soup = _soup(body)
     main = soup.find("main") or soup.find("article") or soup
     links = {}

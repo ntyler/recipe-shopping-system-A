@@ -15,7 +15,8 @@ from PushShoppingList.services.health_reference_source import HEADINGS, REVIEWED
 MODEL_KEY = "OPENAI_HEALTH_REFERENCE_MODEL"
 FEATURE = "health-reference-review"
 VERSION = "8"
-VALIDATOR_REVISION = 3
+VALIDATOR_REVISION = 4
+CLAIM_SCHEMA = 2  # Additive to the v8 history format.
 FIELD_LIMIT = 8
 CLAIM_LIMIT = 3
 SUGGESTION_LIMIT = 8
@@ -45,6 +46,13 @@ paraphrases. Resolve negation at the claim level. Inability to perform a normal 
 evidence of impairment. An explicit denial of impairment is different. Preserve duration, severity,
 frequency, exceptions, risk versus causation, symptoms versus diagnosis, treatment versus prevention
 and possibility versus certainty. A possible outcome cannot establish a universal claim.
+For a possible effect, "may" and "can" can be equivalent. A statement that any part
+of an organ may be affected can support "different parts", never assume the converse.
+An attack on a particular structure can establish that it is affected. Affected alone
+does not establish an attack. Preserve subject, anatomy, mechanism, scope and direction.
+An overview, anatomy list or general association cannot establish a diagnosis or subtype.
+Distinguish a missing fact, missing qualifier, different relationship and explicit conflict.
+Check the current article for better evidence before returning an unresolved claim.
 
 Read all passages. Identify the subject, action, object and qualifications of each claim in the
 original field. A concise description can combine facts from different sentences and passages.
@@ -90,6 +98,8 @@ insufficient_evidence for absent or unrelated information, conflict with contrad
 an explicit opposing statement, and not_applicable only for blank values.
 If independent_review is present, reassess only the specified fields. Examine the focus_claims
 and their surrounding context independently. Return a complete partition for each requested field.
+Independently test each focus claim against the source. Look for contrary evidence and
+scope restrictions. Decline support whenever the supplied passages are insufficient.
 Never infer an allergy from an intolerance or generalize a class-wide claim to a specific condition.
 Only suggest edits when relevance is directly supported. Provide up to eight directly supported suggestions
 with 1-3 distinct passage IDs each.
@@ -135,19 +145,28 @@ def _object(**fields):
 STRING = {"type": "string"}
 
 
-def _schema(fields, suggestion_fields=None, *, bounded=True):
+def _schema(fields, suggestion_fields=None, *, bounded=True, targets=None):
     def array(items, maximum, minimum=0):
         limits = {"minItems": minimum, "maxItems": maximum} if bounded else {}
         return {"type": "array", "items": items, **limits}
 
     ids = array(STRING, CLAIM_LIMIT, 1)
-    claim = _object(claim_id=STRING, claim=STRING, passage_ids=ids)
-    check = _object(status={"type": "string", "enum": list(VERDICTS)},
-                    evidence_type={"type": "string", "enum": [b for choices in BASES.values() for b in choices]},
-                    passage_ids=array(STRING, FIELD_LIMIT), explanation=STRING,
-                    supported_claims=array(claim, 8), conflicting_claims=array(claim, 8),
-                    unsupported_claims=array(STRING, 8))
-    properties = {name: check for name in CHECKS if name in fields}
+    properties = {}
+    for name in CHECKS:
+        if name not in fields:
+            continue
+        labels = (targets or {}).get(name, [])
+        # Limit choices to this draft and this field. Still verify the exact ID/label
+        # pairing and the complete partition independently on return.
+        key = dict(STRING, enum=[item["claim_id"] for item in labels]) if labels else STRING
+        label = dict(STRING, enum=[item["claim"] for item in labels]) if labels else STRING
+        claim = _object(claim_id=key, claim=label, passage_ids=ids)
+        properties[name] = _object(
+            status=dict(STRING, enum=list(VERDICTS)),
+            evidence_type=dict(STRING, enum=[b for choices in BASES.values() for b in choices]),
+            passage_ids=array(STRING, FIELD_LIMIT), explanation=STRING,
+            supported_claims=array(claim, 8), conflicting_claims=array(claim, 8),
+            unsupported_claims=array(key, 8))
     if "suggestions" in fields:
         change = _object(field={"type": "string", "enum": sorted(suggestion_fields or LIMITS)},
                          value=STRING, passage_ids=ids, relation={"type": "string", "enum": list(RELATIONS)})
@@ -494,6 +513,55 @@ def _repair(problems):
     return fields, targets if "suggestions" not in problems else set()
 
 
+def _claim_details(check, targets, source):
+    """Project a complete per-claim contract without displaying provider prose."""
+    positive = {c["claim_id"]: c for c in check["supported_claims"]}
+    negative = {c["claim_id"]: c for c in check["conflicting_claims"]}
+    for target in targets:
+        key, label = target["claim_id"], target["claim"]
+        ids = (negative.get(key) or positive.get(key) or {}).get("passage_ids", [])
+        qualifiers = [m[0] for m in re.finditer(evidence.QUALIFIED, label)]
+        qualifiers += [m[0] for m in evidence.PERIOD.finditer(label)]
+        if evidence.is_duration(label):
+            qualifiers.append(label)
+        if key in negative:
+            verdict, basis = "conflict", "contradiction"
+            reason, action = "The cited text contradicts this claim.", "Compare the conflicting evidence."
+        elif key in positive:
+            verdict = "supported"
+            exact = any(evidence.mentions(source["passages"][pid]["text"], label.rstrip(".")) for pid in ids)
+            basis = "multiple_passages" if len(ids) > 1 else "exact_match" if exact else "semantic_equivalence"
+            reason = {"multiple_passages": "The cited passages establish this detail together.",
+                      "exact_match": "The article states this detail directly.",
+                      "semantic_equivalence": "The article supports this detail in equivalent wording."}[basis]
+            action = ""
+        else:
+            verdict, basis = check["status"], check["evidence_type"]
+            if verdict == "conflict":
+                verdict, basis = "unknown", "insufficient_evidence"
+            reason = f"The cited text does not establish “{label}”."
+            action = check["recommended_action"]
+        yield dict(**target, verdict=verdict, evidence_type=basis, passage_ids=ids,
+                   explanation=reason, qualifications=list(dict.fromkeys(qualifiers)),
+                   missing_detail=label if not ids else "", contradictory_passage_ids=ids if key in negative else [],
+                   recommended_action=action)
+
+
+def _dispute(name, check, row, source):
+    """Escalate a citation mismatch only if the article contains stronger evidence."""
+    if (name not in ("description", "category") or not check["unsupported_claims"]
+            or not evidence._named(source["text"], row)
+            or check["status"] == "conflict" or source["truncated"]):
+        return False
+    passages = source["passages"]
+    full = evidence.assess(name, "supported", row, passages, source)
+    if full["status"] != "supported":
+        return False
+    return all(evidence.scope_matches(row, name, source.get("title", ""),
+                                      [passages[pid] for pid in claim["passage_ids"]])
+               for claim in full["supported_claims"])
+
+
 def _finish(report, source, attempts, diagnostics):
     checks, problems = report["checks"], report["problems"]
     if checks.get("relevance", {}).get("status") != "supported":
@@ -522,7 +590,16 @@ def _finish(report, source, attempts, diagnostics):
     return dict(report, citations=cited, attempts=attempts, diagnostics=diagnostics)
 
 
-def review(row, source, user_id, model_name, reserve=None, previous=None, info=None):
+def _focus(data, fields, checks):
+    """Retain full source context without showing the first verdict to the second reader."""
+    data["independent_review"] = sorted(fields)
+    data["focus_claims"] = {
+        key: [c for c in data["claim_targets"][key] if not checks[key]["unsupported_claim_ids"]
+              or c["claim_id"] in checks[key]["unsupported_claim_ids"]]
+        for key in sorted(fields)}
+
+
+def review(row, source, user_id, model_name, reserve=None, previous=None, info=None, policy=None, opinion=None):
     if not source["passages"] or _only_metadata(source["passages"]) or len(source["text"]) < 80:
         message = "Too little article text for content validation. Check the source directly."
         return dict(attempts=0, checks={}, suggestions=[], attention=True, content_status="insufficient",
@@ -556,45 +633,83 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
         if not previous.get("decision"):
             report["suggestions"] = [s for s in previous["suggestions"] if s["field"] in LIMITS]
         data["retry_feedback"] = previous["problems"]
+    policy = policy or {}
+    limit = min(2, max(1, policy.get("attempts", 2)))
+    secondary = policy.get("secondary") if policy.get("escalate") else None
     attempts = 0
+    assessments = []
 
     def before_request(payload):
         nonlocal attempts
         if reserve:
-            reserve(len(json.dumps(payload, ensure_ascii=False).encode()) + 1024, MAX_OUTPUT)
+            reserve(active_model, len(json.dumps(payload, ensure_ascii=False).encode()) + 1024, MAX_OUTPUT)
         attempts += 1
 
-    independent = False
-    for attempt in (1, 2):
+    independent = bool(opinion)
+    if opinion:
+        fields = set(opinion["opinion_fields"])
+        limit = 1
+        report.update(checks=dict(opinion["checks"]), previous_review=opinion["id"])
+        if not opinion.get("decision"):
+            report["suggestions"] = [s for s in opinion["suggestions"] if s["field"] in LIMITS]
+        _focus(data, fields, report["checks"])
+    for attempt in range(1, limit + 1):
         if not fields:
             report["problems"] = {}
             break
         # Fine-tuned models do not support array length constraints. Always check locally too.
-        properties = _schema(fields, targets, bounded=not model_name.startswith("ft:"))
+        active_model = secondary if secondary and (attempt > 1 or opinion) else model_name
+        properties = _schema(fields, targets, bounded=not active_model.startswith("ft:"),
+                             targets=data["claim_targets"])
         if "article_title" in fields:
             properties["article_title"] = {"type": "string", "enum": [""] + source["title_candidates"]}
         try:
             if not os.getenv("OPENAI_API_KEY", "").strip():
                 raise ReviewError("Configure the OpenAI API key before reviewing references.")
-            output = _request(data, _object(**properties), model_name, user_id, before_request)
+            output = _request(data, _object(**properties), active_model, user_id, before_request)
         except ReviewError as exc:
-            diagnostics.append(dict(stage="provider", attempt=attempt, field="content", reason=str(exc)))
+            diagnostics.append(dict(stage="provider", attempt=attempt, model=active_model, field="content", reason=str(exc)))
             if not independent:
                 report.update(content_status="partial" if report["checks"] else "unavailable", error=str(exc))
             break
         except EvidenceError as exc:
             # Never pass raw provider responses back to the model, diagnostics or storage.
-            diagnostics.append(dict(stage="response", attempt=attempt, field="content", reason=str(exc)))
+            diagnostics.append(dict(stage="response", attempt=attempt, model=active_model, field="content", reason=str(exc)))
             data["retry_feedback"] = {"content": str(exc)}
-            if attempt == 2 and not independent:
+            if attempt == limit and not independent:
                 unresolved = {k: str(exc) for k in fields if k != "suggestions" or not targets}
                 unresolved.update({"suggested_" + k: str(exc) for k in targets})
                 report["problems"] = unresolved
             continue
         updated = validate(output, row, source, fields, report, targets)
-        diagnostics.extend(dict(item, stage=item.get("stage", "validation"), attempt=attempt)
+        diagnostics.extend(dict(item, stage=item.get("stage", "validation"), attempt=attempt, model=active_model)
                            for item in updated.pop("issues"))
         disputed = {key for key, check in updated["checks"].items() if check.pop("_reassess", False)}
+        for key in CHECKS:
+            if key not in fields or key in updated["problems"]:
+                continue
+            check = updated["checks"][key]
+            verdict = output[key]["status"]
+            claims = list(_claim_details(check, data["claim_targets"][key], source))
+            check["claims"] = claims
+            disagreement = verdict != check["status"]
+            if (verdict == "supported" and not independent and not previous and not updated["problems"]
+                    and updated["checks"].get("relevance", {}).get("status") == "supported"
+                    and _dispute(key, check, row, source)):
+                disputed.add(key)
+            classification = check["evidence_type"]
+            if disagreement:
+                if check["status"] == "conflict":
+                    classification = "conflicting_evidence"
+                elif key in disputed:
+                    classification = "citation_mismatch"
+                elif any(c["missing_detail"] and c["qualifications"] for c in claims):
+                    classification = "missing_qualification"
+                elif check["status"] == "indirect":
+                    classification = "missing_relationship"
+            assessments.append(dict(attempt=attempt, model=active_model, field=key, provider=verdict,
+                                    validated=check["status"], classification=classification,
+                                    passage_ids=check["passage_ids"], independent=independent))
         if independent:
             # An inconclusive second opinion must not erase a usable first assessment.
             for key in fields:
@@ -605,17 +720,16 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
             break
         report = updated
         if not report["problems"]:
-            if attempt == 1 and disputed and not previous:
+            if (disputed and not previous and not source["truncated"]
+                    and not any(c["status"] == "conflict" for c in report["checks"].values())):
+                report["opinion_fields"] = sorted(disputed)
+                if attempt == limit:
+                    break
                 # Use the remaining attempt only for an ambiguous claim with strong
                 # local evidence. Do not transmit the prior verdict or explanation.
                 fields = disputed
                 independent = True
-                data["independent_review"] = sorted(fields)
-                data["focus_claims"] = {
-                    key: [c for c in data["claim_targets"][key]
-                          if not report["checks"][key]["unsupported_claim_ids"]
-                          or c["claim_id"] in report["checks"][key]["unsupported_claim_ids"]]
-                    for key in sorted(fields)}
+                _focus(data, fields, report["checks"])
                 diagnostics.append(dict(stage="comparison", field="content", attempt=2,
                                         reason="Independent assessment of " + ", ".join(sorted(fields)) + "."))
                 continue
@@ -624,4 +738,9 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
         if not fields:
             break
         data["retry_feedback"] = report["problems"]
+    report["opinion_fields"] = [name for name in report.get("opinion_fields", [])
+                                if report["checks"][name]["status"] in ("unknown", "indirect")]
+    if any(c["status"] == "conflict" for c in report["checks"].values()):
+        report["opinion_fields"] = []
+    report.update(assessments=assessments, claim_schema=CLAIM_SCHEMA)
     return _finish(report, source, attempts, diagnostics)

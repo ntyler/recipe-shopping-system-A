@@ -52,7 +52,9 @@ function createReviewBatch(page,data,refreshReviews) {
             preview=info;
             const cost=info.cost===null?"Pricing unavailable":`Estimated $${info.cost.toFixed(4)} USD`;
             estimate.innerHTML=`<strong>${info.conditions} condition${info.conditions===1?"":"s"} · ${info.total} reference${info.total===1?"":"s"}</strong>
-                <small>${info.mode==="metadata"?"Extract from source · No AI calls":esc(info.model)+" · "+cost+" for one pass. One repair attempt may add cost."}</small>`;
+                <small>${info.mode==="metadata"?"Extract from source · No AI calls":esc(info.model)+" · "+cost+
+                    " for one pass · Up to "+info.max_calls+" AI calls"+(info.secondary?" · Second attempt with "+esc(info.secondary):"")+
+                    (info.estimated_with_retry==null?"":" · Estimated $"+info.estimated_with_retry.toFixed(4)+" with all attempts")}</small>`;
             start.disabled=running() || !info.total;
         } catch(e) { estimate.textContent=e.message; }
     }

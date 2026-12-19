@@ -285,6 +285,8 @@ def _scoped_clauses(row, passages, page, trigger):
             if OTHER_SUBJECT.search(line) or re.search(r"\bunrelated\b", line, re.I):
                 focus = False
             continue
+        # A discourse marker is not a change of subject ("However, the disease ...").
+        line = re.sub(r"^(?:however|also|in addition),\s+", "", line, flags=re.I)
         if _named(line, row) or _allergen_link(trigger, line):
             focus = True
         elif (not REFERENCE.search(line) and OTHER_SUBJECT.search(line)
@@ -554,9 +556,81 @@ def independent_durations(row, page, claim, candidates):
     return proofs
 
 
+POSSIBLE_EFFECT = re.compile(
+    r"\b(?:can|may) (?=(?:affect|damage|cause|involve|trigger|impair|lead to|result in)\b)", re.I)
+EFFECT_RANGE = re.compile(r"\baffect (any part|different parts|various parts) of (?:the |your )?", re.I)
+RESTRICTED_EFFECT = re.compile(
+    r"\b(?:only|except|unless|excluding|limited to|restricted to|following treatment|after surgery|"
+    r"risk of|complication of|prevent\w*|treat\w*|drug|medication|therapy)\b", re.I)
+
+
+def _effect_subject(actor, row):
+    subject = re.sub(r"\s+\([^)]+\)$", "", actor.strip())
+    if re.fullmatch(r"it|(?:the|this|that) (?:condition|disorder|disease|syndrome)", subject, re.I):
+        return True
+    return any(_words(term).casefold() == _words(subject).casefold() for term in
+               (row["name"], *row["aliases"], *row["abbreviations"]) if term)
+
+
+def _effect_pair(claim, line, row):
+    """Normalize a modal only in its own predicate. Range implication is one-way."""
+    wanted, cited = POSSIBLE_EFFECT.search(claim), POSSIBLE_EFFECT.search(line)
+    if not wanted or not cited:
+        return claim, line
+    subject = re.sub(r"^This is an? (?:\w+ ){0,3}(?:condition|disorder|disease) that$",
+                     "this condition", line[:cited.start()].strip(), flags=re.I)
+    if (not _effect_subject(subject, row)
+            or RESTRICTED_EFFECT.search(line) or len(POSSIBLE_EFFECT.findall(line)) != 1
+            or re.search(r"\b(?:when|if|especially|particularly|sometimes|rarely)\b", line, re.I)):
+        return claim, ""
+    claim = POSSIBLE_EFFECT.sub("may ", claim)
+    line = POSSIBLE_EFFECT.sub("may ", line)
+    wanted_range, source_range = EFFECT_RANGE.search(claim), EFFECT_RANGE.search(line)
+    if wanted_range:
+        if not source_range or (wanted_range[1].lower() == "any part" and source_range[1].lower() != "any part"):
+            return claim, ""
+        # Keep the anatomy attached to the range, even if other sites occur later.
+        site = claim[wanted_range.end():].rstrip(" .")
+        if not re.match(re.escape(site) + r"(?=$|[,.])", line[source_range.end():], re.I):
+            return claim, ""
+        if wanted_range[1].lower() != "any part":
+            claim = EFFECT_RANGE.sub("affect different parts of ", claim)
+            line = EFFECT_RANGE.sub("affect different parts of ", line)
+    return claim, line
+
+
+def _effect_site(claim, line, row):
+    """Specific damage to a site entails an effect on it, never the reverse."""
+    target = re.fullmatch(r"affect(?:s|ing)? (?:the )?([\w ]+)", claim, re.I)
+    if (not target or RESTRICTED_EFFECT.search(line)
+            or not (_named(line, row) or REFERENCE.match(line))
+            or re.search(r"\b(?:another|other|unrelated|in addition to|also have|associated with)\b", line, re.I)):
+        return False
+    site = re.escape(target[1]).replace(r"\ the\ ", r" (?:your |the )?")
+    effect = re.search(
+        r"\b(?:attacks?|damages?|causes? (?:inflammation|damage|injury)(?: and \w+)? (?:in|on|to)) "
+        r"(?:(?:the|your) )?(?:inner )?" + site + r"(?=$|[,.])", line, re.I)
+    if not effect:
+        return False
+    actor = line[:effect.start()].strip()
+    # A condition mentioned as background cannot take credit for a different subject's effect.
+    actor = re.sub(r" is an? (?:\w+ ){0,5}(?:disease|disorder|condition)(?: \([^)]+\))?"
+                   r" in which (?:abnormal )?reactions of the immune system$", "", actor, flags=re.I)
+    return _effect_subject(actor, row)
+
+
 def _match(claim, line, row, field, trigger):
     if field == "category":
         return _classification(claim, line, row, trigger)
+    if not scope_matches(row, field, "", [dict(text=line, section="")]):
+        return False
+    if POSSIBLE_EFFECT.search(claim):
+        if RESTRICTED_EFFECT.search(line):
+            return False
+        claim, line = _effect_pair(claim, line, row)
+    # A downstream possible consequence does not qualify the preceding assertion.
+    if not _denied(line):
+        line = re.split(r", (?:possibly|potentially) (?:leading|resulting|causing)\b", line, flags=re.I)[0]
     # Require an actual classification, not a mention of the other disease.
     family = re.fullmatch(r"form of (.+\b(?:disease|disorder|condition))", claim, re.I)
     if family:
@@ -572,6 +646,8 @@ def _match(claim, line, row, field, trigger):
         return False
     if UNIVERSAL.search(claim) and not UNIVERSAL.search(line):
         return False
+    if claim.lower().startswith(("affect ", "affects ", "affecting ")) and _effect_site(claim, line, row):
+        return True
     if DURATION_WORDS.fullmatch(claim):
         # A disease label can contain a duration word even if no duration is
         # defined in the passage. Require an assertion outside that label.
@@ -605,6 +681,8 @@ def _match(claim, line, row, field, trigger):
 
 def _production_quantity(line):
     """Scope the negation in 'doesn't make enough' to the quantity produced."""
+    line = re.sub(r"\b(?:your|the) body (?:makes|produces) little or no\b",
+                  "the body produces little or no", line, flags=re.I)
     line = re.sub(r"\b(?:does not|doesn't|do not|don't) (?:make|produce) enough\b",
                   "produces too little", line, flags=re.I)
     return re.sub(r"\b(?:makes?|produces?) more ((?:\w+ ){1,4})than (?:your|the) body needs\b",
@@ -621,7 +699,7 @@ def _check_claim(field, claim, row, lines, trigger, allowed):
             # Vocabulary in an ambiguous subject context can never prove a relationship.
             context |= bool(_tokens(claim) & _tokens(line))
             continue
-        if field == "category" or re.search(r"\bproduces too (?:little|much)\b", claim, re.I):
+        if field == "category" or re.search(r"\bproduces (?:too (?:little|much)|little or no)\b", claim, re.I):
             line = _production_quantity(line)
         if field == "description" and not _denied(claim) and _denied(line):
             # "does not affect function" explicitly opposes "reduced function".
@@ -649,6 +727,29 @@ def _check_claim(field, claim, row, lines, trigger, allowed):
     return ("indirect" if context else "unknown"), []
 
 
+def _linked_effect(row, claim, passages, allowed):
+    """An explicit 'in people with X' introduction can govern an adjacent list."""
+    site = re.fullmatch(r"affect(?:s|ing)? (?:the )?([\w ]+)", claim, re.I)
+    if not site:
+        return []
+    for pid in allowed:
+        item = passages[pid]
+        if item["kind"] != "li" or not re.fullmatch(
+                r"(?:the )?(?:immune system|body) (?:makes |produces )?antibodies that attack "
+                r"(?:(?:the|your) )?" + re.escape(site[1]) + r"\.?",
+                _words(item["text"]), re.I):
+            continue
+        prior = f"P{item['position'] - 1:03d}"
+        if prior not in allowed or passages[prior]["section"] != item["section"]:
+            continue
+        intro = _words(passages[prior]["text"]).rstrip(":").split(". ")[-1]
+        if intro.casefold() != "in people with " + _words(row["name"]).casefold():
+            continue
+        if not _denied(item["text"]):
+            return [prior, pid]
+    return []
+
+
 def assess(field, status, row, passages, page, mapping=None, disputed=None):
     """Generate explanations and actions only from server-owned values and verified passages."""
     claims = targets(row, field)
@@ -671,6 +772,10 @@ def assess(field, status, row, passages, page, mapping=None, disputed=None):
     for claim in claims:
         allowed = (mapping or {}).get(claim, passages)
         outcome, ids = _check_claim(field, claim, row, lines, trigger, allowed)
+        if field == "description" and outcome in ("indirect", "unknown"):
+            ids = _linked_effect(row, claim, passages, allowed)
+            if ids:
+                outcome = "supported"
         duration = []
         if outcome != "conflict" and durations:
             anchors = _duration_findings(claim, row) if is_duration(claim) else []

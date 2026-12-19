@@ -1,6 +1,6 @@
 // All findings are resolved by the server. This panel never changes a condition or accepts metadata.
 const combinedLabels={verified:"Verified",partial:"Partially verified",conflict:"Conflicting information",
-    insufficient:"Insufficient evidence",technical:"Check incomplete",stale:"Review out of date",none:"Not reviewed"};
+    insufficient:"Additional evidence needed",technical:"Verification error",stale:"Review out of date",none:"Not reviewed"};
 
 function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,update,dirty}) {
     const panel=dialog.querySelector("[data-combined]");
@@ -73,11 +73,13 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             <span>${a.contributing} of ${a.sources.length} ${a.sources.length===1?"reference":"references"} contributing</span></div>`}
             ${needsEvidence?`<div class="hc-gap"><strong data-state="partial">Additional evidence needed</strong>
                 <div>Unverified ${missing.length===1?"detail":"details"} · ${missing.map(g=>esc(g.claim)).join(", ")}</div>
-                ${needsDuration?"Find a reference that specifies how long the finding persists.":"Check the highlighted details against a more specific reference."}</div>`:""}
+                ${needsDuration?"Find a reference that specifies how long the finding persists.":
+                    configured?"Search the publisher’s related articles for these details.":"Add a reference that states these details."}</div>`:""}
             ${failures.map(message=>`<small>${esc(message)}</small>`).join("")}
             ${warnings[state]?`<p>${warnings[state]}</p>`:""}
             ${a.sources.some(s=>s.excluded)?"<p>Some evidence was excluded because its scope or citation could not be confirmed.</p>":""}
             ${a.sources.some(s=>s.truncated)?"<p>Review the full text of truncated references.</p>":""}
+            ${a.sources.some(s=>s.needs_recheck)?"<small>Earlier review rules were used. Revalidate with AI to apply the updated checks.</small>":""}
             ${a.sources.some(s=>s.state==="none")?"<p>Unreviewed sources are excluded.</p>":""}
             ${outOfDate?"":`<div class="hc-combined-fields">${details}</div>`}
             ${proposals.length?`<div class="hc-found"><strong>Supporting reference available</strong>
@@ -164,17 +166,44 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
         (details.closest("[data-candidate]") || details).scrollIntoView({block:"nearest"});
     });
 
-    panel.addEventListener("click",async e=>{
-        const button=e.target.closest("[data-combined-action]");
+    // Consent covers just this editor action. Never search on load or start a recursive search.
+    async function authorize(count, revalidate=false) {
+        if (!response) await load();
+        if (!response || key!==signature()) return false;
+        const {automatic,budget}=response;
+        const extra=automatic?Math.min(budget.searches,6-response.assessment.sources.length):0;
+        if (!extra && !budget.secondary && !revalidate) return {};
+        const estimate=budget.estimated_with_retry, total=(count+extra)*budget.attempts;
+        const pricing=estimate==null?"Pricing unavailable.":`Estimated $${(estimate*(count+extra)).toFixed(4)} with all attempts.`;
+        const purpose=revalidate?"Recheck attached references and reuse current results?":"Review the selected references?";
+        const discovery=extra?`\nSearch for missing evidence and review up to ${extra} additional articles. You choose which to add.`:"";
+        const models=budget.model+(budget.secondary?` · Second attempt with ${budget.secondary}`:"");
+        if (!window.confirm(`${purpose}${discovery}\n${models} · Up to ${total} AI calls.\n${pricing}`)) return false;
+        return {search:extra>0, budget:JSON.stringify(budget), draft:signature()};
+    }
+
+    async function finishReview(approval) {
+        if (!approval?.search || !dialog.open || approval.draft!==signature()) return;
+        await load();
+        if (!response?.automatic || approval.budget!==JSON.stringify(response.budget) ||
+            approval.draft!==signature() || !dialog.open || response.proposals.length) return;
+        await act(panel.querySelector('[data-combined-action="discover"]'),true);
+    }
+
+    panel.addEventListener("click",e=>act(e.target.closest("[data-combined-action]")));
+    async function act(button,preapproved=false) {
         if (!button || busy || !response || button.disabled || key!==signature()) return;
         const action=button.dataset.combinedAction;
         if (action==="add") return dialog.querySelector("[data-add-ref]").click();
         const preview=response.previews[action];
-        if (preview) {
-            const pricing=preview.cost==null?"Pricing unavailable.":`Estimated first pass $${preview.cost.toFixed(4)}. Retries may cost more.`;
-            const purpose=action==="discover"?"Search approved sources and review candidates? Nothing will be added automatically.":
-                "Recheck attached sources? Reviews that need the updated validator will run again. Other current reviews will be reused.";
-            if (!window.confirm(`${purpose}\n${preview.model} · Up to ${preview.max_sources} sources and ${preview.max_calls} AI calls.\n${pricing}`)) return;
+        let approval;
+        if (action==="revalidate") {
+            approval=await authorize(preview.max_sources,true);
+            if (!approval) return;
+        } else if (preview && !preapproved) {
+            const pricing=preview.estimated_with_retry==null?"Pricing unavailable.":`Estimated $${preview.estimated_with_retry.toFixed(4)} with all attempts.`;
+            const models=preview.model+(preview.secondary?" · Second attempt with "+preview.secondary:"");
+            if (!window.confirm(`Search approved articles? You choose which to add.\n${models} · Up to ${preview.max_sources} sources and ${preview.max_calls} AI calls.\n${pricing}`)) return;
         }
         const id=++serial, expected=key;
         busy=true;
@@ -196,6 +225,7 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
                 const message=action==="revalidate"?`${result.reused} reused · ${result.attempts} AI calls · ${result.failures} failed.`:
                     action==="discover"?"":"Suggestion dismissed.";
                 await load(message);
+                if (approval?.search && !result.failures) await finishReview(approval);
                 if (action==="discover" && response && dialog.open && key===expected) {
                     const status=panel.querySelector('[role="status"]');
                     if (result.failures) {
@@ -205,7 +235,7 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
                     } else if (!response.proposals.length) {
                         status.textContent=result.conflict?"A reference contains conflicting information. Review the source before making changes.":
                             result.inconclusive?"A relevant reference was found, but the remaining evidence could not be verified automatically.":
-                            "No additional supporting evidence was found in the configured sources.";
+                            "No matching evidence was found in the articles checked. Add a more specific reference.";
                     }
                     if (status.textContent) status.dataset.searchNotice="";
                     if (response.proposals.length) panel.querySelector("[data-candidate]").scrollIntoView({block:"nearest"});
@@ -217,8 +247,14 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             if (id===serial) busy=false;
             if (dialog.open) update();
         }
-    });
-    return {load,sync,coverage,gapActions,running:()=>busy,reset(){
+    }
+    function opinionModel() {
+        const budget=response?.budget;
+        if (!budget || key!==signature()) return;
+        const model=budget.secondary || budget.model;
+        if (window.confirm(`Request an independent assessment of disputed fields? One AI call with ${model}.`)) return model;
+    }
+    return {load,sync,coverage,gapActions,authorize,finishReview,opinionModel,running:()=>busy,reset(){
         ++serial;
         busy=false;
         response=null;

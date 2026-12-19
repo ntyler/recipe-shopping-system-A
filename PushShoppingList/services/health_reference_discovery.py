@@ -9,6 +9,7 @@ from PushShoppingList.services import condition_library as library
 from PushShoppingList.services import health_reference_ai as ai, health_reference_reviews as reviews
 from PushShoppingList.services import health_reference_combined as combined, health_reference_source as source
 from PushShoppingList.services import health_reference_reconciliation as reconciliation
+from PushShoppingList.services import health_reference_policy as policy
 
 MAX_CANDIDATES = 2
 LIFETIME = 1800
@@ -30,21 +31,35 @@ def _context(db, row, actor):
     urls = _configured("HEALTH_REFERENCE_DISCOVERY_URLS", 100)
     indexes = _configured("HEALTH_REFERENCE_DISCOVERY_INDEXES", 2)
     model = ai.model()
-    scope = library.revision([actor, row["id"], reviews.condition_hash(row), ai.VERSION, model, urls, indexes,
+    limits = policy.active(db, model)
+    linked, refresh = [], []
+    for src in assessment["sources"]:
+        if src["state"] != "current":
+            continue
+        report = reviews.latest(db, row, src["url"])[2]
+        # Older reviews did not retain link candidates. Only request them during search.
+        if "related_links" not in report:
+            refresh.append(src["url"])
+        else:
+            linked.extend(report["related_links"])
+    scope = library.revision([actor, row["id"], reviews.condition_hash(row), ai.VERSION, ai.VALIDATOR_REVISION,
+                              model, limits, urls, indexes,
                               [(s.get("review_id", s["event_id"]), reviews.snapshot(row, s["url"]))
                                for s in assessment["sources"]]])
-    return dict(assessment=assessment, scope=scope, urls=urls, indexes=indexes, model=model)
+    return dict(assessment=assessment, scope=scope, urls=urls, indexes=indexes, model=model,
+                linked=linked, refresh=refresh[:2], limits=limits)
 
 
 def _preview(context, action):
     assessment = context["assessment"]
     model = context["model"]
     # A current source is fetched again and incurs AI cost only if it changed.
-    count = (min(MAX_CANDIDATES, 6 - len(assessment["sources"]),
-                 MAX_CANDIDATES if context["indexes"] else len(context["urls"])) if action == "discover"
+    count = (min(context["limits"]["searches"], 6 - len(assessment["sources"]),
+                 MAX_CANDIDATES if context["indexes"] or context["refresh"] else
+                 len(set(context["urls"] + context["linked"]))) if action == "discover"
              else len(assessment["sources"]))
     estimate = ai.estimate(model)
-    return dict(max_sources=count, max_calls=count * 2, model=model,
+    return dict(max_sources=count, **policy.preview(context["limits"], model, count), model=model,
                 cost=round(estimate * count, 4) if estimate is not None else None,
                 token=library.revision([context["scope"], action, count, estimate]))
 
@@ -52,20 +67,31 @@ def _preview(context, action):
 def _search(row, context):
     assessment = context["assessment"]
     excluded = set(row["references"]) | {s.get("destination") for s in assessment["sources"]}
-    pool = dict.fromkeys(context["urls"], "")
+    pool = dict.fromkeys(context["urls"] + context["linked"], "")
     failures = 0
+    for url in context["refresh"]:
+        try:
+            pool.update(dict.fromkeys(source.fetch(url).get("related_links", []), ""))
+        except source.ReviewError:
+            failures += 1
     for index in context["indexes"]:
         try:
             pool.update(source.fetch(index, include_links=True)["links"])
         except source.ReviewError:
             failures += 1
     terms = " ".join([row["name"], *row["aliases"], *row["abbreviations"]])
-    keywords = set(re.findall(r"\w+", terms.lower())) - {"and", "of", "the", "disease", "disorder", "syndrome"}
-    missing = {w.lower() for c in assessment["unresolved"] for w in re.findall(r"\w+", c["claim"])}
+    # Publisher slugs typically collapse possessives ("Crohn’s" -> "crohns").
+    keywords = set(re.findall(r"\w+", re.sub(r"['’]", "", terms.lower())))
+    keywords -= {"and", "of", "the", "disease", "disorder", "syndrome"}
+    missing = {w.lower() for c in assessment["unresolved"] for w in re.findall(r"\w+", c["claim"])
+               if len(w) > 3}
 
     def score(url):
         words = set(re.findall(r"\w+", (urlsplit(url).path + " " + pool[url]).lower()))
-        return len(keywords & words) * 3 + len(missing & words) + int(url in context["urls"])
+        if not keywords & words and url not in context["urls"]:
+            return 0
+        priority = 5 if words & {"definition", "facts", "overview"} else 2 if words & {"diagnosis", "causes"} else 0
+        return len(keywords & words) * 3 + len(missing & words) + int(url in context["urls"]) + priority
 
     eligible = [url for url in pool if url not in excluded and score(url)]
     pages = []
@@ -85,7 +111,10 @@ def _search(row, context):
         fills_duration = any(g["field"] == "description" and
                              ai.evidence.independent_durations(row, page, g["claim"], candidates)
                              for g in assessment["unresolved"])
-        rank = score(url) + 20 * fills_duration
+        local = ai.evidence.assess("description", "supported", row, page["passages"], page)
+        covered = {c["claim"] for c in local["supported_claims"]}
+        matched = sum(g["claim"] in covered for g in assessment["unresolved"] if g["field"] == "description")
+        rank = score(url) + 20 * fills_duration + 10 * matched
         pages.append((rank, page))
     return [page for _, page in sorted(pages, key=lambda item: -item[0])], failures
 
@@ -200,7 +229,7 @@ def _pending(db, row, actor, context):
         if proposal:
             yield proposal, report
             count += 1
-            if count >= MAX_CANDIDATES:
+            if count >= context["limits"]["searches"]:
                 break
 
 
@@ -226,7 +255,8 @@ def _discover(row, actor, context):
                 conflict |= previous.get("overall") == "conflict"
                 inconclusive |= previous.get("checks", {}).get("relevance", {}).get("status") == "supported"
                 continue
-        result = reviews.run(proposed, url, actor, mode="discovery", fetched_page=page)
+        result = reviews.run(proposed, url, actor, mode="discovery", fetched_page=page,
+                             approved_policy=(context["model"], context["limits"]))
         reviewed += 1
         attempts += result.get("attempts", 0)
         if result.get("error") or result.get("problems"):
@@ -305,14 +335,18 @@ def handle(action, payload, actor):
     assessment = context["assessment"]
     if action == "combined":
         return dict(assessment=assessment, proposals=pending,
-                    configured=bool(context["urls"] or context["indexes"]),
+                    configured=bool(context["urls"] or context["indexes"] or context["refresh"] or context["linked"]),
+                    automatic=context["limits"]["automatic"],
+                    budget=dict(model=context["model"], attempts=context["limits"]["attempts"],
+                                searches=context["limits"]["searches"],
+                                **policy.preview(context["limits"], context["model"], 1)),
                     previews={mode: _preview(context, mode) for mode in ("discover", "revalidate")})
     if action in ("add_candidate", "dismiss_candidate"):
         return _choose(row, actor, context, payload, action == "add_candidate")
     if payload.get("token") != _preview(context, action)["token"]:
         raise ValueError("The condition or review changed. Refresh the assessment before continuing.")
     if action == "discover":
-        if not context["urls"] and not context["indexes"]:
+        if not any(context[k] for k in ("urls", "indexes", "linked", "refresh")):
             raise ValueError("Reference search is not configured. Add a trusted reference manually.")
         if (not assessment["unresolved"] or assessment["overall"] not in ("partial", "insufficient")
                 or len(row["references"]) >= 6):
@@ -326,7 +360,8 @@ def handle(action, payload, actor):
     for src in assessment["sources"]:
         current = src["state"] == "current" and src["model"] == context["model"] and not src["needs_recheck"]
         result = reviews.run(row, src["url"], actor, mode="compare" if current else "revalidate",
-                             previous_hash=src.get("source_hash"), retry_failed=True)
+                             previous_hash=src.get("source_hash"), retry_failed=True,
+                             approved_policy=(context["model"], context["limits"]))
         attempts += result.get("attempts", 0)
         reused += int(result["status"] == "checked")
         failures += int(bool(result.get("error")))

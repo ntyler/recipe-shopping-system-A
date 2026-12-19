@@ -153,8 +153,7 @@ def assess(db, row):
                                     if key in ai.CHECKS}
         src.update(reference_id=report["reference_id"], review_id=report["id"], destination=report["destination"],
                    model=report.get("model"),
-                   needs_recheck=(report.get("validator_revision") != ai.VALIDATOR_REVISION
-                                  and report.get("content_status") != "supported"),
+                   needs_recheck=report.get("validator_revision") != ai.VALIDATOR_REVISION,
                    title=report.get("article_title") or report["destination"], publisher=report.get("publisher"),
                    source_hash=report["source_hash"], truncated=report.get("truncated", False))
         include(row, report, fields, src)

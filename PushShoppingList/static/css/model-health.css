@@ -6,6 +6,33 @@
     scroll-margin-top: 12px;
 }
 #chatGptModelsSection [hidden] { display: none !important; }
+#chatGptModelsSection .hc-model-options {
+    margin-block: 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--model-line);
+    border-radius: 10px;
+    font-size: 14px;
+    line-height: 1.5;
+}
+.hc-model-options summary { cursor: pointer; font-weight: 700; }
+.hc-model-options [role=status]:empty { display: none; }
+.hc-model-options p { margin: 10px 0; }
+.hc-model-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); gap: 16px 28px; }
+#chatGptModelsSection .hc-model-grid label {
+    display: block; font-size: 14px; font-weight: 600; margin-bottom: 10px;
+    text-transform: none; letter-spacing: normal; line-height: 1.4;
+}
+#chatGptModelsSection .hc-model-grid label:has(input) {
+    display: flex; align-items: flex-start; gap: 6px; font-weight: 500; min-height: 0;
+}
+.hc-model-grid select { display: block; width: 100%; margin-top: 4px; min-height: 38px; }
+#chatGptModelsSection .hc-model-grid input[type=checkbox] {
+    flex: none; width: 16px; height: 16px; min-height: 0; margin: 2px 0 0;
+}
+.hc-model-options [data-save-policy] { scroll-margin-block: 150px; }
+.hc-model-options small { font-size: 13px; color: var(--model-muted); }
+.hc-model-save { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    border-top: 1px solid var(--model-line); padding-top: 12px; margin-top: 8px; gap: 12px; }
 #chatGptModelsSection .chatgpt-models-header h3 {
     width: fit-content;
     font-size: 21px;

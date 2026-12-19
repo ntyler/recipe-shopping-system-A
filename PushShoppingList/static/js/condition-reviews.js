@@ -77,7 +77,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
     const metadataFields=["title","publisher","source_date"];
     const contentLabels={supported:"Verified",partial:"Partially verified",failed:"Validation incomplete",
         unavailable:"AI unavailable",conflict:"Conflicting information",insufficient:"No supporting evidence",unverified:"Validation incomplete",
-        attention:"Needs administrator review",pending:"Checking…",skipped:"Not evaluated"};
+        attention:"Requires administrator review",pending:"Review in progress",skipped:"Not evaluated"};
     const statusLabels={partial:"Partially reviewed",ai:"Reviewed by AI",metadata:"Metadata only",pending:"Review in progress",
         attention:"Needs review",unavailable:"Unavailable",blocked:"Blocked",broken:"Broken link",duplicate:"Duplicate source"};
     const reviewLabel=entry=>healthReviewLabels[entry.overall] || statusLabels[entry.status] || entry.status;
@@ -147,17 +147,21 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
     }
     function diagnostics(entry) {
         if (!entry || entry.status==="pending") return "";
+        const comparisons=(entry.assessments || []).map(d=>`<li>
+            <strong>${esc(label(d.field))}</strong> · ${d.independent?"Independent review":"Attempt "+esc(d.attempt)}
+            · ${esc(d.model)}<div>AI · ${esc(d.provider)} → Validator · ${esc(d.validated)}
+            · ${esc(d.classification.replaceAll("_"," "))} ${esc(d.passage_ids.join(", "))}</div></li>`).join("");
         const rows=(entry.diagnostics || []).map(d=>`<li>
             <strong>${esc(label(d.field))}</strong>${d.excluded?" · Unsupported suggestion excluded":""} · ${esc(d.stage)}${d.attempt?" · Attempt "+esc(d.attempt):""}
             ${d.passage_ids?.length?" · "+esc(d.passage_ids.join(", ")):""}
             ${d.stage==="verification"?`<div>${d.previous_review?"Previous check":"AI verdict"} · ${esc(d.verdict)} · ${esc(d.claim_ids.join(", "))}</div>`:""}
-            <div>${esc(d.reason)}</div></li>`).join("");
+            <div>${d.model?esc(d.model)+" · ":""}${esc(d.reason)}</div></li>`).join("");
         return `<details class="hc-diagnostics"><summary>Technical diagnostics</summary>
             <div>${esc(time(entry.at))} · ${esc(entry.model || "Source check")} · v${esc(entry.version || "1")}</div>
             <div>${entry.passage_count!=null?`${entry.passage_count} passages · `:""}${entry.attempts ?? "—"} AI ${entry.attempts===1?"attempt":"attempts"}</div>
             <div>${esc(entry.destination || entry.source_url || "")}</div>
             ${entry.source_hash?`<div>Source hash · ${esc(entry.source_hash)}</div>`:""}
-            ${rows?`<ol>${rows}</ol>`:""}
+            ${rows || comparisons?`<ol>${rows}${comparisons}</ol>`:""}
         </details>`;
     }
     function history(entries) {
@@ -312,7 +316,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
             const value=currentValue(card,key==="relevance"?"name":key);
             const expanded=["unknown","indirect","conflict"].includes(state) || !!problem;
             return `<details data-finding="${key}"${expanded?" open":""}><summary>${title}
-                <span data-state="${state}">${verdicts[state]}</span></summary>
+                <span data-state="${state}">${state==="indirect"?"Additional evidence needed":verdicts[state]}</span></summary>
                 <div>Current · ${esc(value || "Blank")}</div>
                 ${findingDetails(check,key)}
                 ${problem?`<p>${esc(problem)}</p>`:""}
@@ -349,6 +353,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
                 <div class="hc-verdicts">${findings}${changes}${issues}${existing}</div>
                 <div class="hc-actions">
                     <button type="button" data-toggle-evidence>View Supporting Evidence</button>
+                    ${result.opinion_fields?.length?'<button type="button" data-opinion>Request Second Opinion</button>':""}
                     ${retry?'<button type="button" data-retry-content>Retry Failed Checks</button>':""}
                 </div>`}
         </div>`;
@@ -368,6 +373,8 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
         if (item.coverage===view) return;
         item.coverage=view;
         const panel=report(card), label=coverageLabels[view?.status];
+        const opinion=panel.querySelector("[data-opinion]");
+        if (opinion) opinion.hidden=!view || !result.opinion_fields.some(key=>!view.fields[key]?.complete);
         const content=panel.querySelector(".hc-validation > .hc-summary > span");
         if (!content) return;
         const heading=panel.querySelector(".hc-review-label");
@@ -385,7 +392,8 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
             const field=view?.fields[key];
             const badge=details.querySelector("summary span");
             badge.dataset.state=field?.complete?"supported":check.status;
-            badge.textContent=field?.complete?"Verified across references":verdicts[check.status];
+            badge.textContent=field?.complete?"Verified across references":
+                check.status==="indirect"?"Additional evidence needed":verdicts[check.status];
             details.querySelector(".hc-finding-details").outerHTML=findingDetails(check,key,field);
         }
     }
@@ -495,7 +503,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
             if (!valid(card) || item.key!==signature(card) || state.get(card)!==item || item.stale) return;
             Object.assign(item,response);
             paint(card);
-            if (action!=="details") combined.load();
+            if (action!=="details") await combined.load();
             return true;
         } catch(error) {
             if (valid(card) && !item.stale) report(card).textContent=error.message;
@@ -515,10 +523,13 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
             return;
         }
         const keys=cards.map(signature);
+        const approval=await combined.authorize(cards.length);
+        if (!approval) return;
         for (const [i,card] of cards.entries()) {
-            if (!valid(card) || signature(card)!==keys[i] || state.get(card)?.busy) break;
-            await request(card,"review",{retry_content:retry,fresh});
+            if (!valid(card) || signature(card)!==keys[i] || state.get(card)?.busy) return;
+            if (!await request(card,"review",{retry_content:retry,fresh})) return;
         }
+        await combined.finishReview(approval);
     }
     async function decide(card,accept) {
         const item=state.get(card);
@@ -591,6 +602,10 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
             if (open) findings[0]?.scrollIntoView({block:"nearest"});
         }
         if (button.matches("[data-fresh]")) review([card],false,true);
+        if (button.matches("[data-opinion]")) {
+            const model=combined.opinionModel();
+            if (model) request(card,"opinion",{model,id:state.get(card).result.id});
+        }
         if (button.matches("[data-enhancements]")) {
             const finding=report(card).querySelector('[data-edit-finding]:has([data-state=enhancement],[data-state=add])');
             if (finding) {

@@ -8,6 +8,7 @@ import time
 
 from PushShoppingList.services import condition_library as library
 from PushShoppingList.services import health_reference_ai as ai
+from PushShoppingList.services import health_reference_policy as policy
 from PushShoppingList.services import health_reference_reconciliation as reconciliation
 from PushShoppingList.services import health_reference_source as source
 
@@ -100,10 +101,29 @@ def _start(row, url, actor, mode, job):
             raise ValueError("This reference is already being reviewed.") from None
 
 
+def second_opinion(row, url, actor, payload):
+    """Only retry a real disagreement on the same current article and draft."""
+    with database() as db:
+        prior = _actionable(db, row, url)
+        primary = ai.model()
+        limits = policy.active(db, primary)
+    if (not prior or not prior.get("opinion_fields") or prior["id"] != payload.get("id")
+            or prior.get("validator_revision") != ai.VALIDATOR_REVISION or prior.get("version") != ai.VERSION
+            or prior["snapshot"] != snapshot(row, url) or prior.get("problems") or prior.get("error")
+            or payload.get("model") != (limits["secondary"] or primary)):
+        raise library.StaleLibrary
+    page = source.fetch(url)
+    if (page["source_hash"] != prior["source_hash"] or page["url"] != prior["destination"]
+            or any(page["passages"].get(k) != p for k, p in prior["citations"].items())):
+        raise ValueError("The source changed. Run a fresh review instead.")
+    run(row, url, actor, mode="opinion", job=str(prior["id"]), fetched_page=page,
+        approved_policy=(primary, limits))
+
+
 def run(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None, retry_failed=False,
-        fetched_page=None):
+        fetched_page=None, approved_policy=None):
     # The synchronous API, background jobs and streaming UI use one review pipeline.
-    for report in steps(row, url, actor, mode, job, reserve, previous_hash, retry_failed, fetched_page):
+    for report in steps(row, url, actor, mode, job, reserve, previous_hash, retry_failed, fetched_page, approved_policy):
         if report["status"] != "pending":
             return report
 
@@ -172,7 +192,7 @@ def recheck_duration(row, previous, page):
 
 
 def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None, retry_failed=False,
-          fetched_page=None):
+          fetched_page=None, approved_policy=None):
     rid = _start(row, url, actor, mode, job)
     retry_failed = retry_failed or mode == "retry_content"
     result = dict(status="unavailable", version=ai.VERSION, validator_revision=ai.VALIDATOR_REVISION,
@@ -183,7 +203,8 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
         result.update(accessible=True, source_status="accessible", destination=page["url"],
                       reference_id=library.revision(page["url"]), article_title=page["title"],
                       source_date=page["source_date"], publisher=page["publisher"],
-                      passage_count=len(page["passages"]), truncated=page["truncated"], source_hash=page["source_hash"])
+                      passage_count=len(page["passages"]), truncated=page["truncated"], source_hash=page["source_hash"],
+                      related_links=page.get("related_links", []))
         with database() as db:
             previous = _actionable(db, row, url)
             decisions = [] if mode in ("fresh", "link") else _decisions(db, row, url, page)
@@ -234,13 +255,20 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                 reconciliation.reconcile(row, url, page, preview, decisions)
                 yield preview
                 result["model"] = ai.model()
-                budget = (lambda inputs, outputs: reserve(rid, result["model"], inputs, outputs)) if reserve else None
+                with database() as db:
+                    limits = policy.active(db, result["model"])
+                if approved_policy and approved_policy != (result["model"], limits):
+                    raise source.ReviewError("Review settings changed. Check the new estimate and try again.")
+                if mode == "opinion" and (not previous or str(previous["id"]) != job):
+                    raise source.ReviewError("The review changed. Reopen the reference.")
+                budget = (lambda model, inputs, outputs: reserve(rid, model, inputs, outputs)) if reserve else None
                 report = None
                 if (mode == "revalidate" and previous and previous["condition_hash"] == condition_hash(row)
                         and previous["snapshot"] == snapshot(row, url)):
                     report = recheck_duration(row, previous, page)
                 if not report:
-                    report = ai.review(row, page, actor, result["model"], budget, previous=retry, info=info)
+                    report = ai.review(row, page, actor, result["model"], budget, previous=retry, info=info,
+                                       policy=limits, opinion=previous if mode == "opinion" else None)
                 for claim in report.get("checks", {}).get("description", {}).get("supported_claims", []):
                     for item in claim.get("duration_evidence", []):
                         item.update(reference_id=result["reference_id"], source_hash=page["source_hash"])

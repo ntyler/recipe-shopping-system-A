@@ -36,6 +36,37 @@
         <span>Recommendations checked {{ model_dashboard.recommendations_checked }}</span>
     </div>
 
+    <details class="hc-model-options" data-reference-policy>
+        <summary>Health condition verification</summary>
+        <p role="status" data-policy-status></p>
+        <div data-policy-fields hidden>
+            <p>Primary model · <strong data-policy-primary></strong>. Change it in the Health Condition Reference Review row below.</p>
+            <div class="hc-model-grid">
+                <div>
+                    <label>Maximum AI attempts per article
+                        <select data-attempts><option value="1">1</option><option value="2">2</option></select>
+                    </label>
+                    <label>Secondary verification model
+                        <select data-secondary></select>
+                    </label>
+                    <label><input type="checkbox" data-escalate> Use the secondary model for a second opinion or repair</label>
+                    <small data-policy-hint></small>
+                </div>
+                <div>
+                    <label>Additional article limit
+                        <select data-searches><option value="1">1</option><option value="2">2</option></select>
+                    </label>
+                    <label><input type="checkbox" data-automatic> Automatically search for missing evidence</label>
+                    <small>In the editor, approve the search budget before review and choose which references to add.</small>
+                </div>
+            </div>
+            <div class="hc-model-save">
+                <small data-policy-price></small>
+                <button type="button" class="secondary" data-save-policy>Save verification settings</button>
+            </div>
+        </div>
+    </details>
+
     {% if model_dashboard.messages %}
         <div class="chatgpt-model-messages" aria-live="polite">
             {% for message in model_dashboard.messages %}
