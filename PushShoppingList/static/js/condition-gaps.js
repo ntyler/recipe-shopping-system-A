@@ -216,25 +216,26 @@ function createGapQueue(page, data, filterLibrary, openRow) {
         if(!groups.size) return;
         const count=groups.size, scope=filter.selectedOptions[0].textContent;
         const question=all?
-            `Accept all ${picks.length} eligible suggestion${picks.length===1?"":"s"} for ${count} condition${count===1?"":"s"} in “${scope}”? This includes collapsed rows. Conflicts, expired references and descriptions marked to keep are skipped.`:
+            `Accept all ${picks.length} eligible suggestion${picks.length===1?"":"s"} for ${count} condition${count===1?"":"s"} in “${scope}”? This includes collapsed rows. Each article is rechecked. Conflicting edits, expired references and descriptions marked to keep are skipped.`:
             "Create drafts for the selected values? "+(filter.value?"Other edits will be left for review.":"Unselected edits on each included card will be declined.");
         if(!confirm(question+" You must still apply and save each condition.")) return;
         const revision=data.revision;
         perform(async()=>{
-            const failures=[];
-            let done=0;
+            const notices=[];
+            let done=0, staged=0;
             for(const [condition,entries] of groups) {
                 const name=data.records.find(row=>row.id===condition)?.name || condition;
                 message.textContent=`Checking ${name} (${++done} of ${count})…`;
                 try {
-                    await healthReviewRequest("stage",{revision,condition,entries:[...entries.values()]});
+                    const response=await healthReviewRequest("stage",{revision,condition,bulk:all,entries:[...entries.values()]});
+                    if(response.staged) staged++;
+                    for(const reason of response.skipped || []) notices.push(`${name} — Skipped an edit. ${reason}`);
                 } catch(e) {
-                    failures.push(`${name} — ${e.message}`);
+                    notices.push(`${name} — ${e.message}`);
                 }
             }
-            const n=count-failures.length;
-            if(!failures.length) filter.value="draft";
-            return [`${n} draft${n===1?"":"s"} ready. Saved records are unchanged.`,...failures].join(" ");
+            if(staged===count) filter.value="draft";
+            return [`${staged} draft${staged===1?"":"s"} ready. Saved records are unchanged.`,...notices].join(" ");
         });
     }
     approve.onclick=()=>stage(false);

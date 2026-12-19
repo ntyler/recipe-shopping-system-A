@@ -155,6 +155,18 @@ def test_claim_scope(text, claim, status):
     assert assess(text, claim)["status"] == status
 
 
+@pytest.mark.parametrize("text,status", [
+    ("Experts aren't sure what causes Example disease.", "unknown"),
+    ("Doctors diagnose Example disease with a blood test.", "unknown"),
+    ("Example disease is a symptom of another disease.", "unknown"),
+    ("Example disease is a chronic disease that does not affect the liver.", "supported"),
+    ("Example disease is not a disease.", "conflict"),
+    ("This condition isn't a disease.", "conflict"),
+])
+def test_disease_in_the_subject_is_not_a_classification(text, status):
+    assert assess(text, "A disease.", name="Example disease")["status"] == status
+
+
 @pytest.mark.parametrize("name,category,body,status", [
     ("Celiac Disease", "Digestive", "Celiac disease is a chronic digestive and immune disorder.", "supported"),
     ("Hashimoto’s Disease", "Thyroid", "Hashimoto's disease affects the thyroid gland.", "supported"),

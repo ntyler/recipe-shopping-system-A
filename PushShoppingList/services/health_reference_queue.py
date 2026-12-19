@@ -83,16 +83,19 @@ def _load(db, row, actor, ids):
 
 
 def _validate_page(row, proposal, report, page, selected):
+    """Return conflicts by field index. Invalid selections or stale evidence fail the entire request."""
     if (page["url"] != report.get("destination") or page["source_hash"] != report.get("source_hash")
             or any(page["passages"].get(k) != v for k, v in report.get("citations", {}).items())):
         raise ValueError("Article changed. Revalidate before accepting this proposal.")
     if proposal["kind"] == "reference":
         if not proposal["ready"] or report.get("rechecked_fields"):
             raise ValueError("Revalidate this suggestion first.")
-        return
+        return {}
     fields = {s["index"]: s for s in proposal["fields"]}
-    if not selected or any(type(i) is not int or i not in fields for i in selected):
+    if (not selected or any(type(i) is not int or i not in fields for i in selected)
+            or len(set(selected)) != len(selected)):
         raise ValueError("Select eligible suggestions.")
+    conflicts = {}
     for index in selected:
         item = report["suggestions"][index]
         field = item["field"]
@@ -104,8 +107,35 @@ def _validate_page(row, proposal, report, page, selected):
             ai._suggestion(item, field, page, row)
             if field in ("category", "description"):
                 proposed = dict(row, **{field: item["value"]})
-                if ai.evidence.assess(field, "supported", proposed, page["passages"], page)["status"] == "conflict":
-                    raise ValueError("The article has conflicting evidence. Review the wording.")
+                finding = ai.evidence.assess(field, "supported", proposed, page["passages"], page)
+                if finding["status"] == "conflict":
+                    details = ", ".join(f"“{c['claim']}” ({', '.join(c['passage_ids'])})"
+                                        for c in finding["conflicting_claims"])
+                    conflicts[index] = f"The suggested {field} conflicts with the article about {details}."
+    return conflicts
+
+
+def _checked_entries(row, found, selected, bulk):
+    approved, skipped = {}, []
+    for rid, (proposal, report) in found.items():
+        try:
+            page = source.fetch(proposal["url"])
+        except source.ReviewError as exc:
+            raise ValueError(str(exc)) from None
+        entry = selected[rid]
+        conflicts = _validate_page(row, proposal, report, page, entry.get("indices", []))
+        if not conflicts:
+            approved[rid] = entry
+            continue
+        if not bulk:
+            raise ValueError(" ".join(conflicts.values()) + " Review the wording.")
+        skipped.extend(conflicts.values())
+        remaining = [i for i in entry["indices"] if i not in conflicts]
+        if remaining:
+            approved[rid] = dict(entry, indices=remaining, defer_others=True)
+            if any(report["suggestions"][i]["field"] == "description" for i in conflicts):
+                approved[rid].pop("description", None)
+    return approved, skipped
 
 
 def _stage(db, row, actor, found, selected, dismiss):
@@ -206,16 +236,14 @@ def handle(action, payload, actor):
         raise ValueError("Duplicate selection.")
     with reviews.database() as db:
         found = _load(db, row, actor, set(selected))
+    approved, skipped = selected, []
     if not dismiss:
-        for rid, (p, report) in found.items():
-            try:
-                page = source.fetch(p["url"])
-            except source.ReviewError as exc:
-                raise ValueError(str(exc)) from None
-            _validate_page(row, p, report, page, selected[rid].get("indices", []))
+        approved, skipped = _checked_entries(row, found, selected, payload.get("bulk") is True)
+    if not approved:
+        return dict(staged=False, skipped=skipped)
     with reviews.database() as db:
         db.execute("BEGIN IMMEDIATE")
         if payload["revision"] != library.revision(library.records()) or _load(db, row, actor, set(selected)) != found:
             raise library.StaleLibrary
-        _stage(db, row, actor, found, selected, dismiss)
-    return dict(staged=not dismiss)
+        _stage(db, row, actor, {rid: item for rid, item in found.items() if rid in approved}, approved, dismiss)
+    return dict(staged=not dismiss, skipped=skipped)

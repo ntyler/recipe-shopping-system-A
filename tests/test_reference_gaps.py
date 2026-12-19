@@ -159,7 +159,16 @@ def test_cancel_between_source_and_candidate(crohn, monkeypatch):
 @pytest.fixture
 def with_description(crohn, monkeypatch):
     original = ai.throttled_chat_completion
-    proposed = "A disease that causes inflammation in the digestive tract."
+    proposed = "A chronic disease that causes inflammation in the digestive tract."
+    request = source._request
+
+    def article(url, deadline):
+        destination, html = request(url, deadline)
+        if url == URL:
+            html = html.replace(b"causes inflammation", b"is a chronic disease that causes inflammation")
+            html = html.replace(b"</main>", """<p>Experts aren't sure what causes Crohn’s disease.</p>
+                <p>Doctors typically do not use a single test to diagnose Crohn’s disease.</p></main>""".encode())
+        return destination, html
 
     def suggest(client, payload, **kwargs):
         response = original(client, payload, **kwargs)
@@ -169,8 +178,56 @@ def with_description(crohn, monkeypatch):
         message.content = json.dumps(output)
         return response
 
+    monkeypatch.setattr(source, "_request", article)
     monkeypatch.setattr(ai, "throttled_chat_completion", suggest)
     return (*crohn, proposed)
+
+
+def test_accept_all_checks_definitions_even_when_other_sections_mention_the_name(with_description):
+    row, log, post, proposed = with_description
+    batch(post)
+    item, = post("queue")["items"]
+    ref, = [p for p in item["proposals"] if p["kind"] == "reference"]
+    edit, = [p for p in item["proposals"] if p["kind"] == "edit"]
+    field, = [s for s in edit["fields"] if s["field"] == "description"]
+    entries = [dict(id=ref["id"]), dict(id=edit["id"], indices=[field["index"]], defer_others=True)]
+    result = post("stage", condition=row["id"], entries=entries, bulk=True)
+    assert result["staged"] and not result.get("skipped")
+    draft, = post("queue")["items"]
+    assert draft["changes"] == dict(description=proposed, references=[URL, DETAIL])
+    assert library.records()[row["id"]] == row
+
+
+def contradict_definition(monkeypatch):
+    request = source._request
+
+    def article(url, deadline):
+        destination, html = request(url, deadline)
+        if url == URL:
+            html = html.replace(b"</main>", b"<p>This condition is not a disease.</p></main>")
+        return destination, html
+
+    monkeypatch.setattr(source, "_request", article)
+
+
+def test_accept_all_skips_only_conflicting_fields(with_description, monkeypatch):
+    row, log, post, proposed = with_description
+    contradict_definition(monkeypatch)
+    batch(post)
+    item, = post("queue")["items"]
+    ref, = [p for p in item["proposals"] if p["kind"] == "reference"]
+    edit, = [p for p in item["proposals"] if p["kind"] == "edit"]
+    field, = [s for s in edit["fields"] if s["field"] == "description"]
+    selection = dict(id=edit["id"], indices=[field["index"]])
+    entries = [dict(id=ref["id"]), selection]
+    post("stage", condition=row["id"], entries=entries, code=400)
+    result = post("stage", condition=row["id"], entries=[selection], bulk=True)
+    assert not result["staged"] and result["skipped"]
+    assert not post("queue")["items"][0]["changes"]
+    result = post("stage", condition=row["id"], entries=entries, bulk=True)
+    assert result["staged"] and "P006" in result["skipped"][0]
+    assert post("queue")["items"][0]["changes"] == dict(references=[URL, DETAIL])
+    assert library.records()[row["id"]] == row
 
 
 def test_suggest_description_on_request_and_stage_without_publishing(with_description):
@@ -266,8 +323,11 @@ def test_browser_gap_approval(crohn, rules_app):
     assert library.records()["hc012"]["references"] == [URL, DETAIL]
 
 
-def test_browser_accept_all(with_description, rules_app, monkeypatch):
+@pytest.mark.parametrize("conflict", [False, True])
+def test_browser_accept_all(with_description, rules_app, monkeypatch, conflict):
     row, log, post, _ = with_description
+    if conflict:
+        contradict_definition(monkeypatch)
     batch(post)
     records = library.records()
     celiac = next(r for r in records.values() if r["name"] == "Celiac Disease")
@@ -277,10 +337,14 @@ def test_browser_accept_all(with_description, rules_app, monkeypatch):
     reviews.run(celiac, url, "user-a", mode="metadata")
     script = Path(__file__).with_name("browser") / "reference_gaps.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
-                         {"screens": os.getenv("RULES_QA"), "bulk": True})
+                         {"screens": os.getenv("RULES_QA"), "bulk": True, "conflict": conflict})
     assert result["errors"] == []
     drafts = {item["id"]: item["changes"] for item in post("queue")["items"]}
     assert drafts[celiac["id"]]["reference_details"][url]["publisher"] == "NIDDK"
-    assert drafts[row["id"]]["description"] == "Administrator edit for review."
+    if conflict:
+        assert "description" not in drafts[row["id"]]
+        assert drafts[row["id"]]["reference_details"][URL]["publisher"] == "NIDDK"
+    else:
+        assert drafts[row["id"]]["description"] == "Administrator edit for review."
     assert drafts[row["id"]]["references"] == [URL, DETAIL]
     assert library.records() == records

@@ -1,6 +1,6 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
-const {screens,bulk} = JSON.parse(require("fs").readFileSync(0,"utf8"));
+const {screens,bulk,conflict} = JSON.parse(require("fs").readFileSync(0,"utf8"));
 const base = process.argv[2];
 (async () => {
     const browser = await chromium.launch({channel:"chrome", headless:true});
@@ -47,6 +47,18 @@ const base = process.argv[2];
             assert(total>3);
             assert.equal(await all.innerText(),`Accept all (${total})`);
             assert(await queue.locator("[data-approve]").isDisabled());
+            if(conflict) {
+                await all.click();
+                const notice=queue.locator("[data-queue-message]");
+                await notice.getByText(/2 drafts ready/).waitFor();
+                assert.match(await notice.innerText(),/Crohn’s Disease.*Skipped.*description.*disease.*P006/);
+                assert.equal(await group.getByText("Open approved draft",{exact:true}).count(),1);
+                await shot("skipped",queue);
+                await page.setViewportSize({width:390,height:844});
+                await shot("skipped-mobile",queue);
+                console.log(JSON.stringify({errors}));
+                return;
+            }
             await shot("accept-all",queue);
             await filter.selectOption("description");
             assert.equal(await queue.locator("[data-pick]").count(),1);

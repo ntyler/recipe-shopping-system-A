@@ -844,8 +844,17 @@ def _production_quantity(line):
 
 
 def _check_claim(field, claim, row, lines, trigger, allowed):
+    definition = None
     if field == "description":
         claim = _production_quantity(_words(claim))
+        if claim.casefold() in {"disease", "disorder", "condition", "illness", "syndrome"}:
+            # Splitting "a chronic disease that ..." leaves "disease" on its
+            # own. Its occurrence in the subject's name is not a definition.
+            definition = re.compile(
+                rf"^(?:{_subject_pattern(row)}(?: \(\w+\))?|it|(?:the|this|that) (?:condition|disease|disorder|syndrome)) "
+                r"(?:is(?: not| never)?|isn't) (?:(?:classified|defined|described) as )?"
+                r"(?:(?:an?|no) (?:(?!(?:of|for|with|in|from|by|to|and|or|that|which) )\w+ ){0,3}?)?"
+                rf"{re.escape(claim)}\b", re.I)
     hits, conflict, context = [], [], False
     other_citation = False
     for pid, line, anchored in lines:
@@ -853,6 +862,12 @@ def _check_claim(field, claim, row, lines, trigger, allowed):
             # Vocabulary in an ambiguous subject context can never prove a relationship.
             context |= bool(_tokens(claim) & _tokens(line))
             continue
+        if definition:
+            statement = definition.match(line)
+            if not statement:
+                continue
+            # Negation in a later relative clause belongs to that predicate.
+            line = statement[0]
         if claim.casefold() == "insufficient insulin production":
             line = re.sub(r"\b(?:your|the) body (?:doesn't|does not) (?:make|produce) enough insulin\b",
                           "insufficient insulin production", line, flags=re.I)
