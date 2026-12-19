@@ -431,7 +431,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         approvedDrafts:["Approved drafts",p=>p.approved_draft],
         stale:["Out of date",p=>p.status==="Review out of date"],
         issues:["Remaining issues",p=>!p.general && !p.closed && !p.eligible],
-        saved:["Approved and saved",p=>p.closed==="saved"],
+        saved:["Saved in library",p=>p.closed==="saved"],
         dismissed:["Dismissed",p=>p.closed==="dismissed"]
     };
     const allItems=()=>[...data.food.queue,...(data.food.history || [])].filter(p=>!scope || p.condition===scope);
@@ -457,8 +457,10 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             p.can_save_ai?button("save_ai",p.can_approve_ai?"Save as AI approved":"Save as unverified",reason):"";
         return `<article data-food-proposal="${attr(p.id)}">
             <div class="hc-food-heading"><strong>${esc(p.name)} · ${esc(label(p.type))}</strong>
-                <span>${p.ai_approved?aiLabel:"General AI · Unverified"}${p.closed==="saved"?" · Saved":p.closed?" · Dismissed":""}</span></div>
+                <span>${p.kept_correction?"Admin correction · Unverified":p.ai_approved?aiLabel:"General AI · Unverified"}${p.closed==="saved"?" · Saved":p.closed?" · Dismissed":""}</span></div>
             <small>${esc(p.target)} · ${p.edited_from?"Administrator correction":esc(p.model)}</small><p>${esc(p.explanation)}</p>
+            ${p.kept_correction?`<p>You kept your correction. No further action is needed.</p>
+                <details><summary>AI review history · Changes not applied</summary>`:""}
             ${check?`<div class="hc-food-option"><strong>${verdict[check.decision]}</strong>
                 <p>${esc(check.reason)}</p>
                 ${revision?`<strong>${p.saved_revision?"Saved revision":"Proposed revision"} · ${esc(label(revision.type))} · ${esc(revision.target)}</strong>
@@ -470,9 +472,16 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 <p>${esc(second.reason)}</p>
                 ${second.revision?`<strong>Further change requested · ${esc(label(second.revision.type))} · ${esc(second.revision.target)}</strong>
                     <p>${esc(second.revision.explanation)}</p>`:""}
-                ${pendingDecision?"<small>AI did not endorse the correction. You can edit it for a fresh check or look for supporting references.</small>":""}
+                ${pendingDecision && !p.closed?"<small>AI did not endorse the correction. You can edit it for a fresh check or look for supporting references.</small>":""}
             </div>`:""}
-            ${p.search_name?`<details data-edit-idea><summary>Correct suggestion</summary>
+            ${p.kept_correction?"</details>":""}
+            ${p.can_keep_correction?`<div class="hc-food-option" data-keep-correction>
+                <strong>${p.repeated_classification?"AI checks disagree":"Keep your correction without another AI check"}</strong>
+                ${p.repeated_classification?`<p>AI switched between ${esc(label(revision.type))} and ${esc(label(p.type))}. We paused further checks for this version.</p>`:""}
+                <p>Keep <strong>${esc(p.name)} · ${esc(label(p.type))}</strong> with your wording as unverified in the admin library. This closes the suggestion without changing personal food rules.</p>
+                ${button("keep_correction","Keep my correction",reason,true)}
+            </div>`:""}
+            ${p.search_name && !p.repeated_classification?`<details data-edit-idea><summary>Correct suggestion</summary>
                 <label>Food or nutrient<input data-proposed-name maxlength="80" value="${attr(p.search_name)}"></label>
                 <label>Classification<select data-proposed-type>${kinds(correction.type)}</select></label>
                 <label>Target type<select data-proposed-target>${targets(correction.target)}</select></label>
@@ -483,8 +492,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             ${p.candidates?.length?`<small>Possible ingredient matches · ${esc(p.candidates.map(i=>i.name).join(", "))}</small>`:""}
             ${p.closed?"":`${reason?`<p class="hc-food-reason">${esc(reason)}</p>`:""}
             <div class="hc-food-buttons">
-                ${p.can_check_revision?button("check_ai_revision","Check correction with AI",reason,true):""}${save}
-                ${pendingDecision || check?.decision==="Uncertain"?button("ai_evidence","Find dietary references",reason):""}
+                ${p.can_check_revision?button("check_ai_revision","Check correction with AI",reason,!p.can_keep_correction):""}${save}
+                ${p.search_name?button("ai_evidence","Find dietary references",reason):""}
                 ${button("dismiss_ai","Dismiss suggestion")}</div>`}
         </article>`;
     }
@@ -579,7 +588,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 `<option value="${key}" ${key===filter?"selected":""}>${label} (${all.filter(test).length})</option>`).join("")}</select></label>
             </div>
             ${ideas.length?`<div class="hc-food-option"><strong>General AI · Admin library only</strong>
-                <p>AI can approve suggestions as written. Corrections must pass a second check. AI approval never verifies sources or changes personal food rules.</p>
+                <p>AI revisions need a second check for AI approval. This does not verify sources or change personal food rules.</p>
                 ${filter==="ai"?`<div class="hc-food-buttons">
                     ${endorsed?button("approve_ai_all",`Save AI approved (${endorsed})`,saveReason,true):""}
                     ${unchecked?button("check_ai_all",`Check and approve with AI (${unchecked})`,saveReason,!endorsed):""}
@@ -667,6 +676,11 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         if(publish && (locked() || !confirm(`Recheck sources and save ${count} to the shared library?${range} Ingredient matches require separate approval. Personal rules stay unchanged.`))) return;
         if(action==="save_all" && !confirm(`Keep ${count} as private drafts?${range} Nothing will be published.`)) return;
         const saveAI=["save_ai","save_ai_all","approve_ai_all","save_ai_revision"].includes(action);
+        const keep=action==="keep_correction";
+        if(keep) {
+            const p=selected[0], condition=data.records.find(r=>r.id===p.condition).name;
+            if(locked() || !confirm(`Keep your correction for ${condition} and close this suggestion?\n\n${p.name} · ${label(p.type)} · ${p.target}\n${p.explanation}\n\nSaved as unverified in the admin library only. No AI call, approval or personal rule changes.`)) return;
+        }
         const aiChoice=action==="save_ai_revision"?"the proposed revision":count;
         const aiStatus=saveAI && selected.every(p=>p.can_approve_ai)?"AI approved":"unverified";
         if(saveAI && (locked() || !confirm(`Save ${aiChoice} as ${aiStatus} in the admin library?${range} No source verification or personal rule changes.`))) return;
@@ -681,7 +695,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             type:card.querySelector("[data-proposed-type]").value,target:card.querySelector("[data-proposed-target]").value,explanation:card.querySelector("textarea").value});
         const status=list.querySelector("[data-food-message]");
         saving=list.inert=true;
-        status.textContent="Checking evidence…";
+        status.textContent=keep?"Saving your correction…":"Checking evidence…";
         try {
             if(resolve) await request("revalidate_all",{ids,confirmed:true});
             else await request(action,props);
@@ -704,6 +718,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             }
             if(action==="correct_ai") filter="ai";
             const summary=action==="correct_ai"?"Correction queued. Choose Check and approve with AI to preview a fresh check.":
+                keep?`Saved ${selected[0].name} · ${label(selected[0].type)} as unverified. Suggestion closed. No AI call.`:
                 saveAI?`Saved ${saved} as ${aiStatus}. Personal food rules are unchanged.`:
                 publish?`Saved ${saved} to the shared library.`:
                 action==="review_flag_all"?`Changed ${changed} to Individual consideration. Check the private drafts before saving. Nothing was published.`:

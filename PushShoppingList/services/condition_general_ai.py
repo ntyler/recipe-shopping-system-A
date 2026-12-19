@@ -193,9 +193,24 @@ def _endorsement(p):
     return check if check.get("decision") == "Endorse" else None
 
 
-def _checkable(p):
-    # One fresh opinion on a correction. Never chain rewrites until one passes.
-    return not p.get("ai_check") or (p["ai_check"]["decision"] == "Revise" and not p.get("revision_check"))
+def _repeated_classification(p, food):
+    """An edit gets a fresh check, but don't pay to repeat the same A → B → A disagreement."""
+    previous = food.get("general_suggestions", {}).get(p.get("edited_from"))
+    if (not previous or previous.get("replacement") != p["id"]
+            or any(previous[k] != p[k] for k in ("owner", "condition", "topic", "target"))
+            or not terms.equivalent(previous["name"], p["name"])):
+        return False
+    first = previous.get("ai_check", {}).get("revision", {})
+    second = previous.get("revision_check", {}).get("revision", {})
+    current = p.get("ai_check", {}).get("revision", {})
+    return (second.get("type") == p["type"] != current.get("type")
+            and first.get("type") == current.get("type")
+            and all(r.get("target") == p["target"] for r in (first, second, current)))
+
+
+def _checkable(p, food):
+    return not p.get("ai_check") or (p["ai_check"]["decision"] == "Revise" and not p.get("revision_check")
+                                     and not _repeated_classification(p, food))
 
 
 def _search_name(p):
@@ -220,11 +235,14 @@ def _search_name(p):
 
 
 def _can_save(p, action):
+    decision = p.get("ai_check", {}).get("decision")
+    if action == "keep_correction":
+        # Only the administrator's stored version, never a model rewrite or bulk approval.
+        return bool(p.get("edited_from") and decision == "Revise" and not _endorsement(p))
     if p.get("edited_from") and not _endorsement(p):
         return False
     if action == "approve_ai_all":
         return bool(_endorsement(p))
-    decision = p.get("ai_check", {}).get("decision")
     if action == "save_ai_revision":
         return decision == "Revise" and (not p.get("revision_check") or bool(_endorsement(p)))
     return action in ("save_ai", "save_ai_all") and decision in (None, "Endorse")
@@ -285,10 +303,12 @@ def project(rows, food, actor, queue, history):
             excluded[cid] = _existing(food, cid)
         reason = _blocked(p, row, food, excluded[cid])
         decision = p.get("ai_check", {}).get("decision")
-        if not reason and (decision == "Uncertain" or (p.get("revision_check") and not _endorsement(p))):
+        repeat = not reason and not p.get("revision_check") and _repeated_classification(record, food)
+        if not reason and (repeat or decision == "Uncertain" or (p.get("revision_check") and not _endorsement(p))):
             p["search_name"] = _search_name(p)
         p.update(blocked_reason=reason, can_check_ai=not reason and not decision,
-                 can_check_revision=not reason and decision == "Revise" and _checkable(p),
+                 repeated_classification=repeat, can_keep_correction=not reason and _can_save(p, "keep_correction"),
+                 can_check_revision=not reason and decision == "Revise" and _checkable(record, food),
                  can_save_ai=not reason and _can_save(p, "save_ai"),
                  can_approve_ai=not reason and _can_save(p, "approve_ai_all"),
                  can_revise_ai=not reason and _can_save(p, "save_ai_revision"))
@@ -342,7 +362,7 @@ def _check_entries(task, row, food, actor):
     existing = _existing(food, row["id"])
     for pid, stamp in task["items"].items():
         p = food.get("general_suggestions", {}).get(pid)
-        if (not p or p["owner"] != actor or p["condition"] != row["id"] or p.get("closed") or not _checkable(p)
+        if (not p or p["owner"] != actor or p["condition"] != row["id"] or p.get("closed") or not _checkable(p, food)
                 or library.revision(p) != stamp or _blocked(p, row, food, existing)):
             raise ValueError("A suggestion or food link changed. Refresh the queue before checking again.")
         entries.append(p)
@@ -433,9 +453,15 @@ def decide(food, rows, selected, action, actor):
             raise ValueError(reason or "Refresh and check the condition's existing restrictions.")
         d = (foods.by_name(food, p["name"]) or terms.definition(food,p["name"])
              or foods._definition(food, dict(name=p["name"], terms=p["terms"])))
-        link = foods._link(dict(id=d["id"], **_candidate(p)), rows[cid], food)
-        link.update(origin="general", model=p["model"])
-        if check:
+        keep = action == "keep_correction"
+        values = _validate({k:p[k] for k in ("name", "type", "target", "explanation")}) if keep else _candidate(p)
+        link = foods._link(dict(id=d["id"], **values), rows[cid], food)
+        if keep:
+            link["origin"] = "admin_correction"
+            p.update(kept_correction=True, saved_revision=False)
+        else:
+            link.update(origin="general", model=p["model"])
+        if check and not keep:
             final = _endorsement(p) or check
             link["ai_check"] = {k:final[k] for k in ("model", "decision", "reason", "at")}
             p["saved_revision"] = revise

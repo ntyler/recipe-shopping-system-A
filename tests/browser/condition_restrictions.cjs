@@ -1,7 +1,7 @@
 const fs=require("node:fs");
 const assert=require("node:assert/strict");
 const {chromium}=require(process.argv[1]);
-const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion,focused}=JSON.parse(fs.readFileSync(0,"utf8"));
+const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion,focused,keep}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page=await browser.newPage({viewport:{width:1920,height:1000}});
@@ -47,6 +47,44 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await q("[data-food-advanced] > summary").click();
             await q("[data-mode]").selectOption(mode);
         };
+        if(keep) {
+            await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+            const crohns=q("tr[data-id=hc012]");
+            await crohns.locator("[data-ai-ideas]").click();
+            await list.getByText("AI checks disagree").waitFor();
+            assert.equal(await action("check_ai_revision").count(),0);
+            assert.equal(await action("check_ai_all").count(),0);
+            assert.equal(await action("ai_evidence").count(),1);
+            await shot("keep-desktop");
+            await page.setViewportSize({width:390,height:844});
+            await action("keep_correction").scrollIntoViewIfNeeded();
+            assert.ok(await q(".hc-queue").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            await shot("keep-mobile");
+            decline=true;
+            const confirm=page.waitForEvent("dialog");
+            await action("keep_correction").click();
+            assert.match((await confirm).message(),/insoluble fiber · Individual consideration · Nutrient/);
+            assert.equal(await action("keep_correction").count(),1);
+            decline=false;
+            await action("keep_correction").click();
+            await list.getByText(/as unverified. Suggestion closed/).waitFor();
+            assert.equal(await action("keep_correction").count(),0);
+            await list.locator("[data-food-filter]").selectOption("saved");
+            await list.getByText("Admin correction · Unverified · Saved").waitFor();
+            await list.getByText(/No further action is needed/).waitFor();
+            assert.ok(!await list.getByText(/Second proposed limit/).isVisible());
+            await page.setViewportSize({width:1440,height:900});
+            await shot("keep-saved");
+            await list.getByText(/AI review history · Changes not applied/).click();
+            await list.getByText(/Second proposed limit/).waitFor();
+            await page.reload();
+            const tag=crohns.locator("[data-food-type=Review]");
+            await tag.waitFor();
+            assert.match(await tag.getAttribute("title"),/Admin correction · Unverified/);
+            assert.equal(await crohns.locator("[data-ai-ideas]").count(),0);
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if(focused) {
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
             await q("tr[data-id=hc012] [data-ai-ideas]").click();

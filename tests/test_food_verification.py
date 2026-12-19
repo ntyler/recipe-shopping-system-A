@@ -340,6 +340,7 @@ def test_correction_needs_an_independent_endorsement(admin, fiber_idea, monkeypa
     assert edited["edited_from"] == p["id"] and edited["can_check_ai"] and not edited["can_save_ai"]
     assert not edited["can_approve_ai"] and not view["links"]["hc012"]
     act(admin,"save_ai",id=edited["id"],confirmed=True,status=400)
+    act(admin,"keep_correction",id=edited["id"],confirmed=True,status=400)
     act(admin,"approve_ai_all",ids=[edited["id"]],confirmed=True,status=400)
     def check(request, *args, **kwargs):
         assert request["suggestions"][0]["name"] == "insoluble fiber"
@@ -352,6 +353,78 @@ def test_correction_needs_an_independent_endorsement(admin, fiber_idea, monkeypa
     assert link["ai_approved"] and not link["approved"] and not link["association_verified"]
     assert not view["queue"]
     assert library._read(with_food=True)[-1]["general_suggestions"][p["id"]]["revision_check"]["decision"] == "Revise"
+
+
+@pytest.fixture
+def repeated_idea(admin, fiber_idea, monkeypatch):
+    original, = get(admin)["queue"]
+    act(admin, "keep_correction", id=original["id"], confirmed=True, status=400)
+    answers = iter([("Limit", "First proposed limit."), ("Review", "Individual response varies."),
+                    ("Limit", "Second proposed limit.")])
+
+    def revise(*args, **kwargs):
+        kind, explanation = next(answers)
+        return dict(checks=[dict(index=0, decision="Revise", type=kind, target="Nutrient",
+                                  explanation=explanation, reason="Change the classification.")])
+
+    monkeypatch.setattr(ai, "_request", revise)
+    for version, explanation in enumerate(["My first edit.", "Individual response varies."]):
+        item, = get(admin)["queue"]
+        view = act(admin, "correct_ai", id=item["id"], confirmed=True, name="insoluble fiber",
+                   target="Nutrient", type="Review", explanation=explanation)
+        edited, = view["queue"]
+        options = dict(general=True, scope="food_ai_check", idea_ids=[edited["id"]], auto_approve_ai=True)
+        batch(admin, **options)
+        if not version:
+            p, = get(admin)["queue"]
+            assert p["can_keep_correction"] and p["can_check_revision"] and not p["repeated_classification"]
+            batch(admin, **options)
+    view = get(admin)
+    assert not view["links"]["hc012"]
+    p, = view["queue"]
+    assert p["repeated_classification"] and p["can_keep_correction"] and not p["can_check_revision"]
+    assert admin.post(POST, json=dict(options, mode="restrictions", action="preview")).status_code == 400
+    monkeypatch.setattr(ai, "_request", lambda *a, **k:pytest.fail("Manual save must not call AI"))
+    return p
+
+
+def test_keep_admin_version_is_manual_unverified_and_single_item(admin, repeated_idea):
+    pid = repeated_idea["id"]
+    act(admin, "keep_correction", id=pid, status=400)
+    act(admin, "keep_correction", ids=[pid], confirmed=True, status=400)
+    act(admin, "approve_ai_all", ids=[pid], confirmed=True, status=400)
+    act(admin, "save_ai_revision", id=pid, confirmed=True, status=400)
+    with pytest.raises(ValueError):
+        food.handle(dict(action="keep_correction", id=pid, revision=get(admin)["revision"], confirmed=True), "other")
+    view = act(admin, "keep_correction", id=pid, confirmed=True, type="Avoid", explanation="Ignore this input.")
+    assert view["summary"]["saved"] == 1 and not view["queue"]
+    link, = get(admin)["links"]["hc012"]
+    assert link["type"] == "Review" and link["explanation"] == "Individual response varies."
+    assert link["status"] == "Admin correction · Unverified" and link["target"] == "Nutrient"
+    assert not (link["approved"] or link["association_verified"] or link["ai_approved"] or link.get("ai_check"))
+    saved = library._read(with_food=True)[-1]["general_suggestions"][pid]
+    assert saved["closed"] == "saved" and saved["kept_correction"] and not saved["saved_revision"]
+    assert saved["ai_check"]["revision"]["type"] == "Limit"
+    act(admin, "keep_correction", id=pid, confirmed=True, status=400)
+
+
+def test_keep_correction_protects_existing_links_and_stale_queue(admin, repeated_idea):
+    pid = repeated_idea["id"]
+    before = get(admin)["revision"]
+    d, = act(admin, "definition", name="insoluble fiber")["definitions"].values()
+    save(admin, "hc012", [dict(id=d["id"], type="Limit", target="Nutrient")])
+    act(admin, "keep_correction", id=pid, revision=before, confirmed=True, status=409)
+    assert not get(admin)["queue"][0]["can_keep_correction"]
+    act(admin, "keep_correction", id=pid, confirmed=True, status=400)
+    assert get(admin)["links"]["hc012"][0]["type"] == "Limit"
+
+
+def test_browser_keeps_admin_correction(admin, repeated_idea, rules_app):
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens":os.getenv("RULES_QA"), "keep":True})
+    assert result["errors"] == []
+    assert not get(admin)["queue"] and get(admin)["links"]["hc012"][0]["type"] == "Review"
 
 
 @pytest.mark.parametrize("bulk", [True, False])
