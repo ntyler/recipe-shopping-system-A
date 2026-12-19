@@ -40,6 +40,8 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
         for (const name of ["title","publisher","notes","source_date","dietary"]) field(card,name).value=info[name] || "";
         field(card,"ref-date").max=today;
         field(card,"ref-date").value=info.reviewed_at || "";
+        // An administrator's review only applies to the URL they actually read.
+        field(card,"url").oninput=()=>{ field(card,"ref-date").value=""; };
         expand(card,expanded);
         list.append(card);
         return card;
@@ -149,10 +151,12 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
     function load(record,section) {
         list.replaceChildren();
         const adding=section==="new-ref" && record.references.length<6;
-        record.references.forEach((url,index)=>append(url,record.reference_details?.[url],!adding && index===0));
+        const first=section==="unreviewed"
+            ? Math.max(0,record.references.findIndex(url=>!record.reference_details?.[url]?.reviewed_at)) : 0;
+        record.references.forEach((url,index)=>append(url,record.reference_details?.[url],!adding && index===first));
         if (adding || !record.references.length) append();
         find(".hc-ref-tools details").open=false;
-        return field(adding?list.lastElementChild:list.firstElementChild,"url");
+        return field(adding?list.lastElementChild:list.children[first],"url");
     }
     function position() {
         if (anchor) MasterDataAliasEditor.positionPopover(menu,anchor);

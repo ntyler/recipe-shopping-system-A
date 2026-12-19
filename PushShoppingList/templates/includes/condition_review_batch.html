@@ -9,12 +9,16 @@
             <select data-mode>
                 <option value="complete">Complete review</option>
                 <option value="resolve">Resolve Verification Gaps</option>
+                <option value="restrictions">Suggest Food Restrictions with AI</option>
                 <option value="metadata">Metadata only · No AI charge</option>
                 <option value="content">Content validation only</option>
             </select>
         </label>
         <label>Review scope
             <select data-scope>
+                <option value="food_missing" hidden>Find Missing Food Restrictions</option>
+                <option value="food_validate" hidden>Validate Existing Food Restrictions</option>
+                <option value="food_stale" hidden>Recheck Outdated Restriction Evidence</option>
                 <option value="unverified" hidden>All unverified conditions</option>
                 <option value="partial" hidden>Partially verified conditions</option>
                 <option value="insufficient" hidden>Insufficient evidence</option>
@@ -35,6 +39,10 @@
             </select>
         </label>
         <div data-select-conditions hidden></div>
+        <label data-food-limit hidden>Restriction review budget in USD
+            <input type="number" name="foodUsd" step="0.01" min="0.01" max="10000" placeholder="Optional">
+            <small>Only saved sources with an admin review date are included. Check each article before marking it reviewed. Results go to the review queue.</small>
+        </label>
         <fieldset data-gap-options hidden>
             <legend>Resolution options</legend>
             <label class="hc-check"><input type="checkbox" name="evidence_only">Recheck saved evidence only · Free</label>

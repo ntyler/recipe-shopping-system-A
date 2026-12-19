@@ -47,8 +47,11 @@ function createDietaryDraft(data) {
             + initial.conditions.filter(c=>!state().conditions.some(current=>current.id===c.id)).length;
         return {changes,count:changes.size+profileCount+conditionCount,invalid};
     }
-    function setConditions(conditions,label) {
-        if (!equal(conditions,state().conditions)) history.record({...state(),conditions},label);
+    function setConditions(conditions,label,additions=[]) {
+        if (!additions.length && equal(conditions,state().conditions)) return;
+        const entries={...state().entries};
+        for (const row of additions) entries[row.id]=row;
+        history.record({...state(),conditions,entries,pinned:[...additions.map(r=>r.id),...state().pinned]},label);
     }
     function links(id, selection) {
         return state().profiles.map(p=>{

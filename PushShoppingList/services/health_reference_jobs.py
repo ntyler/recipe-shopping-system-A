@@ -12,6 +12,7 @@ from PushShoppingList.services import health_reference_combined as combined
 from PushShoppingList.services import health_reference_policy as policy
 from PushShoppingList.services import health_reference_gaps as gaps
 from PushShoppingList.services import health_reference_queue as queue
+from PushShoppingList.services import condition_restriction_review as restrictions
 
 LOG = logging.getLogger(__name__)
 ACTIVE = ("running", "stopping")
@@ -26,6 +27,8 @@ def catalog(rows):
 
 
 def plan(payload, actor=None):
+    if payload.get("mode") == "restrictions":
+        return restrictions.plan(payload, actor)
     if payload.get("mode") == "resolve":
         return gaps.plan(payload, actor)
     scope = payload.get("scope")
@@ -159,10 +162,18 @@ def _work(job, actor, tasks, data):
                 if (not row or not row["active"] or url not in row["references"]
                         or reviews.snapshot(row, url) != task["snapshot"]):
                     raise ValueError("Record changed. Review the updated entry separately.")
-                result = reviews.run(row, url, actor, mode=task["mode"], job=job,
-                                     approved_policy=task.get("approved_policy"),
-                                     reserve=monitor.reserve if data["scheduled"] else None,
-                                     previous_hash=task.get("previous_hash"), retry_failed=task.get("retry_failed", False))
+                if task["mode"] == "restrictions":
+                    def checkpoint():
+                        if (progress(job)["state"] != "running"
+                                or not accounts.is_admin_user(accounts.find_user_by_id(actor))):
+                            raise gaps.Stopped()
+                        _write(job, data)
+                    result = restrictions.run(task, row, data, actor, checkpoint)
+                else:
+                    result = reviews.run(row, url, actor, mode=task["mode"], job=job,
+                                         approved_policy=task.get("approved_policy"),
+                                         reserve=monitor.reserve if data["scheduled"] else None,
+                                         previous_hash=task.get("previous_hash"), retry_failed=task.get("retry_failed", False))
             except ValueError as exc:
                 result = {"error": str(exc)}
             data["suggestions"] += len(result.get("suggestions", [])) - result.get("carried", 0)
@@ -178,6 +189,9 @@ def _work(job, actor, tasks, data):
                 data["attention"] += 1
             data["current"] = ""
             _write(job, data)
+            if data.get("notice"):
+                state = "limited"
+                break
     except gaps.Stopped:
         state = "cancelled"
     except Exception:
@@ -194,6 +208,8 @@ def start(actor, tasks, scheduled=False):
     job = uuid4().hex
     data = dict(total=len(tasks), scheduled=scheduled, mode=tasks[0]["mode"], current="", completed=0,
                 errors=[], failed=0, partial=0, attention=0, suggestions=0)
+    if data["mode"] == "restrictions":
+        data.update(calls=0, max_calls=len(tasks), reserved=0)
     if data["mode"] == "resolve":
         data.update(results=[], calls=0, candidates=0, descriptions=0, awaiting=0, reserved=0,
                     improved=0, newly_verified=0, activity="", options=tasks[0]["options"],
@@ -219,7 +235,7 @@ def handle(action, payload, actor):
             return preview
         if payload.get("token") != preview["token"]:
             raise ValueError("Review scope or model changed. Preview the review again.")
-        if preview["mode"] == "resolve" and payload.get("confirmed") is not True:
+        if preview["mode"] in ("resolve", "restrictions") and payload.get("confirmed") is not True:
             raise ValueError("Confirm the batch limits first.")
         return dict(batch=start(actor, tasks))
     if action in ("progress", "cancel"):

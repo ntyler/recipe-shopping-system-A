@@ -115,8 +115,8 @@ function createGapQueue(page, data, filterLibrary, openRow, saveDrafts) {
             if(current!==version) return;
             if(info.revision!==data.revision) throw new Error("The library changed. Reload before reviewing suggestions.");
             result=info;
-            const drafts=info.items.filter(i=>i.changes).length;
-            const n=info.items.filter(i=>!i.changes && i.proposals.length).length;
+            const drafts=info.items.filter(i=>i.changes).length+data.food.queue.filter(p=>p.draft).length;
+            const n=info.items.filter(i=>!i.changes && i.proposals.length).length+data.food.queue.filter(p=>!p.draft).length;
             button.textContent=`Review queue · ${n} pending${drafts?" · "+drafts+" drafts":""}`;
             if(dlg.open) draw();
         } catch(e) {
@@ -127,6 +127,11 @@ function createGapQueue(page, data, filterLibrary, openRow, saveDrafts) {
         }
     }
     button.onclick=()=>{
+        if (data.food.queue.length && result && !result.items.length) {
+            find("[data-review-food]").click();
+            return;
+        }
+        find("[data-review-content]").click();
         choices.clear();
         filter.value="";
         list.textContent="Loading suggestions…";

@@ -71,7 +71,7 @@ def _labels(stored, collection, defaults, rows, field):
     return labels
 
 
-def _read():
+def _read(with_food=False):
     """Read records and both sets of labels from one snapshot. Upgrade on the first write."""
     rows = {r["id"]: r for r in json.loads(SEED.read_text(encoding="utf-8"))}
     path = _path()
@@ -80,19 +80,30 @@ def _read():
     rows.update(overrides)
     categories = _labels(stored, "categories", CATEGORIES, rows, "category")
     kinds = _labels(stored, "kinds", KINDS, rows, "kind")
-    return rows, overrides, categories, kinds
+    state = rows, overrides, categories, kinds
+    if with_food:
+        return (*state, stored.get("food", {}) if "overrides" in stored else {})
+    return state
+
+
+def _write(overrides, categories, kinds, food):
+    document = dict(overrides=overrides, categories=categories, kinds=kinds)
+    if food:
+        document["food"] = food
+    atomic_write_json(_path(), document)
 
 
 def records():
     return _read()[0]
 
 
-def records_with_guide_kinds():
+def records_with_guide_kinds(with_food=False):
     """Keep the built-in order and the guide's fixed vocabulary independent of display names."""
-    rows, _, _, kinds = _read()
+    rows, _, _, kinds, food = _read(with_food=True)
     roles = {"seed-" + key(label): label for label in KINDS}
     # Custom types receive the same private handling as health concerns in the guide.
-    return rows, {label: roles.get(cid, "Medical condition") for cid, label in kinds.items()}
+    result = rows, {label: roles.get(cid, "Medical condition") for cid, label in kinds.items()}
+    return (*result, food) if with_food else result
 
 
 def revision(rows):
@@ -106,9 +117,10 @@ def _catalog(rows, categories, kinds):
                             sorted(categories.items(), key=lambda pair: pair[1].casefold())])
 
 
-def admin_catalog():
-    rows, _, categories, kinds = _read()
-    return rows, _catalog(rows, categories, kinds)
+def admin_catalog(with_food=False):
+    rows, _, categories, kinds, food = _read(with_food=True)
+    result = rows, _catalog(rows, categories, kinds)
+    return (*result, food) if with_food else result
 
 
 def _text(value, limit):
@@ -236,17 +248,17 @@ class StaleLibrary(Exception):
     pass
 
 
-def save_record(record, expected, expected_categories=None, expected_kinds=None):
-    result = save_records([record], expected, expected_categories, expected_kinds)
+def save_record(record, expected, expected_categories=None, expected_kinds=None, food_edit=None):
+    result = save_records([record], expected, expected_categories, expected_kinds, food_edit)
     result["record"], = result.pop("records")
     return result
 
 
-def save_records(records, expected, expected_categories=None, expected_kinds=None):
+def save_records(records, expected, expected_categories=None, expected_kinds=None, food_edit=None):
     """Validate the entire set against one catalog, then replace the library once."""
     path = _path()
     with workspace_write_lock("health_condition_library", lock_root=path.parent / ".locks"):
-        rows, overrides, categories, kinds = _read()
+        rows, overrides, categories, kinds, food = _read(with_food=True)
         if (revision(rows) != expected or
                 (expected_categories is not None and revision(categories) != expected_categories) or
                 (expected_kinds is not None and revision(kinds) != expected_kinds)):
@@ -263,9 +275,17 @@ def save_records(records, expected, expected_categories=None, expected_kinds=Non
             if not any(key(label) == key(clean["category"]) for label in categories.values()):
                 categories[uuid4().hex] = clean["category"]
             # Later drafts must see the names and aliases claimed by earlier ones.
-            rows[clean["id"]] = overrides[clean["id"]] = clean
+            if food_edit is not None:
+                from PushShoppingList.services import condition_restrictions
+                previous = rows.get(clean["id"])
+                condition_restrictions.save_links(food, food_edit, clean)
+                # A link-only edit must leave condition versions and pending reviews intact.
+                if previous and all(clean.get(k) == previous.get(k) for k in (*PICKER_FIELDS, "reviewed_at", "reference_details")):
+                    clean = previous
+            if clean is not rows.get(clean["id"]):
+                rows[clean["id"]] = overrides[clean["id"]] = clean
             saved.append(clean)
-        atomic_write_json(path, dict(overrides=overrides, categories=categories, kinds=kinds))
+        _write(overrides, categories, kinds, food)
         return dict(records=saved, **_catalog(rows, categories, kinds))
 
 
@@ -286,7 +306,7 @@ def _change_label(payload, field, noun):
     """Mutate labels and all affected overrides under the library's existing lock."""
     path = _path()
     with workspace_write_lock("health_condition_library", lock_root=path.parent / ".locks"):
-        rows, overrides, categories, kinds = _read()
+        rows, overrides, categories, kinds, food = _read(with_food=True)
         labels = kinds if field == "kind" else categories
         if (payload.get("revision") != revision(rows) or field + "_revision" not in payload
                 or ("kind_revision" in payload and payload["kind_revision"] != revision(kinds))
@@ -321,5 +341,5 @@ def _change_label(payload, field, noun):
             row[field] = name
             row["updated_at"] = now
             overrides[row["id"]] = row
-        atomic_write_json(path, dict(overrides=overrides, categories=categories, kinds=kinds))
+        _write(overrides, categories, kinds, food)
         return dict(id=cid, previous=old, name=name, changed=affected, **_catalog(rows, categories, kinds))

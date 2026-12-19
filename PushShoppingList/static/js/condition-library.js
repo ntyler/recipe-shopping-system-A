@@ -51,13 +51,17 @@
             }
         } catch { notify("Reload the library to see updated review statuses."); }
     }
-    createReviewBatch(page,data,refreshReviews);
+    const foodBatch=createReviewBatch(page,data,async()=>{
+        await food.refresh();
+        refreshReviews();
+    },id=>openReviewRow(id,undefined,"unreviewed"));
     const gaps=createGapQueue(page,data,code=>{
         filters.reset();
         scan="";
         field("review").value=code;
         filter();
-    },(id,changes)=>{
+    },openReviewRow,saveApprovedDrafts);
+    function openReviewRow(id,changes,section="combined") {
         if (busy || dirty()) throw new Error("Save or cancel your current row before opening another draft.");
         filters.reset();
         scan="";
@@ -65,8 +69,9 @@
         const row=[...body.rows].find(el=>el.dataset.id===id);
         if (!row || !begin(row)) throw new Error("Reload the library before opening this entry.");
         find(".hc-queue").close();
-        openDetails("combined",changes);
-    },saveApprovedDrafts);
+        find(".hc-batch").close();
+        openDetails(section,changes);
+    }
     let current = 1, draft, original, busy = false, scan = "", checks;
     const missing = value => !value?.trim();
     const trusted = url => /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*(?:nih\.gov|medlineplus\.gov|cdc\.gov|fda\.gov)\/[\w./%~-]*$/i.test(url) &&
@@ -128,12 +133,14 @@
         const q = key(field("query").value), sort = field("sort").value;
         const category = field("category").value, kind = field("kind").value, status = field("status").value;
         const matches = data.records.filter(r=>
+            food.matches(r,field("food").value) &&
             (!scan || checks[scan][1].has(r.id)) &&
             (!category || key(r.category)===category) && (!kind || r.kind===kind) &&
             (!status || (status==="active")===r.active) &&
             (!field("review").value || matchesReview(r,field("review").value)) &&
-            (!q || [...words(r),r.category,r.kind].some(text=>key(text).includes(q))));
+            (!q || [...words(r),r.category,r.kind,...food.terms(r)].some(text=>key(text).includes(q))));
         return matches.sort((a,b)=>{
+            if (sort==="food_count" || sort==="food_few") return (food.links(b).length-food.links(a).length)*(sort==="food_count"?1:-1) || compare(a,b);
             if (sort==="reverse") return compare(b,a);
             if (sort==="category" || sort==="kind") return a[sort].localeCompare(b[sort]) || compare(a,b);
             if (sort.endsWith("_at")) return (Date.parse(b[sort])||0)-(Date.parse(a[sort])||0) || compare(a,b);
@@ -151,7 +158,7 @@
             row.description,row.reviewed_at,row.references.map(url=>{
                 const info=row.reference_details?.[url];
                 return [url,info?.title,info?.publisher,info?.notes,info?.reviewed_at,info?.source_date || "",info?.dietary || ""];
-            })]);
+            }),food.values(row)]);
     }
     const dirty = () => !!draft && (!original || editableValues(original)!==editableValues(draft));
     const plus = (action, label) => `<span class="unit-master-alias-actions"><button type="button" data-${action}
@@ -179,6 +186,8 @@
     }
 
     const dropdown = createMasterDataDropdown({root:page, id:"hcLibraryMenu"});
+    const food=createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,render,openDetails,announceLibraryChange,
+        draft:()=>draft,locked:()=>busy || dirty() || dialog.open,queueChanged:()=>gaps.refresh()});
     const filterButtons = new Map();
     function syncFilters() {
         for (const [select, button] of filterButtons) {
@@ -308,6 +317,7 @@
                 (issue?`<small class="hc-issue">${esc(issue)}</small>`:""),
             tags(row,"aliases"), tags(row,"abbreviations"),
             choice(row,"category"), choice(row,"kind"),
+            food.chips(row),
             `<div class="unit-master-aliases hc-refs">
                 <button type="button" class="hc-link" data-details="references" aria-label="${countRefs(row.references.length)} for ${title}">${countRefs(row.references.length)}</button>
                 ${row.references.length<6?plus("new-ref","Add reference"):""}
@@ -336,6 +346,7 @@
         if (pinned) visible.unshift(draft);
         body.innerHTML = visible.map(row=>display(row.id===draft?.id?draft:row)).join("");
         bindChoices(body);
+        food.bind(body);
         editing=draft && [...body.rows].find(row=>row.dataset.id===draft.id);
         if (pinned) editing.setAttribute("data-pinned","");
         if (editing) sync();
@@ -365,6 +376,7 @@
             else {
                 editing.outerHTML=display(original);
                 bindChoices(find(`tr[data-id="${original.id}"]`));
+                food.bind(find(`tr[data-id="${original.id}"]`));
             }
         }
         namesEditor.close();
@@ -644,15 +656,16 @@
         const url=refs.load(draft,section);
         const info=inside("[data-record-info]");
         info.open=section==="info";
-        selectTab(info.open?"info":section==="description"?"condition":"sources");
+        selectTab(info.open?"info":["description","food"].includes(section)?"condition":"sources");
         refreshDetails();
+        food.details();
         // A native modal makes external popovers inert, so host the shared picker here.
         dialog.append(namesPanel);
         dialog.showModal();
         reviews.load();
         fitViewport();
         inside(".hc-details").scrollTop=0;
-        const focus=section==="combined"?inside("[data-combined]"):info.open?info.querySelector("summary"):activeTab==="sources"?url:detail("name");
+        const focus=section==="food"?inside("[data-food-panel]"):section==="combined"?inside("[data-combined]"):info.open?info.querySelector("summary"):activeTab==="sources"?url:detail("name");
         focus.focus({preventScroll:true});
         (info.open?info:focus).scrollIntoView({block:"nearest"});
     }
@@ -752,6 +765,7 @@
         }
         for (const record of result.records) data.records[data.records.indexOf(existing(record.id))]=record;
         setRegistry(result);
+        await food.refresh(false);
         announceLibraryChange();
         audit();
         await refreshReviews(false);
@@ -773,10 +787,11 @@
             const response=await fetch("/api/master-data/health-conditions",{
                 method:"POST",headers:{"Content-Type":"application/json"},
                 body:JSON.stringify({record:draft,revision:data.revision,category_revision:data.category_revision,
-                    kind_revision:data.kind_revision,draft_key:draft.draftKey})
+                    kind_revision:data.kind_revision,draft_key:draft.draftKey,food_edit:food.edit(draft,original)})
             });
             result=await response.json();
             if (!response.ok || !result.record) result={error:result.error || "Unable to save. Check your access.",field:result.field};
+            else if (draft.foodLinks || food.links(draft).length || data.food.queue.length) await food.refresh(false);
         } catch {
             result={error:"Could not save. Check your connection and access, then try again."};
         } finally {
@@ -802,9 +817,9 @@
         if (original) data.records[data.records.indexOf(original)]=result.record;
         else data.records.push(result.record);
         setRegistry(result);
+        draft=original=null;
         refreshReviews();
         announceLibraryChange();
-        draft=original=null;
         audit();
         const visible=render(result.record.id);
         const action=availabilityOnly?(result.record.active?"Restored ":"Archived "):"Saved ";
@@ -884,13 +899,14 @@
     body.onclick=e=>{
         if (busy) return;
         const button=e.target.closest("button"), row=e.target.closest("tr");
-        if (!button || button.matches(".hc-select")) return;
+        if (!button || button.matches(".hc-select,[data-food-add]")) return;
         const group=button.closest("[data-tags]");
         if (button.hasAttribute("data-expand")) return editTag(button,group);
         namesEditor.close();
         if (button.hasAttribute("data-cancel")) return cancel();
         if (button.hasAttribute("data-save")) return save();
         if (!begin(row)) return;
+        if (button.closest("[data-food-chips]")) return food.click(button);
         if (button.hasAttribute("data-more")) {
             availabilityItem.hidden=!original;
             availabilityItem.disabled=dirty();

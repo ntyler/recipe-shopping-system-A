@@ -217,7 +217,7 @@ from PushShoppingList.services.user_account_service import SUPPORT_ADMIN_EMAILS
 from PushShoppingList.services.user_account_service import SUPPORT_EMAIL
 from PushShoppingList.services.user_account_service import current_public_user
 from PushShoppingList.services.user_account_service import is_admin_user
-from PushShoppingList.services import condition_library
+from PushShoppingList.services import condition_library, condition_restrictions
 from PushShoppingList.services import health_reference_reviews as reference_reviews
 from PushShoppingList.services import health_reference_jobs as reference_jobs
 from PushShoppingList.services import health_reference_discovery as reference_discovery
@@ -1746,8 +1746,13 @@ def health_condition_catalog():
     if not active_user_id() or is_guest_session():
         abort(403)
     if request.method == "GET":
-        rows, guide_kinds = condition_library.records_with_guide_kinds()
-        response = jsonify(records=condition_library.picker_records(rows, guide_kinds))
+        rows, guide_kinds, food = condition_library.records_with_guide_kinds(with_food=True)
+        public = condition_library.picker_records(rows, guide_kinds)
+        recommendations = condition_restrictions.recommendations(rows, food)
+        for item in public:
+            if item["id"] in recommendations:
+                item["restrictions"] = recommendations[item["id"]]
+        response = jsonify(records=public)
     else:
         if not is_admin_user(current_public_user()):
             abort(403)
@@ -1756,7 +1761,8 @@ def health_condition_catalog():
             abort(400)
         try:
             result = condition_library.save_record(payload.get("record"), payload.get("revision"),
-                                                   payload.get("category_revision"), payload.get("kind_revision"))
+                                                   payload.get("category_revision"), payload.get("kind_revision"),
+                                                   payload.get("food_edit"))
         except condition_library.InvalidField as error:
             return jsonify(field=error.field, error=str(error)), 400
         except condition_library.StaleLibrary:
@@ -1768,6 +1774,17 @@ def health_condition_catalog():
         response = jsonify(result)
     response.cache_control.no_store = True
     return response
+
+
+@main_bp.route("/api/master-data/health-conditions/restrictions", methods=["GET", "POST"])
+def health_condition_restrictions():
+    if request.method == "GET":
+        if not active_user_id() or is_guest_session() or not is_admin_user(current_public_user()):
+            abort(403)
+        response = jsonify(condition_restrictions.handle({"action": "list"}, active_user_id()))
+        response.cache_control.no_store = True
+        return response
+    return _change_condition_labels(lambda payload: condition_restrictions.handle(payload, active_user_id()))
 
 
 @main_bp.post("/api/master-data/health-conditions/categories")
@@ -1844,7 +1861,7 @@ def health_reference_review():
 def master_health_conditions():
     if not active_user_id() or is_guest_session() or not is_admin_user(current_public_user()):
         abort(403)
-    rows, catalog = condition_library.admin_catalog()
+    rows, catalog, food = condition_library.admin_catalog(with_food=True)
     # Open Master submits only a public record ID, keeping selections out of URLs.
     selected = request.form.get("record", "")
     if selected and selected not in rows:
@@ -1854,6 +1871,7 @@ def master_health_conditions():
         app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
         library_css=static_asset_version("css/condition-library.css"),
         library_js=static_asset_version("js/condition-library.js"),
+        restrictions_js=static_asset_version("js/condition-restrictions.js"),
         dropdown_js=static_asset_version("js/master-data-dropdown.js"),
         categories_js=static_asset_version("js/condition-categories.js"),
         references_js=static_asset_version("js/condition-references.js"),
@@ -1864,7 +1882,9 @@ def master_health_conditions():
         reviews_css=static_asset_version("css/condition-reviews.css"),
         alias_js=static_asset_version("js/master-data-alias-editor.js"),
         picker_js=static_asset_version("js/condition-picker.js"),
-        library=dict(records=list(rows.values()), selected=selected, **reference_jobs.catalog(rows), **catalog),
+        library=dict(records=list(rows.values()), selected=selected,
+                     food=condition_restrictions.catalog(rows, food, active_user_id()),
+                     **reference_jobs.catalog(rows), **catalog),
     ))
     response.cache_control.no_store = True
     return response

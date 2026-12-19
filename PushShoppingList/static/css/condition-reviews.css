@@ -210,6 +210,8 @@
     padding: 12px; border-radius: 8px; background: var(--app-bg-soft); display: grid; gap: 10px;
 }
 :is(.hc-batch,.hc-queue) [data-select-conditions] { max-height: 200px; overflow-y: auto; }
+.hc-batch [data-skipped-refs] { display: grid; gap: 4px; max-height: 180px; overflow-y: auto; margin-top: 6px; }
+.hc-batch [data-skipped-refs] button { text-align: left; white-space: normal; }
 :is(.hc-batch,.hc-queue) small { color: var(--app-muted); }
 :is(.hc-batch,.hc-queue) progress { width: 100%; accent-color: var(--app-primary); }
 .hc-dashboard, .hc-dashboard [data-gap-counts] {
@@ -254,15 +256,16 @@
     .hc-library .hc-dashboard .hc-actions { flex-wrap: wrap; }
 }
 @container health-library (min-width: 1401px) {
-    .hc-filters { grid-template-columns: minmax(175px,1.5fr) minmax(145px,1fr) minmax(165px,1fr) minmax(155px,1fr) minmax(172px,1fr) minmax(182px,1fr) 80px max-content; }
+    .hc-filters { grid-template-columns: minmax(175px,1.35fr) minmax(128px,1fr) minmax(155px,1fr) minmax(135px,1fr) minmax(157px,1fr) minmax(166px,1fr) minmax(173px,1fr) 70px max-content; }
 }
 @container health-library (min-width: 871px) and (max-width: 1400px) {
-    .hc-filters { grid-template-columns: repeat(4,minmax(0,1fr)); }
-    .hc-filters .hc-actions { grid-column: auto; justify-content: end; }
+    .hc-filters { grid-template-columns: repeat(5,minmax(0,1fr)); }
+    .hc-filters label:first-child { grid-column: span 2; }
+    .hc-filters .hc-actions { justify-content: end; }
 }
 @container health-library (min-width: 871px) and (max-width: 998px) {
     .hc-filters { grid-template-columns: repeat(3,minmax(0,1fr)); }
-    .hc-filters .hc-actions { grid-column: span 2; }
+    .hc-filters label:first-child { grid-column: auto; }
 }
 
 .hc-library [data-batch-error]:empty { display: none; }

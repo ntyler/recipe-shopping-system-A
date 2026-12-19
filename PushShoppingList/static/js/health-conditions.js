@@ -107,8 +107,8 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     function error(text) {
         find("[role=alert]").textContent=text;
     }
-    function commit(next,title,rid) {
-        draft.setConditions(next,title);
+    function commit(next,title,rid,additions) {
+        draft.setConditions(next,title,additions);
         dialog.close();
         render();
         const trigger=rid && root.querySelector(`tr[data-rid="${rid}"] [data-hc=link]`);
@@ -159,6 +159,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                 <button type="button">✧ Suggest Food Restrictions with AI</button>
                 <p>Apply this condition to the draft and review the library name before sharing. Your nickname and notes stay private.</p>
             </div>
+            <section data-library-food hidden></section>
             <strong>Linked food restrictions</strong><p>${help} Use the table’s Health Conditions column to edit individual reasons.</p>
             ${rows.length?search("rules"):"<p>Add a rule later to link it here.</p>"}
             ${rows.map(r=>`<div data-hc-item>${check(r.id,titles[r.key]+" · "+label(r),selected.has(r.id)||r.id===rid)}</div>`).join("")}`,
@@ -171,12 +172,26 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                 const match=library.exact(name);
                 if (match && master && match.id!==master.id) return error("That nickname matches a different condition.");
                 if (/https?:\/\/|@|www\./i.test(name+description)) return error("Leave out contact details and links.");
-                const ids=new Set(all("input:checked").map(el=>el.value));
+                const ids=new Set(all("[data-hc-item] input:checked").map(el=>el.value));
                 const links=[...selected.values()].filter(l=>ids.has(l.rule_id));
                 for (const id of ids) if (!selected.has(id)) links.push(healthRuleLink(id));
                 const next={...(c || {id:uid(),archived:false}),name,kind:find("[data-hc-kind]").value,description,links};
                 if (input.dataset.master || c?.master_id) next.master_id=input.dataset.master;
-                commit(c?conditions().map(p=>p===c?next:p):[...conditions(),next],"Edit health condition",rid);
+                const additions=[];
+                for (const box of all("[data-recommend]:checked")) {
+                    const rec=master?.restrictions?.[Number(box.dataset.recommend)];
+                    if (!rec || box.value!==JSON.stringify(rec)) return error("The library changed. Select the condition again.");
+                    const key=rec.type==="Avoid"?"avoid":"review";
+                    const existing=rows.find(r=>normalize(r.label)===normalize(rec.name));
+                    if (existing && (existing.key!==key || normalize(existing.terms)!==normalize(rec.terms.join(", "))))
+                        return error("Review your existing rule for "+rec.name+" before adding this recommendation.");
+                    const id=existing?.id || uid();
+                    if (!existing) additions.push({id,origin:"manual",independent:true,label:rec.name,terms:rec.terms.join(", "),key});
+                    if (!links.some(l=>l.rule_id===id)) links.push(healthRuleLink(id,"guidance",rec.type+" · "+rec.name));
+                }
+                if (additions.length && !window.confirm("Add these rules to your private draft? After saving, Avoid excludes matches and Review flags them.\n"+
+                    additions.map(r=>titles[r.key]+" · "+r.terms).join("\n"))) return;
+                commit(c?conditions().map(p=>p===c?next:p):[...conditions(),next],"Edit health condition",rid,additions);
                 if (ask && master) askCondition(next,master);
             },rid?()=>assign(rid):manage);
         const input=find("[data-hc-name]"), nickname=find("[data-nickname]");
@@ -220,6 +235,15 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             existing:row=>library.duplicate(conditions(),row.name,row.id,c?.id),
             onChange(row,initial) {
                 error("");
+                const section=find("[data-library-food]");
+                const recommendations=c?.archived?[]:row?.restrictions || [];
+                section.hidden=!recommendations.length;
+                section.innerHTML=`<strong>Optional library recommendations</strong>
+                    <p>Choose which rules to add. Avoid excludes matches after saving. Limit and Review only flag matches for review.</p>
+                    ${recommendations.map((r,i)=>`<div><label class="hc-check"><input type="checkbox" data-recommend="${i}"
+                        value="${attr(JSON.stringify(r))}">${esc(r.type)} · ${esc(r.name)}</label>
+                        <p>${esc(r.explanation)} <a href="${attr(r.url)}" target="_blank" rel="noopener noreferrer">Source ↗</a></p>
+                        <small>Matching terms · ${esc(r.terms.join(", "))}</small></div>`).join("")}`;
                 if (initial && row && c?.master_id===row.id) {
                     if (input.value!==row.name) nickname.value=input.value;
                     input.value=row.name;

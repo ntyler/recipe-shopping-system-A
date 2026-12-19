@@ -63,7 +63,7 @@ window.createMasterDataDropdown = function ({root, id}) {
         close(false);
         const spec = config.get(control);
         if (control.disabled || !spec || spec.disabled?.()) return;
-        spec.onOpen?.(control);
+        if (spec.onOpen?.(control)===false) return;
         trigger = control;
         typeahead = "";
         typedAt = 0;
@@ -77,10 +77,33 @@ window.createMasterDataDropdown = function ({root, id}) {
             list.className = "master-choice-list";
             menu.append(list);
         }
+        const search=spec.search ? document.createElement("input") : null;
+        if (search) {
+            search.type="search";
+            search.placeholder=spec.search;
+            search.setAttribute("aria-label",spec.search);
+            menu.prepend(search);
+        }
         for (const option of spec.options()) {
-            const item = addItem(option.label, () => spec.select(option.key), "menuitemradio", list);
-            item.setAttribute("aria-checked", String(option.key === control.value));
+            const item = addItem(option.label, () => spec.select(option.key), spec.checked?"menuitemcheckbox":"menuitemradio", list);
+            const check=()=>item.setAttribute("aria-checked", String(spec.checked?spec.checked(option.key):option.key===control.value));
+            check();
+            if (spec.checked) item.onclick=()=>{ spec.select(option.key); check(); position(); };
+            if (search) item.dataset.search=option.search || option.label;
             item.dataset[spec.valueKey || "value"] = option.key;
+        }
+        if (search) {
+            const empty=document.createElement("span");
+            empty.dataset.empty="";
+            empty.textContent="No matching restrictions";
+            list.append(empty);
+            search.oninput=()=>{
+                const term=search.value.trim().toLowerCase();
+                for (const el of list.querySelectorAll("button")) el.hidden=!el.dataset.search.toLowerCase().includes(term);
+                empty.hidden=!!list.querySelector("button:not([hidden])");
+                position();
+            };
+            empty.hidden=!!list.querySelector("button");
         }
         if (spec.actions?.length && menu.childElementCount) {
             const separator = document.createElement("div");
@@ -93,7 +116,8 @@ window.createMasterDataDropdown = function ({root, id}) {
         control.setAttribute("aria-expanded", "true");
         menu.showPopover();
         position();
-        focusItem(menu.querySelector('[aria-checked="true"]') || menu.querySelector("button"));
+        if (search) search.focus({preventScroll:true});
+        else focusItem(menu.querySelector('[aria-checked="true"]') || menu.querySelector("button"));
     }
     function bind(control, spec) {
         config.set(control, spec);
@@ -111,7 +135,11 @@ window.createMasterDataDropdown = function ({root, id}) {
         });
     }
     menu.addEventListener("keydown", event => {
-        const items = [...menu.querySelectorAll("button")], index = items.indexOf(document.activeElement);
+        const items = [...menu.querySelectorAll("button:not([hidden])")], index = items.indexOf(document.activeElement);
+        if (event.target.matches("input") && !["ArrowDown","ArrowUp","Escape","Tab"].includes(event.key)) {
+            if (event.key==="Enter") { event.preventDefault(); items.find(el=>el.dataset.search)?.click(); }
+            return;
+        }
         if (event.key === "Tab") return close();
         if (event.key === "Escape") {
             event.preventDefault();

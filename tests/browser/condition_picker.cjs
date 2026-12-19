@@ -270,7 +270,7 @@ async function checkRegistry(tab,name,menu) {
     assert.equal(await tab.title(),"Health Conditions Master Library");
     assert.equal(await tab.locator('nav.master-data-tabs a[aria-current="page"]').textContent(),"Health Conditions");
     assert.equal(await tab.locator("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
-    assert.equal(await table.locator("th").count(),7);
+    assert.equal(await table.locator("th").count(),8);
     const input=tab.locator("#hcNames input");
     const accept=async text=>{
         await input.fill(text);

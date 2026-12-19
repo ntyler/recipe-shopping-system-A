@@ -17,6 +17,7 @@
             <p>Manage standardized health conditions, alternative names, categories, and educational references used throughout AI Pantry.</p>
         </div>
         <div class="hc-header-actions">
+            <button type="button" class="hc-ai" data-food-batch>✧ Suggest Food Restrictions with AI</button>
             <button type="button" class="hc-ai" data-batch>✧ Review References with AI</button>
             <button type="button" class="hc-primary" data-new disabled>＋ New Health Condition</button>
         </div>
@@ -35,7 +36,7 @@
             <span role="status"></span>
         </div>
         <form class="hc-filters" autocomplete="off" role="search">
-            <label>Search<input type="search" name="query" aria-label="Search library" placeholder="Name, alias, abbreviation or category"></label>
+            <label>Search<input type="search" name="query" aria-label="Search library" placeholder="Condition, alias, food or term"></label>
             <label>Category<select name="category"><option value="">All Categories</option></select></label>
             <label>Condition Type<select name="kind"><option value="">All Condition Types</option></select></label>
             <label>Status<select name="status" aria-label="Filter status">
@@ -61,8 +62,17 @@
                 <option value="partial">Partially Verified</option>
                 <option value="content_failed">Content Validation Failed</option>
             </select></label>
+            <label>Food restrictions<select name="food">
+                <option value="">All food restrictions</option>
+                <option value="empty">No associated restrictions</option>
+                <option value="has">Has associated restrictions</option>
+                <option>Avoid</option><option>Limit</option><option>Review</option>
+                <option value="unverified">Unverified restrictions</option>
+                <option value="pending">Pending AI suggestions</option>
+            </select></label>
             <label>Sort<select name="sort">
                 <option value="name">Health Condition A–Z</option><option value="reverse">Health Condition Z–A</option>
+                <option value="food_count">Most restrictions</option><option value="food_few">Fewest restrictions</option>
                 <option value="category">Category</option><option value="kind">Condition Type</option>
                 <option value="updated_at">Recently Updated</option><option value="created_at">Recently Created</option>
                 <option value="reviewed_at">Last Reviewed</option>
@@ -82,6 +92,7 @@
             <thead><tr>
                 <th scope="col">Health Condition</th><th scope="col">Aliases</th><th scope="col">Abbreviations</th>
                 <th scope="col">Category</th><th scope="col">Condition Type</th>
+                <th scope="col">Food Restrictions</th>
                 <th scope="col">References</th><th scope="col">Actions</th>
             </tr></thead>
             <tbody class="hc-records"></tbody>
@@ -148,12 +159,36 @@
     </div>
     {% include "includes/condition_details.html" %}
     {% include "includes/condition_review_batch.html" %}
+    <dialog class="hc-category-dialog" id="foodManager" aria-labelledby="foodManagerTitle">
+        <header><h2 id="foodManagerTitle">Manage food restrictions</h2>
+            <button type="button" data-food-close aria-label="Close food restrictions">×</button></header>
+        <p>Shared definitions apply to every linked condition. Renaming, changing terms or archiving requires a new evidence review. Personal rules stay unchanged.</p>
+        <p role="alert"></p>
+        <div class="hc-category-list"><table aria-label="Food restriction definitions">
+            <thead><tr><th>Restriction</th><th>Conditions</th><th>Actions</th></tr></thead>
+            <tbody></tbody></table></div>
+        <footer><button type="button" data-create-food>＋ Add food restriction</button></footer>
+    </dialog>
+    <dialog class="hc-category-dialog" id="foodDefinition" aria-labelledby="foodDefinitionTitle">
+        <form><header><h2 id="foodDefinitionTitle">Add food restriction</h2></header>
+            <p>This saves a shared definition immediately. Save the condition separately to keep the link.</p>
+            <label>Restriction name<input name="foodName" maxlength="80" required></label>
+            <label>Matching terms, one per line<textarea name="terms" rows="4" placeholder="Defaults to the restriction name"></textarea></label>
+            <div role="alert"></div>
+            <footer><button type="button" data-food-close>Cancel</button><button type="submit" class="hc-primary">Save definition</button></footer>
+        </form>
+    </dialog>
     <dialog class="hc-queue" aria-labelledby="queueTitle">
         <header>
             <h2 id="queueTitle">Review suggestions and drafts</h2>
             <button type="button" data-close-queue aria-label="Close review queue">×</button>
         </header>
-        <section>
+        <div class="hc-actions hc-queue-switch">
+            <button type="button" data-review-content aria-pressed="true">Condition content</button>
+            <button type="button" data-review-food aria-pressed="false">Food restrictions</button>
+        </div>
+        <section data-food-queue hidden></section>
+        <section data-content-queue>
             <p>Approving suggestions creates drafts. Choose <strong>Accept all drafts</strong> to save them to the library together.</p>
             <div class="hc-summary">
                 <label>Show<select data-queue-filter>
@@ -193,5 +228,6 @@
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-picker.js', v=picker_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-references.js', v=references_js) }}"></script>
+<script src="{{ url_for('static', filename='js/condition-restrictions.js', v=restrictions_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-library.js', v=library_js) }}"></script>
 {% endblock %}

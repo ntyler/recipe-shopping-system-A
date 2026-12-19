@@ -548,12 +548,12 @@ def _unique_keys(pairs):
     return values
 
 
-def _request(data, schema, model_name, user_id, before_request):
+def _request(data, schema, model_name, user_id, before_request, *, instructions=INSTRUCTIONS, name="reference_review"):
     payload = dict(model=model_name, max_completion_tokens=MAX_OUTPUT, store=False,
-                   messages=[{"role": "system", "content": INSTRUCTIONS},
+                   messages=[{"role": "system", "content": instructions},
                              {"role": "user", "content": json.dumps(data, ensure_ascii=False)}],
                    response_format={"type": "json_schema", "json_schema": {
-                       "name": "reference_review", "strict": True, "schema": schema}})
+                       "name": name, "strict": True, "schema": schema}})
     try:
         check_retirement(model_name)
         with OpenAI(timeout=50, max_retries=0) as client:
