@@ -15,7 +15,7 @@ from PushShoppingList.services.health_reference_source import HEADINGS, REVIEWED
 MODEL_KEY = "OPENAI_HEALTH_REFERENCE_MODEL"
 FEATURE = "health-reference-review"
 VERSION = "8"
-VALIDATOR_REVISION = 2
+VALIDATOR_REVISION = 3
 FIELD_LIMIT = 8
 CLAIM_LIMIT = 3
 SUGGESTION_LIMIT = 8
@@ -69,9 +69,13 @@ not_applicable. No heading alone can prove a description, category or educationa
 - description: every material part must be grounded. Cite multiple passages where needed.
   Check duration separately from a condition label. Do not infer duration from the name alone.
   Quantitative persistence of the same finding can establish lasting or persistent impairment.
-  Inspect duration_candidates when present. Independently check the subject, finding, comparator,
+  Examine EVERY duration_candidate in duration_candidates. Independently check the subject, finding, comparator,
   unit, and scope. Cite both the diagnostic introduction AND the applicable list or table items
-  for that claim. Never treat a treatment period, study length, follow-up interval, patient age
+  for that claim. A definition followed by a list or table can specify how long each linked
+  finding must persist. If it does, include the duration claim itself in supported_claims,
+  with the introduction and matching item, even when the adjective differs. A diagnostic
+  requirement of sustained impairment can support "lasting" without using that word.
+  Identify each missing detail precisely. Never treat a treatment period, study length, follow-up interval, patient age
   or another condition as its duration. Preserve explicit thresholds and population qualifiers.
   A passage may support a claim even if the article lacks evidence for other claims. Return
   those supported claims and their citations under indirect. Never invent a missing detail.
@@ -159,6 +163,13 @@ class UnsupportedEdit(EvidenceError):
     """A proposed addition without enough evidence. Do not retry a source limitation."""
 
 
+def _current_passage(pid, passage, source):
+    return (isinstance(passage, dict) and passage.get("url") == source["url"]
+            and passage.get("source_hash") == source["source_hash"]
+            and type(passage.get("position")) is int and passage["position"] >= 1
+            and pid == f"P{passage['position']:03d}")
+
+
 def _resolve(item, source, unknown=False, limit=CLAIM_LIMIT):
     ids = item.get("passage_ids")
     if not isinstance(ids, list):
@@ -177,8 +188,7 @@ def _resolve(item, source, unknown=False, limit=CLAIM_LIMIT):
         if pid in selected:
             raise EvidenceError("Duplicate passage ID.")
         passage = source["passages"][pid]
-        if (passage["url"] != source["url"] or passage["source_hash"] != source["source_hash"]
-                or pid != f"P{passage['position']:03d}"):
+        if not _current_passage(pid, passage, source):
             raise EvidenceError("Passage belongs to a different or outdated source.")
         selected[pid] = passage
     return selected
@@ -238,7 +248,72 @@ def _check(item, name, row, source):
     for claim in result["supported_claims"] + result["conflicting_claims"]:
         claim["claim_id"] = identifiers[claim["claim"]]
     result["unsupported_claim_ids"] = [identifiers[c] for c in result["unsupported_claims"]]
+    if name == "description" and result["unsupported_claims"]:
+        result["provider_status"] = status
     return dict(result, passage_ids=list(passages))
+
+
+def recover_duration(row, source, checks):
+    """Reconcile only duration gaps. Never repair malformed responses or change a conflict."""
+    check = checks.get("description", {})
+    verdict = check.get("provider_status", check.get("status"))
+    gaps = check.get("unsupported_claims", [])
+    if (verdict not in ("indirect", "unknown") or not any(evidence.is_duration(g) for g in gaps)
+            or source.get("truncated")
+            or check.get("status") not in ("indirect", "unknown")
+            or checks.get("relevance", {}).get("status") != "supported"
+            or any(c.get("status") == "conflict" or c.get("conflicting_claims") for c in checks.values())
+            or not re.fullmatch(r"[0-9a-f]{64}", source.get("source_hash") or "")
+            or any(not _current_passage(pid, p, source) for pid, p in source["passages"].items())):
+        return None
+    targets = {c["claim"]: c["claim_id"] for c in evidence.claim_targets(row, "description")}
+    supported = {c["claim"]: c for c in check["supported_claims"]}
+    if (set(targets) != set(gaps) | set(supported) or set(gaps) & set(supported)
+            or [targets[g] for g in gaps] != check.get("unsupported_claim_ids")
+            or any(c["claim_id"] != targets[k] for k, c in supported.items())):
+        return None
+    try:
+        library._url(source["url"])
+        _resolve(checks["relevance"], source, limit=FIELD_LIMIT)
+        _resolve(check, source, unknown=not check["passage_ids"], limit=FIELD_LIMIT)
+    except ValueError:
+        return None
+    candidates = evidence.duration_candidates(row, source["passages"], source)
+    ids, recovered = list(check["passage_ids"]), []
+    for claim in gaps:
+        proofs = evidence.independent_durations(row, source, claim, candidates)
+        if not proofs:
+            continue
+        # Keep a complete proof within the existing per-claim and per-field limits.
+        proof = min(proofs, key=lambda p: len(set(p["passage_ids"]) - set(ids)))
+        merged = list(dict.fromkeys(ids + proof["passage_ids"]))
+        try:
+            _resolve(proof, source)
+            _resolve(dict(passage_ids=merged), source, limit=FIELD_LIMIT)
+        except EvidenceError:
+            continue
+        ids = merged
+        proof = dict(proof, source_hash=source["source_hash"], reference_id=library.revision(source["url"]))
+        supported[claim] = dict(claim=claim, claim_id=targets[claim], verified_by="backend",
+                                passage_ids=proof["passage_ids"], duration_evidence=[proof])
+        recovered.append(supported[claim])
+    if not recovered:
+        return None
+    remaining = [k for k in targets if k not in supported]
+    result = dict(check, status="indirect" if remaining else "supported", passage_ids=ids,
+                  evidence_type="partial_support" if remaining else "semantic_equivalence",
+                  supported_claims=[supported[k] for k in targets if k in supported],
+                  unsupported_claims=remaining, unsupported_claim_ids=[targets[k] for k in remaining],
+                  requires_human_review=bool(remaining),
+                  explanation="Duration verified from the cited evidence." +
+                              (" Other details still need confirmation." if remaining else ""),
+                  recommended_action="Check the remaining details in another source." if remaining else "")
+    result.pop("_reassess", None)
+    checks["description"] = result
+    return dict(field="description", stage="verification", verdict=verdict,
+                claim_ids=[c["claim_id"] for c in recovered],
+                passage_ids=list(dict.fromkeys(pid for c in recovered for pid in c["passage_ids"])),
+                reason="The backend matched explicit duration evidence to the condition and finding.")
 
 
 def _only_metadata(passages):
@@ -321,6 +396,11 @@ def validate(output, row, source, fields=None, previous=None, suggestion_fields=
             checks[name] = _check(output.get(name), name, row, source)
         except EvidenceError as exc:
             issue(name, exc, output.get(name))
+
+    if not problems and ("description" in fields or "relevance" in fields):
+        recovery = recover_duration(row, source, checks)
+        if recovery:
+            issues.append(recovery)
 
     if "article_title" in fields:
         title = output.get("article_title")
@@ -466,9 +546,10 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
     report = dict(checks={}, suggestions=[], problems={}, attention=True)
     targets = set()
     if previous and previous.get("problems"):
-        diagnostics.extend(d for d in previous.get("diagnostics", []) if d.get("excluded"))
         # The caller checked the URL, document hash, prompt version and condition revision.
         fields, targets = _repair(previous["problems"])
+        diagnostics.extend(d for d in previous.get("diagnostics", []) if d.get("excluded")
+                           or d.get("stage") == "verification" and d["field"] not in fields)
         if not source.get("title_candidates"):
             fields.discard("article_title")
         report.update(checks=previous["checks"], problems=previous["problems"])
@@ -511,7 +592,8 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
                 report["problems"] = unresolved
             continue
         updated = validate(output, row, source, fields, report, targets)
-        diagnostics.extend(dict(item, stage="validation", attempt=attempt) for item in updated.pop("issues"))
+        diagnostics.extend(dict(item, stage=item.get("stage", "validation"), attempt=attempt)
+                           for item in updated.pop("issues"))
         disputed = {key for key, check in updated["checks"].items() if check.pop("_reassess", False)}
         if independent:
             # An inconclusive second opinion must not erase a usable first assessment.

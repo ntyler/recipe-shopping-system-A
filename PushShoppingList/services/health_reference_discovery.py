@@ -81,13 +81,20 @@ def _search(row, context):
         # Search results, anchors and snippets never count as evidence. Rank actual pages.
         if not ai.evidence._named(page["text"], row):
             continue
-        rank = score(url) + 20 * bool(ai.evidence.duration_candidates(row, page["passages"], page))
+        candidates = ai.evidence.duration_candidates(row, page["passages"], page)
+        fills_duration = any(g["field"] == "description" and
+                             ai.evidence.independent_durations(row, page, g["claim"], candidates)
+                             for g in assessment["unresolved"])
+        rank = score(url) + 20 * fills_duration
         pages.append((rank, page))
     return [page for _, page in sorted(pages, key=lambda item: -item[0])], failures
 
 
 def _candidate(row, context, report):
     if (not report.get("article_title") or report.get("error") or report.get("problems")
+            or not report.get("accessible") or not report.get("source_hash")
+            or report.get("reference_id") != library.revision(report.get("destination"))
+            or any(c.get("status") == "conflict" for c in report.get("checks", {}).values())
             or report.get("version") != ai.VERSION or report.get("model") != context["model"]
             or report.get("truncated") or report.get("overall") == "conflict"):
         return None
@@ -102,7 +109,11 @@ def _candidate(row, context, report):
         return None
     pids = {pid for g in resolved for c in fields[g["field"]] if c["claim_id"] == g["claim_id"]
             for link in c["support"] for pid in link["passage_ids"]}
+    resolved_ids = {g["claim_id"] for g in resolved if g["field"] == "description"}
+    durations = [d for c in fields["description"] if c["claim_id"] in resolved_ids
+                 for link in c["support"] if link.get("verified_by") == "backend" for d in link["duration_evidence"]]
     return dict(id=report["id"], url=report["destination"], title=report["article_title"],
+                duration_evidence=durations,
                 publisher=report["publisher"], source_date=report["source_date"], resolves=resolved,
                 passages={pid: src["passages"][pid] for pid in sorted(pids)})
 
@@ -163,20 +174,40 @@ def _recheck_overflow(row, report):
 def _pending(db, row, actor, context):
     # A separate condition ID isolates suggestions from saved and draft reviews until approval.
     key = "candidate-" + context["scope"]
+    # Limit usable suggestions, not search history. A later search can check different URLs.
+    # The newest decision or failure for a URL must still supersede all its older results.
+    seen, count = set(), 0
     for entry in db.execute("""SELECT * FROM reviews WHERE condition_id=? AND actor=? AND mode='discovery'
-                              AND finished>? AND decision IS NULL ORDER BY id DESC LIMIT ?""",
-                            (key, actor, time.time() - LIFETIME, MAX_CANDIDATES)):
-        if entry["condition_hash"] != reviews.condition_hash(row):
+                              AND finished>? ORDER BY id DESC""", (key, actor, time.time() - LIFETIME)):
+        if entry["url"] in seen:
+            continue
+        seen.add(entry["url"])
+        if entry["decision"] is not None or entry["condition_hash"] != reviews.condition_hash(row):
             continue
         report = _recheck_overflow(row, dict(json.loads(entry["outcome"]), id=entry["id"]))
+        if report.get("validator_revision") == 2 and report.get("citations"):
+            page = dict(url=report["destination"], title=report["article_title"], source_hash=report["source_hash"],
+                        passages=report["citations"], truncated=report.get("truncated"))
+            recovered = reviews.recheck_duration(row, report, page)
+            if recovered:
+                # No additional paid attempts. Preserve the original count and metadata proposals.
+                report.update({k: v for k, v in recovered.items() if k not in ("attempts", "suggestions")})
+                report["validator_revision"] = ai.VALIDATOR_REVISION
+                report["status"] = "partial" if report["attention"] else "ai"
+                report["overall"] = reconciliation.overall(report)
+                report["summary"] = reconciliation.summary(report, row["name"])
         proposal = _candidate(row, context, report)
         if proposal:
             yield proposal, report
+            count += 1
+            if count >= MAX_CANDIDATES:
+                break
 
 
 def _discover(row, actor, context):
     pages, failures = _search(row, context)
     attempts = reviewed = 0
+    inconclusive = conflict = False
     failed_checks = set()
     limit = _preview(context, "discover")["max_sources"]
     for page in pages:
@@ -187,9 +218,14 @@ def _discover(row, actor, context):
         # Respect dismissals and avoid paying again for the same unhelpful article.
         with reviews.database() as db:
             previous = next(reviews.events(db, proposed, url, 1), None)
-        if (previous and previous["time"] > time.time() - LIFETIME and not previous.get("error")
-                and previous.get("source_hash") == page["source_hash"]):
-            continue
+        if previous and previous["time"] > time.time() - LIFETIME:
+            if previous.get("decision"):
+                continue
+            if (previous.get("source_hash") == page["source_hash"] and not previous.get("error")
+                    and not previous.get("problems") and previous.get("validator_revision") == ai.VALIDATOR_REVISION):
+                conflict |= previous.get("overall") == "conflict"
+                inconclusive |= previous.get("checks", {}).get("relevance", {}).get("status") == "supported"
+                continue
         result = reviews.run(proposed, url, actor, mode="discovery", fetched_page=page)
         reviewed += 1
         attempts += result.get("attempts", 0)
@@ -198,9 +234,12 @@ def _discover(row, actor, context):
             failed_checks.update(k for k in result.get("problems", {}) if k in ai.CHECKS)
         # Stop as soon as one candidate supplies all outstanding claims.
         proposal = _candidate(row, context, result)
+        conflict |= result.get("overall") == "conflict"
+        inconclusive |= result.get("checks", {}).get("relevance", {}).get("status") == "supported"
         if proposal and len(proposal["resolves"]) == len(context["assessment"]["unresolved"]):
             break
-    return dict(failures=failures, attempts=attempts, failed_checks=sorted(failed_checks))
+    return dict(failures=failures, attempts=attempts, failed_checks=sorted(failed_checks),
+                inconclusive=inconclusive, conflict=conflict)
 
 
 def _choose(row, actor, context, payload, accept):
@@ -223,6 +262,15 @@ def _choose(row, actor, context, payload, accept):
         if (page["url"] != url or page["source_hash"] != report["source_hash"]
                 or any(page["passages"].get(pid) != p for pid, p in report["citations"].items())):
             raise ValueError("The suggested article changed. Dismiss this suggestion and search again.")
+        if "description" in report.get("rechecked_fields", []):
+            # Recheck the full text, including any opposing passages absent from the cache.
+            candidates = ai.evidence.duration_candidates(row, page["passages"], page)
+            for claim in report["checks"]["description"]["supported_claims"]:
+                if claim.get("verified_by") != "backend":
+                    continue
+                proofs = ai.evidence.independent_durations(row, page, claim["claim"], candidates)
+                if not any(p["passage_ids"] == claim["passage_ids"] for p in proofs):
+                    raise ValueError("The full article could not confirm the duration. Review the source directly.")
         if report.get("rechecked_fields"):
             # An incomplete relevance check previously skipped aliases and abbreviations.
             reconciliation.reconcile(row, url, page, report)

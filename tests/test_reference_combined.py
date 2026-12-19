@@ -103,6 +103,12 @@ def clinical(admin, monkeypatch):
         if clinical_page:
             out["category"] = finding(targets["category"], [], "unknown", "insufficient_evidence")
             desc = finding(targets["description"], ["P003", "P004", "P005"], kind="semantic_equivalence")
+            if state.get("miss_duration"):
+                # The observed model supplied both findings but missed the shared time criterion.
+                desc.update(status="indirect", evidence_type="partial_support", unsupported_claims=["C01"],
+                            supported_claims=desc["supported_claims"][1:])
+                for claim, pid in zip(desc["supported_claims"], ["P004", "P005"]):
+                    claim["passage_ids"] = ["P003", pid]
             if state.get("limited"):
                 desc.update(status="indirect", evidence_type="partial_support",
                             unsupported_claims=["C02", "C03"], supported_claims=desc["supported_claims"][:1])
@@ -152,7 +158,10 @@ def test_combination_scope_conflicts_and_invalidation(clinical):
     reviews.run(row, CLINICAL, "user-a", mode="link")
     assert post()["assessment"]["overall"] == "stale"
     refresh = post("revalidate", token=post()["previews"]["revalidate"]["token"])
-    assert refresh["attempts"] == 2 and refresh["reused"] == 1
+    # A narrower population disqualifies the duration before a second opinion is requested.
+    assert refresh["attempts"] == 1 and refresh["reused"] == 1
+    assert "duration_candidates" not in state["calls"][-1]
+    assert "Lasting" in post("details", url=CLINICAL)["result"]["checks"]["description"]["unsupported_claims"]
     assert post()["assessment"]["overall"] == "partial"
     state["limited"] = False
     state["pages"][CLINICAL] = CRITERIA.replace("kidney damage (usually a laboratory finding)", "no kidney damage")
@@ -241,6 +250,7 @@ def test_search_scope_privacy_and_rejection(clinical):
 
 def test_browser_combined_review(clinical, rules_app):
     row, state, _ = clinical
+    state["miss_duration"] = True
     script = Path(__file__).with_name("browser") / "reference_combined.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {"screens": os.getenv("RULES_QA")})
     assert result["errors"] == [] and len(state["calls"]) == 2

@@ -21,6 +21,7 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             const values=[...new Set(link.duration_evidence.map(d=>d.original))];
             return `<details class="hc-citation"><summary>${opposing?"Conflicts · ":""}Source ${index+1} · ${esc(src.publisher)} · ${esc(link.passage_ids.join(", "))}
                 ${values.length?" · "+esc(values.join(", ")):""}</summary>
+                ${link.verified_by==="backend"?"<p>Duration verified independently from the source text.</p>":""}
                 ${original(src.destination,src.title)}
                 ${passages(Object.fromEntries(link.passage_ids.map(pid=>[pid,src.passages[pid]])))}
             </details>`;
@@ -28,7 +29,8 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
         const state=claim.status;
         return `<div class="hc-combined-claim" data-claim-id="${attr(claim.claim_id)}"><strong data-state="${state}">${state==="supported"?"✓ Supported":
             state==="conflict"?"Conflicting":"Unconfirmed"}</strong>
-            <span>${esc(claim.claim)}</span><div>${links}</div></div>`;
+            <span>${esc(claim.claim)}</span><div>${claim.needs_duration && assessment.overall==="partial"
+                ?"The attached evidence doesn’t confirm how long this lasts.":links}</div></div>`;
     }
 
     function proposal(p) {
@@ -38,6 +40,8 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             <small>${esc(p.publisher)} · ${p.source_date?"Last reviewed "+esc(p.source_date):"Review date unavailable"}</small>
             <small>${esc(p.url)}</small>
             <div>Evidence for ${esc(p.resolves.map(c=>"“"+c.claim+"” ("+checks[c.field]+")").join(", "))}</div>
+            ${(p.duration_evidence || []).map(d=>`<small>Duration verified independently. The article links
+                “${esc(d.original)}” to “${esc(d.finding)}” (${esc(d.passage_ids.join(", "))}).</small>`).join("")}
             <details><summary>View supporting passages</summary>${passages(p.passages)}</details>
             <div class="hc-actions"><button type="button" class="hc-ai" data-combined-action="add_candidate">Add to Draft &amp; Validate</button>
             <button type="button" data-combined-action="dismiss_candidate">Dismiss</button></div>
@@ -47,8 +51,8 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
     function render({assessment:a,proposals,configured},message) {
         const state=a.overall, gaps=a.unresolved.length;
         const outOfDate=state==="stale" && !a.contributing;
-        const failures=a.sources.flatMap((s,i)=>Object.entries(s.failed_checks || {}).map(([field,reason])=>
-            `Source ${i+1} · ${checks[field]} · ${reason}`));
+        const failures=a.sources.flatMap((s,i)=>Object.keys(s.failed_checks || {}).map(field=>
+            `Source ${i+1} · ${checks[field]} check incomplete`));
         const warnings={stale:"Revalidate to check the current draft. Earlier results are still in review history.",technical:"Use Revalidate with AI to retry incomplete checks.",
             conflict:"Compare the opposing passages before editing.",insufficient:"More specific evidence is needed."};
         const canSearch=gaps && ["partial","insufficient"].includes(state) && a.sources.length<6 && !proposals.length;
@@ -70,6 +74,7 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             ${a.sources.some(s=>s.truncated)?"<p>Review the full text of truncated references.</p>":""}
             ${a.sources.some(s=>s.state==="none")?"<p>Unreviewed sources are excluded.</p>":""}
             ${outOfDate?"":`<div class="hc-combined-fields">${details}</div>`}
+            ${proposals.length?`<p class="hc-found">Supporting evidence found for ${gaps===1?"the remaining claim":"unconfirmed claims"}. Review the suggested reference before adding it.</p>`:""}
             ${proposals.map(proposal).join("")}
             <div class="hc-actions">
             ${canSearch && configured?'<button type="button" class="hc-ai" data-combined-action="discover">Find Supporting References</button>':""}
@@ -183,14 +188,23 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
                 await load("Reference added to this draft. Review its metadata below, then apply and save the row.");
             } else {
                 if (action==="revalidate") for (const card of refs.cards()) request(card,"details");
-                const failed=result.failed_checks?.map(key=>checks[key]).join(", ");
-                const searchMessage=failed?`Candidate checks incomplete for ${failed}. Retry the search or add a reference manually.`:
-                    result.failures?"Some sources could not be checked.":"Search complete.";
                 const message=action==="revalidate"?`${result.reused} reused · ${result.attempts} AI calls · ${result.failures} failed.`:
-                    action==="discover"?searchMessage:"Suggestion dismissed.";
+                    action==="discover"?"":"Suggestion dismissed.";
                 await load(message);
-                if (action==="discover" && response && !response.proposals.length && !result.failures && dialog.open && key===expected)
-                    panel.querySelector('[role="status"]').textContent="No additional supporting article found. Add a reference manually.";
+                if (action==="discover" && response && dialog.open && key===expected) {
+                    const status=panel.querySelector('[role="status"]');
+                    if (result.failures) {
+                        const failed=result.failed_checks?.map(key=>checks[key]).join(", ");
+                        status.textContent=failed?`Reference found, but validation could not be completed for ${failed}. Retry validation.`:
+                            "Some sources could not be checked. Retry the search.";
+                    } else if (!response.proposals.length) {
+                        status.textContent=result.conflict?"A reference contains conflicting information. Review the source before making changes.":
+                            result.inconclusive?"A relevant reference was found, but the remaining evidence could not be verified automatically.":
+                            "No additional supporting evidence was found in the configured sources.";
+                    }
+                    if (status.textContent) status.dataset.searchNotice="";
+                    if (response.proposals.length) panel.querySelector("[data-candidate]").scrollIntoView({block:"nearest"});
+                }
             }
         } catch(error) {
             if (live(id,expected)) notice.textContent=error.message;

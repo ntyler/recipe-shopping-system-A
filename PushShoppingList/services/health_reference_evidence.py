@@ -4,6 +4,19 @@ import re
 from PushShoppingList.services.health_reference_source import HEADINGS, normalize
 
 
+# Narrower populations and stages cannot establish unqualified statements about everyone.
+SCOPE = re.compile(r"\b(?:child(?:ren)?|pa?ediatrics?|adolescents?|infants?|newborns?|adults?|pregnan\w*|"
+                   r"elderly|men|women|stage [0-9iv]+|end[- ]stage|type [12]|animal[s]?|mice|rats)\b", re.I)
+
+
+def scope_matches(row, field, title, passages):
+    context = [title]
+    for p in passages:
+        context.extend([p["section"], p["text"]])
+    scope = {s.lower() for s in SCOPE.findall(" ".join(context))}
+    return scope.issubset(s.lower() for s in SCOPE.findall(row["name"] + " " + row[field]))
+
+
 def _words(text):
     return re.sub(r"[-\s]+", " ", normalize(text).replace("'s ", "s ")).strip()
 
@@ -99,6 +112,8 @@ NOMINAL = re.compile(r"\b(?:disorder|condition|disease|reaction|response|syndrom
                      r"allergy|inflammation|infection|illness|intolerance|deficiency)\b", re.I)
 DURATION = re.compile(r"^(lasting|persistent|long term|chronic|ongoing)\s+(.+)$", re.I)
 DURATION_WORDS = re.compile(r"\b(?:lasting|persistent|long term|chronic|ongoing|persists?|lasts?|over time)\b", re.I)
+DIAGNOSTIC = re.compile(r"\b(?:diagnos\w*|criteria|defined|definition|evidence of|requires?)\b", re.I)
+UPPER_BOUND = re.compile(r"\b(?:less than|under|at most|fewer than|shorter than|up to|a maximum of|or less)\b|[<≤]", re.I)
 NUMBERS = {word: n for n, word in enumerate(
     "one two three four five six seven eight nine ten eleven twelve".split(), 1)}
 PERIOD = re.compile(
@@ -106,9 +121,10 @@ PERIOD = re.compile(
     r"(?P<number>\d{1,4}|" + "|".join(NUMBERS) + r")[-\s]+(?P<unit>days?|weeks?|months?|years?)"
     r"(?:\s+(?P<suffix>or more|or longer|or less))?\b", re.I)
 UNRELATED_PERIOD = re.compile(
-    r"\b(?:medication|medicine|treat\w*|therapy|drug|dose|surgery|trial|study|follow up|visit|"
+    r"\b(?:medication|medicine|treat\w*|therapy|dose|surgery|trial|study|follow up|visit|"
     r"monitor\w*|screen\w*|appointments?|retest\w*|repeat\w*|checkups?|aged?|old|after|within|"
     r"before|every|temporary|transient|acute|short term|waiting|recovery|enroll\w*|"
+    r"duration of care|observation|research|participants?|survey|drug\w*|prescri\w*|testing|"
     r"under|at most|fewer than|shorter than|approximately|about|up to|a maximum of)\b", re.I)
 TENTATIVE = re.compile(r"\b(?:can(?!'t| not)|may|might|could|possibly|sometimes|some|occasionally|"
                        r"potentially|often|rarely|usually|in some cases)\b", re.I)
@@ -403,6 +419,10 @@ def _period(match):
                 unit=match["unit"].lower().rstrip("s"))
 
 
+def is_duration(claim):
+    return bool(DURATION_WORDS.fullmatch(claim) or PERIOD.fullmatch(claim))
+
+
 def _duration_findings(claim, row):
     # The modifier in "persistent pain and fatigue" must not be verified by
     # the duration of fatigue. Keep explicit diagnostic alternatives together.
@@ -415,16 +435,15 @@ def _duration_findings(claim, row):
         alternative = claims[index + 2]
         if mentions(row["description"], findings[0] + " or " + alternative):
             findings.append(alternative)
-    return [c for c in findings if not PERIOD.fullmatch(c) and not DURATION_WORDS.fullmatch(c)]
+    return [c for c in findings if not is_duration(c)]
 
 
 def duration_candidates(row, passages, page):
     """Bind a quantitative statement to its finding before considering any provider claim."""
     claims = targets(row, "description")
-    if not any(DURATION_WORDS.fullmatch(c) or PERIOD.fullmatch(c) for c in claims):
+    findings = {f for c in claims if is_duration(c) for f in _duration_findings(c, row)}
+    if not findings:
         return []
-    findings = {f for c in claims if DURATION_WORDS.fullmatch(c) or PERIOD.fullmatch(c)
-                for f in _duration_findings(c, row)}
     candidates = []
     for pid, line, anchored in _scoped_clauses(row, passages, page, _trigger(row)):
         if not anchored or not PERIOD.search(line):
@@ -433,6 +452,7 @@ def duration_candidates(row, passages, page):
         original = passages[pid]["text"]
         matches = list(PERIOD.finditer(original))
         if (len(matches) != 1 or UNRELATED_PERIOD.search(line) or TENTATIVE.search(line)
+                or UNRELATED_PERIOD.search(_words(passages[pid]["section"]))
                 or re.search(r"\d\s*(?:[-–—]|to)\s*\d", original)):
             continue
         period = _period(matches[0])
@@ -441,22 +461,97 @@ def duration_candidates(row, passages, page):
         linked = [(pid, line)]
         if re.search(r"(?:\bof|\bfollowing|:)\s*$", line, re.I):
             linked = [(key, re.split(r"\s*\(", p["text"], 1)[0]) for key, p in passages.items()
-                      if p.get("introduced_by") == pid and p["section"] == passages[pid]["section"]]
-        diagnostic = re.search(r"\b(?:diagnos\w*|criteria|defined|definition|evidence of|requires?)\b", line, re.I)
+                      if p.get("introduced_by") == pid and p["kind"] in ("li", "tr")
+                      and p["position"] > passages[pid]["position"] and p["section"] == passages[pid]["section"]]
+            # A short, adjacent paragraph can complete an explicit introduction.
+            # Never jump over an intervening heading, paragraph or list.
+            next_id = f"P{passages[pid]['position'] + 1:03d}"
+            following = passages.get(next_id)
+            if (not linked and following and following["kind"] == "p" and DIAGNOSTIC.search(line)
+                    and following["section"] == passages[pid]["section"]
+                    and not OTHER_SUBJECT.search(following["text"])):
+                linked = [(next_id, following["text"].rstrip(". "))]
+        diagnostic = DIAGNOSTIC.search(line)
         if not diagnostic and not re.search(
                 r"\b(?:persist\w*|last(?:s|ing|ed)?|present|continues?|remains?|for)\b", line, re.I):
             continue
-        if not diagnostic and re.search(r"\b(?:and|but|while|whereas)\b", line, re.I):
+        if re.search(r"\b(?:and|but|while|whereas)\b", line, re.I):
             continue
         for key, body in linked:
-            if _denied(body) or INCIDENTAL.search(body) or UNRELATED_PERIOD.search(body) or TENTATIVE.search(body):
+            if (key != pid and OTHER_SUBJECT.search(body) or
+                    _denied(re.sub("no less than", "", body, flags=re.I)) or INCIDENTAL.search(body)
+                    or UNRELATED_PERIOD.search(body) or TENTATIVE.search(body)
+                    or not scope_matches(row, "description", page.get("title", ""), [passages[pid], passages[key]])):
                 continue
             for finding in sorted(findings):
+                if key != pid and passages[key]["kind"] == "p" and _tokens(finding) != _tokens(body):
+                    continue
                 if not _match(finding, body, row, "description", None):
                     continue
                 candidates.append(dict(**period, original=matches[0][0].strip(), subject=row["name"], finding=finding,
                                        passage_ids=list(dict.fromkeys([pid, key]))))
     return candidates
+
+
+def _duration_matches(claim, item, passages):
+    exact = PERIOD.fullmatch(claim)
+    if exact:
+        return all(item.get(k) == v for k, v in _period(exact).items())
+    if not DURATION_WORDS.fullmatch(claim) or item["unit"] not in ("month", "year"):
+        return False
+    # An isolated time interval says nothing about persistence. Look for
+    # explicit persistence or a lower bound in a diagnostic criterion.
+    text = _words(passages[item["passage_ids"][0]]["text"])
+    sentence = next((s for s in re.split(r"[.!?;]\s+", text) if PERIOD.search(s)), "")
+    return bool(re.search(r"\b(?:persists?|persisting|lasts?|lasting|continues?|remains?)\b", sentence, re.I)
+                or DIAGNOSTIC.search(sentence) and item["operator"] in (">", ">="))
+
+
+def independent_durations(row, page, claim, candidates):
+    """Find direct duration evidence, independent of the model's choice of claim IDs."""
+    if not is_duration(claim):
+        return []
+    findings = _duration_findings(claim, row)
+    passages = page["passages"]
+    proofs = []
+    for item in candidates:
+        if item["finding"] not in findings or not _duration_matches(claim, item, passages):
+            continue
+        blocks = [passages[pid] for pid in item["passage_ids"]]
+        # A sparse cached excerpt must identify its subject without relying on omitted prose.
+        if not (_topic(row, page, blocks[0]) or _named(blocks[0]["text"], row)):
+            continue
+        if len(blocks) > 1 and not DIAGNOSTIC.search(blocks[0]["text"]):
+            continue
+        proofs.append(item)
+
+    for pid, line, anchored in _scoped_clauses(row, passages, page, _trigger(row)):
+        if not anchored or not scope_matches(row, "description", page.get("title", ""), [passages[pid]]):
+            continue
+        prose = line
+        for term in [row["name"], *row["aliases"]]:
+            prose = re.sub(re.escape(_words(term)), "", prose, flags=re.I)
+        for finding in findings:
+            if not mentions(prose, finding):
+                continue
+            # An opposing statement about the same finding blocks automatic recovery.
+            assertion = re.sub("no less than", "", prose, flags=re.I)
+            if (_denied(assertion) or PERIOD.search(prose) and UPPER_BOUND.search(assertion)
+                    or re.search(r"\b(?:temporary|transient|short term|resolves?|only lasts?|never persists?)\b", prose, re.I)):
+                return []
+            if (PERIOD.fullmatch(claim) or PERIOD.search(prose) or TENTATIVE.search(prose)
+                    or UNRELATED_PERIOD.search(prose) or UNRELATED_PERIOD.search(_words(passages[pid]["section"]))
+                    or not (_topic(row, page, passages[pid]) or _named(line, row))):
+                continue
+            # Require the modifier immediately beside the actual finding.
+            term = re.escape(_words(finding))
+            match = re.search(rf"\b(?:((?:long )?lasting|long term|chronic|ongoing|persistent) {term}|"
+                              rf"{term} (?:is |are )?(persists?(?: over time)?|persistent|long term|"
+                              rf"ongoing|chronic|long lasting))\b", prose, re.I)
+            if match:
+                proofs.append(dict(subject=row["name"], finding=finding, passage_ids=[pid],
+                                   original=match[1] or match[2]))
+    return proofs
 
 
 def _match(claim, line, row, field, trigger):
@@ -578,8 +673,7 @@ def assess(field, status, row, passages, page, mapping=None, disputed=None):
         outcome, ids = _check_claim(field, claim, row, lines, trigger, allowed)
         duration = []
         if outcome != "conflict" and durations:
-            exact = PERIOD.fullmatch(claim)
-            anchors = _duration_findings(claim, row) if exact or DURATION_WORDS.fullmatch(claim) else []
+            anchors = _duration_findings(claim, row) if is_duration(claim) else []
             for item in durations:
                 if not set(item["passage_ids"]).issubset(allowed):
                     continue
@@ -587,9 +681,7 @@ def assess(field, status, row, passages, page, mapping=None, disputed=None):
                     outcome, ids = "supported", item["passage_ids"]
                 if item["finding"] not in anchors:
                     continue
-                if exact and all(item[k] == v for k, v in _period(exact).items()):
-                    duration.append(item)
-                elif DURATION_WORDS.fullmatch(claim) and item["unit"] in ("month", "year"):
+                if _duration_matches(claim, item, passages):
                     duration.append(item)
             if duration:
                 outcome, ids = "supported", list(dict.fromkeys(pid for d in duration for pid in d["passage_ids"]))
@@ -626,7 +718,7 @@ def assess(field, status, row, passages, page, mapping=None, disputed=None):
         return result
     missing = ", ".join(gaps)
     if supported or partial:
-        duration = any(DURATION_WORDS.fullmatch(g) or PERIOD.fullmatch(g) for g in gaps)
+        duration = any(is_duration(g) for g in gaps)
         why = ("The cited text does not establish duration beyond the condition name."
                if duration else "The cited text leaves the marked details unconfirmed.")
         action = "Check a reference that specifies duration." if duration else "Check the missing detail against a more specific passage."

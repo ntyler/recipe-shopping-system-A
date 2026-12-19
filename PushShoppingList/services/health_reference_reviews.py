@@ -146,6 +146,31 @@ def _decisions(db, row, url, page):
     return changes
 
 
+def recheck_duration(row, previous, page):
+    """Re-evaluate an earlier review without mutating its evidence, decisions or audit entry."""
+    if (previous.get("version") != ai.VERSION or previous.get("validator_revision") != 2
+            or previous.get("decision") or previous.get("error") or previous.get("problems")
+            or not previous.get("accessible") or previous.get("truncated")
+            or previous.get("content_status") != "partial" or previous.get("model") != ai.model()
+            or previous.get("reference_id") != library.revision(page["url"])
+            or previous.get("destination") != page["url"] or previous.get("source_hash") != page["source_hash"]
+            or any(page["passages"].get(pid) != p for pid, p in previous.get("citations", {}).items())):
+        return None
+    checks = dict(previous["checks"])
+    diagnostic = ai.recover_duration(row, page, checks)
+    if not diagnostic:
+        return None
+    # Older reports kept the validated field verdict, not the raw provider response.
+    diagnostic["previous_review"] = previous["id"]
+    complete = all(checks.get(field, {}).get("status") == "supported" for field in ai.CHECKS)
+    citations = dict(previous["citations"])
+    citations.update({pid: page["passages"][pid] for pid in diagnostic["passage_ids"]})
+    return dict(checks=checks, citations=citations, rechecked_fields=["description"],
+                diagnostics=[*previous["diagnostics"], diagnostic], problems={}, attempts=0,
+                content_status="supported" if complete else "partial", attention=not complete,
+                suggestions=[s for s in previous.get("suggestions", []) if s["field"] not in source.FIELDS])
+
+
 def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None, retry_failed=False,
           fetched_page=None):
     rid = _start(row, url, actor, mode, job)
@@ -210,7 +235,12 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                 yield preview
                 result["model"] = ai.model()
                 budget = (lambda inputs, outputs: reserve(rid, result["model"], inputs, outputs)) if reserve else None
-                report = ai.review(row, page, actor, result["model"], budget, previous=retry, info=info)
+                report = None
+                if (mode == "revalidate" and previous and previous["condition_hash"] == condition_hash(row)
+                        and previous["snapshot"] == snapshot(row, url)):
+                    report = recheck_duration(row, previous, page)
+                if not report:
+                    report = ai.review(row, page, actor, result["model"], budget, previous=retry, info=info)
                 for claim in report.get("checks", {}).get("description", {}).get("supported_claims", []):
                     for item in claim.get("duration_evidence", []):
                         item.update(reference_id=result["reference_id"], source_hash=page["source_hash"])

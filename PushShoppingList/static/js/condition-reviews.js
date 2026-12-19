@@ -101,6 +101,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             ${total>1 && check.status==="supported" ? `<strong>All ${total} claims are supported.</strong>`
                 : check.explanation?`<div>${esc(check.explanation)}</div>`:""}
             ${total>1?supported.map(c=>claimRow("supported","✓ Supported",c.claim,c.passage_ids)).join(""):""}
+            ${supported.some(c=>c.verified_by==="backend")?'<strong data-state="supported">Duration verified independently from the source text.</strong>':""}
             ${durations.map(d=>`<small>Duration · ${esc(d.finding)} · ${esc(d.original)} (${esc(d.passage_ids.join(", "))})</small>`).join("")}
             ${conflicts.map(c=>claimRow("conflict","× Conflicting",c.claim,c.passage_ids)).join("")}
             ${gaps.map(c=>claimRow("indirect","Unconfirmed here",c)).join("")}
@@ -131,6 +132,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         const rows=(entry.diagnostics || []).map(d=>`<li>
             <strong>${esc(label(d.field))}</strong>${d.excluded?" · Unsupported suggestion excluded":""} · ${esc(d.stage)}${d.attempt?" · Attempt "+esc(d.attempt):""}
             ${d.passage_ids?.length?" · "+esc(d.passage_ids.join(", ")):""}
+            ${d.stage==="verification"?`<div>${d.previous_review?"Previous check":"AI verdict"} · ${esc(d.verdict)} · ${esc(d.claim_ids.join(", "))}</div>`:""}
             <div>${esc(d.reason)}</div></li>`).join("");
         return `<details class="hc-diagnostics"><summary>Technical diagnostics</summary>
             <div>${esc(time(entry.at))} · ${esc(entry.model || "Source check")} · v${esc(entry.version || "1")}</div>

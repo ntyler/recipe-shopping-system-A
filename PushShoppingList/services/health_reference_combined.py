@@ -1,13 +1,7 @@
 """Build condition evidence from the current, attached article reviews only. No network I/O."""
-import re
-
 from PushShoppingList.services import condition_library as library
 from PushShoppingList.services import health_reference_ai as ai, health_reference_reviews as reviews
 from PushShoppingList.services import health_reference_evidence as evidence
-
-# Narrower populations and stages cannot establish unqualified statements about everyone.
-SCOPE = re.compile(r"\b(?:children|pediatric|paediatric|adolescents?|infants?|newborns?|adults?|pregnan\w*|"
-                   r"elderly|men|women|stage [0-9iv]+|end[- ]stage|type [12]|animal[s]?|mice|rats)\b", re.I)
 
 
 def targets(row):
@@ -29,13 +23,9 @@ def _resolve(row, report, field, check, item):
                 or not isinstance(p.get("position"), int) or pid != f"P{p['position']:03d}"):
             return None
         selected[pid] = p
-    if field in ("category", "description"):
-        context = [report.get("article_title", "")]
-        for p in selected.values():
-            context.extend([p["section"], p["text"]])
-        scope = {s.lower() for s in SCOPE.findall(" ".join(context))}
-        if scope - {s.lower() for s in SCOPE.findall(row["name"] + " " + row[field])}:
-            return None
+    if field in ("category", "description") and not evidence.scope_matches(
+            row, field, report.get("article_title", ""), selected.values()):
+        return None
     durations = item.get("duration_evidence", [])
     for d in durations:
         if (d.get("subject") != row["name"] or d.get("reference_id") != report["reference_id"]
@@ -43,7 +33,7 @@ def _resolve(row, report, field, check, item):
                 or not set(d["passage_ids"]).issubset(selected)):
             return None
     return dict(reference_id=report["reference_id"], review_id=report["id"], passage_ids=ids,
-                duration_evidence=durations)
+                duration_evidence=durations, verified_by=item.get("verified_by"))
 
 
 def _current(row, url, last, report):
@@ -123,6 +113,8 @@ def assess(db, row):
     for field, claims in fields.items():
         for claim in claims:
             claim["status"] = "conflict" if claim["conflicts"] else "supported" if claim["support"] else "unknown"
+            if field == "description" and claim["status"] == "unknown" and evidence.is_duration(claim["claim"]):
+                claim["needs_duration"] = True
         all_claims.extend(claims)
         states = {c["status"] for c in claims}
         status = ("conflict" if "conflict" in states else "supported" if states == {"supported"}

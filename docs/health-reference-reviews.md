@@ -27,6 +27,12 @@ Select a status in the References column to open the combined assessment. Expand
 - **Revalidate with AI** previews the model, estimated first-pass cost and maximum calls. It checks attached URLs, reuses current results when the article fingerprint matches and reviews changed, older, incomplete or new references. A technical problem has a separate status. Older reports remain available in review history.
 - For example, the [NIDDK overview](https://www.niddk.nih.gov/health-information/kidney-disease/chronic-kidney-disease-ckd) can support the findings in the test description while leaving duration unresolved. The [clinical evaluation page](https://www.niddk.nih.gov/health-information/professionals/clinical-tools-patient-management/kidney-disease/identify-manage-patients/evaluate-ckd) supplies a duration criterion followed by a list. The validator checks the introduction together with the relevant list items and preserves the comparison sign, number, unit and exact wording. Explicit numeric claims require matching precision. The word in the condition name alone is insufficient.
 
+### When the model misses a duration
+
+If a model leaves a duration unconfirmed, the server checks the article for an explicit statement about the same finding. It can also match a diagnostic introduction to its list item, table row, or immediately following paragraph. The check requires a relevant, complete article with valid citations. It excludes unrelated time periods, narrower populations, tentative language and conflicting evidence. It never infers persistence from the name of a condition.
+
+**Duration verified independently** identifies a match found by the server. Expand the citation to see the wording and passage IDs. Technical diagnostics retain the earlier verdict and identify the claim the server confirmed. Any other gaps remain open. The combined assessment counts the new evidence only after you add the source to the draft.
+
 ## Optional reference search
 
 Configure `HEALTH_REFERENCE_DISCOVERY_INDEXES` with up to two direct HTTPS publisher index pages and/or `HEALTH_REFERENCE_DISCOVERY_URLS` with up to 100 article URLs. Separate URLs with commas or whitespace. Only approved NIH, MedlinePlus, CDC and FDA links qualify. For a local test, an example index is [NIDDK's patient identification and management index](https://www.niddk.nih.gov/health-information/professionals/clinical-tools-patient-management/kidney-disease/identify-manage-patients). For Windows startup through `start_app.bat`, use a process environment variable or a `set HEALTH_REFERENCE_DISCOVERY_INDEXES=...` line in your private `local_env.bat`. Restart the server after changing the environment. Leaving both settings blank preserves manual entry with **Add Reference**.
@@ -35,6 +41,10 @@ Configure `HEALTH_REFERENCE_DISCOVERY_INDEXES` with up to two direct HTTPS publi
 2. Check the proposed title, publisher, review date if available, URL, resolved claims and original passages. Search results alone cannot verify a claim. An unavailable, conflicting or unrelated page cannot become a suggestion.
 3. **Dismiss** records the decision. **Add to Draft & Validate** checks the article again and reuses the matching review without another model call. Suggestions expire after 30 minutes and are bound to the administrator, draft, sources, model, configuration and review version. The review database retains the original proposal and decision.
 4. Review the metadata on the new card. **Apply Changes** transfers the draft to the table. **Save** publishes it. Neither search nor acceptance changes the saved references, review dates, or dietary rules on its own.
+
+The search keeps up to two eligible suggestions. Newer searches of different URLs do not hide a still-valid suggestion. Only the latest result for each URL is eligible. A pending suggestion from the previous validator can use stored citations to recover a missed duration without a new model call. On approval the server fetches the full article again, verifies the fingerprint and passages, and checks for opposing evidence. Revalidation of an attached, unchanged article can also use this local check. The original review stays in history.
+
+When there are no suggestions, the message distinguishes a search with no matching evidence from a relevant but inconclusive article, conflicting evidence, or a check that could not finish. A search covers only the configured sources.
 
 ## How each article is checked
 
