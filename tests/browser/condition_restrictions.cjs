@@ -1,7 +1,7 @@
 const fs=require("node:fs");
 const assert=require("node:assert/strict");
 const {chromium}=require(process.argv[1]);
-const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion}=JSON.parse(fs.readFileSync(0,"utf8"));
+const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion,focused}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page=await browser.newPage({viewport:{width:1920,height:1000}});
@@ -47,6 +47,40 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await q("[data-food-advanced] > summary").click();
             await q("[data-mode]").selectOption(mode);
         };
+        if(focused) {
+            await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+            await q("tr[data-id=hc012] [data-ai-ideas]").click();
+            await action("ai_evidence").click();
+            const field=q("[name=evidence_food]");
+            assert.equal(await field.inputValue(),"insoluble fiber");
+            await q("[name=food_discover_more]").uncheck();
+            await field.fill("NSAIDs");
+            await q("[data-estimate]").getByText(/medicine/).waitFor();
+            assert.ok(await q("[data-start]").isDisabled());
+            await field.fill("insoluble fiber");
+            await q("[data-estimate]").getByText(/Searching for.*insoluble fiber/).waitFor();
+            await shot("focused");
+            await q("[data-start]:enabled").click();
+            await q("[data-progress]").getByText(/No matching evidence found/).waitFor();
+            assert.match(await q("[data-progress]").innerText(), /0 of 1 AI call/);
+            await page.setViewportSize({width:390,height:844});
+            await q("[data-progress]").scrollIntoViewIfNeeded();
+            assert.ok(await q(".hc-batch").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            await shot("focused-mobile");
+            await q("[data-food-results]").click();
+            await list.locator("[data-edit-idea] summary").click();
+            assert.equal(await list.locator("[data-proposed-name]").inputValue(),"insoluble fiber");
+            await page.setViewportSize({width:1440,height:900});
+            await action("correct_ai").scrollIntoViewIfNeeded();
+            await shot("correction");
+            await action("correct_ai").click();
+            await list.getByText(/Correction queued/).waitFor();
+            assert.equal(await action("save_ai_all").count(),0);
+            await action("check_ai_all").click();
+            await q("[data-estimate]").getByText(/1 suggestion across 1 condition/).waitFor();
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if(completion) {
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
             if(completion==="saved") {
@@ -134,9 +168,12 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
                 await list.locator("[data-second-check=review]").scrollIntoViewIfNeeded();
                 await shot("exception-mobile");
                 await action("ai_evidence").click();
-                assert.equal(await q("[data-mode]").inputValue(),"restrictions");
+                assert.equal(await q("[data-mode]").inputValue(),"complete_food");
                 assert.equal(await q("[data-scope]").inputValue(),"selected");
-                assert.ok(await q("[name=food_discover]").isChecked());
+                assert.ok(await q("[name=food_discover_more]").isChecked());
+                assert.equal(await q("[name=evidence_food]").inputValue(),"Sample spice");
+                await q("[data-estimate]").getByText(/Searching only|Searching for/).waitFor();
+                assert.equal(await q("[name=fallback]").isVisible(),false);
                 assert.equal(await q("[data-ai-approval]").isVisible(),false);
             }
             console.log(JSON.stringify({errors}));

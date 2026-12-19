@@ -1,5 +1,6 @@
 """Administrator-only food ideas. AI approval never establishes source verification."""
 import re
+from difflib import get_close_matches
 from uuid import uuid4
 
 from PushShoppingList.services import condition_library as library, condition_restrictions as foods
@@ -43,6 +44,9 @@ Evaluate the condition link, restriction type, target type and explanation toget
 Return one decision for each input position, using the supplied index exactly once.
 Endorse only if the ENTIRE suggestion is appropriate exactly as written. Do not endorse
 unsupported exclusions or overgeneralizations. Revise if a concrete correction is needed.
+Do not request changes solely to rephrase an accurate, appropriately qualified explanation.
+If a food name is misspelled, mention spelling in the reason and use the correctly spelled
+name in the revised explanation. Preserve meaningful qualifiers such as insoluble.
 Use Uncertain for insufficient knowledge, questionable associations, or non-food suggestions.
 For Revise fill all three replacement fields with the corrected type, target and short neutral
 educational explanation for the same food. For Endorse or Uncertain return empty strings for
@@ -194,7 +198,30 @@ def _checkable(p):
     return not p.get("ai_check") or (p["ai_check"]["decision"] == "Revise" and not p.get("revision_check"))
 
 
+def _search_name(p):
+    """Suggest a spelling for the admin to preview. Never rename or endorse a record here."""
+    name = p["name"]
+    checks = [p.get(k, {}) for k in ("ai_check", "revision_check")]
+    if not any("spell" in check.get("reason", "").lower() for check in checks):
+        return name
+    count = len(name.split())
+    choices = set()
+    for check in checks:
+        words = check.get("revision", {}).get("explanation", "").split()
+        for i in range(len(words)-count+1):
+            choices.add(" ".join(words[i:i+count]).strip(".,;:!?").casefold())
+    matches = get_close_matches(name.casefold(), sorted(choices), n=2, cutoff=0.84)
+    if len(matches) == 1 and not terms.equivalent(matches[0], name):
+        try:
+            return _validate(dict(_candidate(p), name=matches[0]))["name"]
+        except ValueError:
+            pass
+    return name
+
+
 def _can_save(p, action):
+    if p.get("edited_from") and not _endorsement(p):
+        return False
     if action == "approve_ai_all":
         return bool(_endorsement(p))
     decision = p.get("ai_check", {}).get("decision")
@@ -247,6 +274,8 @@ def project(rows, food, actor, queue, history):
         p.update(general=True, eligible=False, can_resolve=False, can_recheck=False, can_draft=False,
                  approved_draft=False, draft=False, status=LABEL)
         if p.get("closed"):
+            if p["closed"] == "superseded":
+                continue
             p["ai_approved"] = p["closed"] == "saved" and bool(_endorsement(p))
             history.append(p)
             continue
@@ -256,6 +285,8 @@ def project(rows, food, actor, queue, history):
             excluded[cid] = _existing(food, cid)
         reason = _blocked(p, row, food, excluded[cid])
         decision = p.get("ai_check", {}).get("decision")
+        if not reason and (decision == "Uncertain" or (p.get("revision_check") and not _endorsement(p))):
+            p["search_name"] = _search_name(p)
         p.update(blocked_reason=reason, can_check_ai=not reason and not decision,
                  can_check_revision=not reason and decision == "Revise" and _checkable(p),
                  can_save_ai=not reason and _can_save(p, "save_ai"),
@@ -279,6 +310,31 @@ def check_tasks(ids, rows, food, view, model, options):
             tasks.append(dict(id=cid, mode="restrictions", url="", origin="general_check", model=model,
                               calls=1, snapshot=library.revision(rows[cid]), options=options, items=items))
     return tasks
+
+
+def correct(food, rows, payload, actor, view):
+    """Stage an explicit admin correction as a new idea. Preserve both prior decisions."""
+    old = next((p for p in view["queue"] if p["id"] == payload.get("id")
+                and p.get("general") and p.get("search_name")), None)
+    if not old or payload.get("confirmed") is not True:
+        raise ValueError("Choose an unresolved AI suggestion and confirm your correction.")
+    item = _validate({key:payload.get(key) for key in ("name", "type", "target", "explanation")})
+    if all(_normalized(item[k]) == _normalized(old[k]) for k in item):
+        raise ValueError("Change the food name, type or explanation before requesting another check.")
+    cid = old["condition"]
+    definition = terms.definition(food, item["name"])
+    ideas = food["general_suggestions"]
+    if any(p["owner"] == actor and p["condition"] == cid and not p.get("closed") and p["id"] != old["id"]
+           and terms.equivalent(p["name"], item["name"]) for p in ideas.values()):
+        raise ValueError("An AI suggestion for this food is already open.")
+    item.update(id=uuid4().hex, owner=actor, condition=cid, topic=old["topic"], model=old["model"],
+                match=old["match"], derivatives=old["derivatives"], created_at=foods.now(),
+                terms=definition["terms"] if definition else [item["name"]], edited_from=old["id"])
+    if reason := _blocked(item, rows.get(cid), food, _existing(food, cid)):
+        raise ValueError(reason)
+    ideas[old["id"]].update(closed="superseded", closed_at=foods.now(), replacement=item["id"])
+    ideas[item["id"]] = item
+    return dict(processed=1, changed=1, saved=0, skipped=[])
 
 
 def _check_entries(task, row, food, actor):

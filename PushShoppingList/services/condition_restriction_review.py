@@ -67,6 +67,11 @@ def plan(payload, actor):
         raise ValueError("Choose a food restriction review scope.")
     selected = library._list(payload.get("selected", []), 5000)
     focus = payload.get("restriction_id")
+    if "evidence_idea_id" in payload or "evidence_food" in payload:
+        if (not complete or focus is not None or scope != "selected" or len(selected) != 1
+                or not isinstance(payload.get("evidence_idea_id"), str) or not payload["evidence_idea_id"]
+                or not isinstance(payload.get("evidence_food"), str)):
+            raise ValueError("Choose one open AI suggestion and a single food for this search.")
     if focus is not None and not classify and (general or scope != "selected" or len(selected) != 1
                                                 or not isinstance(focus, str) or not focus):
         raise ValueError("Select one condition to find supporting evidence.")

@@ -306,7 +306,7 @@ def catalog(rows, food, actor=None):
         alternative = review_option(p, food, row) if allowed and status == MISSING and not p.get("approved_at") and not (
             current and current["approved"] and current["type"] != "Review") else ""
         queue.append(dict({k: v for k, v in p.items() if k not in (
-                              "draft_by", "approved_by", "rechecked_by", "evidence_history")}, current=current, status=status,
+                              "draft_by", "approved_by", "rechecked_by", "evidence_history", "source_idea")}, current=current, status=status,
                           draft=draft, duplicate=duplicate, blocked_reason=reason, eligible=eligible, preserved=preserved,
                           approved_draft=eligible and draft and not p.get("held") and bool(p.get("approved_at")),
                           can_draft=allowed and not draft, can_resolve=allowed and status == MISSING,
@@ -384,6 +384,13 @@ def _publish(food, rows, approved, actor):
             else:
                 link.pop("model", None)
         food.setdefault("links", {})[cid] = [l for l in links(food, cid) if l["id"] != d["id"]] + [link]
+        # Retire only the initiating administrator's unchanged idea after accepting the actual food.
+        source_idea = food["proposals"][item["id"]].get("source_idea")
+        if source_idea and condition_food_terms.equivalent(source_idea["name"], d["name"]):
+            idea = food.get("general_suggestions", {}).get(source_idea["id"])
+            if (idea and idea["owner"] == actor and idea["condition"] == cid and not idea.get("closed")
+                    and library.revision(idea) == source_idea["revision"]):
+                idea.update(closed="superseded", closed_at=now(), replacement=item["id"])
         if item.get("match"):
             ingredients.scan(food, cid, link, actor, index, item.get("derivatives", False))
         for other in food["proposals"].values():
@@ -592,6 +599,9 @@ def handle(payload, actor):
         summary = None
         if isinstance(action, str) and action in condition_classifications.ACTIONS:
             summary = condition_classifications.decide(food, rows, payload, actor, catalog(rows, food, actor))
+        elif action == "correct_ai":
+            from PushShoppingList.services import condition_general_ai
+            summary = condition_general_ai.correct(food, rows, payload, actor, catalog(rows, food, actor))
         elif action in ingredients.ACTIONS:
             ingredients.decide(food, rows, actor, payload, catalog(rows, food, actor))
         elif action == "definition":

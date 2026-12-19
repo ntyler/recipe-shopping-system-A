@@ -158,7 +158,11 @@ def _search(row, context, checkpoint=None):
             headings = " ".join(p["text"] for p in page["passages"].values() if p["kind"] in source.HEADINGS)
             diet = r"\b(?:diet\w*|food\w*|eating|nutrition\w*|labeling|triggers?|allergens?|treatment)\b"
             targets = [t for t in context.get("dietary_targets", [])
-                       if re.search(condition_food_terms.term(t), page["text"], re.I)]
+                       if re.search(condition_food_terms.term(t), source.normalize(page["text"]), re.I)]
+            if context.get("require_target"):
+                if targets:
+                    pages.append((score(url) + 10 * bool(re.search(diet, headings, re.I)), page))
+                continue
             if re.search(diet, page["text"], re.I) or (targets and re.search(
                     r"\b(?:avoid|remove|exclude|limit|reduce|restrict|eliminate)\b", page["text"], re.I)):
                 pages.append((score(url) + 10 * bool(re.search(diet, headings, re.I)) + 12 * len(targets), page))

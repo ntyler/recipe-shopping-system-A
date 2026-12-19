@@ -9,6 +9,7 @@ import pytest
 from test_condition_restrictions import (admin, act, ai, batch, food, get, library, POST, reviews,
                                          rules_app, run_browser, save, source, sign_in)
 from PushShoppingList.services import condition_food_allergens as allergens
+from PushShoppingList.services import health_reference_discovery as discovery
 from PushShoppingList.services import condition_dietary_evidence as evidence, condition_food_terms as terms
 
 EGG = "hc022"
@@ -227,6 +228,130 @@ def test_adverse_trigger_and_incidental_mentions(admin, pages, monkeypatch):
     act(admin, "dismiss", id=p["id"])
     run(admin, selected=[cid], unchanged=False)
     assert not get(admin)["queue"]
+
+
+@pytest.fixture
+def fiber_idea(admin, pages, monkeypatch):
+    row = library.records()["hc012"]
+    url = row["references"][0]
+    pages[url] = ("<h1>Crohn’s Disease</h1><p>Discuss fiber with a doctor.</p>"
+                  "<p>Eat a healthy, well-balanced diet.</p><p>Limit sample spice.</p>")
+    review(row, url)
+    idea = dict(name="Insuble fiber", type="Review", target="Nutrient", explanation="Individual tolerance varies.")
+    revisions = iter(["Insoluble fiber may require review.", "Insoluble fiber may require individual review."])
+    def fake(*args, **kwargs):
+        if kwargs["name"] == "general_food_ideas":
+            return dict(restrictions=[idea])
+        if kwargs["name"] == "general_food_check":
+            return dict(checks=[dict(index=0, decision="Revise", type="Review", target="Nutrient",
+                        reason="Check the spelling.", explanation=next(revisions))])
+        pytest.fail("No AI required for absent foods or direct instructions")
+    monkeypatch.setattr(ai, "_request", fake)
+    batch(admin, general=True, selected=[row["id"]])
+    p, = [p for p in get(admin)["queue"] if p.get("general")]
+    for _ in range(2):
+        result = batch(admin, general=True, scope="food_ai_check", idea_ids=[p["id"]])
+        assert not result["failed"], result["errors"]
+    p, = get(admin)["queue"]
+    assert p["search_name"] == "insoluble fiber" and not p["can_approve_ai"]
+    return dict(selected=[row["id"]], evidence_idea_id=p["id"], evidence_food=p["search_name"])
+
+
+def test_scoped_food_search_does_not_broaden_or_publish(admin, pages, fiber_idea):
+    result = run(admin, **fiber_idea, fallback=True)
+    report, = result["results"]
+    assert result["completed"] == 1 and report["no_evidence"] and not report["rejected"]
+    assert not result["calls"] and not result["suggestions"] and not result["failed"]
+    for fields in (dict(selected=[EGG]), dict(evidence_food="NSAIDs"), dict(evidence_idea_id="unknown"),
+                   dict(evidence_food=""), dict(selected=[]), dict(restriction_id="another")):
+        params = dict(fiber_idea, **fields)
+        assert admin.post(POST,json=dict(params,action="preview",mode="restrictions",scope="selected",
+                                         complete_food=True)).status_code == 400
+    row = library.records()["hc012"]
+    url = row["references"][0]
+    pages[url] += "<p>Discuss insoluble fibre with your doctor.</p>"
+    review(row, url)
+    result = run(admin, **fiber_idea)
+    assert result["suggestions"] == 1 and not result["calls"], result
+    view = get(admin)
+    proposal, = [p for p in view["queue"] if not p.get("general")]
+    assert proposal["name"] == "insoluble fiber" and proposal["type"] == "Review" and proposal["eligible"]
+    assert not view["links"][row["id"]]
+    act(admin, "accept", id=proposal["id"], confirmed=True)
+    view = get(admin)
+    assert not view["queue"]
+    link, = view["links"][row["id"]]
+    assert link["approved"] and not link["ai_approved"] and view["definitions"][link["id"]]["name"] == "insoluble fiber"
+
+
+def test_focused_discovery_requires_the_precise_target(admin, pages, fiber_idea, monkeypatch):
+    broad = "https://medlineplus.gov/crohns-diet.html"
+    specific = "https://medlineplus.gov/crohns-foods.html"
+    pages[broad] = "<h1>Crohn’s Disease</h1><p>Discuss fiber with your doctor.</p>"
+    pages[specific] = "<h1>Crohn’s Disease</h1><p>Discuss insoluble fiber with your doctor.</p>"
+    monkeypatch.setattr(discovery, "_configured", lambda key, limit:[broad,specific] if key.endswith("URLS") else [])
+    result = run(admin, **fiber_idea, discover=True)
+    assert result["results"][0]["discovered"] == 1 and not result["calls"], result
+    proposal, = [p for p in get(admin)["queue"] if not p.get("general")]
+    assert proposal["name"] == "insoluble fiber" and proposal["url"] == specific
+
+
+def test_searching_for_another_food_preserves_the_original_idea(admin, pages, fiber_idea):
+    run(admin, **dict(fiber_idea, evidence_food="sample spice"))
+    proposal, = [p for p in get(admin)["queue"] if not p.get("general")]
+    act(admin, "accept", id=proposal["id"], confirmed=True)
+    original, = get(admin)["queue"]
+    assert original["id"] == fiber_idea["evidence_idea_id"]
+
+
+def test_focused_model_ignores_unrelated_results(admin, pages, fiber_idea, monkeypatch):
+    row = library.records()["hc012"]
+    url = row["references"][0]
+    pages[url] += "<p>Insoluble fiber is mentioned in this dietary article.</p>"
+    review(row, url)
+    def fake(request, schema, model, actor, reserve, **kw):
+        reserve({})
+        assert request["targets"] == ["insoluble fiber"]
+        return dict(restrictions=[dict(name=name, type="Avoid", target="Ingredient", explanation="Example",
+                   passage_ids=["P999"], verdict="supported") for name in
+                   ("healthy, well-balanced diet", "NSAIDs", "fruits and vegetables", "fiber", "sample spice")])
+    monkeypatch.setattr(ai, "_request", fake)
+    result = run(admin, **fiber_idea)
+    assert result["calls"] == 1 and result["completed"] == 1 and result["results"][0]["no_evidence"], result
+    assert len(get(admin)["queue"]) == 1 and not result["results"][0]["rejected"]
+
+
+def test_browser_focused_food_search(admin, pages, fiber_idea, rules_app):
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens":os.getenv("RULES_QA"), "focused":True})
+    assert result["errors"] == []
+    assert not get(admin)["links"]["hc012"]
+
+
+def test_correction_needs_an_independent_endorsement(admin, fiber_idea, monkeypatch):
+    p, = get(admin)["queue"]
+    fields = dict(id=p["id"], name=p["name"], type=p["type"], target=p["target"], explanation=p["explanation"])
+    act(admin,"correct_ai",confirmed=True,status=400,**fields)
+    fields["name"] = p["search_name"]
+    act(admin,"correct_ai",status=400,**fields)
+    view = act(admin,"correct_ai",confirmed=True,**fields)
+    edited, = view["queue"]
+    assert edited["edited_from"] == p["id"] and edited["can_check_ai"] and not edited["can_save_ai"]
+    assert not edited["can_approve_ai"] and not view["links"]["hc012"]
+    act(admin,"save_ai",id=edited["id"],confirmed=True,status=400)
+    act(admin,"approve_ai_all",ids=[edited["id"]],confirmed=True,status=400)
+    def check(request, *args, **kwargs):
+        assert request["suggestions"][0]["name"] == "insoluble fiber"
+        return dict(checks=[dict(index=0, decision="Endorse", reason="OK as written.",
+                                 type="", target="", explanation="")])
+    monkeypatch.setattr(ai, "_request", check)
+    batch(admin,general=True,scope="food_ai_check",idea_ids=[edited["id"]],auto_approve_ai=True)
+    view = get(admin)
+    link, = view["links"]["hc012"]
+    assert link["ai_approved"] and not link["approved"] and not link["association_verified"]
+    assert not view["queue"]
+    assert library._read(with_food=True)[-1]["general_suggestions"][p["id"]]["revision_check"]["decision"] == "Revise"
 
 
 @pytest.mark.parametrize("bulk", [True, False])

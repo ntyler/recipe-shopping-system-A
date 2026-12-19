@@ -414,6 +414,23 @@ def test_multi_passage_independent_failures(admin, article, monkeypatch):
     assert batch(admin, scope="food_retry", job=result["id"])["completed"] == 1
 
 
+def test_non_dietary_results_are_not_failed_restrictions(admin, article, monkeypatch):
+    body = ARTICLE.replace(b"</main>", b"<p>Try a healthy, well-balanced diet.</p>"
+                           b"<p>Talk about nonsteroidal anti-inflammatory drugs (NSAIDs).</p>"
+                           b"<p>Your doctor may recommend eating more fruits and vegetables.</p></main>")
+    monkeypatch.setattr(source, "_request", lambda url, deadline: (url, body))
+    article[:] = [finding("healthy, well-balanced diet", pid="P007"),
+                  finding("nonsteroidal anti-inflammatory drugs", pid="P008"), finding("NSAIDs", pid="P008"),
+                  finding("fruits and vegetables", pid="P009")]
+    result = batch(admin)
+    assert result["completed"] == 1 and not result["failed"] and not result["partial"], result
+    assert not result["results"][0]["rejected"] and not get(admin)["queue"]
+    article.append(finding())
+    result = batch(admin)
+    assert result["completed"] == 1 and result["suggestions"] == 1
+    assert get(admin)["queue"][0]["name"] == "sample grain"
+
+
 def test_quantity_conditions_and_diet_plans(admin, article, monkeypatch):
     assert dietary.clean_name("sample spice to 50 mg per day") == "sample spice"
     body = ARTICLE.replace(SENTENCE.encode(), b"Depending on your disease stage, you may need to limit sample grain.")

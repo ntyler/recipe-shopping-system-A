@@ -22,12 +22,16 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     const classOptions=get("[data-class-options]");
     const approvalOptions=get("[data-ai-approval]"), autoApprove=get("[name=auto_approve_ai]");
     const foodUsd=get("[name=foodUsd]");
+    const evidenceFood=get("[name=evidence_food]");
     const foodOptions=get("[data-food-options]");
     let proposalIds=null, focus=null, checkCondition;
     const localScan=()=>food() && scope.value==="food_matches";
     function foodSettings() {
         const options={general:general(),classify:classify()};
-        if(focus) options.restriction_id=focus.id;
+        if(focus?.ideaId) {
+            options.evidence_idea_id=focus.ideaId;
+            options.evidence_food=evidenceFood.value.trim();
+        } else if(focus) options.restriction_id=focus.id;
         if(completing()) options.complete_food=true;
         const names={food_match:"match",food_discover_more:"discover",food_protect:"preserve"};
         for (const input of (completing()?completionOptions:classify()?classOptions:foodOptions).querySelectorAll('input[type="checkbox"]')) {
@@ -72,7 +76,8 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             <small>${local?"Local matching only · No AI calls":
                 `${count(info.attached,"saved reference")} · up to ${count(info.discovery,"additional article")} · ${info.skipped} skipped<br>
                 ${info.options.local_only?"Public articles only · No AI charges":`${esc(info.model)} · Up to ${count(info.max_calls,"AI call")} · ${cost} · ${price}`}`}</small>`;
-        if(info.options.complete_food) estimate.innerHTML+=`<small>Review suggested foods before saving. A pending type never excludes food.</small>`;
+        if(focus?.ideaId) estimate.innerHTML+=`<small>Searching for “${esc(evidenceFood.value.trim())}” only. The original suggestion stays unchanged until approval.</small>`;
+        else if(info.options.complete_food) estimate.innerHTML+=`<small>Review suggested foods before saving. A pending type never excludes food.</small>`;
         if(info.targeted) estimate.innerHTML+=`<small>Searching only for stronger evidence for ${count(info.targeted,"suggestion")}. Results stay in the queue.</small>`;
         if(info.preserved) estimate.innerHTML+=`<small>Skipping ${count(info.preserved,"verified restriction")}.</small>`;
         if(!info.total) estimate.innerHTML+=`<small>${scope.value==="food_retry"?"No failed references in the last restriction batch.":
@@ -100,8 +105,10 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         const endorsed=rows.flatMap(r=>r.suggestions||[]).filter(p=>p.endorsed).length;
         const showSaved=batch.checking && batch.state==="complete" && sum("saved")>0 && sum("saved")===batch.suggestions && !batch.failed;
         const support=rows.flatMap(r=>r.suggestions||[]).filter(p=>p.status==="Awaiting administrator approval").length;
+        const search=rows.find(r=>r.searched_food);
         const outcome=batch.state!=="complete"?titles[batch.state]:
             batch.failed===batch.total?"Review failed":batch.failed||batch.partial?"Completed with warnings":
+            search?.no_evidence?"No matching evidence found":
             batch.checking?"AI check complete":batch.classify?"Classification review complete":batch.general?"General AI complete":batch.complete_food?"Food verification complete":!batch.max_calls?"Ingredient scan complete":!support?"No directly supported restrictions found":"Review complete";
         const details=r=>`${r.url?`<a href="${escapeAttribute(r.url)}" rel="noopener noreferrer" target="_blank">Open source ↗</a>`:""}
             ${(r.issues||[]).map(t=>`<p>${esc(t)}</p>`).join("")}
@@ -114,11 +121,13 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
                 ${p.evidence.map(t=>`<blockquote>${esc(t)}</blockquote>`).join("")}`).join("")}
             ${r.matches?`<small>${count(r.matches,"ingredient candidate")}</small>`:""}
             ${r.skipped?`<small>${r.skipped} duplicate or previously reviewed</small>`:""}
-            ${!r.unchanged&&!batch.classify&&!r.suggestions?.length&&!r.issues?.length&&!r.matches&&!r.rejected?.length?`<small>${r.origin==="general"?"No new AI suggestions. This does not establish that a food is safe.":r.resolved?"No remaining targets for this task.":r.origin==="local"?"No matches in your library.":"No new restrictions found. Check a more specific dietary article."}</small>`:""}`;
+            ${!r.no_evidence&&!r.unchanged&&!batch.classify&&!r.suggestions?.length&&!r.issues?.length&&!r.matches&&!r.rejected?.length?`<small>${r.origin==="general"?"No new AI suggestions. This does not establish that a food is safe.":r.resolved?"No remaining targets for this task.":r.origin==="local"?"No matches in your library.":"No new restrictions found. Check a more specific dietary article."}</small>`:""}`;
         progress.innerHTML=`<small>${active?"Running":batch.id===started?"Latest results":"Previous results"} · Food restrictions · ${esc(timestamp(batch.at))}</small>
             <div class="hc-summary"><strong data-outcome="${batch.failed===batch.total?"error":batch.failed||batch.partial?"warning":"ok"}">${outcome}</strong>
             <span>${done} of ${count(batch.total,"task")}</span></div>
             <progress max="${batch.total}" value="${done}" aria-label="Review tasks processed"></progress>
+            ${search?`<strong>${esc(search.name)} · ${esc(search.searched_food)}</strong>`:""}
+            ${search?.no_evidence?"<div>These articles did not support a restriction for this food. Your suggestion remains open. Check the spelling or attach a more specific reference.</div>":""}
             ${batch.complete_food?`<div>${count(groups.size,"condition")} · ${count(sum("examined"),"reference")} examined · ${sum("new")} new associations · ${sum("improved")} existing with stronger evidence</div>
             <div>${sum("new")+sum("improved")} awaiting approval · ${sum("remaining")} unresolved · ${rows.filter(r=>r.unchanged).length} unchanged</div>`:
             batch.checking?`<div>${endorsed} endorsed · ${batch.suggestions-endorsed} for review · ${sum("saved")} saved as AI approved</div>`:
@@ -135,7 +144,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
                 return `<details ${issues?"open":""}><summary>${esc(group[0].name)} · ${label}${issues?" · Needs attention":""}</summary>
                     ${group.map(details).join("")}</details>`;
             }).join("")}
-            <button type="button" data-food-results data-approval-history="${showSaved}">${batch.checking?(showSaved?"View saved decisions":"Review AI decisions"):batch.classify?"Review Restriction Classifications":"Review Pending Restriction Suggestions"}</button>
+            <button type="button" data-food-results data-approval-history="${showSaved}">${search?.no_evidence?"Return to AI suggestion":batch.checking?(showSaved?"View saved decisions":"Review AI decisions"):batch.classify?"Review Restriction Classifications":"Review Pending Restriction Suggestions"}</button>
             ${!batch.checking && batch.errors.length?'<button type="button" data-retry>Retry failed reviews</button>':""}`}`;
     }
     const scopes=new Set(["unverified","partial","insufficient","technical","missing","older"]);
@@ -250,6 +259,10 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         error.textContent="";
         estimate.textContent="Calculating scope…";
         preview=null;
+        if(focus?.ideaId && (!evidenceFood.value.trim() || /\b(?:nsaids?|medications?|medicines?|drugs?)\b/i.test(evidenceFood.value))) {
+            estimate.textContent="Enter a single food or nutrient. Leave out medicine names.";
+            return;
+        }
         if (checking() && (!proposalIds || batch?.id===started)) {
             estimate.textContent="See the results below. You can retry any failed checks from the review queue.";
             return;
@@ -302,9 +315,10 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         get("[data-background]").hidden=!active;
         mode.disabled=scope.disabled=active || !!proposalIds || !!focus;
         completionOptions.disabled=classOptions.disabled=foodOptions.disabled=foodUsd.disabled=active;
+        evidenceFood.disabled=active;
         approvalOptions.disabled=active || (checking() && (!proposalIds || batch?.id===started));
         if (active && batch.checking) autoApprove.checked=batch.auto_approve_ai;
-        if (!active && batch && (food()!== (batch.mode==="restrictions") || general()!==!!batch.general || checking()!==!!batch.checking ||
+        if (!active && batch && ((focus?.ideaId && batch.id!==started) || food()!== (batch.mode==="restrictions") || general()!==!!batch.general || checking()!==!!batch.checking ||
             (checking() && proposalIds && batch.id!==started) || classify()!==!!batch.classify || completing()!==!!batch.complete_food)) {
             progress.hidden=true;
             return;
@@ -379,6 +393,11 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     function openBatch(value="complete",id,defaults={},ids=null,association=null) {
         clearTimeout(timer);
         focus=association;
+        get("[data-evidence-food]").hidden=!focus?.ideaId;
+        evidenceFood.value=focus?.searchName || focus?.name || "";
+        for(const name of ["fallback","food_protect","unchanged","passages","reclassify"]) {
+            completionOptions.querySelector(`[name="${name}"]`).closest("label").hidden=!!focus?.ideaId;
+        }
         proposalIds=ids;
         preview=null;
         selection.innerHTML=data.records.filter(r=>r.active).sort((a,b)=>a.name.localeCompare(b.name)).map(row=>
@@ -391,6 +410,10 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             get("#batchTitle").textContent=classify()?"Review classification":"Find supporting evidence";
             get("section > p").textContent=focus.conditionName+" · "+focus.name+
                 (classify()?" · Review this saved link with general AI.":" · Check attached articles and discover dietary guidance for this food.");
+            if(focus.ideaId) {
+                get("section > p").textContent=focus.conditionName+" · Original suggestion · "+focus.name;
+                for(const name of ["existing","food_discover_more"]) completionOptions.querySelector(`[name="${name}"]`).checked=true;
+            }
         }
         if(ids && !checking()) {
             get("#batchTitle").textContent="Find stronger evidence";
@@ -424,6 +447,11 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     };
     get("[name=batchUsd]").oninput=calculate;
     foodUsd.oninput=calculate;
+    evidenceFood.oninput=()=>{
+        progress.hidden=true;
+        started=null;
+        calculate();
+    };
     start.onclick=async()=>{
         if (!preview || running()) return;
         if (resolving() || (food() && !localScan())) {
@@ -453,6 +481,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         if(e.target.matches("[data-food-results]")) {
             modal.close();
             if(batch.checking) return openAiQueue(checkCondition,e.target.dataset.approvalHistory==="true");
+            if(batch.results?.[0]?.no_evidence) return openAiQueue(batch.results[0].id,false);
             if(batch.complete_food && batch.results?.length===1) return openAiQueue(batch.results[0].id,false,true);
             page.querySelector(batch.classify?"[data-review-class]":"[data-review-food]").click();
         }
