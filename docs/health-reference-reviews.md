@@ -14,11 +14,13 @@ Administrators can open **Settings → Master Data Management → Health Conditi
 - The publisher's review date may be a year, month or day. Only explicit review dates qualify. A visible month such as October 2020 stays `2020-10` even if an internal timestamp includes the first day. A missing or conflicting date stays blank.
 - The AI timestamp records a successful analysis. Administrators maintain their own review dates separately.
 - Educational dietary excerpts stay attached to the reference. They have no effect on shopping rules or product selection.
-- The checker reads public, direct HTTPS pages. It accepts HTML and plain text up to 2 MB. Reviews use up to 24,000 characters and 256 passages. A warning indicates omitted text. Version 6 stores only cited passages. Earlier reports and draft decisions remain available in history. Run a fresh review to re-evaluate an older result.
+- The checker reads public, direct HTTPS pages. It accepts HTML and plain text up to 2 MB. Reviews use up to 24,000 characters and 256 passages. A warning indicates omitted text. Version 7 stores only cited passages. Earlier reports and draft decisions remain available in history. Use **Run Fresh Review** to reassess an older result.
 
-## How version 6 checks evidence
+## How version 7 checks evidence
 
-The server supplies claim labels derived from the public fields. Each response must include a status, evidence type, passage IDs, a short explanation and a complete partition of those labels into supported claims with their own citations and unsupported claims. The server validates each citation against the current source, checks the relationship and qualifiers, and generates the displayed explanation from verified results. Untrusted model prose never becomes a new source of facts.
+The server splits a description into up to eight claims, each with an ID that stays the same across attempts for the same field and draft. If the split exceeds that limit, the entire field is checked together. Each response must account for every ID exactly once. Supported and contradicted claims require matching labels and their own passage IDs. The remaining IDs identify unconfirmed details. The server checks the source URL, fingerprint, passage position, subject, relationship and qualifications before it generates the displayed explanation.
+
+The review opens unresolved findings first. Expand a verified description to see the claims and their citations. A complete description can use up to eight passages, with up to three citations per claim. The Celiac Disease regression covers a definition and an effect in one sentence, with the trigger in the next sentence. All three claims can use the same passage. When the article changes subjects, the reviewer must establish the link again.
 
 - A reference can establish a category by describing an affected organ or system. Mentions in a risk factor list, related reading or complications are insufficient.
 - A sentence about inability to perform a normal function can support impairment. An explicit denial is evaluated separately. Qualifiers such as duration or severity need their own evidence.

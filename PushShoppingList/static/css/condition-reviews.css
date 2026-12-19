@@ -181,6 +181,8 @@
 .hc-library .hc-finding-details { display: grid; gap: 6px; margin: 4px 0 10px; line-height: 1.45; }
 .hc-library .hc-finding-details strong { color: var(--app-text); }
 .hc-library .hc-claim { display: grid; grid-template-columns: 7.5em minmax(0,1fr) auto; gap: 8px; align-items: baseline; }
+.hc-library .hc-claim span::first-letter { text-transform: uppercase; }
+.hc-library .hc-claim small:empty { display: none; }
 .hc-library .hc-claim [data-claim=supported] { color: var(--app-primary-hover); }
 .hc-library .hc-claim [data-claim=indirect] { color: var(--app-warning); }
 .hc-library .hc-claim [data-claim=conflict] { color: var(--app-danger); }

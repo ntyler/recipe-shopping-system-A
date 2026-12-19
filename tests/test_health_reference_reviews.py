@@ -27,9 +27,13 @@ HTML = f"""<html><nav>Navigation</nav><main><h1>Celiac Disease</h1>
 
 
 def finding(claims, ids, status="supported", kind="exact_match"):
+    targets = [claim if isinstance(claim, dict) else dict(claim_id=f"C{i:02d}", claim=claim)
+               for i, claim in enumerate(claims, 1)]
+    cited = [dict(target, passage_ids=ids) for target in targets]
     return dict(status=status, evidence_type=kind, passage_ids=ids, explanation="Fixture explanation.",
-                supported_claims=[dict(claim=claim, passage_ids=ids) for claim in claims] if status == "supported" else [],
-                unsupported_claims=[] if status == "supported" else claims)
+                supported_claims=cited if status == "supported" else [],
+                conflicting_claims=cited if status == "conflict" else [],
+                unsupported_claims=[] if status in ("supported", "conflict") else [t["claim_id"] for t in targets])
 
 
 @pytest.fixture
@@ -659,7 +663,7 @@ def test_stale_source_rejected_even_when_last_event_was_link_only(admin, monkeyp
     assert admin.post(POST, json=dict(action, accepted=[])).status_code == 409
 
 
-@pytest.mark.parametrize("version", ["1", "2", "3", "4", "5"])
+@pytest.mark.parametrize("version", ["1", "2", "3", "4", "5", "6"])
 def test_legacy_review_remains_readable_without_migrating_history(admin, version):
     payload = example()
     row, url = payload["record"], payload["url"]
@@ -672,7 +676,7 @@ def test_legacy_review_remains_readable_without_migrating_history(admin, version
     info = admin.post(POST, json=dict(payload, action="details")).json
     assert info["result"]["stale"] and info["history"][0]["checks"] == legacy["checks"]
     current = admin.post(POST, json=dict(payload, action="review")).json
-    assert current["result"]["version"] == "6" and current["history"][1]["version"] == version
+    assert current["result"]["version"] == "7" and current["history"][1]["version"] == version
     assert current["history"][1]["checks"] == legacy["checks"]
 
 

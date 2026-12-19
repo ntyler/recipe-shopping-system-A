@@ -1,7 +1,7 @@
 const {chromium}=require(process.argv[1]);
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-const {screens}=JSON.parse(fs.readFileSync(0,"utf8"));
+const {screens,description:celiac}=JSON.parse(fs.readFileSync(0,"utf8"));
 const base=process.argv[2];
 (async()=>{
     const browser=await chromium.launch({channel:"chrome",headless:true});
@@ -18,7 +18,7 @@ const base=process.argv[2];
     });
     const shot=async name=>{if(screens) await page.screenshot({path:screens+"/review-"+name+".png",animations:"disabled"});};
     const modal=page.locator(".hc-editor");
-    const row=page.locator('[data-id="hc011"]');
+    const row=page.locator(celiac?'[data-id="hc005"]':'[data-id="hc011"]');
     const button=k=>modal.locator("[data-"+k+"]").first();
     const field=k=>modal.locator("[name="+k+"]").first();
     try {
@@ -29,18 +29,65 @@ const base=process.argv[2];
         assert.match(await page.title(),/Health Conditions/);
         assert.equal(await page.locator("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
         await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+        assert.ok(await row.isVisible());
         await row.locator("[data-details=references]").click();
+        const original=await field("description").inputValue();
+        if(celiac){
+            await field("description").fill(celiac);
+            await field("title").fill("Celiac Disease");
+            await field("publisher").fill("NIDDK");
+            await field("source_date").fill("2020-10");
+        }
         await button("review-one").click();
         const report=button("report");
         const validation=modal.locator(".hc-validation");
         const description=validation.locator("[data-finding=description]");
         const category=validation.locator("[data-finding=category]");
+        if(celiac){
+            await description.locator("summary [data-state=supported]").waitFor();
+            assert.equal(await validation.locator("[data-finding][open]").count(),0);
+            assert.equal(await validation.locator("[data-finding] summary [data-state=supported]").count(),4);
+            assert.match(await report.innerText(),/4 of 4 core checks supported/);
+            assert.match(await report.innerText(),/Reference metadata verified/);
+            await description.locator("summary").click();
+            assert.match(await description.innerText(),/All 3 claims are supported/);
+            assert.equal(await description.locator("[data-claim=supported]").count(),3);
+            assert.deepEqual(await description.locator(".hc-claim small").allTextContents(),["P004","P004","P004"]);
+            assert.match(await description.locator("[data-passage=P004]").innerText(),/foods containing gluten/);
+            assert.equal(await field("description").inputValue(),celiac);
+            for(const theme of ["dark","light"]){
+                await page.evaluate(t=>window.aiPantryTheme.setPreference(t),theme);
+                await report.evaluate(e=>e.scrollIntoView({block:"start"}));
+                await shot("celiac-"+theme);
+            }
+            await page.setViewportSize({width:390,height:844});
+            await description.evaluate(e=>e.scrollIntoView({block:"start"}));
+            assert.ok(await modal.locator(".hc-details").evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+            await shot("celiac-mobile");
+            await button("fresh").click();
+            await description.locator("summary [data-state=conflict]").waitFor();
+            assert.ok(await description.evaluate(el=>el.open));
+            assert.match(await description.locator(".hc-claim:has([data-claim=conflict])").innerText(),/triggered by gluten/i);
+            assert.equal(await description.locator("[data-claim=supported]").count(),2);
+            await report.locator(".hc-history > summary").click();
+            await report.locator(".hc-history > details > summary").last().click();
+            assert.match(await report.locator(".hc-history").innerText(),/Description · Verified/);
+            await button("cancel-details").click();
+            await row.locator("[data-details=references]").click();
+            assert.equal(await field("description").inputValue(),original);
+            assert.equal(await field("title").inputValue(),"");
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         await description.locator("summary [data-state=indirect]").waitFor();
         assert.equal(await validation.locator("[data-finding]").first().getAttribute("data-finding"),"description");
-        assert.equal(await validation.locator("[data-finding][open]").count(),0);
+        assert.equal(await validation.locator("[data-finding][open]").count(),1);
+        assert.ok(await description.evaluate(el=>el.open));
         assert.match(await report.innerText(),/3 of 4 core checks supported/);
         assert.match(await category.innerText(),/Verified/);
         assert.equal(await button("retry-content").count(),0);
+        await description.locator("summary").press("Enter");
+        assert.ok(!await description.evaluate(el=>el.open));
         await description.locator("summary").press("Enter");
         assert.match(await description.innerText(),/Partial support/);
         assert.match(await description.innerText(),/reduced kidney function/);

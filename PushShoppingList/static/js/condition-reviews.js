@@ -88,14 +88,17 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         if (!check) return "";
         const type=evidenceTypes[check.evidence_type];
         const supported=check.supported_claims || [], gaps=check.unsupported_claims || [];
-        const showClaims=supported.length+gaps.length>1;
+        const conflicts=check.conflicting_claims || [];
+        const total=supported.length+gaps.length+conflicts.length;
+        const claimRow=(state,label,claim,ids=[])=>`<div class="hc-claim"><strong data-claim="${state}">${label}</strong>
+            <span>${esc(claim)}</span><small>${esc(ids.join(", "))}</small></div>`;
         return `<div class="hc-finding-details">
             ${type?`<small>Evidence · ${esc(type)}</small>`:""}
-            ${check.explanation?`<div>${esc(check.explanation)}</div>`:""}
-            ${showClaims?supported.map(c=>`<div class="hc-claim"><strong data-claim="supported">✓ Supported</strong>
-                <span>${esc(c.claim)}</span> <small>${esc(c.passage_ids.join(", "))}</small></div>`).join(""):""}
-            ${gaps.length?`<div class="hc-claim"><strong data-claim="${check.status==="conflict"?"conflict":"indirect"}">
-                Unconfirmed</strong> <span>${esc(gaps.join(", "))}</span></div>`:""}
+            ${total>1 && check.status==="supported" ? `<strong>All ${total} claims are supported.</strong>`
+                : check.explanation?`<div>${esc(check.explanation)}</div>`:""}
+            ${total>1?supported.map(c=>claimRow("supported","✓ Supported",c.claim,c.passage_ids)).join(""):""}
+            ${conflicts.map(c=>claimRow("conflict","× Conflicting",c.claim,c.passage_ids)).join("")}
+            ${gaps.map(c=>claimRow("indirect","Unconfirmed",c)).join("")}
             ${check.recommended_action?`<div><strong>Next step</strong> · ${esc(check.recommended_action)}</div>`:""}
         </div>`;
     }
@@ -273,12 +276,13 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             const check=result.checks?.[key], problem=problems[key];
             const state=check?.status || (problem || retry?"unverified":status==="insufficient"?"unknown":"skipped");
             const value=currentValue(card,key==="relevance"?"name":key);
-            return `<details data-finding="${key}"><summary>${title}
+            const expanded=["unknown","indirect","conflict"].includes(state) || !!problem;
+            return `<details data-finding="${key}"${expanded?" open":""}><summary>${title}
                 <span data-state="${state}">${verdicts[state]}</span></summary>
                 <div>Current · ${esc(value || "Blank")}</div>
                 ${findingDetails(check)}
                 ${problem?`<p>${esc(problem)}</p>`:""}
-                ${check?.passage_ids?.length?"<strong>Supporting passages</strong>":""}
+                ${check?.passage_ids?.length?`<strong>${state==="conflict"?"Cited passages":"Supporting passages"}</strong>`:""}
                 ${check?evidence(result,check):""}
                 ${!check?.passage_ids?.length && !problem && state==="unknown"?
                     `<a href="${attr(result.destination)}" target="_blank" rel="noopener noreferrer">Check original reference ↗</a>`:""}

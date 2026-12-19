@@ -45,7 +45,7 @@ const base=process.argv[2];
         assert.equal(await field("reviewed_at").inputValue(),"");
         assert.equal(await field("publisher").inputValue(),"");
         assert.equal(await field("ref-date").inputValue(),"");
-        await name.locator("summary").press("Enter");
+        assert.ok(await name.evaluate(el=>el.open));
         assert.match(await name.innerText(),/does not directly confirm/);
         assert.match(await name.locator("[data-passage=P002]").innerText(),/milk, eggs/);
         assert.equal(await validation.locator("[data-finding=relevance] [data-state=supported]").count(),1);

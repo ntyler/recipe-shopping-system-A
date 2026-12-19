@@ -14,7 +14,7 @@ from PushShoppingList.services.health_reference_source import HEADINGS, REVIEWED
 
 MODEL_KEY = "OPENAI_HEALTH_REFERENCE_MODEL"
 FEATURE = "health-reference-review"
-VERSION = "6"
+VERSION = "7"
 PUBLIC = ("name", "kind", "description", "category", "aliases", "abbreviations")
 LIMITS = {"aliases": 80, "abbreviations": 80, "description": 240, "category": 60, "notes": 400, "dietary": 400}
 CHECKS = ("relevance", "name", "description", "category")
@@ -42,10 +42,19 @@ evidence of impairment. An explicit denial of impairment is different. Preserve 
 frequency, exceptions, risk versus causation, symptoms versus diagnosis, treatment versus prevention
 and possibility versus certainty. A possible outcome cannot establish a universal claim.
 
-Use the exact claim labels from claim_targets for each requested field. Read them with the original
-value and its qualifiers. Include each label exactly once, in supported_claims with 1-3 distinct
-passage_ids or in unsupported_claims. Cite 1-3 distinct passage_ids overall for supported, indirect
-and conflict. All claim IDs must be among those cited for the field. Use [] for unknown or
+Read all passages. Identify the subject, action, object and qualifications of each claim in the
+original field. A concise description can combine facts from different sentences and passages.
+Treat the disease, this condition, it and similar references as the same subject only when clear.
+Never pool facts about different conditions. Preserve the direction of causes and triggers.
+For example a definition can establish the type of disorder and affected organ while the next
+sentence independently establishes its trigger. Verify each against its own evidence.
+
+Use claim_targets for each requested field. Read the fragments with the complete original value.
+Include each field-local claim_id exactly once. For each supported or explicitly contradicted
+claim, copy its claim_id and claim exactly into supported_claims or conflicting_claims respectively
+with 1-3 distinct passage_ids. Put only the IDs of remaining claims in unsupported_claims.
+For supported, indirect and conflict, cite every passage used in the field's passage_ids (up to 8
+for the description, 3 otherwise), including context needed to identify the subject. Use [] for unknown or
 not_applicable. No heading alone can prove a description, category or educational recommendation.
 - relevance: establish the subject or a specific relationship. A list explicitly identifying
   eggs as an allergen can establish relevance to Egg Allergy. A recipe mentioning eggs cannot.
@@ -62,8 +71,8 @@ or classification_relationship only for complete evidence. Use indirect with con
 partial_support for incomplete evidence. Identify the exact missing qualification. Use unknown with
 insufficient_evidence for absent or unrelated information, conflict with contradiction only for
 an explicit opposing statement, and not_applicable only for blank values.
-If independent_review is present, evaluate only those fields from the original text afresh.
-Recheck every claim and relationship without assuming the previous assessment was correct.
+If independent_review is present, reassess only the specified fields. Examine the focus_claims
+and their surrounding context independently. Return a complete partition for each requested field.
 Never infer an allergy from an intolerance or generalize a class-wide claim to a specific condition.
 Only suggest edits when relevance is directly supported. Provide up to eight directly supported suggestions.
 Compare meaning, not wording. Preserve a supported current description or category. Omit
@@ -107,10 +116,12 @@ def _object(**fields):
 
 STRING = {"type": "string"}
 IDS = {"type": "array", "items": STRING}
+CLAIM = _object(claim_id=STRING, claim=STRING, passage_ids=IDS)
 CHECK = _object(status={"type": "string", "enum": list(VERDICTS)},
                 evidence_type={"type": "string", "enum": [b for choices in BASES.values() for b in choices]},
                 passage_ids=IDS, explanation=STRING,
-                supported_claims={"type": "array", "items": _object(claim=STRING, passage_ids=IDS)},
+                supported_claims={"type": "array", "items": CLAIM},
+                conflicting_claims={"type": "array", "items": CLAIM},
                 unsupported_claims={"type": "array", "items": STRING})
 
 
@@ -131,7 +142,7 @@ class UnsupportedEdit(EvidenceError):
     """A proposed addition without enough evidence. Do not retry a source limitation."""
 
 
-def _resolve(item, source, unknown=False):
+def _resolve(item, source, unknown=False, limit=3):
     ids = item.get("passage_ids")
     if not isinstance(ids, list):
         raise EvidenceError("Missing or malformed passage list.")
@@ -139,7 +150,7 @@ def _resolve(item, source, unknown=False):
         raise EvidenceError("No supporting passage selected.")
     if unknown and ids:
         raise EvidenceError("An insufficient-evidence verdict must use an empty passage list.")
-    if len(ids) > 3:
+    if len(ids) > limit:
         raise EvidenceError("Too many cited passages.")
     selected = {}
     for pid in ids:
@@ -156,27 +167,33 @@ def _resolve(item, source, unknown=False):
 
 
 def _claim_map(item, name, row, source, passages):
-    """Check the full partition. No generated assertion can replace a client field."""
-    supported = item.get("supported_claims")
+    """Every ID must occur exactly once and refer to the server's original wording."""
+    expected = {v["claim_id"]: v["claim"] for v in evidence.claim_targets(row, name)}
     missing = item.get("unsupported_claims")
-    expected = evidence.targets(row, name)
-    if (not isinstance(supported, list) or not isinstance(missing, list)
-            or len(supported) + len(missing) != len(expected)
-            or not all(isinstance(v, str) for v in missing)):
+    if not isinstance(missing, list) or len(missing) > len(expected) or not all(isinstance(v, str) for v in missing):
         raise EvidenceError("Report each supplied claim once.")
-    mapping = {}
-    for entry in supported:
-        if not isinstance(entry, dict) or set(entry) != {"claim", "passage_ids"} or entry["claim"] not in expected:
-            raise EvidenceError("Use only the supplied claim labels.")
-        cited = _resolve(entry, source)
-        if not set(cited).issubset(passages):
-            raise EvidenceError("Claim cites a passage outside the field's evidence.")
-        mapping[entry["claim"]] = list(cited)
-    if set(mapping) | set(missing) != set(expected):
+    seen = list(missing)
+    supported, conflicts = {}, {}
+    for key, mapping in (("supported_claims", supported), ("conflicting_claims", conflicts)):
+        entries = item.get(key)
+        if not isinstance(entries, list) or len(entries) > len(expected):
+            raise EvidenceError("Report each supplied claim once.")
+        for entry in entries:
+            if (not isinstance(entry, dict) or set(entry) != {"claim_id", "claim", "passage_ids"}
+                    or not isinstance(entry["claim_id"], str) or entry["claim_id"] not in expected
+                    or expected[entry["claim_id"]] != entry["claim"]):
+                raise EvidenceError("Use the supplied claim IDs and labels together.")
+            seen.append(entry["claim_id"])
+            cited = _resolve(entry, source)
+            if not set(cited).issubset(passages):
+                raise EvidenceError("Claim cites a passage outside the field's evidence.")
+            mapping[entry["claim"]] = list(cited)
+    if len(seen) != len(expected) or set(seen) != set(expected):
         raise EvidenceError("Missing, duplicated or invented claim.")
-    if (item["status"] == "supported" and missing) or (item["status"] == "unknown" and mapping):
+    if ((item["status"] == "supported" and missing) or (item["status"] == "unknown" and supported)
+            or (item["status"] == "conflict") != bool(conflicts)):
         raise EvidenceError("The status and claim coverage disagree.")
-    return mapping
+    return supported, conflicts, {label: key for key, label in expected.items()}
 
 
 def _check(item, name, row, source):
@@ -185,17 +202,22 @@ def _check(item, name, row, source):
     status = item["status"]
     if status not in VERDICTS:
         raise EvidenceError("Invalid validation verdict.")
-    passages = _resolve(item, source, status in ("unknown", "not_applicable"))
+    passages = _resolve(item, source, status in ("unknown", "not_applicable"), 8 if name == "description" else 3)
     if status == "not_applicable" and (name in ("name", "relevance") or row.get(name)):
         raise EvidenceError("Only a blank description or category can be skipped.")
     if passages and name in ("description", "category") and _only_metadata(passages):
         raise EvidenceError("A heading or review date alone cannot establish this finding.")
     if item.get("evidence_type") not in BASES[status]:
         raise EvidenceError("Missing or invalid evidence type for this finding.")
-    mapping = _claim_map(item, name, row, source, passages)
+    if not isinstance(item.get("explanation"), str):
+        raise EvidenceError("Missing or malformed explanation.")
+    mapping, conflicts, identifiers = _claim_map(item, name, row, source, passages)
     # Model prose may itself contain unsupported assertions. Render a bounded
     # explanation from validated claims and server-owned wording instead.
-    result = evidence.assess(name, status, row, passages, source, mapping)
+    result = evidence.assess(name, status, row, passages, source, mapping, conflicts)
+    for claim in result["supported_claims"] + result["conflicting_claims"]:
+        claim["claim_id"] = identifiers[claim["claim"]]
+    result["unsupported_claim_ids"] = [identifiers[c] for c in result["unsupported_claims"]]
     return dict(result, passage_ids=list(passages))
 
 
@@ -381,10 +403,10 @@ def _finish(report, source, attempts, diagnostics):
     cited = {pid: source["passages"][pid] for item in items for pid in item["passage_ids"]}
     statuses = {v["status"] for v in checks.values()}
     if "content_status" not in report:
-        if problems:
+        if problems and any(key not in checks or key in problems for key in CHECKS):
             if checks:
                 report["content_status"] = "partial"
-                report["error"] = "Some findings could not be verified. Review the flagged fields."
+                report["error"] = "Some checks could not be processed. Retry the incomplete checks."
             elif any("verdict" in item for item in diagnostics):
                 report["content_status"] = "unverified"
                 report["error"] = "The citations could not be verified. Check the source or retry."
@@ -406,7 +428,7 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
         return dict(attempts=0, checks={}, suggestions=[], attention=True, content_status="insufficient",
                     diagnostics=[dict(stage="source", field="content", attempt=1, reason=message)], notice=message)
     data = {"condition": {k: row[k] for k in PUBLIC},
-            "claim_targets": {field: evidence.targets(row, field) for field in CHECKS},
+            "claim_targets": {field: evidence.claim_targets(row, field) for field in CHECKS},
             "passages": [{"id": pid, "type": p["kind"], "section": p["section"], "text": p["text"]}
                          for pid, p in source["passages"].items()]}
     # Never transmit private reference details or notes. Only refer to already supplied text.
@@ -483,6 +505,11 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
                 fields = disputed
                 independent = True
                 data["independent_review"] = sorted(fields)
+                data["focus_claims"] = {
+                    key: [c for c in data["claim_targets"][key]
+                          if not report["checks"][key]["unsupported_claim_ids"]
+                          or c["claim_id"] in report["checks"][key]["unsupported_claim_ids"]]
+                    for key in sorted(fields)}
                 diagnostics.append(dict(stage="comparison", field="content", attempt=2,
                                         reason="Independent assessment of " + ", ".join(sorted(fields)) + "."))
                 continue

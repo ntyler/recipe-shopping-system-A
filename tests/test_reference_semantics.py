@@ -1,4 +1,4 @@
-"""Offline v6 contract, claim validation, secondary assessment and UI regression tests."""
+"""Offline contract, claim validation, secondary assessment and UI regression tests."""
 import json
 import os
 from pathlib import Path
@@ -35,7 +35,9 @@ def kidney(admin, monkeypatch):
         assert payload["model"] == "mock-model" and not payload["store"]
         state["requests"].append((keys, request))
         targets = request["claim_targets"]
-        assert targets["description"] == ["Lasting", "kidney damage", "reduced kidney function"]
+        assert targets["description"] == [dict(claim_id="C01", claim="Lasting"),
+                                          dict(claim_id="C02", claim="kidney damage"),
+                                          dict(claim_id="C03", claim="reduced kidney function")]
         output = {}
         if "independent_review" in request:
             assert keys == request["independent_review"] == ["category"]
@@ -73,7 +75,7 @@ def test_impaired_function_and_targeted_classification(admin, kidney):
     revision = library.revision(library.records())
     reservations = []
     result = reviews.run(row, url, "user-a", reserve=lambda *args: reservations.append(args))
-    assert result["version"] == "6" and result["attempts"] == len(reservations) == 2
+    assert result["version"] == "7" and result["attempts"] == len(reservations) == 2
     assert result["overall"] == "partial" and not result["problems"] and not result.get("error")
     assert result["summary"]["technical"] == 0 and result["summary"]["core"]["supported"] == 3
     checks = result["checks"]
@@ -183,7 +185,7 @@ def test_claim_contract_rejects_invalid_fragments(kidney, fault):
     elif fault == "foreign":
         claims[1]["passage_ids"] = ["P999"]
     else:
-        data["unsupported_claims"] = [claims.pop()["claim"]]
+        data["unsupported_claims"] = [claims.pop()["claim_id"]]
     report = ai.validate({"description": data}, row, page, ["description"])
     assert not report["checks"] and "description" in report["problems"]
     assert "Injected wording" not in json.dumps(report)

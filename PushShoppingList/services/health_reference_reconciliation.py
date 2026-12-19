@@ -151,7 +151,7 @@ def reconcile(row, url, page, report, decisions=()):
 
 def summary(report, name):
     """Count only current findings. A recovered attempt is not an outstanding failure."""
-    checks = report.get("checks", {})
+    checks = {key: item for key, item in report.get("checks", {}).items() if key in ai.CHECKS}
     counts = {key: sum(c["status"] == key for c in checks.values()) for key in ai.VERDICTS}
     metadata = report.get("metadata", {})
     problems = report.get("problems", {})
@@ -195,7 +195,7 @@ def overall(report):
         return "ai_unavailable"
     if status == "insufficient":
         return "insufficient"
-    if status in ("failed", "unverified", "partial") or report.get("problems") or report.get("truncated"):
+    if status in ("failed", "unverified", "partial") or report.get("truncated"):
         return "partial"
     if status == "skipped":
         return "metadata" if report.get("metadata") else "checked"

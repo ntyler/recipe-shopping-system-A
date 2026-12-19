@@ -24,7 +24,7 @@ def broad(admin, monkeypatch):
     state = dict(calls=[], html=ARTICLE, output=dict(
         relevance=finding("explicit_relationship", "P002"),
         name=finding("contextual_support", "P002", status="indirect"),
-        description=finding("exact_match", "P002", "P003", value="An immune reaction to egg proteins"),
+        description=finding("exact_match", "P002", "P003", value="immune reaction to egg proteins"),
         category=finding("classification_relationship", "P002", value="Food allergens"), suggestions=[]))
     monkeypatch.setattr(source, "_request", lambda url, deadline: (url, state["html"]))
 
@@ -38,7 +38,7 @@ def broad(admin, monkeypatch):
         for key in set(keys).intersection(ai.CHECKS):
             check = contract["schema"]["properties"][key]
             assert set(check["required"]) == {"status", "evidence_type", "passage_ids", "explanation",
-                                              "supported_claims", "unsupported_claims"}
+                                              "supported_claims", "unsupported_claims", "conflicting_claims"}
             assert not check["additionalProperties"]
         state["calls"].append(keys)
         output = {k: state["output"][k] for k in keys}
@@ -52,7 +52,7 @@ def broad(admin, monkeypatch):
 def test_broad_reference_and_recheck(admin, broad):
     payload, state = broad
     report = admin.post(POST, json=dict(payload, action="review")).json["result"]
-    assert report["version"] == "6" and report["overall"] == "partial"
+    assert report["version"] == "7" and report["overall"] == "partial"
     assert report["attempts"] == 1 and not report["problems"] and not report["diagnostics"]
     assert report["summary"]["technical"] == 0
     assert report["summary"]["metadata_available"] == 2
@@ -146,7 +146,7 @@ def test_indirect_evidence_keeps_its_lower_strength(admin, broad):
 
 def test_unsupported_claims_and_optional_names(admin, broad):
     payload, state = broad
-    state["output"].update(description=finding("exact_match", "P002", value="An immune reaction to egg proteins"),
+    state["output"].update(description=finding("exact_match", "P002", value="immune reaction to egg proteins"),
                            category=finding("contradiction", "P002", status="conflict", value="Food allergens"),
                            suggestions=[dict(field="aliases", value="Eggs", passage_ids=["P002"], relation="new")])
     result = admin.post(POST, json=dict(payload, action="review")).json["result"]
