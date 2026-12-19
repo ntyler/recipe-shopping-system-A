@@ -237,6 +237,7 @@ def test_grounding(sentence, expected):
 
 
 def test_browser_restrictions(admin, article, rules_app, inventory):
+    article.append(finding("sample sugar", "Avoid", "Sample sugar occurs in this article.", "P006"))
     script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {"screens":os.getenv("RULES_QA")})
     assert result["errors"] == []
@@ -446,3 +447,173 @@ def test_ambiguous_alias_never_bulk_approved(admin, inventory):
     items = matches.index("user-a")
     found = matches.suggest(dict(name="Sample grain",terms=["sample spice"]), items)
     assert sum(m["kind"] == matches.AMBIGUOUS for m in found) == 2
+
+
+@pytest.mark.parametrize("label,name", [
+    ("Limit sodium intake", "sodium"), ("Foods containing peanuts", "peanuts"),
+    ("foods and drinks that contain gluten", "gluten"), ("Avoid sample grain", "sample grain")
+])
+def test_normalized_food_names(label, name):
+    assert dietary.clean_name(label) == name
+
+
+def test_revalidate_legacy_without_network_or_ai(admin, article, monkeypatch):
+    trigger = "The disease is triggered by eating foods containing gluten."
+    instruction = "If you have celiac disease, you will need to remove foods and drinks that contain gluten from your diet."
+    filler = "".join(f"<p>Background {n}.</p>" for n in range(7))
+    body = ARTICLE.replace(SENTENCE.encode(), (trigger+"</p>"+filler+"<p>"+instruction).encode())
+    monkeypatch.setattr(source, "_request", lambda url, deadline:(url,body))
+    article[:] = [finding("gluten", text=trigger), finding("gluten", text=instruction, pid="P012")]
+    batch(admin)
+    first, second = get(admin)["queue"]
+    assert first["eligible"] and first["pid"] == "P012" and first["original"]["pid"] == "P004"
+    assert first["explanation"] == instruction and second["duplicate"]
+    rows, changes, categories, kinds, saved = library._read(with_food=True)
+    url = first["url"]
+    # Simulate the legacy storage format, which saved only a single passage per proposal.
+    saved["sources"][CID][url].pop("blocks")
+    for i, proposal in enumerate(saved["proposals"].values()):
+        proposal.pop("citations")
+        proposal.pop("target")
+        proposal.update(verdict=food.MISSING, explanation=instruction if i else trigger,
+                        passage=instruction if i else trigger, pid="P012" if i else "P004",
+                        name="foods and drinks that contain gluten" if i else "gluten")
+    library._write(changes, categories, kinds, saved)
+    with monkeypatch.context() as patch:
+        patch.setattr(source, "fetch", lambda *a, **k:pytest.fail("No external request during revalidation"))
+        patch.setattr(ai, "_request", lambda *a, **k:pytest.fail("No AI calls during revalidation"))
+        view = act(admin, "revalidate_all", confirmed=True)
+        assert view["summary"]["changed"] == 2
+        assert not public(admin) and not view["definitions"]
+        ready, duplicate = view["queue"]
+        assert ready["id"] == first["id"] and ready["eligible"] and ready["pid"] == "P012"
+        assert duplicate["duplicate"] and not duplicate["eligible"]
+        assert act(admin, "revalidate_all", confirmed=True)["summary"]["changed"] == 0
+    result = act(admin,"accept_all",confirmed=True)
+    assert len(result["history"]) == len(public(admin)) == 1
+    assert public(admin)[0]["explanation"] == instruction
+
+
+def test_private_drafts_and_scoped_accept(admin, article):
+    article.append(finding("sample sugar", "Avoid", "Sample sugar occurs in this article.", "P006"))
+    batch(admin)
+    before = get(admin)
+    a,b,weak = [p["id"] for p in before["queue"]]
+    act(admin,"accept",id=a,status=400)
+    act(admin,"accept",id=weak,confirmed=True,status=400)
+    act(admin,"save_all",ids=[a,weak],confirmed=True,status=200)
+    act(admin,"accept_all",revision=before["revision"],confirmed=True,status=409)
+    assert not public(admin)
+    other = food.catalog(library.records(),library._read(with_food=True)[-1],"another-admin")
+    assert [p["id"] for p in other["queue"]] == [b]
+    act(admin,"publish",id=a,status=400)
+    act(admin,"publish_all",confirmed=True,status=400)
+    act(admin,"stage",id=weak,status=400)
+    act(admin,"stage",id=a)
+    result = act(admin,"publish_all",confirmed=True)
+    assert result["summary"]["saved"] == 1
+    act(admin,"accept_all",ids=[b,b],confirmed=True,status=400)
+    result = act(admin,"accept_all",ids=[b,weak],confirmed=True)
+    assert result["summary"]["saved"] == 1 and len(public(admin)) == 2
+    left, = result["queue"]
+    assert left["draft"] and not left["approved_draft"] and left["blocked_reason"]
+    result = act(admin,"dismiss",id=weak)
+    assert not result["queue"] and len(result["history"]) == 3
+    assert "draft_by" not in str(result["history"])
+    batch(admin)
+    assert not any(p["id"] == weak or p["name"] == "sample sugar" for p in get(admin)["queue"])
+
+
+def test_resolve_selected_draft_with_direct_discovered_guidance(admin, article, monkeypatch):
+    article[:] = [finding("sample sugar",text="Sample sugar occurs in this article.",pid="P006"),
+                  finding("sample grain",kind="Limit")]
+    root = library.records()[CID]["references"][0]
+    extra = root + "/eating-diet-nutrition"
+    original = ARTICLE.replace(b"</main>", f'<a href="{extra}">Diet</a></main>'.encode())
+    stronger = ARTICLE.replace(b"Sample sugar occurs in this article.", b"Avoid sample sugar.")
+    monkeypatch.setattr(source,"_request",lambda url, deadline:(url,stronger if url == extra else original))
+    batch(admin)
+    p,q = get(admin)["queue"]
+    assert not p["eligible"] and not q["eligible"]
+    act(admin,"save_draft",id=p["id"])
+    body = dict(scope="food_insufficient", proposal_ids=[p["id"]], admin_sources=False)
+    preview = admin.post(POST,json=dict(mode="restrictions",action="preview",**body)).json
+    assert preview["targeted"] == 1 and preview["discovery"] and preview["conditions"] == 1
+    monkeypatch.setattr(ai,"_request",lambda *a, **k:pytest.fail("Direct guidance can be checked locally"))
+    result = batch(admin, **body)
+    assert result["suggestions"] == 1 and result["calls"] == 0, result
+    ready, other = get(admin)["queue"]
+    assert ready["id"] == p["id"] and ready["eligible"] and ready["draft"]
+    assert not ready["approved_draft"] and ready["url"] == extra and ready["pid"] == "P006"
+    assert other == q and not public(admin)
+    assert extra not in library.records()[CID]["references"]
+    assert act(admin,"accept",id=p["id"],confirmed=True)["summary"]["saved"] == 1
+
+
+def test_adjacent_exception_and_conflict_survive_recheck(admin, article, monkeypatch):
+    body = ARTICLE.replace(SENTENCE.encode(), b"Avoid sample grain.</p><p>Except during stage two.")
+    monkeypatch.setattr(source,"_request",lambda url, deadline:(url,body))
+    article[:] = [finding()]
+    batch(admin)
+    checked = act(admin,"revalidate_all",confirmed=True)
+    first, = checked["queue"]
+    assert not first["eligible"] and "Except during stage" in first["qualification"]
+    assert first["can_draft"] and first["can_resolve"]
+    act(admin,"accept_all",confirmed=True,status=400)
+    article[:] = [finding(verdict="conflict")]
+    batch(admin)
+    conflict, = get(admin)["queue"]
+    assert not conflict["can_recheck"] and not conflict["can_draft"]
+    act(admin,"save_draft",id=conflict["id"],status=400)
+    assert not public(admin)
+
+
+def test_targeted_approval_skips_changed_evidence_and_stale_drafts(admin, article, monkeypatch):
+    batch(admin)
+    first, second = get(admin)["queue"]
+    # Simulate a legacy accepted draft with a mismatched passage, but the same page hash.
+    rows, changes, categories, kinds, saved = library._read(with_food=True)
+    proposal = saved["proposals"][second["id"]]
+    proposal["passage"] = "A different passage."
+    library._write(changes, categories, kinds, saved)
+    view = act(admin, "accept_all", confirmed=True)
+    assert view["summary"]["saved"] == 1 and len(view["skipped"]) == 1
+    assert view["links"][CID][0]["type"] == first["type"]
+    assert len(view["queue"]) == 1
+    row = rows[CID]
+    library.update(dict(row, aliases=["Different name"]), library.revision(rows))
+    stale, = get(admin)["queue"]
+    assert stale["status"] == food.STALE and not stale["eligible"]
+    for action in ("save_draft", "accept", "revalidate"):
+        act(admin, action, id=stale["id"], confirmed=True, status=400)
+
+
+def test_resolver_keeps_target_scope_and_uses_adjacent_article_context(admin, article, monkeypatch):
+    article[:] = [finding("sample sugar", text="Sample sugar occurs in this article.", pid="P006")]
+    root = library.records()[CID]["references"][0]
+    extra = "https://medlineplus.gov/example"
+    row = library.records()[CID]
+    row["references"].append(extra)
+    row["reference_details"][extra] = dict(reviewed_at="2025-01-01")
+    library.update(row, library.revision(library.records()))
+    batch(admin)
+    p = get(admin)["queue"][0]
+    stronger = ARTICLE.replace(b"Celiac Disease", b"Nutrition").replace(
+        b"Sample sugar occurs in this article.", b"Nutrition for celiac disease.</p><p>Avoid sample sugar.")
+    monkeypatch.setattr(source, "_request", lambda url, deadline:(url, stronger if url == extra else ARTICLE))
+    calls = []
+
+    def answer(data, *args, **kwargs):
+        assert data["targets"] == ["sample sugar"]
+        calls.append(data["title"])
+        if "Nutrition" in data["title"]:
+            return dict(restrictions=[dict(name="sample sugar", type="Avoid", target="Ingredient",
+                        explanation="Avoid sample sugar.", passage_ids=["P006","P007"], verdict="supported")])
+        return dict(restrictions=[])
+
+    monkeypatch.setattr(ai, "_request", answer)
+    result = batch(admin, scope="food_insufficient", proposal_ids=[p["id"]])
+    assert result["suggestions"] == 1 and calls, result
+    ready = next(i for i in get(admin)["queue"] if i["id"] == p["id"])
+    assert ready["eligible"] and ready["url"] == extra and len(ready["citations"]) == 2
+    assert not public(admin)

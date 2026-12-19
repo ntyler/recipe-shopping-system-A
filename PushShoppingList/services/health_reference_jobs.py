@@ -187,6 +187,8 @@ def _work(job, actor, tasks, data):
             if result.get("error") or result.get("retry"):
                 message = result.get("error") or "Some proposals need another evidence check."
                 data["errors"].append(dict(id=task["id"], url=url, name=data["current"], message=message))
+                if task.get("resolve_ids"):
+                    data["errors"][-1]["resolve_ids"] = list(task["resolve_ids"])
                 if task["mode"] == "restrictions" and result.get("error"):
                     if len(data["results"]) < data["failed"]+data["completed"]+data["partial"]:
                         data["results"].append(dict(name=data["current"], id=task["id"], issues=[]))

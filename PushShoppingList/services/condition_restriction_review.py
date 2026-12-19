@@ -10,6 +10,7 @@ from PushShoppingList.services import health_reference_source as source
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 
 from PushShoppingList.services import condition_ingredients as ingredients, health_reference_monitor as monitor
+from PushShoppingList.services import condition_restriction_resolution as resolution, condition_dietary_evidence as dietary
 from PushShoppingList.services import health_reference_discovery as discovery
 from PushShoppingList.services.condition_dietary_evidence import INSTRUCTIONS, SCHEMA, evidence, extract
 
@@ -40,7 +41,7 @@ def _retry(db, actor, job):
     data = json.loads(saved["data"]) if saved else {}
     if data.get("mode") != "restrictions":
         return set()
-    return {(item["id"], item["url"]) for item in data.get("errors", [])}
+    return {(item["id"], item["url"]):item.get("resolve_ids", []) for item in data.get("errors", [])}
 
 
 def plan(payload, actor):
@@ -50,23 +51,40 @@ def plan(payload, actor):
     selected = library._list(payload.get("selected", []), 5000)
     rows, _, _, _, food = library._read(with_food=True)
     view = foods.catalog(rows, food, actor)
+    targets_by_condition = {}
+    if "proposal_ids" in payload and scope != "food_insufficient":
+        raise ValueError("Select the insufficient evidence scope to resolve suggestions.")
     model = ai.model()
     tasks, skipped, reasons = [], {}, {}
     selected_count = verified_count = 0
     with reviews.database() as db:
         options = _settings(payload, scope, policy.active(db, model))
-        retry = _retry(db, actor, payload.get("job")) if scope == "food_retry" else set()
+        retry = _retry(db, actor, payload.get("job")) if scope == "food_retry" else {}
+        ids = payload.get("proposal_ids")
+        if retry:
+            ids = list(dict.fromkeys(i for group in retry.values() for i in group)) or None
+        if "proposal_ids" in payload and not ids:
+            raise ValueError("Choose suggestions to resolve.")
+        if ids:
+            for p in foods.scoped(view["queue"], ids):
+                if p["can_resolve"]:
+                    targets_by_condition.setdefault(p["condition"], {})[p["id"]] = dietary.clean_name(p["name"])
+            options["discover"] = True
         cutoff = time.time() - monitor._read(db)["review_days"]*86400
         for cid, row in rows.items():
             if (not row["active"] or (scope == "selected" and cid not in selected)
                     or (scope == "food_retry" and not any(k == cid for k, _ in retry))):
+                continue
+            if ids and cid not in targets_by_condition:
                 continue
             links = [l for l in view["links"][cid] if not view["definitions"][l["id"]]["archived"]]
             if scope == "food_missing" and links:
                 continue
             target_status = {"food_stale":{foods.STALE}, "food_insufficient":{foods.UNREVIEWED, foods.MISSING}}
             targets = []
-            if scope in ("food_validate", "food_stale", "food_insufficient", "food_matches"):
+            if ids:
+                targets = list(dict.fromkeys(targets_by_condition[cid].values()))
+            elif scope in ("food_validate", "food_stale", "food_insufficient", "food_matches"):
                 targets = [view["definitions"][l["id"]]["name"] for l in links
                            if (scope not in target_status or l["status"] in target_status[scope])
                            and (scope != "food_matches" or not any(m["condition"] == cid and
@@ -85,6 +103,9 @@ def plan(payload, actor):
                     continue
             common = dict(id=cid, mode="restrictions", targets=targets, model=model, options=options,
                           exclude=exclude, baseline=library.revision([foods.definitions(food), foods.links(food, cid)]))
+            if ids:
+                common["resolve_ids"] = {i:library.revision(food["proposals"][i]) for i, name in
+                                         targets_by_condition[cid].items() if name in targets}
             if scope == "food_matches":
                 tasks.append(dict(common, url="", origin="local", calls=0, snapshot=library.revision(row)))
                 continue
@@ -117,7 +138,7 @@ def plan(payload, actor):
                 selected_count=selected_count, attached=sum(bool(t["url"]) for t in tasks),
                 discovery=sum(t["calls"] for t in tasks if t["origin"] == "search"), preserved=verified_count,
                 max_calls=calls, cost=cost, skipped=sum(skipped.values()), reasons=reasons, unreviewed=skipped,
-                options=options, token=library.revision([actor, tasks, scope, unit, options])), tasks
+                targeted=sum(map(len, targets_by_condition.values())), options=options, token=library.revision([actor, tasks, scope, unit, options])), tasks
 
 
 def _scan(task, row, actor):
@@ -133,12 +154,32 @@ def _scan(task, row, actor):
     return dict(matches=count, status="checked", suggestions=[], rejected=[])
 
 
+def _remaining(task, actor):
+    """Recheck scope after each article and before spending any more of the review budget."""
+    rows, _, _, _, food = library._read(with_food=True)
+    return [p for p in foods.catalog(rows, food, actor)["queue"] if p["can_resolve"]
+            and task["resolve_ids"].get(p["id"]) == library.revision(food["proposals"][p["id"]])]
+
+
 def _article(task, row, page, data, actor, checkpoint):
     model = task["model"]
     if task.get("source_hash") and task["source_hash"] != page["source_hash"]:
         raise ValueError("The AI-verified source changed. Verify the new article before extracting restrictions.")
     if page.get("navigation_only") or not page["passages"]:
         raise ValueError("This page has no readable article. Choose a direct dietary reference.")
+    if task.get("resolve_ids"):
+        remaining = _remaining(task, actor)
+        if not remaining:
+            return dict(suggestions=[], rejected=[], matches=0)
+        task = dict(task, targets=list(dict.fromkeys(dietary.clean_name(p["name"]) for p in remaining)))
+        # Exact instructions can be checked from the article directly, without a paid call.
+        probe = resolution.snapshot(page, task["origin"], time.time(), row)
+        _, _, _, _, food = library._read(with_food=True)
+        for p in remaining:
+            resolution.recheck(p, row, food, {task["url"]:probe}, actor, initial=True)
+        if all(p["verdict"] != foods.MISSING for p in remaining):
+            checkpoint()
+            return store_results(task, row, page, {"restrictions":[]}, None, actor)
     budget = gaps.Budget(data, task["options"], checkpoint)
 
     def reserve(payload):
@@ -175,10 +216,13 @@ def run(task, row, data, actor, checkpoint, cache):
         return result
     if ai.model() != task["model"]:
         raise ValueError("The selected model changed. Preview this review again.")
+    if task.get("resolve_ids") and not _remaining(task, actor):
+        report["resolved"] = True
+        return dict(suggestions=[], status="checked")
     if origin == "search":
         context = dict(assessment=dict(sources=[], unresolved=[]), dietary=True, index_links=cache,
                        indexes=task["indexes"], urls=task["urls"], linked=[], refresh=row["references"],
-                       exclude=task["existing"])
+                       exclude=task["existing"], dietary_targets=task["targets"])
         pages, failures = discovery._search(row, context, checkpoint)
         pages = pages[:task["calls"]]
         report["discovered"] = len(pages)
@@ -259,19 +303,59 @@ def store_results(task, row, page, output, model, actor):
         stamp = time.time()
         targets = {library.key(n) for n in task["targets"]}
         rejected = []
+        article = resolution.snapshot(page, task.get("origin", "admin"), stamp, row)
         items = extract(output, page, row, url, food, targets, stamp, rejected, task.get("origin", "admin"))
         options = task.get("options", {})
         excluded = {library.key(n) for n in task.get("exclude", [])}
         items = [p for p in items if library.key(p["name"]) not in excluded or p["verdict"] == foods.CONFLICT]
+        if task.get("resolve_ids"):
+            # Update only the exact pending records previewed by the administrator.
+            updated = []
+            view = foods.catalog(rows, food, actor)
+            for p in view["queue"]:
+                original = food["proposals"][p["id"]]
+                if not p["can_resolve"] or task["resolve_ids"].get(p["id"]) != library.revision(original):
+                    continue
+                key = library.key(dietary.clean_name(p["name"]))
+                related = [i for i in items if library.key(i["name"]) == key]
+                candidate = dict(original)
+                conflict = next((i for i in related if i["verdict"] == foods.CONFLICT or
+                                 i["verdict"] == foods.WAITING and i["type"] != p["type"]), None)
+                if conflict:
+                    candidate.update(verdict=foods.CONFLICT, reason="Sources disagree. Review both instructions.",
+                                     conflict_evidence=dict(url=url, passage=conflict["passage"], pid=conflict["pid"]))
+                else:
+                    if any(i["model_verdict"] != "supported" for i in related):
+                        continue
+                    # A validated group can supply the audience or list introduction that a
+                    # single passage lacks. Keep it intact when comparing alternatives.
+                    contexts = [i["citations"] for i in related if len(i["citations"]) > 1]
+                    resolution.recheck(candidate, row, food, {url:article}, actor, contexts=contexts)
+                    if candidate["verdict"] == foods.MISSING:
+                        continue
+                original.update(candidate)
+                updated.append(candidate)
+            if updated:
+                library._write(overrides, categories, kinds, food)
+            return dict(suggestions=updated, rejected=rejected, matches=0)
         if rejected and not items:
             return dict(suggestions=[], rejected=rejected, matches=0)
+        if model and items:
+            articles = resolution.stored(food, row)
+            articles[url] = article
+            for item in items:
+                resolution.recheck(item, row, food, articles, actor, initial=True)
+        food.setdefault("sources", {}).setdefault(cid, {})[url] = article
         match = options.get("match", True)
         derivatives = options.get("derivatives", False)
         index = ingredients.index(actor) if match else {}
         matches = 0
         proposals = food.setdefault("proposals", {})
+        declined = {(p["url"], p["source_hash"], library.key(p["name"]), p["type"]) for p in proposals.values()
+                    if p["condition"] == cid and p["topic"] == foods.topic(row) and p.get("closed") == "dismissed"}
+        items = [p for p in items if (p["url"], p["source_hash"], library.key(p["name"]), p["type"]) not in declined]
         for old in proposals.values():
-            if (old["condition"] == cid and old["url"] == url and old.get("closed") != "saved"
+            if (old["condition"] == cid and old["url"] == url and not old.get("closed")
                     and (model or not old.get("model")) and library.key(old["name"]) not in excluded
                     and (not rejected or any(library.key(i["name"]) == library.key(old["name"]) for i in items))
                     and not old.get("draft_by") and (not targets or library.key(old["name"]) in targets)):
@@ -285,6 +369,5 @@ def store_results(task, row, page, output, model, actor):
             name = foods.definitions(food)[link["id"]]["name"]
             if library.key(name) in targets:
                 food.setdefault("checked", {})[library.revision([cid, link])] = foods.now()[:10]
-        food.setdefault("sources", {}).setdefault(cid, {})[url] = dict(hash=page["source_hash"], time=stamp)
         library._write(overrides, categories, kinds, food)
     return dict(suggestions=items, rejected=rejected, matches=matches, status="partial" if any(p["verdict"] != foods.WAITING for p in items) else "checked")

@@ -357,67 +357,182 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     }
     function openQueue(id="") {
         scope=id;
+        filter="all";
+        collapsed.clear();
+        queue.scrollTop=0;
         contentButton.hidden=editor.open;
         switchQueue(true);
         drawQueue();
         if (!queue.open) queue.showModal();
     }
-    function drawQueue(message="") {
-        const items=scope?pending(scope):data.food.queue;
-        const count=items.filter(i=>i.eligible && !i.draft).length;
-        const approved=items.filter(i=>i.eligible && i.draft).length;
-        const excluded=items.length-count-approved, matches=matchQueue();
-        list.innerHTML=`<p>${items.length?"Accepting a suggestion creates a draft. Saving an approved draft adds the shared definition and condition link.":"Ingredient approvals apply to your ingredient library."} Personal rules stay unchanged.</p>
-            ${excluded?`<p>${excluded} excluded from bulk approval. Check for duplicates, preserved links, conflicts or missing evidence.</p>`:""}
-            ${items.length && locked()?"<p>Close the condition editor and save or cancel any row edits before publishing drafts.</p>":""}
-            ${scope || !items.length?"":`<div class="hc-actions"><button type="button" data-act="stage_all" ${count?"":"disabled"}>Accept all eligible suggestions (${count})</button>
-                <button type="button" class="hc-primary" data-act="publish_all" ${!approved || locked()?"disabled":""}>Accept all approved drafts (${approved})</button></div>`}
-            <div aria-live="polite" data-food-message>${esc(message)}</div>
-            ${items.length || matches?"":"<p>No food restriction suggestions or drafts in this view.</p>"}
-            ${items.map(p=>`<article data-food-proposal="${p.id}">
-                <strong>${esc(data.records.find(row=>row.id===p.condition)?.name)} · ${esc(p.name)}</strong>
-                <p>${esc(p.draft && p.eligible?"Approved draft":p.status)}${p.duplicate?" · Duplicate":""}${p.preserved?" · Preserving verified restriction":""}</p>
-                <p>${p.current?"Current · "+esc(p.current.type)+" · "+esc(p.current.explanation || "Already associated"):"No current association"}</p>
-                <div><strong>Proposed · ${esc(p.target || "Ingredient")} · ${esc(p.type)} · ${esc(p.name)}</strong></div>
-                <small>Matching terms · ${esc(p.terms.join(", "))} · ${p.model?"AI suggestion":"Manual evidence check"}</small>
-                <p>${esc(p.explanation)}</p>
-                ${p.reason && p.status===p.verdict?`<small>${esc(p.reason)}</small>`:""}
-                ${p.origin==="discovered"?"<p>New dietary source. Review this article before approving the restriction.</p>":""}
-                ${p.candidates?.length?`<p>Possible ingredient matches · ${esc(p.candidates.map(i=>i.name+" ("+i.kind+")").join(", "))}. Approve matches separately.</p>`:""}
-                <a href="${attr(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.publisher)} · ${esc(p.title || p.url)} ↗</a>
-                ${(p.citations || [{pid:p.pid,text:p.passage}]).map(b=>`<blockquote>${esc(b.pid)} · ${esc(b.text)}</blockquote>`).join("")}
-                ${p.draft?"":`<details><summary>Edit suggestion</summary>
-                    <label>Restriction name<input data-proposed-name value="${attr(p.name)}" maxlength="80"></label>
-                    <label>Classification<select data-proposed-type>${kinds(p.type)}</select></label>
-                    <label>Target type<select data-proposed-target>${targets(p.target)}</select></label>
-                    <label>Exact supporting sentence<textarea data-proposed-text maxlength="400">${esc(p.explanation)}</textarea></label>
-                    <button type="button" data-act="edit">Check and update suggestion</button></details>`}
-                ${p.draft?`<button type="button" data-act="publish" ${p.eligible && !locked()?"":"disabled"}>Save approved draft</button>
-                    <button type="button" data-act="unstage">Discard draft</button>`:
-                    `<button type="button" data-act="stage" ${p.eligible?"":"disabled"}>Accept suggestion</button>
-                    <button type="button" data-act="dismiss">Dismiss suggestion</button>`}
-            </article>`).join("")}${matches}`;
+    let filter="all";
+    const collapsed=new Set();
+    const filters={
+        all:["All open",p=>!p.closed],
+        ready:["Ready to approve",p=>p.eligible],
+        missing:["Additional evidence needed",p=>p.status==="Additional evidence needed" && !p.duplicate && !p.preserved],
+        conflict:["Conflicting evidence",p=>p.status==="Conflicting evidence"],
+        drafts:["Drafts",p=>p.draft],
+        approvedDrafts:["Approved drafts",p=>p.approved_draft],
+        stale:["Out of date",p=>p.status==="Review out of date"],
+        issues:["Remaining issues",p=>!p.closed && !p.eligible],
+        saved:["Approved and saved",p=>p.closed==="saved"],
+        dismissed:["Dismissed",p=>p.closed==="dismissed"]
+    };
+    const allItems=()=>[...data.food.queue,...(data.food.history || [])].filter(p=>!scope || p.condition===scope);
+    const inView=()=>allItems().filter(filters[filter][1]);
+    const actions={
+        accept_all:["Accept All Verified",p=>p.eligible,"No verified restrictions in this view."],
+        save_all:["Save All as Draft",p=>p.can_draft,"No new suggestions can be drafted in this view."],
+        publish_all:["Accept All Approved Drafts",p=>p.approved_draft,"Choose Approve for Later on a verified suggestion first."],
+        revalidate_all:["Revalidate All Suggestions",p=>p.can_recheck,"No current suggestions to recheck."],
+        resolve_all:["Resolve All Evidence Gaps",p=>p.can_resolve,"No searchable evidence gaps in this view."]
+    };
+    const lockedMessage="Save or cancel row edits and close the condition editor before publishing.";
+    function button(action,label,reason="",primary=false) {
+        return `<button type="button" data-act="${action}" ${primary?'class="hc-primary"':""}
+            ${reason?`disabled title="${attr(reason)}" aria-description="${attr(reason)}"`:""}>${esc(label)}</button>`;
     }
+    function proposal(p) {
+        const reason=p.blocked_reason || (locked()?lockedMessage:"");
+        const status=p.closed?(p.closed==="saved"?"Approved and saved":"Dismissed"):
+            p.duplicate?"Duplicate":p.preserved?"Verified link protected":p.eligible?
+            (p.approved_draft?"Approved draft":p.draft?"Draft · Ready to approve":"Ready to approve"):
+            (p.draft?"Draft · ":"")+p.status;
+        const evidence=`<details class="hc-food-proof"><summary>View Supporting Evidence</summary>
+            <a href="${attr(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.publisher)} · ${esc(p.title || p.url)} ↗</a>
+            ${(p.citations || [{pid:p.pid,text:p.passage}]).map(b=>`<blockquote>${esc(b.pid)} · ${esc(b.text)}</blockquote>`).join("")}
+            ${p.conflict_evidence?`<a href="${attr(p.conflict_evidence.url)}" target="_blank" rel="noopener noreferrer">Conflicting passage ↗</a>
+                <blockquote>${esc(p.conflict_evidence.pid)} · ${esc(p.conflict_evidence.passage)}</blockquote>`:""}
+            ${p.original && p.original.explanation!==p.explanation?`<small>Previous evidence · ${esc(p.original.explanation)}</small>`:""}
+            </details>`;
+        const info=`<div class="hc-food-heading"><strong>${esc(p.name)} · ${esc(p.type)}</strong>
+            <span data-ready="${!!(p.eligible || p.closed==="saved")}">${esc(status)}</span></div>
+            <small>${esc(p.target || "Ingredient")}${p.basis?" · "+esc(p.basis):""} · ${esc(p.publisher)} · ${esc(p.pid)}</small>`;
+        if(p.closed) return `<article>${info}<p>${esc(p.explanation)}</p>${evidence}</article>`;
+        return `<article data-food-proposal="${attr(p.id)}">
+            ${info}
+            ${p.current?`<small>Current · ${esc(p.current.type)} · ${esc(p.current.explanation || "Already associated")}</small>`:""}
+            <p class="hc-food-quote">${esc(p.explanation)}</p>
+            ${p.qualification && p.qualification!==p.explanation?`<p>Full guidance · ${esc(p.qualification)}</p>`:""}
+            ${p.blocked_reason?`<p class="hc-food-reason">${esc(p.blocked_reason)}</p>`:""}
+            ${p.origin==="discovered"?"<p>New dietary source. Review the article before approving this restriction.</p>":""}
+            ${evidence}
+            <small>Matching terms · ${esc(p.terms.join(", "))} · ${p.model?"AI suggestion":"Manual evidence check"}</small>
+            ${p.candidates?.length?`<small>Possible ingredient matches · ${esc(p.candidates.map(i=>i.name+" ("+i.kind+")").join(", "))}. Approve matches separately.</small>`:""}
+            ${p.approved_draft || p.status==="Review out of date"?"":`<details><summary>Edit Suggestion</summary>
+                <label>Restriction name<input data-proposed-name value="${attr(p.name)}" maxlength="80"></label>
+                <label>Classification<select data-proposed-type>${kinds(p.type)}</select></label>
+                <label>Target type<select data-proposed-target>${targets(p.target)}</select></label>
+                <label>Exact supporting sentence<textarea data-proposed-text maxlength="400">${esc(p.explanation)}</textarea></label>
+                ${button("edit","Check and Update Suggestion")}</details>`}
+            <div class="hc-food-buttons">
+                ${button("accept","Accept and Save",reason,p.eligible)}
+                ${p.can_draft?button("save_draft","Save as Draft"):""}
+                ${p.eligible&&!p.approved_draft?button("stage","Approve for Later"):""}
+                ${p.can_recheck?button("revalidate","Revalidate"):""}
+                ${p.can_resolve?button("resolve","Find Stronger Evidence"):""}
+                ${p.draft?button("unstage","Return to Suggestions"):""}
+                ${button("dismiss","Dismiss Suggestion")}
+            </div>
+        </article>`;
+    }
+    function drawQueue(message="") {
+        const all=allItems(), items=inView(), open=all.filter(filters.all[1]);
+        const matches=filter==="all"?matchQueue():"";
+        const groups=new Map();
+        for(const item of items) {
+            if(!groups.has(item.condition)) groups.set(item.condition,[]);
+            groups.get(item.condition).push(item);
+        }
+        const ready=items.filter(filters.ready[1]).length, issues=items.filter(filters.issues[1]).length;
+        const history=["saved","dismissed"].includes(filter);
+        const buttons=Object.entries(actions).map(([key,[label,test,empty]])=>{
+            const n=items.filter(test).length;
+            const reason=!n?empty:locked() && ["accept_all","publish_all"].includes(key)?lockedMessage:"";
+            return button(key,`${label} (${n})`,reason,key==="accept_all" || (!ready && key==="revalidate_all"));
+        });
+        list.innerHTML=`<div class="hc-food-heading">
+            <div>${history?`<strong>${filters[filter][0]} (${items.length})</strong>`:
+                `<strong>${ready} ready to approve</strong> · ${issues} ${issues===1?"needs":"need"} review`}
+                <small>Queue total · ${open.length} open · ${open.filter(filters.drafts[1]).length} drafts · ${open.filter(filters.approvedDrafts[1]).length} approved drafts</small></div>
+            <label>Show<select data-food-filter>${Object.entries(filters).map(([key,[label,test]])=>
+                `<option value="${key}" ${key===filter?"selected":""}>${label} (${all.filter(test).length})</option>`).join("")}</select></label>
+            </div>
+            ${!open.length || history?"":`<div class="hc-food-tools">
+                <div class="hc-food-buttons">${buttons.join("")}</div>
+                <small>Actions include collapsed groups in this view. Revalidation uses saved passages for free. Evidence searches show a cost preview.</small>
+                ${locked()?`<small>${lockedMessage}</small>`:""}
+                </div>
+            ${!ready && issues?`<p>${items.some(p=>p.can_recheck)?"Revalidate first to check saved passages. Only verified suggestions can be published.":"Check the reason on each card before publishing."}</p>`:""}
+            <details class="hc-food-help"><summary>How drafts and approvals work</summary>
+                <p>Save as Draft keeps a suggestion private, even while it needs evidence. Approve for Later prepares a verified draft for Accept All Approved Drafts.</p>
+                <p>Accept and Save and Accept All Verified save directly to the shared library after a source check. Personal rules stay unchanged.</p>
+                ${Object.values(actions).filter(([,test])=>!items.some(test)).map(([label,,why])=>`<small>${label} · ${why}</small>`).join("")}
+            </details>`}
+            <div data-food-message role="status" aria-live="polite">${esc(message)}</div>
+            ${message && !ready && open.some(filters.ready[1])?button("ready",`Show Ready to Approve (${open.filter(filters.ready[1]).length})`):""}
+            ${(filter==="all" || message) && filter!=="issues" && open.some(filters.issues[1])?button("issues",`View Remaining Issues (${open.filter(filters.issues[1]).length})`):""}
+            ${items.length || matches?"":"<p>No food restriction suggestions or drafts in this view.</p>"}
+            ${[...groups].map(([cid,rows])=>`<details data-food-group="${attr(cid)}" ${collapsed.has(cid)?"":"open"}>
+                <summary>${esc(data.records.find(row=>row.id===cid)?.name || "Inactive condition")} (${rows.length})</summary>
+                ${rows.map(proposal).join("")}</details>`).join("")}${matches}`;
+    }
+    list.addEventListener("toggle",e=>{
+        const id=e.target.dataset.foodGroup;
+        if(id) e.target.open?collapsed.delete(id):collapsed.add(id);
+    },true);
+    list.onchange=e=>{
+        if(!e.target.matches("[data-food-filter]")) return;
+        filter=e.target.value;
+        drawQueue();
+        list.querySelector("[data-food-filter]").focus();
+    };
     list.onclick=async e=>{
         const match=e.target.closest("[data-match]");
-        if (match) return matchAction(match);
+        if (match && !saving) return matchAction(match);
         const b=e.target.closest("[data-act]");
         if (!b || saving) return;
-        const action=b.dataset.act, card=b.closest("article");
-        const excluded=data.food.queue.filter(p=>!p.eligible).length;
-        if (action.startsWith("publish") && !confirm("Recheck the sources and save "+(card?"this draft":"all eligible approved drafts ("+excluded+" excluded)")+" to the shared library?")) return;
-        if (action==="stage_all" && !confirm("Accept all eligible food restrictions as drafts? "+excluded+" excluded. Duplicates, stale or unsupported statements and conflicts are skipped.")) return;
-        const props={id:card?.dataset.foodProposal,confirmed:true};
+        const action=b.dataset.act, card=b.closest("[data-food-proposal]");
+        if(action==="issues" || action==="ready") { filter=action; collapsed.clear(); drawQueue(); queue.scrollTop=0; return; }
+        const bulk=actions[action], items=inView();
+        const selected=bulk?items.filter(bulk[1]):items.filter(p=>p.id===card?.dataset.foodProposal);
+        const ids=selected.map(p=>p.id);
+        if (!ids.length) return;
+        const publish=["accept","accept_all","publish_all"].includes(action);
+        const resolve=["resolve","resolve_all"].includes(action);
+        const count=ids.length+" restriction"+(ids.length===1?"":"s");
+        const range=bulk?` This includes collapsed groups in “${filters[filter][0]}”. ${items.length-ids.length} skipped.`:"";
+        if(publish && (locked() || !confirm(`Recheck sources and save ${count} to the shared library?${range} Ingredient matches require separate approval. Personal rules stay unchanged.`))) return;
+        if(action==="save_all" && !confirm(`Keep ${count} as private drafts?${range} Nothing will be published.`)) return;
+        if(action==="dismiss" && !confirm("Dismiss this suggestion? It will move to Dismissed.")) return;
+        const props=bulk?{ids,confirmed:true}:{id:ids[0],confirmed:true};
         if (action==="edit") Object.assign(props,{name:card.querySelector("[data-proposed-name]").value,
             type:card.querySelector("[data-proposed-type]").value,target:card.querySelector("[data-proposed-target]").value,explanation:card.querySelector("textarea").value});
         const status=list.querySelector("[data-food-message]");
         saving=list.inert=true;
         status.textContent="Checking evidence…";
         try {
-            await request(action,props);
-            drawQueue(action.startsWith("publish")?"Approved drafts saved. "+(data.food.skipped || []).join(" "):action.startsWith("stage")?"Draft ready. Review before saving.":"Queue updated.");
+            if(resolve) await request("revalidate_all",{ids,confirmed:true});
+            else await request(action,props);
             repaint();
-        } catch(error) { status.textContent=error.message; status.scrollIntoView({block:"nearest"}); }
+            const {processed,changed,saved,skipped}=data.food.summary;
+            const updated=data.food.queue.filter(p=>ids.includes(p.id));
+            if(resolve) {
+                const remaining=updated.filter(p=>p.can_resolve).map(p=>p.id);
+                if(remaining.length) {
+                    queue.close();
+                    foodBatch(null,{},remaining);
+                    return;
+                }
+            }
+            const summary=publish?`Saved ${saved} to the shared library.`:
+                resolve || action.startsWith("revalidate")?`Rechecked ${processed} · ${changed} updated · ${updated.filter(p=>p.eligible).length} ready to approve. No AI calls.`:
+                action.startsWith("save")?`${processed} saved as private drafts.`:
+                action==="stage"?"Approved draft ready. Review before saving.":"Queue updated.";
+            drawQueue([summary,...skipped].join(" "));
+            list.querySelector("[data-food-message]").scrollIntoView({block:"center"});
+        } catch(error) { status.textContent=error.message; status.scrollIntoView({block:"center"}); }
         finally { saving=list.inert=false; }
     };
     foodButton.onclick=()=>openQueue();

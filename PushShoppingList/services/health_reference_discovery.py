@@ -152,8 +152,11 @@ def _search(row, context, checkpoint=None):
         if context.get("dietary"):
             headings = " ".join(p["text"] for p in page["passages"].values() if p["kind"] in source.HEADINGS)
             diet = r"\b(?:diet\w*|food\w*|eating|nutrition\w*|labeling|triggers?|allergens?|treatment)\b"
-            if re.search(diet, page["text"], re.I):
-                pages.append((score(url) + 10 * bool(re.search(diet, headings, re.I)), page))
+            targets = [t for t in context.get("dietary_targets", [])
+                       if re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", page["text"], re.I)]
+            if re.search(diet, page["text"], re.I) or (targets and re.search(
+                    r"\b(?:avoid|remove|exclude|limit|reduce|restrict|eliminate)\b", page["text"], re.I)):
+                pages.append((score(url) + 10 * bool(re.search(diet, headings, re.I)) + 12 * len(targets), page))
             continue
         candidates = ai.evidence.duration_candidates(row, page["passages"], page)
         fills_duration = any(g["field"] == "description" and

@@ -190,10 +190,25 @@ def _status(row, link, definition, sources, group):
     return VERIFIED if link["approved"] else WAITING
 
 
+def _explain(p, status, duplicate, preserved):
+    if status == STALE:
+        return "The condition, source or restriction changed or expired. Run a new food restriction review."
+    if status == CONFLICT:
+        return "The guidance conflicts with another finding or saved link. Compare the evidence and review the classification."
+    if preserved:
+        return "The current verified restriction is protected. Review the existing association before replacing it."
+    if duplicate:
+        return "Another proposal, draft or saved link covers this restriction. Review that entry first."
+    if status == MISSING:
+        return p.get("reason") or "This citation needs a direct dietary instruction. Revalidate saved passages or find stronger evidence."
+    return ""
+
+
 def catalog(rows, food, actor=None):
+    from PushShoppingList.services.condition_dietary_evidence import clean_name
     sources = _sources(rows, food)
     groups = _group(food, rows, sources)
-    items, queue = {}, []
+    items, queue, history = {}, [], []
     for cid, row in rows.items():
         items[cid] = []
         for link in links(food, cid):
@@ -205,8 +220,14 @@ def catalog(rows, food, actor=None):
                 status = MISSING
             items[cid].append(dict(link, status=status, last_reviewed=link["last_reviewed"] or checked))
     seen = set()
-    for p in sorted(food.get("proposals", {}).values(), key=lambda x: not x.get("draft_by")):
-        if p.get("closed") or (p.get("draft_by") and p["draft_by"] != actor):
+    for p in sorted(food.get("proposals", {}).values(), key=lambda x: (not x.get("draft_by"), x["verdict"] != WAITING)):
+        if p.get("closed"):
+            if actor and p["closed"] in ("saved", "dismissed") and (
+                    p["closed"] == "saved" or p.get("closed_by", p.get("draft_by", actor)) == actor):
+                history.append({k: p[k] for k in ("id", "condition", "name", "type", "target", "explanation",
+                                "url", "title", "publisher", "passage", "pid", "citations", "closed", "closed_at") if k in p})
+            continue
+        if p.get("draft_by") and p["draft_by"] != actor:
             continue
         cid, name = p["condition"], library.key(p["name"])
         row = rows.get(cid)
@@ -219,17 +240,32 @@ def catalog(rows, food, actor=None):
             status = STALE
         elif _conflict(group) or (current and current["type"] != p["type"] and current["approved"]):
             status = CONFLICT
-        preserved = bool(current and current["status"] == VERIFIED and p.get("preserve") and status == WAITING)
+        preserved = bool(current and current["status"] == VERIFIED and p.get("preserve", True))
         duplicate = bool((current and current["status"] == VERIFIED and status == WAITING
                           and current["type"] == p["type"] and current["explanation"] == p["explanation"]
                           and current["url"] == p["url"]) or (cid, name) in seen
-                         or any(other.get("draft_by") and not other.get("closed") and other != p for other in group))
-        if status == WAITING:
+                         or any(other.get("draft_by") and other["draft_by"] != actor
+                                and not other.get("closed") for other in group))
+        reason = _explain(p, status, duplicate, preserved)
+        valid = True
+        try:
+            clean_name(p["name"])
+        except ValueError as exc:
+            valid = False
+            if status in (MISSING, WAITING):
+                reason = str(exc)
+        eligible = status == WAITING and not reason
+        draft = bool(p.get("draft_by"))
+        if valid and status in (WAITING, MISSING) and not preserved:
             seen.add((cid, name))
-        queue.append(dict({k: v for k, v in p.items() if k != "draft_by"}, current=current, status=status,
-                          draft=bool(p.get("draft_by")), duplicate=duplicate,
-                          preserved=preserved, eligible=status == WAITING and not duplicate and not preserved))
-    view = dict(revision=library.revision(food), definitions=definitions(food), links=items, queue=queue)
+        allowed = valid and status in (WAITING, MISSING) and not duplicate and not preserved
+        queue.append(dict({k: v for k, v in p.items() if k not in (
+                              "draft_by", "approved_by", "rechecked_by", "evidence_history")}, current=current, status=status,
+                          draft=draft, duplicate=duplicate, blocked_reason=reason, eligible=eligible, preserved=preserved,
+                          approved_draft=eligible and draft and not p.get("held") and bool(p.get("approved_at")),
+                          can_draft=allowed and not draft, can_resolve=allowed and status == MISSING,
+                          can_recheck=valid and status in (WAITING, MISSING) and not preserved and not p.get("approved_at")))
+    view = dict(revision=library.revision(food), definitions=definitions(food), links=items, queue=queue, history=history)
     if actor:
         index = ingredients.index(actor)
         view["ingredient_revision"] = library.revision(index)
@@ -261,6 +297,7 @@ def _publish(food, rows, approved, actor):
     for item in approved:
         cid = item["condition"]
         row = rows[cid]
+        food["proposals"][item["id"]].update(approved_by=actor, approved_at=item.get("approved_at") or now())
         d = by_name(food, item["name"])
         if not d:
             d = _definition(food, dict(name=item["name"], terms=item["terms"]))
@@ -282,68 +319,134 @@ def _publish(food, rows, approved, actor):
         if item.get("match"):
             ingredients.scan(food, cid, link, actor, index, item.get("derivatives", False))
         for other in food["proposals"].values():
-            if (not other.get("closed") and other["condition"] == cid
+            if (not other.get("closed") and other.get("draft_by", actor) == actor and other["condition"] == cid
                     and library.key(other["name"]) == library.key(d["name"])):
-                other.update(closed="saved" if item["id"] == other["id"] else "superseded", closed_at=now())
+                other.update(closed="saved" if item["id"] == other["id"] else "superseded", closed_at=now(), closed_by=actor)
+
+
+PUBLISH = {"publish", "publish_all", "accept", "accept_all"}
+DECISIONS = PUBLISH | {"stage", "stage_all", "unstage", "dismiss", "edit", "save_draft", "save_all",
+                       "revalidate", "revalidate_all"}
+
+
+def scoped(queue, ids):
+    if ids is None:
+        return queue
+    ids = library._list(ids, 5000)
+    if not ids or not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):
+        raise ValueError("Choose distinct suggestions from the current queue.")
+    wanted = set(ids)
+    chosen = [p for p in queue if p["id"] in wanted]
+    if len(chosen) != len(ids):
+        raise library.StaleLibrary
+    return chosen
 
 
 def _select(view, payload):
     action = payload["action"]
-    if action in ("stage_all", "publish_all"):
-        if payload.get("confirmed") is not True:
-            raise ValueError("Confirm the bulk action first.")
-        chosen = [p for p in view["queue"] if p["eligible"] and p["draft"] == (action == "publish_all")]
-    else:
-        chosen = [p for p in view["queue"] if p["id"] == payload.get("id")]
+    bulk = action.endswith("_all")
+    if (bulk or action == "accept") and payload.get("confirmed") is not True:
+        raise ValueError("Confirm this action first.")
+    chosen = scoped(view["queue"], payload.get("ids")) if bulk else [
+        p for p in view["queue"] if p["id"] == payload.get("id")]
+    if action in ("stage", "stage_all"):
+        chosen = [p for p in chosen if p["eligible"] and not (p["draft"] if bulk else p["approved_draft"])]
+    if action in ("publish", "publish_all"):
+        chosen = [p for p in chosen if p["approved_draft"]]
+    if action in ("accept", "accept_all"):
+        chosen = [p for p in chosen if p["eligible"]]
+    if action in ("save_draft", "save_all"):
+        seen = set()
+        available = []
+        for p in sorted(chosen, key=lambda p: not p["eligible"]):
+            key = p["condition"], library.key(p["name"])
+            if p["can_draft"] and key not in seen:
+                available.append(p)
+                seen.add(key)
+        chosen = available
+    if action in ("revalidate", "revalidate_all"):
+        chosen = [p for p in chosen if p["can_recheck"]]
     if not chosen:
         raise ValueError("No eligible suggestions. Refresh and review the current evidence.")
     return chosen
 
 
 def _decide(food, rows, payload, actor):
+    from PushShoppingList.services import condition_restriction_resolution as resolution
     from PushShoppingList.services.condition_dietary_evidence import validate_edit
     action = payload["action"]
     view = catalog(rows, food, actor)
     chosen = _select(view, payload)
-    if action in ("publish", "publish_all"):
-        chosen = [p for p in chosen if p["id"] not in payload["skipped_ids"]]
+    skipped = dict(payload["skipped_ids"]) if action in PUBLISH else {}
+    pool, approved, additions = {}, [], defaultdict(int)
+    changed = 0
     for item in chosen:
         p = food["proposals"][item["id"]]
-        if action == "dismiss":
-            p.update(closed="dismissed", closed_at=now())
-            continue
-        if action == "edit":
-            if p.get("draft_by") or item["status"] == STALE:
-                raise ValueError("Discard the draft or recheck outdated evidence before editing.")
+        cid = p["condition"]
+        if action in PUBLISH:
+            if item["id"] in skipped:
+                continue
+            if not item["current"] and len(links(food, cid)) + additions[cid] >= 100:
+                skipped[item["id"]] = p["name"] + " · This condition has reached its restriction limit."
+                continue
+            additions[cid] += int(not item["current"])
+            approved.append(item)
+        elif action == "dismiss":
+            p.update(closed="dismissed", closed_at=now(), closed_by=actor)
+        elif action == "edit":
+            if item["approved_draft"] or item["status"] == STALE:
+                raise ValueError("Release the approved draft or refresh the outdated source before editing.")
             p.setdefault("original", {k: p[k] for k in ("name", "type", "explanation", "verdict")})
-            validate_edit(p, payload, food, rows[p["condition"]])
-            continue
-        if action == "unstage":
-            p.pop("draft_by", None)
-            continue
-        if not item["eligible"] or item["draft"] != (action in ("publish", "publish_all")):
-            raise ValueError("This suggestion needs a fresh review or is already in a draft.")
-        if not item["draft"]:
-            p.update(draft_by=actor, approved_at=now())
-    if action in ("publish", "publish_all"):
-        _publish(food, rows, chosen, actor)
-        if any(len(links(food, item["condition"])) > 100 for item in chosen):
-            raise ValueError("Review the condition's restriction limit before saving.")
+            validate_edit(p, payload, food, rows[cid])
+            resolution.recheck(p, rows[cid], food, resolution.stored(food, rows[cid]), actor)
+        elif action == "unstage":
+            for key in ("draft_by", "approved_at", "approved_by", "held"):
+                p.pop(key, None)
+        elif action in ("save_draft", "save_all"):
+            p.update(draft_by=actor, held=True)
+        elif action in ("stage", "stage_all"):
+            p.update(draft_by=actor, held=False, approved_at=now(), approved_by=actor)
+        elif action in ("revalidate", "revalidate_all"):
+            if cid not in pool:
+                pool[cid] = resolution.stored(food, rows[cid])
+            try:
+                changed += resolution.recheck(p, rows[cid], food, pool[cid], actor)
+            except ValueError as exc:
+                skipped[item["id"]] = p["name"] + " · " + str(exc)
+                p["reason"] = str(exc)
+    if approved:
+        _publish(food, rows, approved, actor)
+    return dict(processed=len(chosen)-len(skipped), changed=changed, saved=len(approved),
+                skipped=list(skipped.values()))
 
 
-def _check_pages(items):
-    from PushShoppingList.services import health_reference_source as source
+def _check_pages(items, rows, food):
+    from PushShoppingList.services import health_reference_source as source, condition_dietary_evidence as dietary
     fetched, skipped = {}, {}
     for item in items:
         url = item["url"]
         if url not in fetched:
             try:
-                fetched[url] = source.fetch(url)["source_hash"]
+                fetched[url] = source.fetch(url)
             except source.ReviewError:
                 fetched[url] = None
-        if item["source_hash"] != fetched[url]:
+        page = fetched[url]
+        if not page or item["source_hash"] != page["source_hash"]:
             skipped[item["id"]] = item["name"] + (" · The source changed. Validate it again." if fetched[url]
                                                    else " · The source was unreachable. Retry later.")
+            continue
+        # Reconstruct the reviewed quote from the publisher, including for pre-upgrade drafts.
+        try:
+            ids = [b["pid"] for b in item.get("citations", [])] or [item["pid"]]
+            blocks = dietary.citations({"passage_ids":ids}, page)
+            check = dict(item, citations=blocks, title=page["title"])
+            dietary.validate_edit(check, item, food, rows[item["condition"]])
+            if (check["verdict"] != WAITING or any(check.get(k, "") != item.get(k, "")
+                    for k in ("name", "explanation", "qualification")) or
+                    "\n".join(b["text"] for b in blocks) != item["passage"]):
+                raise ValueError("Revalidate the suggestion and review the current instruction.")
+        except ValueError as exc:
+            skipped[item["id"]] = item["name"] + " · " + str(exc)
     if len(skipped) == len(items):
         raise ValueError(next(iter(skipped.values())))
     return skipped
@@ -363,32 +466,31 @@ def handle(payload, actor):
     if action == "list":
         rows, _, _, _, food = library._read(with_food=True)
         return catalog(rows, food, actor)
-    if action in ("publish", "publish_all"):
+    if isinstance(action, str) and action in PUBLISH:
         rows, _, _, _, food = library._read(with_food=True)
         if payload.get("revision") != library.revision(food):
             raise library.StaleLibrary
         chosen = _select(catalog(rows, food, actor), payload)
-        if not all(p["eligible"] and p["draft"] for p in chosen):
-            raise ValueError("Only current approved drafts can be saved.")
-        skipped = _check_pages(chosen)  # Never hold the workspace lock during HTTPS.
+        skipped = _check_pages(chosen, rows, food)  # Never hold the workspace lock during HTTPS.
         payload = dict(payload, checked_ids=[p["id"] for p in chosen], skipped_ids=skipped)
     with workspace_write_lock("health_condition_library", lock_root=library._path().parent / ".locks"):
         rows, overrides, categories, kinds, food = library._read(with_food=True)
         if payload.get("revision") != library.revision(food):
             raise library.StaleLibrary
+        summary = None
         if action in ingredients.ACTIONS:
             ingredients.decide(food, rows, actor, payload, catalog(rows, food, actor))
         elif action == "definition":
             _definition(food, payload)
-        elif action in ("dismiss", "stage", "stage_all", "publish", "publish_all", "unstage", "edit"):
-            if action in ("publish", "publish_all") and payload["checked_ids"] != [
+        elif isinstance(action, str) and action in DECISIONS:
+            if action in PUBLISH and payload["checked_ids"] != [
                     p["id"] for p in _select(catalog(rows, food, actor), payload)]:
                 raise library.StaleLibrary
-            _decide(food, rows, payload, actor)
+            summary = _decide(food, rows, payload, actor)
         else:
             raise ValueError("Unknown restriction action.")
         library._write(overrides, categories, kinds, food)
         result = catalog(rows, food, actor)
-        if action in ("publish", "publish_all"):
-            result["skipped"] = list(payload["skipped_ids"].values())
+        if summary:
+            result.update(summary=summary, skipped=summary["skipped"])
         return result
