@@ -26,7 +26,7 @@ async function healthReviewRequest(action, options={}, onPreview) {
 
 const healthReviewLabels = {
     verified:"Verified",enhanced:"Verified with optional enhancements",update:"Updates recommended",
-    attention:"Administrator attention required",conflict:"Conflicting information",insufficient:"Insufficient evidence",
+    attention:"Administrator review required",conflict:"Conflicting information",insufficient:"Additional evidence needed",
     partial:"Partially reviewed",source_unavailable:"Source unavailable",ai_unavailable:"AI unavailable",
     pending:"Review in progress",none:"Not reviewed",metadata:"Metadata only",checked:"Source checked"
 };
@@ -39,7 +39,8 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
         aliases:"Alias",abbreviations:"Abbreviation",category:"Category"};
     const checks={relevance:"Condition relevance",name:"Condition name",description:"Description",category:"Category"};
     const verdicts={supported:"Verified",indirect:"Indirectly supported",not_applicable:"Not applicable",unknown:"Insufficient evidence",conflict:"Conflicting information",
-        unverified:"Check incomplete",skipped:"Not evaluated"};
+        unverified:"Verification error",skipped:"Not evaluated"};
+    const liveVerdict=state=>["indirect","unknown"].includes(state)?"Additional evidence needed":verdicts[state];
     const limits={title:160,publisher:100,source_date:10,notes:400,dietary:400,description:240,aliases:80,abbreviations:80,category:60};
     const state=new WeakMap();
     const combined=createCombinedReview(dialog,{refs,current,data,refresh,request,checks,update,dirty});
@@ -75,9 +76,9 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
         for (const link of dialog.querySelectorAll("[data-gap-link]")) link.disabled=busy;
     }
     const metadataFields=["title","publisher","source_date"];
-    const contentLabels={supported:"Verified",partial:"Partially verified",failed:"Validation incomplete",
-        unavailable:"AI unavailable",conflict:"Conflicting information",insufficient:"No supporting evidence",unverified:"Validation incomplete",
-        attention:"Requires administrator review",pending:"Review in progress",skipped:"Not evaluated"};
+    const contentLabels={supported:"Verified",partial:"Partially verified",failed:"Verification error",
+        unavailable:"AI unavailable",conflict:"Conflicting information",insufficient:"Additional evidence needed",unverified:"Verification error",
+        attention:"Administrator review required",pending:"Review in progress",skipped:"Not evaluated"};
     const statusLabels={partial:"Partially reviewed",ai:"Reviewed by AI",metadata:"Metadata only",pending:"Review in progress",
         attention:"Needs review",unavailable:"Unavailable",blocked:"Blocked",broken:"Broken link",duplicate:"Duplicate source"};
     const reviewLabel=entry=>healthReviewLabels[entry.overall] || statusLabels[entry.status] || entry.status;
@@ -147,17 +148,27 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
     }
     function diagnostics(entry) {
         if (!entry || entry.status==="pending") return "";
+        const calls=(entry.calls || []).map(c=>`<div>Attempt ${esc(c.attempt)} · ${esc(c.model)}
+            · ${c.secondary?"Secondary":"Primary"}${c.independent?" · Independent assessment":""}
+            · ${c.estimated_usd==null?"Pricing unavailable":"Estimated $"+Number(c.estimated_usd).toFixed(5)}</div>`).join("");
         const comparisons=(entry.assessments || []).map(d=>`<li>
             <strong>${esc(label(d.field))}</strong> · ${d.independent?"Independent review":"Attempt "+esc(d.attempt)}
             · ${esc(d.model)}<div>AI · ${esc(d.provider)} → Validator · ${esc(d.validated)}
-            · ${esc(d.classification.replaceAll("_"," "))} ${esc(d.passage_ids.join(", "))}</div></li>`).join("");
+            · ${esc(d.classification.replaceAll("_"," "))} ${esc(d.passage_ids.join(", "))}</div>
+            ${Object.entries(d.claim_citations || {}).map(([id,ids])=>`<div>${esc(id)} · ${esc(ids.join(", "))}</div>`).join("")}
+            ${d.missing?.length?`<div>Unconfirmed · ${esc(d.missing.join(", "))}</div>`:""}
+            ${d.conflicting?.length?`<div>Conflict · ${esc(d.conflicting.join(", "))}</div>`:""}</li>`).join("");
         const rows=(entry.diagnostics || []).map(d=>`<li>
             <strong>${esc(label(d.field))}</strong>${d.excluded?" · Unsupported suggestion excluded":""} · ${esc(d.stage)}${d.attempt?" · Attempt "+esc(d.attempt):""}
             ${d.passage_ids?.length?" · "+esc(d.passage_ids.join(", ")):""}
+            ${d.stage==="reconciliation"?`<div>Original citations · ${esc(d.original_ids.join(", ") || "None")}</div>
+                <div>Reconciled citations · ${esc(d.passage_ids.join(", ") || "None")}</div>`:""}
             ${d.stage==="verification"?`<div>${d.previous_review?"Previous check":"AI verdict"} · ${esc(d.verdict)} · ${esc(d.claim_ids.join(", "))}</div>`:""}
             <div>${d.model?esc(d.model)+" · ":""}${esc(d.reason)}</div></li>`).join("");
         return `<details class="hc-diagnostics"><summary>Technical diagnostics</summary>
             <div>${esc(time(entry.at))} · ${esc(entry.model || "Source check")} · v${esc(entry.version || "1")}</div>
+            ${entry.validator_revision?`<div>Validator ${esc(entry.validator_revision)}${entry.claim_schema?" · Claim format "+esc(entry.claim_schema):""}</div>`:""}
+            ${calls}
             <div>${entry.passage_count!=null?`${entry.passage_count} passages · `:""}${entry.attempts ?? "—"} AI ${entry.attempts===1?"attempt":"attempts"}</div>
             <div>${esc(entry.destination || entry.source_url || "")}</div>
             ${entry.source_hash?`<div>Source hash · ${esc(entry.source_hash)}</div>`:""}
@@ -189,7 +200,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
         </details>`).join("")}</details>`;
     }
     const recommended={missing:"Missing information",enhancement:"Enhancement available",add:"Enhancement available",
-        update:"Update recommended",correction:"Correction required",metadata:"Different source value",compare:"Review alternative"};
+        update:"Update recommended",correction:"Correction required",metadata:"Different source value",compare:"Review suggested"};
     const provenance={source:"Source metadata",excerpt:"Verbatim source excerpt",summary:"AI summary · Check the cited text",
         term:"Name found in the source",combined:"Combined source excerpts",recheck:"Manual edit · Requires revalidation",
         unchanged:"Current value retained"};
@@ -316,10 +327,10 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
             const value=currentValue(card,key==="relevance"?"name":key);
             const expanded=["unknown","indirect","conflict"].includes(state) || !!problem;
             return `<details data-finding="${key}"${expanded?" open":""}><summary>${title}
-                <span data-state="${state}">${state==="indirect"?"Additional evidence needed":verdicts[state]}</span></summary>
+                <span data-state="${state}">${liveVerdict(state)}</span></summary>
                 <div>Current · ${esc(value || "Blank")}</div>
                 ${findingDetails(check,key)}
-                ${problem?`<p>${esc(problem)}</p>`:""}
+                ${problem?`<p>We couldn’t validate the AI response for this field. Retry the failed checks. The original finding is in Technical diagnostics.</p>`:""}
                 ${check?.passage_ids?.length?`<strong>${state==="conflict"?"Cited passages":"Supporting passages"}</strong>`:""}
                 ${check?evidence(result,check):""}
                 ${!check?.passage_ids?.length && !problem && state==="unknown"?
@@ -341,9 +352,9 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
                 <details class="hc-evidence"><summary>Supporting passages</summary>
                 ${evidence(result,s.merge || s)}</details></details>`;
         }).join("");
-        const issues=Object.entries(problems).filter(([key])=>!checks[key]).map(([key,reason])=>
-            `<details><summary>${esc(label(key))}<span data-state="unverified">Check incomplete</span></summary>
-            ${esc(reason)}</details>`).join("");
+        const issues=Object.keys(problems).filter(key=>!checks[key]).map(key=>
+            `<details><summary>${esc(label(key))}<span data-state="unverified">Verification error</span></summary>
+            Retry this check or open Technical diagnostics for details.</details>`).join("");
         return `<div class="hc-validation">
             <div class="hc-summary"><strong>Content validation · This reference</strong>
                 <span data-state="${attr(status)}">${contentLabels[status]}</span></div>
@@ -364,8 +375,8 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
         partial:["partial","Partially supporting reference"],
         insufficient:["unknown","No supporting evidence"],
         conflict:["conflict","Conflicting information"],
-        incomplete:["unverified","Validation incomplete"],
-        excluded:["attention","Evidence requires review"]
+        incomplete:["unverified","Verification error"],
+        excluded:["attention","Administrator review required"]
     };
     // Refresh presentation only. Never replace the form, selected proposals, or history.
     function syncCoverage(card,item) {
@@ -392,8 +403,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
             const field=view?.fields[key];
             const badge=details.querySelector("summary span");
             badge.dataset.state=field?.complete?"supported":check.status;
-            badge.textContent=field?.complete?"Verified across references":
-                check.status==="indirect"?"Additional evidence needed":verdicts[check.status];
+            badge.textContent=field?.complete?"Verified across references":liveVerdict(check.status);
             details.querySelector(".hc-finding-details").outerHTML=findingDetails(check,key,field);
         }
     }

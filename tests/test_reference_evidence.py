@@ -37,8 +37,9 @@ def broad(admin, monkeypatch):
         keys = contract["schema"]["required"]
         for key in set(keys).intersection(ai.CHECKS):
             check = contract["schema"]["properties"][key]
-            assert set(check["required"]) == {"status", "evidence_type", "passage_ids", "explanation",
-                                              "supported_claims", "unsupported_claims", "conflicting_claims"}
+            assert check["required"] == ["claims"]
+            assert check["properties"]["claims"]["required"] == [
+                t["claim_id"] for t in request["claim_targets"][key]]
             assert not check["additionalProperties"]
         state["calls"].append(keys)
         output = {k: state["output"][k] for k in keys}

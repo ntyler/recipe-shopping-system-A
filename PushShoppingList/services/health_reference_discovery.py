@@ -85,6 +85,12 @@ def _search(row, context):
     keywords -= {"and", "of", "the", "disease", "disorder", "syndrome"}
     missing = {w.lower() for c in assessment["unresolved"] for w in re.findall(r"\w+", c["claim"])
                if len(w) > 3}
+    fields = {gap["field"] for gap in assessment["unresolved"]}
+    if "category" in fields:
+        for hint in ai.evidence.CATEGORY_TERMS.get(row["category"].casefold(), ()):
+            missing.update(hint.split())
+    if any(g["field"] == "description" and ai.evidence.is_duration(g["claim"]) for g in assessment["unresolved"]):
+        missing.update(("diagnosis", "criteria", "evaluation", "duration"))
 
     def score(url):
         words = set(re.findall(r"\w+", (urlsplit(url).path + " " + pool[url]).lower()))
@@ -111,9 +117,13 @@ def _search(row, context):
         fills_duration = any(g["field"] == "description" and
                              ai.evidence.independent_durations(row, page, g["claim"], candidates)
                              for g in assessment["unresolved"])
-        local = ai.evidence.assess("description", "supported", row, page["passages"], page)
-        covered = {c["claim"] for c in local["supported_claims"]}
-        matched = sum(g["claim"] in covered for g in assessment["unresolved"] if g["field"] == "description")
+        # Rank actual matches for the open claims. These scores never verify a record.
+        covered = set()
+        for field in fields:
+            local = ai.evidence.assess(field, "supported", row, page["passages"], page)
+            if local["status"] != "conflict":
+                covered.update((field, c["claim"]) for c in local["supported_claims"])
+        matched = sum((g["field"], g["claim"]) in covered for g in assessment["unresolved"])
         rank = score(url) + 20 * fills_duration + 10 * matched
         pages.append((rank, page))
     return [page for _, page in sorted(pages, key=lambda item: -item[0])], failures

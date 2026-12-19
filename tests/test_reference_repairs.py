@@ -10,13 +10,14 @@ from test_reference_semantics import assess
 
 
 def test_response_limits_and_source_validation():
-    schema = ai._schema([*ai.CHECKS, "suggestions"])
+    schema = ai._schema([*ai.CHECKS, "suggestions"], targets={k: [{"claim_id":"C01"}] for k in ai.CHECKS})
     for field in ai.CHECKS:
         props = schema[field]["properties"]
-        assert props["passage_ids"]["maxItems"] == 8 and props["passage_ids"]["minItems"] == 0
-        for kind in ("supported_claims", "conflicting_claims"):
-            ids = props[kind]["items"]["properties"]["passage_ids"]
-            assert ids["maxItems"] == 3 and ids["minItems"] == 1
+        assert set(props) == {"claims"} and ai.FIELD_LIMIT == 8
+        cited, absent = props["claims"]["properties"]["C01"]["anyOf"]
+        ids = cited["properties"]["passage_ids"]
+        assert ids["maxItems"] == 3 and ids["minItems"] == 1
+        assert absent["properties"]["passage_ids"]["maxItems"] == 0
     assert schema["suggestions"]["maxItems"] == 8
     assert schema["suggestions"]["items"]["properties"]["passage_ids"]["maxItems"] == 3
     assert "maxItems" not in str(ai._schema(ai.CHECKS, bounded=False))
@@ -38,8 +39,11 @@ def test_response_limits_and_source_validation():
     assert "at most 8" in ai.validate(output, row, page, ["relevance"])["problems"]["relevance"]
     check["passage_ids"] = ["P002"]
     check["supported_claims"][0]["passage_ids"] = ["P001"]
-    message = ai.validate(output, row, page, ["relevance"])["problems"]["relevance"]
-    assert "C01" in message and "P001" in message
+    repaired = ai.validate(output, row, page, ["relevance"])
+    assert not repaired["problems"]
+    assert repaired["checks"]["relevance"]["claim_citations"] == {"C01":["P001"]}
+    assert repaired["issues"][0]["stage"] == "reconciliation"
+    assert repaired["issues"][0]["passage_ids"] == ["P002","P001"]
 
 
 def legacy_candidate(post):

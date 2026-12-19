@@ -69,7 +69,7 @@ def test_linked_definition_requires_approval(crohn, wording):
     result = post("review")["result"]
     assert result["checks"]["description"]["provider_status"] == "supported"
     assert result["related_links"] == [DETAIL] and result["attempts"] == 1
-    assert result["claim_schema"] == 2
+    assert result["claim_schema"] == 3
     assert all(c["missing_detail"] for c in result["checks"]["description"]["claims"])
     info = post()
     assert info["assessment"]["overall"] == "partial" and info["configured"]

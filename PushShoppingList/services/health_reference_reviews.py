@@ -229,8 +229,13 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
         else:
             info = row.get("reference_details", {}).get(url, {})
             retry = None
+            # Revision 4 already persisted server-resolved checks keyed by the same
+            # target IDs. A failed citation list can be retried without discarding
+            # those checks only when the original document and citations still match.
             if (retry_failed and previous and previous.get("version") == ai.VERSION
-                    and previous.get("validator_revision") == ai.VALIDATOR_REVISION
+                    and previous.get("validator_revision") in (4, ai.VALIDATOR_REVISION)
+                    and previous.get("destination") == page["url"]
+                    and all(page["passages"].get(pid) == p for pid, p in previous.get("citations", {}).items())
                     and previous.get("model") == ai.model()):
                 previous_hash = previous.get("source_hash")
                 if (previous_hash == page["source_hash"] and previous.get("problems")

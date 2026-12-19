@@ -46,8 +46,15 @@ def _trigger(row):
     match = re.fullmatch(r"(.+?) (?:food )?allerg(?:y|ies)", _words(row["name"]), re.I)
     if not match or match[1].lower() == "food":
         return None
-    noun = re.escape(match[1].lower())
-    return re.compile(r"(?<!\w)" + noun + ("" if noun.endswith("s") else "s?") + r"(?!\w)", re.I)
+    nouns = [match[1]]
+    for alias in row.get("aliases", []):
+        candidate = re.fullmatch(r"(.+?) (?:food )?allerg(?:y|ies)", _words(alias), re.I)
+        # A more specific alias (e.g. one subgroup of shellfish) cannot
+        # establish a broader trigger from a list.
+        if candidate and " " not in candidate[1] and candidate[1].casefold() != "food":
+            nouns.append(candidate[1])
+    pattern = "|".join(re.escape(noun) + ("" if noun.endswith("s") else "s?") for noun in nouns)
+    return re.compile(r"(?<!\w)(?:" + pattern + r")(?!\w)", re.I)
 
 
 def alternate_name(row, field, value, passages, page):
@@ -73,6 +80,9 @@ def _allergen_link(trigger, sentence):
         return False
     subject = trigger.sub("@", sentence.lower())
     if re.search(r"\ballerg(?:ic|y|ies) to @|@ (?:is|are) (?:an? )?" + ALLERGEN + r"\b", subject):
+        return True
+    if re.search(r"\b(?:declaring|designating|identifying) @ as (?:the )?(?:\d+(?:st|nd|rd|th) )?"
+                 + ALLERGEN + r"\b", subject):
         return True
     match = LIST.search(subject)
     if not match:
@@ -340,9 +350,121 @@ def _identity(field, status, row, lines, trigger):
                     gaps=[row["name"]], action="Check a reference specific to this condition.")
 
 
+# Category vocabulary is shared by article ranking, model hints and direct
+# predicate matching. A term in isolation is never a classification.
+CATEGORY_TERMS = {
+    "cardiovascular": ("heart", "arteries", "arterial walls", "blood vessels", "cardiovascular system"),
+    "digestive": ("digestive tract", "digestive system", "gastrointestinal tract", "intestines",
+                  "large intestine", "small intestine", "stomach", "colon"),
+    "kidney": ("kidneys", "kidney function", "renal function", "renal filtration"),
+    "thyroid": ("thyroid gland", "thyroid hormones", "thyroid function"),
+    "metabolic": ("metabolism", "glucose regulation", "blood sugar regulation", "insulin production",
+                  "insulin sensitivity", "glucose metabolism"),
+    "food allergens": ("food allergen", "food allergens", "food allergy", "food allergies"),
+    "joint health": ("joints", "joint function", "joint inflammation", "arthritis"),
+    "nutritional": ("nutrient absorption", "nutrition", "nutrient deficiency", "vitamin deficiency",
+                    "mineral deficiency"),
+}
+
+
+def _subject_pattern(row):
+    names = (row["name"], *row["aliases"], *row["abbreviations"])
+    return "(?:" + "|".join(re.escape(_words(term)) for term in names if term) + ")"
+
+
+def _direct_category(value, line, row):
+    """Require a named subject or resolved reference and a direct relationship."""
+    category = value.casefold()
+    terms = CATEGORY_TERMS.get(category)
+    if (not terms or INCIDENTAL.search(line) or RESTRICTED_EFFECT.search(line)
+            or re.search(r"\b(?:another|other condition|family member|also has|associated with)\b", line, re.I)):
+        return False
+    subject = _subject_pattern(row)
+    actor = rf"(?:{subject}|this (?:condition|disorder|disease)|the disease|it)"
+    site = "(?:" + "|".join(map(re.escape, terms)) + ")"
+    if re.fullmatch(rf"{actor} (?:affects|involves|damages|attacks|impairs|targets) (?:the |your )?{site}", line, re.I):
+        return True
+    if category == "joint health" and re.fullmatch(
+            rf"{actor} is (?:a |an )?(?:common )?(?:(?:type|form) of )?(?:inflammatory )?arthritis", line, re.I):
+        return True
+    if category == "digestive" and re.match(
+            rf"(?:if you have {subject}, you have|{actor} causes) digestive symptoms\b", line, re.I):
+        return True
+    if category == "nutritional" and re.fullmatch(
+            rf"{actor} is (?:a |an )?(?:type of )?(?:vitamin|nutrient|mineral) deficiency(?: disorder)?", line, re.I):
+        return True
+    if category == "metabolic":
+        # Only a defining disruption of production, use or regulation qualifies.
+        if re.fullmatch(rf"{subject} develops when (?:your|the bodys) immune system destroys "
+                        r"(?:the )?(?:cells in the pancreas that (?:make|produce) insulin|"
+                        r"insulin producing cells in (?:your|the) pancreas)", line, re.I):
+            return True
+        return bool(re.match(
+            rf"(?:in {subject}, |{subject}(?:, (?:the )?(?:most )?common type of \w+,)? "
+            r"is (?:a )?(?:disease|condition|disorder) (?:that occurs when|in which) )"
+            r"(?:(?:your|the) body (?:makes little or no insulin|produces too little insulin|"
+            r"doesn't (?:make enough insulin|use insulin (?:well|effectively)))|"
+            r"(?:your )?blood (?:glucose|sugar)(?:, also called blood sugar,)? is too high)(?:$| or )", line, re.I))
+    return False
+
+
+def _vascular_mechanism(row, text):
+    """Keep an explicit concentration, plaque formation and its location together."""
+    topic = _subject_pattern(row)
+    # Accept a plain-language restatement of a high blood concentration.
+    high = re.fullmatch(r"high (?:blood )?(\w+)", _words(row["name"]), re.I)
+    if high:
+        topic = rf"(?:{topic}|too much {re.escape(high[1])} in (?:your|the) blood)"
+    return bool(re.search(
+        rf"(?:^|[.!?]\s+)(?:if you have {topic}, it|{topic}) (?:can |may )?"
+        r"(?:combine with other substances in (?:the|your) blood to form|forms?|causes? a buildup of) plaque"
+        r"(?: (?:in|on)|\. (?:this )?plaque (?:sticks to|builds up in)) "
+        r"(?:(?:the )?walls of )?(?:the |your )?(?:arteries|blood vessels)(?:[.!?]|$)", text, re.I))
+
+
+def _mechanism_evidence(row, passages, allowed, page):
+    if row["category"].casefold() != "cardiovascular":
+        return []
+    elevated = [re.escape(_words(term)[5:]) for term in (row["name"], *row["aliases"])
+                if _words(term).casefold().startswith("high ")]
+    for pid in allowed:
+        p = passages[pid]
+        if (p["kind"] in HEADINGS | {"title"} or INCIDENTAL.search(p["section"])
+                or not scope_matches(row, "category", page.get("title", ""), [p])):
+            continue
+        text = _words(p["text"])
+        if _vascular_mechanism(row, text) or (elevated and re.search(
+                rf"(?:^|[.!?]\s+)when (?:your|the) (?:{'|'.join(elevated)}) stays (?:high|elevated) over time, "
+                r"it (?:causes the heart to pump harder|damages (?:your|the) (?:arteries|blood vessels))\b", text, re.I)):
+            return [pid]
+    return []
+
+
+def category_candidates(row, page):
+    """Point a reviewer at direct relationships without assigning a verdict."""
+    if not row["category"] or page.get("truncated"):
+        return []
+    passages = page["passages"]
+    found = _mechanism_evidence(row, passages, passages, page)
+    trigger = _trigger(row)
+    for pid, line, anchored in _scoped_clauses(row, passages, page, trigger):
+        if (anchored and pid not in found and not _denied(line)
+                and scope_matches(row, "category", page.get("title", ""), [passages[pid]])
+                and (_direct_category(row["category"], line, row)
+                     or (row["category"].casefold() == "food allergens" and _allergen_link(trigger, line)))):
+            found.append(pid)
+        if len(found) >= 3:
+            break
+    return found
+
+
 def _classification(value, line, row, trigger):
     """Require a diagnostic or anatomical relationship outside the condition's name."""
     if _allergen_link(trigger, line) and _tokens(value) <= _tokens(line):
+        return True
+    if RESTRICTED_EFFECT.search(line):
+        return False
+    if _direct_category(value, line, row):
         return True
     # Avoid classifying a condition solely from an occurrence of its name.
     body = re.sub(r"(?<!\w)" + re.escape(_words(row["name"])) + r"(?!\w)", "the condition", line, flags=re.I)
@@ -577,8 +699,10 @@ def _effect_pair(claim, line, row):
     wanted, cited = POSSIBLE_EFFECT.search(claim), POSSIBLE_EFFECT.search(line)
     if not wanted or not cited:
         return claim, line
-    subject = re.sub(r"^This is an? (?:\w+ ){0,3}(?:condition|disorder|disease) that$",
-                     "this condition", line[:cited.start()].strip(), flags=re.I)
+    subject = re.sub(r" is an? (?:\w+ ){0,3}(?:condition|disorder|disease) that$",
+                     "", line[:cited.start()].strip(), flags=re.I)
+    if subject.lower() == "this" and " that " in line.lower():
+        subject = "this condition"
     if (not _effect_subject(subject, row)
             or RESTRICTED_EFFECT.search(line) or len(POSSIBLE_EFFECT.findall(line)) != 1
             or re.search(r"\b(?:when|if|especially|particularly|sometimes|rarely)\b", line, re.I)):
@@ -619,11 +743,20 @@ def _effect_site(claim, line, row):
     return _effect_subject(actor, row)
 
 
+def _blood_sugar(text):
+    text = re.sub(r"\bblood glucose\b", "blood sugar", text, flags=re.I)
+    return re.sub(r"\bhigher than normal\b", "elevated", text, flags=re.I)
+
+
 def _match(claim, line, row, field, trigger):
-    if field == "category":
-        return _classification(claim, line, row, trigger)
     if not scope_matches(row, field, "", [dict(text=line, section="")]):
         return False
+    if field == "category":
+        return _classification(claim, line, row, trigger)
+    # Preserve comparisons and the object of the quantity. Do not treat any
+    # occurrence of glucose or insulin elsewhere in the paragraph as evidence.
+    if re.search(r"\bblood (?:glucose|sugar)\b", claim, re.I):
+        claim, line = _blood_sugar(claim), _blood_sugar(line)
     if POSSIBLE_EFFECT.search(claim):
         if RESTRICTED_EFFECT.search(line):
             return False
@@ -699,6 +832,9 @@ def _check_claim(field, claim, row, lines, trigger, allowed):
             # Vocabulary in an ambiguous subject context can never prove a relationship.
             context |= bool(_tokens(claim) & _tokens(line))
             continue
+        if claim.casefold() == "insufficient insulin production":
+            line = re.sub(r"\b(?:your|the) body (?:doesn't|does not) (?:make|produce) enough insulin\b",
+                          "insufficient insulin production", line, flags=re.I)
         if field == "category" or re.search(r"\bproduces (?:too (?:little|much)|little or no)\b", claim, re.I):
             line = _production_quantity(line)
         if field == "description" and not _denied(claim) and _denied(line):
@@ -772,6 +908,10 @@ def assess(field, status, row, passages, page, mapping=None, disputed=None):
     for claim in claims:
         allowed = (mapping or {}).get(claim, passages)
         outcome, ids = _check_claim(field, claim, row, lines, trigger, allowed)
+        if field == "category" and outcome in ("unknown", "indirect"):
+            mechanism = _mechanism_evidence(row, passages, allowed, page)
+            if mechanism:
+                outcome, ids = "supported", mechanism
         if field == "description" and outcome in ("indirect", "unknown"):
             ids = _linked_effect(row, claim, passages, allowed)
             if ids:
@@ -810,7 +950,7 @@ def assess(field, status, row, passages, page, mapping=None, disputed=None):
     if not gaps and status == "supported":
         if field == "category":
             return _finding("supported", "classification_relationship",
-                            f"The article directly connects {row['name']} with the “{row['category']}” category.", supported)
+                            f"The cited evidence supports grouping {row['name']} under “{row['category']}”.", supported)
         quoted = any(mentions(p["text"], row[field].rstrip(".")) for p in passages.values())
         return _finding("supported", "exact_match" if quoted else "semantic_equivalence",
                         "The article directly states the current description." if quoted else

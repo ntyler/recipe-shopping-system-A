@@ -15,8 +15,8 @@ from PushShoppingList.services.health_reference_source import HEADINGS, REVIEWED
 MODEL_KEY = "OPENAI_HEALTH_REFERENCE_MODEL"
 FEATURE = "health-reference-review"
 VERSION = "8"
-VALIDATOR_REVISION = 4
-CLAIM_SCHEMA = 2  # Additive to the v8 history format.
+VALIDATOR_REVISION = 5
+CLAIM_SCHEMA = 3  # Keep the v8 history format. Derive field citations on the server.
 FIELD_LIMIT = 8
 CLAIM_LIMIT = 3
 SUGGESTION_LIMIT = 8
@@ -61,15 +61,15 @@ Never pool facts about different conditions. Preserve the direction of causes an
 For example a definition can establish the type of disorder and affected organ while the next
 sentence independently establishes its trigger. Verify each against its own evidence.
 
-Use claim_targets for each requested field. Read the fragments with the complete original value.
-Include each field-local claim_id exactly once. For each supported or explicitly contradicted
-claim, copy its claim_id and claim exactly into supported_claims or conflicting_claims respectively
-with 1-3 distinct passage_ids. Put only the IDs of remaining claims in unsupported_claims.
-For supported, indirect and conflict, build the field's passage_ids from the union of all its
-claim citations. Include necessary context, deduplicate, and use at most 8 IDs per field.
+Read each claim_target with the complete original value and all numbered passages.
+For each requested field, fill its claims object once per supplied ID. Each claim needs
+only an evidence_type and passage_ids. The server supplies the labels and derives the
+field verdict and citations. Use 1-3 distinct IDs per claim and at most 8 distinct IDs
+across a field. Include necessary context with the claim that needs it.
 Choose the fewest decisive passages. Omit tangents and redundant examples. For a single
-claim, such as the condition name, one direct passage usually suffices. Use [] for unknown or
-not_applicable. No heading alone can prove a description, category or educational recommendation.
+claim, such as the condition name, one direct passage usually suffices. Use [] only with
+insufficient_evidence. A blank field has no claim IDs. A heading alone cannot prove a
+description, category or educational recommendation.
 - relevance: establish the subject or a specific relationship. A list explicitly identifying
   eggs as an allergen can establish relevance to Egg Allergy. A recipe mentioning eggs cannot.
 - name: only the canonical name, recorded alias or abbreviation can directly confirm the name.
@@ -80,22 +80,28 @@ not_applicable. No heading alone can prove a description, category or educationa
   Examine EVERY duration_candidate in duration_candidates. Independently check the subject, finding, comparator,
   unit, and scope. Cite both the diagnostic introduction AND the applicable list or table items
   for that claim. A definition followed by a list or table can specify how long each linked
-  finding must persist. If it does, include the duration claim itself in supported_claims,
-  with the introduction and matching item, even when the adjective differs. A diagnostic
+  finding must persist. Cite the introduction and matching item for the duration claim
+  even when the adjective differs. A diagnostic
   requirement of sustained impairment can support "lasting" without using that word.
   Identify each missing detail precisely. Never treat a treatment period, study length, follow-up interval, patient age
   or another condition as its duration. Preserve explicit thresholds and population qualifiers.
   A passage may support a claim even if the article lacks evidence for other claims. Return
-  those supported claims and their citations under indirect. Never invent a missing detail.
+  each claim with its own evidence type. Never invent a missing detail.
 - category: look for an explicit relationship with an organ, body system, disease family or
-  classification. The administrative label need not appear verbatim. Risk factors, complications,
-  incidental mentions, navigation and unrelated topics cannot establish membership.
+  classification. The administrative label need not appear verbatim. A directly described
+  mechanism affecting that system can establish classification even if the later complication
+  is only possible. Cite the mechanism. A risk list, complication alone, incidental mention,
+  treatment or related link cannot establish membership. Check which subject causes the effect.
+  Treat category_vocabulary and category_candidates as search hints only. Verify the cited
+  mechanism against the complete article. Check population restrictions and competing
+  explanations. Never use a generic class statement to prove a specific trigger or reaction.
 
-Use supported with exact_match, known_alias, abbreviation, semantic_equivalence, explicit_relationship
-or classification_relationship only for complete evidence. Use indirect with contextual_support or
-partial_support for incomplete evidence. Identify the exact missing qualification. Use unknown with
-insufficient_evidence for absent or unrelated information, conflict with contradiction only for
-an explicit opposing statement, and not_applicable only for blank values.
+Use exact_match, known_alias, abbreviation, semantic_equivalence, explicit_relationship
+or classification_relationship only for complete evidence. Use contextual_support or
+partial_support for incomplete evidence. Use insufficient_evidence for absent or unrelated
+information, and contradiction only for an explicit opposing statement. A relevant excerpt
+that lacks a necessary qualifier is partial_support. Check the entire article for contrary
+evidence, including exceptions, treatment and dietary context, before choosing each verdict.
 If independent_review is present, reassess only the specified fields. Examine the focus_claims
 and their surrounding context independently. Return a complete partition for each requested field.
 Independently test each focus claim against the source. Look for contrary evidence and
@@ -156,17 +162,14 @@ def _schema(fields, suggestion_fields=None, *, bounded=True, targets=None):
         if name not in fields:
             continue
         labels = (targets or {}).get(name, [])
-        # Limit choices to this draft and this field. Still verify the exact ID/label
-        # pairing and the complete partition independently on return.
-        key = dict(STRING, enum=[item["claim_id"] for item in labels]) if labels else STRING
-        label = dict(STRING, enum=[item["claim"] for item in labels]) if labels else STRING
-        claim = _object(claim_id=key, claim=label, passage_ids=ids)
-        properties[name] = _object(
-            status=dict(STRING, enum=list(VERDICTS)),
-            evidence_type=dict(STRING, enum=[b for choices in BASES.values() for b in choices]),
-            passage_ids=array(STRING, FIELD_LIMIT), explanation=STRING,
-            supported_claims=array(claim, 8), conflicting_claims=array(claim, 8),
-            unsupported_claims=array(key, 8))
+        # The server owns the exact keys, labels and partition. A second list of IDs
+        # would let the model cite a passage in a claim but omit it from the field.
+        cited = [b for status in ("supported", "indirect", "conflict") for b in BASES[status]]
+        claim = {"anyOf": [
+            _object(evidence_type=dict(STRING, enum=cited), passage_ids=ids),
+            _object(evidence_type=dict(STRING, enum=list(BASES["unknown"])), passage_ids=array(STRING, 0)),
+        ]}
+        properties[name] = _object(claims=_object(**{target["claim_id"]: claim for target in labels}))
     if "suggestions" in fields:
         change = _object(field={"type": "string", "enum": sorted(suggestion_fields or LIMITS)},
                          value=STRING, passage_ids=ids, relation={"type": "string", "enum": list(RELATIONS)})
@@ -213,6 +216,38 @@ def _resolve(item, source, unknown=False, limit=CLAIM_LIMIT):
     return selected
 
 
+def _from_claims(item, name, row, source):
+    """Project the wire format onto the v8 evidence checker and history format."""
+    claims = item["claims"]
+    targets = evidence.claim_targets(row, name)
+    if (set(item) != {"claims"} or not isinstance(claims, dict)
+            or set(claims) != {t["claim_id"] for t in targets}):
+        raise EvidenceError("Report each supplied claim once.")
+    supported, conflicts, gaps, ids, bases = [], [], [], {}, []
+    for target in targets:
+        key = target["claim_id"]
+        entry = claims[key]
+        if not isinstance(entry, dict) or set(entry) != {"evidence_type", "passage_ids"}:
+            raise EvidenceError("Malformed claim evidence.")
+        basis = entry["evidence_type"]
+        status = next((v for v in ("supported", "indirect", "conflict", "unknown") if basis in BASES[v]), None)
+        if not status:
+            raise EvidenceError("Missing or invalid claim evidence type.")
+        selected = _resolve(entry, source, unknown=status == "unknown")
+        ids.update(selected)
+        bases.append(basis)
+        if status in ("supported", "conflict"):
+            bucket = supported if status == "supported" else conflicts
+            bucket.append(dict(target, passage_ids=list(selected)))
+        else:
+            gaps.append(key)
+    status = ("not_applicable" if not targets else "conflict" if conflicts else "supported"
+              if not gaps else "indirect" if ids else "unknown")
+    basis = bases[0] if status == "supported" else BASES[status][0]
+    return dict(status=status, evidence_type=basis, passage_ids=list(ids), explanation="",
+                supported_claims=supported, conflicting_claims=conflicts, unsupported_claims=gaps)
+
+
 def _claim_map(item, name, row, source, passages):
     """Every ID must occur exactly once and refer to the server's original wording."""
     expected = {v["claim_id"]: v["claim"] for v in evidence.claim_targets(row, name)}
@@ -226,16 +261,22 @@ def _claim_map(item, name, row, source, passages):
         if not isinstance(entries, list) or len(entries) > len(expected):
             raise EvidenceError("Report each supplied claim once.")
         for entry in entries:
-            if (not isinstance(entry, dict) or set(entry) != {"claim_id", "claim", "passage_ids"}
+            if not isinstance(entry, dict):
+                raise EvidenceError("Malformed claim evidence.")
+            cited = _resolve(entry, source)
+            if name in ("description", "category") and _only_metadata(cited):
+                raise EvidenceError("A heading or review date alone cannot establish this finding.")
+            if (set(entry) != {"claim_id", "claim", "passage_ids"}
                     or not isinstance(entry["claim_id"], str) or entry["claim_id"] not in expected
                     or expected[entry["claim_id"]] != entry["claim"]):
                 raise EvidenceError("Use the supplied claim IDs and labels together.")
             seen.append(entry["claim_id"])
-            cited = _resolve(entry, source)
-            outside = cited.keys() - passages.keys()
-            if outside:
-                raise EvidenceError(f"Claim {entry['claim_id']} cites {', '.join(sorted(outside))} outside the "
-                                    "field's evidence. Include every claim citation in the field list.")
+            # All IDs have already passed the same source, fingerprint and position checks.
+            # Keep validated field context for contradiction checks, never as a substitute
+            # for evidence on a differently mapped claim.
+            passages.update(cited)
+            if len(passages) > FIELD_LIMIT:
+                raise EvidenceError(f"Too many cited passages. Use at most {FIELD_LIMIT} distinct IDs per field.")
             mapping[entry["claim"]] = list(cited)
     if len(seen) != len(expected) or set(seen) != set(expected):
         raise EvidenceError("Missing, duplicated or invented claim.")
@@ -245,31 +286,47 @@ def _claim_map(item, name, row, source, passages):
     return supported, conflicts, {label: key for key, label in expected.items()}
 
 
-def _check(item, name, row, source):
+def _check(item, name, row, source, issues):
+    compact = isinstance(item, dict) and "claims" in item
+    if compact:
+        item = _from_claims(item, name, row, source)
     if not isinstance(item, dict) or "status" not in item:
         raise EvidenceError("Missing validation verdict.")
     status = item["status"]
     if status not in VERDICTS:
         raise EvidenceError("Invalid validation verdict.")
-    passages = _resolve(item, source, status in ("unknown", "not_applicable"), FIELD_LIMIT)
+    original = item.get("passage_ids", [])
+    passages = _resolve({"passage_ids": original}, source, unknown=original == [], limit=FIELD_LIMIT)
     if status == "not_applicable" and (name in ("name", "relevance") or row.get(name)):
         raise EvidenceError("Only a blank description or category can be skipped.")
-    if passages and name in ("description", "category") and _only_metadata(passages):
-        raise EvidenceError("A heading or review date alone cannot establish this finding.")
     if item.get("evidence_type") not in BASES[status]:
         raise EvidenceError("Missing or invalid evidence type for this finding.")
     if not isinstance(item.get("explanation"), str):
         raise EvidenceError("Missing or malformed explanation.")
     mapping, conflicts, identifiers = _claim_map(item, name, row, source, passages)
+    if status in ("unknown", "not_applicable"):
+        # A legacy response may provide context for a gap. It cannot count as proof.
+        passages.clear()
+    elif not passages:
+        raise EvidenceError("No supporting passage selected.")
+    elif name in ("description", "category") and _only_metadata(passages):
+        raise EvidenceError("A heading or review date alone cannot establish this finding.")
     # Model prose may itself contain unsupported assertions. Render a bounded
     # explanation from validated claims and server-owned wording instead.
     result = evidence.assess(name, status, row, passages, source, mapping, conflicts)
+    if not compact and original != list(passages):
+        issues.append(dict(field=name, stage="reconciliation", verdict=status, validated=result["status"],
+                           original_ids=original, passage_ids=list(passages),
+                           reason="Rebuilt the field citation list from validated claims." if passages else
+                           "Removed context from an unsupported verdict. No evidence was accepted."))
     for claim in result["supported_claims"] + result["conflicting_claims"]:
         claim["claim_id"] = identifiers[claim["claim"]]
     result["unsupported_claim_ids"] = [identifiers[c] for c in result["unsupported_claims"]]
-    if name == "description" and result["unsupported_claims"]:
+    if status != result["status"] or (name == "description" and result["unsupported_claims"]):
         result["provider_status"] = status
-    return dict(result, passage_ids=list(passages))
+    return dict(result, passage_ids=list(passages),
+                claim_citations={identifiers[label]: ids for group in (mapping, conflicts)
+                                 for label, ids in group.items()})
 
 
 def recover_duration(row, source, checks):
@@ -412,7 +469,7 @@ def validate(output, row, source, fields=None, previous=None, suggestion_fields=
         if name not in fields:
             continue
         try:
-            checks[name] = _check(output.get(name), name, row, source)
+            checks[name] = _check(output.get(name), name, row, source, issues)
         except EvidenceError as exc:
             issue(name, exc, output.get(name))
 
@@ -473,6 +530,13 @@ def validate(output, row, source, fields=None, previous=None, suggestion_fields=
                 attention=source["truncated"] or bool(problems) or any(c["status"] != "supported" for c in checks.values()))
 
 
+def _unique_keys(pairs):
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise EvidenceError("Duplicate response field or claim ID.")
+    return values
+
+
 def _request(data, schema, model_name, user_id, before_request):
     payload = dict(model=model_name, max_completion_tokens=MAX_OUTPUT, store=False,
                    messages=[{"role": "system", "content": INSTRUCTIONS},
@@ -495,7 +559,7 @@ def _request(data, schema, model_name, user_id, before_request):
             raise EvidenceError("Incomplete AI response. Output limit reached.")
         if getattr(choice, "finish_reason", None) == "content_filter" or getattr(choice.message, "refusal", None):
             raise ReviewError("The provider declined the content review. Inspect the source directly.")
-        output = json.loads(choice.message.content)
+        output = json.loads(choice.message.content, object_pairs_hook=_unique_keys)
     except (EvidenceError, ReviewError):
         raise
     except (KeyError, IndexError, TypeError, ValueError, AttributeError, RecursionError):
@@ -613,6 +677,8 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
         data["duration_candidates"] = durations[:12]
     # Never transmit private reference details or notes. Only refer to already supplied text.
     info = info or {}
+    data["category_vocabulary"] = evidence.CATEGORY_TERMS.get((row["category"] or "").casefold(), ())
+    data["category_candidates"] = evidence.category_candidates(row, source)
     data["current_passages"] = {"dietary": matching_passages(info.get("dietary"), source)}
     data["populated"] = [field for field in ("dietary", "notes") if info.get(field)]
     fields = set(CHECKS) | {"suggestions"}
@@ -632,18 +698,21 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
         report.update(checks=previous["checks"], problems=previous["problems"])
         if not previous.get("decision"):
             report["suggestions"] = [s for s in previous["suggestions"] if s["field"] in LIMITS]
-        data["retry_feedback"] = previous["problems"]
+        if previous.get("claim_schema") == CLAIM_SCHEMA:
+            data["retry_feedback"] = previous["problems"]
     policy = policy or {}
     limit = min(2, max(1, policy.get("attempts", 2)))
     secondary = policy.get("secondary") if policy.get("escalate") else None
     attempts = 0
-    assessments = []
+    assessments, calls = [], []
 
     def before_request(payload):
         nonlocal attempts
         if reserve:
             reserve(active_model, len(json.dumps(payload, ensure_ascii=False).encode()) + 1024, MAX_OUTPUT)
         attempts += 1
+        calls.append(dict(attempt=attempts, model=active_model, secondary=active_model != model_name,
+                          independent=independent, estimated_usd=estimate(active_model)))
 
     independent = bool(opinion)
     if opinion:
@@ -682,18 +751,22 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
                 report["problems"] = unresolved
             continue
         updated = validate(output, row, source, fields, report, targets)
+        issues = updated.pop("issues")
         diagnostics.extend(dict(item, stage=item.get("stage", "validation"), attempt=attempt, model=active_model)
-                           for item in updated.pop("issues"))
+                           for item in issues)
+        reconciled = {item["field"] for item in issues if item.get("stage") == "reconciliation"}
         disputed = {key for key, check in updated["checks"].items() if check.pop("_reassess", False)}
         for key in CHECKS:
             if key not in fields or key in updated["problems"]:
                 continue
             check = updated["checks"][key]
-            verdict = output[key]["status"]
+            verdict = check.get("provider_status", check["status"])
             claims = list(_claim_details(check, data["claim_targets"][key], source))
             check["claims"] = claims
             disagreement = verdict != check["status"]
-            if (verdict == "supported" and not independent and not previous and not updated["problems"]
+            if ((verdict == "supported" or verdict == "unknown" and key in reconciled
+                 or key == "category" and data["category_candidates"] and verdict in ("unknown", "indirect"))
+                    and not independent and not previous and not updated["problems"]
                     and updated["checks"].get("relevance", {}).get("status") == "supported"
                     and _dispute(key, check, row, source)):
                 disputed.add(key)
@@ -709,6 +782,9 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
                     classification = "missing_relationship"
             assessments.append(dict(attempt=attempt, model=active_model, field=key, provider=verdict,
                                     validated=check["status"], classification=classification,
+                                    reconciled=key in reconciled, missing=check["unsupported_claim_ids"],
+                                    conflicting=[c["claim_id"] for c in check["conflicting_claims"]],
+                                    claim_citations=check.get("claim_citations", {}),
                                     passage_ids=check["passage_ids"], independent=independent))
         if independent:
             # An inconclusive second opinion must not erase a usable first assessment.
@@ -742,5 +818,7 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
                                 if report["checks"][name]["status"] in ("unknown", "indirect")]
     if any(c["status"] == "conflict" for c in report["checks"].values()):
         report["opinion_fields"] = []
-    report.update(assessments=assessments, claim_schema=CLAIM_SCHEMA)
+    if previous:
+        report["previous_review"] = previous["id"]
+    report.update(assessments=assessments, claim_schema=CLAIM_SCHEMA, calls=calls)
     return _finish(report, source, attempts, diagnostics)

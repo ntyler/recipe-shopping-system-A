@@ -478,7 +478,8 @@ def test_budget_blocks_repair_without_losing_supported_fields(admin, monkeypatch
         response = original(client, body, **kwargs)
         message = response.choices[0].message
         data = json.loads(message.content)
-        data["description"]["passage_ids"] = []
+        # A missing parent can be reconstructed, but a missing claim citation still needs repair.
+        data["description"]["supported_claims"][0]["passage_ids"] = []
         message.content = json.dumps(data)
         return response
 
