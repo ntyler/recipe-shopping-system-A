@@ -84,9 +84,58 @@ def include(row, report, fields, source):
                     source["passages"][pid] = report["citations"][pid]
 
 
+def _coverage(sources, checks, reports, overall):
+    """Project validated claims onto the current draft without rewriting article reviews."""
+    eligible = {}
+    for number, src in enumerate(sources, 1):
+        status = src["state"]
+        if status == "current":
+            report = reports[src["review_id"]]
+            if any(c.get("status") == "conflict" for c in report["checks"].values()):
+                status = "conflict"
+            elif src.get("excluded") or src["truncated"]:
+                status = "excluded"
+            elif not src["passages"]:
+                status = "insufficient"
+            else:
+                eligible[src["review_id"]] = number
+        src["coverage"] = dict(status=status, fields={})
+
+    # Passage numbers and claim IDs are local to an article and a field respectively.
+    # Offer navigation only to positive, current citations for this precise claim.
+    for rid, number in eligible.items():
+        view = sources[number - 1]["coverage"]
+        full = True
+        for field, group in checks.items():
+            check = reports[rid]["checks"].get(field, {})
+            gaps = dict(zip(check.get("unsupported_claim_ids", []), check.get("unsupported_claims", [])))
+            elsewhere = {}
+            for claim in group["claims"]:
+                links = claim["support"]
+                if any(link["review_id"] == rid for link in links):
+                    continue
+                full = False
+                cid = claim["claim_id"]
+                if (overall not in ("verified", "partial") or claim["status"] != "supported"
+                        or gaps.get(cid) != claim["claim"] or check.get("status") not in ("unknown", "indirect")):
+                    continue
+                numbers = [eligible[link["review_id"]] for link in links if link["review_id"] in eligible]
+                if numbers:
+                    elsewhere[cid] = numbers
+            if elsewhere:
+                view["fields"][field] = dict(elsewhere=elsewhere,
+                                             complete=group["status"] == "supported" and gaps.keys() == elsewhere.keys())
+        view["status"] = ("full" if full and overall == "verified" else
+                          "contributing" if overall == "verified" else "partial")
+    # A scoped-out passage does not erase other, valid citations from the same article.
+    # Count only the positive links actually shown in the combined assessment.
+    return len({link["review_id"] for group in checks.values() for claim in group["claims"]
+                for link in claim["support"] if claim["status"] == "supported"})
+
+
 def assess(db, row):
     fields = targets(row)
-    sources, destinations = [], set()
+    sources, destinations, reports = [], set(), {}
     for url in row["references"]:
         last, _, report, _ = reviews.latest(db, row, url)
         status = _current(row, url, last, report)
@@ -98,6 +147,7 @@ def assess(db, row):
             src["state"] = "duplicate"
             continue
         destinations.add(report["destination"])
+        reports[report["id"]] = report
         if status == "incomplete":
             src["failed_checks"] = {key: reason for key, reason in report.get("problems", {}).items()
                                     if key in ai.CHECKS}
@@ -136,9 +186,10 @@ def assess(db, row):
         overall = "partial"
     else:
         overall = "insufficient"
+    contributing = _coverage(sources, checks, reports, overall)
     return dict(overall=overall, version=ai.VERSION, checks=checks, sources=sources, supported=supported,
                 total=len(checks), claims_supported=sum(c["status"] == "supported" for c in all_claims),
-                claims_total=len(all_claims), contributing=sum(bool(s["passages"]) for s in sources),
+                claims_total=len(all_claims), contributing=contributing,
                 unresolved=[dict(field=k, claim_id=c["claim_id"], claim=c["claim"]) for k, check in checks.items()
                             for c in check["claims"] if c["status"] == "unknown"])
 

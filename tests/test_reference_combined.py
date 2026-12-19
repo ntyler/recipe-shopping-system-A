@@ -136,6 +136,7 @@ def test_combination_scope_conflicts_and_invalidation(clinical):
     a = post()["assessment"]
     assert a["overall"] == "partial" and a["supported"] == 3 and a["claims_supported"] == 5
     assert a["unresolved"] == [dict(field="description", claim_id="C01", claim="Lasting")]
+    assert a["sources"][0]["coverage"] == dict(status="partial", fields={})
     row["references"].append(CLINICAL)
     article = post("review", url=CLINICAL)["result"]
     assert article["overall"] == "partial"
@@ -143,11 +144,17 @@ def test_combination_scope_conflicts_and_invalidation(clinical):
     result = post()
     a = result["assessment"]
     assert a["overall"] == "verified" and a["contributing"] == 2 and a["claims_supported"] == 6
+    original, additional = (s["coverage"] for s in a["sources"])
+    assert original == dict(status="contributing", fields={"description": dict(complete=True, elsewhere={"C01": [2]})})
+    assert additional["status"] == "contributing"
+    assert additional["fields"]["description"] == dict(complete=True, elsewhere={"C02": [1], "C03": [1]})
+    assert additional["fields"]["category"] == dict(complete=True, elsewhere={"C01": [1]})
     first, second, third = a["checks"]["description"]["claims"]
     assert first["support"][0]["passage_ids"] == ["P003", "P004", "P005"]
     assert second["support"][0]["reference_id"] != first["support"][0]["reference_id"]
     assert third["support"][0]["passage_ids"] == ["P004"]
     assert post("details")["result"]["overall"] == "partial"
+    assert post("details")["result"]["checks"]["description"]["unsupported_claims"] == ["Lasting"]
     calls = len(state["calls"])
     no_change = post("revalidate", token=result["previews"]["revalidate"]["token"])
     assert no_change == dict(reused=2, failures=0, attempts=0) and len(state["calls"]) == calls
@@ -157,6 +164,7 @@ def test_combination_scope_conflicts_and_invalidation(clinical):
     state["pages"][CLINICAL] = CRITERIA.replace("Identify Patients with CKD", "CKD in children")
     reviews.run(row, CLINICAL, "user-a", mode="link")
     assert post()["assessment"]["overall"] == "stale"
+    assert post()["assessment"]["sources"][1]["coverage"] == dict(status="stale", fields={})
     refresh = post("revalidate", token=post()["previews"]["revalidate"]["token"])
     # A narrower population disqualifies the duration before a second opinion is requested.
     assert refresh["attempts"] == 1 and refresh["reused"] == 1
@@ -168,9 +176,54 @@ def test_combination_scope_conflicts_and_invalidation(clinical):
     post("review", url=CLINICAL)
     a = post()["assessment"]
     assert a["overall"] == "conflict"
+    assert a["sources"][1]["coverage"] == dict(status="conflict", fields={})
+    assert not a["sources"][0]["coverage"]["fields"]
     damage = a["checks"]["description"]["claims"][1]
     assert damage["conflicts"] and damage["support"]
     assert post("statuses")["combined"][row["id"]] == "partial"
+
+
+def test_single_article_and_unreviewed_reference(clinical):
+    row, state, post = clinical
+    row["description"] = "Kidney damage or reduced kidney function."
+    post("review")
+    a = post()["assessment"]
+    assert a["overall"] == "verified" and a["contributing"] == 1
+    assert a["sources"][0]["coverage"] == dict(status="full", fields={})
+    row["references"].append(CLINICAL)
+    assert post()["assessment"]["sources"][1]["coverage"] == dict(status="none", fields={})
+    assert len(state["calls"]) == 1
+
+
+def test_links_follow_unique_current_references_and_draft_order(clinical):
+    row, state, post = clinical
+    other = CLINICAL + "-other"
+    state["pages"][other] = CRITERIA
+    first = row["references"][0]
+    row["references"].extend([CLINICAL, other])
+    for url in row["references"]:
+        post("review", url=url)
+    a = post()["assessment"]
+    assert a["sources"][0]["coverage"]["fields"]["description"]["elsewhere"] == {"C01": [2, 3]}
+    row["references"] = [other, first, CLINICAL]
+    a = post()["assessment"]
+    assert a["sources"][1]["coverage"]["fields"]["description"]["elsewhere"] == {"C01": [1, 3]}
+    row["references"] = [first]
+    assert post()["assessment"]["sources"][0]["coverage"] == dict(status="partial", fields={})
+    assert len(state["calls"]) == 3
+
+
+def test_incomplete_reference_cannot_resolve_a_gap_in_another_card(clinical):
+    row, _, post = clinical
+    post("review")
+    row["references"].append(CLINICAL)
+    rid = post("review", url=CLINICAL)["result"]["id"]
+    with reviews.database() as db:
+        db.execute("UPDATE reviews SET outcome=json_set(outcome,'$.problems.category','Invalid passage') WHERE id=?", (rid,))
+    a = post()["assessment"]
+    assert a["overall"] == "technical"
+    assert a["sources"][1]["coverage"] == dict(status="incomplete", fields={})
+    assert not a["sources"][0]["coverage"]["fields"]
 
 
 def test_search_and_approval_are_separate_from_publication(clinical):
@@ -185,6 +238,7 @@ def test_search_and_approval_are_separate_from_publication(clinical):
     assert proposal["url"] == CLINICAL and proposal["publisher"] == "NIDDK" and proposal["source_date"] == "2016-10"
     assert set(state["fetched"]) == {row["references"][0], INDEX, CLINICAL}
     assert post()["assessment"]["overall"] == "partial"
+    assert post()["assessment"]["sources"][0]["coverage"] == dict(status="partial", fields={})
     assert post("discover", token=token)["attempts"] == 0
     post("add_candidate", 409, id=proposal["id"], record=dict(row, description="Edited"))
     post("add_candidate", 409, id=123456)
@@ -232,6 +286,8 @@ def test_foreign_citation_cannot_complete_a_combined_review(clinical):
     check = post()["assessment"]
     assert check["overall"] == "partial"
     assert check["sources"][1]["excluded"] and check["unresolved"][0]["claim"] == "Lasting"
+    assert check["sources"][1]["coverage"]["status"] == "excluded"
+    assert not check["sources"][0]["coverage"]["fields"]
 
 
 def test_search_scope_privacy_and_rejection(clinical):

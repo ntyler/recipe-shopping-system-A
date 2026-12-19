@@ -2,7 +2,7 @@
 const combinedLabels={verified:"Verified",partial:"Partially verified",conflict:"Conflicting information",
     insufficient:"Insufficient evidence",technical:"Check incomplete",stale:"Review out of date",none:"Not reviewed"};
 
-function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,update}) {
+function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,update,dirty}) {
     const panel=dialog.querySelector("[data-combined]");
     const esc=escapeHtml, attr=escapeAttribute;
     const options=()=>({record:current(),revision:data.revision,draft_key:current().draftKey});
@@ -19,7 +19,7 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             const src=assessment.sources[index];
             const opposing=claim.conflicts.includes(link);
             const values=[...new Set(link.duration_evidence.map(d=>d.original))];
-            return `<details class="hc-citation"><summary>${opposing?"Conflicts · ":""}Source ${index+1} · ${esc(src.publisher)} · ${esc(link.passage_ids.join(", "))}
+            return `<details class="hc-citation" data-source="${index+1}"><summary>${opposing?"Conflicts · ":""}Source ${index+1} · ${esc(src.publisher)} · ${esc(link.passage_ids.join(", "))}
                 ${values.length?" · "+esc(values.join(", ")):""}</summary>
                 ${link.verified_by==="backend"?"<p>Duration verified independently from the source text.</p>":""}
                 ${original(src.destination,src.title)}
@@ -42,42 +42,50 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             <div>Evidence for ${esc(p.resolves.map(c=>"“"+c.claim+"” ("+checks[c.field]+")").join(", "))}</div>
             ${(p.duration_evidence || []).map(d=>`<small>Duration verified independently. The article links
                 “${esc(d.original)}” to “${esc(d.finding)}” (${esc(d.passage_ids.join(", "))}).</small>`).join("")}
-            <details><summary>View supporting passages</summary>${passages(p.passages)}</details>
+            <details><summary>Review Suggested Reference</summary>${passages(p.passages)}</details>
             <div class="hc-actions"><button type="button" class="hc-ai" data-combined-action="add_candidate">Add to Draft &amp; Validate</button>
             <button type="button" data-combined-action="dismiss_candidate">Dismiss</button></div>
         </article>`;
     }
 
     function render({assessment:a,proposals,configured},message) {
-        const state=a.overall, gaps=a.unresolved.length;
+        const state=a.overall, verified=state==="verified";
         const outOfDate=state==="stale" && !a.contributing;
         const failures=a.sources.flatMap((s,i)=>Object.keys(s.failed_checks || {}).map(field=>
             `Source ${i+1} · ${checks[field]} check incomplete`));
         const warnings={stale:"Revalidate to check the current draft. Earlier results are still in review history.",technical:"Use Revalidate with AI to retry incomplete checks.",
-            conflict:"Compare the opposing passages before editing.",insufficient:"More specific evidence is needed."};
-        const canSearch=gaps && ["partial","insufficient"].includes(state) && a.sources.length<6 && !proposals.length;
+            conflict:"Compare the opposing passages before editing."};
+        const missing=a.unresolved.filter(g=>!suggestionFor(g.field,g.claim_id));
+        const needsEvidence=missing.length>0 && ["partial","insufficient"].includes(state);
+        const needsDuration=missing.some(g=>a.checks[g.field].claims.some(c=>c.claim_id===g.claim_id && c.needs_duration));
+        const canSearch=needsEvidence && a.sources.length<6 && !proposals.length;
         const details=Object.keys(checks).map(field=>[field,a.checks[field]]).sort(([,x],[,y])=>Number(x.status==="supported")-Number(y.status==="supported"))
             .map(([field,v])=>`<details data-combined-field="${attr(field)}" ${v.status!=="supported" && v.claims.length?"open":""}>
                 <summary><span data-state="${v.status}">${({supported:"✓ Verified",conflict:"Conflicting",indirect:"Partial",
                     unknown:"Unconfirmed",not_applicable:"Not applicable"})[v.status]}</span>${esc(checks[field])}</summary>
                 ${v.claims.map(c=>claimRow(a,c)).join("")}</details>`).join("");
-        panel.innerHTML=`<div class="hc-summary"><strong>Combined assessment</strong>
-            <strong data-combined-state="${state}" data-state="${state}">${combinedLabels[state]}</strong></div>
+        panel.innerHTML=`<div class="hc-summary"><strong>Combined assessment · ${dirty()?"Unsaved draft":"Saved record"}</strong>
+            <strong data-combined-state="${state}" data-state="${state}">${verified?"✓ Fully Verified":combinedLabels[state]}</strong></div>
             ${state==="none"?"<p>Review the references below to check this condition.</p>":`
-            ${outOfDate?"":`<div class="hc-coverage"><span>${a.supported} of ${a.total} core checks</span>
+            ${verified?`<p class="hc-complete">${a.contributing===1?"One reference supports all required information.":"Together, the references support all required information."} No additional evidence is required.</p>`:""}
+            ${outOfDate?"":`<div class="hc-coverage"><span>${a.supported} of ${a.total} core checks verified</span>
             <span>${a.claims_supported} of ${a.claims_total} claims supported</span>
-            <span>${a.contributing} of ${a.sources.length} sources contributed</span></div>`}
-            ${state==="verified" && a.contributing>1?"<p>Together these sources support every claim. Each reference below shows only what that article confirms.</p>":""}
+            <span>${a.contributing} of ${a.sources.length} ${a.sources.length===1?"reference":"references"} contributing</span></div>`}
+            ${needsEvidence?`<div class="hc-gap"><strong data-state="partial">Additional evidence needed</strong>
+                <div>Unverified ${missing.length===1?"detail":"details"} · ${missing.map(g=>esc(g.claim)).join(", ")}</div>
+                ${needsDuration?"Find a reference that specifies how long the finding persists.":"Check the highlighted details against a more specific reference."}</div>`:""}
             ${failures.map(message=>`<small>${esc(message)}</small>`).join("")}
             ${warnings[state]?`<p>${warnings[state]}</p>`:""}
             ${a.sources.some(s=>s.excluded)?"<p>Some evidence was excluded because its scope or citation could not be confirmed.</p>":""}
             ${a.sources.some(s=>s.truncated)?"<p>Review the full text of truncated references.</p>":""}
             ${a.sources.some(s=>s.state==="none")?"<p>Unreviewed sources are excluded.</p>":""}
             ${outOfDate?"":`<div class="hc-combined-fields">${details}</div>`}
-            ${proposals.length?`<p class="hc-found">Supporting evidence found for ${gaps===1?"the remaining claim":"unconfirmed claims"}. Review the suggested reference before adding it.</p>`:""}
+            ${proposals.length?`<div class="hc-found"><strong>Supporting reference available</strong>
+                <div>Review the suggested evidence below. It counts only after you add the reference to this draft.</div></div>`:""}
             ${proposals.map(proposal).join("")}
             <div class="hc-actions">
             ${canSearch && configured?'<button type="button" class="hc-ai" data-combined-action="discover">Find Supporting References</button>':""}
+            ${needsEvidence && a.sources.length<6?'<button type="button" data-combined-action="add">Add Reference</button>':""}
             <button type="button" data-combined-action="revalidate">Revalidate with AI</button></div>
             ${canSearch && !configured?'<small>Reference search is not configured. Use Add Reference to enter a trusted link.</small>':""}`}
             <p role="status">${esc(message || "")}</p>`;
@@ -108,62 +116,59 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
         if (key!==signature()) {
             ++serial;
             busy=false;
+            response=null;
             key=signature();
             panel.hidden=true;
+            panel.replaceChildren();
             clearTimeout(timer);
             timer=setTimeout(()=>{if (dialog.open) load();},300);
         }
         for (const button of panel.querySelectorAll("button")) button.disabled=running || busy;
-        for (const link of dialog.querySelectorAll("[data-gap-link]")) {
-            const target=panel.hidden || running || busy ? null : gapTarget(link);
-            link.hidden=!target;
-            if (target && link.textContent!==target.label) link.textContent=target.label;
-        }
-        for (const next of dialog.querySelectorAll("[data-next-step]")) {
-            const gaps=next.parentElement.querySelectorAll("[data-gap-link]");
-            next.hidden=gaps.length>0 && [...gaps].every(link=>!link.hidden);
-        }
     }
 
-    // A gap in one article can already be covered by a different reference in the draft.
-    function gapTarget(link) {
-        const field=link.closest("[data-finding]").dataset.finding;
-        const a=response?.assessment;
-        const claim=a?.checks[field]?.claims.find(c=>c.claim===link.dataset.gapLink);
-        if (!claim || a.overall==="stale") return null;
-        if (claim.status==="supported") {
-            const index=a.sources.findIndex(s=>s.reference_id===claim.support[0].reference_id);
-            const group=panel.querySelector(`[data-combined-field="${field}"]`);
-            const details=group.querySelector(`[data-claim-id="${claim.claim_id}"] .hc-citation`);
-            return {label:`Supported by source ${index+1}`,group,details};
-        }
-        const suggestion=response.proposals.find(p=>p.resolves.some(g=>g.field===field && g.claim_id===claim.claim_id));
-        if (suggestion) return {label:"View suggested reference",
-            details:panel.querySelector(`[data-candidate="${suggestion.id}"] details`)};
-        const search=panel.querySelector('[data-combined-action="discover"]');
-        if (claim.status==="unknown" && search) return {label:"Find supporting references",search};
-        return null;
+    // Streamed article results and the combined assessment can arrive in either order.
+    function coverage(result) {
+        if (panel.hidden || !response || !result || result.stale) return;
+        return response.assessment.sources.find(s=>s.review_id===result.id && s.source_hash===result.source_hash &&
+            s.url===result.source_url && s.destination===result.destination)?.coverage;
+    }
+
+    function suggestionFor(field,id) {
+        return response.proposals.find(p=>p.resolves.some(g=>g.field===field && g.claim_id===id));
+    }
+
+    function gapActions(field,id,text,numbers) {
+        if (!response || !id) return "";
+        const button=(label,target)=>`<button type="button" data-gap-link="${attr(text)}" data-target-claim="${attr(id)}" ${target}>${label}</button>`;
+        if (numbers?.length) return numbers.map(n=>button(`View Source ${n} ↗`,`data-target-source="${n}"`)).join("");
+        const unresolved=response.assessment.unresolved.some(g=>g.field===field && g.claim_id===id && g.claim===text);
+        if (!unresolved) return "";
+        const p=suggestionFor(field,id);
+        if (p) return button("Review Suggested Reference",`data-target-candidate="${p.id}"`);
+        return panel.querySelector('[data-combined-action="discover"]')?button("Find supporting references","data-find"):"";
     }
 
     dialog.addEventListener("click",event=>{
         const link=event.target.closest("[data-gap-link]");
-        if (!link || link.hidden || busy || panel.hidden || key!==signature()) return;
-        const target=gapTarget(link);
-        if (target?.search) {
-            target.search.scrollIntoView({block:"center"});
-            target.search.click();
-        } else if (target?.details) {
-            if (target.group) target.group.open=true;
-            target.details.open=true;
-            target.details.querySelector("summary").focus({preventScroll:true});
-            (target.details.closest("[data-candidate]") || target.details).scrollIntoView({block:"center"});
-        }
+        if (!link || !response || busy || panel.hidden || key!==signature()) return;
+        if (link.hasAttribute("data-find")) return panel.querySelector('[data-combined-action="discover"]')?.click();
+        const {targetClaim,targetSource,targetCandidate}=link.dataset;
+        const field=link.closest("[data-finding]").dataset.finding;
+        const group=panel.querySelector(`[data-combined-field="${field}"]`);
+        const details=targetCandidate?panel.querySelector(`[data-candidate="${targetCandidate}"] details`):
+            group?.querySelector(`[data-claim-id="${CSS.escape(targetClaim)}"] .hc-citation[data-source="${targetSource}"]`);
+        if (!details) return;
+        if (targetSource) group.open=true;
+        details.open=true;
+        details.querySelector("summary").focus({preventScroll:true});
+        (details.closest("[data-candidate]") || details).scrollIntoView({block:"nearest"});
     });
 
     panel.addEventListener("click",async e=>{
         const button=e.target.closest("[data-combined-action]");
         if (!button || busy || !response || button.disabled || key!==signature()) return;
         const action=button.dataset.combinedAction;
+        if (action==="add") return dialog.querySelector("[data-add-ref]").click();
         const preview=response.previews[action];
         if (preview) {
             const pricing=preview.cost==null?"Pricing unavailable.":`Estimated first pass $${preview.cost.toFixed(4)}. Retries may cost more.`;
@@ -213,7 +218,7 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             if (dialog.open) update();
         }
     });
-    return {load,sync,running:()=>busy,reset(){
+    return {load,sync,coverage,gapActions,running:()=>busy,reset(){
         ++serial;
         busy=false;
         response=null;

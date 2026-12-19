@@ -18,6 +18,7 @@
     const matchesReview=(row,code)=>Object.hasOwn(combinedLabels,code) ? data.combined?.[row.id]===code :
         reviewEntries(row).some(entry=>entry.flags.includes(code));
     function reviewLabel(row) {
+        if (row===draft && dirty()) return '<button type="button" class="hc-review-label" data-open-combined>Draft · View assessment</button>';
         const state=data.combined?.[row.id];
         if (state && state!=="none") return '<button type="button" class="hc-review-label" data-open-combined data-state="'+
             attr(state)+'" aria-label="Combined assessment for '+attr(row.name)+' · '+attr(combinedLabels[state])+'">'+
@@ -44,7 +45,7 @@
             if (field("review").value && !find('dialog[open]') && !busy && !dirty() && !popupAnchor &&
                 !body.contains(document.activeElement) && !namesPanel.matches(":popover-open")) render();
             else for (const row of body.rows) {
-                const entry=existing(row.dataset.id);
+                const entry=row===editing && draft?draft:existing(row.dataset.id);
                 if (entry) row.querySelector("[data-table-review]").innerHTML=reviewLabel(entry);
             }
         } catch { notify("Reload the library to see updated review statuses."); }
@@ -393,6 +394,11 @@
         const failure=changed && validate();
         find("[data-error]").textContent="";
         editing.classList.toggle("hc-editing",changed);
+        const status=editing.querySelector("[data-table-review]");
+        if (status.dataset.draft!==String(changed)) {
+            status.dataset.draft=String(changed);
+            status.innerHTML=reviewLabel(draft);
+        }
         const actions=editing.querySelector("[data-row-tools]");
         if (!changed) actions.replaceChildren();
         else {
@@ -519,7 +525,7 @@
     const compact=window.matchMedia("(max-width: 860px)");
     const tabs=[...dialog.querySelectorAll("[data-tab]")];
     const refs=createConditionReferences(dialog,{trusted,validText,today,refresh:refreshDetails});
-    const reviews=createConditionReviews(dialog,{refs,data,current:()=>draft,refresh:refreshDetails,
+    const reviews=createConditionReviews(dialog,{refs,data,current:()=>draft,refresh:refreshDetails,dirty,
         redrawTags:name=>inside(`[data-field="${name}"]`).innerHTML=tags(draft,name)});
     let openingDraft, openingSnapshot, activeTab, backdropDown, registryChanged;
     bindChoices(dialog);

@@ -20,7 +20,20 @@ Administrators can open **Settings → Master Data Management → Health Conditi
 
 Select a status in the References column to open the combined assessment. Expand any check to see its claims and the supporting or conflicting passages from each source. The reference count still opens the individual reference editor. The status filter includes combined results, and metadata, overdue and administrator filters still use the individual references.
 
-**Unconfirmed here** applies to the open article. Choose **View suggested reference** to inspect a pending source, or **Supported by source 2** to jump to the evidence in another attached article. **Find supporting references** opens the same search confirmation as the combined assessment. For a partially supported field, extra passages that do not establish a confirmed claim appear under **Additional context**.
+**Fully Verified** means the attached references together cover all required content. The heading identifies the saved record or the unsaved draft. The table labels pending edits as a draft until you save the row. Administrator review dates and suggested metadata changes remain separate.
+
+| Display | Meaning |
+| --- | --- |
+| Fully supporting reference | This article establishes all required claims on its own. |
+| Contributing evidence | This article supports some claims and other attached articles cover the rest. |
+| Verified across references | The field is complete using evidence from the attached articles. |
+| Verified elsewhere | Another attached article confirms this claim. Choose **View Source 2** or another numbered source to open its citation. |
+| Partially supporting reference | This article provides evidence and the combined review still has open checks. |
+| No supporting evidence | The article supplies no usable evidence for this record. |
+
+Open **Reference coverage details** to compare the claims supported here with those confirmed elsewhere. The original article findings remain in **Review history**. Removing a source recalculates coverage and restores any unresolved warnings.
+
+**Additional evidence needed** lists outstanding details. **Find supporting references** opens the search confirmation. Choose **Review Suggested Reference** to inspect a proposal. It counts only after **Add to Draft & Validate** succeeds. **Apply Changes** updates the table draft, and **Save** publishes the row.
 
 - The server rebuilds the assessment from attached references on each request. Reading it does not fetch articles or call the model. The assessment covers condition relevance, name, description and category. Every required claim needs support. A partially reviewed article can contribute individual claims. Silence in another article leaves that support intact. Explicit contradictions take priority.
 - Each citation belongs to a single review, article fingerprint and passage position. Duplicate destinations contribute once. The server excludes stale reviews and checks for narrower population or stage qualifiers. Some qualifiers or unfamiliar phrases can still require human review. Administrator dates, optional enhancements and missing source metadata remain separate from the content decision.

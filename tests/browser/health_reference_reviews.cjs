@@ -32,7 +32,8 @@ const base=process.argv[2];
         await row.locator("[data-details=references]").click();
         await button("review-one").click();
         await button("retry-content").waitFor();
-        assert.match(await button("report").innerText(),/Partially reviewed/);
+        await modal.locator('[data-combined-state="technical"]').waitFor();
+        assert.match(await button("report").innerText(),/Validation incomplete/);
         assert.equal(await modal.locator("[data-select-change]:checked").count(),3);
         assert.equal(await field("publisher").inputValue(),"");
         assert.deepEqual(await modal.locator(".hc-metadata [data-proposed]").evaluateAll(nodes=>nodes.map(n=>n.value)),
@@ -48,7 +49,7 @@ const base=process.argv[2];
         assert.ok(await button("accept").isEnabled());
         const validation=modal.locator(".hc-validation");
         assert.match(await button("report").innerText(),/3 of 4 core checks supported/);
-        assert.match(await validation.innerText(),/Partially verified/);
+        assert.match(await validation.innerText(),/Validation incomplete/);
         assert.equal(await modal.locator(".hc-diagnostics[open]").count(),0);
         await validation.evaluate(e=>e.scrollIntoView({block:"center"}));
         await shot("desktop");

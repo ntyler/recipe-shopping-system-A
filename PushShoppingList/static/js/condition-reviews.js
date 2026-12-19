@@ -31,7 +31,7 @@ const healthReviewLabels = {
     pending:"Review in progress",none:"Not reviewed",metadata:"Metadata only",checked:"Source checked"
 };
 
-function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
+function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dirty}) {
     const esc=escapeHtml, attr=escapeAttribute;
     const all=dialog.querySelector("[data-review-all]");
     const fieldNames={title:"Reference title",publisher:"Publisher",source_date:"Source last reviewed",
@@ -42,7 +42,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         unverified:"Check incomplete",skipped:"Not evaluated"};
     const limits={title:160,publisher:100,source_date:10,notes:400,dietary:400,description:240,aliases:80,abbreviations:80,category:60};
     const state=new WeakMap();
-    const combined=createCombinedReview(dialog,{refs,current,data,refresh,request,checks,update});
+    const combined=createCombinedReview(dialog,{refs,current,data,refresh,request,checks,update,dirty});
     const currentValue=(card,field)=>refs.read(card)[field] ?? current()[field];
     const signature=card=>{
         const row=current();
@@ -68,10 +68,15 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         }
         all.disabled=busy || !refs.cards().length;
         combined.sync(busy);
+        for (const card of refs.cards()) {
+            const item=state.get(card);
+            if (item?.result && !item.stale) syncCoverage(card,item);
+        }
+        for (const link of dialog.querySelectorAll("[data-gap-link]")) link.disabled=busy;
     }
     const metadataFields=["title","publisher","source_date"];
-    const contentLabels={supported:"Verified",partial:"Partially verified",failed:"Check incomplete",
-        unavailable:"AI unavailable",conflict:"Conflicting information",insufficient:"Insufficient evidence",unverified:"Check incomplete",
+    const contentLabels={supported:"Verified",partial:"Partially verified",failed:"Validation incomplete",
+        unavailable:"AI unavailable",conflict:"Conflicting information",insufficient:"No supporting evidence",unverified:"Validation incomplete",
         attention:"Needs administrator review",pending:"Checking…",skipped:"Not evaluated"};
     const statusLabels={partial:"Partially reviewed",ai:"Reviewed by AI",metadata:"Metadata only",pending:"Review in progress",
         attention:"Needs review",unavailable:"Unavailable",blocked:"Blocked",broken:"Broken link",duplicate:"Duplicate source"};
@@ -86,26 +91,39 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         partial_support:"Partial support",contradiction:"Contradiction",
         insufficient_evidence:"Insufficient evidence",not_applicable:"Not applicable"
     };
-    function findingDetails(check,live=false) {
+    function findingDetails(check,field,coverage) {
         if (!check) return "";
         const type=evidenceTypes[check.evidence_type];
         const supported=check.supported_claims || [], gaps=check.unsupported_claims || [];
         const conflicts=check.conflicting_claims || [];
         const total=supported.length+gaps.length+conflicts.length;
         const durations=supported.flatMap(c=>c.duration_evidence || []);
-        const claimRow=(state,label,claim,ids=[])=>`<div class="hc-claim"><strong data-claim="${state}">${label}</strong>
-            <span>${esc(claim)}</span>${live && state==="indirect"?
-                `<button type="button" data-gap-link="${attr(claim)}" hidden></button>`:`<small>${esc(ids.join(", "))}</small>`}</div>`;
+        const claimRow=(state,label,claim,ids=[],buttons="")=>`<div class="hc-claim"><strong data-claim="${state}">${label}</strong>
+            <span>${esc(claim)}</span>${buttons?`<div class="hc-gap-links">${buttons}</div>`:`<small>${esc(ids.join(", "))}</small>`}</div>`;
+        const covered=[], remaining=[];
+        const gapRows=gaps.map((claim,i)=>{
+            const id=check.unsupported_claim_ids?.[i], numbers=coverage?.elsewhere[id];
+            (numbers?covered:remaining).push(claim);
+            const buttons=field?combined.gapActions(field,id,claim,numbers):"";
+            return numbers?claimRow("supported","✓ Verified elsewhere",claim,[],buttons):
+                claimRow("indirect","Unconfirmed here",claim,[],buttons);
+        }).join("");
+        const limitation=covered.length?`<details class="hc-limitations"><summary>Reference coverage details</summary>
+            <div>${supported.length?"This article supports · "+esc(supported.map(c=>c.claim).join(", ")):"This article does not directly establish this field."}</div>
+            <div>Confirmed by other references · ${esc(covered.join(", "))}</div>
+            ${remaining.length?`<div>Still unconfirmed · ${esc(remaining.join(", "))}</div>`:""}
+        </details>`:"";
         return `<div class="hc-finding-details">
-            ${type?`<small>Evidence · ${esc(type)}</small>`:""}
-            ${total>1 && check.status==="supported" ? `<strong>All ${total} claims are supported.</strong>`
+            ${type && !covered.length?`<small>Evidence · ${esc(type)}</small>`:""}
+            ${covered.length?limitation:total>1 && check.status==="supported" ? `<strong>All ${total} claims are supported.</strong>`
                 : check.explanation?`<div>${esc(check.explanation)}</div>`:""}
             ${total>1?supported.map(c=>claimRow("supported","✓ Supported",c.claim,c.passage_ids)).join(""):""}
             ${supported.some(c=>c.verified_by==="backend")?'<strong data-state="supported">Duration verified independently from the source text.</strong>':""}
             ${durations.map(d=>`<small>Duration · ${esc(d.finding)} · ${esc(d.original)} (${esc(d.passage_ids.join(", "))})</small>`).join("")}
             ${conflicts.map(c=>claimRow("conflict","× Conflicting",c.claim,c.passage_ids)).join("")}
-            ${gaps.map(c=>claimRow("indirect","Unconfirmed here",c)).join("")}
-            ${check.recommended_action?`<div data-next-step><strong>Next step</strong> · ${esc(check.recommended_action)}</div>`:""}
+            ${gapRows}
+            ${check.recommended_action && !coverage?.complete?`<div data-next-step><strong>Next step</strong> · ${covered.length?
+                "Find evidence for "+esc(remaining.join(", "))+".":esc(check.recommended_action)}</div>`:""}
         </div>`;
     }
     function evidence(result,item) {
@@ -229,7 +247,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         if (!item?.value) return false;
         return item.state==="verified" || currentValue(card,field)===item.value;
     }
-    function overview(card,result) {
+    function overview(card,result,coverage) {
         if (result.status==="pending") return "";
         const items=result.suggestions || [], findings=result.checks || {};
         const summary=result.summary, counts=summary?.core;
@@ -243,11 +261,13 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             const available=summary?.metadata_available ?? metadataFields.filter(k=>result.metadata[k]?.value).length;
             pieces.push(verified===3?"✓ Reference metadata verified":available+" of 3 metadata fields available");
         }
-        if (result.content_status!=="skipped") {
+        const shared=coverage?.status==="contributing";
+        const linked=Object.keys(coverage?.fields || {}).length>0;
+        if (result.content_status!=="skipped" && !shared) {
             const total=summary?.total ?? Object.keys(checks).length;
             pieces.push((count===total?"✓ ":"")+count+" of "+total+" core checks supported");
-            if (counts?.indirect) pieces.push(counts.indirect+" indirectly supported");
-            if (counts?.unknown) pieces.push(counts.unknown+" with insufficient evidence");
+            if (counts?.indirect && !linked) pieces.push(counts.indirect+" indirectly supported");
+            if (counts?.unknown && !linked) pieces.push(counts.unknown+" with insufficient evidence");
             if (counts?.not_applicable) pieces.push(counts.not_applicable+" not applicable");
             if (counts?.conflict) pieces.push(counts.conflict+" conflicting");
             if (summary?.technical) pieces.push(summary.technical+" technical issue"+(summary.technical===1?"":"s"));
@@ -258,7 +278,8 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         if (result.handled?.length) pieces.push(result.handled.length+" previous decision"+(result.handled.length===1?"":"s")+" retained");
         return `<div class="hc-overview">${pieces.map(text=>`<span>${esc(text)}</span>`).join("")}</div>
             ${result.reused?"<small>Article and draft unchanged. Previous decisions retained. Run a fresh review to reconsider them.</small>":""}
-            ${summary?.action?`<p class="hc-next-step">${esc(summary.action)}</p>`:""}
+            ${shared?'<p class="hc-next-step">This article supports part of the condition information. Other attached references confirm the remaining details.</p>':
+                summary?.action && !linked?`<p class="hc-next-step">${esc(summary.action)}</p>`:""}
             ${enhancements && !result.decision?'<button type="button" data-enhancements>Review enhancements</button>':""}`;
     }
     function metadataPanel(card,result) {
@@ -293,7 +314,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             return `<details data-finding="${key}"${expanded?" open":""}><summary>${title}
                 <span data-state="${state}">${verdicts[state]}</span></summary>
                 <div>Current · ${esc(value || "Blank")}</div>
-                ${findingDetails(check,true)}
+                ${findingDetails(check,key)}
                 ${problem?`<p>${esc(problem)}</p>`:""}
                 ${check?.passage_ids?.length?`<strong>${state==="conflict"?"Cited passages":"Supporting passages"}</strong>`:""}
                 ${check?evidence(result,check):""}
@@ -332,6 +353,42 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
                 </div>`}
         </div>`;
     }
+    const coverageLabels={
+        full:["supported","✓ Fully supporting reference"],
+        contributing:["supported","✓ Contributing evidence"],
+        partial:["partial","Partially supporting reference"],
+        insufficient:["unknown","No supporting evidence"],
+        conflict:["conflict","Conflicting information"],
+        incomplete:["unverified","Validation incomplete"],
+        excluded:["attention","Evidence requires review"]
+    };
+    // Refresh presentation only. Never replace the form, selected proposals, or history.
+    function syncCoverage(card,item) {
+        const {result}=item, view=combined.coverage(result);
+        if (item.coverage===view) return;
+        item.coverage=view;
+        const panel=report(card), label=coverageLabels[view?.status];
+        const content=panel.querySelector(".hc-validation > .hc-summary > span");
+        if (!content) return;
+        const heading=panel.querySelector(".hc-review-label");
+        const ancillary=["enhanced","attention","update"].includes(result.overall);
+        if (!ancillary) {
+            heading.dataset.state=label?.[0] || result.overall || result.status;
+            heading.textContent=label?.[1] || reviewLabel(result);
+        }
+        content.dataset.state=label?.[0] || result.content_status;
+        content.textContent=label?.[1] || contentLabels[result.content_status];
+        panel.querySelector("[data-overview]").innerHTML=overview(card,result,view);
+        for (const details of panel.querySelectorAll("[data-finding]")) {
+            const key=details.dataset.finding, check=result.checks?.[key];
+            if (!check?.unsupported_claims?.length) continue;
+            const field=view?.fields[key];
+            const badge=details.querySelector("summary span");
+            badge.dataset.state=field?.complete?"supported":check.status;
+            badge.textContent=field?.complete?"Verified across references":verdicts[check.status];
+            details.querySelector(".hc-finding-details").outerHTML=findingDetails(check,key,field);
+        }
+    }
     function selection(card) {
         const panel=report(card), accept=panel.querySelector("[data-accept]");
         if (!accept) return;
@@ -361,12 +418,12 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         if (result?.stale || item.stale) {
             html="This review is out of date. Review the current article again before applying suggestions.";
         } else if (result && (!result.accessible || result.source_status==="duplicate")) {
-            html=`<strong class="hc-issue">${esc(reviewLabel(result))} · ${esc(result.error || "Check this reference.")}</strong>`;
+            html=`<strong class="hc-issue">${result.source_status==="duplicate"?"Duplicate source":"Reference unavailable"} · ${esc(result.error || "Check this reference.")}</strong>`;
         } else if (result) {
             const pending=result.status==="pending";
             html=`<div class="hc-summary"><strong class="hc-review-label" data-state="${attr(result.overall || result.status)}">${esc(reviewLabel(result))}</strong>
                 <a target="_blank" rel="noopener noreferrer" href="${attr(result.destination)}">Source accessible ↗</a></div>
-                ${overview(card,result)}
+                <div data-overview>${overview(card,result)}</div>
                 ${result.changed?"<strong>Source content changed since the previous review.</strong>":""}
                 ${result.retained?`<small>Includes pending ${esc(result.retained.stage)} suggestions from ${esc(time(result.retained.at))}.</small>`:""}
                 <div data-comparison>${metadataPanel(card,result)}${contentPanel(card,result)}
@@ -407,6 +464,8 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         const focus=document.activeElement, key=focus?.closest("[data-field-key]")?.dataset.fieldKey;
         const restore=item.pending && key && panel.contains(focus);
         panel.replaceChildren(template.content);
+        item.coverage=undefined;
+        syncCoverage(card,item);
         if (restore) {
             const input=panel.querySelector(`[data-field-key="${key}"] ${focus.matches("[data-proposed]")?"[data-proposed]":"[data-select-change]"}`);
             input?.focus({preventScroll:true});
