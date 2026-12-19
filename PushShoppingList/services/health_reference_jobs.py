@@ -225,6 +225,7 @@ def start(actor, tasks, scheduled=False):
     if data["mode"] == "restrictions":
         origin = tasks[0].get("origin")
         data.update(general=origin in ("general","general_check"), checking=origin == "general_check", classify=origin == "classify",
+                    auto_approve_ai=tasks[0].get("options", {}).get("auto_approve_ai", False),
                     calls=0, max_calls=sum(t["calls"] for t in tasks), reserved=0,
                     results=[], tokens=0, usage_cost=None, model=tasks[0]["model"])
     if data["mode"] == "resolve":

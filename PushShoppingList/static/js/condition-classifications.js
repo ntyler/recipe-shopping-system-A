@@ -14,7 +14,8 @@ function createRestrictionClassifications({page,data,request,repaint,foodBatch,l
         changes:["Suggested changes",row=>open().filter(p=>p.condition===row.id).length],
         approval:["Pending approval",row=>data.food.queue.filter(p=>p.condition===row.id && p.eligible && !p.approved_draft).length],
         verified:["Verified",row=>activeLinks(row).filter(l=>l.status==="Verified").length],
-        ai:["AI unverified",row=>activeLinks(row).filter(l=>l.origin==="general" && l.status!=="Verified").length]
+        ai_approved:["AI approved",row=>activeLinks(row).filter(l=>l.ai_approved).length],
+        ai:["AI without approval",row=>activeLinks(row).filter(l=>l.origin==="general" && !l.ai_approved && l.status!=="Verified").length]
     };
     function count(row,key) {
         return cards[key][1]?.(row) ?? activeLinks(row).filter(l=>l.type===key).length;

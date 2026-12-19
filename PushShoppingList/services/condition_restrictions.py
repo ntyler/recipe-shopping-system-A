@@ -217,10 +217,12 @@ def _legacy_overlap(p):
 
 
 def catalog(rows, food, actor=None):
+    from PushShoppingList.services import condition_general_ai
     from PushShoppingList.services.condition_dietary_evidence import clean_name, review_option, EVIDENCE_VERSION
     sources = _sources(rows, food)
     groups = _group(food, rows, sources)
     items, queue, history = {}, [], []
+    ai_approved = condition_general_ai.approved_links(rows, food)
     for cid, row in rows.items():
         items[cid] = []
         for link in links(food, cid):
@@ -231,6 +233,7 @@ def catalog(rows, food, actor=None):
             if checked and status == UNREVIEWED:
                 status = MISSING
             items[cid].append(dict(link, type=link.get("type") or "", status=status,
+                                   ai_approved=status == condition_general_ai.LABEL and (cid, link["id"]) in ai_approved,
                                    last_reviewed=link["last_reviewed"] or checked))
     seen = set()
     for p in sorted(food.get("proposals", {}).values(), key=lambda x: (not x.get("draft_by"), x["verdict"] != WAITING)):
@@ -287,7 +290,6 @@ def catalog(rows, food, actor=None):
                           can_draft=allowed and not draft, can_resolve=allowed and status == MISSING,
                           review_option=alternative, rechecked=p.get("recheck_version") == EVIDENCE_VERSION,
                           can_recheck=valid and status in (WAITING, MISSING) and not preserved and not p.get("approved_at")))
-    from PushShoppingList.services import condition_general_ai
     condition_general_ai.project(rows, food, actor, queue, history)
     view = dict(revision=library.revision(food), definitions=definitions(food), links=items, queue=queue, history=history)
     if actor:

@@ -50,7 +50,8 @@ def _pending(food, actor, cid, rid):
 
 
 def _stamp(row, definition, link):
-    return library.revision([row, definition, link])
+    # AI approval is projected from the decision history, not part of the editable link.
+    return library.revision([row, definition, {k:v for k,v in link.items() if k != "ai_approved"}])
 
 
 def _fields(link):

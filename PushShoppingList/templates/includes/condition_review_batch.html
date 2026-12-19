@@ -52,6 +52,11 @@
             </select>
         </label>
         <div data-select-conditions hidden></div>
+        <fieldset data-ai-approval hidden>
+            <legend>AI approval exception</legend>
+            <label class="hc-check"><input type="checkbox" name="auto_approve_ai" checked>Save endorsed items to the admin library</label>
+            <small>Only an exact endorsement qualifies. Corrections need their own check. Uncertain results and further changes stay in the queue.</small>
+        </fieldset>
         <fieldset data-class-options hidden>
             <legend>Classification options</legend>
             <label class="hc-check"><input type="checkbox" name="preserve_approved" checked>Preserve administrator-approved classifications</label>

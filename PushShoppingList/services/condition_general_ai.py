@@ -1,4 +1,4 @@
-"""Administrator-only food ideas. Model output is never a source or an approval."""
+"""Administrator-only food ideas. AI approval never establishes source verification."""
 import re
 from uuid import uuid4
 
@@ -68,10 +68,14 @@ def _existing(food, cid):
     return reasons
 
 
+def _normalized(term):
+    return " ".join(term.split()).casefold()
+
+
 def _terms(values):
     # A different condition may have saved the same definition first. Preserve meaningful
     # punctuation and word boundaries even though the library's lookup key ignores them.
-    return sorted(" ".join(term.split()).casefold() for term in values)
+    return sorted(_normalized(term) for term in values)
 
 
 def _blocked(p, row, food, existing):
@@ -82,6 +86,8 @@ def _blocked(p, row, food, existing):
     d = foods.by_name(food, p["name"])
     if d and d["archived"]:
         return "This food definition is archived. Restore it before saving."
+    if d and _normalized(d["name"]) != _normalized(p["name"]):
+        return "The shared food name changed. Check the food definition before saving."
     if d and _terms(d["terms"]) != _terms(p["terms"]):
         return "The shared matching terms changed. Check the food definition before saving."
     if len(foods.links(food, p["condition"])) >= 100:
@@ -147,6 +153,61 @@ def store(task, row, output, actor, report):
     return dict(suggestions=report["suggestions"], status="partial" if report["rejected"] else "checked")
 
 
+def _candidate(p):
+    """Send exactly the proposed values on a follow-up, without the first model's rationale."""
+    values = p.get("ai_check", {}).get("revision", p)
+    return dict(name=p["name"], type=values["type"], target=values["target"], explanation=values["explanation"])
+
+
+def _endorsement(p):
+    check = p.get("ai_check", {})
+    if check.get("decision") == "Revise":
+        check = p.get("revision_check", {})
+    return check if check.get("decision") == "Endorse" else None
+
+
+def _checkable(p):
+    # One fresh opinion on a correction. Never chain rewrites until one passes.
+    return not p.get("ai_check") or (p["ai_check"]["decision"] == "Revise" and not p.get("revision_check"))
+
+
+def _can_save(p, action):
+    if action == "approve_ai_all":
+        return bool(_endorsement(p))
+    decision = p.get("ai_check", {}).get("decision")
+    if action == "save_ai_revision":
+        return decision == "Revise" and (not p.get("revision_check") or bool(_endorsement(p)))
+    return action in ("save_ai", "save_ai_all") and decision in (None, "Endorse")
+
+
+def approved_links(rows, food):
+    """Match saved AI decisions to the current condition, definition and exact saved fields.
+
+    Older endorsements use the same saved record. No migration or new calls are needed.
+    """
+    approved = set()
+    links = {(cid, link["id"]):link for cid, group in food.get("links", {}).items() for link in group
+             if link.get("origin") == "general" and link.get("ai_check", {}).get("decision") == "Endorse"}
+    if not links:
+        return approved
+    definitions = {_normalized(d["name"]):d for d in foods.definitions(food).values() if not d["archived"]}
+    for p in food.get("general_suggestions", {}).values():
+        if p.get("closed") != "saved" or not _endorsement(p):
+            continue
+        row = rows.get(p["condition"])
+        d = definitions.get(_normalized(p["name"]))
+        if (not row or not row["active"] or p["topic"] != foods.topic(row)
+                or not d or _terms(p["terms"]) != _terms(d["terms"])):
+            continue
+        key = p["condition"], d["id"]
+        link = links.get(key)
+        values = _candidate(p)
+        if (link and link["ai_check"] == _endorsement(p)
+                and all(link.get(k) == values[k] for k in ("type", "target", "explanation"))):
+            approved.add(key)
+    return approved
+
+
 def project(rows, food, actor, queue, history):
     if not actor:
         return
@@ -158,6 +219,7 @@ def project(rows, food, actor, queue, history):
         p.update(general=True, eligible=False, can_resolve=False, can_recheck=False, can_draft=False,
                  approved_draft=False, draft=False, status=LABEL)
         if p.get("closed"):
+            p["ai_approved"] = p["closed"] == "saved" and bool(_endorsement(p))
             history.append(p)
             continue
         cid = p["condition"]
@@ -167,9 +229,10 @@ def project(rows, food, actor, queue, history):
         reason = _blocked(p, row, food, excluded[cid])
         decision = p.get("ai_check", {}).get("decision")
         p.update(blocked_reason=reason, can_check_ai=not reason and not decision,
-                 can_save_ai=not reason and decision in (None, "Endorse"),
-                 can_approve_ai=not reason and decision == "Endorse",
-                 can_revise_ai=not reason and decision == "Revise")
+                 can_check_revision=not reason and decision == "Revise" and _checkable(p),
+                 can_save_ai=not reason and _can_save(p, "save_ai"),
+                 can_approve_ai=not reason and _can_save(p, "approve_ai_all"),
+                 can_revise_ai=not reason and _can_save(p, "save_ai_revision"))
         queue.append(p)
 
 
@@ -178,8 +241,8 @@ def check_tasks(ids, rows, food, view, model, options):
         raise ValueError("Choose pending general AI suggestions to check.")
     groups = {}
     for p in foods.scoped(view["queue"], ids):
-        if not p.get("can_check_ai"):
-            raise ValueError("Choose only eligible, unchecked general AI suggestions.")
+        if not (p.get("can_check_ai") or p.get("can_check_revision")):
+            raise ValueError("Choose eligible AI suggestions or corrections awaiting a check.")
         groups.setdefault(p["condition"], []).append(p["id"])
     tasks = []
     for cid, group in groups.items():
@@ -195,7 +258,7 @@ def _check_entries(task, row, food, actor):
     existing = _existing(food, row["id"])
     for pid, stamp in task["items"].items():
         p = food.get("general_suggestions", {}).get(pid)
-        if (not p or p["owner"] != actor or p["condition"] != row["id"] or p.get("closed") or p.get("ai_check")
+        if (not p or p["owner"] != actor or p["condition"] != row["id"] or p.get("closed") or not _checkable(p)
                 or library.revision(p) != stamp or _blocked(p, row, food, existing)):
             raise ValueError("A suggestion or food link changed. Refresh the queue before checking again.")
         entries.append(p)
@@ -208,8 +271,7 @@ def check_request(task, row, actor):
         raise ValueError("The condition changed. Refresh the queue.")
     entries = _check_entries(task, row, food, actor)
     return dict(condition=row["name"], type=row["kind"],
-                suggestions=[dict(index=i, name=p["name"], type=p["type"], target=p["target"],
-                                  explanation=p["explanation"]) for i,p in enumerate(entries)])
+                suggestions=[dict(index=i, **_candidate(p)) for i,p in enumerate(entries)])
 
 
 def _checks(output, entries, model):
@@ -247,13 +309,26 @@ def store_checks(task, row, output, actor, report):
         if rows.get(row["id"]) != row:
             raise ValueError("The condition changed during review. Refresh the queue.")
         entries = _check_entries(task, row, food, actor)
-        results = _checks(output, entries, task["model"])
+        results = _checks(output, [_candidate(p) for p in entries], task["model"])
+        decisions = []
+        save = []
         for i, p in enumerate(entries):
             check = results[i]
-            p["ai_check"] = check
-            report["suggestions"].append(dict(name=p["name"], status=CHECK_LABELS[check["decision"]],
-                                              reason=check["reason"], endorsed=check["decision"] == "Endorse"))
+            revised = bool(p.get("ai_check"))
+            p["revision_check" if revised else "ai_check"] = check
+            endorsed = bool(_endorsement(p))
+            label = CHECK_LABELS[check["decision"]]
+            if revised:
+                label = "AI endorsed the correction" if endorsed else "Correction needs individual review"
+            if endorsed and task["options"]["auto_approve_ai"]:
+                save.append(p)
+                label = "AI approved and saved" + (" with correction" if revised else " as written")
+            decisions.append(dict(name=p["name"], status=label, reason=check["reason"],
+                                  endorsed=endorsed, revised=revised))
+        if save:
+            decide(food, rows, save, "approve_ai_all", actor)
         library._write(overrides, categories, kinds, food)
+        report.update(suggestions=decisions, saved=len(save))
     return dict(status="checked", suggestions=report["suggestions"])
 
 
@@ -268,16 +343,16 @@ def decide(food, rows, selected, action, actor):
             continue
         cid = p["condition"]
         reason = _blocked(p, rows.get(cid), food, _existing(food, cid))
-        revise = action == "save_ai_revision"
-        if reason or not entry["can_revise_ai" if revise else "can_save_ai"]:
+        check = p.get("ai_check", {})
+        revise = check.get("decision") == "Revise"
+        if reason or not _can_save(p, action):
             raise ValueError(reason or "Refresh and check the condition's existing restrictions.")
         d = foods.by_name(food, p["name"]) or foods._definition(food, dict(name=p["name"], terms=p["terms"]))
-        values = p["ai_check"]["revision"] if revise else p
-        link = foods._link(dict(id=d["id"], type=values["type"], target=values["target"], explanation=values["explanation"]),
-                           rows[cid], food)
+        link = foods._link(dict(id=d["id"], **_candidate(p)), rows[cid], food)
         link.update(origin="general", model=p["model"])
-        if p.get("ai_check"):
-            link["ai_check"] = {k:p["ai_check"][k] for k in ("model", "decision", "reason", "at")}
+        if check:
+            final = _endorsement(p) or check
+            link["ai_check"] = {k:final[k] for k in ("model", "decision", "reason", "at")}
             p["saved_revision"] = revise
         food.setdefault("links", {}).setdefault(cid, []).append(link)
         p.update(closed="saved", closed_at=foods.now())

@@ -11,6 +11,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     const values=row=>links(row).map(({id,type,target="Ingredient",url,passage,explanation})=>({id,type,target,url,passage,explanation}));
     const pending=id=>data.food.queue.filter(p=>p.condition===id);
     const label=t=>t==="Review"?"Individual consideration":t;
+    const aiLabel="AI approved · Unverified by sources";
+    const linkStatus=l=>l.ai_approved?aiLabel:l.status;
     const types=["Avoid","Limit","Review"];
     const kinds=type=>(types.includes(type)?"":'<option disabled selected value="">Choose a type</option>')+
         types.map(t=>`<option value="${t}" ${t===type?"selected":""}>${label(t)}</option>`).join("");
@@ -74,12 +76,12 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const items=links(row), shown=expanded?items:items.slice(0,2);
         const chips=shown.map(link=>{
             const d=catalog()[link.id], name=d.name+(d.archived?" (archived)":"");
-            const title=[label(link.type)+" · "+name,link.status,d.terms.join(", "),link.classification_reason,link.explanation,
+            const title=[label(link.type)+" · "+name,linkStatus(link),d.terms.join(", "),link.classification_reason,link.explanation,
                 link.ai_check && "AI review · "+link.ai_check.reason,link.url].filter(Boolean).join("\n");
             return `<span class="hc-tag" data-food-type="${attr(link.type)}" title="${attr(title)}">
                 <button type="button" data-food-open="${d.id}" aria-label="${attr(title)}">
-                    <span data-proof="${link.status==="Verified"}" aria-label="${attr(link.status)}">${link.status==="Verified"?"✓":link.origin==="general"?"AI":"?"}</span>
-                    <span>${esc(label(link.type) || "Missing type")} · </span>${esc(name)}</button>
+                    <span data-proof="${link.status==="Verified"}" data-ai-approved="${!!link.ai_approved}" aria-label="${attr(linkStatus(link))}">${link.status==="Verified"?"✓":link.ai_approved?"AI approved":link.origin==="general"?"AI":"?"}</span>
+                    <span>${link.ai_approved?"· ":""}${esc(label(link.type) || "Missing type")} · </span>${esc(name)}</button>
                 <button type="button" data-food-remove="${d.id}" aria-label="Remove restriction ${attr(name)}">×</button></span>`;
         }).join("");
         const ideas=pending(row.id).filter(p=>p.general), proposals=pending(row.id).filter(p=>!p.general), ready=proposals.filter(p=>p.eligible).length;
@@ -293,8 +295,9 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         container.innerHTML=links(row).map(l=>{
             const d=catalog()[l.id];
             const refs=[...new Set([...row.references,l.url].filter(Boolean))].filter(url=>/^https:\/\//i.test(url));
-            return `<details data-food-item="${d.id}"><summary>${esc(d.name)} · ${esc(label(l.type))} · ${esc(l.status)}</summary>
-                <small>${esc(d.terms.join(", "))} · ${l.approved?"Approved":"Not approved"} · ${esc(l.last_reviewed || "No review date")}</small>
+            return `<details data-food-item="${d.id}"><summary>${esc(d.name)} · ${esc(label(l.type))} · ${esc(linkStatus(l))}</summary>
+                <small>${esc(d.terms.join(", "))} · ${l.ai_approved?"Admin library only":l.approved?"Approved":"Not approved"} · ${esc(l.ai_approved?l.ai_check.at.slice(0,10):l.last_reviewed || "No review date")}</small>
+                ${l.ai_approved?`<small data-ai-review>AI check · ${esc(l.ai_check.model)} · ${esc(l.ai_check.reason)}</small>`:""}
                 <label>Restriction type<select data-link="type">${kinds(l.type)}</select></label>
                 <label>Target type<select data-link="target">${targets(l.target)}</select></label>
                 <label>Educational explanation<textarea data-link="explanation" maxlength="400" rows="2">${esc(l.explanation)}</textarea></label>
@@ -313,7 +316,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     function details() {
         const row=draft(), items=pending(row.id);
         panel.innerHTML=`Food Restrictions${chips(row,true)}<div data-food-fields></div>
-            <p>Save your changes before validating. A restriction needs its own supporting passage and approval.</p>
+            <p>Save your changes before validating. Source verification requires a supporting passage and approval. AI approval only applies to the admin library.</p>
             <div class="hc-actions"><button type="button" data-suggest-food ${!row.id || !row.active?"disabled":""}>Suggest Food Restrictions with AI</button>
             <button type="button" data-discover-food ${!row.id || !row.active?"disabled":""}>Find dietary references</button>
             <button type="button" data-validate-food ${!row.active || !links(row).length?"disabled":""}>Revalidate restrictions</button>
@@ -327,6 +330,9 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const card=input.closest("[data-food-item]"), l=editable().find(l=>l.id===card.dataset.foodItem);
         l[input.dataset.link]=input.value;
         l.approved=false;
+        l.ai_approved=false;
+        delete l.ai_check;
+        card.querySelector("[data-ai-review]")?.remove();
         l.status="Additional evidence needed";
         card.querySelector("summary").textContent=catalog()[l.id].name+" · "+label(l.type)+" · "+l.status;
         card.querySelector("small").textContent="Edited draft · Needs review";
@@ -396,6 +402,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     const filters={
         all:["All open",p=>!p.closed],
         ai:["General AI suggestions",p=>p.general && !p.closed],
+        aiSaved:["AI approval history",p=>p.general && p.closed==="saved" && p.ai_approved],
         ready:["Ready to approve",p=>p.eligible],
         flags:["Can change to Individual consideration",p=>p.review_option],
         individual:["Check individually",p=>!p.general && !p.closed && !p.eligible && !p.can_resolve],
@@ -423,13 +430,14 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             ${reason?`disabled title="${attr(reason)}" aria-description="${attr(reason)}"`:""}>${esc(label)}</button>`;
     }
     function aiProposal(p,reason) {
-        const check=p.ai_check, revision=check?.revision;
+        const check=p.ai_check, revision=check?.revision, second=p.revision_check;
+        const pendingDecision=second && second.decision!=="Endorse";
         const verdict={Endorse:"AI endorsed unchanged", Revise:"AI suggests a revision", Uncertain:"AI is uncertain"};
-        const save=p.can_revise_ai?button("save_ai_revision","Save revision as unverified",reason):
-            p.can_save_ai?button("save_ai",p.can_approve_ai?"Approve for library":"Save as unverified",reason):"";
+        const save=p.can_revise_ai?button("save_ai_revision",p.can_approve_ai?"Save AI-approved correction":"Save revision as unverified",reason):
+            p.can_save_ai?button("save_ai",p.can_approve_ai?"Save as AI approved":"Save as unverified",reason):"";
         return `<article data-food-proposal="${attr(p.id)}">
             <div class="hc-food-heading"><strong>${esc(p.name)} · ${esc(label(p.type))}</strong>
-                <span>General AI · Unverified${p.closed==="saved"?" · Saved":p.closed?" · Dismissed":""}</span></div>
+                <span>${p.ai_approved?aiLabel:"General AI · Unverified"}${p.closed==="saved"?" · Saved":p.closed?" · Dismissed":""}</span></div>
             <small>${esc(p.target)} · ${esc(p.model)}</small><p>${esc(p.explanation)}</p>
             ${check?`<div class="hc-food-option"><strong>${verdict[check.decision]}</strong>
                 <p>${esc(check.reason)}</p>
@@ -437,9 +445,18 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                     <p>${esc(revision.explanation)}</p>`:""}
                 ${check.decision==="Uncertain"?"<small>Seek supporting evidence before saving this restriction.</small>":""}
             </div>`:""}
+            ${second?`<div class="hc-food-option" data-second-check="${pendingDecision?"review":"endorsed"}">
+                <strong>${pendingDecision?"Second check · Needs individual review":"Second check · Correction endorsed"}</strong>
+                <p>${esc(second.reason)}</p>
+                ${second.revision?`<strong>Further change requested · ${esc(label(second.revision.type))} · ${esc(second.revision.target)}</strong>
+                    <p>${esc(second.revision.explanation)}</p>`:""}
+                ${pendingDecision?"<small>AI did not endorse the correction. Nothing was saved. Review the source evidence before adding a restriction.</small>":""}
+            </div>`:""}
             ${p.candidates?.length?`<small>Possible ingredient matches · ${esc(p.candidates.map(i=>i.name).join(", "))}</small>`:""}
             ${p.closed?"":`${reason?`<p class="hc-food-reason">${esc(reason)}</p>`:""}
-            <div class="hc-food-buttons">${save}
+            <div class="hc-food-buttons">
+                ${p.can_check_revision?button("check_ai_revision","Check correction with AI",reason,true):""}${save}
+                ${pendingDecision || check?.decision==="Uncertain"?button("ai_evidence","Find dietary references",reason):""}
                 ${button("dismiss_ai","Dismiss suggestion")}</div>`}
         </article>`;
     }
@@ -502,7 +519,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const ready=items.filter(filters.ready[1]).length, issues=items.filter(filters.issues[1]).length;
         const ideas=items.filter(filters.ai[1]), unchecked=ideas.filter(p=>p.can_check_ai).length;
         const endorsed=ideas.filter(p=>p.can_approve_ai).length;
-        const manual=ideas.length-endorsed-unchecked;
+        const corrections=ideas.filter(p=>p.can_check_revision).length;
+        const manual=ideas.length-endorsed-unchecked-corrections;
         const saveReason=locked()?lockedMessage:"";
         const fresh=items.some(p=>p.can_recheck && !p.rechecked), flags=items.filter(filters.flags[1]).length;
         const individual=items.filter(filters.individual[1]).length;
@@ -511,7 +529,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             flags?`${flags} can change to Individual consideration. This flags foods for discussion without excluding them.${gaps?` ${gaps} more ${gaps===1?"needs":"need"} stronger evidence.`:""}`:
             items.some(p=>p.can_resolve)?"The saved passages were checked. Find stronger evidence, edit the suggestion or dismiss it.":
             "Check the reason on each card. Dismissing a suggestion leaves saved restrictions unchanged.";
-        const history=["saved","dismissed"].includes(filter);
+        const history=["saved","dismissed","aiSaved"].includes(filter);
         const buttons=Object.entries(actions).map(([key,[label,test,empty]])=>{
             const n=items.filter(test).length;
             const reason=!n?empty:locked() && ["accept_all","publish_all"].includes(key)?lockedMessage:"";
@@ -525,14 +543,15 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             <label>Show<select data-food-filter>${Object.entries(filters).map(([key,[label,test]])=>
                 `<option value="${key}" ${key===filter?"selected":""}>${label} (${all.filter(test).length})</option>`).join("")}</select></label>
             </div>
-            ${ideas.length?`<div class="hc-food-option"><strong>General AI · Unverified</strong>
-                <p>AI can give a second opinion. Saved suggestions stay unverified in the admin library and cannot change personal rules or exclude foods.</p>
+            ${ideas.length?`<div class="hc-food-option"><strong>General AI · Admin library only</strong>
+                <p>AI can approve suggestions as written. Corrections must pass a second check. AI approval never verifies sources or changes personal food rules.</p>
                 ${filter==="ai"?`<div class="hc-food-buttons">
-                    ${endorsed?button("approve_ai_all",`Approve as written (${endorsed})`,saveReason,true):""}
-                    ${unchecked?button("check_ai_all",`Check with AI (${unchecked})`,saveReason,!endorsed):""}
+                    ${endorsed?button("approve_ai_all",`Save AI approved (${endorsed})`,saveReason,true):""}
+                    ${unchecked?button("check_ai_all",`Check and approve with AI (${unchecked})`,saveReason,!endorsed):""}
+                    ${corrections>1?button("check_revisions_all",`Check all corrections (${corrections})`,saveReason,!endorsed && !unchecked):""}
                     ${unchecked?button("save_ai_all",`Save unchecked as unverified (${unchecked})`,saveReason):""}
                 </div>
-                ${manual?`<small>${manual} ${manual===1?"needs":"need"} individual review. See the reasons below.</small>`:""}
+                ${manual?`<small>${manual} ${manual===1?"item needs":"items need"} individual review. See the reasons below.</small>`:""}
                 ${saveReason?`<small>${saveReason}</small>`:""}`:
                     button("ai",`Review AI suggestions (${ideas.length})`,"",true)}</div>`:""}
             ${!open.length || history || filter==="ai" || (ideas.length && ideas.length===items.length)?"":`<div class="hc-food-tools">
@@ -578,12 +597,18 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const action=b.dataset.act, card=b.closest("[data-food-proposal]");
         if(["issues","ready","flags","individual","ai"].includes(action)) { filter=action; collapsed.clear(); drawQueue(); queue.scrollTop=0; return; }
         const bulk=action==="approve_ai_all"?["",p=>p.can_approve_ai]:
+            action==="check_revisions_all"?["",p=>p.can_check_revision]:
             ["save_ai_all","check_ai_all"].includes(action)?["",p=>p.can_check_ai]:
             action==="review_flag_all"?filters.flags:actions[action], items=inView();
         const selected=bulk?items.filter(bulk[1]):items.filter(p=>p.id===card?.dataset.foodProposal);
         const ids=selected.map(p=>p.id);
         if (!ids.length) return;
-        if(action==="check_ai_all") {
+        if(action==="ai_evidence") {
+            queue.close();
+            foodBatch(selected[0].condition,{food_discover:true});
+            return;
+        }
+        if(["check_ai_all","check_ai_revision","check_revisions_all"].includes(action)) {
             queue.close();
             foodBatch(scope,{},ids,"general");
             return;
@@ -595,8 +620,9 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         if(publish && (locked() || !confirm(`Recheck sources and save ${count} to the shared library?${range} Ingredient matches require separate approval. Personal rules stay unchanged.`))) return;
         if(action==="save_all" && !confirm(`Keep ${count} as private drafts?${range} Nothing will be published.`)) return;
         const saveAI=["save_ai","save_ai_all","approve_ai_all","save_ai_revision"].includes(action);
-        const aiChoice=action==="save_ai_revision"?"the proposed revision":action==="approve_ai_all"?count+" endorsed unchanged by AI":count;
-        if(saveAI && (locked() || !confirm(`Save ${aiChoice} as unverified in the admin library?${range} No personal food rules will change.`))) return;
+        const aiChoice=action==="save_ai_revision"?"the proposed revision":count;
+        const aiStatus=saveAI && selected.every(p=>p.can_approve_ai)?"AI approved":"unverified";
+        if(saveAI && (locked() || !confirm(`Save ${aiChoice} as ${aiStatus} in the admin library?${range} No source verification or personal rule changes.`))) return;
         if((action==="dismiss" || action==="dismiss_ai") && !confirm("Dismiss this suggestion? It will move to Dismissed.")) return;
         if(action==="review_flag" && !confirm(`Change “${selected[0].name}” from ${selected[0].type} to Individual consideration? This creates a private discussion flag. It does not exclude any foods or publish anything.`)) return;
         if(action==="review_flag_all") {
@@ -629,7 +655,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                     return;
                 }
             }
-            const summary=saveAI?`Saved ${saved} as unverified. Personal food rules are unchanged.`:
+            const summary=saveAI?`Saved ${saved} as ${aiStatus}. Personal food rules are unchanged.`:
                 publish?`Saved ${saved} to the shared library.`:
                 action==="review_flag_all"?`Changed ${changed} to Individual consideration. Check the private drafts before saving. Nothing was published.`:
                 action==="review_flag"?"Changed to Individual consideration. Check the draft before accepting and saving.":

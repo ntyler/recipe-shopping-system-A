@@ -235,8 +235,8 @@
 .hc-dashboard :is([data-state=partial],[data-state=insufficient]) { color: var(--app-warning, #e8a443); }
 .hc-dashboard [data-state=technical] { color: var(--app-danger, #df5366); }
 .hc-library .hc-resolving { width: min(650px,94vw); }
-.hc-library :is([data-gap-options],[data-food-options],[data-class-options]):not([hidden]) { display: grid; gap: 9px; border: 1px solid var(--app-border); padding: 14px; min-width: 0; border-radius: 9px; }
-.hc-library :is([data-gap-options],[data-food-options],[data-class-options]) legend { font-weight: 650; padding: 0 6px; }
+.hc-library :is([data-gap-options],[data-food-options],[data-class-options],[data-ai-approval]):not([hidden]) { display: grid; gap: 9px; border: 1px solid var(--app-border); padding: 14px; min-width: 0; border-radius: 9px; }
+.hc-library :is([data-gap-options],[data-food-options],[data-class-options],[data-ai-approval]) legend { font-weight: 650; padding: 0 6px; }
 .hc-batch [data-estimate] { flex: 1 1 240px; overflow-wrap: anywhere; }
 .hc-batch [data-estimate] small { display: block; margin-top: 4px; }
 .hc-batch [data-progress] { overflow-wrap: anywhere; min-width: 0; }

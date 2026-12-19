@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from test_condition_restrictions import (CID, POST, act, admin, ai, article, batch, food, general_ideas,
-                                         get, library, public, rules_app, run_browser, sign_in)
+                                         get, library, public, rules_app, run_browser, save, sign_in)
 from PushShoppingList.services import condition_general_ai as general
 
 
@@ -24,6 +24,23 @@ def test_browser_ai_check(admin, checker, rules_app):
     assert len(checker.calls) == 1 and not public(admin)
     view = get(admin)
     assert len(view["links"][CID]) == 1 and len(_ideas(view)) == 3
+    assert not view["links"]["hc001"]
+
+
+@pytest.mark.parametrize("verdict", ["Endorse", "Revise"])
+def test_browser_ai_exception(admin, checker, rules_app, verdict):
+    def recheck(items):
+        if len(items) == 1 and verdict == "Revise":
+            items[0].update(decision="Revise", reason="This classification needs individual review.",
+                            target="Ingredient", type="Review", explanation="Tolerance varies.")
+    checker.mutate = recheck
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens":os.getenv("RULES_QA"), "exception":verdict})
+    assert result["errors"] == []
+    assert len(checker.calls) == 2 and not public(admin)
+    view = get(admin)
+    assert len(view["links"][CID]) == (2 if verdict=="Endorse" else 1)
     assert not view["links"]["hc001"]
 
 
@@ -61,13 +78,15 @@ def checker(admin, general_ideas, monkeypatch):
         spec = payload["response_format"]["json_schema"]
         assert spec["strict"] and spec["schema"] == general.CHECK_SCHEMA
         data = json.loads(payload["messages"][1]["content"])
-        assert set(data) == {"condition","type","suggestions"} and len(data["suggestions"]) == 2
+        assert set(data) == {"condition","type","suggestions"} and len(data["suggestions"]) in (1,2)
         assert all(set(i) == {"name","index","type","target","explanation"} for i in data["suggestions"])
         assert "private notes" not in str(data) and "user-a" not in str(data)
         state.calls.append(data)
         output = [dict(index=1, decision="Revise", reason="The target is a food group.",
                        type="Review", target="Ingredient group", explanation="Tolerance varies."),
                   dict(index=0, decision="Endorse", reason="Appropriate as written.", type="", target="", explanation="")]
+        if len(data["suggestions"]) == 1:
+            output = output[1:]
         state.mutate(output)
         message = SimpleNamespace(content=json.dumps(dict(checks=output)))
         return SimpleNamespace(choices=[SimpleNamespace(message=message)])
@@ -105,10 +124,12 @@ def test_ai_check_then_approve_only_unchanged(admin, checker, rules_app):
     link, = saved["links"][CID]
     assert all(link[k]==endorsed[k] for k in ("type","target","explanation"))
     assert link["ai_check"]["decision"] == "Endorse" and link["status"] == general.LABEL
+    assert link["ai_approved"]
     assert not link["approved"] and not link.get("proof") and not public(user)
     act(admin, "approve_ai_all", ids=checker.ids, confirmed=True, status=409)
     revised = act(admin, "save_ai_revision", id=revision["id"], confirmed=True)
     assert revised["links"][CID][1]["target"] == "Ingredient group" and not public(admin)
+    assert not revised["links"][CID][1]["ai_approved"]
     assert not revised["links"]["hc001"]
 
 
@@ -142,3 +163,79 @@ def test_check_uncertain_is_not_eligible(admin, checker):
     act(admin, "approve_ai_all", ids=checker.ids, confirmed=True, status=400)
     act(admin, "save_ai_all", ids=checker.ids, confirmed=True, status=400)
     assert not get(admin)["links"][CID]
+
+
+def test_ai_approval_is_in_preview_and_bound_to_scope(admin, checker):
+    payload = dict(mode="restrictions", **checker.params)
+    preview = admin.post(POST, json=dict(payload, action="preview")).json
+    assert not preview["options"]["auto_approve_ai"]
+    for changes in (dict(auto_approve_ai="true"), dict(scope="all", auto_approve_ai=True, idea_ids=None)):
+        assert admin.post(POST,json=dict(payload, action="preview", **changes)).status_code == 400
+    assert admin.post(POST, json=dict(mode="restrictions", general=True, scope="all", action="preview",
+                                      auto_approve_ai=True)).status_code == 400
+    assert admin.post(POST, json=dict(payload, action="start", confirmed=True, token=preview["token"],
+                                      auto_approve_ai=True)).status_code == 400
+    assert not checker.calls and not get(admin)["links"][CID]
+
+
+def test_ai_auto_approval_and_one_independent_correction_check(admin, checker):
+    result = batch(admin, auto_approve_ai=True, **checker.params)
+    assert result["calls"] == 1 and result["results"][0]["saved"] == 1
+    view = get(admin)
+    link, = view["links"][CID]
+    assert link["ai_approved"] and not link["approved"] and "proof" not in link and not public(admin)
+    correction, = [p for p in _ideas(view) if p["condition"] == CID]
+    assert correction["can_check_revision"] and not correction["can_approve_ai"]
+    options = dict(checker.params, idea_ids=[correction["id"]], auto_approve_ai=True)
+    preview = admin.post(POST, json=dict(options, action="preview", mode="restrictions")).json
+    assert preview["max_calls"] == 1 and preview["options"]["corrections"] == 1
+    checked = batch(admin, **options)
+    assert checked["calls"] == checked["results"][0]["saved"] == 1
+    assert len(checker.calls) == 2
+    assert checker.calls[1]["suggestions"] == [dict(index=0,name=correction["name"],**correction["ai_check"]["revision"])]
+    final = get(admin)
+    assert len(final["links"][CID]) == 2 and all(l["ai_approved"] for l in final["links"][CID])
+    assert len(_ideas(final)) == 2 and not final["links"]["hc001"]
+    corrected = final["links"][CID][1]
+    assert all(corrected[k] == v for k,v in correction["ai_check"]["revision"].items())
+    assert corrected["ai_check"]["decision"] == "Endorse" and not corrected["approved"] and not public(admin)
+    history = next(p for p in final["history"] if p["id"] == correction["id"])
+    assert history["saved_revision"] and history["ai_approved"] and history["ai_check"] == correction["ai_check"]
+    assert history["revision_check"] == corrected["ai_check"]
+    assert admin.post(POST, json=dict(options, action="preview", mode="restrictions")).status_code == 409
+
+
+@pytest.mark.parametrize("decision", ["Uncertain","Revise"])
+def test_ai_recheck_rejects_further_changes_and_never_loops(admin, checker, decision):
+    batch(admin, **checker.params)
+    revision_id = checker.ids[1]
+    options = dict(checker.params, idea_ids=[revision_id], auto_approve_ai=True)
+    def change(items):
+        items[0].update(decision=decision)
+        if decision == "Revise":
+            items[0].update(type="Limit", target="Ingredient group", explanation="A different restriction.")
+    checker.mutate = change
+    result = batch(admin, **options)
+    assert not result["failed"] and result["results"][0]["saved"] == 0
+    p = next(p for p in _ideas(get(admin)) if p["id"] == revision_id)
+    assert p["revision_check"]["decision"] == decision
+    assert not any(p[k] for k in ("can_approve_ai","can_check_ai","can_check_revision","can_save_ai","can_revise_ai"))
+    act(admin, "approve_ai_all", ids=[revision_id], confirmed=True, status=400)
+    act(admin, "save_ai_revision", id=revision_id, confirmed=True, status=400)
+    assert admin.post(POST, json=dict(options, mode="restrictions", action="preview")).status_code == 400
+    assert len(checker.calls) == 2 and not get(admin)["links"][CID]
+
+
+def test_review_only_then_bulk_save_endorsed_correction_and_invalidate_edits(admin, checker):
+    batch(admin, **checker.params)
+    options = dict(checker.params, idea_ids=checker.ids[1:])
+    assert batch(admin, **options)["results"][0]["saved"] == 0
+    assert not get(admin)["links"][CID]
+    approved = act(admin, "approve_ai_all", ids=checker.ids, confirmed=True)
+    assert approved["summary"]["saved"] == 2
+    first, second = approved["links"][CID]
+    assert first["ai_approved"] and second["ai_approved"] and second["target"] == "Ingredient group"
+    act(admin, "definition", id=first["id"], name="Sample grain", terms=["A different grain"])
+    assert not get(admin)["links"][CID][0]["ai_approved"]
+    save(admin, CID, [first, dict(second, type="Limit", ai_approved=True, approved=True)])
+    assert not get(admin)["links"][CID][1]["ai_approved"] and not public(admin)

@@ -14,6 +14,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     const classify=()=>mode.value==="classify";
     const food=()=>mode.value==="restrictions" || general() || classify();
     const classOptions=get("[data-class-options]");
+    const approvalOptions=get("[data-ai-approval]"), autoApprove=get("[name=auto_approve_ai]");
     const foodUsd=get("[name=foodUsd]");
     const foodOptions=get("[data-food-options]");
     let proposalIds=null, focus=null, checkCondition;
@@ -25,7 +26,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             if(!general() || ["match","derivatives"].includes(input.name)) options[input.name.replace(/^food_/,"")]=input.checked;
         }
         if (foodUsd.value && !localScan()) options.usd=foodUsd.valueAsNumber;
-        if (checking()) options.idea_ids=proposalIds;
+        if (checking()) Object.assign(options,{idea_ids:proposalIds,auto_approve_ai:autoApprove.checked});
         if (!general() && proposalIds && scope.value==="food_insufficient") options.proposal_ids=proposalIds;
         return options;
     }
@@ -45,7 +46,8 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         if (info.options.checking) {
             estimate.innerHTML=`<strong>${count(info.associations,"suggestion")} across ${count(info.conditions,"condition")}</strong>
                 <small>${esc(info.model)} · Up to ${count(info.max_calls,"AI call")} · ${cost} · ${price}</small>
-                <small>AI receives condition and food names, types and explanations. Only unchanged endorsements qualify for bulk approval.</small>`;
+                ${info.options.corrections?`<small>Includes ${count(info.options.corrections,"correction")} for a second check.</small>`:""}
+                <small>AI receives condition and food names, types and explanations. ${info.options.auto_approve_ai?"Endorsed items will be saved as AI approved.":"Check only. You decide what to save."}</small>`;
             if(info.cost==null && info.options.usd!=null) estimate.innerHTML+="<small>Set model pricing to enforce a budget.</small>";
             return;
         }
@@ -86,6 +88,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         const sum=k=>rows.reduce((n,r)=>n+(r[k]||0),0);
         const rejected=rows.flatMap(r=>r.rejected||[]).length;
         const endorsed=rows.flatMap(r=>r.suggestions||[]).filter(p=>p.endorsed).length;
+        const showSaved=batch.checking && batch.state==="complete" && sum("saved")>0 && sum("saved")===batch.suggestions && !batch.failed;
         const support=rows.flatMap(r=>r.suggestions||[]).filter(p=>p.status==="Awaiting administrator approval").length;
         const outcome=batch.state!=="complete"?titles[batch.state]:
             batch.failed===batch.total?"Review failed":batch.failed||batch.partial?"Completed with warnings":
@@ -105,7 +108,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             <div class="hc-summary"><strong data-outcome="${batch.failed===batch.total?"error":batch.failed||batch.partial?"warning":"ok"}">${outcome}</strong>
             <span>${done} of ${count(batch.total,"task")}</span></div>
             <progress max="${batch.total}" value="${done}" aria-label="Review tasks processed"></progress>
-            ${batch.checking?`<div>${endorsed} endorsed unchanged · ${batch.suggestions-endorsed} for individual review · No restrictions saved by this check</div>`:
+            ${batch.checking?`<div>${endorsed} endorsed · ${batch.suggestions-endorsed} for review · ${sum("saved")} saved as AI approved</div>`:
             batch.classify?`<div>${count(groups.size,"condition")} · ${sum("kept")} unchanged · ${count(batch.suggestions,"proposal")} · No saved links changed</div>`:
             `<div>${count(groups.size,"condition")} · ${batch.general?"General AI · No source verification":`${count(sum("examined"),"reference")} examined · ${sum("discovered")} discovered`}</div>
             <div>${count(batch.suggestions,"suggestion")} · ${batch.general?"Unverified":support+" directly supported"} · ${count(sum("matches"),"ingredient candidate")}</div>`}
@@ -119,13 +122,14 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
                 return `<details ${issues?"open":""}><summary>${esc(group[0].name)} · ${label}${issues?" · Needs attention":""}</summary>
                     ${group.map(details).join("")}</details>`;
             }).join("")}
-            <button type="button" data-food-results>${batch.checking?"Review AI decisions":batch.classify?"Review Restriction Classifications":"Review Pending Restriction Suggestions"}</button>
+            <button type="button" data-food-results data-approval-history="${showSaved}">${batch.checking?(showSaved?"View saved decisions":"Review AI decisions"):batch.classify?"Review Restriction Classifications":"Review Pending Restriction Suggestions"}</button>
             ${!batch.checking && batch.errors.length?'<button type="button" data-retry>Retry failed reviews</button>':""}`}`;
     }
     const scopes=new Set(["unverified","partial","insufficient","technical","missing","older"]);
     function chooseMode(value, next) {
         mode.value=value;
         const aiCheck=general() && next==="food_ai_check";
+        approvalOptions.hidden=!aiCheck;
         mode.closest("label").hidden=scope.closest("label").hidden=aiCheck;
         controls.hidden=!resolving();
         modal.classList.toggle("hc-resolving",resolving());
@@ -133,7 +137,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         foodOptions.hidden=!food() || classify() || aiCheck;
         classOptions.hidden=!classify();
         get("#batchTitle").textContent=aiCheck?"Check general AI suggestions":food()?"Review food restrictions":"Review References with AI";
-        get("section > p").textContent=aiCheck?"Get a second opinion on the selected suggestions. This check uses general AI knowledge. It cannot verify sources or save restrictions.":
+        get("section > p").textContent=aiCheck?"AI approval applies only to this admin library. It does not verify sources, change personal rules or exclude foods.":
             classify()?"Review existing condition and food links using general AI. Check the proposed changes before saving. Personal food rules stay unchanged.":
             general()?"Generate food ideas from general AI knowledge. Suggestions appear in the library for review. They are unverified and never change personal food rules.":
             food()?"Review public articles for dietary instructions. Check the supporting passages before approving any changes.":
@@ -195,7 +199,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     async function calculate() {
         const request=++serial;
         get("[data-food-limit]").hidden=!food() || localScan();
-        start.textContent=checking()?"Run AI check":classify()?"Review classifications":general()?"Generate suggestions":localScan()?"Find matches":"Start Review";
+        start.textContent=checking()?(autoApprove.checked?"Check and approve":"Check only"):classify()?"Review classifications":general()?"Generate suggestions":localScan()?"Find matches":"Start Review";
         for(const input of foodOptions.querySelectorAll("input")) {
             const revalidate=input.name==="skip_verified" && (scope.value==="food_validate" || !!focus);
             const forced=revalidate || input.name==="food_discover" && (scope.value==="food_discover" || (!!proposalIds && !checking()) || !!focus) || input.name==="match" && localScan();
@@ -265,6 +269,8 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         get("[data-background]").hidden=!active;
         mode.disabled=scope.disabled=active || !!proposalIds || !!focus;
         classOptions.disabled=foodOptions.disabled=foodUsd.disabled=active;
+        approvalOptions.disabled=active || (checking() && (!proposalIds || batch?.id===started));
+        if (active && batch.checking) autoApprove.checked=batch.auto_approve_ai;
         if (!active && batch && (food()!== (batch.mode==="restrictions") || general()!==!!batch.general || checking()!==!!batch.checking ||
             (checking() && proposalIds && batch.id!==started) || classify()!==!!batch.classify)) {
             progress.hidden=true;
@@ -345,6 +351,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         selection.innerHTML=data.records.filter(r=>r.active).sort((a,b)=>a.name.localeCompare(b.name)).map(row=>
             `<label class="hc-check"><input type="checkbox" value="${escapeAttribute(row.id)}">${esc(row.name)}</label>`).join("");
         started=null;
+        autoApprove.checked=true;
         checkCondition=ids && value==="general"?id:undefined;
         chooseMode(value,ids?(value==="general"?"food_ai_check":"food_insufficient"):id?"selected":undefined);
         if (focus) {
@@ -371,7 +378,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     trigger.onclick=()=>openBatch();
     page.querySelector("[data-resolve]").onclick=()=>openBatch("resolve");
     mode.onchange=()=>{chooseMode(mode.value);draw();calculate();};
-    classOptions.onchange=foodOptions.onchange=calculate;
+    approvalOptions.onchange=classOptions.onchange=foodOptions.onchange=calculate;
     scope.onchange=selection.onchange=controls.onchange=calculate;
     get("[name=evidence_only]").onchange=e=>{
         for (const name of ["preserve","recheck","discover","descriptions"]) {
@@ -390,7 +397,10 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             const question=preview.options.evidence_only?
                 `Recheck stored evidence for ${preview.conditions} conditions? This will refresh source pages without any AI calls.`:
                 `Review ${count(preview.conditions,"condition")} with up to ${count(preview.max_calls,"AI call")}? ${preview.cost==null?"Pricing unavailable. Charges may apply.":"Estimated $"+preview.cost.toFixed(4)+" for one pass. Retries may add cost."}`;
-            if (!window.confirm(question+" No changes will be published.")) return;
+            const effect=preview.options.auto_approve_ai?
+                " Save only exact endorsements as AI approved in the admin library. No source verification or personal rule changes.":
+                " No changes will be published.";
+            if (!window.confirm(question+effect)) return;
         }
         start.disabled=true;
         error.textContent="";
@@ -409,7 +419,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     progress.onclick=e=>{
         if(e.target.matches("[data-food-results]")) {
             modal.close();
-            if(batch.checking) return openAiQueue(checkCondition);
+            if(batch.checking) return openAiQueue(checkCondition,e.target.dataset.approvalHistory==="true");
             page.querySelector(batch.classify?"[data-review-class]":"[data-review-food]").click();
         }
         if(e.target.matches("[data-show-queue]")) { modal.close(); page.querySelector("[data-queue]").click(); }

@@ -54,6 +54,9 @@ def plan(payload, actor):
         raise ValueError("Choose one AI review mode.")
     if (scope == "food_ai_check") != ("idea_ids" in payload) or (scope == "food_ai_check" and not general):
         raise ValueError("Use the general AI check for selected suggestions.")
+    auto_approve = payload.get("auto_approve_ai", False)
+    if type(auto_approve) is not bool or (auto_approve and scope != "food_ai_check"):
+        raise ValueError("AI approval is available only when checking general AI suggestions.")
     if type(general) is not bool or (general and scope not in ("all", "food_missing", "selected", "food_ai_check")):
         raise ValueError("Choose missing, selected or all active conditions for general AI.")
     if not isinstance(scope, str) or scope not in (classifications.SCOPES if classify else SCOPES):
@@ -74,8 +77,10 @@ def plan(payload, actor):
     with reviews.database() as db:
         options = _settings(payload, scope, policy.active(db, model))
         if scope == "food_ai_check":
-            options = dict(general=True, checking=True, usd=options["usd"])
+            options = dict(general=True, checking=True, usd=options["usd"], auto_approve_ai=auto_approve)
             tasks = general_ai.check_tasks(payload["idea_ids"], rows, food, view, model, options)
+            options["corrections"] = sum(bool(food["general_suggestions"][pid].get("ai_check"))
+                                         for pid in payload["idea_ids"])
             return _preview(tasks, actor, scope, model, options, {}, 0, len({t["id"] for t in tasks}), {}, 0)
         if classify:
             options = dict(classify=True, usd=options["usd"])

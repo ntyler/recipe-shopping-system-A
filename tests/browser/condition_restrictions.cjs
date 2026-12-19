@@ -1,7 +1,7 @@
 const fs=require("node:fs");
 const assert=require("node:assert/strict");
 const {chromium}=require(process.argv[1]);
-const base=process.argv[2], {screens,discussion,bulk,general,classify,checking}=JSON.parse(fs.readFileSync(0,"utf8"));
+const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page=await browser.newPage({viewport:{width:1920,height:1000}});
@@ -38,6 +38,52 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking}=
         assert.equal(await page.title(),"Health Conditions Master Library");
         assert.equal(await q("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
         const action=name=>list.locator(`[data-act="${name}"]`);
+        if(exception) {
+            await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+            await row.locator("[data-ai-ideas]").click();
+            await action("check_ai_all").click();
+            await q("[data-estimate]").getByText(/2 suggestions across 1 condition/).waitFor();
+            assert.ok(await q("[name=auto_approve_ai]").isChecked());
+            await q("[data-start]:enabled").click();
+            await q("[data-progress]").getByText(/1 saved as AI approved/).waitFor();
+            await q("[data-food-results]").click();
+            await action("check_ai_revision").click();
+            await q("[data-estimate]").getByText(/1 correction for a second check/).waitFor();
+            await shot("exception-preview");
+            decline=true;
+            await q("[data-start]:enabled").click();
+            assert.ok(await q("[data-start]").isEnabled());
+            decline=false;
+            await q("[data-start]:enabled").click();
+            await q("[data-food-results]").click();
+            if(exception==="Endorse") {
+                await list.locator("[data-second-check=endorsed]").waitFor();
+                assert.equal(await list.locator("[data-food-filter]").inputValue(),"aiSaved");
+                await q("[data-close-queue]").click();
+                await page.reload();
+                await q("[data-class-filter=ai_approved]").click();
+                assert.equal(await row.locator("[data-ai-approved=true][data-proof=false]").count(),2);
+                await shot("exception-approved");
+            } else {
+                await list.locator("[data-second-check=review]").waitFor();
+                assert.equal(await action("save_ai_revision").count(),0);
+                assert.equal(await action("check_ai_revision").count(),0);
+                assert.equal(await action("approve_ai_all").count(),0);
+                await shot("exception-queue");
+                await page.setViewportSize({width:390,height:844});
+                await page.evaluate(()=>window.aiPantryTheme.setPreference("light"));
+                assert.ok(await q(".hc-queue").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+                await list.locator("[data-second-check=review]").scrollIntoViewIfNeeded();
+                await shot("exception-mobile");
+                await action("ai_evidence").click();
+                assert.equal(await q("[data-mode]").inputValue(),"restrictions");
+                assert.equal(await q("[data-scope]").inputValue(),"selected");
+                assert.ok(await q("[name=food_discover]").isChecked());
+                assert.equal(await q("[data-ai-approval]").isVisible(),false);
+            }
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if(checking) {
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
             await row.locator("[data-ai-ideas]").click();
@@ -45,6 +91,8 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking}=
             await action("check_ai_all").click();
             await q("[data-estimate]").getByText(/2 suggestions across 1 condition/).waitFor();
             assert.equal(await q("[data-food-options]").isVisible(),false);
+            await q("[name=auto_approve_ai]").uncheck();
+            await q("[data-estimate]").getByText(/You decide what to save/).waitFor();
             await q("[data-start]:enabled").click();
             await q("[data-food-results]").click();
             await list.getByText("AI endorsed unchanged").waitFor();
@@ -61,7 +109,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking}=
             assert.equal(await action("save_ai").count(),1);
             decline=false;
             await action("approve_ai_all").click();
-            await list.getByText(/Saved 1 as unverified/).waitFor();
+            await list.getByText(/Saved 1 as AI approved/).waitFor();
             assert.equal(await action("approve_ai_all").count(),0);
             assert.equal(await action("save_ai_revision").count(),1);
             await page.reload();
