@@ -112,6 +112,10 @@ def recheck(item, row, food, articles, actor, *, initial=False, contexts=()):
     candidate = dict(item)
     candidate.setdefault("model_verdict", "insufficient")
     evidence.validate_edit(candidate, item, food, row, extracting=True)
+    if candidate["type"] == foods.PENDING:
+        # A recheck of an association cannot promote it to a classified instruction.
+        item.update(candidate, recheck_version=evidence.EVIDENCE_VERSION)
+        return False
     if candidate["verdict"] == foods.CONFLICT or item["verdict"] == foods.CONFLICT:
         candidate.update(verdict=foods.CONFLICT, reason="Conflicting guidance. Compare the sources before editing.")
     elif not item.get("guidance"):

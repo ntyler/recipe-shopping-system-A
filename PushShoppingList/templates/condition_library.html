@@ -17,7 +17,7 @@
             <p>Manage standardized health conditions, alternative names, categories, and educational references used throughout AI Pantry.</p>
         </div>
         <div class="hc-header-actions">
-            <button type="button" class="hc-ai" data-food-batch>✧ Suggest Food Restrictions with AI</button>
+            <button type="button" class="hc-ai" data-food-batch data-verify-food>✧ Find Food Restrictions with AI</button>
             <button type="button" class="hc-ai" data-batch>✧ Review References with AI</button>
             <button type="button" class="hc-primary" data-new disabled>＋ New Health Condition</button>
         </div>
@@ -65,13 +65,16 @@
             </select></label>
             <label>Food restrictions<select name="food">
                 <option value="">All food restrictions</option>
+                <option value="active">All active conditions</option>
+                <option value="linked">Conditions with food associations</option>
+                <option value="needs_review">Associations needing review</option>
                 <option value="empty">No associated restrictions</option>
                 <option value="has">Has associated restrictions</option>
                 <option>Avoid</option><option>Limit</option><option value="Review">Individual consideration</option>
                 <option value="missing">Missing classification</option>
                 <option value="changes">Suggested classification changes</option>
                 <option value="approval">Pending administrator approval</option>
-                <option value="verified">Verified restrictions</option>
+                <option value="verified">Source-verified associations</option>
                 <option value="evidence_needed">Additional evidence needed</option>
                 <option value="evidence_conflict">Conflicting evidence</option>
                 <option value="evidence_stale">Review out of date</option>

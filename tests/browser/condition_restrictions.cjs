@@ -38,6 +38,15 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         assert.equal(await page.title(),"Health Conditions Master Library");
         assert.equal(await q("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
         const action=name=>list.locator(`[data-act="${name}"]`);
+        const tool=async name=>{
+            const menu=list.locator("[data-food-tools]");
+            if(!await menu.evaluate(d=>d.open)) await menu.locator("summary").click();
+            await action(name).click();
+        };
+        const advancedMode=async mode=>{
+            await q("[data-food-advanced] > summary").click();
+            await q("[data-mode]").selectOption(mode);
+        };
         if(completion) {
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
             if(completion==="saved") {
@@ -54,9 +63,9 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await q("[name=food_discover_more]").uncheck();
             await q("[name=local_only]").check();
             await q("[data-estimate]").getByText(/No AI charges/).waitFor();
-            assert.match(await q("[data-estimate]").innerText(),/2 saved references/);
+            assert.match(await q("[data-estimate]").innerText(),completion==="pending"?/1 saved reference/:/2 saved references/);
             assert.match(await q("[data-estimate]").innerText(),/No AI charges/);
-            await shot("complete-preview");
+            await shot(completion==="pending"?"pending-preview":"complete-preview");
             await q("[data-start]:enabled").click();
             await q("[data-progress]").getByText(/1 awaiting approval/).waitFor();
             await q("[data-food-results]").click();
@@ -64,7 +73,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             if(!await group.evaluate(d=>d.open)) await group.locator("summary").first().click();
             await list.locator(".hc-food-proof summary").click();
             assert.match(await list.innerText(),/plural normalization/);
-            assert.match(await list.innerText(),/allergic to/);
+            assert.match(await list.innerText(),completion==="pending"?/Type pending/:/allergic to/);
             await shot("complete-evidence");
             await page.evaluate(()=>window.aiPantryTheme.setPreference("light"));
             await page.setViewportSize({width:390,height:844});
@@ -76,6 +85,13 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await page.reload();
             await q("[data-class-filter=verified]").click();
             await q("tr[data-id=hc022] [data-proof=true]").waitFor();
+            if(completion==="pending") {
+                const chip=q("tr[data-id=hc022] [data-food-open]");
+                assert.match(await chip.getAttribute("aria-label"),/Type pending/);
+                assert.doesNotMatch(await chip.innerText(),/Avoid|Pending|verified/);
+                await page.setViewportSize({width:1440,height:900});
+                await shot("association-only");
+            }
             assert.equal(await q("tr[data-id=hc005]").count(),0);
             console.log(JSON.stringify({errors}));
             return;
@@ -164,11 +180,12 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             const panel=q("[data-class-queue]");
             const choose=key=>panel.locator(`[data-class-act="${key}"]`);
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+            await q("[data-class-summary] summary").click();
             await q("[data-class-start]").click();
             assert.equal(await q("[data-mode]").inputValue(),"classify");
             await q("[data-done]").click();
             await q("[data-food-batch]").click();
-            await q("[data-mode]").selectOption("classify");
+            await advancedMode("classify");
             await q("[data-estimate]").getByText(/3 restrictions across 2 conditions/).waitFor();
             await shot("class-mode");
             await q("[data-start]:enabled").click();
@@ -200,6 +217,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await page.reload();
             await q("[data-class-filter=has]").click();
             await shot("class-table");
+            await q("[data-class-summary] summary").click();
             await q("[data-class-filter=Limit]").click();
             assert.equal(await second.count(),0);
             assert.equal(await row.locator("[data-food-type=Limit]").count(),2);
@@ -225,6 +243,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         }
         if(general) {
             await q("[data-food-batch]").click();
+            await advancedMode("general");
             assert.equal(await q("[data-mode]").inputValue(),"general");
             assert.equal(await q("[data-scope]").inputValue(),"food_missing");
             await q("[data-estimate]").getByText(/General AI · /).waitFor();
@@ -241,7 +260,8 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await q("[data-close-queue]").click();
             await page.reload();
             await row.locator("[data-ai-ideas]").waitFor();
-            assert.match(await row.innerText(),/AI suggestions · Sample grain, Sample spice/);
+            assert.match(await row.innerText(),/2 AI suggestions/);
+            assert.match(await row.locator("[data-ai-ideas]").getAttribute("title"),/Sample grain, Sample spice/);
             await shot("general-table");
             await row.locator("[data-ai-ideas]").click();
             await shot("general-queue");
@@ -264,7 +284,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         }
         if(bulk) {
             await row.locator("[data-food-pending]").click();
-            await action("revalidate_all").click();
+            await tool("revalidate_all");
             await list.getByText(/No AI calls/).waitFor();
             assert.match(await action("individual").innerText(),/\(1\)/);
             await action("individual").click();
@@ -282,12 +302,12 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await list.locator("[data-food-group] > summary").click();
             decline=true;
             await action("review_flag_all").click();
-            assert.ok(await action("accept_all").isDisabled());
+            assert.equal(await action("accept_all").count(),0);
             decline=false;
             await action("review_flag_all").click();
             await list.getByText(/Changed 3 to Individual consideration/).waitFor();
             assert.equal(await list.locator("[data-food-filter]").inputValue(),"ready");
-            assert.ok(await action("publish_all").isDisabled());
+            assert.equal(await action("publish_all").count(),0);
             assert.ok(await action("accept_all").isEnabled());
             assert.equal(await list.getByText("Draft · Ready to approve").count(),3);
             await page.setViewportSize({width:1920,height:1000});
@@ -300,7 +320,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await action("accept_all").click();
             await list.getByText(/Saved 3 to the shared library/).waitFor();
             assert.match(await list.innerText(),/Conflicting evidence/);
-            assert.ok(await action("accept_all").isDisabled());
+            assert.equal(await action("accept_all").count(),0);
             console.log(JSON.stringify({errors}));
             return;
         }
@@ -309,8 +329,8 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             assert.match(await row.innerText(),/1 needs review/);
             await row.locator("[data-food-pending]").click();
             await list.locator("[data-food-filter]").selectOption("issues");
-            assert.ok(await action("accept_all").isDisabled());
-            await action("revalidate_all").click();
+            assert.equal(await action("accept_all").count(),0);
+            await tool("revalidate_all");
             await list.getByText(/No AI calls/).waitFor();
             assert.doesNotMatch(await list.innerText(),/Revalidate first/);
             assert.ok(await action("review_flag").isEnabled());
@@ -329,7 +349,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await action("review_flag").click();
             await action("ready").click();
             await list.getByText(/Draft · Ready to approve/).waitFor();
-            assert.ok(await action("publish_all").isDisabled());
+            assert.equal(await action("publish_all").count(),0);
             await q("[data-close-queue]").click();
             await page.reload();
             await row.locator("[data-food-pending]").click();
@@ -339,7 +359,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await q("[data-close-queue]").click();
             await page.reload();
             await row.locator("[data-food-open]").waitFor();
-            assert.match(await row.locator("[data-food-open]").innerText(),/Individual consideration/);
+            assert.match(await row.locator("[data-food-open]").getAttribute("aria-label"),/Individual consideration/);
             assert.equal(await row.locator("[data-food-pending]").count(),0);
             console.log(JSON.stringify({errors}));
             return;
@@ -352,7 +372,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         await row.locator("[data-food-open]").click();
         await editor.locator("[data-link=type]").selectOption("Limit");
         await editor.locator("[data-cancel-details]").click();
-        assert.match(await row.locator("[data-food-open]").innerText(),/Individual consideration/);
+        assert.match(await row.locator("[data-food-open]").getAttribute("aria-label"),/Type pending/);
         await row.locator("[data-food-open]").click();
         await editor.locator("[data-link=type]").selectOption("Limit");
         await editor.locator("[type=submit]").click();
@@ -386,13 +406,13 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         await q("[data-reset]").click();
         assert.match(await second.locator("[data-food-open]").innerText(),/Sample ingredient/);
         await q("[data-food-batch]").click();
-        await q("[data-mode]").selectOption("restrictions");
+        await advancedMode("restrictions");
         await q("[data-estimate] summary").click();
         await q("[data-unreviewed=hc001]").click();
         await editor.locator("[name=ref-date]:visible").first().waitFor();
         await editor.locator("[data-cancel-details]").click();
         await q("[data-food-batch]").click();
-        await q("[data-mode]").selectOption("restrictions");
+        await advancedMode("restrictions");
         await q("[data-scope]").selectOption("food_matches");
         await q("[data-estimate]").getByText(/Local matching only/).waitFor();
         assert.equal(await q("[data-food-limit]").isVisible(),false);
@@ -416,12 +436,12 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         await action("accept_all").click();
         decline=false;
         assert.equal(await list.locator("[data-food-proposal]").count(),3);
-        assert.ok(await action("publish_all").isDisabled());
+        assert.equal(await action("publish_all").count(),0);
         await view("missing");
         assert.ok(await action("accept").isDisabled());
         assert.ok(await action("save_draft").isEnabled());
         assert.match(await list.innerText(),/without a dietary instruction/);
-        await action("revalidate_all").click();
+        await tool("revalidate_all");
         await list.getByText(/No AI calls/).waitFor();
         await action("resolve").click();
         await q("[data-estimate]").getByText(/stronger evidence for 1 suggestion/).waitFor();
@@ -441,9 +461,9 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
         await view("all");
         await list.locator("[data-food-group] > summary").click();
-        await action("save_all").click();
+        await tool("save_all");
         await list.getByText(/3 saved as private drafts/).waitFor();
-        assert.ok(await action("publish_all").isDisabled());
+        assert.equal(await action("publish_all").count(),0);
         await list.locator("[data-food-group] > summary").click();
         await view("ready");
         await list.locator(".hc-food-proof summary").first().click();
@@ -452,13 +472,13 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         await action("accept").first().click();
         await list.getByText(/Saved 1 to the shared library/).waitFor();
         await action("stage").click();
-        await list.locator('[data-act="publish_all"]:enabled').waitFor();
+        await list.locator('[data-act="publish_all"]:enabled').waitFor({state:"attached"});
         await shot("queue");
         await q("[data-close-queue]").click();
         await page.reload();
         await q("[data-queue]").click();
         await q("[data-review-food]").click();
-        await list.locator('[data-act="publish_all"]:enabled').click();
+        await tool("publish_all");
         await list.getByText(/Saved 1 to the shared library/).waitFor();
         await view("saved");
         assert.equal(await list.locator("article").count(),2);

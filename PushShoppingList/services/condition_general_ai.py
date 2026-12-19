@@ -21,7 +21,8 @@ invent references, supply a diagnosis, give individual advice, or claim verifica
 Return a short list of distinct, well-established dietary targets. Return an empty list when
 there is no defensible association. Do not fill a quota. Prefer a specific ingredient, allergen,
 nutrient or food group over a long list of examples. Use one short canonical English noun per
-name, with no directions, quantities, parentheses, lists, or diet names. Avoid duplicates.
+name, with no directions, quantities, parentheses, lists, or diet names. Correct obvious spelling
+errors and formatting, remove duplicates and omit questionable or unrelated targets.
 For a named food allergy identify only the named allergen. Do not expand to possible cross-reactions
 or infer that another food is safe. Use Avoid only for a direct allergen or well-established
 standard exclusion. Use Limit for generally supported reductions. Use Review for variable triggers,
@@ -79,19 +80,30 @@ def _terms(values):
     return sorted(_normalized(term) for term in values)
 
 
+def _same_vocabulary(p, d):
+    if _normalized(d["name"]) == _normalized(p["name"]):
+        return _terms(d["terms"]) == _terms(p["terms"])
+    # A simple singular/plural spelling is safe only for single-name definitions.
+    return (terms.equivalent(p["name"], d["name"]) and _terms(p["terms"]) == [_normalized(p["name"])]
+            and _terms(d["terms"]) == [_normalized(d["name"])])
+
+
 def _blocked(p, row, food, existing):
     if not row or not row["active"] or p["topic"] != foods.topic(row):
         return "The condition changed. Dismiss this idea and run a new review."
     if reason := existing.get(library.key(p["name"])):
         return reason
-    d = foods.by_name(food, p["name"])
-    if not d and any(terms.equivalent(p["name"], other["name"]) for other in foods.definitions(food).values()):
-        return "A singular or plural variant already exists. Review the shared definition before saving."
+    try:
+        d = foods.by_name(food, p["name"]) or terms.definition(food, p["name"])
+    except ValueError as exc:
+        return str(exc)
+    if d and library.key(d["name"]) in existing:
+        return existing[library.key(d["name"])]
     if d and d["archived"]:
         return "This food definition is archived. Restore it before saving."
-    if d and _normalized(d["name"]) != _normalized(p["name"]):
+    if d and not terms.equivalent(d["name"], p["name"]):
         return "The shared food name changed. Check the food definition before saving."
-    if d and _terms(d["terms"]) != _terms(p["terms"]):
+    if d and not _same_vocabulary(p, d):
         return "The shared matching terms changed. Check the food definition before saving."
     if len(foods.links(food, p["condition"])) >= 100:
         return "This condition has reached its limit of 100 restrictions."
@@ -123,9 +135,10 @@ def store(task, row, output, actor, report):
         proposals = food.setdefault("general_suggestions", {})
         exclude = set(_existing(food, cid))
         topic = foods.topic(row)
-        exclude.update(library.key(p["name"]) for p in proposals.values()
-                       if p["condition"] == cid and p["owner"] == actor and p["topic"] == topic
-                       and p.get("closed") != "saved")
+        seen = [p["name"] for p in proposals.values()
+                if p["condition"] == cid and p["owner"] == actor and p["topic"] == topic
+                and p.get("closed") != "saved"]
+        seen.extend(p["name"] for p in food.get("proposals", {}).values() if p["condition"] == cid and not p.get("closed"))
         index = foods.ingredients.index(actor) if task["options"]["match"] else {}
         skipped = 0
         for raw in candidates:
@@ -142,10 +155,11 @@ def store(task, row, output, actor, report):
             if definition and library.key(definition["name"]) != library.key(item["name"]):
                 item["name"] = definition["name"]
             key = library.key(item["name"])
-            if key in exclude or (definition and definition["archived"]):
+            if key in exclude or (definition and definition["archived"]) or any(terms.equivalent(n,item["name"]) for n in seen):
                 skipped += 1
                 continue
             exclude.add(key)
+            seen.append(item["name"])
             item.update(id=uuid4().hex, owner=actor, condition=cid, topic=topic, model=task["model"],
                         created_at=foods.now(), match=task["options"]["match"], derivatives=task["options"]["derivatives"],
                         terms=definition["terms"] if definition else [item["name"]])
@@ -205,8 +219,13 @@ def approved_links(rows, food):
             continue
         row = rows.get(p["condition"])
         d = definitions.get(_normalized(p["name"]))
+        if not d:
+            try:
+                d = terms.definition(food, p["name"])
+            except ValueError:
+                continue
         if (not row or not row["active"] or p["topic"] != foods.topic(row)
-                or not d or _terms(p["terms"]) != _terms(d["terms"])):
+                or not d or d["archived"] or not _same_vocabulary(p,d)):
             continue
         key = p["condition"], d["id"]
         link = links.get(key)
@@ -356,7 +375,8 @@ def decide(food, rows, selected, action, actor):
         revise = check.get("decision") == "Revise"
         if reason or not _can_save(p, action):
             raise ValueError(reason or "Refresh and check the condition's existing restrictions.")
-        d = foods.by_name(food, p["name"]) or foods._definition(food, dict(name=p["name"], terms=p["terms"]))
+        d = (foods.by_name(food, p["name"]) or terms.definition(food,p["name"])
+             or foods._definition(food, dict(name=p["name"], terms=p["terms"])))
         link = foods._link(dict(id=d["id"], **_candidate(p)), rows[cid], food)
         link.update(origin="general", model=p["model"])
         if check:

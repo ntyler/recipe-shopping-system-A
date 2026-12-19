@@ -45,9 +45,10 @@ def _targets(row, view, scope, focus, options):
                     and not any(terms.equivalent(p["name"], t["name"]) for t in targets)
                     and not any(terms.equivalent(p["name"], x) for x in exclude)):
                 targets.append(dict(name=p["name"], type=p["type"], target=p.get("target", "Ingredient"), saved=False))
-    if not targets and (focus or links or scope not in ("all", "selected", "food_missing")):
+    if not targets and (focus or (links and allergens.trigger(row)) or scope not in ("all", "selected", "food_missing")):
         return None
-    if (trigger := allergens.trigger(row)) and not targets:
+    if (trigger := allergens.trigger(row)) and not focus and not any(
+            terms.equivalent(trigger, n) for n in exclude+[t["name"] for t in targets]):
         targets.append(dict(name=trigger, type="Avoid", target="Allergen", saved=False))
     return targets, exclude
 
@@ -89,6 +90,7 @@ def plan(db, payload, actor, selected, rows, food, view, options, model, preview
         if not articles and not searches and not fallback:
             continue
         tasks.append(dict(id=cid, mode="restrictions", url="", origin="complete", options=options,
+                          expand=not payload.get("restriction_id") and scope in ("selected","all","food_missing"),
                           snapshot=library.revision(row), items=items, targets=[t["name"] for t in items],
                           exclude=exclude, articles=articles, searches=searches, fallback=fallback,
                           calls=0 if options["local_only"] else len(articles)+searches+int(fallback), model=model,
@@ -100,22 +102,53 @@ def plan(db, payload, actor, selected, rows, food, view, options, model, preview
     return result, tasks
 
 
+def _candidates(task, row, food, articles):
+    """Expand a condition scan without broadening an individual food or an allergy."""
+    yield from task["items"]
+    if not task["expand"]:
+        return
+    seen = task["targets"] + task["exclude"]
+    if allergens.trigger(row):
+        for name in allergens.subgroups(row):
+            if not any(terms.equivalent(name, n) for n in seen):
+                yield dict(name=name, type=foods.PENDING, target="Allergen")
+        return
+    # A definition supplies vocabulary only. The article still has to establish the link.
+    text = source.normalize(" ".join(b["text"] for a in articles.values() for b in a["blocks"].values()))
+    for d in foods.definitions(food).values():
+        name = d["name"]
+        if (d["archived"] or any(terms.equivalent(name, n) for n in seen)
+                or not re.search(terms.term(name), text, re.I)):
+            continue
+        kinds = {l.get("target", "Ingredient") for links in food.get("links", {}).values()
+                 for l in links if l["id"] == d["id"]}
+        if len(kinds) == 1:
+            yield dict(name=name, type=foods.PENDING, target=kinds.pop())
+
+
 def _local(task, row, food, articles, report):
     """Use actual linked list/table introductions and the entire paragraph for qualifications."""
     found = []
-    for target in task["items"]:
+    for target in _candidates(task, row, food, articles):
         name = target["name"]
+        if allergens.trigger(row) and not allergens.matches(row, name):
+            continue
         for url, article in articles.items():
             for matched, blocks in _contexts(article, row, name):
                 passage = "\n".join(b["text"] for b in blocks)
                 instructions = [dietary._instruction(s, matched) for s in dietary._sentences(blocks, matched)]
                 instruction = next(filter(None, instructions), None)
-                association = allergens.association(row, name, passage)
+                association = dietary.association_basis(row, name, blocks, article["title"])
                 if not instruction and not association:
                     continue
                 kind = target["type"]
-                if task["options"]["reclassify"] and instruction:
-                    kind = instruction
+                if task["options"]["reclassify"]:
+                    if instruction:
+                        kind = instruction
+                    elif association == "Allergen association" and not any(
+                            terms.equivalent(name, sub) for sub in allergens.subgroups(row)):
+                        # Only combine() can validate this type, using a second instruction.
+                        kind = "Avoid"
                 item = dict(condition=row["id"], topic=article["topic"], url=url, destination=article["destination"],
                             title=article["title"], publisher=article["publisher"], source_hash=article["hash"],
                             time=article["time"], origin=article["origin"], model_verdict="supported",
@@ -127,8 +160,10 @@ def _local(task, row, food, articles, report):
                     if item["verdict"] == foods.MISSING and instruction and task["options"]["reclassify"]:
                         if dietary.review_option(item, food, row):
                             dietary.validate_edit(item, dict(values, type="Review"), food, row, extracting=True)
-                    if association and not instruction and item["target"] == "Allergen":
+                    if association == "Allergen association" and not instruction and item["target"] == "Allergen":
                         allergens.combine(item, articles, row, food)
+                    if association and item["verdict"] == foods.MISSING and not instruction:
+                        dietary.validate_edit(item, dict(values, type=foods.PENDING), food, row, extracting=True)
                 except ValueError as exc:
                     report["issues"].append(str(exc))
                     continue
@@ -157,10 +192,10 @@ def _merge(found):
         name = next((n for n in groups if terms.equivalent(n, item["name"])), item["name"])
         groups.setdefault(name, []).append(item)
     for group in groups.values():
-        best = min(group, key=lambda i: (i["verdict"] != foods.WAITING, bool(i.get("guidance")),
+        best = min(group, key=lambda i: (i["verdict"] != foods.WAITING, i["type"] == foods.PENDING, bool(i.get("guidance")),
                                          i["basis"] == "Mention only", len(i["citations"])))
         conflict = next((i for i in group if i["verdict"] == foods.CONFLICT or (
-            i["verdict"] == foods.WAITING and i["type"] != best["type"])), None)
+            i["verdict"] == foods.WAITING and i["type"] in foods.TYPES and i["type"] != best["type"])), None)
         if conflict:
             best.update(verdict=foods.CONFLICT, reason="Conflicting dietary instructions. Compare both excerpts.",
                         conflict_evidence={k:conflict[k] for k in ("url", "pid", "passage", "type", "verdict")})
@@ -181,24 +216,39 @@ def _save(task, row, actor, articles, found, fingerprint, report):
         _check(task, row, rows, food)
         food.setdefault("sources", {}).setdefault(cid, {}).update(articles)
         proposals = food.setdefault("proposals", {})
+        sources = foods._sources(rows, food)
         index = foods.ingredients.index(actor) if options["match"] else {}
         for item in _merge(found):
+            definition = terms.definition(food, item["name"])
+            if definition and definition["archived"]:
+                continue
+            current = next((l for l in foods.links(food, cid) if definition and l["id"] == definition["id"]), None)
+            if current:
+                previous = current.get("association_proof" if item["type"] == foods.PENDING else "proof", {})
+                if (previous and previous["source_hash"] == item["source_hash"] and
+                        previous["topic"] == item["topic"] and previous["definition"] == item["definition"]
+                        and (item["type"] == foods.PENDING or current["type"] == item["type"])
+                        and foods._current(row, previous, definition, sources)):
+                    continue
             prior = [p for p in proposals.values() if p["condition"] == cid and terms.equivalent(p["name"], item["name"])]
-            if any(p.get("closed") == "dismissed" and p["source_hash"] == item["source_hash"]
-                   and p["type"] == item["type"] and p["topic"] == item["topic"] for p in prior):
+            if any(p.get("closed") == "dismissed" and p["type"] == item["type"] and p["topic"] == item["topic"]
+                   and p["passage"] == item["passage"] and p.get("guidance", {}).get("passage") ==
+                   item.get("guidance", {}).get("passage") for p in prior):
                 continue
             pending = [p for p in prior if not p.get("closed")]
             if any((p.get("draft_by") and (p["draft_by"] != actor or p.get("approved_at")
-                                         or p["verdict"] != foods.MISSING or item["verdict"] != foods.WAITING))
+                                         or (p["verdict"] != foods.MISSING and p["type"] != foods.PENDING)
+                                         or item["verdict"] != foods.WAITING))
                    or p["verdict"] == foods.CONFLICT or
-                   (p["verdict"] == foods.WAITING and item["verdict"] == foods.MISSING) for p in pending):
+                   (p["verdict"] == foods.WAITING and (item["verdict"] == foods.MISSING or
+                    (p["type"] in foods.TYPES and item["type"] == foods.PENDING))) for p in pending):
                 report["issues"].append(item["name"]+" · Resolve the existing draft or evidence proposal first.")
                 continue
             for p in pending:
                 if p.get("draft_by") == actor:
                     item.update(draft_by=actor, held=True, original={k:p[k] for k in
                                 ("name", "type", "explanation", "verdict", "pid", "url", "source_hash")})
-                if p["verdict"] == foods.WAITING and p["type"] != item["type"]:
+                if p["verdict"] == foods.WAITING and p["type"] in foods.TYPES and p["type"] != item["type"]:
                     item.update(verdict=foods.CONFLICT, reason="The open proposal has a different instruction.",
                                 conflict_evidence={k:p[k] for k in ("url", "pid", "passage", "type", "verdict")})
                 p.update(closed="superseded", closed_at=foods.now())
@@ -241,7 +291,12 @@ def run(task, row, data, actor, checkpoint, cache, report, request, ask):
     for url, info in task["articles"].items():
         checkpoint()
         try:
-            add(url, source.fetch(url), info)
+            shared = cache.setdefault("dietary_pages", {})
+            if url not in shared:
+                if len(shared) >= 48:
+                    shared.pop(next(iter(shared)))
+                shared[url] = source.fetch(url)
+            add(url, shared[url], info)
         except (source.ReviewError, ValueError) as exc:
             report["errors"].append(str(exc))
     last = food.get("completion", {}).get(cid, {})
@@ -254,29 +309,34 @@ def run(task, row, data, actor, checkpoint, cache, report, request, ask):
     found = _local(task, row, food, articles, report) if options["passages"] else []
 
     def needs_more():
+        if any(p["type"] == foods.PENDING for p in found):
+            return True
         if task["targets"]:
             return bool(_remaining(task, found))
         return not any(p["verdict"] == foods.WAITING for p in found)
 
     def analyze(url):
-        if options["local_only"] or data.get("notice") or (task["targets"] and not needs_more()):
+        expand = task["expand"] and not allergens.trigger(row)
+        if options["local_only"] or data.get("notice") or (not expand and not _remaining(task, found)):
             return
         page = pages[url]
         try:
-            targets = _remaining(task, found)
+            targets = [] if expand else _remaining(task, found)
             if targets and not any(re.search(terms.term(t), source.normalize(page["text"]), re.I) for t in targets):
                 return
             if options["passages"] and not re.search(r"\b(?:"+"|".join(dietary.VERBS.values())+
-                    r"|avoided|limited|restricted|reduced|free|without)\b", page["text"], re.I):
+                    r"|avoided|limited|restricted|reduced|free|without|triggers?|triggered|worsen\w*|aggravat\w*|"
+                    r"exacerbat\w*|intoleran\w*|allerg\w*|symptoms?|sensitiv\w*|dietary)\b", page["text"], re.I):
                 return
             output = ask(task, request(dict(task, targets=targets), row, page), data, actor, checkpoint)
             items = dietary.extract(output, page, row, url, food, set(), articles[url]["time"],
                                      report["rejected"], articles[url]["origin"])
             for p in items:
                 existing = next((t for t in task["items"] if terms.equivalent(t["name"], p["name"])), None)
-                if (task["targets"] and not existing) or any(terms.equivalent(n, p["name"]) for n in task["exclude"]):
+                if (not expand and not existing) or any(terms.equivalent(n, p["name"]) for n in task["exclude"]):
                     continue
-                if existing and not options["reclassify"] and (p["type"], p["target"]) != (existing["type"], existing["target"]):
+                if existing and not options["reclassify"] and p["type"] != foods.PENDING and (
+                        p["type"], p["target"]) != (existing["type"], existing["target"]):
                     continue
                 if allergens.trigger(row) and not allergens.matches(row, p["name"]):
                     continue
@@ -284,6 +344,8 @@ def run(task, row, data, actor, checkpoint, cache, report, request, ask):
                     p["target"] = "Allergen"
                 p.update(model=task["model"], destination=page["url"])
                 resolution.recheck(p, row, food, articles, actor, initial=True)
+                if p["verdict"] == foods.MISSING and p["basis"] == "Mention only":
+                    continue
                 found.append(p)
         except ValueError as exc:
             report["errors"].append(str(exc))

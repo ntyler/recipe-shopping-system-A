@@ -32,12 +32,32 @@ def names(row, name):
 
 
 def matches(row, name):
-    return any(terms.equivalent(trigger(row), n) for n in names(row, name)) if trigger(row) else False
+    main = trigger(row)
+    return bool(main and (any(terms.equivalent(main, n) for n in names(row, name))
+                          or any(terms.equivalent(n, name) for n in subgroups(row))))
 
 
-def association(row, name, text):
+def subgroups(row):
+    """Keep the more specific food in a saved allergy alias, never widen the source claim."""
+    main = trigger(row)
+    if main:
+        for alias in row.get("aliases", []):
+            candidate = trigger(dict(row, name=alias))
+            if candidate.casefold().endswith(" "+main.casefold()):
+                yield candidate
+
+
+def association(row, name, text, blocks=()):
     if not matches(row, name):
         return False
+    for block in blocks:
+        if block.get("kind") not in ("li", "tr"):
+            continue
+        intro = next((b["text"] for b in blocks if b["pid"] == block.get("introduced_by")), block.get("section", ""))
+        if re.fullmatch(r"(?:(?:the )?(?:\d+|nine|eight) )?"+evidence.ALLERGEN+r"(?: include| are)?[ :]*",
+                        source.normalize(intro), re.I) and any(
+                terms.equivalent(term, block["text"].strip(". ")) for term in names(row, name)):
+            return True
     return any(evidence._allergen_link(re.compile(terms.term(term), re.I), line.rstrip("."))
                for term in names(row, name) for line in re.split(r"(?<=[.!?])\s+", source.normalize(text))
                if not dietary.NEGATION.search(line) and not re.search(r"\?|myth|misconception|incorrect", line, re.I))
@@ -73,7 +93,7 @@ def validate(item, values, row, definition):
     if (not sentence or sentence != values["explanation"] or values["type"] != "Avoid"
             or values.get("target", item["target"]) != "Allergen" or values["name"] != item["name"]
             or item["definition"] != library.revision(definition)
-            or not association(row, item["name"], " ".join(b["text"] for b in item["citations"]))):
+            or not association(row, item["name"], " ".join(b["text"] for b in item["citations"]), item["citations"])):
         raise ValueError("Both a named allergen and an applicable avoidance instruction are required.")
     item.update(verdict=foods.WAITING, basis="Allergen and avoidance guidance",
                 reason="Allergen association confirmed. Dietary instruction confirmed in the linked guidance.",
@@ -82,7 +102,7 @@ def validate(item, values, row, definition):
 
 def combine(item, articles, row, food):
     if item["verdict"] != foods.MISSING or item["type"] != "Avoid" or not association(
-            row, item["name"], item["passage"]):
+            row, item["name"], item["passage"], item["citations"]):
         return
     item.update(target="Allergen", basis="Allergen association",
                 reason="Allergen association confirmed. Additional guidance required to support avoidance.")

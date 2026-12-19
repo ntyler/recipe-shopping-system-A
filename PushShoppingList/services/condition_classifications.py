@@ -50,8 +50,9 @@ def _pending(food, actor, cid, rid):
 
 
 def _stamp(row, definition, link):
-    # AI approval is projected from the decision history, not part of the editable link.
-    return library.revision([row, definition, {k:v for k,v in link.items() if k != "ai_approved"}])
+    # Computed display flags must not invalidate earlier classification drafts.
+    return library.revision([row, definition, {k:v for k,v in link.items()
+                                              if k not in ("ai_approved", "association_verified")}])
 
 
 def _fields(link):

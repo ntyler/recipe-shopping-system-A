@@ -27,7 +27,7 @@ def review(row, url, now=None, **changes):
     stamp = now or time.time()
     with reviews.database() as db:
         db.execute("""INSERT INTO reviews(condition_id,url,condition_hash,snapshot,actor,mode,started,finished,outcome)
-                      VALUES (?,?,?,?,?,?,?,?,?)""", (EGG,url,reviews.condition_hash(row),reviews.snapshot(row,url),
+                      VALUES (?,?,?,?,?,?,?,?,?)""", (row["id"],url,reviews.condition_hash(row),reviews.snapshot(row,url),
                                                       "user-a","manual",stamp,stamp,json.dumps(result)))
 
 
@@ -77,10 +77,21 @@ def test_association_alone(admin, pages):
     assert result["calls"] == 0
     p, = get(admin)["queue"]
     assert p["name"] == "Egg" and p["target"] == "Allergen" and p["basis"] == "Allergen association"
-    assert p["status"] == food.MISSING and not p["eligible"] and "plural" in p["normalization"]
-    act(admin, "accept_all", confirmed=True, status=400)
+    assert p["status"] == food.WAITING and p["eligible"] and "plural" in p["normalization"]
+    assert p["type"] == food.PENDING
     assert run(admin)["results"][0]["unchanged"]
     assert not get(admin)["links"][EGG]
+    act(admin, "accept_all", confirmed=True)
+    link, = get(admin)["links"][EGG]
+    assert link["association_verified"] and link["type"] == food.PENDING and not link["approved"]
+    assert not food.recommendations(library.records(), library._read(with_food=True)[-1])
+    run(admin, unchanged=False)
+    assert not get(admin)["queue"]
+    attach(pages)
+    run(admin)
+    act(admin, "accept_all", confirmed=True)
+    updated, = get(admin)["links"][EGG]
+    assert updated["id"] == link["id"] and updated["type"] == "Avoid" and updated["status"] == food.VERIFIED
 
 
 def test_same_page_two_passages_reuse_saved_link(admin, pages, monkeypatch):
@@ -112,6 +123,141 @@ def test_sibling_allergens_and_subgroups_are_not_synonyms():
     shellfish = dict(row,name="Shellfish Allergy",aliases=["Crustacean shellfish allergy"])
     assert not allergens.association(shellfish,"Shellfish","Major food allergens include fish and crustacean shellfish.")
     assert not allergens.guidance([dict(text="People with food allergies should avoid foods they are allergic to. Except for some children.")])
+
+
+def test_shared_list_once_per_job_and_no_broadening(admin, pages, monkeypatch):
+    url = library.records()[EGG]["references"][0]
+    pages[url] = ("<h1>Food allergies</h1><h2>Major Food Allergens</h2>"
+                  "<p>This law identified eight foods as major food allergens: milk, eggs, fish, "
+                  "Crustacean shellfish, tree nuts, peanuts, wheat, and soybeans.</p>"
+                  "<p>A later change identified another food, declaring sesame as the 9th major food allergen.</p>")
+    expected = {"Milk Allergy":"milk", "Egg Allergy":"egg", "Fish Allergy":"fish",
+                "Shellfish Allergy":"crustacean shellfish", "Tree Nut Allergy":"tree nut",
+                "Peanut Allergy":"peanut", "Wheat Allergy":"wheat", "Soy Allergy":"soy", "Sesame Allergy":"sesame"}
+    selected = {cid:row for cid,row in library.records().items() if row["name"] in expected}
+    assert len(selected) == 9
+    for row in selected.values():
+        assert url in row["references"]
+        review(row, url)
+    calls = []
+    fetch = source.fetch
+    def count(url):
+        calls.append(url)
+        return fetch(url)
+    monkeypatch.setattr(source, "fetch", count)
+    result = run(admin, selected=list(selected), local_only=True)
+    assert result["calls"] == 0 and calls == [url]
+    assert len(get(admin)["queue"]) == 9, result["results"]
+    act(admin, "accept_all", confirmed=True)
+    view = get(admin)
+    assert not view["queue"] and calls == [url, url]
+    for cid,row in selected.items():
+        link, = view["links"][cid]
+        assert view["definitions"][link["id"]]["name"].casefold() == expected[row["name"]]
+        assert link["type"] == food.PENDING and link["association_verified"]
+    assert not food.recommendations(library.records(), library._read(with_food=True)[-1])
+
+
+@pytest.mark.parametrize("html", [
+    "<h2>Major food allergens</h2><ul><li>Milk</li><li>Eggs</li></ul>",
+    "<p>Major food allergens:</p><table><tr><td>Eggs</td></tr><tr><td>Fish</td></tr></table>",
+])
+def test_structured_lists(admin, pages, html):
+    row = library.records()[EGG]
+    pages[row["references"][0]] = "<h1>Food Allergies</h1>"+html
+    review(row, row["references"][0])
+    run(admin, local_only=True)
+    p, = get(admin)["queue"]
+    assert p["type"] == food.PENDING and p["eligible"]
+    act(admin,"accept",id=p["id"],confirmed=True)
+    assert get(admin)["links"][EGG][0]["association_verified"]
+
+
+def test_independent_type_and_expiration(admin, pages):
+    row = library.records()[EGG]
+    d, = act(admin, "definition", name="EGGs")["definitions"].values()
+    save(admin,EGG,[dict(id=d["id"], type="Limit", target="Allergen", explanation="Manual")])
+    run(admin, local_only=True)
+    act(admin,"accept_all",confirmed=True)
+    link, = get(admin)["links"][EGG]
+    assert link["association_verified"] and link["type"] == "Limit" and link["explanation"] == "Manual"
+    assert not link["approved"] and not link.get("proof") and link["id"] == d["id"]
+    save(admin,EGG,[dict(link, type="Review")])
+    assert get(admin)["links"][EGG][0]["association_verified"]
+    review(row, row["references"][0], source_hash="updated")
+    assert not get(admin)["links"][EGG][0]["association_verified"]
+
+
+def test_trigger_in_same_paragraph(admin, pages):
+    row = library.records()["hc005"]
+    url = row["references"][0]
+    pages[url] = ("<h1>Celiac Disease</h1><h2>What is celiac disease?</h2>"
+                  "<p>Celiac disease is a digestive disorder. The disease is triggered by eating foods containing gluten.</p>")
+    review(row, url)
+    d, = act(admin, "definition", name="Gluten")["definitions"].values()
+    save(admin,row["id"],[dict(id=d["id"], type="Avoid", target="Ingredient")])
+    run(admin, selected=[row["id"]], local_only=True)
+    suggestion, = get(admin)["queue"]
+    assert suggestion["eligible"] and suggestion["type"] == food.PENDING
+    act(admin, "accept_all", confirmed=True)
+    link, = get(admin)["links"][row["id"]]
+    assert link["association_verified"] and not link["approved"]
+    other = dict(text="Another disease is being discussed. The disease is triggered by eating foods containing gluten.",
+                 pid="P006")
+    assert not evidence.association_basis(row, "Gluten", [other], row["name"])
+
+
+def test_adverse_trigger_and_incidental_mentions(admin, pages, monkeypatch):
+    cid = "hc005"
+    row = library.records()[cid]
+    url = row["references"][0]
+    pages[url] = ("<h1>Celiac Disease</h1><p>Example grain may trigger symptoms.</p>"
+                  "<p>Enjoy example fruit.</p><p>Example sugar is listed here.</p>")
+    review(row, url)
+    def fake(*args, **kwargs):
+        args[4]({})
+        return dict(restrictions=[dict(name="Example "+name,type="Pending",target="Ingredient",
+             explanation="Test",passage_ids=["P00"+str(n)],verdict="supported")
+             for n,name in enumerate(("grain","fruit","sugar"),2)])
+    monkeypatch.setattr(ai, "_request", fake)
+    result = run(admin, selected=[cid])
+    assert result["calls"] == 1, result
+    p, = get(admin)["queue"]
+    assert p["name"] == "Example grain" and p["type"] == food.PENDING
+    act(admin, "dismiss", id=p["id"])
+    run(admin, selected=[cid], unchanged=False)
+    assert not get(admin)["queue"]
+
+
+@pytest.mark.parametrize("bulk", [True, False])
+def test_shared_vocabulary_across_conditions(admin, pages, monkeypatch, bulk):
+    selected = []
+    for row in library.records().values():
+        if row["name"] in ("Celiac Disease", "Gout"):
+            url = row["references"][0]
+            pages[url] = "<h1>"+row["name"]+"</h1><p>Example grains may trigger symptoms.</p>"
+            review(row, url)
+            selected.append(row["id"])
+    assert len(selected) == 2
+    names = iter(["Example grain", "Example grains"])
+    def fake(*args, **kwargs):
+        args[4]({})
+        return dict(restrictions=[dict(name=next(names), type="Pending", target="Ingredient",
+                    explanation="Test", passage_ids=["P002"], verdict="supported")])
+    monkeypatch.setattr(ai, "_request", fake)
+    run(admin, selected=selected)
+    first, second = get(admin)["queue"]
+    if bulk:
+        act(admin, "accept_all", confirmed=True)
+    else:
+        act(admin, "accept", id=first["id"], confirmed=True)
+        act(admin, "accept", id=second["id"], confirmed=True)
+    view = get(admin)
+    assert not view["queue"]
+    definition, = view["definitions"].values()
+    for cid in selected:
+        link, = view["links"][cid]
+        assert link["id"] == definition["id"] and link["association_verified"]
 
 
 def test_discovery_and_private_draft(admin, pages):
@@ -162,7 +308,9 @@ def test_local_only_blocks_paid_fallback(admin, pages, monkeypatch):
     attach(pages,"<h1>Egg Allergy</h1><p>Discuss your condition and read food labels for eggs.</p>")
     result = run(admin,local_only=True,passages=False,fallback=True)
     assert result["calls"] == result["max_calls"] == 0
-    assert all(not p["eligible"] and not p.get("general") for p in get(admin)["queue"])
+    p, = get(admin)["queue"]
+    assert p["type"] == food.PENDING and p["eligible"] and not p.get("general")
+    assert p["url"] != GUIDE
 
 
 def test_cross_reference_approval(admin, pages):
@@ -207,6 +355,10 @@ def test_partial_safeguards(admin, pages, fields):
 ])
 def test_context(admin, pages, text, expected):
     attach(pages, text)
+    # Test the instruction in isolation, without the independently valid list.
+    if expected == food.MISSING:
+        pages[library.records()[EGG]["references"][0]] = "<h1>Food Allergies</h1><p>Read labels carefully.</p>"
+        review(library.records()[EGG],library.records()[EGG]["references"][0])
     run(admin)
     p, = get(admin)["queue"]
     assert p["status"] == expected, p
@@ -236,9 +388,10 @@ def test_existing_ai_reuses_link(admin, pages, monkeypatch):
     act(admin, "definition", name="Eggs",status=400)
 
 
-@pytest.mark.parametrize("entry", ["dashboard", "saved"])
+@pytest.mark.parametrize("entry", ["dashboard", "saved", "pending"])
 def test_browser_food_completion(admin, pages, rules_app, entry):
-    attach(pages)
+    if entry != "pending":
+        attach(pages)
     if entry == "saved":
         d, = act(admin, "definition", name="Egg")["definitions"].values()
         save(admin, EGG, [dict(id=d["id"], type="Avoid", target="Allergen")])
@@ -246,4 +399,4 @@ def test_browser_food_completion(admin, pages, rules_app, entry):
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
                          {"screens":os.getenv("RULES_QA"), "completion":entry})
     assert result["errors"] == []
-    assert get(admin)["links"][EGG][0]["status"] == food.VERIFIED
+    assert get(admin)["links"][EGG][0]["status"] == (food.ASSOCIATED if entry=="pending" else food.VERIFIED)

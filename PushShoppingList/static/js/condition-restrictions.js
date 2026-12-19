@@ -10,11 +10,18 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         .concat(pending(row.id).filter(p=>p.general).map(p=>p.name));
     const values=row=>links(row).map(({id,type,target="Ingredient",url,passage,explanation})=>({id,type,target,url,passage,explanation}));
     const pending=id=>data.food.queue.filter(p=>p.condition===id);
-    const label=t=>t==="Review"?"Individual consideration":t;
+    const label=t=>t==="Review"?"Individual consideration":t==="Pending"?"Type pending":t;
     const aiLabel="AI approved · Unverified by sources";
-    const linkStatus=l=>l.ai_approved?aiLabel+(l.status==="General AI · Unverified"?"":" · "+l.status):l.status;
+    function linkStatus(l) {
+        if(l.status==="Verified") return "Food and type verified";
+        if(l.association_verified) {
+            const problem=["Review out of date","Conflicting evidence"].includes(l.status);
+            return "Food verified · "+(problem?l.status:l.type==="Pending"?"Type pending":l.ai_approved?"Type AI approved":"Type unverified");
+        }
+        return l.ai_approved?aiLabel+(l.status==="General AI · Unverified"?"":" · "+l.status):l.status;
+    }
     const types=["Avoid","Limit","Review"];
-    const kinds=type=>(types.includes(type)?"":'<option disabled selected value="">Choose a type</option>')+
+    const kinds=type=>(type==="Pending"?'<option selected value="Pending">Type pending</option>':types.includes(type)?"":'<option disabled selected value="">Choose a type</option>')+
         types.map(t=>`<option value="${t}" ${t===type?"selected":""}>${label(t)}</option>`).join("");
     const active=()=>Object.values(catalog()).sort((a,b)=>a.name.localeCompare(b.name));
     const editable=()=>{
@@ -79,19 +86,18 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 link.ai_check && "AI review · "+link.ai_check.reason,link.url].filter(Boolean).join("\n");
             return `<span class="hc-tag" data-food-type="${attr(link.type)}" title="${attr(title)}">
                 <button type="button" data-food-open="${d.id}" aria-label="${attr(title)}">
-                    <span data-proof="${link.status==="Verified"}" data-ai-approved="${!!link.ai_approved}" aria-label="${attr(linkStatus(link))}">${link.status==="Verified"?"✓":link.ai_approved?"AI approved":link.origin==="general"?"AI":"?"}</span>
-                    <span>${link.ai_approved?"· ":""}${esc(label(link.type) || "Missing type")} · </span>${esc(name)}</button>
+                    <span data-proof="${!!link.association_verified}" data-ai-approved="${!!link.ai_approved}" aria-label="${attr(linkStatus(link))}">${link.association_verified?"✓":link.ai_approved?"AI✓":link.origin==="general"?"AI":"?"}</span>
+                    ${esc(name)}</button>
                 <button type="button" data-food-remove="${d.id}" aria-label="Remove restriction ${attr(name)}">×</button></span>`;
         }).join("");
         const ideas=pending(row.id).filter(p=>p.general), proposals=pending(row.id).filter(p=>!p.general), ready=proposals.filter(p=>p.eligible).length;
-        const preview=ideas.slice(0,2).map(p=>p.name).join(", ")+(ideas.length>2?" +"+(ideas.length-2):"");
         const n=classes.changed(row.id).length;
         const pendingLabel=ready?`${ready} ready to approve`:`${proposals.length} need${proposals.length===1?"s":""} review`;
         const errors=data.food.verification_errors?.[row.id];
         return (chips || (proposals.length || ideas.length?"":'<span class="unit-master-no-aliases">No saved restrictions</span>'))+
-            (errors?`<small class="hc-food-reason">Verification error · ${esc(errors.join(" "))}</small>`:"")+
+            (errors?`<details class="hc-food-reason"><summary>Check source</summary>${esc(errors.join(" "))}</details>`:"")+
             (ideas.length?`<button type="button" class="hc-link" data-food-pending="${attr(row.id)}" data-ai-ideas
-                title="Open unverified AI suggestions for ${attr(row.name)}">AI suggestions · ${esc(preview)}</button>`:"")+
+                title="${attr(ideas.map(i=>i.name).join(", "))}">${ideas.length} AI suggestion${ideas.length===1?"":"s"}</button>`:"")+
             (items.length>2?`<button type="button" class="hc-link" data-food-expand aria-expanded="${expanded}">${expanded?"Less":"+"+(items.length-2)+" more"}</button>`:"")+
             (n?`<button type="button" data-food-pending="${attr(row.id)}" data-class-pending class="hc-link">${n} proposed change${n===1?"":"s"}</button>`:"")+
             (proposals.length?`<button type="button" class="hc-link" data-food-pending="${attr(row.id)}" data-ready="${!!ready}"
@@ -108,7 +114,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         if (index!==-1) items.splice(index,1);
         else {
             const previous=data.food.links[draft().id]?.find(l=>l.id===id);
-            items.push(previous?structuredClone(previous):{id,type:"Review",target:"Ingredient",url:"",explanation:"",passage:"",status:"Not reviewed",approved:false});
+            items.push(previous?structuredClone(previous):{id,type:"Pending",target:"Ingredient",url:"",explanation:"",passage:"",status:"Not reviewed",approved:false});
         }
         const group=control.closest("[data-food-chips]");
         group.querySelector("[data-food-list]").innerHTML=tags(draft(),true);
@@ -297,7 +303,11 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             const d=catalog()[l.id];
             const refs=[...new Set([...row.references,l.url].filter(Boolean))].filter(url=>/^https:\/\//i.test(url));
             return `<details data-food-item="${d.id}"><summary>${esc(d.name)} · ${esc(label(l.type))} · ${esc(linkStatus(l))}</summary>
-                <small>${esc(d.terms.join(", "))} · ${l.ai_approved?"Admin library only":l.approved?"Approved":"Not approved"} · ${esc(l.ai_approved?l.ai_check.at.slice(0,10):l.last_reviewed || "No review date")}</small>
+                <small>${esc(d.terms.join(", "))} · ${l.ai_approved || l.type==="Pending"?"Admin library only":l.approved?"Approved":"Not approved"} · ${esc(l.ai_approved?l.ai_check.at.slice(0,10):l.last_reviewed || "No review date")}</small>
+                ${l.association_proof?`<details><summary>Food association evidence</summary>
+                    <a href="${attr(l.association_proof.url)}" target="_blank" rel="noopener noreferrer">${esc(l.association_proof.publisher)} ↗</a>
+                    ${l.association_proof.citations.map(b=>`<p>${esc(b.pid)} · ${esc(b.text)}</p>`).join("")}
+                    <small>This supports the food association. Dietary instructions are checked separately.</small></details>`:""}
                 ${l.ai_approved?`<small data-ai-review>AI check · ${esc(l.ai_check.model)} · ${esc(l.ai_check.reason)}</small>`:""}
                 <label>Restriction type<select data-link="type">${kinds(l.type)}</select></label>
                 <label>Target type<select data-link="target">${targets(l.target)}</select></label>
@@ -319,10 +329,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     function details() {
         const row=draft(), items=pending(row.id);
         panel.innerHTML=`Food Restrictions${chips(row,true)}<div data-food-fields></div>
-            <p>Save your changes before validating. Source verification requires a supporting passage and approval. AI approval only applies to the admin library.</p>
-            <div class="hc-actions"><button type="button" data-suggest-food ${!row.id || !row.active?"disabled":""}>Suggest Food Restrictions with AI</button>
-            <button type="button" data-discover-food ${!row.id || !row.active?"disabled":""}>Find dietary references</button>
-            <button type="button" data-validate-food ${!row.active || !links(row).length?"disabled":""}>Revalidate restrictions</button>
+            <p>Open a food to check its type and evidence. Foods with a pending type stay in the admin library.</p>
+            <div class="hc-actions"><button type="button" data-suggest-food ${!row.id || !row.active?"disabled":""}>Find Food Restrictions with AI</button>
             <button type="button" data-panel-queue>Review suggestions (${items.length})</button></div>`;
         fields();
         bind(panel);
@@ -333,6 +341,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const card=input.closest("[data-food-item]"), l=editable().find(l=>l.id===card.dataset.foodItem);
         l[input.dataset.link]=input.value;
         l.approved=false;
+        l.association_verified=!!l.association_proof && l.association_verified;
         l.ai_approved=false;
         delete l.ai_check;
         card.querySelector("[data-ai-review]")?.remove();
@@ -374,9 +383,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 if (editor.open && draft()===row) openQueue(row.id);
             } catch(error) { message.textContent=error.message; }
             finally { button.disabled=false; }
-        } else if (button.hasAttribute("data-suggest-food")) foodBatch(draft().id);
-        else if (button.hasAttribute("data-discover-food")) foodBatch(draft().id,{food_discover:true});
-        else if (button.hasAttribute("data-validate-food")) foodBatch(draft().id,{skip_verified:false});
+        } else if (button.hasAttribute("data-suggest-food")) foodBatch(draft().id,{},null,"complete_food");
         else if (button.hasAttribute("data-panel-queue")) openQueue(draft().id);
         else if (button.closest("[data-food-chips]")) click(button);
     };
@@ -388,7 +395,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     let scope="", saving=false;
     function updateCount() {
         classButton.textContent=`Restriction Classifications (${data.food.classifications.length})`;
-        foodButton.textContent=`Food restrictions (${data.food.queue.length+data.food.matches.filter(m=>m.status!=="Verified relationship").length})`;
+        const matches=data.food.matches.filter(m=>m.status!=="Verified relationship").length;
+        foodButton.textContent=`Food restrictions (${data.food.queue.length})${matches?` · ${matches} ingredient match${matches===1?"":"es"}`:""}`;
     }
     function switchQueue(showFood) {
         content.hidden=!!showFood;
@@ -416,7 +424,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         aiSaved:["AI approval history",p=>p.general && p.closed==="saved" && p.ai_approved],
         ready:["Ready to approve",p=>p.eligible],
         flags:["Can change to Individual consideration",p=>p.review_option],
-        individual:["Check individually",p=>!p.general && !p.closed && !p.eligible && !p.can_resolve],
+        individual:["Review individually",p=>!p.general && !p.closed && !p.eligible && !p.can_resolve],
         missing:["Additional evidence needed",p=>p.status==="Additional evidence needed" && !p.duplicate && !p.preserved],
         conflict:["Conflicting evidence",p=>p.status==="Conflicting evidence"],
         drafts:["Drafts",p=>p.draft],
@@ -520,7 +528,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 ${p.can_recheck?button("revalidate","Revalidate"):""}
                 ${p.can_resolve?button("resolve","Find Stronger Evidence"):""}
                 ${p.draft?button("unstage","Return to Suggestions"):""}
-                ${button("dismiss","Dismiss Suggestion")}
+                ${button("dismiss","Dismiss")}
             </div>
         </article>`;
     }
@@ -548,6 +556,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const history=["saved","dismissed","aiSaved"].includes(filter);
         const buttons=Object.entries(actions).map(([key,[label,test,empty]])=>{
             const n=items.filter(test).length;
+            if(!n) return "";
             const reason=!n?empty:locked() && ["accept_all","publish_all"].includes(key)?lockedMessage:"";
             return button(key,`${label} (${n})`,reason,ready?key==="accept_all":fresh?key==="revalidate_all":!flags && key==="resolve_all");
         });
@@ -571,15 +580,19 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 ${saveReason?`<small>${saveReason}</small>`:""}`:
                     button("ai",`Review AI suggestions (${ideas.length})`,"",true)}</div>`:""}
             ${!open.length || history || filter==="ai" || (ideas.length && ideas.length===items.length)?"":`<div class="hc-food-tools">
-                <div class="hc-food-buttons">${buttons.join("")}</div>
-                <small>Actions include collapsed groups in this view. Revalidation uses saved passages for free. Evidence searches show a cost preview.</small>
+                <div class="hc-food-buttons">${buttons[0]}
+                    ${individual && individual<items.length?button("individual",`Review Individually (${individual})`):""}
+                    ${buttons.slice(1).some(Boolean)?`<details data-food-tools><summary>Drafts and evidence</summary>
+                        <div class="hc-food-buttons">${buttons.slice(1).join("")}</div>
+                        <small>Rechecking saved passages is free. Evidence searches show a cost preview.</small></details>`:""}
+                </div>
+                ${ready?"<small>Approval includes eligible items in collapsed groups in this view.</small>":""}
                 ${locked()?`<small>${lockedMessage}</small>`:""}
                 </div>
             ${!ready && issues?`<p>${guidance}</p>`:""}
             <div class="hc-food-buttons">
                 ${flags && filter!=="flags"?button("flags",`Show individual options (${flags})`,"",!ready && !fresh):""}
                 ${flags && filter==="flags"?button("review_flag_all",`Change All to Individual consideration (${flags})`,"",true):""}
-                ${individual && individual<items.length?button("individual",`Check Individually (${individual})`):""}
             </div>
             ${flags && filter==="flags"?"<small>Prepares private drafts for these suggestions, including collapsed groups. Review them before saving to the library.</small>":""}
             <details class="hc-food-help"><summary>How drafts and approvals work</summary>
@@ -692,7 +705,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     foodButton.onclick=()=>openQueue();
     contentButton.onclick=()=>switchQueue(false);
     queue.addEventListener("close",()=>{ switchQueue(false); contentButton.hidden=false; });
-    find("[data-food-batch]").onclick=()=>foodBatch();
+    find("[data-food-batch]").onclick=()=>foodBatch(null,{},null,"complete_food");
     updateCount();
     return {links,terms,values,matches,chips,bind,edit,details,click,refresh,openQueue,dashboard:classes.dashboard};
 }

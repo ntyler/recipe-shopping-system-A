@@ -14,6 +14,10 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     const classify=()=>mode.value==="classify";
     const completing=()=>mode.value==="complete_food";
     const completionOptions=get("[data-completion-options]");
+    const advanced=get("[data-food-advanced]"), modeLabel=mode.closest("label"), limit=get("[data-food-limit]");
+    const modeAnchor=document.createComment("review mode"), limitAnchor=document.createComment("budget");
+    modeLabel.before(modeAnchor);
+    limit.before(limitAnchor);
     const food=()=>mode.value==="restrictions" || general() || classify() || completing();
     const classOptions=get("[data-class-options]");
     const approvalOptions=get("[data-ai-approval]"), autoApprove=get("[name=auto_approve_ai]");
@@ -26,7 +30,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         if(focus) options.restriction_id=focus.id;
         if(completing()) options.complete_food=true;
         const names={food_match:"match",food_discover_more:"discover",food_protect:"preserve"};
-        for (const input of (completing()?completionOptions:classify()?classOptions:foodOptions).querySelectorAll("input")) {
+        for (const input of (completing()?completionOptions:classify()?classOptions:foodOptions).querySelectorAll('input[type="checkbox"]')) {
             if(completing()) { options[names[input.name] || input.name]=input.checked; continue; }
             if(!general() || ["match","derivatives"].includes(input.name)) options[input.name.replace(/^food_/,"")]=input.checked;
         }
@@ -68,7 +72,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             <small>${local?"Local matching only · No AI calls":
                 `${count(info.attached,"saved reference")} · up to ${count(info.discovery,"additional article")} · ${info.skipped} skipped<br>
                 ${info.options.local_only?"Public articles only · No AI charges":`${esc(info.model)} · Up to ${count(info.max_calls,"AI call")} · ${cost} · ${price}`}`}</small>`;
-        if(info.options.complete_food) estimate.innerHTML+=`<small>${count(info.associations,"target")} · Results go to the review queue. Source approval requires a matching instruction.</small>`;
+        if(info.options.complete_food) estimate.innerHTML+=`<small>Review suggested foods before saving. A pending type never excludes food.</small>`;
         if(info.targeted) estimate.innerHTML+=`<small>Searching only for stronger evidence for ${count(info.targeted,"suggestion")}. Results stay in the queue.</small>`;
         if(info.preserved) estimate.innerHTML+=`<small>Skipping ${count(info.preserved,"verified restriction")}.</small>`;
         if(!info.total) estimate.innerHTML+=`<small>${scope.value==="food_retry"?"No failed references in the last restriction batch.":
@@ -115,7 +119,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             <div class="hc-summary"><strong data-outcome="${batch.failed===batch.total?"error":batch.failed||batch.partial?"warning":"ok"}">${outcome}</strong>
             <span>${done} of ${count(batch.total,"task")}</span></div>
             <progress max="${batch.total}" value="${done}" aria-label="Review tasks processed"></progress>
-            ${batch.complete_food?`<div>${count(groups.size,"condition")} · ${count(sum("examined"),"reference")} examined · ${sum("new")} new restrictions · ${sum("improved")} existing with stronger evidence</div>
+            ${batch.complete_food?`<div>${count(groups.size,"condition")} · ${count(sum("examined"),"reference")} examined · ${sum("new")} new associations · ${sum("improved")} existing with stronger evidence</div>
             <div>${sum("new")+sum("improved")} awaiting approval · ${sum("remaining")} unresolved · ${rows.filter(r=>r.unchanged).length} unchanged</div>`:
             batch.checking?`<div>${endorsed} endorsed · ${batch.suggestions-endorsed} for review · ${sum("saved")} saved as AI approved</div>`:
             batch.classify?`<div>${count(groups.size,"condition")} · ${sum("kept")} unchanged · ${count(batch.suggestions,"proposal")} · No saved links changed</div>`:
@@ -137,6 +141,13 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     const scopes=new Set(["unverified","partial","insufficient","technical","missing","older"]);
     function chooseMode(value, next) {
         mode.value=value;
+        if(completing()) {
+            advanced.append(limit,modeLabel);
+            advanced.open=false;
+        } else {
+            modeAnchor.after(modeLabel);
+            limitAnchor.after(limit);
+        }
         const aiCheck=general() && next==="food_ai_check";
         approvalOptions.hidden=!aiCheck;
         mode.closest("label").hidden=scope.closest("label").hidden=aiCheck;
@@ -146,9 +157,9 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         foodOptions.hidden=!food() || classify() || aiCheck || completing();
         completionOptions.hidden=!completing();
         classOptions.hidden=!classify();
-        get("#batchTitle").textContent=aiCheck?"Check general AI suggestions":food()?"Review food restrictions":"Review References with AI";
+        get("#batchTitle").textContent=aiCheck?"Check general AI suggestions":completing()?"Find Food Restrictions with AI":food()?"Review food restrictions":"Review References with AI";
         get("section > p").textContent=aiCheck?"AI approval applies only to this admin library. It does not verify sources, change personal rules or exclude foods.":
-            completing()?"Check existing restrictions and fill gaps. A source can support a food restriction even when the condition review is incomplete.":
+            completing()?"Find foods linked to each condition. When the source identifies a food without giving dietary guidance, you can save the association with its type pending.":
             classify()?"Review existing condition and food links using general AI. Check the proposed changes before saving. Personal food rules stay unchanged.":
             general()?"Generate food ideas from general AI knowledge. Suggestions appear in the library for review. They are unverified and never change personal food rules.":
             food()?"Review public articles for dietary instructions. Check the supporting passages before approving any changes.":
@@ -159,7 +170,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         if(general()) for (const opt of scope.options) opt.hidden=!["selected","all","food_missing"].includes(opt.value);
         for (const opt of scope.options) {
             const extra=["food_unverified","food_endorsed","food_partial"].includes(opt.value);
-            if(completing()) opt.hidden=!extra && !["selected","all","food_missing","food_insufficient"].includes(opt.value);
+            if(completing()) opt.hidden=!["selected","all","food_missing","food_unverified"].includes(opt.value);
             else if(extra) opt.hidden=true;
         }
         if(classify()) for (const opt of scope.options) opt.hidden=!["selected","all"].includes(opt.value) && !opt.value.startsWith("class_");

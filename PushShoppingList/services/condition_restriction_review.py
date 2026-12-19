@@ -257,6 +257,8 @@ def _ask(task, request, data, actor, checkpoint):
         schema, instructions, name = general_ai.CHECK_SCHEMA, general_ai.CHECK_INSTRUCTIONS, "general_food_check"
     elif task["origin"] == "classify":
         schema, instructions, name = classifications.SCHEMA, classifications.INSTRUCTIONS, "food_classifications"
+    elif task["origin"] == "complete":
+        schema, instructions = dietary.ASSOCIATION_SCHEMA, dietary.ASSOCIATION_INSTRUCTIONS
     budget = gaps.Budget(data, task["options"], checkpoint)
 
     def reserve(payload):

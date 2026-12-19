@@ -12,6 +12,8 @@ from PushShoppingList.services import health_reference_monitor as monitor, healt
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 
 TYPES = ("Avoid", "Limit", "Review")
+PENDING = "Pending"
+ASSOCIATED = "Association verified"
 VERIFIED = "Verified"
 MISSING = "Additional evidence needed"
 CONFLICT = "Conflicting evidence"
@@ -66,7 +68,7 @@ def _link(item, row, food, previous=None):
     if not isinstance(item, dict) or not isinstance(item.get("id"), str):
         raise ValueError("Select a food restriction.")
     definition = definitions(food).get(item["id"])
-    if not definition or (definition["archived"] and not previous) or item.get("type") not in TYPES:
+    if not definition or (definition["archived"] and not previous) or item.get("type") not in (*TYPES, PENDING):
         raise ValueError("Choose an active restriction and a valid classification.")
     url = item.get("url", "")
     if not isinstance(url, str) or (url and url not in row["references"] and url != (previous or {}).get("url")):
@@ -86,8 +88,11 @@ def _link(item, row, food, previous=None):
     if previous and previous["url"] == url and is_dietary_source(previous):
         values["dietary_source"] = True
     stamp = now()
-    return dict(values, approved=False, created_at=previous["created_at"] if previous else stamp,
+    link = dict(values, approved=False, created_at=previous["created_at"] if previous else stamp,
                 updated_at=stamp, last_reviewed=None)
+    if previous and previous.get("association_proof"):
+        link["association_proof"] = previous["association_proof"]
+    return link
 
 
 def save_links(food, edit, row):
@@ -106,7 +111,9 @@ def save_links(food, edit, row):
 
 
 def is_dietary_source(link):
-    return link.get("dietary_source") or link.get("proof", {}).get("origin") == "discovered"
+    proof = link.get("association_proof", {})
+    return (link.get("dietary_source") or link.get("proof", {}).get("origin") == "discovered"
+            or (proof.get("origin") == "discovered" and proof["url"] == link["url"]))
 
 
 def approved_urls(row):
@@ -182,13 +189,16 @@ def _group(food, rows, sources):
 
 def _conflict(group):
     return any(p["verdict"] == CONFLICT for p in group) or len({
-        p["type"] for p in group if p["verdict"] == WAITING}) > 1
+        p["type"] for p in group if p["verdict"] == WAITING and p["type"] in TYPES}) > 1
 
 
 def _status(row, link, definition, sources, group):
     from PushShoppingList.services.condition_dietary_evidence import TARGETS
     if _conflict(group):
         return CONFLICT
+    if link.get("type") == PENDING:
+        proof = link.get("association_proof")
+        return (ASSOCIATED if _current(row, proof, definition, sources) else STALE) if proof else UNREVIEWED
     if link.get("type") not in TYPES or link.get("target", TARGETS[0]) not in TARGETS:
         return MISSING
     proof = link.get("proof")
@@ -201,7 +211,7 @@ def _status(row, link, definition, sources, group):
         return MISSING if link["url"] or link["explanation"] or group else UNREVIEWED
     if not _current(row, proof, definition, sources):
         return STALE
-    if any(p["type"] != link["type"] and p["verdict"] == WAITING for p in group):
+    if any(p["type"] in TYPES and p["type"] != link["type"] and p["verdict"] == WAITING for p in group):
         return CONFLICT
     return VERIFIED if link["approved"] else WAITING
 
@@ -242,7 +252,9 @@ def catalog(rows, food, actor=None):
             checked = food.get("checked", {}).get(library.revision([cid, link]))
             if checked and status == UNREVIEWED:
                 status = MISSING
-            items[cid].append(dict(link, type=link.get("type") or "", status=status,
+            association = link.get("association_proof")
+            associated = status == VERIFIED or bool(association and _current(row, association, d, sources))
+            items[cid].append(dict(link, type=link.get("type") or "", status=status, association_verified=associated,
                                    ai_approved=(cid, link["id"]) in ai_approved,
                                    last_reviewed=link["last_reviewed"] or checked))
     seen = set()
@@ -264,7 +276,7 @@ def catalog(rows, food, actor=None):
         if not row or not row["active"] or p not in group or library.revision(
                 next((l for l in links(food, cid) if d and l["id"] == d["id"]), None)) != p["baseline"]:
             status = STALE
-        elif _conflict(group) or (current and current["type"] != p["type"] and current["approved"]):
+        elif _conflict(group) or (current and p["type"] in TYPES and current["type"] != p["type"] and current["approved"]):
             status = CONFLICT
         preserved = bool(current and current["status"] == VERIFIED and p.get("preserve", True))
         duplicate = bool((current and current["status"] == VERIFIED and status == WAITING
@@ -338,30 +350,39 @@ def _publish(food, rows, approved, actor):
         cid = item["condition"]
         row = rows[cid]
         food["proposals"][item["id"]].update(approved_by=actor, approved_at=item.get("approved_at") or now())
-        d = by_name(food, item["name"])
+        d = by_name(food, item["name"]) or condition_food_terms.definition(food, item["name"])
         if not d:
             d = _definition(food, dict(name=item["name"], terms=item["terms"]))
             # A second condition can propose this same new definition in a separate draft.
             # Keep it eligible only if the vocabulary has not changed under the reviewer.
             for other in food["proposals"].values():
                 if (not other.get("closed") and other["definition"] == library.revision(None)
-                        and library.key(other["name"]) == library.key(d["name"]) and other["terms"] == d["terms"]):
-                    other["definition"] = library.revision(d)
+                        and condition_food_terms.equivalent(other["name"], d["name"])
+                        and (other["terms"] == d["terms"] or
+                             (other["terms"] == [other["name"]] and d["terms"] == [d["name"]]))):
+                    other.update(name=d["name"], terms=d["terms"], definition=library.revision(d))
         previous = next((l for l in links(food, cid) if l["id"] == d["id"]), None)
         # Discovered sources belong to the restriction, never silently edit condition references.
         record = dict(row, references=[*row["references"], item["url"]]) if item.get("origin") == "discovered" else row
-        link = _link(dict(item, id=d["id"]), record, food, previous)
+        association_only = item["type"] == PENDING
+        link = previous if association_only and previous else _link(dict(item, id=d["id"]), record, food, previous)
         proof = {k: item[k] for k in ("pid", "publisher", "source_hash", "url", "topic", "time")}
         proof.update({k:item[k] for k in ("citations", "origin", "qualification", "title", "guidance", "destination") if k in item})
         proof.update(definition=library.revision(d))
-        link = dict(link, approved=True, proof=proof, updated_at=now(), last_reviewed=now()[:10])
-        link.pop("classification_reason", None)
-        link.pop("ai_check", None)
-        link.pop("origin", None)
-        if item.get("model"):
-            link["model"] = item["model"]
+        if association_only:
+            # Attach evidence without changing the existing classification, endorsement or personal rules.
+            link = dict(link, association_proof=proof)
         else:
-            link.pop("model", None)
+            link = dict(link, approved=True, proof=proof, updated_at=now(), last_reviewed=now()[:10])
+            if item.get("guidance"):
+                link["association_proof"] = {k:v for k,v in proof.items() if k != "guidance"}
+            link.pop("classification_reason", None)
+            link.pop("ai_check", None)
+            link.pop("origin", None)
+            if item.get("model"):
+                link["model"] = item["model"]
+            else:
+                link.pop("model", None)
         food.setdefault("links", {})[cid] = [l for l in links(food, cid) if l["id"] != d["id"]] + [link]
         if item.get("match"):
             ingredients.scan(food, cid, link, actor, index, item.get("derivatives", False))
@@ -504,7 +525,7 @@ def _check_pages(items, rows, food):
             except source.ReviewError:
                 fetched[url] = None
         page = fetched[url]
-        if not page or item["source_hash"] != page["source_hash"]:
+        if not page or item["source_hash"] != page["source_hash"] or page.get("truncated"):
             skipped[item["id"]] = item["name"] + (" · The source changed. Validate it again." if fetched[url]
                                                    else " · The source was unreachable. Retry later.")
             continue
@@ -512,6 +533,9 @@ def _check_pages(items, rows, food):
         try:
             ids = [b["pid"] for b in item.get("citations", [])] or [item["pid"]]
             blocks = dietary.citations({"passage_ids":ids}, page)
+            if item["type"] == PENDING or item.get("guidance"):
+                for block in blocks:
+                    block["kind"] = page["passages"][block["pid"]]["kind"]
             check = dict(item, citations=blocks, title=page["title"])
             if item.get("guidance"):
                 guide = item["guidance"]
