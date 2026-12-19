@@ -85111,6 +85111,9 @@ body.recipe-edit-standalone-page #recipeEditIngredients
 .master-data-inline-page .store-section-master-order > button { display: flex; align-items: center; justify-content: center; border-width: 1px; border-style: solid; border-radius: 7px; font-size: 13px; line-height: 1.4; }
 .master-data-inline-page .ingredient-item { display: flex; align-items: center; min-width: 0; gap: 10px; }
 .master-data-inline-page .ingredient-name-field { min-width: 0; flex: 1; }
+.master-data-inline-page .ingredient-health { margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; white-space: normal; }
+.master-data-inline-page .ingredient-health summary { color: var(--app-primary-hover); cursor: pointer; }
+.master-data-inline-page .ingredient-health button { padding: 5px 0; border: none; background: none; color: var(--app-text); text-align: left; white-space: normal; text-decoration: underline; font-size: 12px; font-weight: 600; }
 .master-data-inline-page :is(.ingredient-row-name, .ingredient-row-section) { box-sizing: border-box; display: block; width: 100%; min-width: 0; height: 38px; min-height: 38px; margin: 0; padding: 7px 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; box-shadow: none; color: var(--app-text-strong); font: inherit; font-size: 12px; font-weight: 750; pointer-events: auto; }
 .master-data-inline-page .ingredient-row-section { appearance: none; background-image: none; cursor: pointer; text-overflow: ellipsis; }
 .master-data-inline-page .ingredient-row-section[hidden] { display: none; }

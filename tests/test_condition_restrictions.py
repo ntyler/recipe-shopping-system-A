@@ -1,10 +1,13 @@
 """Admin-only restrictions with isolated storage, HTTPS, model and browser fixtures."""
 import json
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PushShoppingList.services import condition_ingredients as matches, recipe_master_data_service as master
+from PushShoppingList.services import condition_dietary_evidence as dietary
 
 from PushShoppingList.services import condition_restrictions as food, condition_restriction_review as review
 from test_health_reference_reviews import (admin, ai, API, HTML, library, POST, reviews, rules_app,
@@ -148,7 +151,10 @@ def test_budget_citations_and_conflicts(admin, article):
     result = run(admin, usd=0.01)
     assert result["state"] == "limited" and not result["calls"] and not get(admin)["queue"]
     article[0]["pid"] = "P444"
-    assert run(admin)["failed"] and not get(admin)["queue"]
+    mixed = run(admin)
+    assert mixed["partial"] == 1 and mixed["failed"] == 0
+    assert mixed["results"][0]["rejected"][0]["name"] == "sample grain"
+    assert [p["name"] for p in get(admin)["queue"]] == ["sample spice"]
     article[:] = [finding(), finding(), finding("sample sugar", "Avoid", "Sample sugar occurs in this article.", "P006")]
     assert run(admin)["suggestions"] == 3
     assert sum(item["eligible"] for item in get(admin)["queue"]) == 1
@@ -230,7 +236,213 @@ def test_grounding(sentence, expected):
     assert review.evidence(row, "sample grain", "Avoid", sentence, sentence, row["name"]) == expected
 
 
-def test_browser_restrictions(admin, article, rules_app):
+def test_browser_restrictions(admin, article, rules_app, inventory):
     script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {"screens":os.getenv("RULES_QA")})
     assert result["errors"] == []
+
+
+def batch(admin, **kwargs):
+    body = dict(dict(mode="restrictions", scope="selected", selected=[CID]), **kwargs)
+    preview = admin.post(POST, json=dict(body, action="preview")).json
+    result = admin.post(POST, json=dict(body, action="start", confirmed=True, token=preview["token"]))
+    assert result.status_code == 200, result.data
+    return wait_for(result.json["batch"]["id"])
+
+
+@pytest.mark.parametrize("food_name,action", [
+    ("sample grain", "Remove sample grain from your diet."),
+    ("sample grain", "If you have celiac disease, you will need to remove foods and drinks that contain sample grain from your diet."),
+    ("sample grain", "Do not consume sample grain."),
+    ("sample grain", "Follow a diet free of sample grain."),
+    ("sample grain", "Follow a sample grain-free diet.")])
+def test_equivalent_exclusions(food_name, action):
+    assert review.evidence(library.records()[CID], food_name, "Avoid", action, action, "Celiac disease") == food.WAITING
+
+
+def test_selected_three_conditions_four_sources(admin, article, monkeypatch):
+    """Replicate the reported scope with isolated articles and model responses."""
+    pages, selected = {}, []
+    for row in library.records().values():
+        if not row["name"].startswith(("Chronic Kidney", "Crohn", "Celiac")):
+            continue
+        selected.append(row["id"])
+        if row["name"].startswith("Chronic Kidney"):
+            row["references"].append("https://medlineplus.gov/fixture")
+            text = b"Depending on disease stage, you may need to limit sample grain."
+        elif row["name"].startswith("Crohn"):
+            text = b"Sample grain is a topic of this article."
+        else:
+            text = b"If you have celiac disease, remove sample grain from your diet."
+        for url in row["references"]:
+            row.setdefault("reference_details", {})[url] = dict(reviewed_at="2025-05-01")
+            pages[url] = ARTICLE.replace(b"Celiac Disease", row["name"].encode()).replace(SENTENCE.encode(), text)
+        library.update(row, library.revision(library.records()))
+
+    def response(client, payload, **kwargs):
+        query = json.loads(payload["messages"][1]["content"])
+        if query["condition"].startswith("Crohn"):
+            findings = []
+        elif query["condition"].startswith("Celiac"):
+            findings = [finding(), finding(pid="P888")]
+        else:
+            findings = [finding(kind="Review")]
+        msg = SimpleNamespace(content=json.dumps({"restrictions":findings}))
+        return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
+    monkeypatch.setattr(source, "_request", lambda url, deadline:(url,pages[url]))
+    monkeypatch.setattr(ai, "throttled_chat_completion", response)
+    result = batch(admin, selected=selected)
+    assert len(selected) == 3 and result["calls"] == 4
+    assert (result["completed"],result["partial"],result["failed"]) == (3,1,0), result
+    assert sum(p["eligible"] for p in get(admin)["queue"]) == 2
+    assert not public(admin)
+
+
+@pytest.mark.parametrize("phrase,expected", [
+    ("Avoid sample starch, sample flour, and sample grain.", food.WAITING),
+    ("Avoid sample starch and choose sample grain.", food.MISSING),
+    ("Avoid sample grain-free bread.", food.MISSING),
+    ("If you have another condition, avoid sample grain.", food.MISSING)])
+def test_scoped_lists_and_context(phrase, expected):
+    row = library.records()[CID]
+    assert review.evidence(row, "sample grain", "Avoid", phrase, row["name"]+". "+phrase, "Nutrition") == expected
+
+
+def test_multi_passage_independent_failures(admin, article, monkeypatch):
+    quote = "If you have celiac disease, remove foods and drinks that contain sample grain from your diet."
+    body = ARTICLE.replace(SENTENCE.encode(), quote.encode())
+    monkeypatch.setattr(source, "_request", lambda url, deadline:(url, body))
+    article[:] = [dict(name="foods and drinks that contain sample grain", type="Avoid", target="Allergen",
+                      explanation="Skip this ingredient.", passage_ids=["P004","P005"], verdict="supported"),
+                  finding("diet"), finding(pid="P999")]
+    result = batch(admin)
+    assert len(result["results"][0]["rejected"]) == 2 and result["partial"] == 1
+    suggestion, = get(admin)["queue"]
+    assert suggestion["eligible"] and suggestion["explanation"] == quote
+    assert suggestion["name"] == "sample grain" and len(suggestion["citations"]) == 2
+    assert suggestion["target"] == "Allergen"
+    article[:] = [finding()]
+    assert batch(admin, scope="food_retry", job=result["id"])["completed"] == 1
+
+
+def test_quantity_conditions_and_diet_plans(admin, article, monkeypatch):
+    assert dietary.clean_name("sample spice to 50 mg per day") == "sample spice"
+    body = ARTICLE.replace(SENTENCE.encode(), b"Depending on your disease stage, you may need to limit sample grain.")
+    monkeypatch.setattr(source, "_request", lambda url, deadline:(url, body))
+    article[:] = [finding(kind="Limit")]
+    batch(admin)
+    assert not get(admin)["queue"][0]["eligible"]
+    article[:] = [finding(kind="Review")]
+    batch(admin)
+    proposal, = get(admin)["queue"]
+    assert proposal["eligible"] and "Depending" in proposal["qualification"]
+
+
+def test_discovery_and_partial_publish(admin, article, monkeypatch):
+    root = library.records()[CID]["references"][0]
+    extra = root+"/eating-diet-nutrition"
+    original = ARTICLE.replace(b"</main>", f'<a href="{extra}">Foods to avoid</a></main>'.encode())
+    extra_body = ARTICLE.replace(b"sample grain", b"sample flour").replace(b"</main>", b"<p>Diet advice</p></main>")
+    def request(url, deadline):
+        return url, extra_body if url == extra else original
+    monkeypatch.setattr(source, "_request", request)
+    def answer(data, *args, **kwargs):
+        return dict(restrictions=[finding("sample flour" if "sample flour" in str(data) else "sample grain")])
+    monkeypatch.setattr(ai, "_request", answer)
+    result = batch(admin, discover=True)
+    assert sum(r["discovered"] for r in result["results"]) == 1, result
+    assert not public(admin)
+    assert len(act(admin, "stage_all", confirmed=True)["queue"]) == 2
+    monkeypatch.setattr(source, "_request", lambda url, deadline:(url, extra_body if url==extra else HTML))
+    saved = act(admin, "publish_all", confirmed=True)
+    assert len(saved["skipped"]) == 1
+    assert public(admin)[0]["url"] == extra
+    assert extra not in library.records()[CID]["references"]
+
+
+@pytest.mark.parametrize("status", ["verified", "enhanced"])
+def test_ai_verified_without_setting_review_date(admin, article, status):
+    row = library.records()[CID]
+    library.update(dict(row,reference_details={}),library.revision(library.records()))
+    row = library.records()[CID]
+    url = row["references"][0]
+    now = time.time()
+    page = source.fetch(url)
+    result = dict(accessible=True, overall=status, content_status="supported",
+                  checks={k:dict(status="supported") for k in ai.CHECKS},
+                  version=ai.VERSION, validator_revision=ai.VALIDATOR_REVISION, destination=url, status="ai",
+                  reference_id=library.revision(url), source_hash=page["source_hash"])
+    with reviews.database() as db:
+        db.execute("""INSERT INTO reviews(condition_id,url,condition_hash,snapshot,actor,mode,started,finished,outcome)
+                      VALUES (?,?,?,?,?,?,?,?,?)""",(CID,url,reviews.condition_hash(row),reviews.snapshot(row,url),
+                                                    "user-a","manual",now,now,json.dumps(result)))
+    assert batch(admin, admin_sources=False)["suggestions"] == 2
+    assert library.records()[CID] == row and not public(admin)
+    act(admin, "stage_all", confirmed=True)
+    act(admin, "publish_all", confirmed=True)
+    assert len(public(admin)) == 2
+    assert library.records()[CID] == row
+
+
+@pytest.fixture
+def inventory(admin):
+    with master.recipe_master_connection(user_id="user-a") as db:
+        master.ensure_ingredient_store_sections_for_user(db,"user-a")
+        for name in ("Sample grain","Sample grain oil","Test spice","Sample grains","Private item"):
+            iid = db.execute("""INSERT INTO ingredients(user_id,name,normalized_name,created_at,updated_at)
+                              VALUES (?,?,?,?,?)""",("user-b" if name=="Private item" else "user-a",name,
+                                                      name.lower(),"2025-01-01","2025-01-01")).lastrowid
+            if name == "Test spice":
+                db.execute("""INSERT INTO ingredient_aliases
+                    (user_id,ingredient_id,alias_name,normalized_alias,created_at,updated_at) VALUES (?,?,?,?,?,?)""",
+                    ("user-a",iid,"sample spice","sample spice","2025-01-01","2025-01-01"))
+
+
+def test_scoped_matches_and_invalidation(admin, article, inventory):
+    result = batch(admin, derivatives=True)
+    assert result["results"][0]["matches"] == 4
+    act(admin,"stage_all",confirmed=True)
+    view = act(admin,"publish_all",confirmed=True)
+    assert {m["status"] for m in view["matches"]} == {matches.EXACT,matches.ALIAS,matches.SUGGESTED}
+    assert "Private item" not in str(view)
+    approved = act(admin,"match_all",ingredient_revision=view["ingredient_revision"],confirmed=True)
+    assert sum(m["status"] == matches.VERIFIED for m in approved["matches"]) == 2
+    m = next(m for m in approved["matches"] if m["name"] == "Sample grain oil")
+    act(admin,"match_approve",condition=CID, restriction=m["restriction"], ingredient=m["ingredient"],
+        ingredient_revision=approved["ingredient_revision"],status=400)
+    assert not food.handle({"action":"list"},"user-b")["matches"]
+    assert b"ingredient-health" in admin.get("/admin/master-data/ingredients?search=Sample+grain",follow_redirects=True).data
+    with master.recipe_master_connection(user_id="user-a") as db:
+        db.execute("UPDATE ingredients SET name='Different target' WHERE name='Sample grain'")
+    updated = get(admin)
+    assert sum(m["status"] == food.STALE for m in updated["matches"]) == 1
+    assert len(public(admin)) == 2
+    act(admin,"match_all",ingredient_revision=approved["ingredient_revision"], confirmed=True,status=409)
+    assert batch(admin,scope="food_matches")["calls"] == 0
+
+
+def test_named_derivative_needs_separate_confirmation(admin, article, inventory, monkeypatch):
+    exact = b"Avoid sample grain and sample grain oil."
+    body = ARTICLE.replace(SENTENCE.encode(), exact)
+    monkeypatch.setattr(source, "_request", lambda url, deadline:(url, body))
+    article[:] = [finding()]
+    batch(admin, derivatives=True)
+    act(admin, "stage_all", confirmed=True)
+    saved = act(admin, "publish_all", confirmed=True)
+    query = dict(ingredient_revision=saved["ingredient_revision"], confirmed=True)
+    result = act(admin, "match_all", **query)
+    oil = next(m for m in result["matches"] if m["name"] == "Sample grain oil")
+    assert oil["eligible"] and not oil["bulk"] and oil["evidence"] == exact.decode()
+    view = act(admin, "match_approve", condition=CID, restriction=oil["restriction"],
+               ingredient=oil["ingredient"], **query)
+    assert sum(m["status"] == matches.VERIFIED for m in view["matches"]) == 2
+    assert "Sample grain oil" not in public(admin)[0]["terms"]
+    assert admin.post(POST, json=dict(action="preview", mode="restrictions",
+                                     scope="food_validate", skip_verified=True)).json["max_calls"] == 0
+
+
+def test_ambiguous_alias_never_bulk_approved(admin, inventory):
+    items = matches.index("user-a")
+    found = matches.suggest(dict(name="Sample grain",terms=["sample spice"]), items)
+    assert sum(m["kind"] == matches.AMBIGUOUS for m in found) == 2

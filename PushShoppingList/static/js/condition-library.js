@@ -947,7 +947,7 @@
             const selected=find(`tr[data-id="${data.selected}"]`);
             begin(selected);
             selected.scrollIntoView({block:"center"});
-            openDetails("description");
+            openDetails(data.ingredient_entry?"food":"description");
         }
     } catch (err) {
         find("[data-count]").textContent="Unable to display the library.";

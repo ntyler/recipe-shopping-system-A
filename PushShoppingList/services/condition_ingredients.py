@@ -1,0 +1,186 @@
+"""Account-scoped ingredient relationships. No ingredient data goes to the AI or public picker."""
+import re
+from collections import defaultdict
+from PushShoppingList.services import condition_library as library, recipe_master_data_service as master
+
+EXACT, ALIAS, SUGGESTED, AMBIGUOUS = "Exact match", "Alias match", "Suggested match", "Ambiguous match"
+VERIFIED = "Verified relationship"
+ACTIONS = ("match_scan", "match_add", "match_remove", "match_approve", "match_all", "match_dismiss")
+
+
+def index(actor):
+    if not actor:
+        return {}
+    with master.existing_recipe_master_read_connection() as db:
+        if db is None:
+            return {}
+        items = {r["id"]:dict(id=r["id"], name=r["name"], canonical=r["canonical_ingredient"],
+                              section=r["store_section"], form=r["form"], aliases=[])
+                 for r in db.execute("""SELECT id,name,canonical_ingredient,form,store_section
+                     FROM ingredients WHERE user_id=? ORDER BY name COLLATE NOCASE""", (actor,))}
+        for r in db.execute("SELECT ingredient_id,alias_name FROM ingredient_aliases WHERE user_id=? ORDER BY id", (actor,)):
+            if r["ingredient_id"] in items:
+                items[r["ingredient_id"]]["aliases"].append(r["alias_name"])
+    return items
+
+
+def _tokens(text):
+    words = re.findall(r"\w+", text.casefold().replace("_", " "))
+    return tuple(w[:-3]+"y" if w.endswith("ies") and len(w)>4 else
+                 w[:-2] if w.endswith(("shes", "ches", "oes", "xes")) else
+                 w[:-1] if len(w)>3 and w.endswith("s") and not w.endswith(("ss","us")) else w for w in words)
+
+
+def suggest(d, items, derivatives=True):
+    keys = {library.key(n) for n in [d["name"], *d["terms"]]}
+    tokens = {t for n in [d["name"], *d["terms"]] if (t := _tokens(n))}
+    found, direct = [], []
+    for i in items.values():
+        names = [i["name"], *i["aliases"]]
+        if library.key(i["name"]) == library.key(d["name"]):
+            kind = EXACT
+        elif any(library.key(n) in keys for n in names):
+            kind = ALIAS
+        elif any(_tokens(n) in tokens for n in names):
+            kind = SUGGESTED
+        elif derivatives and (library.key(i["canonical"]) in keys or _tokens(i["section"]) in tokens
+                              or any(" "+" ".join(t)+" " in " "+" ".join(_tokens(n))+" "
+                                     for t in tokens for n in names)):
+            kind = SUGGESTED
+        else:
+            continue
+        entry = dict(id=i["id"], kind=kind, version=library.revision(i))
+        if kind in (EXACT, ALIAS):
+            direct.append(entry)
+        else:
+            found.append(entry)
+    if len(direct) > 1:
+        for match in direct:
+            match["kind"] = AMBIGUOUS
+    return direct + found[:30]
+
+
+def _key(cid, rid):
+    return cid + "/" + rid
+
+
+def _stamp(d, link):
+    return library.revision([d, link["type"], link.get("target"), link.get("proof"), link["updated_at"]])
+
+
+def scan(food, cid, link, actor, items, derivatives=True):
+    rid = link["id"]
+    d = food["definitions"][rid]
+    stamp = _stamp(d, link)
+    matches = food.setdefault("matches", {}).setdefault(actor, {}).setdefault(_key(cid, rid), {})
+    for match in suggest(d, items, derivatives):
+        key = str(match["id"])
+        previous = matches.get(key)
+        if (previous and previous["stamp"] == stamp and previous["version"] == match["version"]
+                and previous["kind"] == match["kind"]):
+            continue
+        matches[key] = dict(match, stamp=stamp, state="pending")
+    return sum(m["state"] == "pending" for m in matches.values())
+
+
+def _proof(row, link, item):
+    """Expanded or ambiguous matches require an explicit instruction for this specific item."""
+    from PushShoppingList.services import condition_dietary_evidence as dietary, condition_restrictions as foods
+    proof = link.get("proof", {})
+    for block in proof.get("citations", []):
+        for sentence in re.split(r"(?<=[.!?])\s+", block["text"]):
+            if dietary.evidence(row, item["name"], link["type"], sentence, link["passage"],
+                                proof.get("title", "")) == foods.WAITING:
+                return sentence
+    return ""
+
+
+def project(food, view, actor, items, rows):
+    """Hydrate IDs only for the account that owns them. Never copy names to shared storage."""
+    matches = food.get("matches", {}).get(actor, {})
+    output = []
+    for cid, links in view["links"].items():
+        for link in links:
+            d = view["definitions"][link["id"]]
+            linked = matches.get(_key(cid, d["id"]), {})
+            if not linked:
+                continue
+            current = {m["id"]:m["kind"] for m in suggest(d, items)}
+            for entry in linked.values():
+                item = items.get(entry["id"])
+                if entry["state"] == "dismissed":
+                    continue
+                direct = entry["kind"] in (EXACT, ALIAS)
+                stale = (not item or library.revision(item) != entry["version"] or entry["stamp"] != _stamp(d, link)
+                         or (direct and current.get(entry["id"]) != entry["kind"]))
+                evidence = _proof(rows[cid], link, item) if item and not direct else ""
+                ready = rows[cid]["active"] and not stale and link["status"] == "Verified" and (direct or bool(evidence))
+                status = ("Review out of date" if stale else VERIFIED if ready and entry["state"] == "approved"
+                          else entry["kind"])
+                output.append(dict(condition=cid, restriction=d["id"], ingredient=entry["id"],
+                                   name=item["name"] if item else "Removed ingredient", kind=entry["kind"],
+                                   status=status, evidence=evidence, eligible=ready and status != VERIFIED,
+                                   bulk=ready and direct and status != VERIFIED))
+    return output
+
+
+def decide(food, rows, actor, payload, view):
+    from PushShoppingList.services import condition_restrictions as foods
+    items = index(actor)
+    if payload.get("ingredient_revision") != library.revision(items):
+        raise library.StaleLibrary
+    action = payload["action"]
+    mappings = food.setdefault("matches", {}).setdefault(actor, {})
+    if action == "match_all":
+        if payload.get("confirmed") is not True:
+            raise ValueError("Confirm ingredient matches before approval.")
+        selected = [m for m in view["matches"] if m["bulk"] and rows[m["condition"]]["active"]]
+        if not selected:
+            raise ValueError("No eligible ingredient matches.")
+        for m in selected:
+            mappings[_key(m["condition"], m["restriction"])][str(m["ingredient"])].update(
+                state="approved", reviewed=foods.now())
+        return
+    cid, rid, iid = (payload.get(k) for k in ("condition", "restriction", "ingredient"))
+    if not isinstance(cid, str) or cid not in rows or not isinstance(rid, str):
+        raise ValueError("Select an existing condition and restriction.")
+    link = next((l for l in foods.links(food, cid) if l["id"] == rid), None)
+    if not link:
+        raise ValueError("Save this association first.")
+    d = food["definitions"][rid]
+    group = mappings.setdefault(_key(cid, rid), {})
+    if action == "match_scan":
+        scan(food, cid, link, actor, items, payload.get("derivatives", True) is True)
+        return
+    if type(iid) is not int:
+        raise ValueError("Select an ingredient from your workspace.")
+    key = str(iid)
+    if action == "match_add":
+        if iid not in items or (key in group and group[key]["state"] != "dismissed"):
+            raise ValueError("Choose an available ingredient that is not already linked.")
+        kind = next((m["kind"] for m in suggest(d, items) if m["id"] == iid), SUGGESTED)
+        group[key] = dict(id=iid, kind=kind, version=library.revision(items[iid]), stamp=_stamp(d, link), state="pending")
+    elif key not in group:
+        raise library.StaleLibrary
+    elif action == "match_remove":
+        del group[key]
+    elif action == "match_dismiss":
+        group[key]["state"] = "dismissed"
+    elif action == "match_approve":
+        if not rows[cid]["active"] or not any(m["eligible"] and (cid, rid, iid) == (
+                m["condition"], m["restriction"], m["ingredient"]) for m in view["matches"]):
+            raise ValueError("The current evidence does not support this ingredient. Review its source first.")
+        group[key].update(state="approved", reviewed=foods.now())
+
+
+def reverse(rows, food, actor):
+    from PushShoppingList.services import condition_restrictions as foods
+    result = defaultdict(list)
+    if food.get("matches", {}).get(actor):
+        view = foods.catalog(rows, food, actor)
+        for m in view["matches"]:
+            cid, rid = m["condition"], m["restriction"]
+            if m["status"] == VERIFIED and rows[cid]["active"]:
+                result[m["ingredient"]].append(dict(id=cid, name=rows[cid]["name"],
+                                                    restriction=view["definitions"][rid]["name"]))
+    return result

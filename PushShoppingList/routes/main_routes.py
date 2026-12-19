@@ -1555,6 +1555,14 @@ def master_data_context(record_type, scope_info=None):
 
     row_groups = []
     if record_type == "ingredients":
+        actor = active_user_id()
+        if actor and rows and is_admin_user(current_public_user()):
+            from PushShoppingList.services import condition_ingredients
+            conditions, _, food = condition_library.admin_catalog(with_food=True)
+            associations = condition_ingredients.reverse(conditions, food, actor)
+            for row in rows:
+                if row.get("user_id") == actor:
+                    row["condition_links"] = associations.get(row["id"], [])
         visible_groups = {}
         for row in rows:
             key = (row["user_id"], row["store_section"])
@@ -1882,7 +1890,7 @@ def master_health_conditions():
         reviews_css=static_asset_version("css/condition-reviews.css"),
         alias_js=static_asset_version("js/master-data-alias-editor.js"),
         picker_js=static_asset_version("js/condition-picker.js"),
-        library=dict(records=list(rows.values()), selected=selected,
+        library=dict(records=list(rows.values()), selected=selected, ingredient_entry=request.form.get("section") == "food",
                      food=condition_restrictions.catalog(rows, food, active_user_id()),
                      **reference_jobs.catalog(rows), **catalog),
     ))

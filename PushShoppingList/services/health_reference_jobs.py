@@ -159,8 +159,9 @@ def _work(job, actor, tasks, data):
                 continue
             url = task["url"]
             try:
-                if (not row or not row["active"] or url not in row["references"]
-                        or reviews.snapshot(row, url) != task["snapshot"]):
+                if (not row or not row["active"]
+                        or (url and url not in row["references"] and task.get("origin") != "discovered")
+                        or (reviews.snapshot(row, url) if url else library.revision(row)) != task["snapshot"]):
                     raise ValueError("Record changed. Review the updated entry separately.")
                 if task["mode"] == "restrictions":
                     def checkpoint():
@@ -168,7 +169,7 @@ def _work(job, actor, tasks, data):
                                 or not accounts.is_admin_user(accounts.find_user_by_id(actor))):
                             raise gaps.Stopped()
                         _write(job, data)
-                    result = restrictions.run(task, row, data, actor, checkpoint)
+                    result = restrictions.run(task, row, data, actor, checkpoint, index_links)
                 else:
                     result = reviews.run(row, url, actor, mode=task["mode"], job=job,
                                          approved_policy=task.get("approved_policy"),
@@ -183,14 +184,20 @@ def _work(job, actor, tasks, data):
                 data["failed"] += 1
             else:
                 data["completed"] += 1
-            if result.get("error"):
-                data["errors"].append(dict(id=task["id"], url=url, name=data["current"], message=result["error"]))
+            if result.get("error") or result.get("retry"):
+                message = result.get("error") or "Some proposals need another evidence check."
+                data["errors"].append(dict(id=task["id"], url=url, name=data["current"], message=message))
+                if task["mode"] == "restrictions" and result.get("error"):
+                    if len(data["results"]) < data["failed"]+data["completed"]+data["partial"]:
+                        data["results"].append(dict(name=data["current"], id=task["id"], issues=[]))
+                    if message not in data["results"][-1]["issues"]:
+                        data["results"][-1]["issues"].append(message)
             if result.get("error") or result.get("status") in ("attention", "partial"):
                 data["attention"] += 1
             data["current"] = ""
             _write(job, data)
             if data.get("notice"):
-                state = "limited"
+                state = "cancelled" if data["notice"] == "Review cancelled." else "limited"
                 break
     except gaps.Stopped:
         state = "cancelled"
@@ -209,7 +216,8 @@ def start(actor, tasks, scheduled=False):
     data = dict(total=len(tasks), scheduled=scheduled, mode=tasks[0]["mode"], current="", completed=0,
                 errors=[], failed=0, partial=0, attention=0, suggestions=0)
     if data["mode"] == "restrictions":
-        data.update(calls=0, max_calls=len(tasks), reserved=0)
+        data.update(calls=0, max_calls=sum(t["calls"] for t in tasks), reserved=0,
+                    results=[], tokens=0, usage_cost=None, model=tasks[0]["model"])
     if data["mode"] == "resolve":
         data.update(results=[], calls=0, candidates=0, descriptions=0, awaiting=0, reserved=0,
                     improved=0, newly_verified=0, activity="", options=tasks[0]["options"],

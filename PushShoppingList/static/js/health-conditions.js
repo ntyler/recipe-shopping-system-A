@@ -243,6 +243,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                     ${recommendations.map((r,i)=>`<div><label class="hc-check"><input type="checkbox" data-recommend="${i}"
                         value="${attr(JSON.stringify(r))}">${esc(r.type)} · ${esc(r.name)}</label>
                         <p>${esc(r.explanation)} <a href="${attr(r.url)}" target="_blank" rel="noopener noreferrer">Source ↗</a></p>
+                        ${r.qualification && r.qualification!==r.explanation?`<p>${esc(r.qualification)}</p>`:""}
                         <small>Matching terms · ${esc(r.terms.join(", "))}</small></div>`).join("")}`;
                 if (initial && row && c?.master_id===row.id) {
                     if (input.value!==row.name) nickname.value=input.value;

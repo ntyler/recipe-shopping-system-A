@@ -18,6 +18,10 @@
             <select data-scope>
                 <option value="food_missing" hidden>Find Missing Food Restrictions</option>
                 <option value="food_validate" hidden>Validate Existing Food Restrictions</option>
+                <option value="food_matches" hidden>Find Missing Ingredient Associations · Free</option>
+                <option value="food_discover" hidden>Discover Additional Dietary References</option>
+                <option value="food_insufficient" hidden>Recheck Insufficient Evidence</option>
+                <option value="food_retry" hidden>Retry Failed Restriction Reviews</option>
                 <option value="food_stale" hidden>Recheck Outdated Restriction Evidence</option>
                 <option value="unverified" hidden>All unverified conditions</option>
                 <option value="partial" hidden>Partially verified conditions</option>
@@ -39,9 +43,20 @@
             </select>
         </label>
         <div data-select-conditions hidden></div>
-        <label data-food-limit hidden>Restriction review budget in USD
+        <fieldset data-food-options hidden>
+            <legend>Sources and matching</legend>
+            <label class="hc-check"><input type="checkbox" name="admin_sources" checked>Use administrator-reviewed sources</label>
+            <label class="hc-check"><input type="checkbox" name="verified_sources" checked>Use current AI-verified sources</label>
+            <label class="hc-check"><input type="checkbox" name="food_discover">Discover additional dietary references</label>
+            <label class="hc-check"><input type="checkbox" name="match" checked>Match against my ingredient library</label>
+            <label class="hc-check"><input type="checkbox" name="derivatives">Suggest possible derivatives and group members</label>
+            <label class="hc-check"><input type="checkbox" name="food_preserve" checked>Preserve approved restrictions</label>
+            <label class="hc-check"><input type="checkbox" name="skip_verified" checked>Skip verified restrictions</label>
+            <small>Discovery checks trusted links on saved articles and public directories. New sources and restrictions require approval. Ingredient matching runs locally.</small>
+        </fieldset>
+        <label data-food-limit hidden>Maximum review budget in USD
             <input type="number" name="foodUsd" step="0.01" min="0.01" max="10000" placeholder="Optional">
-            <small>Only saved sources with an admin review date are included. Check each article before marking it reviewed. Results go to the review queue.</small>
+            <small>Leave blank for no dollar cap. A budget requires configured model pricing.</small>
         </label>
         <fieldset data-gap-options hidden>
             <legend>Resolution options</legend>

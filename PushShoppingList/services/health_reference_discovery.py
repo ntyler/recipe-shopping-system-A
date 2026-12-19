@@ -112,6 +112,12 @@ def _search(row, context, checkpoint=None):
     def score(url):
         label = re.sub(r"['’]", "", (urlsplit(url).path + " " + pool[url]).lower().replace("-", " "))
         words = set(re.findall(r"\w+", label))
+        if context.get("dietary"):
+            dietary = words & {"eating", "diet", "nutrition", "foods", "treatment", "allergens",
+                               "dietary", "avoid", "limit", "labeling", "triggers", "management", "dietaryguidelines"}
+            if not words & keywords and url not in context["urls"] and url not in context["linked"]:
+                return 0
+            return 6 * len(dietary) + len(words & keywords) + int(url in context["urls"])
         if trigger and not trigger.search(label) and url not in context["urls"]:
             return 0
         if not keywords & words and url not in context["urls"]:
@@ -142,6 +148,12 @@ def _search(row, context, checkpoint=None):
         excluded.add(page["url"])
         # Search results, anchors and snippets never count as evidence. Rank actual pages.
         if not ai.evidence._named(page["text"], row):
+            continue
+        if context.get("dietary"):
+            headings = " ".join(p["text"] for p in page["passages"].values() if p["kind"] in source.HEADINGS)
+            diet = r"\b(?:diet\w*|food\w*|eating|nutrition\w*|labeling|triggers?|allergens?|treatment)\b"
+            if re.search(diet, page["text"], re.I):
+                pages.append((score(url) + 10 * bool(re.search(diet, headings, re.I)), page))
             continue
         candidates = ai.evidence.duration_candidates(row, page["passages"], page)
         fills_duration = any(g["field"] == "description" and

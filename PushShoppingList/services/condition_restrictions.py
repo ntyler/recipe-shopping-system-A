@@ -5,7 +5,8 @@ import re
 import time
 from uuid import uuid4
 
-from PushShoppingList.services import condition_library as library
+from PushShoppingList.services import condition_library as library, condition_ingredients as ingredients
+from PushShoppingList.services import health_reference_combined as combined, health_reference_ai as ai
 from PushShoppingList.services import health_reference_monitor as monitor, health_reference_reviews as reviews
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 
@@ -69,14 +70,20 @@ def _link(item, row, food, previous=None):
     url = item.get("url", "")
     if not isinstance(url, str) or (url and url not in row["references"] and url != (previous or {}).get("url")):
         raise ValueError("Choose a reference attached to this condition.")
-    values = dict(id=item["id"], type=item["type"], url=url)
-    for key, limit in (("explanation", 400), ("passage", 2000)):
+    from PushShoppingList.services.condition_dietary_evidence import TARGETS
+    target = item.get("target", (previous or {}).get("target", TARGETS[0]))
+    if target not in TARGETS:
+        raise ValueError("Choose a restriction target type.")
+    values = dict(id=item["id"], type=item["type"], url=url, target=target)
+    for key, limit in (("explanation", 400), ("passage", 8010)):
         value = item.get(key, "")
         if not isinstance(value, str) or len(value) > limit:
             raise ValueError("Check the explanation and passage lengths.")
         values[key] = value.strip()
-    if previous and all(previous.get(k) == v for k, v in values.items()):
+    if previous and all(previous.get(k, TARGETS[0] if k == "target" else None) == v for k, v in values.items()):
         return previous
+    if previous and previous["url"] == url and is_dietary_source(previous):
+        values["dietary_source"] = True
     stamp = now()
     return dict(values, approved=False, created_at=previous["created_at"] if previous else stamp,
                 updated_at=stamp, last_reviewed=None)
@@ -97,6 +104,10 @@ def save_links(food, edit, row):
     food.setdefault("links", {})[cid] = clean
 
 
+def is_dietary_source(link):
+    return link.get("dietary_source") or link.get("proof", {}).get("origin") == "discovered"
+
+
 def approved_urls(row):
     return [url for url in row["references"] if row.get("reference_details", {}).get(url, {}).get("reviewed_at")]
 
@@ -105,24 +116,42 @@ def topic(row):
     return library.revision([row[k] for k in ("name", "kind", "aliases", "abbreviations")])
 
 
+def ai_source(db, row, url, cutoff):
+    last, _, report, _ = reviews.latest(db, row, url)
+    if (combined._current(row, url, last, report) == "current" and report["time"] >= cutoff
+            and report.get("validator_revision") == ai.VALIDATOR_REVISION and not report.get("truncated")
+            and (report.get("overall") == "verified" or
+                 (report.get("overall") == "enhanced" and report.get("content_status") == "supported"))
+            and all(report["checks"].get(k, {}).get("status") == "supported" for k in ai.CHECKS)):
+        return report["source_hash"]
+
+
 def _sources(rows, food):
     """Compare saved evidence with newer reviews without touching the condition assessment."""
-    latest = {}
+    latest, verified = {}, {}
     days = 90
     if food.get("sources"):
         with reviews.database() as db:
             days = monitor._read(db)["review_days"]
             for cid, items in food["sources"].items():
                 for url, check in items.items():
-                    last = next(reviews.events(db, rows[cid], url, 1), {}) if cid in rows else {}
+                    if cid not in rows:
+                        continue
+                    last = next(reviews.events(db, rows[cid], url, 1), {})
+                    if last and url in rows[cid]["references"]:
+                        verified[cid, url] = ai_source(db, rows[cid], url, time.time()-days*86400)
                     latest[cid, url] = (last.get("source_hash") if last.get("time", 0) > check["time"]
                                         else check["hash"])
-    return latest, time.time() - days * 86400
+    return latest, verified, time.time() - days * 86400
 
 
 def _current(row, proof, definition, sources):
-    latest, cutoff = sources
-    return (row and proof["time"] >= cutoff and proof["url"] in approved_urls(row)
+    latest, verified, cutoff = sources
+    if not row:
+        return False
+    trusted = (proof["url"] in approved_urls(row) or proof.get("origin") == "discovered"
+               or (proof.get("origin") == "ai" and verified.get((row["id"], proof["url"])) == proof["source_hash"]))
+    return (trusted and proof["time"] >= cutoff
             and proof["topic"] == topic(row) and proof["source_hash"] == latest.get((row["id"], proof["url"]))
             and proof["definition"] == library.revision(definition)
             and not (definition or {}).get("archived"))
@@ -190,6 +219,7 @@ def catalog(rows, food, actor=None):
             status = STALE
         elif _conflict(group) or (current and current["type"] != p["type"] and current["approved"]):
             status = CONFLICT
+        preserved = bool(current and current["status"] == VERIFIED and p.get("preserve") and status == WAITING)
         duplicate = bool((current and current["status"] == VERIFIED and status == WAITING
                           and current["type"] == p["type"] and current["explanation"] == p["explanation"]
                           and current["url"] == p["url"]) or (cid, name) in seen
@@ -198,8 +228,16 @@ def catalog(rows, food, actor=None):
             seen.add((cid, name))
         queue.append(dict({k: v for k, v in p.items() if k != "draft_by"}, current=current, status=status,
                           draft=bool(p.get("draft_by")), duplicate=duplicate,
-                          eligible=status == WAITING and not duplicate))
-    return dict(revision=library.revision(food), definitions=definitions(food), links=items, queue=queue)
+                          preserved=preserved, eligible=status == WAITING and not duplicate and not preserved))
+    view = dict(revision=library.revision(food), definitions=definitions(food), links=items, queue=queue)
+    if actor:
+        index = ingredients.index(actor)
+        view["ingredient_revision"] = library.revision(index)
+        view["matches"] = ingredients.project(food, view, actor, index, rows)
+        for p in queue:
+            p["candidates"] = [dict(name=index[m["id"]]["name"], kind=m["kind"]) for m in
+                               ingredients.suggest(p, index, p.get("derivatives", False))] if p.get("match") else []
+    return view
 
 
 def recommendations(rows, food):
@@ -212,12 +250,14 @@ def recommendations(rows, food):
             if rows[cid]["active"] and link["status"] == VERIFIED:
                 d = definitions(food)[link["id"]]
                 result[cid].append(dict(name=d["name"], terms=d["terms"], type=link["type"],
-                                        explanation=link["explanation"], url=link["url"]))
+                                        explanation=link["explanation"], url=link["url"],
+                                        qualification=link["proof"].get("qualification", "")))
     return result
 
 
-def _publish(food, rows, approved):
+def _publish(food, rows, approved, actor):
     # Resolve newly approved definitions once even if several conditions share one.
+    index = ingredients.index(actor) if any(item.get("match") for item in approved) else {}
     for item in approved:
         cid = item["condition"]
         row = rows[cid]
@@ -231,11 +271,16 @@ def _publish(food, rows, approved):
                         and library.key(other["name"]) == library.key(d["name"]) and other["terms"] == d["terms"]):
                     other["definition"] = library.revision(d)
         previous = next((l for l in links(food, cid) if l["id"] == d["id"]), None)
-        link = _link(dict(item, id=d["id"]), row, food, previous)
+        # Discovered sources belong to the restriction, never silently edit condition references.
+        record = dict(row, references=[*row["references"], item["url"]]) if item.get("origin") == "discovered" else row
+        link = _link(dict(item, id=d["id"]), record, food, previous)
         proof = {k: item[k] for k in ("pid", "publisher", "source_hash", "url", "topic", "time")}
+        proof.update({k:item[k] for k in ("citations", "origin", "qualification", "title") if k in item})
         proof.update(definition=library.revision(d))
         link = dict(link, approved=True, proof=proof, updated_at=now(), last_reviewed=now()[:10])
         food.setdefault("links", {})[cid] = [l for l in links(food, cid) if l["id"] != d["id"]] + [link]
+        if item.get("match"):
+            ingredients.scan(food, cid, link, actor, index, item.get("derivatives", False))
         for other in food["proposals"].values():
             if (not other.get("closed") and other["condition"] == cid
                     and library.key(other["name"]) == library.key(d["name"])):
@@ -256,10 +301,12 @@ def _select(view, payload):
 
 
 def _decide(food, rows, payload, actor):
-    from PushShoppingList.services.condition_restriction_review import validate_edit
+    from PushShoppingList.services.condition_dietary_evidence import validate_edit
     action = payload["action"]
     view = catalog(rows, food, actor)
     chosen = _select(view, payload)
+    if action in ("publish", "publish_all"):
+        chosen = [p for p in chosen if p["id"] not in payload["skipped_ids"]]
     for item in chosen:
         p = food["proposals"][item["id"]]
         if action == "dismiss":
@@ -279,27 +326,37 @@ def _decide(food, rows, payload, actor):
         if not item["draft"]:
             p.update(draft_by=actor, approved_at=now())
     if action in ("publish", "publish_all"):
-        _publish(food, rows, chosen)
+        _publish(food, rows, chosen, actor)
         if any(len(links(food, item["condition"])) > 100 for item in chosen):
             raise ValueError("Review the condition's restriction limit before saving.")
 
 
 def _check_pages(items):
     from PushShoppingList.services import health_reference_source as source
-    fetched = {}
+    fetched, skipped = {}, {}
     for item in items:
         url = item["url"]
         if url not in fetched:
             try:
-                fetched[url] = source.fetch(url)
-            except source.ReviewError as exc:
-                raise ValueError("Could not recheck the supporting article. " + str(exc)) from None
-        if item["source_hash"] != fetched[url]["source_hash"]:
-            raise ValueError("The source changed. Validate the restriction again before saving.")
+                fetched[url] = source.fetch(url)["source_hash"]
+            except source.ReviewError:
+                fetched[url] = None
+        if item["source_hash"] != fetched[url]:
+            skipped[item["id"]] = item["name"] + (" · The source changed. Validate it again." if fetched[url]
+                                                   else " · The source was unreachable. Retry later.")
+    if len(skipped) == len(items):
+        raise ValueError(next(iter(skipped.values())))
+    return skipped
 
 
 def handle(payload, actor):
     action = payload.get("action")
+    if action == "ingredient_search":
+        query = library.key(library._text(payload.get("query"), 80))
+        index = ingredients.index(actor)
+        return dict(ingredient_revision=library.revision(index),
+                    results=[dict(id=i["id"], name=i["name"]) for i in index.values()
+                             if any(query in library.key(n) for n in [i["name"], *i["aliases"]])][:30])
     if action == "check_saved":
         from PushShoppingList.services.condition_restriction_review import check_saved
         return check_saved(payload, actor)
@@ -313,13 +370,15 @@ def handle(payload, actor):
         chosen = _select(catalog(rows, food, actor), payload)
         if not all(p["eligible"] and p["draft"] for p in chosen):
             raise ValueError("Only current approved drafts can be saved.")
-        _check_pages(chosen)  # Never hold the workspace lock during HTTPS.
-        payload = dict(payload, checked_ids=[p["id"] for p in chosen])
+        skipped = _check_pages(chosen)  # Never hold the workspace lock during HTTPS.
+        payload = dict(payload, checked_ids=[p["id"] for p in chosen], skipped_ids=skipped)
     with workspace_write_lock("health_condition_library", lock_root=library._path().parent / ".locks"):
         rows, overrides, categories, kinds, food = library._read(with_food=True)
         if payload.get("revision") != library.revision(food):
             raise library.StaleLibrary
-        if action == "definition":
+        if action in ingredients.ACTIONS:
+            ingredients.decide(food, rows, actor, payload, catalog(rows, food, actor))
+        elif action == "definition":
             _definition(food, payload)
         elif action in ("dismiss", "stage", "stage_all", "publish", "publish_all", "unstage", "edit"):
             if action in ("publish", "publish_all") and payload["checked_ids"] != [
@@ -329,4 +388,7 @@ def handle(payload, actor):
         else:
             raise ValueError("Unknown restriction action.")
         library._write(overrides, categories, kinds, food)
-        return catalog(rows, food, actor)
+        result = catalog(rows, food, actor)
+        if action in ("publish", "publish_all"):
+            result["skipped"] = list(payload["skipped_ids"].values())
+        return result

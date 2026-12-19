@@ -297,6 +297,18 @@
                     <input class="ingredient-row-name" data-ingredient-row-name value="{{ row.name }}" type="text" maxlength="160" autocomplete="off" required
                            aria-label="Canonical ingredient name for {{ row.name }}" aria-describedby="ingredientNameError-{{ row.id }}">
                     <small id="ingredientNameError-{{ row.id }}" class="unit-master-field-error" data-ingredient-row-name-error aria-live="polite" hidden></small>
+                    {% if row.condition_links %}
+                    <details class="ingredient-health">
+                        <summary>Health conditions ({{ row.condition_links|length }})</summary>
+                        {% for item in row.condition_links %}
+                        <form method="post" action="{{ url_for('main_bp.master_health_conditions') }}" target="_blank" rel="noopener">
+                            <input type="hidden" name="record" value="{{ item.id }}">
+                            <input type="hidden" name="section" value="food">
+                            <button type="submit">{{ item.name }} · {{ item.restriction }} ↗</button>
+                        </form>
+                        {% endfor %}
+                    </details>
+                    {% endif %}
                 </div>
                 <form id="{{ form_id }}" data-master-record-form method="POST" hidden
                       action="{{ url_for('main_bp.update_ingredient_master_record_route', ingredient_id=row.id) }}">

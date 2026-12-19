@@ -548,7 +548,8 @@ def _unique_keys(pairs):
     return values
 
 
-def _request(data, schema, model_name, user_id, before_request, *, instructions=INSTRUCTIONS, name="reference_review"):
+def _request(data, schema, model_name, user_id, before_request, *, instructions=INSTRUCTIONS, name="reference_review",
+             on_usage=None):
     payload = dict(model=model_name, max_completion_tokens=MAX_OUTPUT, store=False,
                    messages=[{"role": "system", "content": instructions},
                              {"role": "user", "content": json.dumps(data, ensure_ascii=False)}],
@@ -559,7 +560,9 @@ def _request(data, schema, model_name, user_id, before_request, *, instructions=
         with OpenAI(timeout=50, max_retries=0) as client:
             before_request(payload)
             response = throttled_chat_completion(client, payload, action_name=FEATURE)
-        usage.record_openai_usage(response, FEATURE, model=model_name, user_id=user_id)
+        record = usage.record_openai_usage(response, FEATURE, model=model_name, user_id=user_id)
+        if on_usage and record:
+            on_usage(record)
     except ReviewError:
         raise
     except Exception as exc:
