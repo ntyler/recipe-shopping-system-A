@@ -247,6 +247,85 @@ def test_category_registry_migrates_once_and_reassigns_active_and_archived(clien
     assert state["category_revision"] not in client.get(API).get_data(as_text=True)
 
 
+def test_condition_types_are_independent_and_reassign_saved_rows(client, tmp_path, monkeypatch):
+    assert tmp_path in library._path().parents
+    rows, state = library.admin_catalog()
+    assert [item["name"] for item in state["kinds"]] == list(library.KINDS)
+    categories = state["categories"]
+    url = API + "/types"
+    assert client.post(url, json={}).status_code == 403
+    monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
+
+    def change(action, **args):
+        return client.post(url, json=dict(state, action=action, **args))
+
+    for name in [" ", "food-ALLERGY", "x" * 61, "https://example.org"]:
+        assert change("add", name=name).status_code == 400
+    added = change("add", name="Digestive")
+    assert added.status_code == 200 and added.cache_control.no_store
+    assert change("add", name="Stale").status_code == 409
+    assert client.post(API, json=dict(state, record=rows["hc005"])).status_code == 409
+    cid = added.json["id"]
+    rows, state = library.admin_catalog()
+    assert state["categories"] == categories and {"name": "Digestive", "id": cid} in state["kinds"]
+    for rid in ("hc005", "hc001"):
+        response = client.post(API, json=dict(state, record=dict(rows[rid], kind="Digestive", active=rid == "hc005")))
+        assert response.status_code == 200
+        rows, state = library.admin_catalog()
+    assert change("rename", id=cid, name="Other").status_code == 400
+    renamed = change("rename", id=cid, name="Example type")
+    assert {r["id"] for r in renamed.json["changed"]} == {"hc001", "hc005"}
+    rows, state = library.admin_catalog()
+    assert {"name": "Example type", "id": cid} in state["kinds"]
+    for args in [{}, {"confirm": True}, {"confirm": True, "replacement": cid},
+                 {"confirm": True, "replacement": "missing"}]:
+        assert change("delete", id=cid, **args).status_code == 400
+    target = state["kinds"][0]["id"]
+    assert change("delete", id=cid, confirm=True, replacement=target).status_code == 200
+    updated, state = library.admin_catalog()
+    for rid in ("hc001", "hc005"):
+        assert updated[rid] == dict(rows[rid], kind="Medical condition", updated_at=updated[rid]["updated_at"])
+    assert state["categories"] == categories and cid not in str(state)
+    assert client.post(API, json=dict(state, record=rows["hc005"])).status_code == 400
+    for item in state["kinds"][1:]:
+        assert change("delete", id=item["id"], confirm=True, replacement=target).status_code == 200
+        _, state = library.admin_catalog()
+    assert change("delete", id=target, confirm=True).status_code == 400
+
+
+def test_custom_type_preserves_private_selections_and_guide_roles(client, monkeypatch):
+    rows, state = library.admin_catalog()
+    allergy = next(item for item in state["kinds"] if item["name"] == "Food allergy")
+    library.change_kind(dict(state, action="rename", id=allergy["id"], name="Allergy group"))
+    rows, state = library.admin_catalog()
+    added = library.change_kind(dict(state, action="add", name="Custom type"))
+    library.update(dict(rows["hc005"], kind="Custom type", name="Example personal topic"), added["revision"])
+    public = client.get(API).json["records"]
+    assert any(row["kind"] == "Allergy group" and row["guide_kind"] == "Food allergy" for row in public)
+    assert next(row for row in public if row["id"] == "hc005")["guide_kind"] == "Medical condition"
+    page = client.get("/sections/rules").get_data(as_text=True)
+    editor = json.loads(page.split('id="rulesEditorData">')[1].split("</script>")[0])
+    assert editor["condition_kind_defaults"]["Food allergy"] == "Allergy group"
+    assert "Custom type" in editor["condition_kinds"]
+    monkeypatch.setattr(dietary_preferences, "request_food_rule_json",
+                        lambda *_: pytest.fail("Shared a health condition"))
+    preview, status = dietary_preferences.preview_dietary_rules({
+        "requests": [{"text": "Example personal topic", "kind": "Other"}], "consent": True})
+    assert status == 200 and preview["entries"][0]["medical"] and not preview["used_ai"]
+    doc = draft(client)
+    private = dict(id=uuid4().hex, name="Private note", kind="Custom type", archived=False,
+                   description="", links=[], master_id="hc005")
+    doc["dietary"]["conditions"] = [private]
+    doc["approvals"] = {"conditions": [private["id"]]}
+    assert save(client, doc).status_code == 200
+    _, state = library.admin_catalog()
+    library.change_kind(dict(state, action="rename", id=added["id"], name="Renamed type"))
+    doc = draft(client)
+    assert doc["dietary"]["conditions"][0]["kind"] == "Custom type"
+    assert save(client, doc).status_code == 200
+    assert "Private note" not in str(client.get(API).json)
+
+
 def test_new_seed_using_a_renamed_category_preserves_both_ids(client, monkeypatch, tmp_path):
     rows, state = library.admin_catalog()
     source = rows["hc001"]

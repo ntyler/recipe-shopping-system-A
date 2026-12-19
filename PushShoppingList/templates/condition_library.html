@@ -29,9 +29,7 @@
         <form class="hc-filters" autocomplete="off" role="search">
             <label>Search<input type="search" name="query" aria-label="Search library" placeholder="Name, alias, abbreviation or category"></label>
             <label>Category<select name="category"><option value="">All Categories</option></select></label>
-            <label>Condition Type<select name="kind"><option value="">All Condition Types</option>
-                {% for kind in kinds %}<option>{{ kind }}</option>{% endfor %}
-            </select></label>
+            <label>Condition Type<select name="kind"><option value="">All Condition Types</option></select></label>
             <label>Status<select name="status" aria-label="Filter status">
                 <option value="active">Active Conditions</option>
                 <option value="inactive">Archived Conditions</option>
@@ -93,7 +91,7 @@
             <h2 id="hcManagerTitle">Manage categories</h2>
             <button type="button" data-add-category>+ Add category</button>
         </header>
-        <p>Counts include active and archived conditions. Category changes take effect immediately.</p>
+        <p>Counts include active and archived conditions. Library changes take effect immediately.</p>
         <div class="hc-category-list">
             <table aria-label="Health condition categories">
                 <thead><tr><th>Category</th><th>Used in</th><th>Actions</th></tr></thead>
@@ -106,7 +104,7 @@
         <form novalidate>
             <header><h2 id="hcCategoryTitle">Add category</h2></header>
             <p id="hcCategoryImpact"></p>
-            <label>Category name
+            <label><span data-name-label>Category name</span>
                 <input name="label" maxlength="60" autocomplete="off" aria-describedby="hcCategoryError">
             </label>
             <label hidden>Reassign to

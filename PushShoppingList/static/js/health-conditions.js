@@ -135,6 +135,8 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     function edit(c,rid) {
         const rows=Object.values(entries());
         const selected=new Map((c?.links || []).map(l=>[l.rule_id,l]));
+        const types=new Set(data.condition_kinds);
+        if (c?.kind) types.add(c.kind); // Preserve private selections after a library rename or deletion.
         let autoDescription="", previousKind=c?.kind || data.condition_kinds[0];
         let duplicate, ask=false;
         page(c?"Edit Health Condition":"New Health Condition",`<p>${privacy}</p>
@@ -151,7 +153,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                     <button type="button" data-cancel-condition>Cancel</button>
                 </div>
             </section>
-            <label>Type<select data-hc-kind>${options(data.condition_kinds.map(k=>[k,k]),c?.kind)}</select></label>
+            <label>Type<select data-hc-kind>${options([...types].map(k=>[k,k]),c?.kind)}</select></label>
             <label>Description (optional)<textarea rows="2" maxlength="240" data-hc-description>${esc(c?.description||"")}</textarea></label>
             <div data-ask-condition hidden>
                 <button type="button">✧ Suggest Food Restrictions with AI</button>
@@ -228,6 +230,10 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                     }
                     if (row) {
                         if (c && !c.master_id && !library.exact(c.name) && !nickname.value) nickname.value=c.name;
+                        if (!types.has(row.kind)) {
+                            types.add(row.kind);
+                            kind.add(new Option(row.kind,row.kind));
+                        }
                         kind.value=row.kind;
                     } else {
                         nickname.value="";
@@ -236,7 +242,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                     }
                 }
                 find("[data-nickname-box]").hidden=!input.dataset.master;
-                find("[data-ask-condition]").hidden=!row || !!c?.archived || row.kind==="Other";
+                find("[data-ask-condition]").hidden=!row || !!c?.archived || (row.guide_kind || row.kind)==="Other";
                 checkDuplicate();
             }
         });
@@ -374,7 +380,9 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         const chosenName=id==="new"?name:library.get(chosen?.master_id)?.name || chosen?.name || "";
         const reference=Object.keys(refs).find(k=>refs[k].url===context.source &&
             (k==="thyroid"?conditionKey(chosenName)==="hashimoto":normalize(chosenName).includes(k))) || "";
-        return {id,name,invalid,master,kind:data.condition_kinds.includes(context.kind)?context.kind:"Other",reference,
+        const defaults=data.condition_kind_defaults;
+        const kind=defaults[context.kind] || defaults.Other || data.condition_kinds[0];
+        return {id,name,invalid,master,kind,reference,
             source:fromAI?"ai":context.source?"guidance":"manual"};
     }
     function remap(merged) {

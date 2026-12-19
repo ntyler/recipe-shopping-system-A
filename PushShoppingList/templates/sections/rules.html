@@ -130,6 +130,7 @@
             "active_rules": active_rules | default([]) | list,
             "profile_guidance": profile_guidance | default({}),
             "condition_kinds": condition_kinds | default([]),
+            "condition_kind_defaults": condition_kind_defaults | default({}),
             "can_manage_conditions": current_user.is_admin if current_user else false,
             "rule_origins": rule_origins | default({}),
             "dietary_kinds": dietary_kinds | default({}),

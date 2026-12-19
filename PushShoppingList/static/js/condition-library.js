@@ -8,7 +8,7 @@
     const esc = escapeHtml, attr = escapeAttribute;
     const field = name => filters.elements.namedItem(name);
     const notify = text => { find("[role=status]").textContent = text; };
-    const kinds = [...field("kind").options].map(o=>o.value).filter(Boolean);
+    const kinds = () => data.kinds.map(item=>item.name);
     const today = new Date().toISOString().slice(0,10);
     const words = row => [row.name, ...row.aliases, ...row.abbreviations];
     const countRefs = n => n+" reference"+(n===1?"":"s");
@@ -54,12 +54,13 @@
     // The audit never writes. Similar names are candidates for human review only.
     function audit() {
         const seen = new Map(), close = new Map(), invalid = new Map(), ids = new Set();
+        const typeNames = new Set(kinds());
         const add = (map,row,message) => map.set(row.id,[map.get(row.id),message].filter(Boolean).join(" · "));
         const similar = new Map();
         for (const row of data.records) {
             if (!row.id || ids.has(row.id)) add(invalid,row,"Invalid record ID");
             ids.add(row.id);
-            if ([row.name,row.description,row.category].some(missing) || !kinds.includes(row.kind) ||
+            if ([row.name,row.description,row.category].some(missing) || !typeNames.has(row.kind) ||
                 typeof row.active!=="boolean") add(invalid,row,"Missing or invalid fields");
             if (!row.references.length || row.references.some(url=>!trusted(url)) ||
                 new Set(row.references).size!==row.references.length) add(invalid,row,"Check references");
@@ -95,6 +96,9 @@
         const selected = field("category").value;
         field("category").replaceChildren(new Option("All Categories",""), ...data.categories.map(c=>new Option(c.name,key(c.name))));
         field("category").value = data.categories.some(c=>key(c.name)===selected)?selected:"";
+        const kind = field("kind").value;
+        field("kind").replaceChildren(new Option("All Condition Types",""), ...Array.from(typeNames,name=>new Option(name,name)));
+        field("kind").value = typeNames.has(kind)?kind:"";
     }
 
     function results() {
@@ -181,24 +185,24 @@
             }
         });
     }
-    const categoryManager = createConditionCategories({
+    const choiceManager = createConditionChoices({
         page, data, dropdown,
-        usesDraft:label=>[draft,openingDraft].some(row=>row && key(row.category)===key(label)),
-        apply:applyCategoryChange,
+        usesDraft:(name,label)=>[draft,openingDraft].some(row=>row && key(row[name])===key(label)),
+        apply:applyChoiceChange,
         select:(control, value)=>{
-            // Never discard a different row's pending draft to select a new category.
+            // Never discard a different row's pending draft to select a new value.
             if (dialog.open || !dirty() || control.closest("tr")===editing) choose(control,value);
         },
         restore:(control, changed)=>{
             if (!changed || dialog.open) return control.focus({preventScroll:true});
             const id=control.closest("tr").dataset.id;
             render();
-            (find(`tr[data-id="${id}"] [name=category]`) || filterButtons.get(field("category"))).focus({preventScroll:true});
+            (find(`tr[data-id="${id}"] [name=${control.name}]`) || filterButtons.get(field(control.name))).focus({preventScroll:true});
         }
     });
     function showChoice(control) {
         const label = control.name==="kind" ? "Condition type" : "Category";
-        control.textContent = control.value || "Choose category";
+        control.textContent = control.value || "Choose " + label.toLowerCase();
         control.title = control.textContent;
         control.setAttribute("aria-label", label + ", " + control.textContent);
     }
@@ -216,13 +220,13 @@
                 label:category?"Category":"Condition type",
                 onOpen:()=>{ closePopup(); namesEditor.close(); },
                 options:()=>{
-                    const labels = category ? data.categories.map(c=>c.name) : kinds;
+                    const labels = category ? data.categories.map(c=>c.name) : kinds();
                     // A proposed category can be temporarily present only in an AI draft.
                     if (category && control.value && !labels.includes(control.value)) labels.push(control.value);
                     return labels.map(label=>({key:label,label}));
                 },
                 select:value=>choose(control,value),
-                pinActions:true, actions:category?categoryManager.actions(control):[]
+                pinActions:true, actions:choiceManager.actions(control)
             });
         }
     }
@@ -230,6 +234,8 @@
         data.revision=result.revision;
         data.categories=result.categories;
         data.category_revision=result.category_revision;
+        data.kinds=result.kinds;
+        data.kind_revision=result.kind_revision;
     }
     function announceLibraryChange() {
         if (typeof BroadcastChannel!=="undefined") {
@@ -238,25 +244,27 @@
             channel.close();
         }
     }
-    function applyCategoryChange(result) {
+    function applyChoiceChange(result, property) {
         const {previous,name,changed} = result;
-        const activeFilter = field("category").value;
+        const activeFilter = field(property).value;
         setRegistry(result);
         for (const row of changed) Object.assign(existing(row.id),row);
         // Keep pending edits separate from saved rows, including the dialog's Cancel baseline.
         if (previous) {
             for (const row of [draft,openingDraft,openingSnapshot]) {
                 if (!row) continue;
-                if (key(row.category)===key(previous)) row.category=name || "";
+                if (key(row[property])===key(previous)) row[property]=name || "";
                 if (row.id) row.updated_at=existing(row.id).updated_at;
             }
         }
         audit();
-        if (previous && activeFilter===key(previous)) field("category").value=name?key(name):"";
+        if (previous && key(activeFilter)===key(previous)) {
+            field(property).value = property==="category" ? key(name || "") : name || "";
+        }
         syncFilters();
         if (dialog.open) {
-            categoryChanged = true;
-            detail("category").value=draft.category;
+            registryChanged = true;
+            detail(property).value=draft[property];
             refreshDetails();
         }
         announceLibraryChange();
@@ -341,7 +349,7 @@
         original=row && existing(row.dataset.id);
         draft=original ? structuredClone(original) : {
             id:"",draftKey:Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join(""),
-            name:"",category:"",kind:kinds[0],aliases:[],abbreviations:[],
+            name:"",category:"",kind:kinds()[0],aliases:[],abbreviations:[],
             active:true,description:"",references:[],reviewed_at:null
         };
         find("[data-new]").disabled=!original;
@@ -507,7 +515,7 @@
     const refs=createConditionReferences(dialog,{trusted,validText,today,refresh:refreshDetails});
     const reviews=createConditionReviews(dialog,{refs,data,current:()=>draft,refresh:refreshDetails,
         redrawTags:name=>inside(`[data-field="${name}"]`).innerHTML=tags(draft,name)});
-    let openingDraft, openingSnapshot, activeTab, backdropDown, categoryChanged;
+    let openingDraft, openingSnapshot, activeTab, backdropDown, registryChanged;
     bindChoices(dialog);
 
     function selectTab(name) {
@@ -600,7 +608,7 @@
         openingDraft=draft;
         draft=structuredClone(openingDraft);
         openingSnapshot=null;
-        categoryChanged=false;
+        registryChanged=false;
         for (const name of ["name","category","kind","description","reviewed_at"]) detail(name).value=draft[name] || "";
         detail("reviewed_at").max=today;
         for (const name of ["aliases","abbreviations"]) inside(`[data-field="${name}"]`).innerHTML=tags(draft,name);
@@ -628,7 +636,7 @@
         page.append(namesPanel);
         dropdown.close(false);
         dialog.close();
-        if (!apply && categoryChanged) render();
+        if (!apply && registryChanged) render();
         refreshReviews();
         if (apply) {
             const rowId=draft.id;
@@ -677,6 +685,7 @@
     function validateCondition() {
         if (!validText(draft.name,80)) return ["name","Enter a valid health condition name."];
         if (!validText(draft.category,60)) return ["category","Choose a valid category."];
+        if (!kinds().includes(draft.kind)) return ["kind","Choose a valid condition type."];
         const seen=new Set();
         for (const fieldName of ["name","aliases","abbreviations"]) {
             const entries=fieldName==="name"?[draft.name]:draft[fieldName];
@@ -711,7 +720,8 @@
         try {
             const response=await fetch("/api/master-data/health-conditions",{
                 method:"POST",headers:{"Content-Type":"application/json"},
-                body:JSON.stringify({record:draft,revision:data.revision,category_revision:data.category_revision,draft_key:draft.draftKey})
+                body:JSON.stringify({record:draft,revision:data.revision,category_revision:data.category_revision,
+                    kind_revision:data.kind_revision,draft_key:draft.draftKey})
             });
             result=await response.json();
             if (!response.ok || !result.record) result={error:result.error || "Unable to save. Check your access.",field:result.field};

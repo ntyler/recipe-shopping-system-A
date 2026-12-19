@@ -169,7 +169,7 @@ async function refreshSavedRules(section, title) {
         syncControls();
         dialog.showModal();
         fields.scrollTop=0;
-        if (asking && tool.master) session.guide.begin(tool.master.name,"review",tool.master.kind);
+        if (asking && tool.master) session.guide.begin(tool.master.name,"review",tool.master.guide_kind || tool.master.kind);
         else if (asking) root.querySelector("[data-intake]").focus();
         else if (command==="profiles") fields.querySelector(".dp-panel button").focus();
         else profiles.command(command,target);

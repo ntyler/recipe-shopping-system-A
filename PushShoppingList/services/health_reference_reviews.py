@@ -54,14 +54,15 @@ def snapshot(row, url):
 
 
 def draft(payload, actor):
-    rows = library.records()
+    rows, guide_kinds = library.records_with_guide_kinds()
     if library.revision(rows) != payload.get("revision"):
         raise library.StaleLibrary
     record = payload.get("record")
     if not isinstance(record, dict):
         raise ValueError("Choose a condition first.")
     # Allow a new description to be proposed from the article.
-    row = library.validate(dict(record, description=record.get("description") or "Pending"), rows)
+    row = library.validate(dict(record, description=record.get("description") or "Pending"), rows,
+                           kind_names=guide_kinds.keys())
     if not record.get("description"):
         row["description"] = ""
     if not record.get("id"):

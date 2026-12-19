@@ -1744,8 +1744,8 @@ def health_condition_catalog():
     if not active_user_id() or is_guest_session():
         abort(403)
     if request.method == "GET":
-        rows = condition_library.records()
-        response = jsonify(records=condition_library.picker_records(rows))
+        rows, guide_kinds = condition_library.records_with_guide_kinds()
+        response = jsonify(records=condition_library.picker_records(rows, guide_kinds))
     else:
         if not is_admin_user(current_public_user()):
             abort(403)
@@ -1754,7 +1754,7 @@ def health_condition_catalog():
             abort(400)
         try:
             result = condition_library.save_record(payload.get("record"), payload.get("revision"),
-                                                   payload.get("category_revision"))
+                                                   payload.get("category_revision"), payload.get("kind_revision"))
         except condition_library.InvalidField as error:
             return jsonify(field=error.field, error=str(error)), 400
         except condition_library.StaleLibrary:
@@ -1770,15 +1770,24 @@ def health_condition_catalog():
 
 @main_bp.post("/api/master-data/health-conditions/categories")
 def health_condition_categories():
+    return _change_condition_labels(condition_library.change_category)
+
+
+@main_bp.post("/api/master-data/health-conditions/types")
+def health_condition_types():
+    return _change_condition_labels(condition_library.change_kind)
+
+
+def _change_condition_labels(change):
     if not active_user_id() or is_guest_session() or not is_admin_user(current_public_user()):
         abort(403)
     payload = request.get_json()
     if not isinstance(payload, dict):
         abort(400)
     try:
-        response = jsonify(condition_library.change_category(payload))
+        response = jsonify(change(payload))
     except condition_library.StaleLibrary:
-        return jsonify(error="The library changed. Reload before editing categories."), 409
+        return jsonify(error="The library changed. Reload before editing."), 409
     except ValueError as error:
         return jsonify(error=str(error)), 400
     response.cache_control.no_store = True
@@ -1844,7 +1853,6 @@ def master_health_conditions():
         reviews_css=static_asset_version("css/condition-reviews.css"),
         alias_js=static_asset_version("js/master-data-alias-editor.js"),
         picker_js=static_asset_version("js/condition-picker.js"),
-        kinds=condition_library.KINDS,
         library=dict(records=list(rows.values()), reviews=reference_jobs.statuses(rows), selected=selected, **catalog),
     ))
     response.cache_control.no_store = True

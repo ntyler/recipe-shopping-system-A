@@ -139,8 +139,9 @@ def preview_dietary_rules(payload):
     values = payload.get("requests")
     if not isinstance(values, list) or not 1 <= len(values) <= 8:
         return {"ok": False, "error": "Enter between one and eight preferences."}, 400
-    known = {term: row["kind"] for row in condition_library.records().values()
-             if row["kind"] in HEALTH for term in condition_library.names(row)}
+    catalog, guide_kinds = condition_library.records_with_guide_kinds()
+    known = {term: guide_kinds[row["kind"]] for row in catalog.values()
+             if guide_kinds[row["kind"]] in HEALTH for term in condition_library.names(row)}
     entries, requests, suggestions = [], {}, []
     for i, value in enumerate(values):
         if not isinstance(value, dict):

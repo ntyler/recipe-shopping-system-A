@@ -18,7 +18,6 @@ ORIGINS = {"manual": "Manually Added", "ai": "AI Suggested",
            "guidance": "Built-in Guidance", "legacy": "Previously Saved"}
 SOURCES = {HASHIMOTO: "NIDDK", DIABETES: "NIDDK", ALLERGY: "FDA", SODIUM: "FDA"}
 HARD = ("require", "avoid")
-CONDITION_KINDS = condition_library.KINDS
 # Links are private context only. Store keys, never user- or model-supplied URLs.
 HEALTH_REFERENCES = {"thyroid", "diabetes", "celiac", "allergy", "sodium"}
 
@@ -87,6 +86,11 @@ def _read():
 
 def editor_context():
     rules, meta = _read()
+    _, guide_kinds = condition_library.records_with_guide_kinds()
+    # The guide speaks in built-in roles. Prefer the original type's current label.
+    defaults = {}
+    for label, role in guide_kinds.items():
+        defaults.setdefault(role, label)
     # Resolve guidance from the consented name only. Never accept source URLs,
     # free-form medical notes or private intake answers from the client.
     guidance_by_id = {}
@@ -96,7 +100,7 @@ def editor_context():
                                          "publisher": SOURCES.get(url, "")}
     return {"food_rules": rules, "dietary": meta, "active_rules": active_ids(meta),
             "profile_guidance": guidance_by_id, "rule_origins": ORIGINS,
-            "condition_kinds": CONDITION_KINDS}
+            "condition_kinds": list(guide_kinds), "condition_kind_defaults": defaults}
 
 
 def _indexed(rules, meta):
@@ -119,7 +123,7 @@ def _conditions(incoming, old, approvals, seen, now):
     values = incoming.get("conditions", list(saved.values()))
     check(isinstance(values, list) and len(values) <= 100)
     approved = set(id_list(approvals.get("conditions", [])))
-    catalog = condition_library.records() if values else {}
+    catalog, guide_kinds = condition_library.records_with_guide_kinds() if values else ({}, {})
     aliases = {word: rid for rid, row in catalog.items() for word in condition_library.names(row)}
     identities = {}
     result, names, ids = [], set(), set()
@@ -133,7 +137,9 @@ def _conditions(incoming, old, approvals, seen, now):
         key = name.casefold().replace("’", "'")
         check(name and key not in names, "Use a distinct name for each health condition.")
         names.add(key)
-        check(value.get("kind") in CONDITION_KINDS and type(value.get("archived")) is bool)
+        # Library changes must not silently rewrite a saved private selection.
+        check(isinstance(value.get("kind"), str) and type(value.get("archived")) is bool)
+        check(value["kind"] in guide_kinds or value["kind"] == before.get("kind"))
         clean = dict(id=cid, name=name, kind=value["kind"], archived=value["archived"],
                      description=_private_text(value.get("description", ""), 240))
         master = value.get("master_id", before.get("master_id", ""))
@@ -177,7 +183,7 @@ def _conditions(incoming, old, approvals, seen, now):
         clean.update(links=links, created_at=before.get("created_at", now))
         clean["updated_at"] = now if changed or any(before.get(k) != v for k, v in clean.items()) else before["updated_at"]
         result.append(clean)
-    return result
+    return result, guide_kinds
 
 
 def _condition_rules(meta):
@@ -234,10 +240,11 @@ def _validate(rules, incoming, old_rules, old, approvals):
                       "Keep health information in a private dietary profile. Use only product labels and terms in rules.")
             rows[key].append(dict(id=rid, independent=row["independent"], origin=origin))
     check(linked <= seen)
-    conditions = _conditions(incoming, old, approvals, seen, now)
+    conditions, guide_kinds = _conditions(incoming, old, approvals, seen, now)
     meta = {"rows": rows, "profiles": profiles, "conditions": conditions}
     current = _indexed(rules, meta)
-    medical_names = {c["name"].casefold() for c in conditions if c["kind"] == "Medical condition"}
+    medical_names = {c["name"].casefold() for c in conditions
+                     if guide_kinds.get(c["kind"], "Medical condition") == "Medical condition"}
     for rid, pair in current.items():
         if prior.get(rid) != pair:
             check(all(text.casefold() not in medical_names for text in [pair[1]["label"], *pair[1]["terms"]]),
