@@ -10,6 +10,7 @@
                 <option value="complete">Complete review</option>
                 <option value="resolve">Resolve Verification Gaps</option>
                 <option value="general">General AI · Food restrictions</option>
+                <option value="complete_food">Verify and Complete Food Restrictions</option>
                 <option value="classify">Reclassify Food Restrictions with AI</option>
                 <option value="restrictions">Food restrictions from references</option>
                 <option value="metadata">Metadata only · No AI charge</option>
@@ -26,6 +27,9 @@
                 <option value="class_missing" hidden>Missing or invalid classifications</option>
                 <option value="class_suspect" hidden>Potentially incorrect classifications</option>
                 <option value="food_missing" hidden>Find Missing Food Restrictions</option>
+                <option value="food_unverified" hidden>Unverified restrictions</option>
+                <option value="food_endorsed" hidden>AI approved without source verification</option>
+                <option value="food_partial" hidden>Partially supported restrictions</option>
                 <option value="food_validate" hidden>Validate Existing Food Restrictions</option>
                 <option value="food_matches" hidden>Find Missing Ingredient Associations · Free</option>
                 <option value="food_discover" hidden>Discover Additional Dietary References</option>
@@ -65,6 +69,20 @@
             <label class="hc-check"><input type="checkbox" name="explanations" checked>Improve educational explanations</label>
             <label class="hc-check"><input type="checkbox" name="removals" checked>Identify unnecessary restrictions</label>
             <small>Approved or verified items always need individual confirmation to replace. Removals require a separate decision.</small>
+        </fieldset>
+        <fieldset data-completion-options hidden>
+            <legend>Evidence and matching</legend>
+            <label class="hc-check"><input type="checkbox" name="local_only">Check passages without AI calls</label>
+            <label class="hc-check"><input type="checkbox" name="existing" checked>Use existing references</label>
+            <label class="hc-check"><input type="checkbox" name="partial" checked>Include relevant, partially verified references</label>
+            <label class="hc-check"><input type="checkbox" name="passages" checked>Analyze supporting passages locally first</label>
+            <label class="hc-check"><input type="checkbox" name="food_match" checked>Match against my ingredient library</label>
+            <label class="hc-check"><input type="checkbox" name="food_discover_more" checked>Discover additional dietary references when needed</label>
+            <label class="hc-check"><input type="checkbox" name="reclassify" checked>Reevaluate restriction classifications</label>
+            <label class="hc-check"><input type="checkbox" name="fallback">Use General AI for conditions still missing restrictions</label>
+            <label class="hc-check"><input type="checkbox" name="food_protect" checked>Preserve verified restrictions</label>
+            <label class="hc-check"><input type="checkbox" name="unchanged" checked>Skip unchanged evidence for 24 hours</label>
+            <small>AI can review public passages, condition names and food targets. Ingredient matching stays local. General AI ideas require a separate review and carry no source verification.</small>
         </fieldset>
         <fieldset data-food-options hidden>
             <legend>Sources and matching</legend>

@@ -2,6 +2,7 @@
 import re
 from collections import defaultdict
 from PushShoppingList.services import condition_library as library, recipe_master_data_service as master
+from PushShoppingList.services import condition_food_terms as terms
 
 EXACT, ALIAS, SUGGESTED, AMBIGUOUS = "Exact match", "Alias match", "Suggested match", "Ambiguous match"
 VERIFIED = "Verified relationship"
@@ -41,7 +42,7 @@ def suggest(d, items, derivatives=True):
             kind = EXACT
         elif any(library.key(n) in keys for n in names):
             kind = ALIAS
-        elif any(_tokens(n) in tokens for n in names):
+        elif any(_tokens(n) in tokens or terms.equivalent(n, d["name"]) for n in names):
             kind = SUGGESTED
         elif derivatives and (library.key(i["canonical"]) in keys or _tokens(i["section"]) in tokens
                               or any(" "+" ".join(t)+" " in " "+" ".join(_tokens(n))+" "
@@ -89,6 +90,10 @@ def _proof(row, link, item):
     proof = link.get("proof", {})
     for block in proof.get("citations", []):
         for sentence in re.split(r"(?<=[.!?])\s+", block["text"]):
+            # Plural normalization may ground the shared food, but must not
+            # disambiguate a second ingredient record or an expanded match.
+            if not re.search(r"(?<!\w)" + re.escape(item["name"]) + r"(?!\w)", sentence, re.I):
+                continue
             if dietary.evidence(row, item["name"], link["type"], sentence, link["passage"],
                                 proof.get("title", "")) == foods.WAITING:
                 return sentence

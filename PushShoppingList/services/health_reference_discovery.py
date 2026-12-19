@@ -6,6 +6,7 @@ import time
 from urllib.parse import urlsplit
 
 from PushShoppingList.services import condition_library as library
+from PushShoppingList.services import condition_food_terms
 from PushShoppingList.services import health_reference_ai as ai, health_reference_reviews as reviews
 from PushShoppingList.services import health_reference_combined as combined, health_reference_source as source
 from PushShoppingList.services import health_reference_reconciliation as reconciliation
@@ -117,7 +118,10 @@ def _search(row, context, checkpoint=None):
                                "dietary", "avoid", "limit", "labeling", "triggers", "management", "dietaryguidelines"}
             if not words & keywords and url not in context["urls"] and url not in context["linked"]:
                 return 0
-            return 6 * len(dietary) + len(words & keywords) + int(url in context["urls"])
+            exact = any(re.search(condition_food_terms.term(t), label, re.I)
+                        for t in context.get("dietary_targets", []))
+            guide = context.get("allergen_guidance") and re.search(r"food ?allerg(?:y|ies)", label)
+            return 6 * len(dietary) + len(words & keywords) + int(url in context["urls"]) + 12 * exact + 5 * bool(guide)
         if trigger and not trigger.search(label) and url not in context["urls"]:
             return 0
         if not keywords & words and url not in context["urls"]:
@@ -147,13 +151,14 @@ def _search(row, context, checkpoint=None):
             continue
         excluded.add(page["url"])
         # Search results, anchors and snippets never count as evidence. Rank actual pages.
-        if not ai.evidence._named(page["text"], row):
+        if not ai.evidence._named(page["text"], row) and not (
+                context.get("allergen_guidance") and re.search(r"\bfood allerg(?:ies|y)\b", page["text"], re.I)):
             continue
         if context.get("dietary"):
             headings = " ".join(p["text"] for p in page["passages"].values() if p["kind"] in source.HEADINGS)
             diet = r"\b(?:diet\w*|food\w*|eating|nutrition\w*|labeling|triggers?|allergens?|treatment)\b"
             targets = [t for t in context.get("dietary_targets", [])
-                       if re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", page["text"], re.I)]
+                       if re.search(condition_food_terms.term(t), page["text"], re.I)]
             if re.search(diet, page["text"], re.I) or (targets and re.search(
                     r"\b(?:avoid|remove|exclude|limit|reduce|restrict|eliminate)\b", page["text"], re.I)):
                 pages.append((score(url) + 10 * bool(re.search(diet, headings, re.I)) + 12 * len(targets), page))

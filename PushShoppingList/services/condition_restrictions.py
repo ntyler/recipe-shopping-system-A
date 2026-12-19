@@ -6,6 +6,7 @@ import time
 from uuid import uuid4
 
 from PushShoppingList.services import condition_library as library, condition_ingredients as ingredients
+from PushShoppingList.services import condition_food_terms
 from PushShoppingList.services import health_reference_combined as combined, health_reference_ai as ai
 from PushShoppingList.services import health_reference_monitor as monitor, health_reference_reviews as reviews
 from PushShoppingList.services.file_lock_service import workspace_write_lock
@@ -43,7 +44,7 @@ def _definition(food, item):
     if rid and not old:
         raise ValueError("Unknown food restriction.")
     name = library._text(item.get("name"), 80)
-    owner = by_name(food, name)
+    owner = by_name(food, name) or condition_food_terms.definition(food, name)
     if owner and owner["id"] != rid:
         raise ValueError("This restriction already exists. Check archived definitions too.")
     terms = [library._text(t, 80) for t in library._list(item.get("terms", []), 30)] or [name]
@@ -116,14 +117,18 @@ def topic(row):
     return library.revision([row[k] for k in ("name", "kind", "aliases", "abbreviations")])
 
 
-def ai_source(db, row, url, cutoff):
+def ai_source(db, row, url, cutoff, *, partial=True):
     last, _, report, _ = reviews.latest(db, row, url)
     if (combined._current(row, url, last, report) == "current" and report["time"] >= cutoff
             and report.get("validator_revision") == ai.VALIDATOR_REVISION and not report.get("truncated")
-            and (report.get("overall") == "verified" or
-                 (report.get("overall") == "enhanced" and report.get("content_status") == "supported"))
-            and all(report["checks"].get(k, {}).get("status") == "supported" for k in ai.CHECKS)):
-        return report["source_hash"]
+            and report["checks"].get("relevance", {}).get("status") == "supported"
+            and report.get("overall") != "conflict"
+            and not any(check.get("status") == "conflict" for check in report["checks"].values())):
+        complete = (report.get("overall") == "verified" or
+                    (report.get("overall") == "enhanced" and report.get("content_status") == "supported"))
+        if (partial and report.get("overall") in ("partial", "enhanced", "verified")) or (
+                complete and all(report["checks"].get(k, {}).get("status") == "supported" for k in ai.CHECKS)):
+            return report["source_hash"]
 
 
 def _sources(rows, food):
@@ -145,14 +150,19 @@ def _sources(rows, food):
     return latest, verified, time.time() - days * 86400
 
 
-def _current(row, proof, definition, sources):
+def _current_source(row, proof, sources):
     latest, verified, cutoff = sources
     if not row:
         return False
     trusted = (proof["url"] in approved_urls(row) or proof.get("origin") == "discovered"
                or (proof.get("origin") == "ai" and verified.get((row["id"], proof["url"])) == proof["source_hash"]))
-    return (trusted and proof["time"] >= cutoff
-            and proof["topic"] == topic(row) and proof["source_hash"] == latest.get((row["id"], proof["url"]))
+    return (trusted and proof["time"] >= cutoff and proof["topic"] == topic(row)
+            and proof["source_hash"] == latest.get((row["id"], proof["url"])))
+
+
+def _current(row, proof, definition, sources):
+    return (_current_source(row, proof, sources)
+            and (not proof.get("guidance") or _current_source(row, proof["guidance"], sources))
             and proof["definition"] == library.revision(definition)
             and not (definition or {}).get("archived"))
 
@@ -233,7 +243,7 @@ def catalog(rows, food, actor=None):
             if checked and status == UNREVIEWED:
                 status = MISSING
             items[cid].append(dict(link, type=link.get("type") or "", status=status,
-                                   ai_approved=status == condition_general_ai.LABEL and (cid, link["id"]) in ai_approved,
+                                   ai_approved=(cid, link["id"]) in ai_approved,
                                    last_reviewed=link["last_reviewed"] or checked))
     seen = set()
     for p in sorted(food.get("proposals", {}).values(), key=lambda x: (not x.get("draft_by"), x["verdict"] != WAITING)):
@@ -241,7 +251,7 @@ def catalog(rows, food, actor=None):
             if actor and p["closed"] in ("saved", "dismissed") and (
                     p["closed"] == "saved" or p.get("closed_by", p.get("draft_by", actor)) == actor):
                 history.append({k: p[k] for k in ("id", "condition", "name", "type", "target", "explanation",
-                                "url", "title", "publisher", "passage", "pid", "citations", "closed", "closed_at") if k in p})
+                                "url", "title", "publisher", "passage", "pid", "citations", "guidance", "closed", "closed_at") if k in p})
             continue
         if p.get("draft_by") and p["draft_by"] != actor:
             continue
@@ -294,6 +304,8 @@ def catalog(rows, food, actor=None):
     view = dict(revision=library.revision(food), definitions=definitions(food), links=items, queue=queue, history=history)
     if actor:
         from PushShoppingList.services import condition_classifications
+        view["verification_errors"] = {cid:entry["errors"] for cid, entry in food.get("completion", {}).items()
+                                       if entry.get("errors")}
         condition_classifications.project(rows, food, actor, view)
         index = ingredients.index(actor)
         view["ingredient_revision"] = library.revision(index)
@@ -340,7 +352,7 @@ def _publish(food, rows, approved, actor):
         record = dict(row, references=[*row["references"], item["url"]]) if item.get("origin") == "discovered" else row
         link = _link(dict(item, id=d["id"]), record, food, previous)
         proof = {k: item[k] for k in ("pid", "publisher", "source_hash", "url", "topic", "time")}
-        proof.update({k:item[k] for k in ("citations", "origin", "qualification", "title") if k in item})
+        proof.update({k:item[k] for k in ("citations", "origin", "qualification", "title", "guidance", "destination") if k in item})
         proof.update(definition=library.revision(d))
         link = dict(link, approved=True, proof=proof, updated_at=now(), last_reviewed=now()[:10])
         link.pop("classification_reason", None)
@@ -501,6 +513,20 @@ def _check_pages(items, rows, food):
             ids = [b["pid"] for b in item.get("citations", [])] or [item["pid"]]
             blocks = dietary.citations({"passage_ids":ids}, page)
             check = dict(item, citations=blocks, title=page["title"])
+            if item.get("guidance"):
+                guide = item["guidance"]
+                if guide["url"] not in fetched:
+                    try:
+                        fetched[guide["url"]] = source.fetch(guide["url"])
+                    except source.ReviewError:
+                        fetched[guide["url"]] = None
+                other = fetched[guide["url"]]
+                if not other or other["source_hash"] != guide["source_hash"]:
+                    raise ValueError("The dietary guidance changed or was unreachable. Review both references again.")
+                cited = dietary.citations({"passage_ids":[b["pid"] for b in guide["citations"]]}, other)
+                if cited != guide["citations"]:
+                    raise ValueError("The supporting guidance changed. Review the cited passages again.")
+                check["guidance"] = dict(guide, citations=cited)
             dietary.validate_edit(check, item, food, rows[item["condition"]])
             if (check["verdict"] != WAITING or any(check.get(k, "") != item.get(k, "")
                     for k in ("name", "explanation", "qualification")) or

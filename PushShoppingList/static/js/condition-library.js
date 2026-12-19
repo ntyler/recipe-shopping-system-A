@@ -54,7 +54,7 @@
     const foodBatch=createReviewBatch(page,data,async()=>{
         await food.refresh();
         refreshReviews();
-    },id=>openReviewRow(id,undefined,"unreviewed"),(id,saved)=>food.openQueue(id,saved?"aiSaved":"ai"));
+    },id=>openReviewRow(id,undefined,"unreviewed"),(id,saved,all)=>food.openQueue(id,all?"all":saved?"aiSaved":"ai"));
     const gaps=createGapQueue(page,data,code=>{
         filters.reset();
         scan="";

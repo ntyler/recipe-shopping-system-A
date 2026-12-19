@@ -1,0 +1,329 @@
+"""Condition-level dietary review. Assemble evidence before writing one proposal per food."""
+import re
+import time
+from uuid import uuid4
+
+from PushShoppingList.services import condition_dietary_evidence as dietary, condition_food_allergens as allergens
+from PushShoppingList.services import condition_food_terms as terms, condition_general_ai as general
+from PushShoppingList.services import condition_library as library, condition_restrictions as foods
+from PushShoppingList.services import condition_restriction_resolution as resolution
+from PushShoppingList.services import health_reference_discovery as discovery, health_reference_monitor as monitor
+from PushShoppingList.services import health_reference_source as source
+from PushShoppingList.services.file_lock_service import workspace_write_lock
+
+SCOPES = {"all", "selected", "food_missing", "food_unverified", "food_endorsed", "food_partial", "food_insufficient"}
+DEFAULTS = dict(existing=True, partial=True, passages=True, reclassify=True, fallback=False,
+                unchanged=True, local_only=False)
+
+
+def _targets(row, view, scope, focus, options):
+    cid = row["id"]
+    links = [l for l in view["links"][cid] if not view["definitions"][l["id"]]["archived"]]
+    if scope == "food_missing" and links:
+        return None
+    exclude, targets = [], []
+    for link in links:
+        name = view["definitions"][link["id"]]["name"]
+        state = link["status"]
+        if state == foods.VERIFIED and options["preserve"]:
+            exclude.append(name)
+            continue
+        if focus and link["id"] != focus:
+            continue
+        if scope == "food_endorsed" and not link["ai_approved"]:
+            continue
+        if scope == "food_insufficient" and state not in (foods.MISSING, foods.STALE, foods.UNREVIEWED, general.LABEL):
+            continue
+        if scope == "food_partial" and state not in (foods.MISSING, foods.WAITING):
+            continue
+        if scope == "food_unverified" and state == foods.VERIFIED:
+            continue
+        targets.append(dict(name=name, type=link["type"], target=link.get("target", "Ingredient"), saved=True))
+    if not focus and scope not in ("food_endorsed", "food_missing"):
+        for p in view["queue"]:
+            if (p["condition"] == cid and not p.get("general") and p["status"] == foods.MISSING
+                    and not any(terms.equivalent(p["name"], t["name"]) for t in targets)
+                    and not any(terms.equivalent(p["name"], x) for x in exclude)):
+                targets.append(dict(name=p["name"], type=p["type"], target=p.get("target", "Ingredient"), saved=False))
+    if not targets and (focus or links or scope not in ("all", "selected", "food_missing")):
+        return None
+    if (trigger := allergens.trigger(row)) and not targets:
+        targets.append(dict(name=trigger, type="Avoid", target="Allergen", saved=False))
+    return targets, exclude
+
+
+def plan(db, payload, actor, selected, rows, food, view, options, model, preview):
+    options.update({k:payload.get(k, v) for k, v in DEFAULTS.items()})
+    options.update(complete_food=True, discover=payload.get("discover", True))
+    if any(type(options[k]) is not bool for k in DEFAULTS):
+        raise ValueError("Invalid completion settings.")
+    if options["local_only"]:
+        options.update(passages=True, fallback=False, usd=None)
+    cutoff = time.time()-monitor._read(db)["review_days"]*86400
+    scope = payload["scope"]
+    tasks, skipped, reasons = [], {}, {}
+    count = protected = 0
+    for cid, row in rows.items():
+        if not row["active"] or (scope == "selected" and cid not in selected):
+            continue
+        chosen = _targets(row, view, scope, payload.get("restriction_id"), options)
+        if chosen is None:
+            continue
+        items, exclude = chosen
+        count += 1
+        protected += len(exclude)
+        articles = {}
+        if options["existing"]:
+            extra = {l["url"] for l in foods.links(food, cid) if foods.is_dietary_source(l)}
+            for url in dict.fromkeys([*row["references"], *sorted(extra)]):
+                if url in foods.approved_urls(row) or url in extra:
+                    articles[url] = dict(origin="discovered" if url in extra else "admin")
+                elif digest := foods.ai_source(db, row, url, cutoff, partial=options["partial"]):
+                    articles[url] = dict(origin="ai", source_hash=digest)
+                else:
+                    skipped[cid] = skipped.get(cid, 0)+1
+                    reason = "No current eligible review for this source"
+                    reasons[reason] = reasons.get(reason, 0)+1
+        searches = options["searches"] if options["discover"] else 0
+        fallback = (options["fallback"] and not foods.links(food, cid) and not general.pending(food, actor, row))
+        if not articles and not searches and not fallback:
+            continue
+        tasks.append(dict(id=cid, mode="restrictions", url="", origin="complete", options=options,
+                          snapshot=library.revision(row), items=items, targets=[t["name"] for t in items],
+                          exclude=exclude, articles=articles, searches=searches, fallback=fallback,
+                          calls=0 if options["local_only"] else len(articles)+searches+int(fallback), model=model,
+                          indexes=discovery._configured("HEALTH_REFERENCE_DISCOVERY_INDEXES", 2),
+                          urls=discovery._configured("HEALTH_REFERENCE_DISCOVERY_URLS", 100),
+                          baseline=library.revision([foods.definitions(food), foods.links(food, cid)])))
+    result, tasks = preview(tasks, actor, scope, model, options, reasons, protected, count, skipped, 0)
+    result.update(attached=sum(len(t["articles"]) for t in tasks), discovery=sum(t["searches"] for t in tasks))
+    return result, tasks
+
+
+def _local(task, row, food, articles, report):
+    """Use actual linked list/table introductions and the entire paragraph for qualifications."""
+    found = []
+    for target in task["items"]:
+        name = target["name"]
+        for url, article in articles.items():
+            for matched, blocks in _contexts(article, row, name):
+                passage = "\n".join(b["text"] for b in blocks)
+                instructions = [dietary._instruction(s, matched) for s in dietary._sentences(blocks, matched)]
+                instruction = next(filter(None, instructions), None)
+                association = allergens.association(row, name, passage)
+                if not instruction and not association:
+                    continue
+                kind = target["type"]
+                if task["options"]["reclassify"] and instruction:
+                    kind = instruction
+                item = dict(condition=row["id"], topic=article["topic"], url=url, destination=article["destination"],
+                            title=article["title"], publisher=article["publisher"], source_hash=article["hash"],
+                            time=article["time"], origin=article["origin"], model_verdict="supported",
+                            pid=blocks[0]["pid"], citations=blocks, passage=passage)
+                values = dict(name=name, type=kind, target="Allergen" if task["options"]["reclassify"] and allergens.matches(row, name)
+                              else target["target"], explanation=passage)
+                try:
+                    dietary.validate_edit(item, values, food, row, extracting=True)
+                    if item["verdict"] == foods.MISSING and instruction and task["options"]["reclassify"]:
+                        if dietary.review_option(item, food, row):
+                            dietary.validate_edit(item, dict(values, type="Review"), food, row, extracting=True)
+                    if association and not instruction and item["target"] == "Allergen":
+                        allergens.combine(item, articles, row, food)
+                except ValueError as exc:
+                    report["issues"].append(str(exc))
+                    continue
+                found.append(item)
+    return found
+
+
+def _contexts(article, row, name):
+    seen = set()
+    for term in allergens.names(row, name):
+        for blocks, _ in resolution._contexts(article, term, (), row):
+            key = tuple(b["pid"] for b in blocks)
+            if key not in seen:
+                seen.add(key)
+                yield term, blocks
+
+
+def _remaining(task, findings):
+    covered = [p["name"] for p in findings if p["verdict"] in (foods.CONFLICT, foods.WAITING)]
+    return [name for name in task["targets"] if not any(terms.equivalent(name, t) for t in covered)]
+
+
+def _merge(found):
+    groups = {}
+    for item in found:
+        name = next((n for n in groups if terms.equivalent(n, item["name"])), item["name"])
+        groups.setdefault(name, []).append(item)
+    for group in groups.values():
+        best = min(group, key=lambda i: (i["verdict"] != foods.WAITING, bool(i.get("guidance")),
+                                         i["basis"] == "Mention only", len(i["citations"])))
+        conflict = next((i for i in group if i["verdict"] == foods.CONFLICT or (
+            i["verdict"] == foods.WAITING and i["type"] != best["type"])), None)
+        if conflict:
+            best.update(verdict=foods.CONFLICT, reason="Conflicting dietary instructions. Compare both excerpts.",
+                        conflict_evidence={k:conflict[k] for k in ("url", "pid", "passage", "type", "verdict")})
+        yield best
+
+
+def _check(task, row, rows, food):
+    if rows.get(row["id"]) != row or task["baseline"] != library.revision(
+            [foods.definitions(food), foods.links(food, row["id"])]):
+        raise ValueError("The condition or restrictions changed during review. Refresh and try again.")
+
+
+def _save(task, row, actor, articles, found, fingerprint, report):
+    cid = row["id"]
+    options = task["options"]
+    with workspace_write_lock("health_condition_library", lock_root=library._path().parent / ".locks"):
+        rows, overrides, categories, kinds, food = library._read(with_food=True)
+        _check(task, row, rows, food)
+        food.setdefault("sources", {}).setdefault(cid, {}).update(articles)
+        proposals = food.setdefault("proposals", {})
+        index = foods.ingredients.index(actor) if options["match"] else {}
+        for item in _merge(found):
+            prior = [p for p in proposals.values() if p["condition"] == cid and terms.equivalent(p["name"], item["name"])]
+            if any(p.get("closed") == "dismissed" and p["source_hash"] == item["source_hash"]
+                   and p["type"] == item["type"] and p["topic"] == item["topic"] for p in prior):
+                continue
+            pending = [p for p in prior if not p.get("closed")]
+            if any((p.get("draft_by") and (p["draft_by"] != actor or p.get("approved_at")
+                                         or p["verdict"] != foods.MISSING or item["verdict"] != foods.WAITING))
+                   or p["verdict"] == foods.CONFLICT or
+                   (p["verdict"] == foods.WAITING and item["verdict"] == foods.MISSING) for p in pending):
+                report["issues"].append(item["name"]+" · Resolve the existing draft or evidence proposal first.")
+                continue
+            for p in pending:
+                if p.get("draft_by") == actor:
+                    item.update(draft_by=actor, held=True, original={k:p[k] for k in
+                                ("name", "type", "explanation", "verdict", "pid", "url", "source_hash")})
+                if p["verdict"] == foods.WAITING and p["type"] != item["type"]:
+                    item.update(verdict=foods.CONFLICT, reason="The open proposal has a different instruction.",
+                                conflict_evidence={k:p[k] for k in ("url", "pid", "passage", "type", "verdict")})
+                p.update(closed="superseded", closed_at=foods.now())
+            item.update(id=uuid4().hex, match=options["match"], derivatives=False, preserve=options["preserve"])
+            proposals[item["id"]] = item
+            if index:
+                report["matches"] += len(foods.ingredients.suggest(item, index, False))
+            report["suggestions"].append(dict(name=item["name"], status=item["verdict"], reason=item["reason"],
+                                               url=item["url"], pid=item["pid"], evidence=item["passage"], id=item["id"]))
+        queue = {p["id"]:p for p in foods.catalog(rows, food, actor)["queue"]}
+        for suggestion in report["suggestions"]:
+            item = queue[suggestion["id"]]
+            suggestion.update(status=item["status"], reason=item["blocked_reason"] or item["reason"])
+            if item["eligible"]:
+                report["improved" if item["baseline"] != library.revision(None) else "new"] += 1
+            elif item["status"] != foods.MISSING:
+                report["issues"].append(item["name"]+" · "+suggestion["reason"])
+                report["remaining"] += 1
+        food.setdefault("completion", {})[cid] = dict(fingerprint=fingerprint, time=time.time(),
+                                                       issues=report["issues"], errors=report["errors"])
+        library._write(overrides, categories, kinds, food)
+
+
+def run(task, row, data, actor, checkpoint, cache, report, request, ask):
+    options, cid = task["options"], row["id"]
+    rows, _, _, _, food = library._read(with_food=True)
+    _check(task, row, rows, food)
+    report.update(new=0, improved=0, errors=[], remaining=0)
+    pages, articles = {}, {}
+
+    def add(url, page, info):
+        if info.get("source_hash") and info["source_hash"] != page["source_hash"]:
+            raise ValueError("Source changed since its condition review. Refresh that reference first.")
+        if page.get("navigation_only") or not page.get("passages") or page.get("truncated"):
+            raise ValueError("Incomplete article. Choose a readable, complete dietary reference.")
+        pages[url] = page
+        articles[url] = resolution.snapshot(page, info["origin"], time.time(), row)
+        report["examined"] += 1
+
+    for url, info in task["articles"].items():
+        checkpoint()
+        try:
+            add(url, source.fetch(url), info)
+        except (source.ReviewError, ValueError) as exc:
+            report["errors"].append(str(exc))
+    last = food.get("completion", {}).get(cid, {})
+    key = library.revision([actor, dietary.EVIDENCE_VERSION, task, {u:p["source_hash"] for u,p in pages.items()}])
+    if (options["unchanged"] and not report["errors"] and last.get("fingerprint") == key
+            and not last["errors"] and last["time"] > time.time()-86400):
+        report.update(unchanged=True, resolved=True)
+        return dict(status="checked", suggestions=[])
+
+    found = _local(task, row, food, articles, report) if options["passages"] else []
+
+    def needs_more():
+        if task["targets"]:
+            return bool(_remaining(task, found))
+        return not any(p["verdict"] == foods.WAITING for p in found)
+
+    def analyze(url):
+        if options["local_only"] or data.get("notice") or (task["targets"] and not needs_more()):
+            return
+        page = pages[url]
+        try:
+            targets = _remaining(task, found)
+            if targets and not any(re.search(terms.term(t), source.normalize(page["text"]), re.I) for t in targets):
+                return
+            if options["passages"] and not re.search(r"\b(?:"+"|".join(dietary.VERBS.values())+
+                    r"|avoided|limited|restricted|reduced|free|without)\b", page["text"], re.I):
+                return
+            output = ask(task, request(dict(task, targets=targets), row, page), data, actor, checkpoint)
+            items = dietary.extract(output, page, row, url, food, set(), articles[url]["time"],
+                                     report["rejected"], articles[url]["origin"])
+            for p in items:
+                existing = next((t for t in task["items"] if terms.equivalent(t["name"], p["name"])), None)
+                if (task["targets"] and not existing) or any(terms.equivalent(n, p["name"]) for n in task["exclude"]):
+                    continue
+                if existing and not options["reclassify"] and (p["type"], p["target"]) != (existing["type"], existing["target"]):
+                    continue
+                if allergens.trigger(row) and not allergens.matches(row, p["name"]):
+                    continue
+                if options["reclassify"] and allergens.matches(row, p["name"]):
+                    p["target"] = "Allergen"
+                p.update(model=task["model"], destination=page["url"])
+                resolution.recheck(p, row, food, articles, actor, initial=True)
+                found.append(p)
+        except ValueError as exc:
+            report["errors"].append(str(exc))
+
+    for url in pages:
+        analyze(url)
+    if task["searches"] and needs_more() and not data.get("notice"):
+        context = dict(assessment=dict(sources=[], unresolved=[]), dietary=True, index_links=cache,
+                       indexes=task["indexes"], urls=task["urls"], refresh=[], exclude=list(pages),
+                       linked=[link for p in pages.values() for link in p.get("related_links", [])],
+                       dietary_targets=_remaining(task, found), allergen_guidance=bool(allergens.trigger(row)))
+        if context["allergen_guidance"]:
+            context["linked"].append("https://medlineplus.gov/foodallergy.html")
+        candidates, failed = discovery._search(row, context, checkpoint)
+        if failed:
+            report["errors"].append("Some linked articles could not be read.")
+        extra = []
+        for page in candidates[:task["searches"]]:
+            if page["url"] in pages:
+                continue
+            add(page["url"], page, dict(origin="discovered"))
+            extra.append(page["url"])
+        report["discovered"] = len(extra)
+        if extra and options["passages"]:
+            found = [i for i in found if i.get("model")] + _local(task, row, food, articles, report)
+        for url in extra:
+            analyze(url)
+
+    report["remaining"] = len(_remaining(task, found)) if task["targets"] else int(needs_more())
+    if report["remaining"]:
+        report["issues"].append("Additional dietary guidance required. Check the food, audience and proposed action.")
+    report["issues"].extend(report["errors"])
+    checkpoint()
+    _save(task, row, actor, articles, found, key if not report["rejected"] and not (
+        task["fallback"] and not found) else None, report)
+    if task["fallback"] and not found and not data.get("notice"):
+        fallback = dict(task, origin="general")
+        output = ask(fallback, {"condition":row["name"], "type":row["kind"]}, data, actor, checkpoint)
+        general.store(fallback, row, output, actor, report)
+    if report["errors"] and not report["suggestions"]:
+        return dict(error=report["errors"][0])
+    return dict(suggestions=report["suggestions"], retry=bool(report["errors"]),
+                status="partial" if report["issues"] or report["rejected"] else "checked")

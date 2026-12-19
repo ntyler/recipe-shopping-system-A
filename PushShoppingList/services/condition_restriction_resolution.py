@@ -5,6 +5,7 @@ import time
 from PushShoppingList.services import condition_dietary_evidence as evidence
 from PushShoppingList.services import condition_library as library, condition_restrictions as foods
 from PushShoppingList.services import health_reference_monitor as monitor, health_reference_reviews as reviews
+from PushShoppingList.services import health_reference_evidence as context
 from PushShoppingList.services import health_reference_source as source
 
 
@@ -13,7 +14,7 @@ def snapshot(page, origin, stamp, row):
     blocks = {pid: {k: block[k] for k in ("kind", "position", "text", "section", "introduced_by") if k in block}
               for pid, block in page["passages"].items() if not page.get("navigation_only")
               and block.get("url") == page["url"] and block.get("source_hash") == page["source_hash"]}
-    return dict(hash=page["source_hash"], time=stamp, origin=origin, topic=foods.topic(row),
+    return dict(hash=page["source_hash"], time=stamp, origin=origin, topic=foods.topic(row), destination=page["url"],
                 title=page["title"], publisher=page["publisher"], blocks=blocks)
 
 
@@ -71,7 +72,7 @@ def stored(food, row):
     return articles
 
 
-def _contexts(article, name, contexts):
+def _contexts(article, name, contexts, row=None):
     """Keep list introductions and adjacent qualifications with the quoted instruction."""
     for group in contexts:
         yield group, article
@@ -90,7 +91,12 @@ def _contexts(article, name, contexts):
             if intro not in blocks:
                 continue
             ids.insert(0, intro)
-        elif before and (blocks[before]["text"].endswith(":") or
+        elif before and blocks[before]["kind"] not in source.HEADINGS | {"title", "heading"} and (
+                         blocks[before]["text"].endswith(":") or
+                         (row and blocks[before]["section"] == b["section"] and
+                          context._named(blocks[before]["text"], row) and
+                          re.match(r"^(?:for |people with |patients with |this (?:guidance|advice) )",
+                                   blocks[before]["text"], re.I)) or
                          re.match(r"^(?:if |only |during |unless |for (?:people|patients) )", blocks[before]["text"], re.I)):
             ids.insert(0, before)
         if after and re.match(r"^(?:unless|except|however|but|only|this (?:applies|advice)|do not|if )\b",
@@ -108,10 +114,10 @@ def recheck(item, row, food, articles, actor, *, initial=False, contexts=()):
     evidence.validate_edit(candidate, item, food, row, extracting=True)
     if candidate["verdict"] == foods.CONFLICT or item["verdict"] == foods.CONFLICT:
         candidate.update(verdict=foods.CONFLICT, reason="Conflicting guidance. Compare the sources before editing.")
-    else:
+    elif not item.get("guidance"):
         best = None
         for url, article in articles.items():
-            for blocks, meta in _contexts(article, candidate["name"], contexts):
+            for blocks, meta in _contexts(article, candidate["name"], contexts, row):
                 passage = "\n".join(b["text"] for b in blocks)
                 if len(passage) > 8010 or not any(evidence._instruction(s, candidate["name"]) or
                         (candidate["type"] == "Review" and evidence._discussion(

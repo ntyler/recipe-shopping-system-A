@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from PushShoppingList.services import condition_library as library, condition_restrictions as foods
 from PushShoppingList.services import condition_dietary_evidence as dietary, health_reference_ai as ai
+from PushShoppingList.services import condition_food_terms as terms
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 
 LABEL = "General AI · Unverified"
@@ -84,6 +85,8 @@ def _blocked(p, row, food, existing):
     if reason := existing.get(library.key(p["name"])):
         return reason
     d = foods.by_name(food, p["name"])
+    if not d and any(terms.equivalent(p["name"], other["name"]) for other in foods.definitions(food).values()):
+        return "A singular or plural variant already exists. Review the shared definition before saving."
     if d and d["archived"]:
         return "This food definition is archived. Restore it before saving."
     if d and _normalized(d["name"]) != _normalized(p["name"]):
@@ -131,8 +134,14 @@ def store(task, row, output, actor, report):
             except ValueError as exc:
                 report["rejected"].append(dict(name="AI suggestion", reason=str(exc), evidence=[]))
                 continue
+            try:
+                definition = terms.definition(food, item["name"])
+            except ValueError as exc:
+                report["rejected"].append(dict(name=item["name"], reason=str(exc), evidence=[]))
+                continue
+            if definition and library.key(definition["name"]) != library.key(item["name"]):
+                item["name"] = definition["name"]
             key = library.key(item["name"])
-            definition = foods.by_name(food, item["name"])
             if key in exclude or (definition and definition["archived"]):
                 skipped += 1
                 continue

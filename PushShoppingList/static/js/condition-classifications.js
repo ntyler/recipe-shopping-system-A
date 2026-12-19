@@ -7,13 +7,23 @@ function createRestrictionClassifications({page,data,request,repaint,foodBatch,l
     const name=id=>data.records.find(row=>row.id===id)?.name || "Unavailable condition";
     const open=()=>data.food.classifications;
     const activeLinks=row=>(data.food.links[row.id] || []).filter(l=>!data.food.definitions[l.id].archived);
+    const issues=(row,state)=>new Set([
+        ...activeLinks(row).filter(l=>l.status===state).map(l=>l.id),
+        ...data.food.queue.filter(p=>p.condition===row.id && p.status===state).map(p=>p.current?.id || p.name)
+    ]).size;
     const cards={
         has:["Food restrictions",row=>activeLinks(row).length],
         Avoid:["Avoid"],Limit:["Limit"],Review:[label("Review")],
         missing:["Missing type",row=>activeLinks(row).filter(l=>!types.includes(l.type) || !targetTypes.includes(l.target)).length],
         changes:["Suggested changes",row=>open().filter(p=>p.condition===row.id).length],
         approval:["Pending approval",row=>data.food.queue.filter(p=>p.condition===row.id && p.eligible && !p.approved_draft).length],
-        verified:["Verified",row=>activeLinks(row).filter(l=>l.status==="Verified").length],
+        verified:["Source verified",row=>activeLinks(row).filter(l=>l.status==="Verified").length],
+        unverified:["Unverified by sources",row=>activeLinks(row).filter(l=>l.status!=="Verified").length],
+        empty:["Missing restrictions",row=>Number(!activeLinks(row).length)],
+        evidence_needed:["Additional evidence needed",row=>issues(row,"Additional evidence needed")],
+        evidence_conflict:["Conflicting evidence",row=>issues(row,"Conflicting evidence")],
+        evidence_stale:["Review out of date",row=>issues(row,"Review out of date")],
+        evidence_error:["Verification errors",row=>Number(!!data.food.verification_errors?.[row.id])],
         ai_approved:["AI approved",row=>activeLinks(row).filter(l=>l.ai_approved).length],
         ai:["AI without approval",row=>activeLinks(row).filter(l=>l.origin==="general" && !l.ai_approved && l.status!=="Verified").length]
     };
@@ -22,12 +32,21 @@ function createRestrictionClassifications({page,data,request,repaint,foodBatch,l
     }
     function dashboard(selected) {
         const rows=data.records.filter(r=>r.active);
-        dashboardPanel.innerHTML=Object.entries(cards).map(([key,[text]])=>{
+        const more=[], expanded=dashboardPanel.querySelector("details")?.open;
+        const counts=Object.entries(cards).map(([key,[text]])=>{
             const n=rows.reduce((total,row)=>total+count(row,key),0);
             const caption=n===1 && (key==="changes" || key==="has")?text.slice(0,-1):text;
-            return `<button type="button" data-class-filter="${key}" aria-pressed="${key===selected}"
+            const button=`<button type="button" data-class-filter="${key}" aria-pressed="${key===selected}"
                 title="Filter conditions · ${attr(text)}"><strong>${n}</strong> ${esc(caption)}</button>`;
-        }).join("")+'<button type="button" class="hc-ai" data-class-start>✧ Reclassify with AI</button>';
+            if(n || key===selected || ["has","verified","unverified","ai_approved"].includes(key)) return button;
+            more.push(button);
+            return "";
+        }).join("");
+        dashboardPanel.innerHTML=counts+`<div class="hc-actions">
+            <button type="button" class="hc-ai" data-verify-food>Verify and Complete Food Restrictions</button>
+            <button type="button" class="hc-ai" data-class-start>✧ Reclassify with AI</button></div>
+            ${more.length?`<details ${expanded?"open":""}><summary>More filters</summary>${more.join(" ")}</details>`:""}`;
+        find("[data-verify-food]").onclick=()=>foodBatch(null,{},null,"complete_food");
         find("[data-class-start]").onclick=()=>foodBatch(null,{},null,"classify");
     }
     const changed=id=>open().filter(p=>p.condition===id);

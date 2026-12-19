@@ -1,7 +1,7 @@
 const fs=require("node:fs");
 const assert=require("node:assert/strict");
 const {chromium}=require(process.argv[1]);
-const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception}=JSON.parse(fs.readFileSync(0,"utf8"));
+const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page=await browser.newPage({viewport:{width:1920,height:1000}});
@@ -38,6 +38,48 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         assert.equal(await page.title(),"Health Conditions Master Library");
         assert.equal(await q("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
         const action=name=>list.locator(`[data-act="${name}"]`);
+        if(completion) {
+            await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+            if(completion==="saved") {
+                await q("tr[data-id=hc022] [data-food-open]").click();
+                const link=editor.locator("[data-food-item]");
+                if(!await link.evaluate(d=>d.open)) await link.locator("summary").first().click();
+                await link.locator("[data-attach-food]").click();
+            } else {
+                await q("[data-verify-food]").click();
+                await q("[data-scope]").selectOption("selected");
+                await q("[data-select-conditions] [value=hc022]").check();
+            }
+            assert.equal(await q("[data-mode]").inputValue(),"complete_food");
+            await q("[name=food_discover_more]").uncheck();
+            await q("[name=local_only]").check();
+            await q("[data-estimate]").getByText(/No AI charges/).waitFor();
+            assert.match(await q("[data-estimate]").innerText(),/2 saved references/);
+            assert.match(await q("[data-estimate]").innerText(),/No AI charges/);
+            await shot("complete-preview");
+            await q("[data-start]:enabled").click();
+            await q("[data-progress]").getByText(/1 awaiting approval/).waitFor();
+            await q("[data-food-results]").click();
+            const group=list.locator("[data-food-group]").first();
+            if(!await group.evaluate(d=>d.open)) await group.locator("summary").first().click();
+            await list.locator(".hc-food-proof summary").click();
+            assert.match(await list.innerText(),/plural normalization/);
+            assert.match(await list.innerText(),/allergic to/);
+            await shot("complete-evidence");
+            await page.evaluate(()=>window.aiPantryTheme.setPreference("light"));
+            await page.setViewportSize({width:390,height:844});
+            assert.ok(await q(".hc-queue").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            await shot("complete-light");
+            if(completion==="saved") await list.getByRole("button",{name:"Attach Supporting Evidence"}).click();
+            else await action("accept_all").click();
+            await q("tr[data-id=hc022] [data-proof=true]").waitFor({state:"attached"});
+            await page.reload();
+            await q("[data-class-filter=verified]").click();
+            await q("tr[data-id=hc022] [data-proof=true]").waitFor();
+            assert.equal(await q("tr[data-id=hc005]").count(),0);
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if(exception) {
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
             await row.locator("[data-ai-ideas]").click();

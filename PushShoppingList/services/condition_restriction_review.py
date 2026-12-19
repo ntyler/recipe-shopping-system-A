@@ -14,6 +14,7 @@ from PushShoppingList.services import condition_restriction_resolution as resolu
 from PushShoppingList.services import health_reference_discovery as discovery
 from PushShoppingList.services import condition_general_ai as general_ai
 from PushShoppingList.services import condition_classifications as classifications
+from PushShoppingList.services import condition_food_verification as completion
 from PushShoppingList.services.condition_dietary_evidence import INSTRUCTIONS, SCHEMA, evidence, extract
 
 SCOPES = {"all", "selected", "food_missing", "food_validate", "food_stale", "food_discover", "food_ai_check",
@@ -50,6 +51,9 @@ def plan(payload, actor):
     scope = payload.get("scope")
     general = payload.get("general", False)
     classify = payload.get("classify", False)
+    complete = payload.get("complete_food", False)
+    if type(complete) is not bool or (complete and (general or classify or "proposal_ids" in payload)):
+        raise ValueError("Choose a single food review mode.")
     if type(classify) is not bool or (general and classify):
         raise ValueError("Choose one AI review mode.")
     if (scope == "food_ai_check") != ("idea_ids" in payload) or (scope == "food_ai_check" and not general):
@@ -59,7 +63,7 @@ def plan(payload, actor):
         raise ValueError("AI approval is available only when checking general AI suggestions.")
     if type(general) is not bool or (general and scope not in ("all", "food_missing", "selected", "food_ai_check")):
         raise ValueError("Choose missing, selected or all active conditions for general AI.")
-    if not isinstance(scope, str) or scope not in (classifications.SCOPES if classify else SCOPES):
+    if not isinstance(scope, str) or scope not in (classifications.SCOPES if classify else completion.SCOPES if complete else SCOPES):
         raise ValueError("Choose a food restriction review scope.")
     selected = library._list(payload.get("selected", []), 5000)
     focus = payload.get("restriction_id")
@@ -76,6 +80,8 @@ def plan(payload, actor):
     selected_count = verified_count = 0
     with reviews.database() as db:
         options = _settings(payload, scope, policy.active(db, model))
+        if complete:
+            return completion.plan(db, payload, actor, selected, rows, food, view, options, model, _preview)
         if scope == "food_ai_check":
             options = dict(general=True, checking=True, usd=options["usd"], auto_approve_ai=auto_approve)
             tasks = general_ai.check_tasks(payload["idea_ids"], rows, food, view, model, options)
@@ -230,13 +236,16 @@ def _article(task, row, page, data, actor, checkpoint):
         if all(p["verdict"] != foods.MISSING for p in remaining):
             checkpoint()
             return store_results(task, row, page, {"restrictions":[]}, None, actor)
-    request = dict(condition=row["name"], aliases=row["aliases"], abbreviations=row["abbreviations"],
+    output = _ask(task, _request(task, row, page), data, actor, checkpoint)
+    return store_results(task, row, page, output, model, actor)
+
+
+def _request(task, row, page):
+    return dict(condition=row["name"], aliases=row["aliases"], abbreviations=row["abbreviations"],
                    title=page["title"], targets=task["targets"], exclude=task["exclude"],
                    headings=[pid for pid,p in page["passages"].items() if p["kind"] in source.HEADINGS | {"title","heading"}],
                    list_introductions={pid:p["introduced_by"] for pid,p in page["passages"].items() if p.get("introduced_by")},
                    passages={pid:p["text"] for pid,p in page["passages"].items()})
-    output = _ask(task, request, data, actor, checkpoint)
-    return store_results(task, row, page, output, model, actor)
 
 
 def _ask(task, request, data, actor, checkpoint):
@@ -281,6 +290,8 @@ def run(task, row, data, actor, checkpoint, cache):
         return result
     if ai.model() != task["model"]:
         raise ValueError("The selected model changed. Preview this review again.")
+    if origin == "complete":
+        return completion.run(task, row, data, actor, checkpoint, cache, report, _request, _ask)
     if origin == "classify":
         output = _ask(task, classifications.request(task, row), data, actor, checkpoint)
         return classifications.store(task, row, output, actor, report)
