@@ -6,10 +6,14 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     const definition=find("#foodDefinition"), queue=find(".hc-queue"), list=find("[data-food-queue]");
     const catalog=()=>data.food.definitions, links=row=>row?.foodLinks || data.food.links[row?.id] || [];
     const terms=row=>links(row).flatMap(({id})=>[catalog()[id].name,...catalog()[id].terms,
-        ...forLink(row.id,id).filter(m=>m.status==="Verified relationship").map(m=>m.name)]);
+        ...forLink(row.id,id).filter(m=>m.status==="Verified relationship").map(m=>m.name)])
+        .concat(pending(row.id).filter(p=>p.general).map(p=>p.name));
     const values=row=>links(row).map(({id,type,target="Ingredient",url,passage,explanation})=>({id,type,target,url,passage,explanation}));
     const pending=id=>data.food.queue.filter(p=>p.condition===id);
-    const kinds=type=>["Avoid","Limit","Review"].map(t=>`<option ${t===type?"selected":""}>${t}</option>`).join("");
+    const label=t=>t==="Review"?"Individual consideration":t;
+    const types=["Avoid","Limit","Review"];
+    const kinds=type=>(types.includes(type)?"":'<option disabled selected value="">Choose a type</option>')+
+        types.map(t=>`<option value="${t}" ${t===type?"selected":""}>${label(t)}</option>`).join("");
     const active=()=>Object.values(catalog()).sort((a,b)=>a.name.localeCompare(b.name));
     const editable=()=>{
         const row=draft();
@@ -19,7 +23,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     function matches(row,filter) {
         const items=links(row);
         if (filter==="empty") return !items.length;
-        if (filter==="has") return !!items.length;
+        const byClass=classes.matches(row,filter);
+        if (byClass!==undefined) return byClass;
         if (filter==="unverified") return items.some(l=>l.status!=="Verified");
         if (filter==="pending") return pending(row.id).some(p=>!p.draft);
         return !filter || items.some(l=>l.type===filter);
@@ -69,17 +74,24 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const items=links(row), shown=expanded?items:items.slice(0,2);
         const chips=shown.map(link=>{
             const d=catalog()[link.id], name=d.name+(d.archived?" (archived)":"");
-            const title=[link.type+" · "+name,link.status,d.terms.join(", "),link.explanation,link.url].filter(Boolean).join("\n");
-            return `<span class="hc-tag" data-food-type="${link.type}" title="${attr(title)}">
-                <button type="button" data-food-open="${d.id}"><span data-proof="${link.status==="Verified"}" aria-label="${attr(link.status)}">${link.status==="Verified"?"✓":"?"} </span><span>${link.type} · </span>${esc(name)}</button>
+            const title=[label(link.type)+" · "+name,link.status,d.terms.join(", "),link.classification_reason,link.explanation,link.url].filter(Boolean).join("\n");
+            return `<span class="hc-tag" data-food-type="${attr(link.type)}" title="${attr(title)}">
+                <button type="button" data-food-open="${d.id}" aria-label="${attr(title)}">
+                    <span data-proof="${link.status==="Verified"}" aria-label="${attr(link.status)}">${link.status==="Verified"?"✓":link.origin==="general"?"AI":"?"}</span>
+                    <span>${esc(label(link.type) || "Missing type")} · </span>${esc(name)}</button>
                 <button type="button" data-food-remove="${d.id}" aria-label="Remove restriction ${attr(name)}">×</button></span>`;
         }).join("");
-        const proposals=pending(row.id), ready=proposals.filter(p=>p.eligible).length;
-        const label=ready?`${ready} ready to approve`:`${proposals.length} need${proposals.length===1?"s":""} review`;
-        return (chips || (proposals.length?"":'<span class="unit-master-no-aliases">No saved restrictions</span>'))+
+        const ideas=pending(row.id).filter(p=>p.general), proposals=pending(row.id).filter(p=>!p.general), ready=proposals.filter(p=>p.eligible).length;
+        const preview=ideas.slice(0,2).map(p=>p.name).join(", ")+(ideas.length>2?" +"+(ideas.length-2):"");
+        const n=classes.changed(row.id).length;
+        const pendingLabel=ready?`${ready} ready to approve`:`${proposals.length} need${proposals.length===1?"s":""} review`;
+        return (chips || (proposals.length || ideas.length?"":'<span class="unit-master-no-aliases">No saved restrictions</span>'))+
+            (ideas.length?`<button type="button" class="hc-link" data-food-pending="${attr(row.id)}" data-ai-ideas
+                title="Open unverified AI suggestions for ${attr(row.name)}">AI suggestions · ${esc(preview)}</button>`:"")+
             (items.length>2?`<button type="button" class="hc-link" data-food-expand aria-expanded="${expanded}">${expanded?"Less":"+"+(items.length-2)+" more"}</button>`:"")+
+            (n?`<button type="button" data-food-pending="${attr(row.id)}" data-class-pending class="hc-link">${n} proposed change${n===1?"":"s"}</button>`:"")+
             (proposals.length?`<button type="button" class="hc-link" data-food-pending="${attr(row.id)}" data-ready="${!!ready}"
-                aria-label="${attr(row.name)} food restrictions · ${label}">${label}</button>`:"");
+                aria-label="${attr(row.name)} food restrictions · ${pendingLabel}">${pendingLabel}</button>`:"");
     }
     function chips(row,expanded=false) {
         return `<div class="unit-master-aliases" data-food-chips>
@@ -111,7 +123,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         }
     }
     function click(button) {
-        if (button.dataset.foodPending) return openQueue(button.dataset.foodPending);
+        if (button.hasAttribute("data-class-pending")) return classes.show(button.dataset.foodPending);
+        if (button.dataset.foodPending) return openQueue(button.dataset.foodPending,button.hasAttribute("data-ai-ideas")?"ai":"all");
         if (button.hasAttribute("data-food-expand")) {
             const group=button.closest("[data-food-list]");
             group.innerHTML=tags(draft(),button.getAttribute("aria-expanded")!=="true");
@@ -180,7 +193,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         definition.showModal();
     }
 
-    const targets=value=>["Ingredient","Ingredient group","Food category","Allergen","Nutrient","Chemical compound","Food additive"]
+    const targetTypes=["Ingredient","Ingredient group","Food category","Allergen","Nutrient","Chemical compound","Food additive"];
+    const targets=value=>(targetTypes.includes(value)?"":'<option disabled selected value="">Choose a target</option>')+targetTypes
         .map(t=>`<option ${t===value?"selected":""}>${t}</option>`).join("");
     const forLink=(cid,id)=>data.food.matches.filter(m=>m.condition===cid && m.restriction===id);
     const ingredientLink=m=>`<a href="/admin/master-data/ingredients?search=${encodeURIComponent(m.name)}#ingredientOrder-${m.ingredient}"
@@ -219,7 +233,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             ${items.map(m=>{
                 const link=data.food.links[m.condition].find(l=>l.id===m.restriction);
                 return `<article><strong>${esc(data.records.find(r=>r.id===m.condition)?.name)} · ${esc(catalog()[m.restriction].name)}</strong>
-                    <p>${esc(link.type)} · ${esc(link.explanation)}</p>
+                    <p>${esc(label(link.type))} · ${esc(link.explanation)}</p>
                     ${link.url?`<a href="${attr(link.url)}" target="_blank" rel="noopener noreferrer">Review source ↗</a>`:""}
                     ${ingredientMatch(m)}</article>`;
             }).join("")}</section>`;
@@ -278,7 +292,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         container.innerHTML=links(row).map(l=>{
             const d=catalog()[l.id];
             const refs=[...new Set([...row.references,l.url].filter(Boolean))].filter(url=>/^https:\/\//i.test(url));
-            return `<details data-food-item="${d.id}"><summary>${esc(d.name)} · ${esc(l.type)} · ${esc(l.status)}</summary>
+            return `<details data-food-item="${d.id}"><summary>${esc(d.name)} · ${esc(label(l.type))} · ${esc(l.status)}</summary>
                 <small>${esc(d.terms.join(", "))} · ${l.approved?"Approved":"Not approved"} · ${esc(l.last_reviewed || "No review date")}</small>
                 <label>Restriction type<select data-link="type">${kinds(l.type)}</select></label>
                 <label>Target type<select data-link="target">${targets(l.target)}</select></label>
@@ -313,7 +327,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         l[input.dataset.link]=input.value;
         l.approved=false;
         l.status="Additional evidence needed";
-        card.querySelector("summary").textContent=catalog()[l.id].name+" · "+l.type+" · "+l.status;
+        card.querySelector("summary").textContent=catalog()[l.id].name+" · "+label(l.type)+" · "+l.status;
         card.querySelector("small").textContent="Edited draft · Needs review";
         if (["url","passage"].includes(input.dataset.link)) {
             delete l.proof;
@@ -350,19 +364,25 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     };
 
     const content=find("[data-content-queue]"), foodButton=find("[data-review-food]"), contentButton=find("[data-review-content]");
+    const classButton=find("[data-review-class]"), classifications=find("[data-class-queue]");
+    const classes=createRestrictionClassifications({page,data,request,repaint,foodBatch,locked,kinds,targets,
+        types,targetTypes,label,switchQueue});
     let scope="", saving=false;
     function updateCount() {
+        classButton.textContent=`Restriction Classifications (${data.food.classifications.length})`;
         foodButton.textContent=`Food restrictions (${data.food.queue.length+data.food.matches.filter(m=>m.status!=="Verified relationship").length})`;
     }
     function switchQueue(showFood) {
-        content.hidden=showFood;
-        list.hidden=!showFood;
-        foodButton.setAttribute("aria-pressed",String(showFood));
+        content.hidden=!!showFood;
+        list.hidden=showFood!==true;
+        classifications.hidden=showFood!=="class";
+        classButton.setAttribute("aria-pressed",String(showFood==="class"));
+        foodButton.setAttribute("aria-pressed",String(showFood===true));
         contentButton.setAttribute("aria-pressed",String(!showFood));
     }
-    function openQueue(id="") {
+    function openQueue(id="",initial="all") {
         scope=id;
-        filter="all";
+        filter=initial;
         collapsed.clear();
         queue.scrollTop=0;
         contentButton.hidden=editor.open;
@@ -374,14 +394,16 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     const collapsed=new Set();
     const filters={
         all:["All open",p=>!p.closed],
+        ai:["General AI suggestions",p=>p.general && !p.closed],
         ready:["Ready to approve",p=>p.eligible],
-        flags:["Can change to Review",p=>p.review_option],
+        flags:["Can change to Individual consideration",p=>p.review_option],
+        individual:["Check individually",p=>!p.general && !p.closed && !p.eligible && !p.can_resolve],
         missing:["Additional evidence needed",p=>p.status==="Additional evidence needed" && !p.duplicate && !p.preserved],
         conflict:["Conflicting evidence",p=>p.status==="Conflicting evidence"],
         drafts:["Drafts",p=>p.draft],
         approvedDrafts:["Approved drafts",p=>p.approved_draft],
         stale:["Out of date",p=>p.status==="Review out of date"],
-        issues:["Remaining issues",p=>!p.closed && !p.eligible],
+        issues:["Remaining issues",p=>!p.general && !p.closed && !p.eligible],
         saved:["Approved and saved",p=>p.closed==="saved"],
         dismissed:["Dismissed",p=>p.closed==="dismissed"]
     };
@@ -401,6 +423,15 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     }
     function proposal(p) {
         const reason=p.blocked_reason || (locked()?lockedMessage:"");
+        if(p.general) return `<article data-food-proposal="${attr(p.id)}">
+            <div class="hc-food-heading"><strong>${esc(p.name)} · ${esc(label(p.type))}</strong>
+                <span>General AI · Unverified${p.closed==="saved"?" · Saved":p.closed?" · Dismissed":""}</span></div>
+            <small>${esc(p.target)} · ${esc(p.model)}</small><p>${esc(p.explanation)}</p>
+            ${p.candidates?.length?`<small>Possible ingredient matches · ${esc(p.candidates.map(i=>i.name).join(", "))}</small>`:""}
+            ${p.closed?"":`${reason?`<p class="hc-food-reason">${esc(reason)}</p>`:""}
+            <div class="hc-food-buttons">${button("save_ai","Save as unverified",reason)}
+                ${button("dismiss_ai","Dismiss suggestion")}</div>`}
+        </article>`;
         const status=p.closed?(p.closed==="saved"?"Approved and saved":"Dismissed"):
             p.preserved?"Already saved":p.duplicate?"Duplicate":p.eligible?
             (p.approved_draft?"Approved draft":p.draft?"Draft · Ready to approve":"Ready to approve"):
@@ -412,19 +443,19 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 <blockquote>${esc(p.conflict_evidence.pid)} · ${esc(p.conflict_evidence.passage)}</blockquote>`:""}
             ${p.original && p.original.explanation!==p.explanation?`<small>Previous evidence · ${esc(p.original.explanation)}</small>`:""}
             </details>`;
-        const info=`<div class="hc-food-heading"><strong>${esc(p.name)} · ${esc(p.type)}</strong>
+        const info=`<div class="hc-food-heading"><strong>${esc(p.name)} · ${esc(label(p.type))}</strong>
             <span data-ready="${!!(p.eligible || p.closed==="saved")}">${esc(status)}</span></div>
             <small>${esc(p.target || "Ingredient")}${p.basis?" · "+esc(p.basis):""} · ${esc(p.publisher)} · ${esc(p.pid)}</small>`;
         if(p.closed) return `<article>${info}<p>${esc(p.explanation)}</p>${evidence}</article>`;
         return `<article data-food-proposal="${attr(p.id)}">
             ${info}
-            ${p.current?`<small>Current · ${esc(p.current.type)} · ${esc(p.current.explanation || "Already associated")}</small>`:""}
+            ${p.current?`<small>Current · ${esc(label(p.current.type))} · ${esc(p.current.explanation || "Already associated")}</small>`:""}
             <p class="hc-food-quote">${esc(p.explanation)}</p>
             ${p.qualification && p.qualification!==p.explanation?`<details><summary>Full guidance</summary><p>${esc(p.qualification)}</p></details>`:""}
-            ${p.review_option?`<div class="hc-food-option"><p>${esc(p.review_option)} The current ${esc(p.type)} rule is unsupported.</p>
-                ${button("review_flag","Change to Review")}<small>Flags matches for review. No automatic exclusion or publication.</small></div>`:
+            ${p.review_option?`<div class="hc-food-option"><p>${esc(p.review_option)} The current ${esc(label(p.type))} rule is unsupported.</p>
+                ${button("review_flag","Change to Individual consideration")}<small>Flags matches for review. No automatic exclusion or publication.</small></div>`:
                 p.blocked_reason?`<p class="hc-food-reason">${esc(p.blocked_reason)}</p>`:""}
-            ${p.eligible && p.type==="Review"?"<p>Review only flags matches. It does not exclude foods.</p>":""}
+            ${p.eligible && p.type==="Review"?"<p>Individual consideration only flags matches. It does not exclude foods.</p>":""}
             ${p.origin==="discovered"?"<p>New dietary source. Review the article before approving this restriction.</p>":""}
             ${evidence}
             <small>Matching terms · ${esc(p.terms.join(", "))} · ${p.model?"AI suggestion":"Manual evidence check"}</small>
@@ -455,9 +486,12 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             groups.get(item.condition).push(item);
         }
         const ready=items.filter(filters.ready[1]).length, issues=items.filter(filters.issues[1]).length;
+        const ideas=items.filter(filters.ai[1]), saveable=ideas.filter(p=>p.can_save_ai).length;
         const fresh=items.some(p=>p.can_recheck && !p.rechecked), flags=items.filter(filters.flags[1]).length;
+        const individual=items.filter(filters.individual[1]).length;
+        const gaps=items.filter(p=>p.can_resolve && !p.review_option).length;
         const guidance=fresh?"Revalidate to check the saved evidence with the latest rules. Drafts remain private until approved.":
-            flags?"For the items below, check whether a Review flag fits the source. Search for stronger evidence to keep the original classification.":
+            flags?`${flags} can change to Individual consideration. This flags foods for discussion without excluding them.${gaps?` ${gaps} more ${gaps===1?"needs":"need"} stronger evidence.`:""}`:
             items.some(p=>p.can_resolve)?"The saved passages were checked. Find stronger evidence, edit the suggestion or dismiss it.":
             "Check the reason on each card. Dismissing a suggestion leaves saved restrictions unchanged.";
         const history=["saved","dismissed"].includes(filter);
@@ -467,19 +501,29 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             return button(key,`${label} (${n})`,reason,ready?key==="accept_all":fresh?key==="revalidate_all":!flags && key==="resolve_all");
         });
         list.innerHTML=`<div class="hc-food-heading">
-            <div>${history?`<strong>${filters[filter][0]} (${items.length})</strong>`:
+            <div>${history || filter==="ai"?`<strong>${filters[filter][0]} (${items.length})</strong>`:
                 `<strong>${ready} ready to approve</strong> · ${issues} ${issues===1?"needs":"need"} review`}
+                ${ideas.length && filter!=="ai"?` · ${ideas.length} AI suggestions`:""}
                 <small>Queue total · ${open.length} open · ${open.filter(filters.drafts[1]).length} drafts · ${open.filter(filters.approvedDrafts[1]).length} approved drafts</small></div>
             <label>Show<select data-food-filter>${Object.entries(filters).map(([key,[label,test]])=>
                 `<option value="${key}" ${key===filter?"selected":""}>${label} (${all.filter(test).length})</option>`).join("")}</select></label>
             </div>
-            ${!open.length || history?"":`<div class="hc-food-tools">
+            ${ideas.length?`<div class="hc-food-option"><strong>General AI · Unverified</strong>
+                <p>These suggestions have no supporting references. Saving adds them to the admin library only. They cannot change personal rules or exclude foods.</p>
+                ${filter==="ai"?button("save_ai_all",`Save all as unverified (${saveable})`,locked()?lockedMessage:saveable?"":"No suggestions available.",true):
+                    button("ai",`Review AI suggestions (${ideas.length})`,"",true)}</div>`:""}
+            ${!open.length || history || filter==="ai" || (ideas.length && ideas.length===items.length)?"":`<div class="hc-food-tools">
                 <div class="hc-food-buttons">${buttons.join("")}</div>
                 <small>Actions include collapsed groups in this view. Revalidation uses saved passages for free. Evidence searches show a cost preview.</small>
                 ${locked()?`<small>${lockedMessage}</small>`:""}
                 </div>
             ${!ready && issues?`<p>${guidance}</p>`:""}
-            ${flags && filter!=="flags"?button("flags",`Show Review Options (${flags})`):""}
+            <div class="hc-food-buttons">
+                ${flags && filter!=="flags"?button("flags",`Show individual options (${flags})`,"",!ready && !fresh):""}
+                ${flags && filter==="flags"?button("review_flag_all",`Change All to Individual consideration (${flags})`,"",true):""}
+                ${individual && individual<items.length?button("individual",`Check Individually (${individual})`):""}
+            </div>
+            ${flags && filter==="flags"?"<small>Prepares private drafts for these suggestions, including collapsed groups. Review them before saving to the library.</small>":""}
             <details class="hc-food-help"><summary>How drafts and approvals work</summary>
                 <p>Save as Draft keeps a suggestion private, even while it needs evidence. Approve for Later prepares a verified draft for Accept All Approved Drafts.</p>
                 <p>Accept and Save and Accept All Verified save directly to the shared library after a source check. Personal rules stay unchanged.</p>
@@ -509,8 +553,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const b=e.target.closest("[data-act]");
         if (!b || saving) return;
         const action=b.dataset.act, card=b.closest("[data-food-proposal]");
-        if(["issues","ready","flags"].includes(action)) { filter=action; collapsed.clear(); drawQueue(); queue.scrollTop=0; return; }
-        const bulk=actions[action], items=inView();
+        if(["issues","ready","flags","individual","ai"].includes(action)) { filter=action; collapsed.clear(); drawQueue(); queue.scrollTop=0; return; }
+        const bulk=action==="save_ai_all"?["",p=>p.can_save_ai]:action==="review_flag_all"?filters.flags:actions[action], items=inView();
         const selected=bulk?items.filter(bulk[1]):items.filter(p=>p.id===card?.dataset.foodProposal);
         const ids=selected.map(p=>p.id);
         if (!ids.length) return;
@@ -520,8 +564,14 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const range=bulk?` This includes collapsed groups in “${filters[filter][0]}”. ${items.length-ids.length} skipped.`:"";
         if(publish && (locked() || !confirm(`Recheck sources and save ${count} to the shared library?${range} Ingredient matches require separate approval. Personal rules stay unchanged.`))) return;
         if(action==="save_all" && !confirm(`Keep ${count} as private drafts?${range} Nothing will be published.`)) return;
-        if(action==="dismiss" && !confirm("Dismiss this suggestion? It will move to Dismissed.")) return;
-        if(action==="review_flag" && !confirm(`Change “${selected[0].name}” from ${selected[0].type} to Review? This creates a private discussion flag. It does not exclude any foods or publish anything.`)) return;
+        const saveAI=action==="save_ai" || action==="save_ai_all";
+        if(saveAI && (locked() || !confirm(`Save ${count} as unverified in the admin library?${range} No personal food rules will change.`))) return;
+        if((action==="dismiss" || action==="dismiss_ai") && !confirm("Dismiss this suggestion? It will move to Dismissed.")) return;
+        if(action==="review_flag" && !confirm(`Change “${selected[0].name}” from ${selected[0].type} to Individual consideration? This creates a private discussion flag. It does not exclude any foods or publish anything.`)) return;
+        if(action==="review_flag_all") {
+            const conditions=new Set(selected.map(p=>p.condition)).size;
+            if(!confirm(`Change ${count} across ${conditions} condition${conditions===1?"":"s"} to Individual consideration?${range} These will be private drafts. Nothing will be excluded, approved or published.`)) return;
+        }
         const props=bulk?{ids,confirmed:true}:{id:ids[0],confirmed:true};
         if (action==="edit") Object.assign(props,{name:card.querySelector("[data-proposed-name]").value,
             type:card.querySelector("[data-proposed-type]").value,target:card.querySelector("[data-proposed-target]").value,explanation:card.querySelector("textarea").value});
@@ -534,6 +584,12 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             repaint();
             const {processed,changed,saved,skipped}=data.food.summary;
             const updated=data.food.queue.filter(p=>ids.includes(p.id));
+            // Never expand a bulk action to unrelated ready drafts on the next click.
+            if(action==="review_flag_all" && updated.every(p=>p.eligible) &&
+               !allItems().some(p=>p.eligible && !ids.includes(p.id))) {
+                filter="ready";
+                collapsed.clear();
+            }
             if(resolve) {
                 const remaining=updated.filter(p=>p.can_resolve).map(p=>p.id);
                 if(remaining.length) {
@@ -542,8 +598,10 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                     return;
                 }
             }
-            const summary=publish?`Saved ${saved} to the shared library.`:
-                action==="review_flag"?"Changed to Review. Check the draft before accepting and saving.":
+            const summary=saveAI?`Saved ${saved} as unverified. Personal food rules are unchanged.`:
+                publish?`Saved ${saved} to the shared library.`:
+                action==="review_flag_all"?`Changed ${changed} to Individual consideration. Check the private drafts before saving. Nothing was published.`:
+                action==="review_flag"?"Changed to Individual consideration. Check the draft before accepting and saving.":
                 resolve || action.startsWith("revalidate")?`Rechecked ${processed} · ${changed} updated · ${updated.filter(p=>p.eligible).length} ready to approve. No AI calls.`:
                 action.startsWith("save")?`${processed} saved as private drafts.`:
                 action==="stage"?"Approved draft ready. Review before saving.":"Queue updated.";
@@ -557,5 +615,5 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     queue.addEventListener("close",()=>{ switchQueue(false); contentButton.hidden=false; });
     find("[data-food-batch]").onclick=()=>foodBatch();
     updateCount();
-    return {links,terms,values,matches,chips,bind,edit,details,click,refresh};
+    return {links,terms,values,matches,chips,bind,edit,details,click,refresh,dashboard:classes.dashboard};
 }

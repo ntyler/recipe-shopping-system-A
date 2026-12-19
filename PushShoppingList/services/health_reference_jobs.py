@@ -77,17 +77,22 @@ def _expire(db):
                (time.time()-900,))
 
 
-def progress(job=None, cancel=False):
+def progress(job=None, cancel=False, actor=None):
     if job is not None and not isinstance(job, str):
         raise ValueError("Invalid batch.")
     with reviews.database() as db:
         _expire(db)
-        if cancel and job:
-            db.execute("UPDATE batches SET state='stopping' WHERE id=? AND state='running'", (job,))
         row = (db.execute("SELECT * FROM batches WHERE id=?", (job,)) if job else
                db.execute("SELECT * FROM batches ORDER BY started DESC LIMIT 1")).fetchone()
         if row:
-            return dict(json.loads(row["data"]), id=row["id"], state=row["state"], at=reviews.timestamp(row["started"]))
+            data = json.loads(row["data"])
+            if actor is not None and row["actor"] != actor and (data.get("classify") or data.get("general")):
+                return None
+            state = row["state"]
+            if cancel and job and state == "running":
+                db.execute("UPDATE batches SET state='stopping' WHERE id=? AND state='running'", (job,))
+                state = "stopping"
+            return dict(data, id=row["id"], state=state, at=reviews.timestamp(row["started"]))
 
 
 def _write(job, data, state=None):
@@ -218,7 +223,8 @@ def start(actor, tasks, scheduled=False):
     data = dict(total=len(tasks), scheduled=scheduled, mode=tasks[0]["mode"], current="", completed=0,
                 errors=[], failed=0, partial=0, attention=0, suggestions=0)
     if data["mode"] == "restrictions":
-        data.update(calls=0, max_calls=sum(t["calls"] for t in tasks), reserved=0,
+        data.update(general=tasks[0].get("origin") == "general", classify=tasks[0].get("origin") == "classify",
+                    calls=0, max_calls=sum(t["calls"] for t in tasks), reserved=0,
                     results=[], tokens=0, usage_cost=None, model=tasks[0]["model"])
     if data["mode"] == "resolve":
         data.update(results=[], calls=0, candidates=0, descriptions=0, awaiting=0, reserved=0,
@@ -249,7 +255,7 @@ def handle(action, payload, actor):
             raise ValueError("Confirm the batch limits first.")
         return dict(batch=start(actor, tasks))
     if action in ("progress", "cancel"):
-        return dict(batch=progress(payload.get("job"), cancel=action == "cancel"))
+        return dict(batch=progress(payload.get("job"), cancel=action == "cancel", actor=actor))
     if action == "statuses":
         result = catalog(library.records())
         return dict(statuses=result["reviews"], combined=result["combined"])

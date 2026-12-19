@@ -282,8 +282,8 @@ def review_option(item, food, row):
     if candidate["verdict"] != foods.WAITING:
         return ""
     if candidate["basis"] == "Food choices to discuss":
-        return "The source names a possible trigger and suggests discussing food choices. Review can flag the food for discussion."
-    return "The source gives conditional guidance. Review can flag this item for individual consideration."
+        return "The source names a possible trigger and suggests discussing food choices. Individual consideration flags the food for discussion."
+    return "The source gives conditional guidance. Flag this item for individual consideration."
 
 
 def extract(output, page, row, url, food, targets, stamp, rejected, origin="admin"):

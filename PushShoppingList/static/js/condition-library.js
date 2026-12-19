@@ -333,6 +333,7 @@
     function render(reveal) {
         dropdown.close(false);
         syncFilters();
+        food.dashboard(field("food").value);
         closePopup();
         namesEditor.close();
         if (!dirty()) draft=original=null;
@@ -842,6 +843,16 @@
         filter();
     }
     filters.onsubmit=e=>{e.preventDefault();filter();};
+    find("[data-class-summary]").onclick=e=>{
+        const control=e.target.closest("[data-class-filter]");
+        if (!control || busy) return;
+        const next=control.dataset.classFilter;
+        const clear=field("food").value===next;
+        filters.reset();
+        scan="";
+        field("food").value=clear?"":next;
+        filter();
+    };
     filters.onchange=e=>{if (e.target.tagName==="SELECT") filter();};
     field("query").oninput=filter;
     find("[data-reset]").onclick=()=>reset();

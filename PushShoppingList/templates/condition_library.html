@@ -30,6 +30,7 @@
                 <button type="button" data-queue>Review pending suggestions</button>
                 <button type="button" class="hc-ai" data-resolve>Resolve Verification Gaps</button>
             </div>
+            <div data-class-summary role="group" aria-label="Food restrictions on active conditions"></div>
         </div>
         <div class="hc-summary">
             <strong data-count aria-live="polite">Loading conditions…</strong>
@@ -66,7 +67,12 @@
                 <option value="">All food restrictions</option>
                 <option value="empty">No associated restrictions</option>
                 <option value="has">Has associated restrictions</option>
-                <option>Avoid</option><option>Limit</option><option>Review</option>
+                <option>Avoid</option><option>Limit</option><option value="Review">Individual consideration</option>
+                <option value="missing">Missing classification</option>
+                <option value="changes">Suggested classification changes</option>
+                <option value="approval">Pending administrator approval</option>
+                <option value="verified">Verified restrictions</option>
+                <option value="ai">AI unverified</option>
                 <option value="unverified">Unverified restrictions</option>
                 <option value="pending">Pending AI suggestions</option>
             </select></label>
@@ -186,7 +192,9 @@
         <div class="hc-actions hc-queue-switch">
             <button type="button" data-review-content aria-pressed="true">Condition content</button>
             <button type="button" data-review-food aria-pressed="false">Food restrictions</button>
+            <button type="button" data-review-class aria-pressed="false">Restriction Classifications</button>
         </div>
+        <section data-class-queue hidden></section>
         <section data-food-queue hidden></section>
         <section data-content-queue>
             <p>Approving suggestions creates drafts. Choose <strong>Accept all drafts</strong> to save them to the library together.</p>
@@ -228,6 +236,7 @@
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-picker.js', v=picker_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-references.js', v=references_js) }}"></script>
+<script src="{{ url_for('static', filename='js/condition-classifications.js', v=classifications_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-restrictions.js', v=restrictions_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-library.js', v=library_js) }}"></script>
 {% endblock %}

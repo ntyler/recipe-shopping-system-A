@@ -251,6 +251,93 @@ def batch(admin, **kwargs):
     return wait_for(result.json["batch"]["id"])
 
 
+@pytest.fixture
+def general_ideas(admin, article, monkeypatch):
+    monkeypatch.setattr(source, "fetch", lambda *a, **k:pytest.fail("General AI must not fetch references"))
+    article[:] = [dict(name="Sample grain", type="Avoid", target="Allergen", explanation="Possible allergen."),
+                  dict(name="Sample spice", type="Review", target="Ingredient", explanation="Tolerance varies.")]
+    return article
+
+
+def test_general_ai_no_reference_needed_and_no_publication(admin, general_ideas, monkeypatch):
+    calls = []
+    complete = ai.throttled_chat_completion
+    def capture(client, payload, **kwargs):
+        calls.append(json.loads(payload["messages"][1]["content"]))
+        return complete(client, payload, **kwargs)
+    monkeypatch.setattr(ai, "throttled_chat_completion", capture)
+    selected = ["hc022","hc025"]
+    result = batch(admin, general=True, selected=selected)
+    assert result["calls"] == 2 and result["suggestions"] == 4 and result["general"]
+    assert calls == [dict(condition=library.records()[cid]["name"], type=library.records()[cid]["kind"]) for cid in selected]
+    view = get(admin)
+    assert all(p["general"] and not p["eligible"] and p["can_save_ai"] for p in view["queue"])
+    ids = [p["id"] for p in view["queue"]]
+    for action in ("accept_all","publish_all","review_flag_all","revalidate_all"):
+        act(admin, action, ids=ids, confirmed=True, status=400)
+    act(admin,"edit",id=ids[0],status=400)
+    act(admin,"save_ai_all",confirmed=True,status=400)
+    act(admin,"save_ai",id=ids[0],status=400)
+    result = act(admin,"save_ai_all",ids=ids[:2],confirmed=True,approved=True,proof={"pid":"fake"})
+    assert result["summary"]["saved"] == 2 and len(result["queue"]) == 2
+    assert all(not link["approved"] and not link["url"] and not link["passage"]
+               and "proof" not in link and "Unverified" in link["status"] for link in result["links"]["hc022"])
+    rows, *_, stored = library._read(with_food=True)
+    assert not food.recommendations(rows, stored)
+    assert not food.catalog(rows, stored, "different-admin")["queue"]
+    dismissed = act(admin, "dismiss_ai", id=ids[2], confirmed=True)
+    assert len(dismissed["queue"]) == 1
+    assert batch(admin, general=True, selected=selected)["suggestions"] == 0
+    assert len(get(admin)["queue"]) == 1
+
+
+def test_general_ai_rejects_invalid_or_invented_evidence_and_preserves_existing(admin, general_ideas):
+    act(admin, "definition", name="Sample grain", terms=["Sample grain"])
+    rid = next(iter(get(admin)["definitions"]))
+    save(admin, CID, [dict(id=rid, type="Limit")])
+    before = get(admin)["links"][CID]
+    spice = general_ideas[1]
+    general_ideas.extend([spice, dict(spice, name="Medicine", type="Invalid"),
+                          dict(spice, name="Other", url="https://fake.test"),dict(spice, name="30 mg sodium"),
+                          dict(spice, name="Prescription drugs")])
+    result = batch(admin, general=True)
+    assert result["suggestions"] == 1 and result["partial"] == 1
+    p, = get(admin)["queue"]
+    assert p["name"] == "Sample spice" and get(admin)["links"][CID] == before
+    definitions = act(admin, "definition", name=p["name"])["definitions"]
+    other = next(d["id"] for d in definitions.values() if d["name"] == p["name"])
+    save(admin, CID, [*before, dict(id=other, type="Limit")])
+    act(admin, "save_ai", id=p["id"], confirmed=True, status=400)
+    assert get(admin)["links"][CID][-1]["type"] == "Limit"
+    assert not public(admin)
+
+
+def test_general_ai_missing_scope_and_budget(admin, general_ideas):
+    def preview(**kw):
+        return admin.post(POST, json=dict(action="preview", mode="restrictions", general=True, **kw))
+    first = preview(scope="food_missing").json
+    assert first["total"] == first["max_calls"] == len([r for r in library.records().values() if r["active"]])
+    assert first["attached"] == first["discovery"] == 0
+    assert preview(scope="food_insufficient").status_code == 400
+    assert batch(admin, general=True, usd=0.01)["calls"] == 0
+    assert not get(admin)["queue"]
+    batch(admin, general=True)
+    assert preview(scope="food_missing").json["max_calls"] == first["total"]-1
+    act(admin, "save_ai", id=get(admin)["queue"][0]["id"], confirmed=True)
+    assert preview(scope="food_missing").json["max_calls"] == first["total"]-1
+    assert not public(admin)
+    general_ideas.clear()
+    assert batch(admin, general=True, selected=["hc022"])["suggestions"] == 0
+
+
+def test_browser_general_ai(admin, general_ideas, rules_app):
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens":os.getenv("RULES_QA"), "general":True})
+    assert result["errors"] == []
+    assert not public(admin)
+
+
 @pytest.mark.parametrize("food_name,action", [
     ("sample grain", "Remove sample grain from your diet."),
     ("sample grain", "If you have celiac disease, you will need to remove foods and drinks that contain sample grain from your diet."),
@@ -647,6 +734,81 @@ def test_discussion_flag_requires_consent_and_save(admin, discussion_queue):
     act(admin, "accept", id=p["id"], confirmed=True)
     item, = public(admin)
     assert item["type"] == "Review" and "health care team" in item["qualification"]
+
+
+def test_resolver_distinguishes_review_option_from_conflict(admin, discussion_queue, article):
+    p = discussion_queue
+    rows, _, _, _, saved = library._read(with_food=True)
+    task = dict(url=p["url"], targets=[p["name"]],
+                baseline=library.revision([food.definitions(saved), food.links(saved, CID)]),
+                resolve_ids={p["id"]:library.revision(saved["proposals"][p["id"]])})
+    proposal = saved["proposals"][p["id"]]
+    page = source.fetch(p["url"])
+    for verdict in ("supported", "conflict"):
+        output = {"restrictions":[dict(article[0], type="Review", verdict=verdict)]}
+        result = review.store_results(task, rows[CID], page, output, "mock", proposal["draft_by"])
+        assert not result["rejected"]
+        item, = get(admin)["queue"]
+        if verdict == "supported":
+            assert item["status"] == food.MISSING and item["review_option"]
+            assert item["type"] == "Avoid" and not item["eligible"]
+        else:
+            assert item["status"] == food.CONFLICT and not item["review_option"]
+            assert "Edit Suggestion" not in item["blocked_reason"]
+            act(admin, "review_flag_all", ids=[p["id"]], confirmed=True, status=400)
+
+
+def test_old_overlapping_conflict_requires_individual_edit(admin, discussion_queue):
+    _, changes, categories, kinds, saved = library._read(with_food=True)
+    p = saved["proposals"][discussion_queue["id"]]
+    overlap = {k:p[k] for k in ("url", "pid", "passage")}
+    p.update(verdict=food.CONFLICT, conflict_evidence=overlap)
+    library._write(changes, categories, kinds, saved)
+    item, = get(admin)["queue"]
+    assert "Edit Suggestion" in item["blocked_reason"] and not item["review_option"]
+    act(admin, "review_flag_all", ids=[item["id"]], confirmed=True, status=400)
+    edited, = act(admin, "edit", id=item["id"], name=item["name"], type="Review",
+                  explanation=item["explanation"])["queue"]
+    assert edited["eligible"] and "conflict_evidence" not in edited
+    assert edited["original"]["conflict_evidence"] == overlap and not public(admin)
+
+
+@pytest.fixture
+def bulk_discussions(admin, article, monkeypatch):
+    warning = "Eating foods such as sample grain, sample spice or sample sugar may worsen celiac disease."
+    body = HTML.replace(b"</main>", (f"<p>{warning} Talk with your doctor about what foods to limit or avoid.</p>"
+                                    "<p>Sample seed is mentioned.</p></main>").encode())
+    monkeypatch.setattr(source, "_request", lambda url, deadline: (url, body))
+    article[:] = [finding(name, text=warning) for name in ("sample grain", "sample spice", "sample sugar")]
+    article.append(finding("sample seed", text="Sample seed is mentioned.", pid="P005", verdict="conflict"))
+    batch(admin)
+    return act(admin, "save_all", confirmed=True)["queue"]
+
+
+def test_bulk_review_flags_are_scoped_private_and_confirmed(admin, bulk_discussions):
+    first, second, untouched, conflict = bulk_discussions
+    ids = [i["id"] for i in (first, second, conflict)]
+    act(admin, "review_flag_all", ids=ids, status=400)
+    act(admin, "review_flag_all", confirmed=True, status=400)
+    act(admin, "review_flag_all", ids=ids, confirmed=True, revision="old", status=409)
+    assert get(admin)["queue"] == bulk_discussions
+    result = act(admin, "review_flag_all", ids=ids, confirmed=True, type="Avoid", approved=True)
+    assert result["summary"]["changed"] == 2 and result["summary"]["saved"] == 0
+    a, b, c, d = result["queue"]
+    assert c == untouched and d == conflict
+    assert all(p["type"] == "Review" and p["draft"] and p["eligible"] and
+               not p["approved_draft"] and p["original"]["type"] == "Avoid" for p in (a,b))
+    assert not public(admin)
+    act(admin, "publish_all", confirmed=True, status=400)
+    assert act(admin, "accept_all", ids=ids, confirmed=True)["summary"]["saved"] == 2
+    assert [p["type"] for p in public(admin)] == ["Review", "Review"]
+
+
+def test_browser_bulk_review_drafts(admin, bulk_discussions, rules_app):
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens":os.getenv("RULES_QA"), "bulk":True})
+    assert result["errors"] == []
 
 
 def test_browser_discussion_draft(admin, discussion_queue, rules_app):

@@ -12,6 +12,8 @@ from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services import condition_ingredients as ingredients, health_reference_monitor as monitor
 from PushShoppingList.services import condition_restriction_resolution as resolution, condition_dietary_evidence as dietary
 from PushShoppingList.services import health_reference_discovery as discovery
+from PushShoppingList.services import condition_general_ai as general_ai
+from PushShoppingList.services import condition_classifications as classifications
 from PushShoppingList.services.condition_dietary_evidence import INSTRUCTIONS, SCHEMA, evidence, extract
 
 SCOPES = {"all", "selected", "food_missing", "food_validate", "food_stale", "food_discover",
@@ -39,16 +41,26 @@ def _retry(db, actor, job):
         return set()
     saved = db.execute("SELECT data FROM batches WHERE id=? AND actor=?", (job, actor)).fetchone()
     data = json.loads(saved["data"]) if saved else {}
-    if data.get("mode") != "restrictions":
+    if data.get("mode") != "restrictions" or data.get("general") or data.get("classify"):
         return set()
     return {(item["id"], item["url"]):item.get("resolve_ids", []) for item in data.get("errors", [])}
 
 
 def plan(payload, actor):
     scope = payload.get("scope")
-    if not isinstance(scope, str) or scope not in SCOPES:
+    general = payload.get("general", False)
+    classify = payload.get("classify", False)
+    if type(classify) is not bool or (general and classify):
+        raise ValueError("Choose one AI review mode.")
+    if type(general) is not bool or (general and scope not in ("all", "food_missing", "selected")):
+        raise ValueError("Choose missing, selected or all active conditions for general AI.")
+    if not isinstance(scope, str) or scope not in (classifications.SCOPES if classify else SCOPES):
         raise ValueError("Choose a food restriction review scope.")
     selected = library._list(payload.get("selected", []), 5000)
+    focus = payload.get("restriction_id")
+    if focus is not None and not classify and (general or scope != "selected" or len(selected) != 1
+                                                or not isinstance(focus, str) or not focus):
+        raise ValueError("Select one condition to find supporting evidence.")
     rows, _, _, _, food = library._read(with_food=True)
     view = foods.catalog(rows, food, actor)
     targets_by_condition = {}
@@ -59,6 +71,16 @@ def plan(payload, actor):
     selected_count = verified_count = 0
     with reviews.database() as db:
         options = _settings(payload, scope, policy.active(db, model))
+        if classify:
+            options = dict(classify=True, usd=options["usd"])
+            tasks, reasons = classifications.tasks_for(payload, actor, rows, food, view, options, model)
+            return _preview(tasks, actor, scope, model, options, reasons, sum(reasons.values()),
+                            len({t["id"] for t in tasks}), {}, 0)
+        if focus is not None:
+            options.update(discover=True, skip_verified=False)
+        if general:
+            options.update(general=True, admin_sources=False, verified_sources=False, discover=False,
+                           preserve=True, skip_verified=True)
         retry = _retry(db, actor, payload.get("job")) if scope == "food_retry" else {}
         ids = payload.get("proposal_ids")
         if retry:
@@ -80,9 +102,16 @@ def plan(payload, actor):
             links = [l for l in view["links"][cid] if not view["definitions"][l["id"]]["archived"]]
             if scope == "food_missing" and links:
                 continue
-            target_status = {"food_stale":{foods.STALE}, "food_insufficient":{foods.UNREVIEWED, foods.MISSING}}
+            if general and scope == "food_missing" and general_ai.pending(food, actor, row):
+                continue
+            target_status = {"food_stale":{foods.STALE},
+                             "food_insufficient":{foods.UNREVIEWED, foods.MISSING, general_ai.LABEL}}
             targets = []
-            if ids:
+            if focus is not None:
+                targets = [view["definitions"][l["id"]]["name"] for l in links if l["id"] == focus]
+                if not targets:
+                    continue
+            elif ids:
                 targets = list(dict.fromkeys(targets_by_condition[cid].values()))
             elif scope in ("food_validate", "food_stale", "food_insufficient", "food_matches"):
                 targets = [view["definitions"][l["id"]]["name"] for l in links
@@ -103,6 +132,9 @@ def plan(payload, actor):
                     continue
             common = dict(id=cid, mode="restrictions", targets=targets, model=model, options=options,
                           exclude=exclude, baseline=library.revision([foods.definitions(food), foods.links(food, cid)]))
+            if general:
+                tasks.append(dict(common, url="", origin="general", calls=1, snapshot=library.revision(row)))
+                continue
             if ids:
                 common["resolve_ids"] = {i:library.revision(food["proposals"][i]) for i, name in
                                          targets_by_condition[cid].items() if name in targets}
@@ -131,14 +163,21 @@ def plan(payload, actor):
                 tasks.append(dict(common, url="", snapshot=library.revision(row), origin="search",
                                   calls=options["searches"], indexes=discovery._configured("HEALTH_REFERENCE_DISCOVERY_INDEXES", 2),
                                   urls=discovery._configured("HEALTH_REFERENCE_DISCOVERY_URLS", 100), existing=sorted(extra)))
+    return _preview(tasks, actor, scope, model, options, reasons, verified_count,
+                    selected_count, skipped, sum(map(len, targets_by_condition.values())))
+
+
+def _preview(tasks, actor, scope, model, options, reasons, verified_count, selected_count, skipped, targeted):
     unit = ai.estimate(model, outputs=ai.MAX_OUTPUT)
     calls = sum(task["calls"] for task in tasks)
     cost = 0 if not calls else round(unit*calls, 5) if unit is not None else None
     return dict(mode="restrictions", model=model, conditions=len({t["id"] for t in tasks}), total=len(tasks),
+                associations=sum(len(t.get("items", [])) for t in tasks),
                 selected_count=selected_count, attached=sum(bool(t["url"]) for t in tasks),
                 discovery=sum(t["calls"] for t in tasks if t["origin"] == "search"), preserved=verified_count,
                 max_calls=calls, cost=cost, skipped=sum(skipped.values()), reasons=reasons, unreviewed=skipped,
-                targeted=sum(map(len, targets_by_condition.values())), options=options, token=library.revision([actor, tasks, scope, unit, options])), tasks
+                targeted=targeted, options=options,
+                token=library.revision([actor, tasks, scope, unit, options])), tasks
 
 
 def _scan(task, row, actor):
@@ -180,6 +219,22 @@ def _article(task, row, page, data, actor, checkpoint):
         if all(p["verdict"] != foods.MISSING for p in remaining):
             checkpoint()
             return store_results(task, row, page, {"restrictions":[]}, None, actor)
+    request = dict(condition=row["name"], aliases=row["aliases"], abbreviations=row["abbreviations"],
+                   title=page["title"], targets=task["targets"], exclude=task["exclude"],
+                   headings=[pid for pid,p in page["passages"].items() if p["kind"] in source.HEADINGS | {"title","heading"}],
+                   list_introductions={pid:p["introduced_by"] for pid,p in page["passages"].items() if p.get("introduced_by")},
+                   passages={pid:p["text"] for pid,p in page["passages"].items()})
+    output = _ask(task, request, data, actor, checkpoint)
+    return store_results(task, row, page, output, model, actor)
+
+
+def _ask(task, request, data, actor, checkpoint):
+    model = task["model"]
+    schema, instructions, name = SCHEMA, INSTRUCTIONS, "food_restrictions"
+    if task["origin"] == "general":
+        schema, instructions, name = general_ai.SCHEMA, general_ai.INSTRUCTIONS, "general_food_ideas"
+    elif task["origin"] == "classify":
+        schema, instructions, name = classifications.SCHEMA, classifications.INSTRUCTIONS, "food_classifications"
     budget = gaps.Budget(data, task["options"], checkpoint)
 
     def reserve(payload):
@@ -190,20 +245,15 @@ def _article(task, row, page, data, actor, checkpoint):
         if record.get("estimatedCostUsd") is not None:
             data["usage_cost"] = (data.get("usage_cost") or 0) + record["estimatedCostUsd"]
 
-    request = dict(condition=row["name"], aliases=row["aliases"], abbreviations=row["abbreviations"],
-                   title=page["title"], targets=task["targets"], exclude=task["exclude"],
-                   headings=[pid for pid,p in page["passages"].items() if p["kind"] in source.HEADINGS | {"title","heading"}],
-                   list_introductions={pid:p["introduced_by"] for pid,p in page["passages"].items() if p.get("introduced_by")},
-                   passages={pid:p["text"] for pid,p in page["passages"].items()})
     try:
-        output = ai._request(request, SCHEMA, model, actor, reserve, instructions=INSTRUCTIONS,
-                             name="food_restrictions", on_usage=usage)
+        output = ai._request(request, schema, model, actor, reserve,
+                             instructions=instructions, name=name, on_usage=usage)
     except source.ReviewError as exc:
         if budget.blocked:
             data["notice"] = budget.blocked
         raise ValueError(str(exc)) from None
     checkpoint()
-    return store_results(task, row, page, output, model, actor)
+    return output
 
 
 def run(task, row, data, actor, checkpoint, cache):
@@ -218,6 +268,12 @@ def run(task, row, data, actor, checkpoint, cache):
         return result
     if ai.model() != task["model"]:
         raise ValueError("The selected model changed. Preview this review again.")
+    if origin == "classify":
+        output = _ask(task, classifications.request(task, row), data, actor, checkpoint)
+        return classifications.store(task, row, output, actor, report)
+    if origin == "general":
+        output = _ask(task, {"condition":row["name"], "type":row["kind"]}, data, actor, checkpoint)
+        return general_ai.store(task, row, output, actor, report)
     if task.get("resolve_ids") and not _remaining(task, actor):
         report["resolved"] = True
         return dict(suggestions=[], status="checked")
@@ -294,6 +350,20 @@ def check_saved(payload, actor):
     return foods.handle({"action": "list"}, actor)
 
 
+def _disagrees(proposal, finding):
+    if finding["verdict"] == foods.CONFLICT:
+        return True
+    if finding["verdict"] != foods.WAITING or finding["type"] == proposal["type"]:
+        return False
+    # A supported Review option from the same passage is not a second,
+    # contradictory instruction. Continue looking for the original rule.
+    if (proposal["review_option"] and finding["type"] == "Review" and finding["url"] == proposal["url"]
+            and finding["source_hash"] == proposal["source_hash"]):
+        original = {b["pid"] for b in proposal.get("citations", [])} or {proposal["pid"]}
+        return original.isdisjoint(b["pid"] for b in finding["citations"])
+    return True
+
+
 def store_results(task, row, page, output, model, actor):
     url = task["url"]
     with workspace_write_lock("health_condition_library", lock_root=library._path().parent / ".locks"):
@@ -315,17 +385,19 @@ def store_results(task, row, page, output, model, actor):
             updated = []
             view = foods.catalog(rows, food, actor)
             for p in view["queue"]:
+                if not p["can_resolve"]:
+                    continue
                 original = food["proposals"][p["id"]]
-                if not p["can_resolve"] or task["resolve_ids"].get(p["id"]) != library.revision(original):
+                if task["resolve_ids"].get(p["id"]) != library.revision(original):
                     continue
                 key = library.key(dietary.clean_name(p["name"]))
                 related = [i for i in items if library.key(i["name"]) == key]
                 candidate = dict(original)
-                conflict = next((i for i in related if i["verdict"] == foods.CONFLICT or
-                                 i["verdict"] == foods.WAITING and i["type"] != p["type"]), None)
+                conflict = next((i for i in related if _disagrees(p, i)), None)
                 if conflict:
                     candidate.update(verdict=foods.CONFLICT, reason="Sources disagree. Review both instructions.",
-                                     conflict_evidence=dict(url=url, passage=conflict["passage"], pid=conflict["pid"]))
+                                     conflict_evidence=dict(url=url, passage=conflict["passage"], pid=conflict["pid"],
+                                                            verdict=conflict["verdict"], type=conflict["type"]))
                 else:
                     if any(i["model_verdict"] != "supported" for i in related):
                         continue

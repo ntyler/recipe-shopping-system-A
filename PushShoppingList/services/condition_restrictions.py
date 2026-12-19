@@ -176,12 +176,18 @@ def _conflict(group):
 
 
 def _status(row, link, definition, sources, group):
+    from PushShoppingList.services.condition_dietary_evidence import TARGETS
     if _conflict(group):
         return CONFLICT
+    if link.get("type") not in TYPES or link.get("target", TARGETS[0]) not in TARGETS:
+        return MISSING
     proof = link.get("proof")
     if not proof:
         if any(p["verdict"] == WAITING and p["type"] == link["type"] and not p.get("closed") for p in group):
             return WAITING
+        if link.get("origin") == "general":
+            from PushShoppingList.services.condition_general_ai import LABEL
+            return LABEL
         return MISSING if link["url"] or link["explanation"] or group else UNREVIEWED
     if not _current(row, proof, definition, sources):
         return STALE
@@ -204,6 +210,12 @@ def _explain(p, status, duplicate, preserved):
     return ""
 
 
+def _legacy_overlap(p):
+    conflict = p.get("conflict_evidence")
+    return (conflict and "verdict" not in conflict
+            and conflict["url"] == p["url"] and conflict["pid"] == p["pid"])
+
+
 def catalog(rows, food, actor=None):
     from PushShoppingList.services.condition_dietary_evidence import clean_name, review_option, EVIDENCE_VERSION
     sources = _sources(rows, food)
@@ -218,7 +230,8 @@ def catalog(rows, food, actor=None):
             checked = food.get("checked", {}).get(library.revision([cid, link]))
             if checked and status == UNREVIEWED:
                 status = MISSING
-            items[cid].append(dict(link, status=status, last_reviewed=link["last_reviewed"] or checked))
+            items[cid].append(dict(link, type=link.get("type") or "", status=status,
+                                   last_reviewed=link["last_reviewed"] or checked))
     seen = set()
     for p in sorted(food.get("proposals", {}).values(), key=lambda x: (not x.get("draft_by"), x["verdict"] != WAITING)):
         if p.get("closed"):
@@ -247,6 +260,12 @@ def catalog(rows, food, actor=None):
                          or any(other.get("draft_by") and other["draft_by"] != actor
                                 and not other.get("closed") for other in group))
         reason = _explain(p, status, duplicate, preserved)
+        # Older evidence searches sometimes flagged the original article as
+        # contradicting itself. Keep the conflict blocked for individual comparison.
+        if (status == CONFLICT and p["verdict"] == CONFLICT and not current and _legacy_overlap(p)
+                and len(group) == 1 and review_option(p, food, row)):
+            reason = ("Both excerpts start at the same passage. Compare them under View Supporting Evidence. "
+                      "If they support a discussion flag, open Edit Suggestion, choose Individual consideration and check the change.")
         valid = True
         try:
             clean_name(p["name"])
@@ -268,8 +287,12 @@ def catalog(rows, food, actor=None):
                           can_draft=allowed and not draft, can_resolve=allowed and status == MISSING,
                           review_option=alternative, rechecked=p.get("recheck_version") == EVIDENCE_VERSION,
                           can_recheck=valid and status in (WAITING, MISSING) and not preserved and not p.get("approved_at")))
+    from PushShoppingList.services import condition_general_ai
+    condition_general_ai.project(rows, food, actor, queue, history)
     view = dict(revision=library.revision(food), definitions=definitions(food), links=items, queue=queue, history=history)
     if actor:
+        from PushShoppingList.services import condition_classifications
+        condition_classifications.project(rows, food, actor, view)
         index = ingredients.index(actor)
         view["ingredient_revision"] = library.revision(index)
         view["matches"] = ingredients.project(food, view, actor, index, rows)
@@ -318,6 +341,12 @@ def _publish(food, rows, approved, actor):
         proof.update({k:item[k] for k in ("citations", "origin", "qualification", "title") if k in item})
         proof.update(definition=library.revision(d))
         link = dict(link, approved=True, proof=proof, updated_at=now(), last_reviewed=now()[:10])
+        link.pop("classification_reason", None)
+        link.pop("origin", None)
+        if item.get("model"):
+            link["model"] = item["model"]
+        else:
+            link.pop("model", None)
         food.setdefault("links", {})[cid] = [l for l in links(food, cid) if l["id"] != d["id"]] + [link]
         if item.get("match"):
             ingredients.scan(food, cid, link, actor, index, item.get("derivatives", False))
@@ -328,7 +357,9 @@ def _publish(food, rows, approved, actor):
 
 
 PUBLISH = {"publish", "publish_all", "accept", "accept_all"}
-DECISIONS = PUBLISH | {"stage", "stage_all", "unstage", "dismiss", "edit", "save_draft", "save_all", "review_flag",
+REVIEW_FLAGS = {"review_flag", "review_flag_all"}
+AI_ACTIONS = {"save_ai", "save_ai_all", "dismiss_ai"}
+DECISIONS = PUBLISH | REVIEW_FLAGS | AI_ACTIONS | {"stage", "stage_all", "unstage", "dismiss", "edit", "save_draft", "save_all",
                        "revalidate", "revalidate_all"}
 
 
@@ -348,10 +379,16 @@ def scoped(queue, ids):
 def _select(view, payload):
     action = payload["action"]
     bulk = action.endswith("_all")
-    if (bulk or action in ("accept", "review_flag")) and payload.get("confirmed") is not True:
+    if (bulk or action in AI_ACTIONS or action in ("accept", "review_flag")) and payload.get("confirmed") is not True:
         raise ValueError("Confirm this action first.")
     chosen = scoped(view["queue"], payload.get("ids")) if bulk else [
         p for p in view["queue"] if p["id"] == payload.get("id")]
+    if action in AI_ACTIONS:
+        if bulk and payload.get("ids") is None:
+            raise ValueError("Select the general AI suggestions to save.")
+        chosen = [p for p in chosen if p.get("general") and (action == "dismiss_ai" or p["can_save_ai"])]
+    else:
+        chosen = [p for p in chosen if not p.get("general")]
     if action in ("stage", "stage_all"):
         chosen = [p for p in chosen if p["eligible"] and not (p["draft"] if bulk else p["approved_draft"])]
     if action in ("publish", "publish_all"):
@@ -369,7 +406,9 @@ def _select(view, payload):
         chosen = available
     if action in ("revalidate", "revalidate_all"):
         chosen = [p for p in chosen if p["can_recheck"]]
-    if action == "review_flag":
+    if action in REVIEW_FLAGS:
+        if bulk and payload.get("ids") is None:
+            raise ValueError("Choose the suggestions to change to Individual consideration.")
         chosen = [p for p in chosen if p["review_option"]]
     if not chosen:
         raise ValueError("No eligible suggestions. Refresh and review the current evidence.")
@@ -382,6 +421,9 @@ def _decide(food, rows, payload, actor):
     action = payload["action"]
     view = catalog(rows, food, actor)
     chosen = _select(view, payload)
+    if action in AI_ACTIONS:
+        from PushShoppingList.services import condition_general_ai
+        return condition_general_ai.decide(food, rows, chosen, action, actor)
     skipped = dict(payload["skipped_ids"]) if action in PUBLISH else {}
     pool, approved, additions = {}, [], defaultdict(int)
     changed = 0
@@ -398,17 +440,22 @@ def _decide(food, rows, payload, actor):
             approved.append(item)
         elif action == "dismiss":
             p.update(closed="dismissed", closed_at=now(), closed_by=actor)
-        elif action in ("edit", "review_flag"):
+        elif action == "edit" or action in REVIEW_FLAGS:
             if item["approved_draft"] or item["status"] == STALE:
                 raise ValueError("Release the approved draft or refresh the outdated source before editing.")
             p.setdefault("original", {k: p[k] for k in ("name", "type", "explanation", "verdict")})
-            values = dict(p, type="Review") if action == "review_flag" else payload
+            values = dict(p, type="Review") if action in REVIEW_FLAGS else payload
             validate_edit(p, values, food, rows[cid])
-            resolution.recheck(p, rows[cid], food, resolution.stored(food, rows[cid]), actor)
-            if action == "review_flag":
+            if cid not in pool:
+                pool[cid] = resolution.stored(food, rows[cid])
+            resolution.recheck(p, rows[cid], food, pool[cid], actor)
+            if action in REVIEW_FLAGS:
                 if p["verdict"] != WAITING:
-                    raise ValueError("The saved articles do not agree. Check the evidence before changing the classification.")
+                    raise ValueError(p["name"] + " · Check the conflicting evidence individually. No drafts were changed.")
                 p.update(draft_by=actor, held=True)
+                changed += 1
+            elif p["verdict"] == WAITING and p["type"] == "Review" and item["type"] != "Review" and _legacy_overlap(p):
+                p["original"]["conflict_evidence"] = p.pop("conflict_evidence")
         elif action == "unstage":
             for key in ("draft_by", "approved_at", "approved_by", "held"):
                 p.pop(key, None)
@@ -463,6 +510,7 @@ def _check_pages(items, rows, food):
 
 
 def handle(payload, actor):
+    from PushShoppingList.services import condition_classifications
     action = payload.get("action")
     if action == "ingredient_search":
         query = library.key(library._text(payload.get("query"), 80))
@@ -488,7 +536,9 @@ def handle(payload, actor):
         if payload.get("revision") != library.revision(food):
             raise library.StaleLibrary
         summary = None
-        if action in ingredients.ACTIONS:
+        if isinstance(action, str) and action in condition_classifications.ACTIONS:
+            summary = condition_classifications.decide(food, rows, payload, actor, catalog(rows, food, actor))
+        elif action in ingredients.ACTIONS:
             ingredients.decide(food, rows, actor, payload, catalog(rows, food, actor))
         elif action == "definition":
             _definition(food, payload)

@@ -9,13 +9,21 @@
             <select data-mode>
                 <option value="complete">Complete review</option>
                 <option value="resolve">Resolve Verification Gaps</option>
-                <option value="restrictions">Suggest Food Restrictions with AI</option>
+                <option value="general">General AI · Food restrictions</option>
+                <option value="classify">Reclassify Food Restrictions with AI</option>
+                <option value="restrictions">Food restrictions from references</option>
                 <option value="metadata">Metadata only · No AI charge</option>
                 <option value="content">Content validation only</option>
             </select>
         </label>
         <label>Review scope
             <select data-scope>
+                <option value="class_existing" hidden>All existing restrictions on active conditions</option>
+                <option value="class_ai" hidden>AI-generated restrictions only</option>
+                <option value="class_unverified" hidden>Unverified restrictions only</option>
+                <option value="class_individual" hidden>Individual consideration only</option>
+                <option value="class_missing" hidden>Missing or invalid classifications</option>
+                <option value="class_suspect" hidden>Potentially incorrect classifications</option>
                 <option value="food_missing" hidden>Find Missing Food Restrictions</option>
                 <option value="food_validate" hidden>Validate Existing Food Restrictions</option>
                 <option value="food_matches" hidden>Find Missing Ingredient Associations · Free</option>
@@ -43,6 +51,15 @@
             </select>
         </label>
         <div data-select-conditions hidden></div>
+        <fieldset data-class-options hidden>
+            <legend>Classification options</legend>
+            <label class="hc-check"><input type="checkbox" name="preserve_approved" checked>Preserve administrator-approved classifications</label>
+            <label class="hc-check"><input type="checkbox" name="preserve_verified" checked>Preserve verified restrictions</label>
+            <label class="hc-check"><input type="checkbox" name="review_targets" checked>Review target types</label>
+            <label class="hc-check"><input type="checkbox" name="explanations" checked>Improve educational explanations</label>
+            <label class="hc-check"><input type="checkbox" name="removals" checked>Identify unnecessary restrictions</label>
+            <small>Approved or verified items always need individual confirmation to replace. Removals require a separate decision.</small>
+        </fieldset>
         <fieldset data-food-options hidden>
             <legend>Sources and matching</legend>
             <label class="hc-check"><input type="checkbox" name="admin_sources" checked>Use administrator-reviewed sources</label>
