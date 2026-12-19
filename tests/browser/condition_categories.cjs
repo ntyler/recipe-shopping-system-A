@@ -26,6 +26,7 @@ const base=process.argv[2];
     const select=async (button,label)=>{ await button.click(); await option(label).click(); };
     const manage=async origin=>{await origin.click(); await command("Manage categories…").click(); await manager.waitFor();};
     const done=async()=>{await manager.locator("[data-close-manager]").click(); await manager.waitFor({state:"hidden"});};
+    const arrow=control=>control.evaluate(el=>getComputedStyle(el,"::after").content);
     async function fit(target) {
         assert.ok(await target.evaluate(el=>{
             const r=el.getBoundingClientRect();
@@ -38,7 +39,7 @@ const base=process.argv[2];
             await Promise.allSettled(el.getAnimations().map(animation=>animation.finished));
             const style=getComputedStyle(el);
             const properties=["backgroundColor","borderColor","borderRadius","color","fontSize","fontWeight",
-                "lineHeight","minHeight","padding","textAlign","boxShadow"];
+                "lineHeight","minHeight","padding","textAlign","boxShadow","outlineStyle","outlineWidth"];
             return Object.fromEntries(properties.map(key=>[key,style[key]]));
         });
     }
@@ -51,6 +52,16 @@ const base=process.argv[2];
         await unit.hover();
         const hoverStyle=await inlineStyles(unit);
         await shot("units");
+        await unit.click();
+        const unitMenu=tab.locator("#unitCategoryMenu");
+        await unitMenu.waitFor();
+        const openStyle=await inlineStyles(tab.locator("[data-unit-row-category][aria-expanded=true]"));
+        const actionStyle=await inlineStyles(unitMenu.getByRole("menuitem",{name:"+ Add category"}));
+        const currentUnit=unitMenu.locator('[aria-checked=true]');
+        await currentUnit.hover();
+        const selectedStyle=await inlineStyles(currentUnit);
+        await shot("units-open");
+        await tab.keyboard.press("Escape");
         await tab.mouse.move(0,0);
         const url=base+"/admin/master-data/health-conditions";
         await tab.goto(url);
@@ -59,7 +70,7 @@ const base=process.argv[2];
         assert.equal(await tab.locator("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
         assert.ok(await tab.locator(".hc-records tr").count()>=28);
         assert.equal(await tab.locator("#hcFilter-limit").innerText(),"All");
-        for (const width of [1920, 1728, 1440, 1280, 1680]) {
+        for (const width of [1280, 1440, 1680, 1728, 1920]) {
             await tab.setViewportSize({width,height:1040});
             assert.ok(await tab.locator(".hc-filters").evaluate(el=>el.scrollWidth<=el.clientWidth+1),
                 "Filter bar fits at width "+width);
@@ -69,11 +80,21 @@ const base=process.argv[2];
         const kind=row.locator("[name=kind]");
         for (const control of [cat,kind]) {
             assert.deepEqual(await inlineStyles(control),idleStyle);
-            assert.equal(await control.evaluate(el=>getComputedStyle(el,"::after").opacity),"0");
+            assert.equal(await arrow(control),"none");
             await control.hover();
             assert.deepEqual(await inlineStyles(control),hoverStyle);
-            assert.equal(await control.evaluate(el=>getComputedStyle(el,"::after").opacity),"1");
+            assert.equal(await arrow(control),"none");
             await shot("hover-"+await control.getAttribute("name"));
+            await control.click();
+            assert.equal(await arrow(control),"none");
+            assert.deepEqual(await inlineStyles(control),openStyle);
+            assert.deepEqual(await inlineStyles(menu.locator('[role="menuitem"]').first()),actionStyle);
+            const current=menu.locator('[aria-checked=true]');
+            await current.hover();
+            assert.deepEqual(await inlineStyles(current),selectedStyle);
+            await shot("open-"+await control.getAttribute("name"));
+            await tab.keyboard.press("Escape");
+            assert.equal(await arrow(control),"none");
             await tab.mouse.move(0,0);
         }
         await kind.press("ArrowDown");
@@ -133,6 +154,7 @@ const base=process.argv[2];
         assert.equal(await option("Renamed type").count(),0);
         await tab.keyboard.press("Escape");
         for (const trigger of await tab.locator(".hc-filters button.hc-select").all()) {
+            assert.notEqual(await arrow(trigger),"none");
             await trigger.click();
             await fit(menu);
             assert.equal(await menu.getByRole("menuitem").count(),0);
@@ -213,7 +235,7 @@ const base=process.argv[2];
             assert.ok(await tab.locator(".hc-library").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
             await cat.evaluate(el=>el.scrollIntoView({block:"center"}));
             for (const control of [cat,kind]) {
-                assert.equal(await control.evaluate(el=>getComputedStyle(el,"::after").opacity),"1");
+                assert.equal(await arrow(control),"none");
                 assert.ok((await control.boundingBox()).height>=44);
             }
             await shot("inline-"+width);
