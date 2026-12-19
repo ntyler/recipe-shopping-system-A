@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 
 from PushShoppingList.services import condition_library as library
-from PushShoppingList.services import health_reference_ai as ai
+from PushShoppingList.services import health_reference_ai as ai, health_reference_evidence as evidence
 from PushShoppingList.services import health_reference_source as source
 
 TEXT = ("description", "dietary", "notes")
@@ -36,12 +36,16 @@ def _supplementary(row, url, page, report):
     for field in (*NAMES, "dietary", "notes"):
         value = current(row, url, field)
         if not value:
+            if field != "notes" and not any(item["field"] == field for item in report["suggestions"]):
+                findings.append(dict(field=field, status="not_applicable", passage_ids=[],
+                                     explanation="No saved value or supported addition to review. This field is optional."))
             continue
         for text in value if field in NAMES else [value]:
             ids = []
             if relevant:
                 if field in NAMES:
-                    ids = [pid for pid, p in page["passages"].items() if ai._contains(p["text"], text)][:1]
+                    ids = [pid for pid, p in page["passages"].items() if evidence.mentions(
+                        p["text"], text, field == "abbreviations")][:1]
                 else:
                     ids = ai.matching_passages(text, page)
             status = "supported" if ids else "unknown" if relevant else "skipped"
@@ -139,6 +143,36 @@ def reconcile(row, url, page, report, decisions=()):
             retained.append(item)
     report.update(suggestions=retained, handled=handled)
     report["overall"] = overall(report)
+    report["summary"] = summary(report, row["name"])
+
+
+def summary(report, name):
+    """Count only current findings. A recovered attempt is not an outstanding failure."""
+    checks = report.get("checks", {})
+    counts = {key: sum(c["status"] == key for c in checks.values()) for key in ai.VERDICTS}
+    metadata = report.get("metadata", {})
+    problems = report.get("problems", {})
+    status = report["content_status"]
+    technical = len(problems) or int(status in ("failed", "unavailable", "unverified"))
+    if status in ("skipped", "pending"):
+        action = ""
+    elif counts["conflict"]:
+        action = "Compare the conflicting passages with the current entry before changing it."
+    elif technical:
+        action = "Some checks did not finish. Review the details and retry the failed checks."
+    elif checks.get("name", {}).get("status") == "indirect" and checks.get("relevance", {}).get("status") == "supported":
+        action = f"This source is relevant. To verify the name, add a reference that explicitly names {name}."
+    elif counts["indirect"] or counts["unknown"] or status == "insufficient":
+        action = "The source provides limited evidence. Check a more specific reference for the unresolved fields."
+    elif counts["not_applicable"]:
+        action = "Some fields are blank. Review suggested additions before filling them in."
+    elif report.get("truncated"):
+        action = "Check the full article before relying on this review."
+    else:
+        action = ""
+    return dict(core=counts, total=len(ai.CHECKS), technical=technical, action=action,
+                metadata_available=sum(bool(m.get("value")) for m in metadata.values()),
+                metadata_total=len(metadata), proposals=len(report.get("suggestions", [])))
 
 
 def overall(report):
@@ -159,7 +193,7 @@ def overall(report):
         return "partial"
     if status == "skipped":
         return "metadata" if report.get("metadata") else "checked"
-    if len(checks) != len(ai.CHECKS) or status != "supported":
+    if status != "supported" or any(checks.get(key, {}).get("status") != "supported" for key in ai.CHECKS):
         return "attention"
     if "update" in recommendations:
         return "update"

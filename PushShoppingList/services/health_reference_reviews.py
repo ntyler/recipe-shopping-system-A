@@ -138,7 +138,9 @@ def _decisions(db, row, url, page):
         if event.get("source_hash") and event["source_hash"] != page["source_hash"]:
             break
         decision = event.get("decision")
-        if decision and event.get("version") == ai.VERSION and decision.get("context") == reconciliation.context(row):
+        if (decision and event.get("version") in ("4", ai.VERSION)
+                and event.get("source_hash") == page["source_hash"]
+                and decision.get("context") == reconciliation.context(row)):
             changes.extend(decision.get("changes", []))
     return changes
 
@@ -162,9 +164,11 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                 prior = next(events(db, row, other, 1), {})
                 if page["url"] == other or (prior.get("destination") == page["url"] and prior.get("accessible")):
                     raise source.ReviewError("Duplicate destination. Keep one direct link to this article.", "duplicate")
-        if (mode == "manual" and previous and previous.get("decision") and not retry_failed
+        if (previous and ((mode == "manual" and previous.get("decision")) or mode == "retry_content")
+                and not previous.get("problems") and not previous.get("error")
                 and previous["mode"] in ("manual", "fresh", "complete", "retry_content")
-                and previous.get("content_status") == "supported" and previous.get("version") == ai.VERSION
+                and previous.get("content_status") in ("supported", "partial", "insufficient", "conflict")
+                and previous.get("version") == ai.VERSION
                 and previous["snapshot"] == snapshot(row, url) and previous.get("source_hash") == page["source_hash"]
                 and previous.get("model") == ai.model()):
             # A link check is not a new AI assessment and must not reset its age.
@@ -174,7 +178,8 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
         else:
             info = row.get("reference_details", {}).get(url, {})
             retry = None
-            if retry_failed and previous and previous.get("version") == ai.VERSION:
+            if (retry_failed and previous and previous.get("version") == ai.VERSION
+                    and previous.get("model") == ai.model()):
                 previous_hash = previous.get("source_hash")
                 if (previous_hash == page["source_hash"] and previous.get("problems")
                         and previous["condition_hash"] == condition_hash(row)

@@ -228,7 +228,11 @@ def metadata(page, info):
     for field in FIELDS:
         match = page["detected"].get(field)
         if not match:
-            details[field] = dict(state="missing")
+            details[field] = dict(state="missing", explanation={
+                "title": "No unambiguous article title was found.",
+                "publisher": "The publisher could not be identified.",
+                "source_date": "No clear source review date was found. Publication and update dates are different.",
+            }[field])
             continue
         current = info.get(field) or ""
         same = normalize(current).casefold() == normalize(match["value"]).casefold()

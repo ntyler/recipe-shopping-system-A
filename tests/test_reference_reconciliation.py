@@ -152,7 +152,8 @@ def test_overlong_merge_and_changed_source(admin, audit):
 
 def test_conflict_overrides_optional_findings(admin, audit):
     payload, state = audit
-    state["checks"]["description"] = dict(status="conflict", passage_ids=["P002"])
+    state["body"] = state["body"].replace(b"An immune reaction", b"Revised overview. Not an immune reaction")
+    state["checks"]["description"] = dict(status="conflict", basis="contradiction", passage_ids=["P002"])
     state["suggestions"].append(dict(field="description", passage_ids=["P002"],
                                      value="Revised overview.", relation="equivalent"))
     result = review(admin, payload)

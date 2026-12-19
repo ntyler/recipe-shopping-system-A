@@ -9,7 +9,7 @@
     color: var(--app-muted);
 }
 .hc-library :is([data-state=ai],[data-state=supported],[data-state=admin]) { color: var(--app-primary-hover); }
-.hc-library :is([data-state=attention],[data-state=unknown],[data-state=overdue],[data-state=insufficient],[data-state=unverified]) { color: var(--app-warning); }
+.hc-library :is([data-state=attention],[data-state=unknown],[data-state=indirect],[data-state=overdue],[data-state=insufficient],[data-state=unverified]) { color: var(--app-warning); }
 .hc-library :is([data-state=broken],[data-state=conflict],[data-state=failed]) { color: var(--app-danger); }
 .hc-library [data-report]:empty { display: none; }
 .hc-library [data-report]:not(:empty) {
@@ -176,3 +176,6 @@
 .hc-monitor > div:first-of-type { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(140px,100%),1fr)); gap: 10px; }
 .hc-batch [data-saved] { color: var(--app-primary-hover); }
 .hc-library .hc-batch section > div,.hc-library .hc-batch details { min-width: 0; overflow-wrap: anywhere; }
+.hc-library .hc-next-step { margin: 0; line-height: 1.45; color: var(--app-text); }
+.hc-library .hc-verdicts [data-state=not_applicable] { color: var(--app-muted); font-weight: 400; }
+.hc-library [data-finding] > p { margin: 5px 0 8px; line-height: 1.45; }
