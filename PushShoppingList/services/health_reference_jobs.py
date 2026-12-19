@@ -223,7 +223,8 @@ def start(actor, tasks, scheduled=False):
     data = dict(total=len(tasks), scheduled=scheduled, mode=tasks[0]["mode"], current="", completed=0,
                 errors=[], failed=0, partial=0, attention=0, suggestions=0)
     if data["mode"] == "restrictions":
-        data.update(general=tasks[0].get("origin") == "general", classify=tasks[0].get("origin") == "classify",
+        origin = tasks[0].get("origin")
+        data.update(general=origin in ("general","general_check"), checking=origin == "general_check", classify=origin == "classify",
                     calls=0, max_calls=sum(t["calls"] for t in tasks), reserved=0,
                     results=[], tokens=0, usage_cost=None, model=tasks[0]["model"])
     if data["mode"] == "resolve":

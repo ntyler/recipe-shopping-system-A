@@ -1,7 +1,7 @@
 const fs=require("node:fs");
 const assert=require("node:assert/strict");
 const {chromium}=require(process.argv[1]);
-const base=process.argv[2], {screens,discussion,bulk,general,classify}=JSON.parse(fs.readFileSync(0,"utf8"));
+const base=process.argv[2], {screens,discussion,bulk,general,classify,checking}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page=await browser.newPage({viewport:{width:1920,height:1000}});
@@ -38,6 +38,38 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify}=JSON.pars
         assert.equal(await page.title(),"Health Conditions Master Library");
         assert.equal(await q("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
         const action=name=>list.locator(`[data-act="${name}"]`);
+        if(checking) {
+            await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+            await row.locator("[data-ai-ideas]").click();
+            await list.locator("[data-food-group] > summary").click();
+            await action("check_ai_all").click();
+            await q("[data-estimate]").getByText(/2 suggestions across 1 condition/).waitFor();
+            assert.equal(await q("[data-food-options]").isVisible(),false);
+            await q("[data-start]:enabled").click();
+            await q("[data-food-results]").click();
+            await list.getByText("AI endorsed unchanged").waitFor();
+            assert.equal(await action("check_ai_all").count(),0);
+            assert.equal(await action("save_ai_revision").count(),1);
+            assert.equal(await action("save_ai").count(),1);
+            await shot("ai-check");
+            await page.setViewportSize({width:390,height:844});
+            await page.evaluate(()=>window.aiPantryTheme.setPreference("light"));
+            assert.ok(await q(".hc-queue").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            await shot("ai-check-mobile");
+            decline=true;
+            await action("approve_ai_all").click();
+            assert.equal(await action("save_ai").count(),1);
+            decline=false;
+            await action("approve_ai_all").click();
+            await list.getByText(/Saved 1 as unverified/).waitFor();
+            assert.equal(await action("approve_ai_all").count(),0);
+            assert.equal(await action("save_ai_revision").count(),1);
+            await page.reload();
+            await row.locator('[data-proof=false][aria-label*="Unverified"]').waitFor();
+            assert.equal(await row.locator("[data-food-open]").count(),1);
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if(classify) {
             const panel=q("[data-class-queue]");
             const choose=key=>panel.locator(`[data-class-act="${key}"]`);

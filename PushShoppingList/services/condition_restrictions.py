@@ -342,6 +342,7 @@ def _publish(food, rows, approved, actor):
         proof.update(definition=library.revision(d))
         link = dict(link, approved=True, proof=proof, updated_at=now(), last_reviewed=now()[:10])
         link.pop("classification_reason", None)
+        link.pop("ai_check", None)
         link.pop("origin", None)
         if item.get("model"):
             link["model"] = item["model"]
@@ -358,7 +359,7 @@ def _publish(food, rows, approved, actor):
 
 PUBLISH = {"publish", "publish_all", "accept", "accept_all"}
 REVIEW_FLAGS = {"review_flag", "review_flag_all"}
-AI_ACTIONS = {"save_ai", "save_ai_all", "dismiss_ai"}
+AI_ACTIONS = {"save_ai", "save_ai_all", "approve_ai_all", "save_ai_revision", "dismiss_ai"}
 DECISIONS = PUBLISH | REVIEW_FLAGS | AI_ACTIONS | {"stage", "stage_all", "unstage", "dismiss", "edit", "save_draft", "save_all",
                        "revalidate", "revalidate_all"}
 
@@ -386,7 +387,8 @@ def _select(view, payload):
     if action in AI_ACTIONS:
         if bulk and payload.get("ids") is None:
             raise ValueError("Select the general AI suggestions to save.")
-        chosen = [p for p in chosen if p.get("general") and (action == "dismiss_ai" or p["can_save_ai"])]
+        flag = {"approve_ai_all":"can_approve_ai", "save_ai_revision":"can_revise_ai"}.get(action, "can_save_ai")
+        chosen = [p for p in chosen if p.get("general") and (action == "dismiss_ai" or p[flag])]
     else:
         chosen = [p for p in chosen if not p.get("general")]
     if action in ("stage", "stage_all"):

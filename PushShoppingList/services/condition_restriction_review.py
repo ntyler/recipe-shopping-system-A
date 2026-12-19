@@ -16,7 +16,7 @@ from PushShoppingList.services import condition_general_ai as general_ai
 from PushShoppingList.services import condition_classifications as classifications
 from PushShoppingList.services.condition_dietary_evidence import INSTRUCTIONS, SCHEMA, evidence, extract
 
-SCOPES = {"all", "selected", "food_missing", "food_validate", "food_stale", "food_discover",
+SCOPES = {"all", "selected", "food_missing", "food_validate", "food_stale", "food_discover", "food_ai_check",
           "food_matches", "food_insufficient", "food_retry"}
 DEFAULTS = dict(admin_sources=True, verified_sources=True, discover=False, match=True,
                 derivatives=False, preserve=True, skip_verified=True)
@@ -52,7 +52,9 @@ def plan(payload, actor):
     classify = payload.get("classify", False)
     if type(classify) is not bool or (general and classify):
         raise ValueError("Choose one AI review mode.")
-    if type(general) is not bool or (general and scope not in ("all", "food_missing", "selected")):
+    if (scope == "food_ai_check") != ("idea_ids" in payload) or (scope == "food_ai_check" and not general):
+        raise ValueError("Use the general AI check for selected suggestions.")
+    if type(general) is not bool or (general and scope not in ("all", "food_missing", "selected", "food_ai_check")):
         raise ValueError("Choose missing, selected or all active conditions for general AI.")
     if not isinstance(scope, str) or scope not in (classifications.SCOPES if classify else SCOPES):
         raise ValueError("Choose a food restriction review scope.")
@@ -71,6 +73,10 @@ def plan(payload, actor):
     selected_count = verified_count = 0
     with reviews.database() as db:
         options = _settings(payload, scope, policy.active(db, model))
+        if scope == "food_ai_check":
+            options = dict(general=True, checking=True, usd=options["usd"])
+            tasks = general_ai.check_tasks(payload["idea_ids"], rows, food, view, model, options)
+            return _preview(tasks, actor, scope, model, options, {}, 0, len({t["id"] for t in tasks}), {}, 0)
         if classify:
             options = dict(classify=True, usd=options["usd"])
             tasks, reasons = classifications.tasks_for(payload, actor, rows, food, view, options, model)
@@ -233,6 +239,8 @@ def _ask(task, request, data, actor, checkpoint):
     schema, instructions, name = SCHEMA, INSTRUCTIONS, "food_restrictions"
     if task["origin"] == "general":
         schema, instructions, name = general_ai.SCHEMA, general_ai.INSTRUCTIONS, "general_food_ideas"
+    elif task["origin"] == "general_check":
+        schema, instructions, name = general_ai.CHECK_SCHEMA, general_ai.CHECK_INSTRUCTIONS, "general_food_check"
     elif task["origin"] == "classify":
         schema, instructions, name = classifications.SCHEMA, classifications.INSTRUCTIONS, "food_classifications"
     budget = gaps.Budget(data, task["options"], checkpoint)
@@ -271,6 +279,9 @@ def run(task, row, data, actor, checkpoint, cache):
     if origin == "classify":
         output = _ask(task, classifications.request(task, row), data, actor, checkpoint)
         return classifications.store(task, row, output, actor, report)
+    if origin == "general_check":
+        output = _ask(task, general_ai.check_request(task, row, actor), data, actor, checkpoint)
+        return general_ai.store_checks(task, row, output, actor, report)
     if origin == "general":
         output = _ask(task, {"condition":row["name"], "type":row["kind"]}, data, actor, checkpoint)
         return general_ai.store(task, row, output, actor, report)
