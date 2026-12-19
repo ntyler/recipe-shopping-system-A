@@ -26,7 +26,7 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             </details>`;
         }).join("");
         const state=claim.status;
-        return `<div class="hc-combined-claim"><strong data-state="${state}">${state==="supported"?"✓ Supported":
+        return `<div class="hc-combined-claim" data-claim-id="${attr(claim.claim_id)}"><strong data-state="${state}">${state==="supported"?"✓ Supported":
             state==="conflict"?"Conflicting":"Unconfirmed"}</strong>
             <span>${esc(claim.claim)}</span><div>${links}</div></div>`;
     }
@@ -47,7 +47,9 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
     function render({assessment:a,proposals,configured},message) {
         const state=a.overall, gaps=a.unresolved.length;
         const outOfDate=state==="stale" && !a.contributing;
-        const warnings={stale:"Revalidate to check the current draft. Earlier results are still in review history.",technical:"Some checks failed. Revalidate to retry them.",
+        const failures=a.sources.flatMap((s,i)=>Object.entries(s.failed_checks || {}).map(([field,reason])=>
+            `Source ${i+1} · ${checks[field]} · ${reason}`));
+        const warnings={stale:"Revalidate to check the current draft. Earlier results are still in review history.",technical:"Use Revalidate with AI to retry incomplete checks.",
             conflict:"Compare the opposing passages before editing.",insufficient:"More specific evidence is needed."};
         const canSearch=gaps && ["partial","insufficient"].includes(state) && a.sources.length<6 && !proposals.length;
         const details=Object.keys(checks).map(field=>[field,a.checks[field]]).sort(([,x],[,y])=>Number(x.status==="supported")-Number(y.status==="supported"))
@@ -62,6 +64,7 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             <span>${a.claims_supported} of ${a.claims_total} claims supported</span>
             <span>${a.contributing} of ${a.sources.length} sources contributed</span></div>`}
             ${state==="verified" && a.contributing>1?"<p>Together these sources support every claim. Each reference below shows only what that article confirms.</p>":""}
+            ${failures.map(message=>`<small>${esc(message)}</small>`).join("")}
             ${warnings[state]?`<p>${warnings[state]}</p>`:""}
             ${a.sources.some(s=>s.excluded)?"<p>Some evidence was excluded because its scope or citation could not be confirmed.</p>":""}
             ${a.sources.some(s=>s.truncated)?"<p>Review the full text of truncated references.</p>":""}
@@ -79,6 +82,7 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
     async function load(message="") {
         clearTimeout(timer);
         const id=++serial, expected=key=signature();
+        response=null;
         panel.hidden=!!dialog.querySelector("[role=alert]").textContent;
         if (panel.hidden) return;
         try {
@@ -87,7 +91,10 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             response=result;
             render(result,message);
         } catch(error) {
-            if (live(id,expected)) panel.textContent=error.message;
+            if (live(id,expected)) {
+                panel.textContent=error.message;
+                update();
+            }
         }
     }
 
@@ -102,7 +109,51 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             timer=setTimeout(()=>{if (dialog.open) load();},300);
         }
         for (const button of panel.querySelectorAll("button")) button.disabled=running || busy;
+        for (const link of dialog.querySelectorAll("[data-gap-link]")) {
+            const target=panel.hidden || running || busy ? null : gapTarget(link);
+            link.hidden=!target;
+            if (target && link.textContent!==target.label) link.textContent=target.label;
+        }
+        for (const next of dialog.querySelectorAll("[data-next-step]")) {
+            const gaps=next.parentElement.querySelectorAll("[data-gap-link]");
+            next.hidden=gaps.length>0 && [...gaps].every(link=>!link.hidden);
+        }
     }
+
+    // A gap in one article can already be covered by a different reference in the draft.
+    function gapTarget(link) {
+        const field=link.closest("[data-finding]").dataset.finding;
+        const a=response?.assessment;
+        const claim=a?.checks[field]?.claims.find(c=>c.claim===link.dataset.gapLink);
+        if (!claim || a.overall==="stale") return null;
+        if (claim.status==="supported") {
+            const index=a.sources.findIndex(s=>s.reference_id===claim.support[0].reference_id);
+            const group=panel.querySelector(`[data-combined-field="${field}"]`);
+            const details=group.querySelector(`[data-claim-id="${claim.claim_id}"] .hc-citation`);
+            return {label:`Supported by source ${index+1}`,group,details};
+        }
+        const suggestion=response.proposals.find(p=>p.resolves.some(g=>g.field===field && g.claim_id===claim.claim_id));
+        if (suggestion) return {label:"View suggested reference",
+            details:panel.querySelector(`[data-candidate="${suggestion.id}"] details`)};
+        const search=panel.querySelector('[data-combined-action="discover"]');
+        if (claim.status==="unknown" && search) return {label:"Find supporting references",search};
+        return null;
+    }
+
+    dialog.addEventListener("click",event=>{
+        const link=event.target.closest("[data-gap-link]");
+        if (!link || link.hidden || busy || panel.hidden || key!==signature()) return;
+        const target=gapTarget(link);
+        if (target?.search) {
+            target.search.scrollIntoView({block:"center"});
+            target.search.click();
+        } else if (target?.details) {
+            if (target.group) target.group.open=true;
+            target.details.open=true;
+            target.details.querySelector("summary").focus({preventScroll:true});
+            (target.details.closest("[data-candidate]") || target.details).scrollIntoView({block:"center"});
+        }
+    });
 
     panel.addEventListener("click",async e=>{
         const button=e.target.closest("[data-combined-action]");
@@ -112,7 +163,7 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
         if (preview) {
             const pricing=preview.cost==null?"Pricing unavailable.":`Estimated first pass $${preview.cost.toFixed(4)}. Retries may cost more.`;
             const purpose=action==="discover"?"Search approved sources and review candidates? Nothing will be added automatically.":
-                "Recheck attached sources? Unchanged current reviews will be reused.";
+                "Recheck attached sources? Reviews that need the updated validator will run again. Other current reviews will be reused.";
             if (!window.confirm(`${purpose}\n${preview.model} · Up to ${preview.max_sources} sources and ${preview.max_calls} AI calls.\n${pricing}`)) return;
         }
         const id=++serial, expected=key;
@@ -132,10 +183,13 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
                 await load("Reference added to this draft. Review its metadata below, then apply and save the row.");
             } else {
                 if (action==="revalidate") for (const card of refs.cards()) request(card,"details");
+                const failed=result.failed_checks?.map(key=>checks[key]).join(", ");
+                const searchMessage=failed?`Candidate checks incomplete for ${failed}. Retry the search or add a reference manually.`:
+                    result.failures?"Some sources could not be checked.":"Search complete.";
                 const message=action==="revalidate"?`${result.reused} reused · ${result.attempts} AI calls · ${result.failures} failed.`:
-                    action==="discover"?(result.failures?"Some sources could not be checked.":"Search complete."):"Suggestion dismissed.";
+                    action==="discover"?searchMessage:"Suggestion dismissed.";
                 await load(message);
-                if (action==="discover" && !response.proposals.length && !result.failures && dialog.open && key===expected)
+                if (action==="discover" && response && !response.proposals.length && !result.failures && dialog.open && key===expected)
                     panel.querySelector('[role="status"]').textContent="No additional supporting article found. Add a reference manually.";
             }
         } catch(error) {

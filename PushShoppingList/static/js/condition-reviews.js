@@ -86,7 +86,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         partial_support:"Partial support",contradiction:"Contradiction",
         insufficient_evidence:"Insufficient evidence",not_applicable:"Not applicable"
     };
-    function findingDetails(check) {
+    function findingDetails(check,live=false) {
         if (!check) return "";
         const type=evidenceTypes[check.evidence_type];
         const supported=check.supported_claims || [], gaps=check.unsupported_claims || [];
@@ -94,7 +94,8 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         const total=supported.length+gaps.length+conflicts.length;
         const durations=supported.flatMap(c=>c.duration_evidence || []);
         const claimRow=(state,label,claim,ids=[])=>`<div class="hc-claim"><strong data-claim="${state}">${label}</strong>
-            <span>${esc(claim)}</span><small>${esc(ids.join(", "))}</small></div>`;
+            <span>${esc(claim)}</span>${live && state==="indirect"?
+                `<button type="button" data-gap-link="${attr(claim)}" hidden></button>`:`<small>${esc(ids.join(", "))}</small>`}</div>`;
         return `<div class="hc-finding-details">
             ${type?`<small>Evidence · ${esc(type)}</small>`:""}
             ${total>1 && check.status==="supported" ? `<strong>All ${total} claims are supported.</strong>`
@@ -102,27 +103,33 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             ${total>1?supported.map(c=>claimRow("supported","✓ Supported",c.claim,c.passage_ids)).join(""):""}
             ${durations.map(d=>`<small>Duration · ${esc(d.finding)} · ${esc(d.original)} (${esc(d.passage_ids.join(", "))})</small>`).join("")}
             ${conflicts.map(c=>claimRow("conflict","× Conflicting",c.claim,c.passage_ids)).join("")}
-            ${gaps.map(c=>claimRow("indirect","Unconfirmed",c)).join("")}
-            ${check.recommended_action?`<div><strong>Next step</strong> · ${esc(check.recommended_action)}</div>`:""}
+            ${gaps.map(c=>claimRow("indirect","Unconfirmed here",c)).join("")}
+            ${check.recommended_action?`<div data-next-step><strong>Next step</strong> · ${esc(check.recommended_action)}</div>`:""}
         </div>`;
     }
     function evidence(result,item) {
+        const cited=new Set(item.status==="indirect"?item.supported_claims?.flatMap(c=>c.passage_ids):[]);
+        const context=[];
         const links=(item.passage_ids || []).map(pid=>{
             const passage=result.citations?.[pid];
             if (!passage || passage.source_hash!==result.source_hash || passage.url!==result.destination) return "";
-            return `<blockquote data-passage="${attr(pid)}">
+            const block=`<blockquote data-passage="${attr(pid)}">
                 <strong>${esc(pid)} · ${esc(passage.section || (passage.kind==="h1"?"Article title":"Article"))}</strong>
                 <p>${esc(passage.text)}</p>
             </blockquote>`;
+            if (!cited.size || cited.has(pid)) return block;
+            context.push(block);
+            return "";
         }).join("");
         if (!links) return item.evidence?`<p>${esc(item.evidence)}</p>`:"";
-        return `${links}<a href="${attr(result.destination)}" target="_blank" rel="noopener noreferrer">
+        return `${links}${context.length?`<details><summary>Additional context</summary>${context.join("")}</details>`:""}
+            <a href="${attr(result.destination)}" target="_blank" rel="noopener noreferrer">
             ${esc(result.publisher || "Publisher")} · Open original reference ↗</a>`;
     }
     function diagnostics(entry) {
         if (!entry || entry.status==="pending") return "";
         const rows=(entry.diagnostics || []).map(d=>`<li>
-            <strong>${esc(label(d.field))}</strong>${d.excluded?" · Unsupported suggestion excluded":""} · ${esc(d.stage)} · Attempt ${d.attempt}
+            <strong>${esc(label(d.field))}</strong>${d.excluded?" · Unsupported suggestion excluded":""} · ${esc(d.stage)}${d.attempt?" · Attempt "+esc(d.attempt):""}
             ${d.passage_ids?.length?" · "+esc(d.passage_ids.join(", ")):""}
             <div>${esc(d.reason)}</div></li>`).join("");
         return `<details class="hc-diagnostics"><summary>Technical diagnostics</summary>
@@ -284,7 +291,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             return `<details data-finding="${key}"${expanded?" open":""}><summary>${title}
                 <span data-state="${state}">${verdicts[state]}</span></summary>
                 <div>Current · ${esc(value || "Blank")}</div>
-                ${findingDetails(check)}
+                ${findingDetails(check,true)}
                 ${problem?`<p>${esc(problem)}</p>`:""}
                 ${check?.passage_ids?.length?`<strong>${state==="conflict"?"Cited passages":"Supporting passages"}</strong>`:""}
                 ${check?evidence(result,check):""}
@@ -311,7 +318,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             `<details><summary>${esc(label(key))}<span data-state="unverified">Check incomplete</span></summary>
             ${esc(reason)}</details>`).join("");
         return `<div class="hc-validation">
-            <div class="hc-summary"><strong>Content validation</strong>
+            <div class="hc-summary"><strong>Content validation · This reference</strong>
                 <span data-state="${attr(status)}">${contentLabels[status]}</span></div>
             ${result.error || result.notice?`<small>${esc(result.error || result.notice)}</small>`:""}
             ${result.truncated?"<small>Only part of the article was available for analysis.</small>":""}

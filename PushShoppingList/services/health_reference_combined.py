@@ -108,8 +108,13 @@ def assess(db, row):
             src["state"] = "duplicate"
             continue
         destinations.add(report["destination"])
+        if status == "incomplete":
+            src["failed_checks"] = {key: reason for key, reason in report.get("problems", {}).items()
+                                    if key in ai.CHECKS}
         src.update(reference_id=report["reference_id"], review_id=report["id"], destination=report["destination"],
                    model=report.get("model"),
+                   needs_recheck=(report.get("validator_revision") != ai.VALIDATOR_REVISION
+                                  and report.get("content_status") != "supported"),
                    title=report.get("article_title") or report["destination"], publisher=report.get("publisher"),
                    source_hash=report["source_hash"], truncated=report.get("truncated", False))
         include(row, report, fields, src)

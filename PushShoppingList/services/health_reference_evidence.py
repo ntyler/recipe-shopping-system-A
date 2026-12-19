@@ -76,7 +76,7 @@ def _statements(passages, page):
         text = _words(p["text"])
         if p["kind"] != "li":
             intro = (p["position"], text) if text.endswith(":") else None
-        elif intro and all(page["passages"][f"P{i:03d}"]["kind"] == "li"
+        elif intro and all(page["passages"].get(f"P{i:03d}", {}).get("kind") == "li"
                            for i in range(intro[0] + 1, p["position"])):
             text = intro[1] + " " + text
         elif re.fullmatch(ALLERGEN, _words(p["section"]), re.I):
@@ -93,7 +93,7 @@ RELATIVE = re.compile(
     rf",?\s+(?:(?:that|which)\s+(?=(?:(?:can|may|might|could|sometimes|always|does not|is)\s+)*{PREDICATE}\b)"
     r"|(?=(?:triggered by|caused by|associated with|characterized by|linked to|"
     r"damaging|affecting|impairing|involving|causing|leading to|resulting (?:in|from))\b))", re.I)
-QUALIFIED = re.compile(r"\b(?:may|might|could|can|sometimes|always|never|often|occasionally|"
+QUALIFIED = re.compile(r"\b(?:may|might|could|can|cannot|can't|doesn't|don't|unable to|sometimes|always|never|often|occasionally|"
                        r"possibly|potentially|usually|rarely|only|not|no|without)\b", re.I)
 NOMINAL = re.compile(r"\b(?:disorder|condition|disease|reaction|response|syndrome|"
                      r"allergy|inflammation|infection|illness|intolerance|deficiency)\b", re.I)
@@ -384,7 +384,11 @@ def _relationship(claim, line, row):
         if not cited:
             return False
         before, after = line[:cited.start()], line[cited.end():]
-        if not subject <= _tokens(before) or not obj <= _object_terms(after):
+        # An explicitly restated object ("X, or Y") belongs to the same predicate.
+        alternative = TENTATIVE.search(claim) and re.match(r"^[^,;]+,\s+or\s+([^,;]+)$", after, re.I)
+        if not subject <= _tokens(before):
+            return False
+        if not obj <= _object_terms(after) and not (alternative and obj == _tokens(alternative[1])):
             return False
     return True
 
@@ -458,6 +462,17 @@ def duration_candidates(row, passages, page):
 def _match(claim, line, row, field, trigger):
     if field == "category":
         return _classification(claim, line, row, trigger)
+    # Require an actual classification, not a mention of the other disease.
+    family = re.fullmatch(r"form of (.+\b(?:disease|disorder|condition))", claim, re.I)
+    if family:
+        if not re.search(r"\b(?:is|are) (?:an? )?(?:(?:form|type) of )?(?:chronic )?"
+                         + re.escape(family[1]) + r"\b", line, re.I):
+            return False
+        claim = family[1]
+    # "X is a disorder that can cause Y" asserts the classification directly.
+    # The modal still applies when checking Y or the causal relationship.
+    if NOMINAL.search(claim) and not TENTATIVE.search(claim) and not re.search(rf"\b{PREDICATE}\b", claim, re.I):
+        line = re.split(r"\s+(?:that|which) (?:can|may|might|could) ", line, maxsplit=1, flags=re.I)[0]
     if TENTATIVE.search(line) and not TENTATIVE.search(claim):
         return False
     if UNIVERSAL.search(claim) and not UNIVERSAL.search(line):
@@ -493,7 +508,17 @@ def _match(claim, line, row, field, trigger):
     return bool(terms and terms <= seen and _relationship(claim, line, row))
 
 
+def _production_quantity(line):
+    """Scope the negation in 'doesn't make enough' to the quantity produced."""
+    line = re.sub(r"\b(?:does not|doesn't|do not|don't) (?:make|produce) enough\b",
+                  "produces too little", line, flags=re.I)
+    return re.sub(r"\b(?:makes?|produces?) more ((?:\w+ ){1,4})than (?:your|the) body needs\b",
+                  r"produces too much \1", line, flags=re.I)
+
+
 def _check_claim(field, claim, row, lines, trigger, allowed):
+    if field == "description":
+        claim = _production_quantity(_words(claim))
     hits, conflict, context = [], [], False
     other_citation = False
     for pid, line, anchored in lines:
@@ -501,6 +526,8 @@ def _check_claim(field, claim, row, lines, trigger, allowed):
             # Vocabulary in an ambiguous subject context can never prove a relationship.
             context |= bool(_tokens(claim) & _tokens(line))
             continue
+        if field == "category" or re.search(r"\bproduces too (?:little|much)\b", claim, re.I):
+            line = _production_quantity(line)
         if field == "description" and not _denied(claim) and _denied(line):
             # "does not affect function" explicitly opposes "reduced function".
             if ({"function", "reduced"} <= _tokens(claim)

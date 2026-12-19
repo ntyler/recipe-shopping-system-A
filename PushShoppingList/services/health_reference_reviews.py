@@ -150,7 +150,8 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
           fetched_page=None):
     rid = _start(row, url, actor, mode, job)
     retry_failed = retry_failed or mode == "retry_content"
-    result = dict(status="unavailable", version=ai.VERSION, accessible=False, source_status="unavailable",
+    result = dict(status="unavailable", version=ai.VERSION, validator_revision=ai.VALIDATOR_REVISION,
+                  accessible=False, source_status="unavailable",
                   metadata_status="unable", content_status="skipped", attempts=0, diagnostics=[])
     try:
         page = fetched_page if fetched_page is not None else source.fetch(url)
@@ -168,6 +169,7 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                 if page["url"] == other or (prior.get("destination") == page["url"] and prior.get("accessible")):
                     raise source.ReviewError("Duplicate destination. Keep one direct link to this article.", "duplicate")
         if (previous and ((mode == "manual" and previous.get("decision")) or mode == "retry_content")
+                and previous.get("validator_revision") == ai.VALIDATOR_REVISION
                 and not previous.get("problems") and not previous.get("error")
                 and previous["mode"] in ("manual", "fresh", "complete", "retry_content")
                 and previous.get("content_status") in ("supported", "partial", "insufficient", "conflict")
@@ -182,6 +184,7 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
             info = row.get("reference_details", {}).get(url, {})
             retry = None
             if (retry_failed and previous and previous.get("version") == ai.VERSION
+                    and previous.get("validator_revision") == ai.VALIDATOR_REVISION
                     and previous.get("model") == ai.model()):
                 previous_hash = previous.get("source_hash")
                 if (previous_hash == page["source_hash"] and previous.get("problems")

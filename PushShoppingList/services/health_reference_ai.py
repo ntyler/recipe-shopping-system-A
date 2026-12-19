@@ -15,6 +15,10 @@ from PushShoppingList.services.health_reference_source import HEADINGS, REVIEWED
 MODEL_KEY = "OPENAI_HEALTH_REFERENCE_MODEL"
 FEATURE = "health-reference-review"
 VERSION = "8"
+VALIDATOR_REVISION = 2
+FIELD_LIMIT = 8
+CLAIM_LIMIT = 3
+SUGGESTION_LIMIT = 8
 PUBLIC = ("name", "kind", "description", "category", "aliases", "abbreviations")
 LIMITS = {"aliases": 80, "abbreviations": 80, "description": 240, "category": 60, "notes": 400, "dietary": 400}
 CHECKS = ("relevance", "name", "description", "category")
@@ -53,8 +57,10 @@ Use claim_targets for each requested field. Read the fragments with the complete
 Include each field-local claim_id exactly once. For each supported or explicitly contradicted
 claim, copy its claim_id and claim exactly into supported_claims or conflicting_claims respectively
 with 1-3 distinct passage_ids. Put only the IDs of remaining claims in unsupported_claims.
-For supported, indirect and conflict, cite every passage used in the field's passage_ids (up to 8
-for the description, 3 otherwise), including context needed to identify the subject. Use [] for unknown or
+For supported, indirect and conflict, build the field's passage_ids from the union of all its
+claim citations. Include necessary context, deduplicate, and use at most 8 IDs per field.
+Choose the fewest decisive passages. Omit tangents and redundant examples. For a single
+claim, such as the condition name, one direct passage usually suffices. Use [] for unknown or
 not_applicable. No heading alone can prove a description, category or educational recommendation.
 - relevance: establish the subject or a specific relationship. A list explicitly identifying
   eggs as an allergen can establish relevance to Egg Allergy. A recipe mentioning eggs cannot.
@@ -81,7 +87,8 @@ an explicit opposing statement, and not_applicable only for blank values.
 If independent_review is present, reassess only the specified fields. Examine the focus_claims
 and their surrounding context independently. Return a complete partition for each requested field.
 Never infer an allergy from an intolerance or generalize a class-wide claim to a specific condition.
-Only suggest edits when relevance is directly supported. Provide up to eight directly supported suggestions.
+Only suggest edits when relevance is directly supported. Provide up to eight directly supported suggestions
+with 1-3 distinct passage IDs each.
 Compare meaning, not wording. Preserve a supported current description or category. Omit
 restatements, alternate wording, subsets and already known names. For dietary comparisons,
 current_passages identifies the exact source passages already present. If no passage matches
@@ -122,22 +129,25 @@ def _object(**fields):
 
 
 STRING = {"type": "string"}
-IDS = {"type": "array", "items": STRING}
-CLAIM = _object(claim_id=STRING, claim=STRING, passage_ids=IDS)
-CHECK = _object(status={"type": "string", "enum": list(VERDICTS)},
-                evidence_type={"type": "string", "enum": [b for choices in BASES.values() for b in choices]},
-                passage_ids=IDS, explanation=STRING,
-                supported_claims={"type": "array", "items": CLAIM},
-                conflicting_claims={"type": "array", "items": CLAIM},
-                unsupported_claims={"type": "array", "items": STRING})
 
 
-def _schema(fields, suggestion_fields=None):
-    properties = {name: CHECK for name in CHECKS if name in fields}
+def _schema(fields, suggestion_fields=None, *, bounded=True):
+    def array(items, maximum, minimum=0):
+        limits = {"minItems": minimum, "maxItems": maximum} if bounded else {}
+        return {"type": "array", "items": items, **limits}
+
+    ids = array(STRING, CLAIM_LIMIT, 1)
+    claim = _object(claim_id=STRING, claim=STRING, passage_ids=ids)
+    check = _object(status={"type": "string", "enum": list(VERDICTS)},
+                    evidence_type={"type": "string", "enum": [b for choices in BASES.values() for b in choices]},
+                    passage_ids=array(STRING, FIELD_LIMIT), explanation=STRING,
+                    supported_claims=array(claim, 8), conflicting_claims=array(claim, 8),
+                    unsupported_claims=array(STRING, 8))
+    properties = {name: check for name in CHECKS if name in fields}
     if "suggestions" in fields:
         change = _object(field={"type": "string", "enum": sorted(suggestion_fields or LIMITS)},
-                         value=STRING, passage_ids=IDS, relation={"type": "string", "enum": list(RELATIONS)})
-        properties["suggestions"] = {"type": "array", "items": change}
+                         value=STRING, passage_ids=ids, relation={"type": "string", "enum": list(RELATIONS)})
+        properties["suggestions"] = array(change, SUGGESTION_LIMIT)
     return properties
 
 
@@ -149,7 +159,7 @@ class UnsupportedEdit(EvidenceError):
     """A proposed addition without enough evidence. Do not retry a source limitation."""
 
 
-def _resolve(item, source, unknown=False, limit=3):
+def _resolve(item, source, unknown=False, limit=CLAIM_LIMIT):
     ids = item.get("passage_ids")
     if not isinstance(ids, list):
         raise EvidenceError("Missing or malformed passage list.")
@@ -158,7 +168,8 @@ def _resolve(item, source, unknown=False, limit=3):
     if unknown and ids:
         raise EvidenceError("An insufficient-evidence verdict must use an empty passage list.")
     if len(ids) > limit:
-        raise EvidenceError("Too many cited passages.")
+        scope = "field" if limit == FIELD_LIMIT else "claim or suggestion"
+        raise EvidenceError(f"Too many cited passages. Use at most {limit} distinct IDs per {scope}.")
     selected = {}
     for pid in ids:
         if not isinstance(pid, str) or pid not in source["passages"]:
@@ -192,8 +203,10 @@ def _claim_map(item, name, row, source, passages):
                 raise EvidenceError("Use the supplied claim IDs and labels together.")
             seen.append(entry["claim_id"])
             cited = _resolve(entry, source)
-            if not set(cited).issubset(passages):
-                raise EvidenceError("Claim cites a passage outside the field's evidence.")
+            outside = cited.keys() - passages.keys()
+            if outside:
+                raise EvidenceError(f"Claim {entry['claim_id']} cites {', '.join(sorted(outside))} outside the "
+                                    "field's evidence. Include every claim citation in the field list.")
             mapping[entry["claim"]] = list(cited)
     if len(seen) != len(expected) or set(seen) != set(expected):
         raise EvidenceError("Missing, duplicated or invented claim.")
@@ -209,7 +222,7 @@ def _check(item, name, row, source):
     status = item["status"]
     if status not in VERDICTS:
         raise EvidenceError("Invalid validation verdict.")
-    passages = _resolve(item, source, status in ("unknown", "not_applicable"), 8 if name == "description" else 3)
+    passages = _resolve(item, source, status in ("unknown", "not_applicable"), FIELD_LIMIT)
     if status == "not_applicable" and (name in ("name", "relevance") or row.get(name)):
         raise EvidenceError("Only a blank description or category can be skipped.")
     if passages and name in ("description", "category") and _only_metadata(passages):
@@ -321,12 +334,12 @@ def validate(output, row, source, fields=None, previous=None, suggestion_fields=
         if not isinstance(items, list):
             issue("suggestions", "Missing or malformed list of suggestions.")
             items = []
-        if len(items) > 8:
+        if len(items) > SUGGESTION_LIMIT:
             issue("suggestions", "Too many suggested changes.")
         names = library.names(row)
         names.update(library.key(s["value"]) for s in suggestions if s["field"] in ("aliases", "abbreviations"))
         seen = {s["field"] for s in suggestions}
-        for item in items[:8]:
+        for item in items[:SUGGESTION_LIMIT]:
             field = item.get("field") if isinstance(item, dict) else None
             if not isinstance(field, str) or field not in LIMITS:
                 issue("suggestions", "Malformed suggestion or unsupported field.")
@@ -349,7 +362,7 @@ def validate(output, row, source, fields=None, previous=None, suggestion_fields=
                 names.add(library.key(value))
             elif field in seen or value == row.get(field):
                 continue
-            if len(suggestions) < 8:
+            if len(suggestions) < SUGGESTION_LIMIT:
                 suggestions.append(suggestion)
                 seen.add(field)
     if checks.get("relevance", {}).get("status") != "supported":
@@ -475,7 +488,8 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
         if not fields:
             report["problems"] = {}
             break
-        properties = _schema(fields, targets)
+        # Fine-tuned models do not support array length constraints. Always check locally too.
+        properties = _schema(fields, targets, bounded=not model_name.startswith("ft:"))
         if "article_title" in fields:
             properties["article_title"] = {"type": "string", "enum": [""] + source["title_candidates"]}
         try:

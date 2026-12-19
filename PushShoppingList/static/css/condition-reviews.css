@@ -223,14 +223,16 @@
 .hc-library .hc-verdicts [data-state=not_applicable] { color: var(--app-muted); font-weight: 400; }
 .hc-library .hc-finding-details { display: grid; gap: 6px; margin: 4px 0 10px; line-height: 1.45; }
 .hc-library .hc-finding-details strong { color: var(--app-text); }
-.hc-library .hc-claim { display: grid; grid-template-columns: 7.5em minmax(0,1fr) auto; gap: 8px; align-items: baseline; }
+.hc-library .hc-claim { display: grid; grid-template-columns: 9em minmax(0,1fr) auto; gap: 8px; align-items: baseline; }
+.hc-library .hc-claim [data-gap-link] { color: var(--app-primary-hover); font-size: 12px; padding: 4px 8px; min-height: 30px; white-space: normal; }
 .hc-library .hc-claim span::first-letter { text-transform: uppercase; }
 .hc-library .hc-claim small:empty { display: none; }
 .hc-library .hc-claim [data-claim=supported] { color: var(--app-primary-hover); }
 .hc-library .hc-claim [data-claim=indirect] { color: var(--app-warning); }
 .hc-library .hc-claim [data-claim=conflict] { color: var(--app-danger); }
-@container hc-report (max-width: 360px) {
+@container hc-report (max-width: 480px) {
     .hc-library .hc-claim { grid-template-columns: 7.5em minmax(0,1fr); gap: 2px 6px; }
     .hc-library .hc-claim small { grid-column: 2; }
+    .hc-library .hc-claim [data-gap-link] { grid-column: 1/-1; justify-self: start; }
 }
 .hc-library [data-finding] > p { margin: 5px 0 8px; line-height: 1.45; }

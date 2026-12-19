@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from PushShoppingList.services import condition_library as library
 from PushShoppingList.services import health_reference_ai as ai, health_reference_reviews as reviews
 from PushShoppingList.services import health_reference_combined as combined, health_reference_source as source
+from PushShoppingList.services import health_reference_reconciliation as reconciliation
 
 MAX_CANDIDATES = 2
 LIFETIME = 1800
@@ -106,13 +107,68 @@ def _candidate(row, context, report):
                 passages={pid: src["passages"][pid] for pid in sorted(pids)})
 
 
+def _recheck_overflow(row, report):
+    """Recheck a pending v8 suggestion using only independently verified, retained evidence.
+
+    The original diagnostics contain truncated ID lists, never usable as evidence.
+    Leave the discovery event intact. Approval still refetches and compares every passage.
+    """
+    problems = report.get("problems", {})
+    checks = report.get("checks", {})
+    if (report.get("version") != "8" or "validator_revision" in report or not problems
+            or report.get("overall") != "partial" or report.get("content_status") != "partial"
+            or any(d.get("stage") != "validation" for d in report.get("diagnostics", []))
+            or not problems.keys() <= {"relevance", "category"}
+            or any(v != "Too many cited passages." for v in problems.values())
+            or not report.get("accessible") or report.get("truncated")
+            or report.get("reference_id") != library.revision(report.get("destination"))
+            or set(checks) != set(ai.CHECKS) - problems.keys()
+            or any(c["status"] != "supported" for c in checks.values())
+            or checks["name"]["evidence_type"] != "exact_match"):
+        return report
+    page = dict(title=report["article_title"], url=report["destination"],
+                source_hash=report["source_hash"], passages=report["citations"])
+    repaired = dict(checks)
+    diagnostics = list(report["diagnostics"])
+    for field in problems:
+        issues = [d for d in diagnostics if d["field"] == field]
+        if not issues or any(d.get("verdict") != "supported" or d["reason"] != problems[field] for d in issues):
+            return report
+        witness = checks["name" if field == "relevance" else "description"]
+        ids = list(dict.fromkeys(pid for c in witness["supported_claims"] for pid in c["passage_ids"]))
+        if not ids or not set(ids).issubset(witness["passage_ids"]):
+            return report
+        try:
+            passages = ai._resolve(dict(passage_ids=ids), page, limit=ai.FIELD_LIMIT)
+        except ai.EvidenceError:
+            return report
+        if field == "relevance" and not any(p["text"] == page["title"] for p in passages.values()):
+            return report
+        result = ai.evidence.assess(field, "supported", row, passages, page)
+        if result["status"] != "supported" or len(result["supported_claims"]) != 1:
+            return report
+        result["supported_claims"][0]["claim_id"] = ai.evidence.claim_targets(row, field)[0]["claim_id"]
+        repaired[field] = dict(result, passage_ids=ids, unsupported_claim_ids=[])
+        diagnostics.append(dict(stage="comparison", field=field, passage_ids=ids,
+                                reason="Rechecked locally against verified citations from this article."))
+    updated = dict(report, checks=repaired, problems={}, diagnostics=diagnostics, status="ai",
+                   rechecked_fields=sorted(problems),
+                   attention=False, content_status="supported", validator_revision=ai.VALIDATOR_REVISION)
+    updated.pop("error", None)
+    updated["overall"] = reconciliation.overall(updated)
+    updated["summary"] = reconciliation.summary(updated, row["name"])
+    return updated
+
+
 def _pending(db, row, actor, context):
     # A separate condition ID isolates suggestions from saved and draft reviews until approval.
     key = "candidate-" + context["scope"]
     for entry in db.execute("""SELECT * FROM reviews WHERE condition_id=? AND actor=? AND mode='discovery'
                               AND finished>? AND decision IS NULL ORDER BY id DESC LIMIT ?""",
                             (key, actor, time.time() - LIFETIME, MAX_CANDIDATES)):
-        report = dict(json.loads(entry["outcome"]), id=entry["id"])
+        if entry["condition_hash"] != reviews.condition_hash(row):
+            continue
+        report = _recheck_overflow(row, dict(json.loads(entry["outcome"]), id=entry["id"]))
         proposal = _candidate(row, context, report)
         if proposal:
             yield proposal, report
@@ -121,6 +177,7 @@ def _pending(db, row, actor, context):
 def _discover(row, actor, context):
     pages, failures = _search(row, context)
     attempts = reviewed = 0
+    failed_checks = set()
     limit = _preview(context, "discover")["max_sources"]
     for page in pages:
         if reviewed >= limit:
@@ -136,13 +193,14 @@ def _discover(row, actor, context):
         result = reviews.run(proposed, url, actor, mode="discovery", fetched_page=page)
         reviewed += 1
         attempts += result.get("attempts", 0)
-        if result.get("error"):
+        if result.get("error") or result.get("problems"):
             failures += 1
+            failed_checks.update(k for k in result.get("problems", {}) if k in ai.CHECKS)
         # Stop as soon as one candidate supplies all outstanding claims.
         proposal = _candidate(row, context, result)
         if proposal and len(proposal["resolves"]) == len(context["assessment"]["unresolved"]):
             break
-    return dict(failures=failures, attempts=attempts)
+    return dict(failures=failures, attempts=attempts, failed_checks=sorted(failed_checks))
 
 
 def _choose(row, actor, context, payload, accept):
@@ -165,6 +223,9 @@ def _choose(row, actor, context, payload, accept):
         if (page["url"] != url or page["source_hash"] != report["source_hash"]
                 or any(page["passages"].get(pid) != p for pid, p in report["citations"].items())):
             raise ValueError("The suggested article changed. Dismiss this suggestion and search again.")
+        if report.get("rechecked_fields"):
+            # An incomplete relevance check previously skipped aliases and abbreviations.
+            reconciliation.reconcile(row, url, page, report)
     with reviews.database() as db:
         db.execute("BEGIN IMMEDIATE")
         if (_context(db, row, actor)["scope"] != context["scope"]
@@ -182,8 +243,9 @@ def _choose(row, actor, context, payload, accept):
             # Copy the checked outcome with original timestamp and provenance. Keep metadata as proposals.
             db.execute("""INSERT INTO reviews
                 (condition_id,url,condition_hash,snapshot,actor,mode,started,finished,outcome,job)
-                SELECT ?,url,condition_hash,snapshot,actor,'approved',started,finished,outcome,?
-                FROM reviews WHERE id=?""", (row["id"], str(proposal["id"]), proposal["id"]))
+                SELECT ?,url,condition_hash,snapshot,actor,'approved',started,finished,?,?
+                FROM reviews WHERE id=?""", (row["id"], json.dumps({k: v for k, v in report.items() if k != "id"}),
+                                             str(proposal["id"]), proposal["id"]))
     return dict(url=url, added=accept)
 
 
@@ -214,7 +276,7 @@ def handle(action, payload, actor):
         raise ValueError("Unknown action.")
     attempts = failures = reused = 0
     for src in assessment["sources"]:
-        current = src["state"] == "current" and src["model"] == context["model"]
+        current = src["state"] == "current" and src["model"] == context["model"] and not src["needs_recheck"]
         result = reviews.run(row, src["url"], actor, mode="compare" if current else "revalidate",
                              previous_hash=src.get("source_hash"), retry_failed=True)
         attempts += result.get("attempts", 0)
