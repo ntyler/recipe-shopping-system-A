@@ -53,7 +53,7 @@ def snapshot(row, url):
     return library.revision([condition_hash(row), url, {k: v for k, v in metadata.items() if v}])
 
 
-def draft(payload, actor):
+def draft(payload, actor, require_url=True):
     rows, guide_kinds = library.records_with_guide_kinds()
     if library.revision(rows) != payload.get("revision"):
         raise library.StaleLibrary
@@ -71,7 +71,7 @@ def draft(payload, actor):
             raise ValueError("Reopen the new condition and retry.")
         row["id"] = "draft-" + library.revision([actor, key])
     url = payload.get("url")
-    if url not in row["references"]:
+    if require_url and url not in row["references"]:
         raise ValueError("Choose a reference from this condition.")
     return row, url
 
@@ -100,9 +100,10 @@ def _start(row, url, actor, mode, job):
             raise ValueError("This reference is already being reviewed.") from None
 
 
-def run(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None, retry_failed=False):
+def run(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None, retry_failed=False,
+        fetched_page=None):
     # The synchronous API, background jobs and streaming UI use one review pipeline.
-    for report in steps(row, url, actor, mode, job, reserve, previous_hash, retry_failed):
+    for report in steps(row, url, actor, mode, job, reserve, previous_hash, retry_failed, fetched_page):
         if report["status"] != "pending":
             return report
 
@@ -138,21 +139,23 @@ def _decisions(db, row, url, page):
         if event.get("source_hash") and event["source_hash"] != page["source_hash"]:
             break
         decision = event.get("decision")
-        if (decision and event.get("version") in ("4", "5", "6", ai.VERSION)
+        if (decision and event.get("version") in ("4", "5", "6", "7", ai.VERSION)
                 and event.get("source_hash") == page["source_hash"]
                 and decision.get("context") == reconciliation.context(row)):
             changes.extend(decision.get("changes", []))
     return changes
 
 
-def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None, retry_failed=False):
+def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=None, retry_failed=False,
+          fetched_page=None):
     rid = _start(row, url, actor, mode, job)
     retry_failed = retry_failed or mode == "retry_content"
     result = dict(status="unavailable", version=ai.VERSION, accessible=False, source_status="unavailable",
                   metadata_status="unable", content_status="skipped", attempts=0, diagnostics=[])
     try:
-        page = source.fetch(url)
+        page = fetched_page if fetched_page is not None else source.fetch(url)
         result.update(accessible=True, source_status="accessible", destination=page["url"],
+                      reference_id=library.revision(page["url"]), article_title=page["title"],
                       source_date=page["source_date"], publisher=page["publisher"],
                       passage_count=len(page["passages"]), truncated=page["truncated"], source_hash=page["source_hash"])
         with database() as db:
@@ -205,6 +208,9 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                 result["model"] = ai.model()
                 budget = (lambda inputs, outputs: reserve(rid, result["model"], inputs, outputs)) if reserve else None
                 report = ai.review(row, page, actor, result["model"], budget, previous=retry, info=info)
+                for claim in report.get("checks", {}).get("description", {}).get("supported_claims", []):
+                    for item in claim.get("duration_evidence", []):
+                        item.update(reference_id=result["reference_id"], source_hash=page["source_hash"])
                 if mode != "content":
                     result.update(source.metadata(page, info))
                 report["suggestions"] = result["suggestions"] + [

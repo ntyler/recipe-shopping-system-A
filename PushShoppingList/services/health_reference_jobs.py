@@ -8,6 +8,7 @@ from uuid import uuid4
 from PushShoppingList.services import condition_library as library, health_reference_ai as ai
 from PushShoppingList.services import health_reference_reviews as reviews, user_account_service as accounts
 from PushShoppingList.services import health_reference_monitor as monitor
+from PushShoppingList.services import health_reference_combined as combined
 
 LOG = logging.getLogger(__name__)
 ACTIVE = ("running", "stopping")
@@ -15,6 +16,10 @@ ACTIVE = ("running", "stopping")
 
 def statuses(rows=None):
     return reviews.summaries(rows if rows is not None else library.records(), monitor.settings()["review_days"])
+
+
+def catalog(rows):
+    return dict(reviews=statuses(rows), combined=combined.summaries(rows))
 
 
 def plan(payload):
@@ -153,5 +158,6 @@ def handle(action, payload, actor):
     if action in ("progress", "cancel"):
         return dict(batch=progress(payload.get("job"), cancel=action == "cancel"))
     if action == "statuses":
-        return dict(statuses=statuses())
+        result = catalog(library.records())
+        return dict(statuses=result["reviews"], combined=result["combined"])
     raise ValueError("Unknown reference review action.")

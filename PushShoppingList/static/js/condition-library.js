@@ -15,8 +15,13 @@
     const compare = (a,b) => a.name.localeCompare(b.name, undefined, {sensitivity:"base"});
     const existing = id => data.records.find(row=>row.id===id);
     const reviewEntries=row=>Object.values(data.reviews[row.id] || {});
-    const matchesReview=(row,code)=>reviewEntries(row).some(entry=>entry.flags.includes(code));
+    const matchesReview=(row,code)=>Object.hasOwn(combinedLabels,code) ? data.combined?.[row.id]===code :
+        reviewEntries(row).some(entry=>entry.flags.includes(code));
     function reviewLabel(row) {
+        const state=data.combined?.[row.id];
+        if (state && state!=="none") return '<button type="button" class="hc-review-label" data-open-combined data-state="'+
+            attr(state)+'" aria-label="Combined assessment for '+attr(row.name)+' · '+attr(combinedLabels[state])+'">'+
+            esc(combinedLabels[state])+'</button>';
         const names={broken:"Broken link",partial:"Partially reviewed",attention:"Needs review",overdue:"Review overdue",none:"Not reviewed",
             metadata_ready:"Metadata ready",ai:"Reviewed by AI",admin:"Admin reviewed"};
         const entries=reviewEntries(row);
@@ -32,9 +37,10 @@
     }
     async function refreshReviews() {
         try {
-            const {statuses}=await healthReviewRequest("statuses");
+            const {statuses,combined}=await healthReviewRequest("statuses");
             if (!statuses) throw new Error("Review status unavailable.");
             data.reviews=statuses;
+            data.combined=combined;
             if (field("review").value && !find('dialog[open]') && !busy && !dirty() && !popupAnchor &&
                 !body.contains(document.activeElement) && !namesPanel.matches(":popover-open")) render();
             else for (const row of body.rows) {
@@ -623,7 +629,7 @@
         reviews.load();
         fitViewport();
         inside(".hc-details").scrollTop=0;
-        const focus=info.open?info.querySelector("summary"):activeTab==="sources"?url:detail("name");
+        const focus=section==="combined"?inside("[data-combined]"):info.open?info.querySelector("summary"):activeTab==="sources"?url:detail("name");
         focus.focus({preventScroll:true});
         (info.open?info:focus).scrollIntoView({block:"nearest"});
     }
@@ -846,7 +852,8 @@
             more.querySelector("[data-availability-help]").hidden=!original || !dirty();
             showPopup(more,button);
             more.querySelector("button").focus({preventScroll:true});
-        } else if (button.dataset.details) openDetails(button.dataset.details);
+        } else if (button.hasAttribute("data-open-combined")) openDetails("combined");
+        else if (button.dataset.details) openDetails(button.dataset.details);
         else if (button.hasAttribute("data-new-ref")) openDetails("new-ref");
         else if (group) editTag(button,group);
     };

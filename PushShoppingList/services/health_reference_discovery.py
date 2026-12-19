@@ -1,0 +1,223 @@
+"""Administrator-initiated discovery and revalidation. Candidates never edit a library row."""
+import json
+import os
+import re
+import time
+from urllib.parse import urlsplit
+
+from PushShoppingList.services import condition_library as library
+from PushShoppingList.services import health_reference_ai as ai, health_reference_reviews as reviews
+from PushShoppingList.services import health_reference_combined as combined, health_reference_source as source
+
+MAX_CANDIDATES = 2
+LIFETIME = 1800
+
+
+def _configured(key, limit):
+    values = re.split(r"[,\s]+", os.environ.get(key, "").strip())
+    accepted = []
+    for value in values:
+        try:
+            accepted.append(library._url(value))
+        except ValueError:
+            continue
+    return list(dict.fromkeys(accepted))[:limit]
+
+
+def _context(db, row, actor):
+    assessment = combined.assess(db, row)
+    urls = _configured("HEALTH_REFERENCE_DISCOVERY_URLS", 100)
+    indexes = _configured("HEALTH_REFERENCE_DISCOVERY_INDEXES", 2)
+    model = ai.model()
+    scope = library.revision([actor, row["id"], reviews.condition_hash(row), ai.VERSION, model, urls, indexes,
+                              [(s.get("review_id", s["event_id"]), reviews.snapshot(row, s["url"]))
+                               for s in assessment["sources"]]])
+    return dict(assessment=assessment, scope=scope, urls=urls, indexes=indexes, model=model)
+
+
+def _preview(context, action):
+    assessment = context["assessment"]
+    model = context["model"]
+    # A current source is fetched again and incurs AI cost only if it changed.
+    count = (min(MAX_CANDIDATES, 6 - len(assessment["sources"]),
+                 MAX_CANDIDATES if context["indexes"] else len(context["urls"])) if action == "discover"
+             else len(assessment["sources"]))
+    estimate = ai.estimate(model)
+    return dict(max_sources=count, max_calls=count * 2, model=model,
+                cost=round(estimate * count, 4) if estimate is not None else None,
+                token=library.revision([context["scope"], action, count, estimate]))
+
+
+def _search(row, context):
+    assessment = context["assessment"]
+    excluded = set(row["references"]) | {s.get("destination") for s in assessment["sources"]}
+    pool = dict.fromkeys(context["urls"], "")
+    failures = 0
+    for index in context["indexes"]:
+        try:
+            pool.update(source.fetch(index, include_links=True)["links"])
+        except source.ReviewError:
+            failures += 1
+    terms = " ".join([row["name"], *row["aliases"], *row["abbreviations"]])
+    keywords = set(re.findall(r"\w+", terms.lower())) - {"and", "of", "the", "disease", "disorder", "syndrome"}
+    missing = {w.lower() for c in assessment["unresolved"] for w in re.findall(r"\w+", c["claim"])}
+
+    def score(url):
+        words = set(re.findall(r"\w+", (urlsplit(url).path + " " + pool[url]).lower()))
+        return len(keywords & words) * 3 + len(missing & words) + int(url in context["urls"])
+
+    eligible = [url for url in pool if url not in excluded and score(url)]
+    pages = []
+    for url in sorted(eligible, key=score, reverse=True)[:5]:
+        try:
+            page = source.fetch(url)
+        except source.ReviewError:
+            failures += 1
+            continue
+        if page["url"] in excluded or not page["title"] or page["truncated"]:
+            continue
+        excluded.add(page["url"])
+        # Search results, anchors and snippets never count as evidence. Rank actual pages.
+        if not ai.evidence._named(page["text"], row):
+            continue
+        rank = score(url) + 20 * bool(ai.evidence.duration_candidates(row, page["passages"], page))
+        pages.append((rank, page))
+    return [page for _, page in sorted(pages, key=lambda item: -item[0])], failures
+
+
+def _candidate(row, context, report):
+    if (not report.get("article_title") or report.get("error") or report.get("problems")
+            or report.get("version") != ai.VERSION or report.get("model") != context["model"]
+            or report.get("truncated") or report.get("overall") == "conflict"):
+        return None
+    # Apply the same compatibility and passage checks as an attached reference.
+    src = dict(passages={})
+    fields = combined.targets(row)
+    combined.include(row, report, fields, src)
+    gaps = context["assessment"]["unresolved"]
+    resolved = [g for g in gaps if any(c["claim_id"] == g["claim_id"] and c["support"]
+                                      for c in fields[g["field"]])]
+    if not resolved or not fields["relevance"][0]["support"]:
+        return None
+    pids = {pid for g in resolved for c in fields[g["field"]] if c["claim_id"] == g["claim_id"]
+            for link in c["support"] for pid in link["passage_ids"]}
+    return dict(id=report["id"], url=report["destination"], title=report["article_title"],
+                publisher=report["publisher"], source_date=report["source_date"], resolves=resolved,
+                passages={pid: src["passages"][pid] for pid in sorted(pids)})
+
+
+def _pending(db, row, actor, context):
+    # A separate condition ID isolates suggestions from saved and draft reviews until approval.
+    key = "candidate-" + context["scope"]
+    for entry in db.execute("""SELECT * FROM reviews WHERE condition_id=? AND actor=? AND mode='discovery'
+                              AND finished>? AND decision IS NULL ORDER BY id DESC LIMIT ?""",
+                            (key, actor, time.time() - LIFETIME, MAX_CANDIDATES)):
+        report = dict(json.loads(entry["outcome"]), id=entry["id"])
+        proposal = _candidate(row, context, report)
+        if proposal:
+            yield proposal, report
+
+
+def _discover(row, actor, context):
+    pages, failures = _search(row, context)
+    attempts = reviewed = 0
+    limit = _preview(context, "discover")["max_sources"]
+    for page in pages:
+        if reviewed >= limit:
+            break
+        url = page["url"]
+        proposed = dict(row, id="candidate-" + context["scope"], references=[url], reference_details={})
+        # Respect dismissals and avoid paying again for the same unhelpful article.
+        with reviews.database() as db:
+            previous = next(reviews.events(db, proposed, url, 1), None)
+        if (previous and previous["time"] > time.time() - LIFETIME and not previous.get("error")
+                and previous.get("source_hash") == page["source_hash"]):
+            continue
+        result = reviews.run(proposed, url, actor, mode="discovery", fetched_page=page)
+        reviewed += 1
+        attempts += result.get("attempts", 0)
+        if result.get("error"):
+            failures += 1
+        # Stop as soon as one candidate supplies all outstanding claims.
+        proposal = _candidate(row, context, result)
+        if proposal and len(proposal["resolves"]) == len(context["assessment"]["unresolved"]):
+            break
+    return dict(failures=failures, attempts=attempts)
+
+
+def _choose(row, actor, context, payload, accept):
+    if type(payload.get("id")) is not int:
+        raise ValueError("Choose a current suggestion.")
+    with reviews.database() as db:
+        selected = next(((p, r) for p, r in _pending(db, row, actor, context)
+                         if p["id"] == payload.get("id")), None)
+    if not selected:
+        raise library.StaleLibrary
+    proposal, report = selected
+    url = proposal["url"]
+    if accept:
+        if len(row["references"]) >= 6 or url in row["references"]:
+            raise ValueError("Check the reference limit and remove duplicates.")
+        try:
+            page = source.fetch(url)
+        except source.ReviewError as exc:
+            raise ValueError("Unable to recheck this source. " + str(exc)) from None
+        if (page["url"] != url or page["source_hash"] != report["source_hash"]
+                or any(page["passages"].get(pid) != p for pid, p in report["citations"].items())):
+            raise ValueError("The suggested article changed. Dismiss this suggestion and search again.")
+    with reviews.database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if (_context(db, row, actor)["scope"] != context["scope"]
+                or library.revision(library.records()) != payload["revision"]):
+            raise library.StaleLibrary
+        decision = dict(actor=actor, at=reviews.timestamp(time.time()), proposal="added_to_draft" if accept else "dismissed")
+        if not db.execute("""UPDATE reviews SET decision=? WHERE id=? AND actor=? AND decision IS NULL
+                             AND finished>?""", (json.dumps(decision), proposal["id"], actor,
+                                                 time.time() - LIFETIME)).rowcount:
+            raise library.StaleLibrary
+        if accept:
+            if db.execute("SELECT 1 FROM reviews WHERE condition_id=? AND url=? AND (finished IS NULL OR id>?)",
+                          (row["id"], url, proposal["id"])).fetchone():
+                raise library.StaleLibrary
+            # Copy the checked outcome with original timestamp and provenance. Keep metadata as proposals.
+            db.execute("""INSERT INTO reviews
+                (condition_id,url,condition_hash,snapshot,actor,mode,started,finished,outcome,job)
+                SELECT ?,url,condition_hash,snapshot,actor,'approved',started,finished,outcome,?
+                FROM reviews WHERE id=?""", (row["id"], str(proposal["id"]), proposal["id"]))
+    return dict(url=url, added=accept)
+
+
+def handle(action, payload, actor):
+    row, _ = reviews.draft(payload, actor, require_url=False)
+    with reviews.database() as db:
+        context = _context(db, row, actor)
+        pending = [p for p, _ in _pending(db, row, actor, context)]
+    assessment = context["assessment"]
+    if action == "combined":
+        return dict(assessment=assessment, proposals=pending,
+                    configured=bool(context["urls"] or context["indexes"]),
+                    previews={mode: _preview(context, mode) for mode in ("discover", "revalidate")})
+    if action in ("add_candidate", "dismiss_candidate"):
+        return _choose(row, actor, context, payload, action == "add_candidate")
+    if payload.get("token") != _preview(context, action)["token"]:
+        raise ValueError("The condition or review changed. Refresh the assessment before continuing.")
+    if action == "discover":
+        if not context["urls"] and not context["indexes"]:
+            raise ValueError("Reference search is not configured. Add a trusted reference manually.")
+        if (not assessment["unresolved"] or assessment["overall"] not in ("partial", "insufficient")
+                or len(row["references"]) >= 6):
+            raise ValueError("Search requires an unresolved claim and an available reference slot.")
+        if pending:
+            return dict(failures=0, attempts=0)
+        return _discover(row, actor, context)
+    if action != "revalidate":
+        raise ValueError("Unknown action.")
+    attempts = failures = reused = 0
+    for src in assessment["sources"]:
+        current = src["state"] == "current" and src["model"] == context["model"]
+        result = reviews.run(row, src["url"], actor, mode="compare" if current else "revalidate",
+                             previous_hash=src.get("source_hash"), retry_failed=True)
+        attempts += result.get("attempts", 0)
+        reused += int(result["status"] == "checked")
+        failures += int(bool(result.get("error")))
+    return dict(attempts=attempts, reused=reused, failures=failures)

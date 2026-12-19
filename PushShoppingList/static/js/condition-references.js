@@ -203,5 +203,5 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
         tools();
     };
     add.onclick=addCard;
-    return {load,collect,expand,cards,read,proposalError};
+    return {load,collect,expand,cards,read,proposalError,append};
 }

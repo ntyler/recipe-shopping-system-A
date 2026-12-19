@@ -42,6 +42,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         unverified:"Check incomplete",skipped:"Not evaluated"};
     const limits={title:160,publisher:100,source_date:10,notes:400,dietary:400,description:240,aliases:80,abbreviations:80,category:60};
     const state=new WeakMap();
+    const combined=createCombinedReview(dialog,{refs,current,data,refresh,request,checks,update});
     const currentValue=(card,field)=>refs.read(card)[field] ?? current()[field];
     const signature=card=>{
         const row=current();
@@ -52,7 +53,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
     const options=card=>({record:current(),revision:data.revision,url:refs.read(card).url,draft_key:current().draftKey});
     const time=at=>new Date(at).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
     function update() {
-        let busy=false;
+        let busy=combined.running();
         for (const card of refs.cards()) {
             const item=state.get(card);
             const stale=item && item.key!==signature(card);
@@ -63,9 +64,10 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             }
             const running=!!item?.busy;
             busy ||= running;
-            card.querySelector("[data-review-one]").disabled=running || !refs.read(card).url;
+            card.querySelector("[data-review-one]").disabled=running || combined.running() || !refs.read(card).url;
         }
         all.disabled=busy || !refs.cards().length;
+        combined.sync(busy);
     }
     const metadataFields=["title","publisher","source_date"];
     const contentLabels={supported:"Verified",partial:"Partially verified",failed:"Check incomplete",
@@ -90,6 +92,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         const supported=check.supported_claims || [], gaps=check.unsupported_claims || [];
         const conflicts=check.conflicting_claims || [];
         const total=supported.length+gaps.length+conflicts.length;
+        const durations=supported.flatMap(c=>c.duration_evidence || []);
         const claimRow=(state,label,claim,ids=[])=>`<div class="hc-claim"><strong data-claim="${state}">${label}</strong>
             <span>${esc(claim)}</span><small>${esc(ids.join(", "))}</small></div>`;
         return `<div class="hc-finding-details">
@@ -97,6 +100,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             ${total>1 && check.status==="supported" ? `<strong>All ${total} claims are supported.</strong>`
                 : check.explanation?`<div>${esc(check.explanation)}</div>`:""}
             ${total>1?supported.map(c=>claimRow("supported","✓ Supported",c.claim,c.passage_ids)).join(""):""}
+            ${durations.map(d=>`<small>Duration · ${esc(d.finding)} · ${esc(d.original)} (${esc(d.passage_ids.join(", "))})</small>`).join("")}
             ${conflicts.map(c=>claimRow("conflict","× Conflicting",c.claim,c.passage_ids)).join("")}
             ${gaps.map(c=>claimRow("indirect","Unconfirmed",c)).join("")}
             ${check.recommended_action?`<div><strong>Next step</strong> · ${esc(check.recommended_action)}</div>`:""}
@@ -423,6 +427,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             if (!valid(card) || item.key!==signature(card) || state.get(card)!==item || item.stale) return;
             Object.assign(item,response);
             paint(card);
+            if (action!=="details") combined.load();
             return true;
         } catch(error) {
             if (valid(card) && !item.stale) report(card).textContent=error.message;
@@ -510,7 +515,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
             selection(card);
             return;
         }
-        if (state.get(card)?.busy) return;
+        if (state.get(card)?.busy || combined.running()) return;
         if (button.matches("[data-toggle-evidence]")) {
             const findings=[...card.querySelectorAll(".hc-verdicts > details")];
             const open=findings.some(el=>!el.open);
@@ -547,6 +552,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags}) {
         }
     });
     return {refresh:update,load() {
+        combined.reset();
         for (const card of refs.cards()) {
             if (current().id && refs.read(card).url && !dialog.querySelector("[role=alert]").textContent) request(card,"details");
         }

@@ -220,6 +220,7 @@ from PushShoppingList.services.user_account_service import is_admin_user
 from PushShoppingList.services import condition_library
 from PushShoppingList.services import health_reference_reviews as reference_reviews
 from PushShoppingList.services import health_reference_jobs as reference_jobs
+from PushShoppingList.services import health_reference_discovery as reference_discovery
 from PushShoppingList.services.user_account_service import load_users
 from PushShoppingList.services.user_account_service import public_two_factor_recovery_user
 from PushShoppingList.services.user_account_service import user_display_name
@@ -1804,7 +1805,9 @@ def health_reference_review():
         abort(400)
     action = payload.get("action")
     try:
-        if action in ("review", "decision", "details"):
+        if action in ("combined", "discover", "add_candidate", "dismiss_candidate", "revalidate"):
+            result = reference_discovery.handle(action, payload, actor)
+        elif action in ("review", "decision", "details"):
             row, url = reference_reviews.draft(payload, actor)
             if action == "review":
                 if payload.get("stream") is True:
@@ -1849,11 +1852,12 @@ def master_health_conditions():
         categories_js=static_asset_version("js/condition-categories.js"),
         references_js=static_asset_version("js/condition-references.js"),
         reviews_js=static_asset_version("js/condition-reviews.js"),
+        combined_js=static_asset_version("js/condition-combined.js"),
         batch_js=static_asset_version("js/condition-review-batch.js"),
         reviews_css=static_asset_version("css/condition-reviews.css"),
         alias_js=static_asset_version("js/master-data-alias-editor.js"),
         picker_js=static_asset_version("js/condition-picker.js"),
-        library=dict(records=list(rows.values()), reviews=reference_jobs.statuses(rows), selected=selected, **catalog),
+        library=dict(records=list(rows.values()), selected=selected, **reference_jobs.catalog(rows), **catalog),
     ))
     response.cache_control.no_store = True
     return response

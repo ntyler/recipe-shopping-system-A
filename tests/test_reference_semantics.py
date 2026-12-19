@@ -75,7 +75,7 @@ def test_impaired_function_and_targeted_classification(admin, kidney):
     revision = library.revision(library.records())
     reservations = []
     result = reviews.run(row, url, "user-a", reserve=lambda *args: reservations.append(args))
-    assert result["version"] == "7" and result["attempts"] == len(reservations) == 2
+    assert result["version"] == "8" and result["attempts"] == len(reservations) == 2
     assert result["overall"] == "partial" and not result["problems"] and not result.get("error")
     assert result["summary"]["technical"] == 0 and result["summary"]["core"]["supported"] == 3
     checks = result["checks"]

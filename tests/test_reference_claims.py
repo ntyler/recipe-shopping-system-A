@@ -66,7 +66,7 @@ def test_original_description_against_p004(admin, celiac, uncertain):
     payload, state = celiac
     state["uncertain"] = uncertain
     result = admin.post(POST, json=dict(payload, action="review")).json["result"]
-    assert result["version"] == "7" and result["overall"] == "verified"
+    assert result["version"] == "8" and result["overall"] == "verified"
     assert result["attempts"] == len(state["requests"]) == 1 + int(uncertain)
     if uncertain:
         second = state["requests"][1]

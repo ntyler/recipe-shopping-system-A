@@ -104,7 +104,8 @@ def test_manual_review_dates_evidence_decisions_and_permissions(admin):
     assert result["reference_details"][payload["url"]]["reviewed_at"] is None
     sign_in(admin, "user-b")
     assert "private notes" not in admin.get(API).text
-    for action in ("review", "decision", "details", "start", "monitor", "cancel", "progress"):
+    for action in ("review", "decision", "details", "start", "monitor", "cancel", "progress",
+                   "combined", "discover", "add_candidate", "dismiss_candidate", "revalidate"):
         assert admin.post(POST, json=dict(payload, action=action)).status_code == 403
 
 
@@ -663,7 +664,7 @@ def test_stale_source_rejected_even_when_last_event_was_link_only(admin, monkeyp
     assert admin.post(POST, json=dict(action, accepted=[])).status_code == 409
 
 
-@pytest.mark.parametrize("version", ["1", "2", "3", "4", "5", "6"])
+@pytest.mark.parametrize("version", ["1", "2", "3", "4", "5", "6", "7"])
 def test_legacy_review_remains_readable_without_migrating_history(admin, version):
     payload = example()
     row, url = payload["record"], payload["url"]
@@ -676,7 +677,7 @@ def test_legacy_review_remains_readable_without_migrating_history(admin, version
     info = admin.post(POST, json=dict(payload, action="details")).json
     assert info["result"]["stale"] and info["history"][0]["checks"] == legacy["checks"]
     current = admin.post(POST, json=dict(payload, action="review")).json
-    assert current["result"]["version"] == "7" and current["history"][1]["version"] == version
+    assert current["result"]["version"] == "8" and current["history"][1]["version"] == version
     assert current["history"][1]["checks"] == legacy["checks"]
 
 

@@ -14,7 +14,7 @@ from PushShoppingList.services.health_reference_source import HEADINGS, REVIEWED
 
 MODEL_KEY = "OPENAI_HEALTH_REFERENCE_MODEL"
 FEATURE = "health-reference-review"
-VERSION = "7"
+VERSION = "8"
 PUBLIC = ("name", "kind", "description", "category", "aliases", "abbreviations")
 LIMITS = {"aliases": 80, "abbreviations": 80, "description": 240, "category": 60, "notes": 400, "dietary": 400}
 CHECKS = ("relevance", "name", "description", "category")
@@ -62,6 +62,13 @@ not_applicable. No heading alone can prove a description, category or educationa
   An allergen list alone provides indirect context. Cite list introductions with relevant items.
 - description: every material part must be grounded. Cite multiple passages where needed.
   Check duration separately from a condition label. Do not infer duration from the name alone.
+  Quantitative persistence of the same finding can establish lasting or persistent impairment.
+  Inspect duration_candidates when present. Independently check the subject, finding, comparator,
+  unit, and scope. Cite both the diagnostic introduction AND the applicable list or table items
+  for that claim. Never treat a treatment period, study length, follow-up interval, patient age
+  or another condition as its duration. Preserve explicit thresholds and population qualifiers.
+  A passage may support a claim even if the article lacks evidence for other claims. Return
+  those supported claims and their citations under indirect. Never invent a missing detail.
 - category: look for an explicit relationship with an organ, body system, disease family or
   classification. The administrative label need not appear verbatim. Risk factors, complications,
   incidental mentions, navigation and unrelated topics cannot establish membership.
@@ -431,6 +438,9 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
             "claim_targets": {field: evidence.claim_targets(row, field) for field in CHECKS},
             "passages": [{"id": pid, "type": p["kind"], "section": p["section"], "text": p["text"]}
                          for pid, p in source["passages"].items()]}
+    durations = evidence.duration_candidates(row, source["passages"], source)
+    if durations:
+        data["duration_candidates"] = durations[:12]
     # Never transmit private reference details or notes. Only refer to already supplied text.
     info = info or {}
     data["current_passages"] = {"dietary": matching_passages(info.get("dietary"), source)}

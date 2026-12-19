@@ -82,7 +82,7 @@ def _request(url, deadline):
         conn.close()
 
 
-def fetch(url):
+def fetch(url, include_links=False):
     deadline = time.monotonic() + 20
     seen = set()
     try:
@@ -93,7 +93,10 @@ def fetch(url):
             seen.add(url)
             url, body = _request(url, deadline)
             if body is not None:
-                return extract(url, body)
+                page = extract(url, body)
+                if include_links:
+                    page["links"] = _index_links(url, body)
+                return page
     except ReviewError:
         raise
     except (socket.timeout, TimeoutError):
@@ -103,6 +106,31 @@ def fetch(url):
     except (OSError, http.client.HTTPException):
         raise ReviewError("Could not securely reach the source. Check its address and retry.") from None
     raise ReviewError("Too many redirects or a slow source. Use a direct reference link.")
+
+
+def _soup(body):
+    # Charset guessing on short UTF-8 documents can corrupt mathematical comparators.
+    if isinstance(body, bytes):
+        try:
+            body = body.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            pass
+    return BeautifulSoup(body, "html.parser")
+
+
+def _index_links(url, body):
+    """Only retain ordinary article links from an explicitly configured publisher index."""
+    soup = _soup(body)
+    main = soup.find("main") or soup.find("article") or soup
+    links = {}
+    for anchor in main.find_all("a", href=True, limit=1200):
+        try:
+            target = library._url(urljoin(url, anchor["href"].split("#")[0]))
+        except ValueError:
+            continue
+        if target != url:
+            links[target] = anchor.get_text(" ", strip=True)[:200]
+    return links
 
 
 FIELDS = {"title": 160, "publisher": 100, "source_date": 10}
@@ -267,13 +295,13 @@ def _blocks(main):
         block = node.find_parent(BLOCKS) or main
         if owner is not block:
             if owner is not None and parts:
-                yield owner.name, "".join(parts)
+                yield owner, "".join(parts)
             owner, parts = block, []
         if block.name == "tr" and parts:
             parts.append(" ")
         parts.append(str(node))
     if parts:
-        yield owner.name if owner else "p", "".join(parts)
+        yield owner, "".join(parts)
 
 
 def _chunks(text):
@@ -296,7 +324,18 @@ def _passages(main, title):
         records.append(dict(text=title, section="", kind="title"))
         used = len(title) + 1
     truncated = False
-    for kind, block in _blocks(main):
+    positions = {}
+    for owner, block in _blocks(main):
+        kind = owner.name or "p"
+        # Only an actual preceding sibling can introduce these list or table rows.
+        # Position links are part of the document fingerprint.
+        context = {}
+        if kind in ("li", "tr"):
+            group = owner.find_parent(["ul", "ol", "table"])
+            if group:
+                intro = group.find_previous_sibling()
+                if intro and id(intro) in positions and intro.name in ("p", "div", "section"):
+                    context["introduced_by"] = positions[id(intro)]
         for line in re.split(r"\n\s*\n", block):
             text = " ".join(line.split())
             if not text or (records and records[-1]["kind"] == "title" and text == title):
@@ -309,7 +348,8 @@ def _passages(main, title):
                 if len(part) > 2000:
                     truncated = True
                     continue
-                records.append(dict(text=part, section="" if heading else section, kind=kind))
+                records.append(dict(text=part, section="" if heading else section, kind=kind, **context))
+                positions[id(owner)] = f"P{len(records):03d}"
                 used += len(part) + 1
             if heading:
                 section = text[:160]
@@ -317,7 +357,7 @@ def _passages(main, title):
 
 
 def extract(url, body):
-    soup = BeautifulSoup(body, "html.parser")
+    soup = _soup(body)
     structured = list(_structured(soup))
     for node in soup.select("script,style,noscript,svg,input,textarea,button,nav,aside,template,[hidden],[aria-hidden=true],"
                             "[role=navigation],.breadcrumb,.breadcrumbs,.dk-breadcrumbs,.dk-language-dropdown"):

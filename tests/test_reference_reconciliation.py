@@ -116,7 +116,7 @@ def test_old_decision_retained_without_reusing_its_checks(admin, audit, version)
         previous["checks"]["description"] = {"status": "unknown", "passage_ids": []}
         db.execute("UPDATE reviews SET outcome=? WHERE id=?", (json.dumps(previous), result["id"]))
     current = review(admin, payload)
-    assert len(state["calls"]) == 2 and current["version"] == "7"
+    assert len(state["calls"]) == 2 and current["version"] == "8"
     assert current["checks"]["description"]["status"] == "supported"
     assert current["handled"] == ["dietary"] and not current["suggestions"]
     assert review(admin, payload, fresh=True)["suggestions"][0]["value"] == SECOND

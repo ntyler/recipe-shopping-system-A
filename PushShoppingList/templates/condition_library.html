@@ -37,6 +37,11 @@
             </select></label>
             <label>Review status<select name="review">
                 <option value="">All Review Statuses</option>
+                <option value="verified">Verified</option>
+                <option value="conflict">Conflicting Information</option>
+                <option value="stale">Review Out of Date</option>
+                <option value="insufficient">Insufficient Evidence</option>
+                <option value="technical">Check Incomplete</option>
                 <option value="none">Not Reviewed</option>
                 <option value="ai">Reviewed by AI</option>
                 <option value="admin">Administrator Reviewed</option>
@@ -150,6 +155,7 @@
 <script src="{{ url_for('static', filename='js/master-data-dropdown.js', v=dropdown_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-categories.js', v=categories_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-reviews.js', v=reviews_js) }}"></script>
+<script src="{{ url_for('static', filename='js/condition-combined.js', v=combined_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-review-batch.js', v=batch_js) }}"></script>
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-picker.js', v=picker_js) }}"></script>

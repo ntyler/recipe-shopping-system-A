@@ -52,7 +52,7 @@ def broad(admin, monkeypatch):
 def test_broad_reference_and_recheck(admin, broad):
     payload, state = broad
     report = admin.post(POST, json=dict(payload, action="review")).json["result"]
-    assert report["version"] == "7" and report["overall"] == "partial"
+    assert report["version"] == "8" and report["overall"] == "partial"
     assert report["attempts"] == 1 and not report["problems"] and not report["diagnostics"]
     assert report["summary"]["technical"] == 0
     assert report["summary"]["metadata_available"] == 2
