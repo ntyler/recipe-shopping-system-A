@@ -1,8 +1,9 @@
 // Only published records contribute to the dashboard. Queue approval creates a draft.
-function createGapQueue(page, data, filterLibrary, openRow) {
+function createGapQueue(page, data, filterLibrary, openRow, saveDrafts) {
     const find=s=>page.querySelector(s), dlg=find(".hc-queue"), esc=escapeHtml, attr=escapeAttribute;
     const button=find("[data-queue]"), list=find("[data-queue-items]"), message=find("[data-queue-message]");
     const approve=find("[data-approve]"), acceptAll=find("[data-accept-all]"), filter=find("[data-queue-filter]");
+    const acceptDrafts=find("[data-accept-drafts]"), close=find("[data-close-queue]");
     const state=row=>data.combined?.[row.id] || "none";
     const choices=new Map();
     let result, version=0, pending=false;
@@ -76,12 +77,11 @@ function createGapQueue(page, data, filterLibrary, openRow) {
             return `<details data-condition="${attr(item.id)}" ${item.status==="conflict" || problems.length?"data-conflict":""} ${edits?"open":""}>
                 <summary>${esc(item.name)} · ${edits?"Draft ready":esc(combinedLabels[item.status])}</summary>
                 ${problems.length?`<p>Conflicting evidence · ${esc(problems.join(", "))}</p>`:""}
-                ${edits?`<p>Changes ready for review · ${esc(Object.keys(edits).join(", ").replaceAll("_"," "))}</p>
-                    <small>Open the draft, revalidate any changed claims, then Apply Changes and Save.</small>`:""}
+                ${edits?`<p>Changes ready for review · ${esc(Object.keys(edits).join(", ").replaceAll("_"," "))}</p>`:""}
                 <div class="hc-actions"><button type="button" data-open-row>${edits?"Open approved draft":"View assessment"}</button>
                 ${edits?'<button type="button" data-discard>Discard draft</button>':""}</div>${proposals}</details>`;
         }).join("");
-        list.innerHTML=rows || "<p>No pending suggestions in this view.</p>";
+        list.innerHTML=rows || "<p>No suggestions or drafts in this view.</p>";
         for(const input of list.querySelectorAll("[data-pick]")) {
             const choice=choices.get(key(input));
             if(!choice) continue;
@@ -97,8 +97,13 @@ function createGapQueue(page, data, filterLibrary, openRow) {
     function selection() {
         const n=list.querySelectorAll("[data-pick]:checked").length;
         const total=list.querySelectorAll(eligible).length;
+        const drafts=list.querySelectorAll("[data-discard]").length;
+        acceptDrafts.hidden=!drafts || (filter.value!=="" && filter.value!=="draft");
+        acceptDrafts.disabled=pending || acceptDrafts.hidden;
+        acceptDrafts.textContent=`Accept all drafts (${drafts})`;
+        acceptAll.hidden=approve.hidden=!list.querySelector("[data-pick]");
         acceptAll.disabled=pending || !total;
-        acceptAll.textContent=total?`Accept all (${total})`:"Accept all";
+        acceptAll.textContent=total?`Accept all suggestions (${total})`:"Accept all suggestions";
         approve.disabled=pending || !n;
         approve.textContent=n?`Approve selected (${n})`:"Approve selected";
     }
@@ -126,11 +131,12 @@ function createGapQueue(page, data, filterLibrary, openRow) {
         filter.value="";
         list.textContent="Loading suggestions…";
         message.textContent="";
-        approve.disabled=acceptAll.disabled=true;
+        selection();
         dlg.showModal();
         refresh();
     };
-    find("[data-close-queue]").onclick=()=>dlg.close();
+    close.onclick=()=>dlg.close();
+    dlg.oncancel=e=>{ if(close.disabled) e.preventDefault(); };
     filter.onchange=()=>{
         message.textContent="";
         if(result) draw();
@@ -149,17 +155,18 @@ function createGapQueue(page, data, filterLibrary, openRow) {
             selection();
         }
     };
-    async function perform(work) {
+    async function perform(work,saving=false) {
         if(pending || !result) return;
-        pending=approve.disabled=acceptAll.disabled=filter.disabled=true;
+        pending=approve.disabled=acceptAll.disabled=acceptDrafts.disabled=filter.disabled=true;
+        close.disabled=saving;
         list.inert=true;
-        message.textContent="Checking the selected proposals…";
+        message.textContent=saving?"Saving approved drafts…":"Checking the selected proposals…";
         let outcome;
         try {outcome=await work();}
         catch(e) {outcome=e.message;}
         finally {
             await refresh();
-            pending=filter.disabled=list.inert=false;
+            pending=filter.disabled=close.disabled=list.inert=false;
             message.textContent=outcome;
             selection();
             dlg.scrollTop=0;
@@ -218,7 +225,7 @@ function createGapQueue(page, data, filterLibrary, openRow) {
         const question=all?
             `Accept all ${picks.length} eligible suggestion${picks.length===1?"":"s"} for ${count} condition${count===1?"":"s"} in “${scope}”? This includes collapsed rows. Each article is rechecked. Conflicting edits, expired references and descriptions marked to keep are skipped.`:
             "Create drafts for the selected values? "+(filter.value?"Other edits will be left for review.":"Unselected edits on each included card will be declined.");
-        if(!confirm(question+" You must still apply and save each condition.")) return;
+        if(!confirm(question+" This creates drafts for you to save.")) return;
         const revision=data.revision;
         perform(async()=>{
             const notices=[];
@@ -240,5 +247,18 @@ function createGapQueue(page, data, filterLibrary, openRow) {
     }
     approve.onclick=()=>stage(false);
     acceptAll.onclick=()=>stage(true);
+    acceptDrafts.onclick=()=>{
+        if(pending || !result || acceptDrafts.disabled) return;
+        const drafts=result.items.filter(item=>item.changes);
+        const count=drafts.length;
+        const warning=drafts.some(item=>Object.keys(item.changes).some(k=>!["references","reference_details"].includes(k)))
+            ?" Changed claims may need revalidation.":"";
+        if(!confirm(`Save all ${count} approved draft${count===1?"":"s"} to the Health Conditions Master Library? This includes collapsed rows. Pending suggestions stay unapproved.${warning}`)) return;
+        perform(async()=>{
+            const saved=await saveDrafts(result.draft_revision);
+            filter.value="";
+            return saved;
+        },true);
+    };
     return {refresh};
 }

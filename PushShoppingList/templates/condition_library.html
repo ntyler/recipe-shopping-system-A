@@ -150,11 +150,11 @@
     {% include "includes/condition_review_batch.html" %}
     <dialog class="hc-queue" aria-labelledby="queueTitle">
         <header>
-            <h2 id="queueTitle">Review pending suggestions</h2>
+            <h2 id="queueTitle">Review suggestions and drafts</h2>
             <button type="button" data-close-queue aria-label="Close review queue">×</button>
         </header>
         <section>
-            <p>Review the evidence before approving. Changes stay in a draft until you apply and save each row.</p>
+            <p>Approving suggestions creates drafts. Choose <strong>Accept all drafts</strong> to save them to the library together.</p>
             <div class="hc-summary">
                 <label>Show<select data-queue-filter>
                     <option value="">All proposals</option><option value="reference">References</option>
@@ -163,8 +163,9 @@
                     <option value="conflict">Conflicts</option><option value="draft">Approved drafts</option>
                 </select></label>
                 <div class="hc-actions">
-                    <button type="button" class="hc-ai" data-accept-all disabled>Accept all</button>
+                    <button type="button" class="hc-ai" data-accept-all disabled>Accept all suggestions</button>
                     <button type="button" class="hc-primary" data-approve disabled>Approve selected</button>
+                    <button type="button" class="hc-primary" data-accept-drafts hidden disabled>Accept all drafts</button>
                 </div>
             </div>
             <div data-queue-message aria-live="polite"></div>

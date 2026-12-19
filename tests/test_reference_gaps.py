@@ -323,6 +323,80 @@ def test_browser_gap_approval(crohn, rules_app):
     assert library.records()["hc012"]["references"] == [URL, DETAIL]
 
 
+@pytest.fixture
+def draft_queue(admin, monkeypatch):
+    rows, catalog = library.admin_catalog()
+    urls = {rows[k]["references"][0]: rows[k]["name"] for k in ("hc005", "hc013", "hc014")}
+    monkeypatch.setattr(source, "_request", lambda url, t: (url, HTML.replace(b"Celiac Disease", urls[url].encode())))
+    for rid in ("hc005", "hc013", "hc014"):
+        reviews.run(rows[rid], rows[rid]["references"][0], "user-a", mode="metadata")
+    for item in jobs.handle("queue", {}, "user-a")["items"]:
+        if item["id"] == "hc005":
+            continue
+        edit, = item["proposals"]
+        entry = dict(id=edit["id"], indices=[s["index"] for s in edit["fields"]])
+        jobs.handle("stage", dict(revision=catalog["revision"], condition=item["id"], entries=[entry]), "user-a")
+    info = jobs.handle("queue", {}, "user-a")
+    assert sum(bool(i["changes"]) for i in info["items"]) == 2
+    return dict(action="save_drafts", confirmed=True, draft_revision=info["draft_revision"],
+                **{k: catalog[k] for k in ("revision", "category_revision", "kind_revision")})
+
+
+def test_save_drafts_uses_confirmed_actor_snapshot_and_keeps_pending_proposals(draft_queue, admin):
+    before = library.records()
+    assert admin.post(POST, json=dict(draft_queue, confirmed=False)).status_code == 400
+    for field in ("revision", "category_revision", "kind_revision", "draft_revision"):
+        assert admin.post(POST, json=dict(draft_queue, **{field: "old"})).status_code == 409
+    with pytest.raises(library.StaleLibrary):
+        jobs.handle("save_drafts", draft_queue, "another-admin")
+    assert library.records() == before
+    response = admin.post(POST, json=draft_queue)
+    assert response.status_code == 200
+    after = library.records()
+    assert response.json["revision"] == library.revision(after)
+    assert {r["id"] for r in response.json["records"]} == {"hc013", "hc014"}
+    for rid in ("hc013", "hc014"):
+        row = after[rid]
+        details = row["reference_details"][row["references"][0]]
+        assert details["title"] == row["name"] and details["publisher"] == "NIDDK"
+        assert details["source_date"] == "2020-10"
+    assert after["hc005"] == before["hc005"]
+    item, = jobs.handle("queue", {}, "user-a")["items"]
+    assert item["id"] == "hc005" and item["proposals"] and not item["changes"]
+    assert admin.post(POST, json=draft_queue).status_code == 409
+    with reviews.database() as db:
+        assert not db.execute("SELECT 1 FROM review_drafts").fetchone()
+
+
+def test_discard_since_preview_invalidates_draft_save(draft_queue, admin):
+    before = library.records()
+    jobs.handle("discard_stage", dict(condition="hc013", revision=draft_queue["revision"]), "user-a")
+    assert admin.post(POST, json=draft_queue).status_code == 409
+    assert library.records() == before
+    assert [i["id"] for i in jobs.handle("queue", {}, "user-a")["items"] if i["changes"]] == ["hc014"]
+
+
+def test_conflicting_drafts_roll_back_together(draft_queue, admin):
+    before = library.records()
+    with reviews.database() as db:
+        db.execute("UPDATE review_drafts SET changes=?", (json.dumps({"aliases": ["Same alias"]}),))
+    info = jobs.handle("queue", {}, "user-a")
+    response = admin.post(POST, json=dict(draft_queue, draft_revision=info["draft_revision"]))
+    assert response.status_code == 400 and "Already used" in response.json["error"]
+    assert library.records() == before
+    assert jobs.handle("queue", {}, "user-a")["draft_revision"] == info["draft_revision"]
+
+
+def test_browser_save_approved_drafts(draft_queue, rules_app):
+    script = Path(__file__).with_name("browser") / "reference_gaps.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens": os.getenv("RULES_QA"), "saveDrafts": True})
+    assert result["errors"] == []
+    rows = library.records()
+    assert rows["hc013"]["reference_details"] and rows["hc014"]["reference_details"]
+    assert not rows["hc005"].get("reference_details")
+
+
 @pytest.mark.parametrize("conflict", [False, True])
 def test_browser_accept_all(with_description, rules_app, monkeypatch, conflict):
     row, log, post, _ = with_description

@@ -236,6 +236,8 @@
 .hc-library :is(.hc-resolving,.hc-queue) small { display: block; margin-top: 4px; }
 .hc-gap-result, .hc-queue [data-condition] { padding: 12px 0; border-top: 1px solid var(--app-border); }
 .hc-library .hc-queue { width: min(790px,94vw); }
+.hc-library .hc-queue button[hidden] { display: none; }
+.hc-library .hc-queue [data-condition] > p { margin: 8px 0; }
 .hc-queue [data-condition] > summary { color: var(--app-text-strong); }
 .hc-queue [data-condition][open] > summary { margin-bottom: 10px; }
 .hc-queue article { margin-top: 12px; padding: 14px; background: var(--app-bg-soft); border: 1px solid var(--app-border); border-radius: 9px; }

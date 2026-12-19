@@ -36,13 +36,13 @@
         if (status==="none" && entries.every(e=>e.flags.includes("metadata_complete"))) return '<span class="hc-review-label">Metadata complete</span>';
         return status?`<span class="hc-review-label" data-state="${status}">${names[status]}</span>`:"";
     }
-    async function refreshReviews() {
+    async function refreshReviews(refreshQueue=true) {
         try {
             const {statuses,combined}=await healthReviewRequest("statuses");
             if (!statuses) throw new Error("Review status unavailable.");
             data.reviews=statuses;
             data.combined=combined;
-            gaps.refresh();
+            if (refreshQueue) gaps.refresh();
             if (field("review").value && !find('dialog[open]') && !busy && !dirty() && !popupAnchor &&
                 !body.contains(document.activeElement) && !namesPanel.matches(":popover-open")) render();
             else for (const row of body.rows) {
@@ -66,7 +66,7 @@
         if (!row || !begin(row)) throw new Error("Reload the library before opening this entry.");
         find(".hc-queue").close();
         openDetails("combined",changes);
-    });
+    },saveApprovedDrafts);
     let current = 1, draft, original, busy = false, scan = "", checks;
     const missing = value => !value?.trim();
     const trusted = url => /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*(?:nih\.gov|medlineplus\.gov|cdc\.gov|fda\.gov)\/[\w./%~-]*$/i.test(url) &&
@@ -736,6 +736,29 @@
         if (failure) return failure;
         if (missing(draft.description)) return ["description","Use + to add a description and reference."];
         if (!draft.references.length || !draft.references.every(trusted)) return ["references","Add a valid public reference."];
+    }
+
+    async function saveApprovedDrafts(draftRevision) {
+        if (busy || dirty()) throw new Error("Save or cancel your current row before saving all drafts.");
+        busy=true;
+        let result;
+        try {
+            result=await healthReviewRequest("save_drafts",{
+                revision:data.revision, category_revision:data.category_revision, kind_revision:data.kind_revision,
+                draft_revision:draftRevision, confirmed:true
+            });
+        } finally {
+            busy=false;
+        }
+        for (const record of result.records) data.records[data.records.indexOf(existing(record.id))]=record;
+        setRegistry(result);
+        announceLibraryChange();
+        audit();
+        await refreshReviews(false);
+        render();
+        const text=`Saved ${result.records.length} approved draft${result.records.length===1?"":"s"} to the library.`;
+        notify(text);
+        return text;
     }
 
     async function save(availabilityOnly=false) {

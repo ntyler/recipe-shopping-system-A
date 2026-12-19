@@ -1,4 +1,4 @@
-"""Actor-scoped approval queue. Stage explicit choices, never publish library rows."""
+"""Actor-scoped draft queue. Only an explicit, confirmed save publishes drafts."""
 from copy import deepcopy
 import json
 import time
@@ -71,7 +71,29 @@ def listing(rows, actor):
             if proposals or changes or conflicts:
                 items.append(dict(id=row["id"], name=row["name"], status=a["overall"], conflicts=conflicts,
                                   changes=changes, proposals=proposals))
-    return dict(items=items, revision=library.revision(rows))
+    drafts = {item["id"]: item["changes"] for item in items if item["changes"]}
+    return dict(items=items, revision=library.revision(rows), draft_revision=library.revision(drafts))
+
+
+def _save_drafts(rows, actor, payload):
+    if payload.get("confirmed") is not True:
+        raise ValueError("Confirm saving the approved drafts to the library.")
+    if (payload.get("revision") != library.revision(rows)
+            or not payload.get("category_revision") or not payload.get("kind_revision")):
+        raise library.StaleLibrary
+    with reviews.database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        # Reread this administrator's drafts, including collapsed rows. A draft
+        # added, replaced or discarded since confirmation requires a new preview.
+        drafts = {rid: changes for rid, row in rows.items()
+                  if row["active"] and (changes := _changes(db, row, actor))}
+        if not drafts or payload.get("draft_revision") != library.revision(drafts):
+            raise library.StaleLibrary
+        records = [dict(rows[rid], **changes) for rid, changes in drafts.items()]
+        # Deletions roll back if any row is invalid or the library write fails.
+        db.executemany("DELETE FROM review_drafts WHERE actor=? AND condition_id=?",
+                       [(actor, rid) for rid in drafts])
+        return library.save_records(records, payload["revision"], payload["category_revision"], payload["kind_revision"])
 
 
 def _load(db, row, actor, ids):
@@ -212,6 +234,8 @@ def handle(action, payload, actor):
     rows = library.records()
     if action == "queue":
         return listing(rows, actor)
+    if action == "save_drafts":
+        return _save_drafts(rows, actor, payload)
     key = payload.get("condition")
     if not isinstance(key, str) or key not in rows or payload.get("revision") != library.revision(rows):
         raise library.StaleLibrary

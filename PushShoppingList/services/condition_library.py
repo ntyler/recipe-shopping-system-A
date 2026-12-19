@@ -237,6 +237,13 @@ class StaleLibrary(Exception):
 
 
 def save_record(record, expected, expected_categories=None, expected_kinds=None):
+    result = save_records([record], expected, expected_categories, expected_kinds)
+    result["record"], = result.pop("records")
+    return result
+
+
+def save_records(records, expected, expected_categories=None, expected_kinds=None):
+    """Validate the entire set against one catalog, then replace the library once."""
     path = _path()
     with workspace_write_lock("health_condition_library", lock_root=path.parent / ".locks"):
         rows, overrides, categories, kinds = _read()
@@ -244,14 +251,22 @@ def save_record(record, expected, expected_categories=None, expected_kinds=None)
                 (expected_categories is not None and revision(categories) != expected_categories) or
                 (expected_kinds is not None and revision(kinds) != expected_kinds)):
             raise StaleLibrary
-        clean = validate(record, rows, categories.values(), kinds.values())
-        # An administrator can also accept a new category from a reference review.
-        if not any(key(label) == key(clean["category"]) for label in categories.values()):
-            categories[uuid4().hex] = clean["category"]
-        overrides[clean["id"]] = clean
+        saved = []
+        for record in records:
+            try:
+                clean = validate(record, rows, categories.values(), kinds.values())
+            except ValueError as exc:
+                if len(records) == 1:
+                    raise
+                raise ValueError(f"{record['name']} — {exc} No drafts were saved.") from exc
+            # An administrator can also accept a new category from a reference review.
+            if not any(key(label) == key(clean["category"]) for label in categories.values()):
+                categories[uuid4().hex] = clean["category"]
+            # Later drafts must see the names and aliases claimed by earlier ones.
+            rows[clean["id"]] = overrides[clean["id"]] = clean
+            saved.append(clean)
         atomic_write_json(path, dict(overrides=overrides, categories=categories, kinds=kinds))
-        rows[clean["id"]] = clean
-        return dict(record=clean, **_catalog(rows, categories, kinds))
+        return dict(records=saved, **_catalog(rows, categories, kinds))
 
 
 def update(record, expected):

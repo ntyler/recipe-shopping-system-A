@@ -209,7 +209,7 @@ def start(actor, tasks, scheduled=False):
 
 
 def handle(action, payload, actor):
-    if action in ("queue", "stage", "refresh_candidate", "dismiss_proposal", "discard_stage"):
+    if action in ("queue", "stage", "save_drafts", "refresh_candidate", "dismiss_proposal", "discard_stage"):
         return queue.handle(action, payload, actor)
     if action == "monitor":
         return monitor.configure(actor, payload.get("settings"))
