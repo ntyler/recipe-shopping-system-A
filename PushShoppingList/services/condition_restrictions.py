@@ -132,7 +132,7 @@ def ai_source(db, row, url, cutoff, *, partial=True):
     last, _, report, _ = reviews.latest(db, row, url)
     if (combined._current(row, url, last, report) == "current" and report["time"] >= cutoff
             and report.get("validator_revision") == ai.VALIDATOR_REVISION and not report.get("truncated")
-            and report["checks"].get("relevance", {}).get("status") == "supported"
+            and report.get("checks", {}).get("relevance", {}).get("status") == "supported"
             and report.get("overall") != "conflict"
             and not any(check.get("status") == "conflict" for check in report["checks"].values())):
         complete = (report.get("overall") == "verified" or

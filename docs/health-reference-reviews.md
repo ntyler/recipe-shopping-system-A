@@ -40,6 +40,12 @@ Open **Reference coverage details** to compare the claims supported here with th
 - **Revalidate with AI** previews the model, estimated first-pass cost and maximum calls. It checks attached URLs, reuses current results when the article fingerprint matches and reviews changed, older, incomplete or new references. A technical problem has a separate status. Older reports remain available in review history.
 - For example, the [NIDDK overview](https://www.niddk.nih.gov/health-information/kidney-disease/chronic-kidney-disease-ckd) can support the findings in the test description while leaving duration unresolved. The [clinical evaluation page](https://www.niddk.nih.gov/health-information/professionals/clinical-tools-patient-management/kidney-disease/identify-manage-patients/evaluate-ckd) supplies a duration criterion followed by a list. The validator checks the introduction together with the relevant list items and preserves the comparison sign, number, unit and exact wording. Explicit numeric claims require matching precision. The word in the condition name alone is insufficient.
 
+### Combined food allergy evidence
+
+For a named food allergy in **Food allergens**, the server also checks the complete article index locally. A specific allergy statement can establish the name directly. An explicit food allergen list can establish the food and category. Deriving the standard allergy name from a list also requires an independent food allergy definition. The short immune-response description requires both the matching food and an explicit definition connecting food proteins to the immune response. The two passages can come from separate attached references. Expand the claim to see each original passage and its role.
+
+The local check preserves prior AI decisions and adds no administrator review dates. It cannot approve food restrictions, transfer a list of other foods to a condition, or validate extra claims about severity, frequency or treatment. Removing a required source or changing its fingerprint invalidates the combined proof.
+
 ### When the model misses a duration
 
 If a model leaves a duration unconfirmed, the server checks the article for an explicit statement about the same finding. It can also match a diagnostic introduction to its list item, table row, or immediately following paragraph. The check requires a relevant, complete article with valid citations. It excludes unrelated time periods, narrower populations, tentative language and conflicting evidence. It never infers persistence from the name of a condition.

@@ -15,6 +15,10 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
         <strong>${esc(pid)} · ${esc(p.section || "Article")}</strong><p>${esc(p.text)}</p></blockquote>`).join("");
 
     function claimRow(assessment,claim) {
+        const reasons={allergy_named:"The article specifically describes this allergy.",
+            allergy_listed:"The source identifies this food as an allergen.",
+            allergy_definition:"This passage explains the immune response to food proteins.",
+            allergy_crustaceans:"The FDA list specifies crustacean shellfish."};
         const links=[...claim.conflicts,...claim.support].map(link=>{
             const index=assessment.sources.findIndex(s=>s.reference_id===link.reference_id);
             const src=assessment.sources[index];
@@ -23,6 +27,7 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             return `<details class="hc-citation" data-source="${index+1}"><summary>${opposing?"Conflicts · ":""}Source ${index+1} · ${esc(src.publisher)} · ${esc(link.passage_ids.join(", "))}
                 ${values.length?" · "+esc(values.join(", ")):""}</summary>
                 ${link.verified_by==="backend"?"<p>Duration verified independently from the source text.</p>":""}
+                ${reasons[link.verified_by]?"<p>"+esc(reasons[link.verified_by])+"</p>":""}
                 ${original(src.destination,src.title)}
                 ${passages(Object.fromEntries(link.passage_ids.map(pid=>[pid,src.passages[pid]])))}
             </details>`;
@@ -31,7 +36,8 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
         return `<div class="hc-combined-claim" data-claim-id="${attr(claim.claim_id)}"><strong data-state="${state}">${state==="supported"?"✓ Supported":
             state==="conflict"?"Conflicting":"Unconfirmed"}</strong>
             <span>${esc(claim.claim)}</span><div>${claim.needs_duration && assessment.overall==="partial"
-                ?"The attached evidence doesn’t confirm how long this lasts.":links}</div></div>`;
+                ?"The attached evidence doesn’t confirm how long this lasts.":
+                (claim.support.some(link=>link.paired)?"<small>Based on the named allergen and the food allergy definition together.</small>":"")+links}</div></div>`;
     }
 
     function proposal(p) {

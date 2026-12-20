@@ -8,6 +8,7 @@ import time
 
 from PushShoppingList.services import condition_library as library
 from PushShoppingList.services import health_reference_ai as ai
+from PushShoppingList.services import health_reference_allergy as allergy
 from PushShoppingList.services import health_reference_policy as policy
 from PushShoppingList.services import health_reference_reconciliation as reconciliation
 from PushShoppingList.services import health_reference_source as source
@@ -211,13 +212,25 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                   metadata_status="unable", content_status="skipped", attempts=0, diagnostics=[])
     try:
         page = fetched_page if fetched_page is not None else source.fetch(url)
+        if mode == "allergy":
+            # A local assessment may use the complete index beyond the model window.
+            # Keep its passage count and truncation flag consistent with that index.
+            page = source.dietary_view(page)
         result.update(accessible=True, source_status="accessible", destination=page["url"],
                       reference_id=library.revision(page["url"]), article_title=page["title"],
                       source_date=page["source_date"], publisher=page["publisher"],
                       passage_count=len(page["passages"]), truncated=page["truncated"], source_hash=page["source_hash"],
                       related_links=page.get("related_links", []))
+        local = allergy.collect(row, page)
+        if local:
+            result["allergy_citations"] = local
         with database() as db:
             previous = _actionable(db, row, url)
+            if mode == "allergy" and not page["truncated"] and not page.get("navigation_only"):
+                prior = latest(db, row, url)[2]
+                # Supplement current reviews without masking a conflict or failed check.
+                if not prior or _outdated(prior, result, row, url):
+                    result["local_assessment"] = True
             if mode == "resolve":
                 previous = latest(db, row, url)[2]
             decisions = [] if mode in ("fresh", "link") else _decisions(db, row, url, page)
@@ -237,7 +250,7 @@ def steps(row, url, actor, mode="manual", job=None, reserve=None, previous_hash=
                 and previous.get("model") == ai.model()):
             # A link check is not a new AI assessment and must not reset its age.
             result.update(status="checked", reused=previous["id"])
-        elif mode == "link" or (mode == "compare" and previous_hash == page["source_hash"]):
+        elif mode in ("link", "allergy") or (mode == "compare" and previous_hash == page["source_hash"]):
             result["status"] = "checked"
         else:
             info = row.get("reference_details", {}).get(url, {})
@@ -410,9 +423,9 @@ def latest(db, row, url):
     last = assessed = success = content = None
     for entry in entries:
         last = last or entry
-        if entry["mode"] not in ("link", "metadata"):
+        if entry["mode"] not in ("link", "metadata", "allergy"):
             content = content or entry
-        if entry["mode"] not in ("link", "metadata") and entry["status"] != "checked":
+        if entry.get("local_assessment") or (entry["mode"] not in ("link", "metadata") and entry["status"] != "checked"):
             assessed = assessed or entry
         if entry["mode"] != "metadata" and entry.get("checks") and not entry.get("error"):
             success = entry

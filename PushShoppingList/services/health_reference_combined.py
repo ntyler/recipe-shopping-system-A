@@ -2,6 +2,7 @@
 from PushShoppingList.services import condition_library as library
 from PushShoppingList.services import health_reference_ai as ai, health_reference_reviews as reviews
 from PushShoppingList.services import health_reference_evidence as evidence
+from PushShoppingList.services import health_reference_allergy as allergy
 
 
 def targets(row):
@@ -51,13 +52,13 @@ def _current(row, url, last, report):
         return "technical"
     if report.get("error") or report.get("problems"):
         return "incomplete" if report.get("checks") else "technical"
-    if not report.get("checks"):
+    if not report.get("checks") and not (report.get("local_assessment") and report.get("allergy_citations")):
         return "insufficient"
     return "current"
 
 
 def include(row, report, fields, source):
-    checks = report["checks"]
+    checks = report.get("checks", {})
     relevant = False
     for field, claims in fields.items():
         check = checks.get(field, {})
@@ -91,7 +92,7 @@ def _coverage(sources, checks, reports, overall):
         status = src["state"]
         if status == "current":
             report = reports[src["review_id"]]
-            if any(c.get("status") == "conflict" for c in report["checks"].values()):
+            if any(c.get("status") == "conflict" for c in report.get("checks", {}).values()):
                 status = "conflict"
             elif src.get("excluded") or src["truncated"]:
                 status = "excluded"
@@ -107,19 +108,21 @@ def _coverage(sources, checks, reports, overall):
         view = sources[number - 1]["coverage"]
         full = True
         for field, group in checks.items():
-            check = reports[rid]["checks"].get(field, {})
+            check = reports[rid].get("checks", {}).get(field, {})
             gaps = dict(zip(check.get("unsupported_claim_ids", []), check.get("unsupported_claims", [])))
             elsewhere = {}
             for claim in group["claims"]:
                 links = claim["support"]
-                if any(link["review_id"] == rid for link in links):
+                if any(link["review_id"] == rid and not link.get("paired") for link in links) or (
+                        links and all(link["review_id"] == rid for link in links)):
                     continue
                 full = False
                 cid = claim["claim_id"]
                 if (overall not in ("verified", "partial") or claim["status"] != "supported"
                         or gaps.get(cid) != claim["claim"] or check.get("status") not in ("unknown", "indirect")):
                     continue
-                numbers = [eligible[link["review_id"]] for link in links if link["review_id"] in eligible]
+                numbers = [eligible[link["review_id"]] for link in links
+                           if link["review_id"] != rid and link["review_id"] in eligible]
                 if numbers:
                     elsewhere[cid] = numbers
             if elsewhere:
@@ -147,6 +150,9 @@ def assess(db, row):
             src["state"] = "duplicate"
             continue
         destinations.add(report["destination"])
+        if (last.get("allergy_citations") and last["snapshot"] == reviews.snapshot(row, url)
+                and last["source_hash"] == report["source_hash"]):
+            report = dict(report, allergy_citations=last["allergy_citations"])
         reports[report["id"]] = report
         if status == "incomplete":
             src["failed_checks"] = {key: reason for key, reason in report.get("problems", {}).items()
@@ -159,6 +165,7 @@ def assess(db, row):
                    source_hash=report["source_hash"], truncated=report.get("truncated", False))
         include(row, report, fields, src)
 
+    allergy.combine(row, fields, sources, reports)
     all_claims, checks = [], {}
     for field, claims in fields.items():
         for claim in claims:
