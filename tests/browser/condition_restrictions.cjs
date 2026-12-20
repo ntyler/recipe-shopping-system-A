@@ -1,7 +1,7 @@
 const fs=require("node:fs");
 const assert=require("node:assert/strict");
 const {chromium}=require(process.argv[1]);
-const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion,focused,keep,excerpt,expansion,related,passages,evidenceBatch}=JSON.parse(fs.readFileSync(0,"utf8"));
+const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion,focused,keep,excerpt,expansion,related,passages,evidenceBatch,attachAll}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page=await browser.newPage({viewport:{width:1920,height:1000}});
@@ -47,6 +47,39 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await q("[data-food-advanced] > summary").click();
             await q("[data-mode]").selectOption(mode);
         };
+        if(attachAll) {
+            await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+            await q("[data-queue]").click();
+            await q("[data-review-food]").click();
+            const filter=list.locator("[data-food-filter]"), boxes=list.locator("[data-attach-id]");
+            await filter.selectOption("ready");
+            await list.locator("[data-food-group=hc030] > summary").click();
+            assert.match(await action("preview_attach").innerText(),/\(3\)/);
+            await action("preview_attach").click();
+            assert.equal(await boxes.count(),3);
+            assert.equal(await list.locator("[data-attach-group]").count(),2);
+            assert.equal(await list.locator("blockquote").count(),3);
+            await action("back_to_queue").last().click();
+            assert.equal(await filter.inputValue(),"ready");
+            assert.equal(await list.locator("[data-food-proposal]").count(),3);
+            await action("preview_attach").click();
+            await page.setViewportSize({width:390,height:844});
+            assert.ok(await q(".hc-queue").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            for(const box of await boxes.all()) await box.uncheck();
+            assert.ok(await action("attach_all").isDisabled());
+            await list.getByLabel(/Brazil Nut Allergy/i).check();
+            await list.getByLabel(/Cashew Allergy/i).check();
+            assert.match(await action("attach_all").innerText(),/\(2\)/);
+            await action("attach_all").click();
+            await list.getByText(/Attached evidence to 2 restrictions/).waitFor();
+            assert.equal(await list.locator("[data-food-proposal]").count(),1);
+            await page.reload();
+            await q("tr[data-id=hc030] [data-proof=true]").waitFor();
+            await q("tr[data-id=hc031] [data-proof=true]").waitFor();
+            await q("tr[data-id=hc037] [data-evidence=found]").waitFor();
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if(evidenceBatch) {
             await page.setViewportSize({width:1440,height:1140});
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));

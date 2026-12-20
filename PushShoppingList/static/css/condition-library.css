@@ -521,6 +521,10 @@ html:has(.hc-editor[open]) { scrollbar-gutter: auto; }
 .hc-library [data-food-proposal] .hc-food-buttons { padding-top: 10px; margin-top: 12px; border-top: 1px solid var(--app-border); }
 .hc-queue article .hc-food-quote { color: var(--app-text-strong); }
 .hc-food-proof[open] summary { margin-bottom: 6px; }
+.hc-queue [data-attach-group] { margin-top: 0; overflow-wrap: anywhere; }
+.hc-queue [data-attach-group] label { min-height: 30px; cursor: pointer; }
+.hc-queue :is([data-attach-group],[data-shared-guidance]) a { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+.hc-queue [data-attach-confirm] { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--app-border); }
 .hc-queue [data-act=issues] { justify-self: start; }
 .hc-queue [data-food-message]:empty { display: none; }
 .hc-queue [data-food-message] { overflow-wrap: anywhere; }

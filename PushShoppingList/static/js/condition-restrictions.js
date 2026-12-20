@@ -651,7 +651,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             ${info}
             ${p.normalization?`<small>${esc(p.normalization)}</small>`:""}
             ${p.eligible?`<small>Supporting reference identified · ${esc(p.reason)}</small>`:""}
-            ${p.review_sources?`<p>Review each cited passage before attaching this evidence. Individual approval applies only to this restriction.</p>`:""}
+            ${p.review_sources?`<p>Review each cited passage before attaching this evidence.${p.can_attach?"":" This restriction needs individual approval."}</p>`:""}
             ${p.current?`<small>Current · ${esc(label(p.current.type))} · ${esc(p.current.target || "Ingredient")} · ${esc(p.current.explanation || "Already associated")}</small>`:""}
             <p class="hc-food-quote">${esc(p.explanation)}</p>
             ${p.qualification && p.qualification!==p.explanation?`<details><summary>Full guidance</summary><p>${esc(p.qualification)}</p></details>`:""}
@@ -681,6 +681,48 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             </div>
         </article>`;
     }
+    function reviewAttachments(items) {
+        const selected=items.filter(p=>p.can_attach);
+        if(!selected.length || locked()) return;
+        // Share only identical passages from the same version of the same page.
+        const sourceKey=ref=>ref && [ref.url,ref.source_hash,ref.citations.map(b=>[b.pid,b.text])];
+        const groups=new Map();
+        const pages=new Set();
+        for(const p of selected) {
+            pages.add(p.url);
+            if(p.guidance) pages.add(p.guidance.url);
+            const key=JSON.stringify([sourceKey(p),sourceKey(p.guidance),p.explanation,p.qualification]);
+            if(!groups.has(key)) groups.set(key,[]);
+            groups.get(key).push(p);
+        }
+        const guide=selected[0].guidance;
+        const shared=guide && selected.every(p=>JSON.stringify(sourceKey(p.guidance))===JSON.stringify(sourceKey(guide)));
+        const passage=ref=>`<a href="${attr(ref.url)}" target="_blank" rel="noopener noreferrer">${esc(ref.publisher)} · ${esc(ref.title || ref.url)} ↗</a>
+            ${ref.citations.map(b=>`<blockquote>${esc(b.pid)} · ${esc(b.text)}</blockquote>`).join("")}`;
+        const choice=p=>`<label class="hc-check"><input type="checkbox" checked data-attach-id="${attr(p.id)}">
+            <span><strong>${esc(data.records.find(r=>r.id===p.condition).name)}</strong> · ${esc(p.name)} · ${esc(label(p.type))} · ${esc(p.target || "Ingredient")}</span></label>`;
+        list.innerHTML=`<div class="hc-food-heading">
+            <strong>Review supporting evidence · ${selected.length} restriction${selected.length===1?"":"s"} · ${pages.size} source${pages.size===1?"":"s"}</strong>
+            ${button("back_to_queue","Back to queue")}</div>
+            <p>This includes collapsed groups in “${esc(filters[filter][0])}”. Uncheck any restriction to leave it pending.</p>
+            ${shared?`<div class="hc-food-option" data-shared-guidance><strong>Dietary guidance for all selected foods</strong>${passage(guide)}</div>`:""}
+            ${[...groups.values()].map(group=>{
+                const p=group[0];
+                return `<article data-attach-group>${group.map(choice).join("")}
+                    ${passage(p)}
+                    ${p.guidance && !shared?`<strong>Dietary guidance</strong>${passage(p.guidance)}`:""}
+                    ${p.explanation && !(p.guidance || p).passage?.includes(p.explanation)?`<p>${esc(p.explanation)}</p>`:""}
+                    ${p.qualification && p.qualification!==p.explanation?`<p>${esc(p.qualification)}</p>`:""}
+                </article>`;
+            }).join("")}
+            <div data-attach-confirm="${attr(data.food.revision)}">
+                <p>By approving, you confirm you reviewed the selected passages. We’ll recheck each source and save the evidence and cited explanations to the shared library. Ingredient matches require separate approval. Personal rules stay unchanged.</p>
+                <div class="hc-food-buttons">${button("attach_all",`Approve and attach (${selected.length})`,"",true)}${button("back_to_queue","Cancel")}</div>
+            </div>
+            <div data-food-message role="status" aria-live="polite"></div>`;
+        queue.scrollTop=0;
+        list.querySelector('[data-act="back_to_queue"]').focus({preventScroll:true});
+    }
     function drawQueue(message="") {
         if(filter==="matches") {
             list.innerHTML=matchQueue(message);
@@ -706,6 +748,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             groups.get(item.condition).push(item);
         }
         const ready=items.filter(filters.ready[1]).length, issues=items.filter(filters.issues[1]).length;
+        const attachable=items.filter(p=>p.can_attach).length;
         const ideas=items.filter(filters.ai[1]), unchecked=ideas.filter(p=>p.can_check_ai).length;
         const savable=ideas.filter(p=>p.can_check_ai && p.can_save_ai).length;
         const endorsed=ideas.filter(p=>p.can_approve_ai).length;
@@ -746,13 +789,16 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 ${saveReason?`<small>${saveReason}</small>`:""}`:
                     button("ai",`Review AI suggestions (${ideas.length})`,"",true)}</div>`:""}
             ${!open.length || history || filter==="ai" || (ideas.length && ideas.length===items.length)?"":`<div class="hc-food-tools">
-                <div class="hc-food-buttons">${buttons[0]}
+                <div class="hc-food-buttons">
+                    ${attachable?button("preview_attach",`Attach Supporting Evidence for All (${attachable})`,saveReason,true):""}
+                    ${buttons[0]}
                     ${individual && individual<items.length?button("individual",`Review Individually (${individual})`):""}
                     ${buttons.slice(1).some(Boolean)?`<details data-food-tools><summary>Drafts and evidence</summary>
                         <div class="hc-food-buttons">${buttons.slice(1).join("")}</div>
                         <small>Rechecking saved passages is free. Evidence searches show a cost preview.</small></details>`:""}
                 </div>
-                ${ready?"<small>Approval includes eligible items in collapsed groups in this view.</small>":""}
+                ${attachable?"<small>Review the passages and choose which existing restrictions to approve, including collapsed groups in this view.</small>":
+                    ready?"<small>Approval includes eligible items in collapsed groups in this view.</small>":""}
                 ${locked()?`<small>${lockedMessage}</small>`:""}
                 </div>
             ${!ready && issues?`<p>${guidance}</p>`:""}
@@ -779,6 +825,13 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         if(id) e.target.open?collapsed.delete(id):collapsed.add(id);
     },true);
     list.onchange=e=>{
+        if(e.target.matches("[data-attach-id]")) {
+            const count=list.querySelectorAll("[data-attach-id]:checked").length;
+            const submit=list.querySelector('[data-act="attach_all"]');
+            submit.textContent=`Approve and attach (${count})`;
+            submit.disabled=!count;
+            return;
+        }
         if(!e.target.matches("[data-food-filter]")) return;
         filter=e.target.value;
         drawQueue();
@@ -790,6 +843,13 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const b=e.target.closest("[data-act]");
         if (!b || saving) return;
         const action=b.dataset.act, card=b.closest("[data-food-proposal]");
+        if(action==="preview_attach") return reviewAttachments(inView());
+        if(action==="back_to_queue") {
+            drawQueue();
+            queue.scrollTop=0;
+            list.querySelector('[data-act="preview_attach"]')?.focus({preventScroll:true});
+            return;
+        }
         if(action==="back_to_idea") {
             const id=evidenceFor.id;
             evidenceFor=null;
@@ -799,7 +859,15 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             return;
         }
         if(["issues","ready","flags","individual","ai"].includes(action)) { filter=action; collapsed.clear(); drawQueue(); queue.scrollTop=0; return; }
-        const bulk=action==="approve_ai_all"?["",p=>p.can_approve_ai]:
+        const attaching=action==="attach_all";
+        const checked=attaching && new Set([...list.querySelectorAll("[data-attach-id]:checked")].map(el=>el.dataset.attachId));
+        if(attaching && (locked() || data.food.revision!==b.closest("[data-attach-confirm]").dataset.attachConfirm)) {
+            drawQueue(locked()?lockedMessage:"The queue changed. Review the current passages before approving.");
+            queue.scrollTop=0;
+            return;
+        }
+        const bulk=attaching?["",p=>p.can_attach && checked.has(p.id)]:
+            action==="approve_ai_all"?["",p=>p.can_approve_ai]:
             action==="check_revisions_all"?["",p=>p.can_check_revision]:
             ["save_ai_all","check_ai_all"].includes(action)?["",p=>p.can_check_ai && (action==="check_ai_all" || p.can_save_ai)]:
             action==="review_flag_all"?filters.flags:actions[action], items=inView();
@@ -856,7 +924,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             if(!confirm(`Change ${count} across ${conditions} condition${conditions===1?"":"s"} to Individual consideration?${range} These will be private drafts. Nothing will be excluded, approved or published.`)) return;
         }
         const props=bulk?{ids,confirmed:true}:{id:ids[0],confirmed:true};
-        if(reviewSources) props.reviewed_sources=true;
+        if(reviewSources || attaching) props.reviewed_sources=true;
         if (action==="edit" || action==="correct_ai") Object.assign(props,{name:card.querySelector("[data-proposed-name]").value,
             type:card.querySelector("[data-proposed-type]").value,target:card.querySelector("[data-proposed-target]").value,explanation:card.querySelector("textarea").value});
         const status=list.querySelector("[data-food-message]");
@@ -886,6 +954,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             const summary=action==="correct_ai"?"Correction queued. Choose Check and approve with AI to preview a fresh check.":
                 keep?`Saved ${selected[0].name} · ${label(selected[0].type)} as unverified. Suggestion closed. No AI call.`:
                 saveAI?`Saved ${saved} as ${aiStatus}. Personal food rules are unchanged.`:
+                attaching?`Attached evidence to ${saved} restriction${saved===1?"":"s"}.${skipped.length?` ${skipped.length} skipped.`:""}`:
                 publish?`Saved ${saved} to the shared library.`:
                 action==="review_flag_all"?`Changed ${changed} to Individual consideration. Check the private drafts before saving. Nothing was published.`:
                 action==="review_flag"?"Changed to Individual consideration. Check the draft before accepting and saving.":

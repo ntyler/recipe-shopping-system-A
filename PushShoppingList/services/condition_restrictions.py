@@ -325,10 +325,18 @@ def catalog(rows, food, actor=None):
         alternative = review_option(p, food, row) if allowed and status == MISSING and not p.get("approved_at") and not (
             current and current["approved"] and current["type"] != "Review") else ""
         individual = any(ref.get("origin") == "candidate" for ref in (p, p.get("guidance", {})))
+        # Bulk attachment may fill in evidence for a saved restriction. New foods,
+        # changed classifications and manual corrections still need their own decision.
+        can_attach = bool(eligible and current and p.get("citations") and p.get("passage")
+                          and p["type"] in TYPES and p["type"] == current["type"]
+                          and p.get("target", "Ingredient") == current.get("target", "Ingredient")
+                          and not current["approved"] and not current.get("excerpt")
+                          and current.get("origin") != "admin_correction"
+                          and (not p.get("guidance") or p["guidance"].get("citations")))
         queue.append(dict({k: v for k, v in p.items() if k not in (
                               "draft_by", "approved_by", "rechecked_by", "evidence_history", "source_idea")}, current=current, status=status,
                           draft=draft, duplicate=duplicate, blocked_reason=reason, eligible=eligible, preserved=preserved,
-                          review_sources=individual or bool(current and current.get("origin") == "admin_correction"),
+                          can_attach=can_attach, review_sources=individual or bool(current and current.get("origin") == "admin_correction"),
                           approved_draft=eligible and draft and not p.get("held") and bool(p.get("approved_at")),
                           can_draft=allowed and not draft, can_resolve=allowed and status == MISSING,
                           review_option=alternative, rechecked=p.get("recheck_version") == EVIDENCE_VERSION,
@@ -455,7 +463,7 @@ def _publish(food, rows, approved, actor):
                 other.update(closed="saved" if item["id"] == other["id"] else "superseded", closed_at=now(), closed_by=actor)
 
 
-PUBLISH = {"publish", "publish_all", "accept", "accept_all"}
+PUBLISH = {"publish", "publish_all", "accept", "accept_all", "attach_all"}
 REVIEW_FLAGS = {"review_flag", "review_flag_all"}
 AI_ACTIONS = {"save_ai", "save_ai_all", "approve_ai_all", "save_ai_revision", "keep_correction", "dismiss_ai"}
 DECISIONS = PUBLISH | REVIEW_FLAGS | AI_ACTIONS | {"stage", "stage_all", "unstage", "dismiss", "edit", "save_draft", "save_all",
@@ -482,6 +490,12 @@ def _select(view, payload):
         raise ValueError("Confirm this action first.")
     chosen = scoped(view["queue"], payload.get("ids")) if bulk else [
         p for p in view["queue"] if p["id"] == payload.get("id")]
+    if action == "attach_all":
+        if payload.get("ids") is None or payload.get("reviewed_sources") is not True:
+            raise ValueError("Select the restrictions and confirm you reviewed their supporting passages.")
+        if not all(p.get("can_attach") for p in chosen):
+            raise ValueError("Only ready evidence for existing, unchanged restrictions can be attached together.")
+        return chosen
     if action in AI_ACTIONS:
         if bulk and payload.get("ids") is None:
             raise ValueError("Select the general AI suggestions to save.")

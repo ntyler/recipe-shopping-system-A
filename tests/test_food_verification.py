@@ -692,6 +692,91 @@ def test_food_questions_find_once_and_keep_proposals_separate(admin, pages):
     assert estimate()["associations"] == 1
 
 
+@pytest.fixture
+def attachment_queue(admin, pages):
+    article = "https://pmc.ncbi.nlm.nih.gov/articles/PMC345678/"
+    for cid, name, url in (("hc030", "Brazil Nut", NUTS), ("hc031", "Cashew", NUTS), ("hc037", "Walnut", article)):
+        row = library.records()[cid]
+        library.update(dict(row, references=[url, GUIDE]), library.revision(library.records()))
+        defs = act(admin, "definition", name=name)["definitions"]
+        rid, = [key for key, d in defs.items() if d["name"] == name]
+        save(admin, cid, [dict(id=rid, type="Avoid", target="Allergen", url=url)])
+        pages[url] = ("<h1>Tree nut allergies</h1><p>Three nuts account for most TN allergies: cashew, "
+                      "Brazil nut, and walnut. Patients reported allergies to one or more of these nuts.</p>")
+    run(admin, scope="food_questions", local_only=True)
+    queue = get(admin)["queue"]
+    assert len(queue) == 3 and all(p["can_attach"] and p["review_sources"] for p in queue)
+    return [p["id"] for p in queue]
+
+
+def test_attach_all_only_explicit_reviewed_current_items(admin, pages, attachment_queue, monkeypatch):
+    ids = attachment_queue
+    before = get(admin)
+    fetches = []
+    fetch = source.fetch
+    def track(url):
+        fetches.append(url)
+        return fetch(url)
+    monkeypatch.setattr(source, "fetch", track)
+    act(admin, "attach_all", ids=ids, reviewed_sources=True, status=400)
+    act(admin, "attach_all", ids=ids, confirmed=True, status=400)
+    opts = dict(confirmed=True, reviewed_sources=True)
+    act(admin, "attach_all", **opts, status=400)
+    act(admin, "attach_all", ids=ids * 2, **opts, status=400)
+    act(admin, "attach_all", ids=ids+["unknown"], **opts, status=409)
+    act(admin, "accept_all", ids=ids, **opts, status=400)
+    assert not fetches and get(admin)["revision"] == before["revision"]
+    pages[NUTS] += "<p>The publisher changed the article.</p>"
+    result = act(admin, "attach_all", ids=ids, **opts)
+    assert result["summary"]["saved"] == 1 and len(result["skipped"]) == 2
+    assert len(fetches) == len(set(fetches)) == 3
+    assert result["links"]["hc037"][0]["status"] == food.VERIFIED
+    assert not result["links"]["hc030"][0]["approved"] and not result["links"]["hc031"][0]["approved"]
+    assert len(result["queue"]) == 2
+    act(admin, "attach_all", ids=ids, revision=before["revision"], **opts, status=409)
+
+
+def test_attach_all_rejects_new_foods_and_stale_links(admin, pages, attachment_queue):
+    attach(pages)
+    run(admin, local_only=True)
+    view = get(admin)
+    new, = [p for p in view["queue"] if p["condition"] == EGG]
+    assert new["eligible"] and not new["can_attach"]
+    opts = dict(confirmed=True, reviewed_sources=True)
+    act(admin, "attach_all", ids=[*attachment_queue, new["id"]], **opts, status=400)
+    assert get(admin)["revision"] == view["revision"]
+    link, = view["links"]["hc031"]
+    save(admin, "hc031", [dict(link, type="Review")])
+    act(admin, "attach_all", ids=attachment_queue, **opts, status=400)
+    assert not get(admin)["links"]["hc030"][0]["approved"]
+
+
+def test_attach_all_rechecks_shared_guidance_before_any_write(admin, pages, attachment_queue):
+    before = get(admin)
+    pages[GUIDE] += "<p>New guidance.</p>"
+    opts = dict(ids=attachment_queue, confirmed=True, reviewed_sources=True)
+    act(admin, "attach_all", **opts, status=400)
+    assert get(admin)["revision"] == before["revision"]
+    pages[GUIDE] = INSTRUCTION
+    after = act(admin, "attach_all", **opts)
+    assert after["summary"]["saved"] == 3 and not after["queue"]
+    assert len([item for item in after["history"] if item.get("closed") == "saved"]) == 3
+
+
+def test_browser_attach_all(admin, rules_app, attachment_queue):
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens":os.getenv("RULES_QA"), "attachAll":True})
+    assert not result["errors"]
+    view = get(admin)
+    remaining, = view["queue"]
+    assert remaining["condition"] == "hc037"
+    for cid in ("hc030", "hc031"):
+        link, = view["links"][cid]
+        assert link["status"] == food.VERIFIED and link["proof"]["guidance"]["url"] == GUIDE
+        assert link["proof"]["origin"] == "restriction_review"
+
+
 def test_bulk_evidence_long_article_and_review_boundary(admin, pages):
     from PushShoppingList.services import condition_restriction_review as rr
     cid = long_article(admin, pages)
