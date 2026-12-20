@@ -1,5 +1,6 @@
 /* Private rule context shares the dashboard's existing container and theme. */
-#rulesCard .hc-dialog:has(.hc-nav,.hc-preview) {
+#rulesCard .hc-hidden .hc-intro { display: none; }
+#rulesCard .hc-dialog:has(.hc-nav,.hc-preview,[data-link-library]) {
     width: min(930px,calc(100vw - 24px));
 }
 #rulesCard .hc-dialog:has(.hc-chooser) form { height: min(86dvh,850px); max-height: none; }
@@ -33,7 +34,7 @@
     border-bottom: var(--rule-border);
     background: var(--app-surface);
 }
-#rulesCard .hc-dialog .hc-find { display: grid; gap: 8px; grid-template-columns: 2fr 1fr 1fr; }
+#rulesCard .hc-dialog .hc-find:where(:not([hidden])) { display: grid; gap: 8px; grid-template-columns: 2fr 1fr 1fr; }
 #rulesCard .hc-dialog [data-hc-list] { display: grid; align-content: start; gap: 8px; }
 #rulesCard .hc-dialog .hc-choice { gap: 3px; padding: 10px 14px; }
 #rulesCard .hc-dialog .hc-choice:has([data-pick]:checked) { border-color: var(--app-primary); }
@@ -57,6 +58,9 @@
 #rulesCard .hc-dialog .hc-preview strong { display: block; margin-bottom: 5px; }
 #rulesCard .hc-dialog [data-hc-item][hidden] { display: none; }
 #rulesCard .hc-dialog [data-link-library] { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); }
+#rulesCard .hc-dialog [data-link-library] .hc-check { padding: 4px 8px; border-radius: 6px; }
+#rulesCard .hc-dialog [data-link-library] .hc-check:has(:checked) { background: var(--app-primary-soft); }
+#rulesCard .hc-dialog [data-more-foods]:enabled { color: var(--app-primary-hover); border-color: var(--app-primary); }
 #rulesCard .hc-evidence { margin: 5px 0; font-size: 13px; }
 #rulesCard .hc-evidence summary { cursor: pointer; color: var(--app-primary-hover); }
 #rulesCard .dp-private .fd-table .hc-chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
@@ -82,6 +86,8 @@
 #rulesCard .dp-private .fd-table .hc-chips span ~ [data-hc=link] { width: auto; min-height: 28px; }
 #rulesCard .dp-private .hc-tools { flex-wrap: wrap; }
 @media (max-width: 720px) {
+    #rulesCard .hc-dialog:has([data-link-library]) footer .fd-actions { display: grid; grid-template-columns: auto 1fr; width: 100%; }
+    #rulesCard .hc-dialog footer [data-more-foods] { grid-area: 1/1/2/-1; }
     #rulesCard .hc-dialog:has(.hc-chooser) form { height: 94dvh; }
     #rulesCard .hc-dialog .hc-chooser { position: static; }
     #rulesCard .hc-dialog .hc-find { grid-template-columns: repeat(2,minmax(0,1fr)); }

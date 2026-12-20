@@ -17,12 +17,14 @@ AI = "/api/food_rules/condition-suggestions"
 @pytest.fixture
 def recommendations(monkeypatch):
     def rec(name, kind, terms=None):
-        return dict(name=name, type=kind, terms=terms or [name], explanation="Reviewed explanation.",
+        return dict(food_id=uuid4().hex, name=name, type=kind, terms=terms or [name], explanation="Reviewed explanation.",
                     qualification="Example qualifier.", url="https://medlineplus.gov/example.html")
 
     current = {"hc001": [rec("Iodine", "Review")], "hc002": [rec("Iodine", "Limit")],
                "hc003": [rec("Iodine", "Avoid")], "hc005": [rec("Gluten", "Avoid"), rec("Oats", "Review")],
                "hc009": [rec("Sodium", "Limit"), rec("Citric acid", "Avoid")]}
+    for cid in ("hc002", "hc003"):
+        current[cid][0]["food_id"] = current["hc001"][0]["food_id"]
     monkeypatch.setattr(choices.foods, "recommendations", lambda *args, **kwargs: current)
     return current
 
@@ -39,6 +41,8 @@ def test_reject_stale_version_and_forged_evidence_but_keep_saved_context(client,
              name="Private name", kind=row["kind"], archived=False, links=[link])
     body["dietary"]["conditions"] = [c]
     body["approvals"] = dict(conditions=[c["id"]])
+    assert save(client, body).status_code == 400
+    link["library"] = dict(source, food_id=uuid4().hex)
     assert save(client, body).status_code == 400
     link["library"] = source
     recommendations["hc009"][0]["explanation"] = "Updated explanation."
@@ -98,6 +102,7 @@ def test_multi_condition_browser(rules_app, client, recommendations):
     personal = {c["master_id"]: c for c in saved["dietary"]["conditions"]}
     a, b = [personal[key]["links"][0] for key in ("hc001", "hc002")]
     assert a["rule_id"] == b["rule_id"]
+    assert a["library"]["food_id"] == b["library"]["food_id"] == recommendations["hc001"][0]["food_id"]
     assert a["library"]["type"] == "Review" and b["library"]["type"] == "Limit"
     assert len(saved["food_rules"]["review"]) == 2
     assert len(saved["food_rules"]["avoid"]) == 3

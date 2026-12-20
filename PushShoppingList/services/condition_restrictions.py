@@ -413,7 +413,7 @@ def recommendations(rows, food, *, assessed=None):
         for link in items:
             if rows[cid]["active"] and link["status"] == VERIFIED:
                 d = definitions(food)[link["id"]]
-                result[cid].append(dict(name=d["name"], terms=d["terms"], type=link["type"],
+                result[cid].append(dict(food_id=d["id"], name=d["name"], terms=d["terms"], type=link["type"],
                                         explanation=link["explanation"], url=link["url"],
                                         qualification=link["proof"].get("qualification", "")))
     return result

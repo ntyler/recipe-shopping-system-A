@@ -239,6 +239,15 @@
     #rulesCard .fd-filters label { grid-column: 1 / 3; }
     #rulesCard .fd-filters [data-clear] { grid-area: 1 / 3; }
 }
+@container (min-width: 511px) and (max-width: 900px) {
+    #rulesCard .dp-private:not(.hc-hidden) .fd-heading .fd-tools {
+        display: grid;
+        width: 100%;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        align-items: stretch;
+    }
+    #rulesCard .dp-private:not(.hc-hidden) .fd-tools button.rules-edit-btn { width: 100%; white-space: normal; padding-inline: 6px; }
+}
 @container (max-width: 510px) {
     #rulesCard .fd-heading { align-items: start; }
     #rulesCard .fd-group > .fd-line { padding-block: 3px; }
@@ -260,8 +269,8 @@
     #rulesCard .fd-actions, #rulesCard .dp-toolbar [role=group], #rulesCard .organize-trigger { width: 100%; }
     #rulesCard .fd-actions button, #rulesCard .dp-toolbar [role=group] button { flex: 1; }
     #rulesCard .fd-heading .fd-actions { display: grid; grid-template-columns: minmax(0,1fr) auto; }
-    #rulesCard .fd-heading .fd-tools { grid-template-columns: 1fr 1fr; }
-    #rulesCard .fd-heading .fd-tools [data-profiles] { grid-column: 1/-1; }
+    #rulesCard .fd-heading .fd-tools { grid-template-columns: 1fr 1fr; align-items: stretch; width: 100%; }
+    #rulesCard .hc-hidden .fd-heading .fd-tools [data-profiles] { grid-column: 1/-1; }
     #rulesCard .fd-group-tools { flex: 1 1 100%; }
     #rulesCard .fd-group-tools button:not(.fd-more) { flex: 1 0 auto; }
     #rulesCard .fd-heading button.rules-edit-btn { width: 100%; white-space: normal; padding-inline: 6px; }

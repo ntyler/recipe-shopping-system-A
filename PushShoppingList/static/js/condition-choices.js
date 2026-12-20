@@ -1,18 +1,24 @@
 // All selections live in the dialog until the user applies one undoable change.
 function conditionRule(rec) {
-    return {key:rec.type==="Avoid"?"avoid":"review", label:rec.name,
+    return {key:rec.type==="Avoid"?"avoid":"review", label:rec.name, food_id:rec.food_id,
         terms:splitFoodRestrictionTerms(rec.terms.join(", "))};
 }
 
-function matchingConditionRules(rule, rows) {
+function matchingConditionRules(rule, rows, conditions=[]) {
     // The broader comparison (e.g. "milk products" and "milk") flags conflicts
     // but must never silently reuse a rule with different label matching semantics.
     const signature=terms=>JSON.stringify([...new Set(terms.map(t=>t.replace(/[\s‐‑–-]+/g," ")))].sort());
+    // A renamed definition may have changed every term. Still surface the
+    // previously imported rule for review, even under another condition.
+    const related=new Set();
+    if (rule.food_id) for (const c of conditions) for (const l of c.links) {
+        if (l.library?.food_id===rule.food_id) related.add(l.rule_id);
+    }
     const exact=[], conflicts=[];
     for (const row of rows) {
         const terms=splitFoodRestrictionTerms(row.terms);
         if (rule.key===row.key && signature(rule.terms)===signature(terms)) exact.push(row);
-        else if (dietaryConflict(rule,{...row,terms})) conflicts.push(row);
+        else if (related.has(row.id) || dietaryConflict(rule,{...row,terms})) conflicts.push(row);
     }
     return {exact, conflicts};
 }
@@ -22,11 +28,16 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
     const esc=escapeHtml, attr=escapeAttribute;
     const type=t=>t==="Review"?"Individual consideration":t;
     const link=(url,text)=>`<a href="${attr(url)}" target="_blank" rel="noopener noreferrer">${esc(text)} ↗</a>`;
-    const source=rec=>`<p>${esc(rec.explanation)} ${link(rec.url,"Source")}</p>
-        ${rec.qualification && rec.qualification!==rec.explanation?`<p>${esc(rec.qualification)}</p>`:""}
-        <small>Matching terms · ${esc(rec.terms.join(", "))}</small>`;
+    function source(rec) {
+        const text=rec.qualification?.includes(rec.explanation)?rec.qualification:rec.explanation;
+        return `<p>${esc(text)} ${link(rec.url,"Source")}</p>
+            ${rec.qualification && rec.qualification!==text?`<p>${esc(rec.qualification)}</p>`:""}
+            <small>Matching terms · ${esc(rec.terms.join(", "))}</small>`;
+    }
     const recKey=r=>JSON.stringify([r.name,r.type,r.terms,r.explanation,r.qualification,r.url]);
-    const existing=row=>library.duplicate(conditions(),row.name,row.id);
+    const sameFood=(a,b)=>a.food_id && b.food_id ? a.food_id===b.food_id :
+        ConditionLibrary.key(a.name)===ConditionLibrary.key(b.name);
+    const existing=(row,list=conditions())=>library.duplicate(list,row.name,row.id);
     const master=c=>c.master_id?library.get(c.master_id):library.exact(c.name);
     const newCondition=row=>({id:uid(),master_id:row.id,name:row.name,kind:row.kind,description:row.description,
         archived:false,links:[]});
@@ -38,7 +49,7 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
             (row.restrictions || []).some(rec=>!applied(c,rec));
     };
     function applied(c,rec) {
-        return c?.links.some(l=>l.library && recKey(l.library)===recKey(rec) &&
+        return c?.links.some(l=>l.library && sameFood(l.library,rec) && recKey(l.library)===recKey(rec) &&
             matchingConditionRules(conditionRule(rec),[entries()[l.rule_id]]).exact.length);
     }
     function context(l) {
@@ -65,11 +76,11 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
             counts.evidence?badge(counts.evidence+" · Additional evidence needed","warn"):""].join(" ") : "";
     }
     function unavailable(c,row) {
-        return (c?.links || []).filter(l=>l.library && !(row.restrictions || []).some(r=>
-            ConditionLibrary.key(r.name)===ConditionLibrary.key(l.library.name)));
+        return (c?.links || []).filter(l=>l.library && !(row.restrictions || []).some(r=>sameFood(r,l.library)));
     }
-    let selected, expanded, filters, records, skipped, replacements, aiResults;
-    function fresh(row) {
+    let selected, expanded, filters, records, skipped, replacements, aiResults, pendingLink;
+    function fresh(row, linkDraft=null) {
+        pendingLink=linkDraft;
         selected=new Map();
         expanded=new Set();
         filters={q:"",kind:"",category:"",selected:false};
@@ -77,7 +88,11 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
         skipped=new Set();
         replacements=new Set();
         aiResults=null;
-        if (row) {
+        if (pendingLink) {
+            const ids=new Set(pendingLink.linked.filter(c=>!c.archived).map(c=>master(c)?.id));
+            records=records.filter(r=>ids.has(r.id));
+            records.forEach(select);
+        } else if (row) {
             select(row);
             filters.selected=true;
         }
@@ -88,8 +103,12 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
         selected.set(row.id,new Set((row.restrictions || []).filter(rec=>!applied(c,rec))));
         expanded.add(row.id);
     }
+    function reviewLinks(linkDraft) {
+        fresh(null,linkDraft);
+        browse();
+    }
     async function open(c) {
-        page("Manage Health Conditions",tabs("browse")+'<p data-hc-loading role="status">Loading the shared library…</p>');
+        page("Add Health Conditions",tabs("browse")+'<p data-hc-loading role="status">Loading the shared library…</p>');
         const loading=find("[data-hc-loading]");
         const ready=await library.load();
         if (!loading.isConnected || signal.aborted) return;
@@ -107,8 +126,9 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
         const names=recs.slice(0,2).map(rec=>rec.name).join(", ");
         return `<section class="hc-choice" data-topic="${attr(row.id)}">
             <div class="hc-line">
-                <label class="hc-check"><input type="checkbox" data-pick ${choice?"checked":""} ${c?.archived?"disabled":""}>
-                    <strong>${esc(row.name)}</strong></label>
+                ${pendingLink?`<strong>${esc(row.name)}</strong>`:
+                    `<label class="hc-check"><input type="checkbox" data-pick ${choice?"checked":""} ${c?.archived?"disabled":""}>
+                        <strong>${esc(row.name)}</strong></label>`}
                 ${c?badge(c.archived?"Archived":"Already added"):""}${c && update(c)?badge("Updates available","warn"):""}
                 <button type="button" data-disclose aria-expanded="${open}">${open?"Collapse":recs.length>2?"+"+(recs.length-2)+" more":"Details"}</button>
             </div>
@@ -121,10 +141,15 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
                 ${recs.length?"":"<p>No source-verified recommendations are available for import.</p>"}
                 ${recs.map((rec,i)=>{
                     const done=applied(c,rec);
+                    const rule=conditionRule(rec);
+                    const {exact,conflicts}=matchingConditionRules(rule,Object.values(entries()),conditions());
+                    const conflict=conflicts.length || exact.length>1;
+                    const match=done?"Already applied":conflict?"Check conflict":
+                        exact.length?"Use existing rule · "+exact[0].label:"New rule";
                     return `<div class="hc-link"><label class="hc-check">
                         <input type="checkbox" data-rec="${i}" ${done || choice?.has(rec)?"checked":""} ${done || c?.archived?"disabled":""}>
-                        <b>${esc(type(rec.type))} · ${esc(rec.name)}</b>
-                        ${badge(done?"Already applied":"Source verified","good")}</label>
+                        <b>${esc(rec.name)} · ${esc(type(rec.type))}${rule.key==="review"?" → Review":""}</b>
+                        ${badge("Source verified","good")}${badge(match,!done && conflict?"warn":"")}</label>
                         ${source(rec)}</div>`;
                 }).join("")}
                 <div>${locked(row)}</div>
@@ -141,34 +166,48 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
         const rows=current();
         const list=find("[data-hc-list]");
         list.innerHTML=rows.map(card).join("") || '<p>No conditions match these filters.</p>';
-        find("[data-total]").textContent=rows.length+" of "+records.length+" conditions";
+        const total=find("[data-total]");
+        if (total) total.textContent=rows.length+" of "+records.length+" conditions";
         const count=[...selected.values()].reduce((n,set)=>n+set.size,0);
         find("[data-choice-count]").textContent=selected.size+" selected · "+count+" recommendation"+(count===1?"":"s");
         find("button[type=submit]").disabled=!selected.size;
         find("[data-ai-preview]").disabled=!selected.size || selected.size>8;
         find("[data-ai-limit]").hidden=selected.size<=8;
-        find("[data-all-topics]").textContent=rows.length && rows.every(row=>expanded.has(row.id))?"Collapse All":"Expand All";
+        const expand=find("[data-all-topics]");
+        if (expand) expand.textContent=rows.length && rows.every(row=>expanded.has(row.id))?"Collapse All":"Expand All";
+    }
+    function linkSummary() {
+        if (!pendingLink) return "";
+        const {rid,linked}=pendingLink;
+        const removed=conditions().filter(c=>c.links.some(l=>l.rule_id===rid) && !linked.some(item=>item.id===c.id));
+        const names=list=>list.map(c=>esc(c.name)).join(", ");
+        return `<div class="hc-preview">
+            <strong>${esc(entries()[rid].label || "New rule")}</strong>
+            <p>Linked after applying · ${names(linked)}</p>
+            ${removed.length?`<p>Unlink · ${names(removed)}</p>`:""}
+        </div>`;
     }
     function browse() {
         const field=(name,label)=>`<select data-field="${name}" aria-label="${label}">
             <option value="">All ${name==="category"?"categories":"types"}</option>
             ${[...new Set(records.map(row=>row[name]))].sort().map(v=>
                 `<option ${filters[name]===v?"selected":""}>${esc(v)}</option>`).join("")}</select>`;
-        page("Manage Health Conditions",`${tabs("browse")}
+        page(pendingLink?"Review Additional Food Restrictions":"Add Health Conditions",`${pendingLink?linkSummary():tabs("browse")}
             <div class="hc-chooser">
-                <p>Choose conditions and check the suggested rules. You can change each selection before saving.</p>
-                <div class="hc-find">
+                <p>${pendingLink?"Choose the recommendations to include with your links. Go back to change the conditions.":
+                    "Choose conditions and check the suggested rules. You can change each selection before saving."}</p>
+                <div class="hc-find" ${pendingLink && records.length<=3?"hidden":""}>
                     <input type="search" aria-label="Search the library" placeholder="Condition, alias, abbreviation or food" data-field="q" value="${attr(filters.q)}">
                     ${field("category","Category")}${field("kind","Condition type")}
                 </div>
-                <div class="hc-line">
-                    <label class="hc-check"><input type="checkbox" data-only-selected ${filters.selected?"checked":""}>Selected only</label>
+                ${pendingLink && records.length===1?"":`<div class="hc-line">
+                    ${pendingLink?"":`<label class="hc-check"><input type="checkbox" data-only-selected ${filters.selected?"checked":""}>Selected only</label>`}
                     <small data-total></small><button type="button" data-all-topics>Expand All</button>
-                </div>
+                </div>`}
             </div>
             <div data-hc-list></div>
             ${admin?'<a href="/admin/master-data/health-conditions" target="_blank" rel="noopener noreferrer">Health Conditions Master Library ↗</a>':""}`,
-            "Review Selected Conditions",preview);
+            "Review Selected Conditions",preview,pendingLink?.back);
         const body=find(".hc-body");
         const footer=find("footer");
         footer.insertAdjacentHTML("afterbegin",`<div class="hc-choice-actions">
@@ -227,14 +266,18 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
         draw();
     }
     function plan() {
-        const next=conditions().slice(), rules=Object.values(entries()), additions=[], groups=[];
+        const next=(pendingLink?.next || conditions()).slice(), rules=Object.values(entries()), additions=[], groups=[];
         let reused=0, linked=0, conflicts=0, changed=0, created=0, review=0;
+        const linkedExisting=new Set();
+        if (pendingLink) linked=pendingLink.linked.filter(c=>
+            !conditions().some(orig=>orig.id===c.id && orig.links.some(l=>l.rule_id===pendingLink.rid))).length;
+        if (linked) linkedExisting.add(pendingLink.rid);
         for (const [id, choices] of selected) {
             const row=records.find(r=>r.id===id);
-            const before=existing(row);
+            const before=existing(row,next);
             const c=before?{...before,links:before.links.slice()}:newCondition(row);
             const lines=[];
-            if (!before) created++;
+            if (!existing(row)) created++;
             if (before) next[next.indexOf(before)]=c;
             else next.push(c);
             c.master_id=id;
@@ -242,9 +285,9 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
             for (const rec of choices) {
                 const token=id+"-"+row.restrictions.indexOf(rec);
                 const desired=conditionRule(rec);
-                const previous=c.links.find(l=>l.library && ConditionLibrary.key(l.library.name)===ConditionLibrary.key(rec.name));
+                const previous=c.links.find(l=>l.library && sameFood(l.library,rec));
                 const old=previous && entries()[previous.rule_id];
-                const {exact,conflicts:overlap}=matchingConditionRules(desired,rules);
+                const {exact,conflicts:overlap}=matchingConditionRules(desired,rules,next);
                 const blocked=new Set(overlap);
                 if (exact.length>1) exact.forEach(rule=>blocked.add(rule));
                 if (old && !exact.includes(old)) blocked.add(old);
@@ -287,24 +330,25 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
                 const prior=c.links.find(l=>l.rule_id===target.id);
                 if (prior) {
                     c.links[c.links.indexOf(prior)]={...prior,library:rec};
-                    action+=" · Refresh guidance";
+                    action+=prior.library?" · Refresh guidance":" · Attach guidance";
                 } else {
                     c.links.push({...healthRuleLink(target.id,"guidance"),library:rec});
                     action+=" · Link to condition";
                     linked++;
+                    if (entries()[target.id]) linkedExisting.add(target.id);
                 }
                 lines.push(`<div class="hc-link">${proposed}<span class="hc-good">${esc(action)}</span></div>`);
             }
             const removed=unavailable(c,row);
             const pending=(row.review_counts?.ai || 0)+(row.review_counts?.evidence || 0);
             review+=pending+removed.length;
-            groups.push(`<section><div class="hc-line"><b>${esc(c.name)}</b>${badge(before?"Already added":"Add condition")}</div>
+            groups.push(`<section><div class="hc-line"><b>${esc(c.name)}</b>${badge(existing(row)?"Already added":"Add condition")}</div>
                 ${lines.join("") || "<p>No new rules selected.</p>"}
                 ${pending?`<p>Excluded from import · ${locked(row)}</p>`:""}
                 ${removed.map(l=>`<p>Review separately · ${esc(l.library.name)} is no longer offered. The saved rule stays unchanged.</p>`).join("")}</section>`);
         }
         const updated=next.filter((c,i)=>JSON.stringify(c)!==JSON.stringify(conditions()[i])).length;
-        return {next,additions,groups,created,reused,linked,review,conflicts,changed,total:updated+additions.length};
+        return {next,additions,groups,created,reused,linked,existingRows:linkedExisting.size,review,conflicts,changed,total:updated+additions.length};
     }
     function stale() {
         return [...selected.keys()].some(id=>JSON.stringify(library.get(id))!==JSON.stringify(records.find(r=>r.id===id)));
@@ -313,16 +357,16 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
         const p=plan();
         const count=(n,what)=>n+" "+what+(n===1?"":"s");
         page("Review Selected Conditions",`<div class="hc-preview">
-                <strong>${selected.size} selected · ${count(p.total,"record")} changing</strong>
+                <strong>${count(selected.size,"condition")} selected · ${count(p.existingRows,"existing rule")} linked</strong>
                 <p>${count(p.created,"new condition")} · ${count(p.additions.length-p.changed,"new rule")} · ${count(p.changed,"updated rule")} · ${count(p.linked,"new link")}</p>
                 <p>${count(p.reused,"duplicate")} prevented · ${count(p.conflicts,"unresolved conflict")} · ${p.review} for separate review</p>
             </div>
             <p>After Save Changes, Avoid excludes matches. Review flags matches, including Limit and Individual consideration.
                Independent rules apply even with profiles off. Existing profile assignments stay in place.</p>
-            ${p.groups.join("")}`,"Apply Selected Conditions",()=>{
+            ${linkSummary()}${p.groups.join("")}`,"Apply Selected Conditions",()=>{
             if (stale()) return error("The library changed. Reopen the library to review the latest recommendations.");
             if (p.conflicts || !p.total) return;
-            commit(p.next,"Apply selected conditions",null,p.additions);
+            commit(p.next,"Apply selected conditions",pendingLink?.rid,p.additions);
         },browse);
         const apply=find("button[type=submit]");
         apply.disabled=!!p.conflicts || !p.total;
@@ -400,7 +444,7 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
             }).join("") || "<p>No additional foods were identified in these passages.</p>"}`,null,null,browse);
     }
     dialog.addEventListener("close",()=>{
-        records=selected=expanded=filters=skipped=replacements=aiResults=null;
+        records=selected=expanded=filters=skipped=replacements=aiResults=pendingLink=null;
     },{signal});
-    return {open,tabs,update,context,master,newCondition,existing,searchable};
+    return {open,reviewLinks,tabs,update,context,master,newCondition,existing,searchable};
 }

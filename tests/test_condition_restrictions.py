@@ -163,6 +163,7 @@ def test_approval_and_invalidation(admin, article, monkeypatch):
     monkeypatch.setattr(source, "_request", lambda url, deadline:(url, ARTICLE))
     published = act(admin, "publish_all", confirmed=True)
     assert not published["queue"] and len(public(admin)) == 2
+    assert {rec["food_id"] for rec in public(admin)} == {link["id"] for link in published["links"][CID]}
     assert library.records() == before
     assert all(l["status"] == food.VERIFIED for l in published["links"][CID])
     assert "private notes" not in str(public(admin))

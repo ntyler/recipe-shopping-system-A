@@ -342,7 +342,7 @@ function dietaryDashboardModel(data) {
                 button.setAttribute("aria-pressed",String(button.dataset.profileView===view));
             for (const button of root.querySelectorAll("[data-expand]")) button.disabled=!groups.size;
             find("[data-group-actions]").hidden = view==="table";
-            find("[data-hc=browse]").hidden = health.hidden || view!=="conditions";
+            find("[data-hc=browse]").hidden = health.hidden;
             find("[data-clear]").disabled = !filtering;
             list.className = "fd-list fd-table"+({profiles:" dp-by-profile",conditions:" dp-by-condition",types:" dp-by-type"}[view] || "");
             const html = view==="table" ? table.html(filtered,"table",changes) : [...groups.values()].map(groupRow).join("");
@@ -641,7 +641,7 @@ function dietaryDashboardModel(data) {
         },{signal});
         render(null,true);
         find(".fd-tools [data-rules-edit]")?.remove();
-        for (const el of root.querySelectorAll(".fd-tools button[hidden]")) el.hidden=false;
+        for (const el of root.querySelectorAll(".fd-tools button[hidden]:not([data-hc])")) el.hidden=false;
         root.dataset.workspace="ready";
     }
     document.addEventListener("rules-loaded",mount);

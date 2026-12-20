@@ -353,7 +353,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await page.setViewportSize({width:390,height:844});
             assert.ok(await q(".hc-queue").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
             await shot("complete-light");
-            if(completion==="saved") await list.getByRole("button",{name:"Attach Supporting Evidence"}).click();
+            if(completion==="saved") await list.getByRole("button",{name:"Attach Supporting Evidence",exact:true}).click();
             else await action("accept_all").click();
             await q("tr[data-id=hc022] [data-proof=true]").waitFor({state:"attached"});
             await page.reload();
