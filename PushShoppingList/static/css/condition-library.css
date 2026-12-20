@@ -467,6 +467,9 @@ html:has(.hc-editor[open]) { scrollbar-gutter: auto; }
 .hc-library [data-food-panel] .hc-actions button { font-size: 12px; }
 .hc-library [data-food-open] [data-proof=true] { color: var(--app-primary-hover); }
 .hc-library [data-food-open] [data-proof=false] { color: var(--app-warning); }
+.hc-library [data-food-open] [data-evidence=found] { color: var(--app-primary-hover); }
+.hc-editor [data-found-passage] { line-height: 1.4; font-weight: 500; }
+.hc-editor [data-manual-passage] > summary { cursor: pointer; }
 .hc-library [data-food-open] [data-ai-approved=true] { color: var(--app-text); font-weight: 700; }
 .hc-library [data-food-pending][data-ready=false] { color: var(--app-warning); }
 .hc-library [data-food-pending][data-ready=true] { color: var(--app-primary-hover); }

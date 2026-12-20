@@ -51,11 +51,12 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await page.setViewportSize({width:1440,height:1140});
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
             await q("[data-find-evidence]").click();
-            assert.equal(await q("[data-scope]").inputValue(),"food_passages");
-            assert.equal(await q("[data-scope] option:not([hidden])").count(),6);
+            assert.equal(await q("[data-scope]").inputValue(),"food_questions");
+            assert.equal(await q("[data-scope] option:not([hidden])").count(),7);
             await q("[name=food_discover_more]").uncheck();
             await q("[name=local_only]").check();
             await q("[data-estimate]").getByText(/No AI charges/).waitFor();
+            assert.match(await q("[data-estimate]").innerText(),/1 food marked \?/);
             assert.match(await q("[data-estimate]").innerText(),/individual review/);
             await q("[data-start]:enabled").click();
             await q("[data-progress]").getByText(/1 awaiting approval/).waitFor();
@@ -64,12 +65,25 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await shot("supporting-desktop");
             await q(".hc-batch [data-done]").click();
             const nut=q("tr[data-id=hc030]");
+            await nut.locator("[data-evidence=found]").waitFor();
             await nut.locator("[data-food-open]").click();
             const preview=editor.locator("[data-passage-preview]");
-            assert.match(await preview.innerText(),/Brazil nut/);
+            const found=preview.locator("[data-found-passage]");
+            assert.match(await found.inputValue(),/Brazil nut/);
+            assert.ok(await found.evaluate(el=>el.readOnly));
+            assert.equal(await editor.locator("[data-link=passage]").isVisible(),false);
             assert.equal(await preview.locator("a").count(),2);
-            await preview.locator("[data-review-passage]").click();
+            await shot("found-editor");
+            await editor.locator("[data-cancel-details]").click();
+            await q("[data-find-evidence]").click();
+            await q("[data-review-found]").waitFor();
+            assert.match(await q("[data-estimate]").innerText(),/0 foods marked \?/);
+            assert.ok(await q("[data-start]").isDisabled());
+            await shot("found-preview");
+            await q("[data-review-found]").click();
+            assert.equal(await list.locator("[data-food-filter]").inputValue(),"found");
             const proof=list.locator(".hc-food-proof");
+            if(!await proof.evaluate(d=>d.open)) await proof.locator("summary").first().click();
             assert.ok(await proof.evaluate(d=>d.open));
             await page.setViewportSize({width:390,height:844});
             await proof.scrollIntoViewIfNeeded();
@@ -86,7 +100,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             const almond=q("tr[data-id=hc029] [data-food-open]");
             await almond.click();
             const preview=editor.locator("[data-passage-preview]");
-            assert.match(await preview.innerText(),/almonds/);
+            assert.match(await preview.locator("[data-found-passage]").inputValue(),/almonds/);
             assert.match(await preview.innerText(),/avoid foods/);
             assert.ok(await preview.evaluate(e=>{
                 const rect=e.getBoundingClientRect();
@@ -181,6 +195,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         }
         if(excerpt) {
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+            await q("tr[data-id=hc012] [data-evidence=manual]").waitFor();
             await q("tr[data-id=hc012] [data-food-open]").click();
             const link=editor.locator("[data-food-item]");
             if(!await link.evaluate(d=>d.open)) await link.locator("summary").first().click();
@@ -188,6 +203,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             assert.match(await passage.inputValue(),/insoluble fiber/);
             assert.match(await link.locator("[data-link=url] option:checked").innerText(),/Example/);
             assert.equal(await link.locator("[data-food-url]").getAttribute("href"),"https://example.org/article");
+            assert.match(await link.locator("[data-excerpt]").innerText(),/Another passage from the source/);
             assert.ok(!await link.locator("[data-check-saved]").isVisible());
             await link.locator("[data-excerpt]").scrollIntoViewIfNeeded();
             await shot("excerpt");

@@ -13,6 +13,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     const label=t=>t==="Review"?"Individual consideration":t==="Pending"?"Type pending":t;
     const aiLabel="AI approved · Unverified by sources";
     function linkStatus(l) {
+        if(l.evidence_state==="found") return "Evidence found · Awaiting approval";
+        if(l.evidence_state==="manual") return "Manual passage · "+l.status;
         if(l.status==="Verified") return "Food and type verified";
         if(l.association_verified) {
             const problem=["Review out of date","Conflicting evidence"].includes(l.status);
@@ -84,11 +86,13 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const items=links(row), shown=expanded?items:items.slice(0,visibleFoods);
         const chips=shown.map(link=>{
             const d=catalog()[link.id], name=d.name+(d.archived?" (archived)":"");
+            const marker=link.association_verified?"✓":link.ai_approved?"AI✓":link.origin==="general"?"AI":
+                link.evidence_state==="found"?"Found":link.evidence_state==="manual"?"Manual":link.evidence_state==="missing"?"?":"–";
             const title=[label(link.type)+" · "+name,linkStatus(link),d.terms.join(", "),link.classification_reason,link.explanation,
                 link.ai_check && "AI review · "+link.ai_check.reason,link.url].filter(Boolean).join("\n");
             return `<span class="hc-tag" data-food-type="${attr(link.type)}" title="${attr(title)}">
                 <button type="button" data-food-open="${d.id}" aria-label="${attr(title)}">
-                    <span data-proof="${!!link.association_verified}" data-ai-approved="${!!link.ai_approved}" aria-label="${attr(linkStatus(link))}">${link.association_verified?"✓":link.ai_approved?"AI✓":link.origin==="general"?"AI":"?"}</span>
+                    <span data-proof="${!!link.association_verified}" data-ai-approved="${!!link.ai_approved}" data-evidence="${attr(link.evidence_state||"")}" aria-label="${attr(linkStatus(link))}">${marker}</span>
                     ${esc(name)}</button>
                 <button type="button" data-food-remove="${d.id}" aria-label="Remove restriction ${attr(name)}">×</button></span>`;
         }).join("");
@@ -153,9 +157,10 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             const card=panel.querySelector(`[data-food-item="${button.dataset.foodOpen}"]`);
             card.open=true;
             const preview=card.querySelector("[data-passage-preview]");
-            if (preview) {
-                preview.focus({preventScroll:true});
-                preview.scrollIntoView({block:"center"});
+            const reading=preview || card.querySelector("[data-excerpt]");
+            if (reading) {
+                reading.focus({preventScroll:true});
+                reading.scrollIntoView({block:"center"});
             } else card.querySelector("select").focus();
         }
     }
@@ -329,6 +334,10 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
 
     function passagePreview(row,link,definition) {
         if (definition.archived || !row.active) return "";
+        if (row.foodLinks) {
+            const saved=data.food.links[row.id]?.find(l=>l.id===link.id);
+            if(!saved || ["type","target","url","passage","explanation"].some(key=>link[key]!==saved[key])) return "";
+        }
         const choices=pending(row.id).filter(p=>!p.general && p.current?.id===link.id && p.citations?.length);
         const proposed=choices.find(p=>p.eligible) || choices[0];
         if(!proposed && (link.passage || link.approved)) return "";
@@ -339,10 +348,12 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const reference=(p,label)=>`<a href="${attr(p.url)}" target="_blank" rel="noopener noreferrer">${label} · ${esc(p.publisher)} ↗</a>`;
         return `<div class="hc-food-option" tabindex="-1" data-citation data-passage-preview>
             <strong>${proposed?.eligible?"Supporting passage found · Awaiting approval":"Source context · Unverified"}</strong>
-            ${proposed?`<small>Proposed · ${esc(label(proposed.type))} · ${esc(proposed.target)} · ${esc(proposed.status)}</small>
-                <p>${esc(proposed.explanation)}</p><small>${esc(proposed.blocked_reason || proposed.reason)}</small>`:""}
+            ${proposed?`<small>Proposed · ${esc(label(proposed.type))} · ${esc(proposed.target)}</small>
+                ${!proposed.eligible?`<p>${esc(proposed.blocked_reason || proposed.reason)}</p>`:""}`:""}
             ${reference(evidence,"Food")}
-            ${evidence.citations.map(b=>`<p>${esc(b.pid)} · ${esc(b.text)}</p>`).join("")}
+            ${proposed?.eligible?`<label>Supporting passage · ${esc(proposed.citations.map(b=>b.pid).join(", "))}
+                <textarea data-found-passage readonly rows="5">${esc(proposed.passage)}</textarea></label>`:
+                evidence.citations.map(b=>`<p>${esc(b.pid)} · ${esc(b.text)}</p>`).join("")}
             ${guide?`${reference(guide,"Dietary guidance")}<p>${esc(guide.pid)} · ${esc(guide.passage)}</p>`:""}
             ${proposed?`<button type="button" class="btn btn-outline" data-review-passage="${attr(proposed.id)}">Review evidence</button>`:
                 `<small>${evidence.truncated?"The reader could only load part of the article. Choose a complete reference.":
@@ -358,6 +369,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             const caption=excerpt?.kind==="conflict"?"Source cautions against blanket avoidance":
                 excerpt?.kind==="context"?"Background only":"Qualified guidance";
             const manual=excerpt && !row.reference_details?.[l.url]?.reviewed_at;
+            const preview=passagePreview(row,l,d);
+            const found=preview && l.evidence_state==="found" && !l.passage;
             return `<details data-food-item="${d.id}"><summary>${esc(d.name)} · ${esc(label(l.type))} · ${esc(linkStatus(l))}</summary>
                 <small>${esc(d.terms.join(", "))} · ${l.ai_approved || l.type==="Pending"?"Admin library only":l.approved?"Approved":"Not approved"} · ${esc(l.ai_approved?l.ai_check.at.slice(0,10):l.last_reviewed || "No review date")}</small>
                 ${l.association_proof?`<details><summary>Food association evidence</summary>
@@ -371,12 +384,14 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 <label>Supporting reference<select data-link="url"><option value="">${excerpt && !l.url?esc(excerpt.publisher)+" · Manual reference":"Choose a saved reference"}</option>
                     ${refs.map(url=>`<option value="${attr(url)}" ${l.url===url?"selected":""}>${esc(row.reference_details?.[url]?.title || url)}</option>`).join("")}</select></label>
                 ${/^https:\/\//i.test(source)?`<a data-food-url href="${attr(source)}" target="_blank" rel="noopener noreferrer">${esc(excerpt?.title || l.proof?.publisher || "Open reference")} ↗</a>`:""}
-                ${passagePreview(row,l,d)}
-                <label>Supporting passage <span data-citation>${esc(l.proof?.citations?.map(b=>b.pid).join(", ") || l.proof?.pid || "")}</span><textarea rows="${excerpt?5:3}" maxlength="8010" data-link="passage" placeholder="Paste an exact passage or attach reviewed evidence.">${esc(l.passage)}</textarea></label>
-                ${excerpt?`<div class="hc-food-option" data-citation data-excerpt="${attr(excerpt.kind)}">
+                ${preview}
+                ${found?"<details data-manual-passage><summary>Enter a different passage</summary>":""}
+                <label>${found?"Manual passage":"Supporting passage"} <span data-citation>${esc(l.proof?.citations?.map(b=>b.pid).join(", ") || l.proof?.pid || "")}</span><textarea rows="${excerpt?5:3}" maxlength="8010" data-link="passage" placeholder="Paste an exact passage or attach reviewed evidence.">${esc(l.passage)}</textarea></label>
+                ${excerpt?`<div class="hc-food-option" tabindex="-1" data-citation data-excerpt="${attr(excerpt.kind)}">
                     <strong>${caption} · Unverified</strong>
                     <p>${esc(excerpt.note)}</p>
                     ${/^https:\/\//i.test(excerpt.related)?`<a href="${attr(excerpt.related)}" target="_blank" rel="noopener noreferrer">Related guidance ↗</a>`:""}
+                    ${excerpt.related_passage?`<p>${esc(excerpt.related_passage)}</p>`:""}
                     ${manual?"<small>For manual review only. Automatic checks require a reviewed reference.</small>":""}
                 </div>`:""}
                 ${l.proof?.qualification?`<small data-citation>Conditions and exceptions · ${esc(l.proof.qualification)}</small>`:""}
@@ -385,6 +400,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 <small data-food-note ${manual?"hidden":""}>${!l.passage && l.target==="Allergen" && !l.approved?"Search saved references for the named allergen and any separate dietary guidance.":"For a free check, use one exact sentence from a reference with an administrator review date. Save the row first."}</small>
                 <button type="button" data-check-saved="${d.id}" ${manual?"hidden":""}>${!l.passage && l.target==="Allergen" && !l.approved?"Find passages without AI":"Check saved passage"}</button>
                 <small data-check-message aria-live="polite"></small>
+                ${found?"</details>":""}
                 ${matchesPanel(row,l)}
             </details>`;
         }).join("");
@@ -406,6 +422,9 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         l.approved=false;
         l.association_verified=!!l.association_proof && l.association_verified;
         l.ai_approved=false;
+        delete l.evidence_state;
+        const manual=card.querySelector("[data-manual-passage]");
+        if(manual) manual.open=true;
         delete l.ai_check;
         card.querySelector("[data-ai-review]")?.remove();
         l.status="Additional evidence needed";
@@ -522,6 +541,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         aiSaved:["AI approval history",p=>p.general && p.closed==="saved" && p.ai_approved],
         linked:["Already linked",p=>p.closed==="linked"],
         ready:["Ready to approve",p=>p.eligible],
+        found:["Found evidence awaiting approval",p=>p.eligible && p.citations?.length && p.current?.evidence_state==="found"],
         flags:["Can change to Individual consideration",p=>p.review_option],
         individual:["Review individually",p=>!p.general && !p.closed && !p.eligible && !p.can_resolve],
         missing:["Additional evidence needed",p=>p.status==="Additional evidence needed" && !p.duplicate && !p.preserved],

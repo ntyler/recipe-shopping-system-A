@@ -336,6 +336,21 @@ def catalog(rows, food, actor=None):
     condition_general_ai.project(rows, food, actor, queue, history)
     view = dict(revision=library.revision(food), definitions=definitions(food), links=items, queue=queue, history=history)
     if actor:
+        # The table and the bulk search share the same decision. A pending quote
+        # can be shown to its reviewer without writing it to the saved restriction.
+        ready = {(p["condition"], p["current"]["id"]) for p in queue
+                 if not p.get("general") and p.get("current") and p["eligible"] and p.get("citations")}
+        for cid, group in items.items():
+            for link in group:
+                if (not rows[cid]["active"] or definitions(food)[link["id"]]["archived"]
+                        or link["association_verified"] or link["ai_approved"] or link.get("origin") == "general"):
+                    continue
+                if (cid, link["id"]) in ready:
+                    link["evidence_state"] = "found"
+                elif link.get("passage", "").strip() and link.get("excerpt", {}).get("url"):
+                    link["evidence_state"] = "manual"
+                else:
+                    link["evidence_state"] = "missing"
         # Context belongs to the admin view only. It cannot grant verification or
         # become a saved passage when an unrelated field is edited.
         view["passage_previews"] = {}

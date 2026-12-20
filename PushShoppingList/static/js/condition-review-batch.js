@@ -1,4 +1,4 @@
-function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) {
+function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue,openFound) {
     const modal=page.querySelector(".hc-batch");
     const get=selector=>modal.querySelector(selector), trigger=page.querySelector("[data-batch]");
     const mode=get("[data-mode]"), scope=get("[data-scope]"), selection=get("[data-select-conditions]"), start=get("[data-start]");
@@ -78,6 +78,16 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             <small>${local?"Local matching only · No AI calls":
                 `${count(info.attached,"saved reference")} · up to ${count(info.discovery,"additional article")} · ${info.skipped} skipped<br>
                 ${info.options.local_only?"Public articles only · No AI charges":`${esc(info.model)} · Up to ${count(info.max_calls,"AI call")} · ${cost} · ${price}`}`}</small>`;
+        if(scope.value==="food_questions") {
+            const ready=`${info.found} awaiting approval · ${count(info.manual,"manual passage")}`;
+            const review=info.found?`<button type="button" data-review-found>Review found evidence (${info.found})</button>`:"";
+            const summary=`<strong>${count(info.associations,"food")} marked ?</strong><small>${ready}</small>${review}`;
+            if(!info.total) {
+                estimate.innerHTML=summary+"<small>No missing passages to search for. No AI calls needed.</small>";
+                return;
+            }
+            estimate.insertAdjacentHTML("afterbegin",summary);
+        }
         if(info.candidate_sources) estimate.innerHTML+=`<small>${count(info.candidate_sources,"saved reference")} included for individual review. The condition review status stays unchanged.</small>`;
         if(info.context_only) estimate.innerHTML+=`<small>${count(info.context_only,"reference")} skipped for verification will be checked locally for allergen context only.</small>`;
         if(focus?.ideaId) estimate.innerHTML+=`<small>Searching for “${esc(evidenceFood.value.trim())}” only. The original suggestion stays unchanged until approval.</small>`;
@@ -188,8 +198,8 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
                 scopes.has(opt.value)!==resolving()));
         if(general()) for (const opt of scope.options) opt.hidden=!["selected","all","food_missing"].includes(opt.value);
         for (const opt of scope.options) {
-            const extra=["food_unverified","food_endorsed","food_partial","food_passages","food_unsuccessful"].includes(opt.value);
-            if(supporting()) opt.hidden=!["selected","all","food_passages","food_unverified","food_endorsed","food_unsuccessful"].includes(opt.value);
+            const extra=["food_unverified","food_endorsed","food_partial","food_questions","food_passages","food_unsuccessful"].includes(opt.value);
+            if(supporting()) opt.hidden=!["selected","all","food_questions","food_passages","food_unverified","food_endorsed","food_unsuccessful"].includes(opt.value);
             else if(completing()) opt.hidden=!["selected","all","food_missing","food_unverified"].includes(opt.value);
             else if(extra) opt.hidden=true;
         }
@@ -197,7 +207,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         for (const input of foodOptions.querySelectorAll("input")) input.closest("label").hidden=general() && !["match","derivatives"].includes(input.name);
         foodOptions.querySelector("legend").textContent=general()?"Local ingredient matching":"Sources and matching";
         foodOptions.querySelector("small").hidden=general();
-        scope.value=next || (supporting()?"food_passages":classify()?"class_existing":general()?"food_missing":food()?"all":resolving()?"unverified":"none");
+        scope.value=next || (supporting()?"food_questions":classify()?"class_existing":general()?"food_missing":food()?"all":resolving()?"unverified":"none");
     }
     function gapOptions() {
         const values={};
@@ -313,6 +323,10 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         } catch(e) { if(request===serial) estimate.textContent=e.message; }
     }
     estimate.onclick=e=>{
+        if(e.target.closest("[data-review-found]") && !running()) {
+            modal.close();
+            return openFound();
+        }
         const id=e.target.closest("[data-unreviewed]")?.dataset.unreviewed;
         if (!id || running()) return;
         try { openUnreviewed(id); } catch(err) { error.textContent=err.message; }
@@ -403,6 +417,9 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     }
     function openBatch(value="complete",id,defaults={},ids=null,association=null) {
         clearTimeout(timer);
+        ++serial;
+        estimate.textContent="Calculating scope…";
+        progress.hidden=true;
         focus=association;
         get("[data-evidence-food]").hidden=!focus?.ideaId;
         evidenceFood.value=focus?.searchName || focus?.name || "";

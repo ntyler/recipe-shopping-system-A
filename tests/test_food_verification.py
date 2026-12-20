@@ -456,8 +456,12 @@ def test_browser_manual_excerpt_is_separate_from_approval(admin, rules_app, monk
     _, changes, categories, kinds, stored = library._read(with_food=True)
     link, = stored["links"]["hc012"]
     link.update(origin="admin_correction", excerpt=dict(url="https://example.org/article", publisher="Example",
-                title="Example article", kind="qualified", note="Context from the editor."))
+                title="Example article", kind="qualified", note="Context from the editor.",
+                related="https://example.org/details", related_passage="Another passage from the source."))
     library._write(changes, categories, kinds, stored)
+    info = admin.post(POST, json=dict(action="preview", mode="restrictions", complete_food=True,
+                                     scope="food_questions")).json
+    assert info["manual"] == 1 and not info["total"] and not info["max_calls"]
     monkeypatch.setattr(source, "fetch", lambda *a, **k:pytest.fail("Manual citations cannot trigger a fetch"))
     act(admin, "check_saved", condition="hc012", id=d["id"], status=400)
     script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
@@ -660,6 +664,32 @@ def long_article(admin, pages):
                    "<p>Three nuts account for most TN allergies: cashew, Brazil nut, and walnut.1,4 "
                    + "Study results from a long article. "*13 + "</p>" + filler)
     return row["id"]
+
+
+def test_food_questions_find_once_and_keep_proposals_separate(admin, pages):
+    cid = long_article(admin, pages)
+    opts = dict(scope="food_questions", supporting=True, complete_food=True, discover=False)
+
+    def estimate():
+        return admin.post(POST, json=dict(action="preview", mode="restrictions", **opts)).json
+
+    assert get(admin)["links"][cid][0]["evidence_state"] == "missing"
+    assert estimate()["associations"] == 1
+    result = run(admin, local_only=True, **opts)
+    assert result["calls"] == 0
+    view = get(admin)
+    item, = view["queue"]
+    link, = view["links"][cid]
+    assert link["evidence_state"] == item["current"]["evidence_state"] == "found"
+    assert not link["approved"] and not link.get("passage")
+    rows, _, _, _, stored = library._read(with_food=True)
+    assert "evidence_state" not in stored["links"][cid][0]
+    assert "evidence_state" not in food.catalog(rows, stored)["links"][cid][0]
+    info = estimate()
+    assert info["found"] == 1
+    assert info["associations"] == info["max_calls"] == info["total"] == 0
+    act(admin, "dismiss", id=item["id"])
+    assert estimate()["associations"] == 1
 
 
 def test_bulk_evidence_long_article_and_review_boundary(admin, pages):

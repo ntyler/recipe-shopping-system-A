@@ -11,7 +11,7 @@ from PushShoppingList.services import health_reference_discovery as discovery, h
 from PushShoppingList.services import health_reference_source as source
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 
-EVIDENCE_SCOPES = {"food_passages", "food_unsuccessful"}
+EVIDENCE_SCOPES = {"food_questions", "food_passages", "food_unsuccessful"}
 SCOPES = {"all", "selected", "food_missing", "food_unverified", "food_endorsed", "food_partial", "food_insufficient"} | EVIDENCE_SCOPES
 DEFAULTS = dict(existing=True, partial=True, passages=True, reclassify=True, fallback=False,
                 unchanged=True, local_only=False, supporting=False)
@@ -31,7 +31,10 @@ def _targets(row, view, scope, focus, options):
             continue
         if focus and link["id"] != focus:
             continue
-        if scope == "food_passages" and (link.get("passage","").strip() or link.get("association_verified")):
+        if scope == "food_questions" and link.get("evidence_state") != "missing":
+            continue
+        if scope == "food_passages" and (link.get("passage","").strip() or link.get("association_verified") or
+                                         link.get("evidence_state") == "found"):
             continue
         if scope == "food_endorsed" and (not link["ai_approved"] or state == foods.VERIFIED):
             continue
@@ -164,6 +167,10 @@ def plan(db, payload, actor, selected, rows, food, view, options, model, preview
     result.update(attached=sum(len(t["articles"]) for t in tasks), discovery=sum(t["searches"] for t in tasks))
     result["context_only"] = sum(len(t["context_urls"]) for t in tasks)
     result["candidate_sources"] = sum(a["origin"] == "candidate" for t in tasks for a in t["articles"].values())
+    if scope == "food_questions":
+        states = [link.get("evidence_state") for group in view["links"].values() for link in group]
+        result["found"] = states.count("found")
+        result["manual"] = states.count("manual")
     return result, tasks
 
 
