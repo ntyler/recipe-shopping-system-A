@@ -47,10 +47,40 @@ def subgroups(row):
                 yield candidate
 
 
+def _named_allergen(trigger, text):
+    """Require an explicit allergy relationship, not simply proximity to another food."""
+    if re.search(r"[?]|\b(?:no|myths?|mistaken|incorrect|without|except|excluding|unlikely|unconfirmed|suspected|negative)\b",
+                 text, re.I) or dietary.NEGATION.search(text):
+        return False
+    # Keep the end of the sentence even when the publisher appends numbered footnotes.
+    for line in re.split(r"\.(?!\d+%)|[!;]", text):
+        if re.search(r"\b(?:reports|complaints) of allergic reactions? to "+trigger.pattern+r"(?= in |,|$)", line, re.I):
+            return True
+        if re.search(r"\b(?:prevalence of|reported cases of|diagnos(?:ed|ing)|examined|confirmed) "
+                     + trigger.pattern + r" allerg(?:y|ies)\b|\b(?:description|diagnosis|cases) of allerg(?:y|ies) to "
+                     + trigger.pattern + r"(?=[, ]*(?:$|in |was |comes? |has |is |fruit\b))", line, re.I):
+            return True
+        match = re.search(r"\b(?:account(?:s)? for (?:most |many |common )?(?:[\w-]+ ){0,3}allergies|"
+                          r"(?:major |common )?(?:food )?allergens)\s*:\s*(.+)$", line, re.I)
+        if match and any(trigger.fullmatch(part.strip()) for part in re.split(r",|\band\b|\bor\b", match[1], flags=re.I)):
+            return True
+    # In a study, require the same named allergy group and an explicitly reported list.
+    study = re.search(r"\bpatients (?:reporting|who reported) [^.!?]{0,50}?\b(\w+) allerg(?:y|ies)\b"
+                      r"(?: \(n = \d+\))?, ([^.!?]{1,240}?) were the most frequent allergens\."
+                      r"(?: Other reported \1 included ([^.]+)\.)?",
+                      re.sub(r"\s*\(\d+(?:\.\d+)?%(?:; Table \d+)?\)", "", text), re.I)
+    return bool(study and any(trigger.fullmatch(p.strip()) for group in study.groups()[1:] if group
+                              for p in re.split(r",|\band\b", group, flags=re.I)))
+
+
 def association(row, name, text, blocks=()):
     if not matches(row, name):
         return False
     triggers = [re.compile(terms.term(term), re.I) for term in names(row, name)]
+    if (not re.search(r"\b(?:myths?|incorrect|references|bibliography|misconceptions?)\b",
+                      " ".join(b.get("section","") for b in blocks), re.I)
+            and any(_named_allergen(t, source.normalize(text)) for t in triggers)):
+        return True
     for block in blocks:
         if block.get("kind") not in ("li", "tr"):
             continue
@@ -89,7 +119,7 @@ def preview(row, name, page):
                      for t in terms_re)
         listed = re.search(r"\b(?:allergies|allergens):\s+([^.!?]+)", text, re.I)
         in_list = listed and any(t.search(listed[1]) for t in terms_re)
-        rank = (bool(in_list), direct, "?" not in text, -len(context))
+        rank = (any(_named_allergen(t, context) for t in terms_re), bool(in_list), direct, "?" not in text, -len(context))
         if not best or rank > best[0]:
             best = rank, citations
     if best:

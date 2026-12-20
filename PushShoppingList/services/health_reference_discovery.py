@@ -70,6 +70,8 @@ def _search(row, context, checkpoint=None):
     excluded = set(row["references"]) | {s.get("destination") for s in assessment["sources"]}
     excluded.update(context.get("exclude", ()))
     pool = dict.fromkeys(context["urls"] + context["linked"], "")
+    related = context.get("related", {})
+    pool.update(related)
     failures = 0
     for url in context["refresh"]:
         if checkpoint:
@@ -116,12 +118,13 @@ def _search(row, context, checkpoint=None):
         if context.get("dietary"):
             dietary = words & {"eating", "diet", "nutrition", "foods", "treatment", "allergens",
                                "dietary", "avoid", "limit", "labeling", "triggers", "management", "dietaryguidelines"}
-            if not words & keywords and url not in context["urls"] and url not in context["linked"]:
+            if not words & keywords and url not in context["urls"] and url not in context["linked"] and url not in related:
                 return 0
             exact = any(re.search(condition_food_terms.term(t), label, re.I)
                         for t in context.get("dietary_targets", []))
             guide = context.get("allergen_guidance") and re.search(r"food ?allerg(?:y|ies)", label)
-            return 6 * len(dietary) + len(words & keywords) + int(url in context["urls"]) + 12 * exact + 5 * bool(guide)
+            return (6 * len(dietary) + len(words & keywords) + int(url in context["urls"]) + 12 * exact
+                    + 5 * bool(guide) + 10 * (url in related))
         if trigger and not trigger.search(label) and url not in context["urls"]:
             return 0
         if not keywords & words and url not in context["urls"]:
@@ -139,20 +142,33 @@ def _search(row, context, checkpoint=None):
             add_index(fallback)
             eligible = [url for url in pool if url not in excluded and score(url)]
     pages = []
-    for url in sorted(eligible, key=score, reverse=True)[:5]:
+    selected = sorted(eligible, key=score, reverse=True)[:5]
+    for url in selected:
         if checkpoint:
             checkpoint()
         try:
-            page = source.fetch(url)
-        except source.ReviewError:
+            cache = context.get("index_links", {}).setdefault("dietary_pages", {}) if context.get("extended_dietary") else {}
+            page = cache.get(url) or source.fetch(url)
+        except source.ReviewError as exc:
             failures += 1
+            if "warnings" in context:
+                context["warnings"].append(f"{urlsplit(url).hostname} · {exc}")
             continue
+        if context.get("extended_dietary"):
+            page = source.dietary_view(page)
+            if len(cache) < 48:
+                cache[url] = page
+            if page.get("truncated") or page.get("navigation_only") or not page.get("title"):
+                if "warnings" in context:
+                    context["warnings"].append("Source unavailable · "+url+" · Incomplete or unreadable article.")
+                failures += 1
+                continue
         if page["url"] in excluded or not page["title"] or page["truncated"] or page.get("navigation_only"):
             continue
         excluded.add(page["url"])
         # Search results, anchors and snippets never count as evidence. Rank actual pages.
         if not ai.evidence._named(page["text"], row) and not (
-                context.get("allergen_guidance") and re.search(r"\bfood allerg(?:ies|y)\b", page["text"], re.I)):
+                context.get("allergen_guidance") and re.search(r"\ballerg(?:ies|y|ens?|ic)\b", page["text"], re.I)):
             continue
         if context.get("dietary"):
             headings = " ".join(p["text"] for p in page["passages"].values() if p["kind"] in source.HEADINGS)
@@ -162,6 +178,10 @@ def _search(row, context, checkpoint=None):
             if context.get("require_target"):
                 if targets:
                     pages.append((score(url) + 10 * bool(re.search(diet, headings, re.I)), page))
+                elif context.get("allergen_guidance"):
+                    from PushShoppingList.services import condition_food_allergens
+                    if any(condition_food_allergens.guidance([p]) for p in page["passages"].values()):
+                        pages.append((-1, page))
                 continue
             if re.search(diet, page["text"], re.I) or (targets and re.search(
                     r"\b(?:avoid|remove|exclude|limit|reduce|restrict|eliminate)\b", page["text"], re.I)):
@@ -180,6 +200,8 @@ def _search(row, context, checkpoint=None):
         matched = sum((g["field"], g["claim"]) in covered for g in assessment["unresolved"])
         rank = score(url) + 20 * fills_duration + 10 * matched + 6 * bool(ai.evidence._named(page["title"], row))
         pages.append((rank, page))
+    if context.get("extended_dietary"):
+        context["skipped"] = max(0, len(selected) - len(pages) - failures)
     return [page for _, page in sorted(pages, key=lambda item: -item[0])], failures
 
 

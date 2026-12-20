@@ -12,7 +12,8 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     const general=()=>mode.value==="general";
     const checking=()=>general() && scope.value==="food_ai_check";
     const classify=()=>mode.value==="classify";
-    const completing=()=>mode.value==="complete_food";
+    const supporting=()=>mode.value==="support_food";
+    const completing=()=>mode.value==="complete_food" || supporting();
     const completionOptions=get("[data-completion-options]");
     const advanced=get("[data-food-advanced]"), modeLabel=mode.closest("label"), limit=get("[data-food-limit]");
     const modeAnchor=document.createComment("review mode"), limitAnchor=document.createComment("budget");
@@ -33,6 +34,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             options.evidence_food=evidenceFood.value.trim();
         } else if(focus) options.restriction_id=focus.id;
         if(completing()) options.complete_food=true;
+        if(supporting()) options.supporting=true;
         const names={food_match:"match",food_discover_more:"discover",food_protect:"preserve"};
         for (const input of (completing()?completionOptions:classify()?classOptions:foodOptions).querySelectorAll('input[type="checkbox"]')) {
             if(completing()) { options[names[input.name] || input.name]=input.checked; continue; }
@@ -76,6 +78,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             <small>${local?"Local matching only · No AI calls":
                 `${count(info.attached,"saved reference")} · up to ${count(info.discovery,"additional article")} · ${info.skipped} skipped<br>
                 ${info.options.local_only?"Public articles only · No AI charges":`${esc(info.model)} · Up to ${count(info.max_calls,"AI call")} · ${cost} · ${price}`}`}</small>`;
+        if(info.candidate_sources) estimate.innerHTML+=`<small>${count(info.candidate_sources,"saved reference")} included for individual review. The condition review status stays unchanged.</small>`;
         if(info.context_only) estimate.innerHTML+=`<small>${count(info.context_only,"reference")} skipped for verification will be checked locally for allergen context only.</small>`;
         if(focus?.ideaId) estimate.innerHTML+=`<small>Searching for “${esc(evidenceFood.value.trim())}” only. The original suggestion stays unchanged until approval.</small>`;
         else if(info.options.complete_food) estimate.innerHTML+=`<small>Review suggested foods before saving. A pending type never excludes food.</small>`;
@@ -109,7 +112,8 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         const support=rows.flatMap(r=>r.suggestions||[]).filter(p=>p.status==="Awaiting administrator approval").length;
         const search=rows.find(r=>r.searched_food);
         const outcome=batch.state!=="complete"?titles[batch.state]:
-            batch.failed===batch.total?"Review failed":batch.failed||batch.partial?"Completed with warnings":
+            batch.failed===batch.total?(batch.complete_food?"Technical failure":"Review failed"):batch.failed||batch.partial?"Completed with warnings":
+            batch.supporting?"Completed":
             search?.no_evidence?"No matching evidence found":
             batch.checking?"AI check complete":batch.classify?"Classification review complete":batch.general?"General AI complete":batch.complete_food?"Food verification complete":!batch.max_calls?"Ingredient scan complete":!support?"No directly supported restrictions found":"Review complete";
         const details=r=>`${r.url?`<a href="${escapeAttribute(r.url)}" rel="noopener noreferrer" target="_blank">Open source ↗</a>`:""}
@@ -130,20 +134,22 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             <progress max="${batch.total}" value="${done}" aria-label="Review tasks processed"></progress>
             ${search?`<strong>${esc(search.name)} · ${esc(search.searched_food)}</strong>`:""}
             ${search?.no_evidence?"<div>These articles did not support a restriction for this food. Your suggestion remains open. Check the spelling or attach a more specific reference.</div>":""}
-            ${batch.complete_food?`<div>${count(groups.size,"condition")} · ${count(sum("examined"),"reference")} examined · ${sum("new")} new associations · ${sum("improved")} existing with stronger evidence</div>
-            <div>${sum("new")+sum("improved")} awaiting approval · ${sum("remaining")} unresolved · ${rows.filter(r=>r.unchanged).length} unchanged</div>`:
+            ${batch.complete_food?`<div>${count(groups.size,"condition")} · ${count(sum("examined"),"reference")} examined · ${sum("skipped_sources")} skipped</div>
+            <div>${count(sum("passages_found"),"supporting passage")} found · ${sum("new")} new associations · ${sum("improved")} existing with stronger evidence</div>
+            <div>${batch.supporting?sum("awaiting"):sum("new")+sum("improved")} awaiting approval · ${sum("remaining")} unresolved · ${rows.filter(r=>r.unchanged).length} unchanged</div>`:
             batch.checking?`<div>${endorsed} endorsed · ${batch.suggestions-endorsed} for review · ${sum("saved")} saved as AI approved</div>`:
             batch.classify?`<div>${count(groups.size,"condition")} · ${sum("kept")} unchanged · ${count(batch.suggestions,"proposal")} · No saved links changed</div>`:
             `<div>${count(groups.size,"condition")} · ${batch.general?"General AI · No source verification":`${count(sum("examined"),"reference")} examined · ${sum("discovered")} discovered`}</div>
             <div>${count(batch.suggestions,"suggestion")} · ${batch.general?"Unverified":support+" directly supported"} · ${count(sum("matches"),"ingredient candidate")}</div>`}
-            <div>${rejected} rejected · ${count(batch.failed,"failed task")} · ${batch.partial} partial</div>
+            <div>${rejected} rejected · ${count(batch.failed,batch.complete_food?"technical failure":"failed task")} · ${batch.partial} partial</div>
             <small>${batch.calls} of ${count(batch.max_calls,"AI call")}${batch.tokens?" · "+batch.tokens+" tokens":""}${batch.usage_cost!=null?" · $"+batch.usage_cost.toFixed(4)+" estimated from usage":""} ${esc(batch.notice || "")}</small>
             ${active?`<strong>${esc(batch.current)}</strong><button type="button" data-stop>Cancel Review</button>`:
             `${[...groups.values()].map(group=>{
                 const issues=group.some(r=>r.issues?.length || r.rejected?.length);
                 const label=batch.max_calls || batch.complete_food?count(group.reduce((n,r)=>n+(r.suggestions?.length||0),0),"suggestion"):
                     count(group[0].matches||0,"ingredient candidate");
-                return `<details ${issues?"open":""}><summary>${esc(group[0].name)} · ${label}${issues?" · Needs attention":""}</summary>
+                const status=group[0].outcome || (issues?"Needs attention":"");
+                return `<details ${issues?"open":""}><summary>${esc(group[0].name)} · ${label}${status?" · "+esc(status):""}</summary>
                     ${group.map(details).join("")}</details>`;
             }).join("")}
             <button type="button" data-food-results data-approval-history="${showSaved}">${ingredientScan?"Review ingredient matches":search?.no_evidence?"Return to AI suggestion":batch.checking?(showSaved?"View saved decisions":"Review AI decisions"):batch.classify?"Review Restriction Classifications":"Review Pending Restriction Suggestions"}</button>
@@ -167,9 +173,11 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         get("[data-food-limit]").hidden=!food();
         foodOptions.hidden=!food() || classify() || aiCheck || completing();
         completionOptions.hidden=!completing();
+        for(const name of ["fallback","food_protect"]) get(`[name=${name}]`).closest("label").hidden=supporting() || !!focus?.ideaId;
         classOptions.hidden=!classify();
-        get("#batchTitle").textContent=aiCheck?"Check general AI suggestions":completing()?"Find Food Restrictions with AI":food()?"Review food restrictions":"Review References with AI";
+        get("#batchTitle").textContent=aiCheck?"Check general AI suggestions":supporting()?"Find Missing Supporting Evidence with AI":completing()?"Find Food Restrictions with AI":food()?"Review food restrictions":"Review References with AI";
         get("section > p").textContent=aiCheck?"AI approval applies only to this admin library. It does not verify sources, change personal rules or exclude foods.":
+            supporting()?"Find exact passages for saved foods. Review the source and proposed restriction before attaching evidence. Verified restrictions and personal food rules stay unchanged.":
             completing()?"Find foods linked to each condition. When the source identifies a food without giving dietary guidance, you can save the association with its type pending.":
             classify()?"Review existing condition and food links using general AI. Check the proposed changes before saving. Personal food rules stay unchanged.":
             general()?"Generate food ideas from general AI knowledge. Suggestions appear in the library for review. They are unverified and never change personal food rules.":
@@ -180,15 +188,16 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
                 scopes.has(opt.value)!==resolving()));
         if(general()) for (const opt of scope.options) opt.hidden=!["selected","all","food_missing"].includes(opt.value);
         for (const opt of scope.options) {
-            const extra=["food_unverified","food_endorsed","food_partial"].includes(opt.value);
-            if(completing()) opt.hidden=!["selected","all","food_missing","food_unverified"].includes(opt.value);
+            const extra=["food_unverified","food_endorsed","food_partial","food_passages","food_unsuccessful"].includes(opt.value);
+            if(supporting()) opt.hidden=!["selected","all","food_passages","food_unverified","food_endorsed","food_unsuccessful"].includes(opt.value);
+            else if(completing()) opt.hidden=!["selected","all","food_missing","food_unverified"].includes(opt.value);
             else if(extra) opt.hidden=true;
         }
         if(classify()) for (const opt of scope.options) opt.hidden=!["selected","all"].includes(opt.value) && !opt.value.startsWith("class_");
         for (const input of foodOptions.querySelectorAll("input")) input.closest("label").hidden=general() && !["match","derivatives"].includes(input.name);
         foodOptions.querySelector("legend").textContent=general()?"Local ingredient matching":"Sources and matching";
         foodOptions.querySelector("small").hidden=general();
-        scope.value=next || (classify()?"class_existing":general()?"food_missing":food()?"all":resolving()?"unverified":"none");
+        scope.value=next || (supporting()?"food_passages":classify()?"class_existing":general()?"food_missing":food()?"all":resolving()?"unverified":"none");
     }
     function gapOptions() {
         const values={};
@@ -321,7 +330,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         approvalOptions.disabled=active || (checking() && (!proposalIds || batch?.id===started));
         if (active && batch.checking) autoApprove.checked=batch.auto_approve_ai;
         if (!active && batch && ((focus?.ideaId && batch.id!==started) || food()!== (batch.mode==="restrictions") || general()!==!!batch.general || checking()!==!!batch.checking ||
-            (checking() && proposalIds && batch.id!==started) || classify()!==!!batch.classify || completing()!==!!batch.complete_food)) {
+            (checking() && proposalIds && batch.id!==started) || classify()!==!!batch.classify || completing()!==!!batch.complete_food || supporting()!==!!batch.supporting)) {
             progress.hidden=true;
             return;
         }
@@ -381,7 +390,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             const result=await healthReviewRequest(action,{job});
             batch=result.batch;
             if (running() && ["resolve","restrictions"].includes(batch.mode)) {
-                if (batch.id!==started) chooseMode(batch.complete_food?"complete_food":batch.classify?"classify":batch.general?"general":batch.mode,batch.checking?"food_ai_check":undefined);
+                if (batch.id!==started) chooseMode(batch.supporting?"support_food":batch.complete_food?"complete_food":batch.classify?"classify":batch.general?"general":batch.mode,batch.checking?"food_ai_check":undefined);
                 estimate.textContent="Review in progress. You can close this window.";
             }
             if (!running()) await refreshReviews();
@@ -435,6 +444,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     };
     trigger.onclick=()=>openBatch();
     page.querySelector("[data-resolve]").onclick=()=>openBatch("resolve");
+    page.querySelector("[data-find-evidence]").onclick=()=>openBatch("support_food");
     mode.onchange=()=>{chooseMode(mode.value);draw();calculate();};
     completionOptions.onchange=approvalOptions.onchange=classOptions.onchange=foodOptions.onchange=calculate;
     scope.onchange=selection.onchange=controls.onchange=calculate;
@@ -491,7 +501,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
         if (e.target.matches("[data-stop]")) poll("cancel",batch.id);
         if (e.target.matches("[data-retry]")) {
             if(batch.complete_food || batch.general || batch.classify || focus) {
-                chooseMode(batch.complete_food?"complete_food":batch.classify?"classify":batch.general?"general":"restrictions","selected");
+                chooseMode(batch.supporting?"support_food":batch.complete_food?"complete_food":batch.classify?"classify":batch.general?"general":"restrictions","selected");
                 for(const box of selection.querySelectorAll("input")) box.checked=batch.errors.some(r=>r.id===box.value);
             } else if(batch.mode==="restrictions") chooseMode("restrictions","food_retry");
             else if(batch.mode==="resolve") {

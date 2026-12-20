@@ -1,7 +1,7 @@
 const fs=require("node:fs");
 const assert=require("node:assert/strict");
 const {chromium}=require(process.argv[1]);
-const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion,focused,keep,excerpt,expansion,related,passages}=JSON.parse(fs.readFileSync(0,"utf8"));
+const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion,focused,keep,excerpt,expansion,related,passages,evidenceBatch}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page=await browser.newPage({viewport:{width:1920,height:1000}});
@@ -47,6 +47,41 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await q("[data-food-advanced] > summary").click();
             await q("[data-mode]").selectOption(mode);
         };
+        if(evidenceBatch) {
+            await page.setViewportSize({width:1440,height:1140});
+            await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+            await q("[data-find-evidence]").click();
+            assert.equal(await q("[data-scope]").inputValue(),"food_passages");
+            assert.equal(await q("[data-scope] option:not([hidden])").count(),6);
+            await q("[name=food_discover_more]").uncheck();
+            await q("[name=local_only]").check();
+            await q("[data-estimate]").getByText(/No AI charges/).waitFor();
+            assert.match(await q("[data-estimate]").innerText(),/individual review/);
+            await q("[data-start]:enabled").click();
+            await q("[data-progress]").getByText(/1 awaiting approval/).waitFor();
+            assert.match(await q("[data-progress]").innerText(),/2 supporting passages found/);
+            await q("#batchTitle").scrollIntoViewIfNeeded();
+            await shot("supporting-desktop");
+            await q(".hc-batch [data-done]").click();
+            const nut=q("tr[data-id=hc030]");
+            await nut.locator("[data-food-open]").click();
+            const preview=editor.locator("[data-passage-preview]");
+            assert.match(await preview.innerText(),/Brazil nut/);
+            assert.equal(await preview.locator("a").count(),2);
+            await preview.locator("[data-review-passage]").click();
+            const proof=list.locator(".hc-food-proof");
+            assert.ok(await proof.evaluate(d=>d.open));
+            await page.setViewportSize({width:390,height:844});
+            await proof.scrollIntoViewIfNeeded();
+            assert.ok(await q(".hc-queue").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            await shot("supporting-mobile");
+            await action("accept").click();
+            await nut.locator("[data-proof=true]").waitFor();
+            await page.reload();
+            await nut.locator("[data-proof=true]").waitFor();
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if(passages) {
             const almond=q("tr[data-id=hc029] [data-food-open]");
             await almond.click();
@@ -691,8 +726,9 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         await tool("save_all");
         await list.getByText(/3 saved as private drafts/).waitFor();
         assert.equal(await action("publish_all").count(),0);
-        await list.locator("[data-food-group] > summary").click();
         await view("ready");
+        const readyGroup=list.locator("[data-food-group]");
+        if(!await readyGroup.evaluate(d=>d.open)) await readyGroup.locator(":scope > summary").click();
         await list.locator(".hc-food-proof summary").first().click();
         assert.match(await list.locator(".hc-food-proof blockquote").first().innerText(),/P004|P005/);
         await shot("approval-evidence");

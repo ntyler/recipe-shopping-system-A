@@ -199,6 +199,7 @@ def _work(job, actor, tasks, data):
                         data["results"].append(dict(name=data["current"], id=task["id"], issues=[]))
                     if message not in data["results"][-1]["issues"]:
                         data["results"][-1]["issues"].append(message)
+                    data["results"][-1]["outcome"] = "Technical failure"
             if result.get("error") or result.get("status") in ("attention", "partial"):
                 data["attention"] += 1
             data["current"] = ""
@@ -226,6 +227,7 @@ def start(actor, tasks, scheduled=False):
         origin = tasks[0].get("origin")
         data.update(general=origin in ("general","general_check"), checking=origin == "general_check", classify=origin == "classify",
                     complete_food=origin == "complete",
+                    supporting=tasks[0].get("options", {}).get("supporting", False),
                     auto_approve_ai=tasks[0].get("options", {}).get("auto_approve_ai", False),
                     calls=0, max_calls=sum(t["calls"] for t in tasks), reserved=0,
                     results=[], tokens=0, usage_cost=None, model=tasks[0]["model"])

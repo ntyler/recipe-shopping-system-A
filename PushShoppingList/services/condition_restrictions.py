@@ -142,6 +142,16 @@ def ai_source(db, row, url, cutoff, *, partial=True):
             return report["source_hash"]
 
 
+def candidate_allowed(db, row, url):
+    """A prior contradiction must never be retried as an unreviewed article."""
+    if url not in row["references"]:
+        return False
+    _, _, report, success = reviews.latest(db, row, url)
+    return all(r.get("overall") != "conflict" and
+               not any(check.get("status") == "conflict" for check in r.get("checks", {}).values())
+               for r in (report, success) if r)
+
+
 def _sources(rows, food):
     """Compare saved evidence with newer reviews without touching the condition assessment."""
     latest, verified = {}, {}
@@ -156,6 +166,8 @@ def _sources(rows, food):
                     last = next(reviews.events(db, rows[cid], url, 1), {})
                     if last and url in rows[cid]["references"]:
                         verified[cid, url] = ai_source(db, rows[cid], url, time.time()-days*86400)
+                        if check.get("origin") == "candidate" and not candidate_allowed(db, rows[cid], url):
+                            continue
                     latest[cid, url] = (last.get("source_hash") if last.get("time", 0) > check["time"]
                                         else check["hash"])
     return latest, verified, time.time() - days * 86400
@@ -166,6 +178,7 @@ def _current_source(row, proof, sources):
     if not row:
         return False
     trusted = (proof["url"] in approved_urls(row) or proof.get("origin") == "discovered"
+               or (proof.get("origin") in ("candidate","restriction_review") and proof["url"] in row["references"])
                or (proof.get("origin") == "ai" and verified.get((row["id"], proof["url"])) == proof["source_hash"]))
     return (trusted and proof["time"] >= cutoff and proof["topic"] == topic(row)
             and proof["source_hash"] == latest.get((row["id"], proof["url"])))
@@ -311,9 +324,11 @@ def catalog(rows, food, actor=None):
         allowed = valid and status in (WAITING, MISSING) and not duplicate and not preserved
         alternative = review_option(p, food, row) if allowed and status == MISSING and not p.get("approved_at") and not (
             current and current["approved"] and current["type"] != "Review") else ""
+        individual = any(ref.get("origin") == "candidate" for ref in (p, p.get("guidance", {})))
         queue.append(dict({k: v for k, v in p.items() if k not in (
                               "draft_by", "approved_by", "rechecked_by", "evidence_history", "source_idea")}, current=current, status=status,
                           draft=draft, duplicate=duplicate, blocked_reason=reason, eligible=eligible, preserved=preserved,
+                          review_sources=individual or bool(current and current.get("origin") == "admin_correction"),
                           approved_draft=eligible and draft and not p.get("held") and bool(p.get("approved_at")),
                           can_draft=allowed and not draft, can_resolve=allowed and status == MISSING,
                           review_option=alternative, rechecked=p.get("recheck_version") == EVIDENCE_VERSION,
@@ -336,8 +351,9 @@ def catalog(rows, food, actor=None):
                         ("guidance" not in preview or preview["guidance"]["url"] in rows[cid]["references"])):
                     view["passage_previews"].setdefault(cid, {})[link["id"]] = preview
         from PushShoppingList.services import condition_classifications
-        view["verification_errors"] = {cid:entry["errors"] for cid, entry in food.get("completion", {}).items()
-                                       if entry.get("errors")}
+        view["verification_errors"] = {cid:entry.get("errors", []) + entry.get("warnings", [])
+                                       for cid, entry in food.get("completion", {}).items()
+                                       if entry.get("errors") or entry.get("warnings")}
         condition_classifications.project(rows, food, actor, view)
         index = ingredients.index(actor)
         view["ingredient_revision"] = library.revision(index)
@@ -389,6 +405,10 @@ def _publish(food, rows, approved, actor):
         proof = {k: item[k] for k in ("pid", "publisher", "source_hash", "url", "topic", "time")}
         proof.update({k:item[k] for k in ("citations", "origin", "qualification", "title", "guidance", "destination") if k in item})
         proof.update(definition=library.revision(d))
+        if proof.get("origin") == "candidate":
+            proof["origin"] = "restriction_review"
+        if proof.get("guidance", {}).get("origin") == "candidate":
+            proof["guidance"] = dict(proof["guidance"], origin="restriction_review")
         if association_only:
             # Attach evidence without changing the existing classification, endorsement or personal rules.
             link = dict(link, association_proof=proof)
@@ -461,6 +481,11 @@ def _select(view, payload):
         chosen = [p for p in chosen if p["approved_draft"]]
     if action in ("accept", "accept_all"):
         chosen = [p for p in chosen if p["eligible"]]
+    if action in PUBLISH:
+        if bulk:
+            chosen = [p for p in chosen if not p["review_sources"]]
+        elif any(p["review_sources"] for p in chosen) and payload.get("reviewed_sources") is not True:
+            raise ValueError("Review the cited passages and confirm this restriction individually.")
     if action in ("save_draft", "save_all"):
         seen = set()
         available = []
@@ -550,7 +575,7 @@ def _check_pages(items, rows, food):
         url = item["url"]
         if url not in fetched:
             try:
-                fetched[url] = source.fetch(url)
+                fetched[url] = source.dietary_view(source.fetch(url))
             except source.ReviewError:
                 fetched[url] = None
         page = fetched[url]
@@ -570,11 +595,11 @@ def _check_pages(items, rows, food):
                 guide = item["guidance"]
                 if guide["url"] not in fetched:
                     try:
-                        fetched[guide["url"]] = source.fetch(guide["url"])
+                        fetched[guide["url"]] = source.dietary_view(source.fetch(guide["url"]))
                     except source.ReviewError:
                         fetched[guide["url"]] = None
                 other = fetched[guide["url"]]
-                if not other or other["source_hash"] != guide["source_hash"]:
+                if not other or other.get("truncated") or other["source_hash"] != guide["source_hash"]:
                     raise ValueError("The dietary guidance changed or was unreachable. Review both references again.")
                 cited = dietary.citations({"passage_ids":[b["pid"] for b in guide["citations"]]}, other)
                 if cited != guide["citations"]:

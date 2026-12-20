@@ -328,15 +328,19 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     }
 
     function passagePreview(row,link,definition) {
-        if (link.passage || link.approved || definition.archived || !row.active) return "";
-        const proposed=pending(row.id).find(p=>!p.general && p.eligible && p.current?.id===link.id && p.citations?.length);
+        if (definition.archived || !row.active) return "";
+        const choices=pending(row.id).filter(p=>!p.general && p.current?.id===link.id && p.citations?.length);
+        const proposed=choices.find(p=>p.eligible) || choices[0];
+        if(!proposed && (link.passage || link.approved)) return "";
         const context=data.food.passage_previews?.[row.id]?.[link.id];
         const evidence=proposed || context;
         if (!evidence) return "";
         const guide=evidence.guidance;
         const reference=(p,label)=>`<a href="${attr(p.url)}" target="_blank" rel="noopener noreferrer">${label} · ${esc(p.publisher)} ↗</a>`;
         return `<div class="hc-food-option" tabindex="-1" data-citation data-passage-preview>
-            <strong>${proposed?"Supporting passage found · Awaiting approval":"Source context · Unverified"}</strong>
+            <strong>${proposed?.eligible?"Supporting passage found · Awaiting approval":"Source context · Unverified"}</strong>
+            ${proposed?`<small>Proposed · ${esc(label(proposed.type))} · ${esc(proposed.target)} · ${esc(proposed.status)}</small>
+                <p>${esc(proposed.explanation)}</p><small>${esc(proposed.blocked_reason || proposed.reason)}</small>`:""}
             ${reference(evidence,"Food")}
             ${evidence.citations.map(b=>`<p>${esc(b.pid)} · ${esc(b.text)}</p>`).join("")}
             ${guide?`${reference(guide,"Dietary guidance")}<p>${esc(guide.pid)} · ${esc(guide.passage)}</p>`:""}
@@ -441,7 +445,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const review=button.dataset.reviewPassage || (button.dataset.attachFood &&
             button.closest("[data-food-item]").querySelector("[data-review-passage]")?.dataset.reviewPassage);
         if (review) {
-            reviewFromEditor(draft().id,"ready");
+            reviewFromEditor(draft().id,pending(draft().id).some(p=>p.id===review && p.eligible)?"ready":"all");
             list.querySelector(`[data-food-proposal="${CSS.escape(review)}"]`)?.scrollIntoView({block:"nearest"});
         } else if (button.dataset.attachFood) {
             const row=draft(), id=button.dataset.attachFood;
@@ -536,9 +540,9 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         ConditionLibrary.key(p.name)===idea.blocked_food_key);
     const inView=()=>evidenceFor?relatedEvidence(evidenceFor):allItems().filter(filters[filter][1]);
     const actions={
-        accept_all:["Accept All Eligible",p=>p.eligible,"No source-supported restrictions in this view."],
+        accept_all:["Accept All Eligible",p=>p.eligible&&!p.review_sources,"No restrictions eligible for bulk approval in this view."],
         save_all:["Save All as Draft",p=>p.can_draft,"No new suggestions can be drafted in this view."],
-        publish_all:["Accept All Approved Drafts",p=>p.approved_draft,"Choose Approve for Later on a verified suggestion first."],
+        publish_all:["Accept All Approved Drafts",p=>p.approved_draft&&!p.review_sources,"Choose Approve for Later on a verified suggestion first."],
         revalidate_all:["Revalidate All Suggestions",p=>p.can_recheck,"No current suggestions to recheck."],
         resolve_all:["Resolve All Evidence Gaps",p=>p.can_resolve,"No searchable evidence gaps in this view."]
     };
@@ -610,7 +614,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             p.preserved?"Already saved":p.duplicate?"Duplicate":p.eligible?
             (p.approved_draft?"Approved draft":p.draft?"Draft · Ready to approve":"Ready to approve"):
             (p.draft?"Draft · ":"")+p.status;
-        const evidence=`<details class="hc-food-proof"><summary>View Supporting Evidence</summary>
+        const evidence=`<details class="hc-food-proof" ${p.review_sources&&!p.closed?"open":""}><summary>View Supporting Evidence</summary>
             <a href="${attr(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.publisher)} · ${esc(p.title || p.url)} ↗</a>
             ${(p.citations || [{pid:p.pid,text:p.passage}]).map(b=>`<blockquote>${esc(b.pid)} · ${esc(b.text)}</blockquote>`).join("")}
             ${p.guidance?`<a href="${attr(p.guidance.url)}" target="_blank" rel="noopener noreferrer">Dietary instruction · ${esc(p.guidance.publisher)} · ${esc(p.guidance.title)} ↗</a>
@@ -627,6 +631,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             ${info}
             ${p.normalization?`<small>${esc(p.normalization)}</small>`:""}
             ${p.eligible?`<small>Supporting reference identified · ${esc(p.reason)}</small>`:""}
+            ${p.review_sources?`<p>Review each cited passage before attaching this evidence. Individual approval applies only to this restriction.</p>`:""}
             ${p.current?`<small>Current · ${esc(label(p.current.type))} · ${esc(p.current.target || "Ingredient")} · ${esc(p.current.explanation || "Already associated")}</small>`:""}
             <p class="hc-food-quote">${esc(p.explanation)}</p>
             ${p.qualification && p.qualification!==p.explanation?`<details><summary>Full guidance</summary><p>${esc(p.qualification)}</p></details>`:""}
@@ -648,7 +653,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 ${button("accept",p.current && p.eligible?"Attach Supporting Evidence":"Accept and Save",reason,p.eligible)}
                 ${p.current && !p.eligible?button("review_ai","Review with General AI",locked()?lockedMessage:""):""}
                 ${p.can_draft?button("save_draft","Save as Draft"):""}
-                ${p.eligible&&!p.approved_draft?button("stage","Approve for Later"):""}
+                ${p.eligible&&!p.approved_draft&&!p.review_sources?button("stage","Approve for Later"):""}
                 ${p.can_recheck?button("revalidate","Revalidate"):""}
                 ${p.can_resolve?button("resolve","Find Stronger Evidence"):""}
                 ${p.draft?button("unstage","Return to Suggestions"):""}
@@ -810,7 +815,10 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         const resolve=["resolve","resolve_all"].includes(action);
         const count=ids.length+" restriction"+(ids.length===1?"":"s");
         const range=bulk?` This includes collapsed groups in “${filters[filter][0]}”. ${items.length-ids.length} skipped.`:"";
-        if(publish && (locked() || !confirm(`Recheck sources and save ${count} to the shared library?${range} Ingredient matches require separate approval. Personal rules stay unchanged.`))) return;
+        const reviewSources=publish && selected.some(p=>p.review_sources);
+        const question=reviewSources?"Have you reviewed each cited passage and approved this evidence for the saved restriction?":
+            `Recheck sources and save ${count} to the shared library?${range}`;
+        if(publish && (locked() || !confirm(question+" Ingredient matches require separate approval. Personal rules stay unchanged."))) return;
         if(action==="save_all" && !confirm(`Keep ${count} as private drafts?${range} Nothing will be published.`)) return;
         const saveAI=["save_ai","save_ai_all","approve_ai_all","save_ai_revision"].includes(action);
         const keep=action==="keep_correction";
@@ -828,6 +836,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             if(!confirm(`Change ${count} across ${conditions} condition${conditions===1?"":"s"} to Individual consideration?${range} These will be private drafts. Nothing will be excluded, approved or published.`)) return;
         }
         const props=bulk?{ids,confirmed:true}:{id:ids[0],confirmed:true};
+        if(reviewSources) props.reviewed_sources=true;
         if (action==="edit" || action==="correct_ai") Object.assign(props,{name:card.querySelector("[data-proposed-name]").value,
             type:card.querySelector("[data-proposed-type]").value,target:card.querySelector("[data-proposed-target]").value,explanation:card.querySelector("textarea").value});
         const status=list.querySelector("[data-food-message]");

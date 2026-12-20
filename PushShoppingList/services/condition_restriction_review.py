@@ -1,5 +1,6 @@
 """Review public dietary articles independently of the condition's own verification."""
 import json
+import re
 import time
 from uuid import uuid4
 
@@ -16,6 +17,7 @@ from PushShoppingList.services import condition_general_ai as general_ai
 from PushShoppingList.services import condition_classifications as classifications
 from PushShoppingList.services import condition_food_verification as completion
 from PushShoppingList.services import condition_food_allergens as allergens
+from PushShoppingList.services import condition_food_terms as terms
 from PushShoppingList.services.condition_dietary_evidence import INSTRUCTIONS, SCHEMA, evidence, extract
 
 SCOPES = {"all", "selected", "food_missing", "food_validate", "food_stale", "food_discover", "food_ai_check",
@@ -242,16 +244,55 @@ def _article(task, row, page, data, actor, checkpoint):
         if all(p["verdict"] != foods.MISSING for p in remaining):
             checkpoint()
             return store_results(task, row, page, {"restrictions":[]}, None, actor)
-    output = _ask(task, _request(task, row, page), data, actor, checkpoint)
-    return store_results(task, row, page, output, model, actor)
+    prompt = _request(task, row, page)
+    if not prompt["passages"]:
+        return dict(suggestions=[], rejected=[], matches=0)
+    output = _ask(task, prompt, data, actor, checkpoint)
+    return store_results(task, row, page, output, model, actor, sent=prompt["passages"])
+
+
+def _passage_window(page, row, targets):
+    """Rank intact neighborhoods locally. Preserve original IDs and structural context."""
+    blocks = page["passages"]
+    if len(blocks) <= source.MAX_PASSAGES and len(page["text"]) <= source.TEXT_LIMIT:
+        return blocks
+    names = {alias for name in targets for alias in allergens.names(row, name)}
+    patterns = [re.compile(terms.term(n), re.I) for n in names]
+    keywords = re.compile(r"\b(?:allerg\w*|avoid\w*|limit\w*|triggers?|restrict\w*|intoleran\w*|diet\w*|nutrition)\b", re.I)
+    ranked, keys, heading = [], list(blocks), None
+    for pos, pid in enumerate(keys):
+        b = blocks[pid]
+        if b["kind"] in source.HEADINGS | {"heading","title"}:
+            heading = pid
+            continue
+        text = source.normalize(b["text"])
+        if re.search(r"references|bibliography|further reading", b["section"], re.I):
+            continue
+        score = 12 * any(p.search(text) for p in patterns) + 4 * bool(keywords.search(text))
+        score += 2 * bool(keywords.search(b["section"])) + 3 * (row["name"].casefold() in text.casefold())
+        if not score:
+            continue
+        group = set(keys[max(0,pos-1):pos+2])
+        if heading:
+            group.add(heading)
+        group.update(blocks[k]["introduced_by"] for k in list(group) if blocks[k].get("introduced_by") in blocks)
+        ranked.append((score, group))
+    chosen, used = set(), 0
+    for _, group in sorted(ranked, key=lambda item:-item[0]):
+        size = sum(len(blocks[k]["text"])+1 for k in group-chosen)
+        if used+size <= source.TEXT_LIMIT and len(chosen | group) <= source.MAX_PASSAGES:
+            chosen.update(group)
+            used += size
+    return {k:blocks[k] for k in keys if k in chosen}
 
 
 def _request(task, row, page):
+    blocks = _passage_window(page, row, task["targets"])
     return dict(condition=row["name"], aliases=row["aliases"], abbreviations=row["abbreviations"],
                    title=page["title"], targets=task["targets"], exclude=task["exclude"],
-                   headings=[pid for pid,p in page["passages"].items() if p["kind"] in source.HEADINGS | {"title","heading"}],
-                   list_introductions={pid:p["introduced_by"] for pid,p in page["passages"].items() if p.get("introduced_by")},
-                   passages={pid:p["text"] for pid,p in page["passages"].items()})
+                   headings=[pid for pid,p in blocks.items() if p["kind"] in source.HEADINGS | {"title","heading"}],
+                   list_introductions={pid:p["introduced_by"] for pid,p in blocks.items() if p.get("introduced_by")},
+                   passages={pid:p["text"] for pid,p in blocks.items()})
 
 
 def _ask(task, request, data, actor, checkpoint):
@@ -315,7 +356,7 @@ def run(task, row, data, actor, checkpoint, cache):
     if origin == "search":
         context = dict(assessment=dict(sources=[], unresolved=[]), dietary=True, index_links=cache,
                        indexes=task["indexes"], urls=task["urls"], linked=[], refresh=row["references"],
-                       exclude=task["existing"], dietary_targets=task["targets"])
+                       exclude=task["existing"], dietary_targets=task["targets"], extended_dietary=True)
         pages, failures = discovery._search(row, context, checkpoint)
         pages = pages[:task["calls"]]
         report["discovered"] = len(pages)
@@ -323,14 +364,24 @@ def run(task, row, data, actor, checkpoint, cache):
             report["issues"].append("Some linked articles could not be read. Check their availability.")
     else:
         try:
-            pages = [source.fetch(task["url"])]
+            pages = [source.dietary_view(source.fetch(task["url"]))]
         except source.ReviewError as exc:
-            raise ValueError(str(exc)) from None
+            report.update(outcome="Source unavailable", skipped_sources=1)
+            report["issues"].append(str(exc))
+            return dict(suggestions=[], status="partial", retry=True)
     valid = []
     for page in pages:
         checkpoint()
         try:
             source_task = dict(task, url=page["url"], origin="discovered") if origin == "search" else task
+            if source_task.get("source_hash") and source_task["source_hash"] != page["source_hash"]:
+                report.update(outcome="Source changed", skipped_sources=1)
+                report["issues"].append("Verify the new article before extracting restrictions.")
+                return dict(suggestions=[], status="partial", retry=True)
+            if page.get("truncated") or page.get("navigation_only") or not page.get("passages"):
+                report.update(outcome="Source unavailable", skipped_sources=report.get("skipped_sources",0)+1)
+                report["issues"].append("Choose a complete, readable article.")
+                continue
             result = _article(source_task, row, page, data, actor, checkpoint)
             report["examined"] += 1
             report["matches"] += result["matches"]
@@ -340,11 +391,12 @@ def run(task, row, data, actor, checkpoint, cache):
                                          for p in result["suggestions"])
             valid.extend(result["suggestions"])
         except ValueError as exc:
+            report["outcome"] = "Technical failure"
             report["issues"].append(str(exc))
             if data.get("notice"):
                 break
-    if not valid and (report["issues"] or report["rejected"]):
-        return dict(error=(report["issues"] or [report["rejected"][0]["reason"]])[0])
+    if not valid and report.get("outcome") == "Technical failure":
+        return dict(error=report["issues"][-1])
     partial = report["issues"] or report["rejected"] or any(p["verdict"] != foods.WAITING for p in valid)
     return dict(suggestions=valid, status="partial" if partial else "checked",
                 retry=bool(report["issues"] or report["rejected"]))
@@ -381,7 +433,7 @@ def check_saved(payload, actor):
         raise ValueError("Restore this food restriction before checking it.")
     url = link["url"]
     try:
-        page = source.fetch(url)
+        page = source.dietary_view(source.fetch(url))
     except source.ReviewError as exc:
         raise ValueError(str(exc)) from None
     sentence = link["passage"] or link["explanation"]
@@ -412,7 +464,7 @@ def _disagrees(proposal, finding):
     return True
 
 
-def store_results(task, row, page, output, model, actor):
+def store_results(task, row, page, output, model, actor, *, sent=None):
     url = task["url"]
     with workspace_write_lock("health_condition_library", lock_root=library._path().parent / ".locks"):
         rows, overrides, categories, kinds, food = library._read(with_food=True)
@@ -424,7 +476,8 @@ def store_results(task, row, page, output, model, actor):
         targets = {library.key(n) for n in task["targets"]}
         rejected = []
         article = resolution.snapshot(page, task.get("origin", "admin"), stamp, row)
-        items = extract(output, page, row, url, food, targets, stamp, rejected, task.get("origin", "admin"))
+        window = page if sent is None else dict(page, passages={k:page["passages"][k] for k in sent})
+        items = extract(output, window, row, url, food, targets, stamp, rejected, task.get("origin", "admin"))
         options = task.get("options", {})
         excluded = {library.key(n) for n in task.get("exclude", [])}
         items = [p for p in items if library.key(p["name"]) not in excluded or p["verdict"] == foods.CONFLICT]

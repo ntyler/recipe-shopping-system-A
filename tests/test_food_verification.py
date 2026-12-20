@@ -646,10 +646,140 @@ def test_fallback_is_opt_in_and_keeps_ideas_private(admin, pages, monkeypatch):
     assert preview(admin, existing=False, fallback=True)["total"] == 0
 
 
-def test_changed_source_blocks_and_reports_failure(admin,pages):
+NUTS = "https://pmc.ncbi.nlm.nih.gov/articles/PMC123456/"
+
+
+def long_article(admin, pages):
+    row = library.records()["hc030"]
+    library.update(dict(row, references=[NUTS,GUIDE]), library.revision(library.records()))
+    d, = act(admin, "definition", name="Brazil Nut")["definitions"].values()
+    save(admin, row["id"], [dict(id=d["id"], type="Avoid", target="Allergen", url=NUTS)])
+    filler = "".join(f"<p>Background information for research group {i}. " + "Methods and analysis. "*4 + "</p>"
+                     for i in range(270))
+    pages[NUTS] = ("<h1>Tree nut allergies</h1>" + filler + "<h2>Allergy findings</h2>"
+                   "<p>Three nuts account for most TN allergies: cashew, Brazil nut, and walnut.1,4 "
+                   + "Study results from a long article. "*13 + "</p>" + filler)
+    return row["id"]
+
+
+def test_bulk_evidence_long_article_and_review_boundary(admin, pages):
+    from PushShoppingList.services import condition_restriction_review as rr
+    cid = long_article(admin, pages)
+    page = source.fetch(NUTS)
+    assert page["truncated"]
+    full = source.dietary_view(page)
+    row = library.records()[cid]
+    payload = rr._request(dict(targets=["Brazil Nut"], exclude=[]), row, full)
+    assert sum(map(len, payload["passages"].values())) <= source.TEXT_LIMIT
+    assert len(payload["passages"]) <= source.MAX_PASSAGES
+    assert "Allergy findings" in payload["passages"].values()
+    opts = dict(supporting=True, selected=[cid], local_only=True)
+    result = run(admin, **opts)
+    assert result["supporting"] and not result["calls"] and not result["failed"]
+    report, = result["results"]
+    assert report["passages_found"] == 2 and report["improved"] == 1 and not report["remaining"]
+    view = get(admin)
+    item, = view["queue"]
+    assert item["eligible"] and item["review_sources"] and item["guidance"]["url"] == GUIDE
+    assert int(item["pid"][1:]) > source.MAX_PASSAGES and item["pid"] in payload["passages"]
+    assert item["passage"] == full["passages"][item["pid"]]["text"]
+    assert not view["links"][cid][0]["approved"]
+    repeated, = run(admin, **opts)["results"]
+    assert repeated["unchanged"] and repeated["awaiting"] == 1
+    assert run(admin, **dict(opts, unchanged=False))["results"][0]["kept"] == 1
+    act(admin,"accept_all",ids=[item["id"]],confirmed=True,reviewed_sources=True,status=400)
+    act(admin,"accept",id=item["id"],confirmed=True,status=400)
+    for url in (GUIDE, NUTS):
+        original = pages[url]
+        pages[url] += "<p>Later revision.</p>"
+        act(admin,"accept",id=item["id"],confirmed=True,reviewed_sources=True,status=400)
+        assert not get(admin)["links"][cid][0]["approved"]
+        pages[url] = original
+    link, = act(admin,"accept",id=item["id"],confirmed=True,reviewed_sources=True)["links"][cid]
+    assert link["approved"] and link["proof"]["origin"] == "restriction_review"
+    assert library.records()[cid] == row
+
+
+def test_related_seafood_article_requires_a_named_target(admin, pages):
+    url = "https://pmc.ncbi.nlm.nih.gov/articles/PMC987654/"
+    for cid, ref, title in (("hc038", NUTS, "Fish and shellfish"), ("hc044", url, "Seafood allergies")):
+        row = library.records()[cid]
+        library.update(dict(row, references=[ref, GUIDE], reference_details={ref:dict(title=title)}),
+                       library.revision(library.records()))
+    d, = act(admin, "definition", name="Cod")["definitions"].values()
+    save(admin, "hc038", [dict(id=d["id"], type="Avoid", target="Allergen", url=NUTS)])
+    pages[NUTS] = "<h1>Fish and shellfish</h1><p>Overview of general fish allergy research and diagnostic methods.</p>"
+    pages[url] = ("<h1>Seafood allergies</h1><p>Of patients who reported one or more fish allergies (n = 20), "
+                  "tuna (25%) and salmon (20%) were the most frequent allergens. Other reported fish included "
+                  "cod (10%) and whitefish (5%).</p>")
+    report, = run(admin, selected=["hc038"], supporting=True, local_only=True, discover=True)["results"]
+    assert report["discovered"] == 1 and report["awaiting"] == 1
+    p, = get(admin)["queue"]
+    assert p["name"] == "Cod" and p["url"] == url and p["guidance"]["url"] == GUIDE
+    assert p["review_sources"] and not get(admin)["links"]["hc038"][0]["approved"]
+    assert url not in library.records()["hc038"]["references"]
+
+
+@pytest.mark.parametrize("text", [
+    "Three nuts account for most TN allergies: cashew, Brazil nut butter, and walnut.",
+    "No studies examined Brazil nut allergy.",
+    "A recipe uses Brazil nuts. These nuts account for most TN allergies: cashew and walnut.",
+    "Myth: These nuts account for most TN allergies: cashew, Brazil nut, and walnut.",
+    "Do these nuts account for most TN allergies: cashew, Brazil nut, and walnut?",
+])
+def test_list_mentions_do_not_verify_an_allergy(admin, text):
+    assert not allergens.association(library.records()["hc030"], "Brazil Nut", text)
+
+
+def test_missing_evidence_ai_cannot_cite_unsent_paragraphs(admin, pages, monkeypatch):
+    cid = long_article(admin, pages)
+    indexed = source.dietary_view(source.fetch(NUTS))["passages"]
+    def fake(*args, **kwargs):
+        args[4]({})
+        unsent = next(pid for pid in indexed if pid not in args[0]["passages"])
+        return dict(restrictions=[dict(name="Brazil Nut", type="Avoid", target="Allergen",
+                    verdict="supported", explanation="Avoid Brazil nuts.", passage_ids=[unsent])])
+    monkeypatch.setattr(ai, "_request", fake)
+    result = run(admin, selected=[cid], supporting=True, passages=False)
+    assert not result["failed"] and result["calls"] == 1 and result["results"][0]["rejected"]
+    assert not get(admin)["queue"]
+
+
+def test_bulk_evidence_unavailable_and_empty_are_not_technical_errors(admin, pages, monkeypatch):
+    cid = long_article(admin, pages)
+    pages[NUTS] = "<h1>Allergies</h1><p>This reference only discusses testing for allergies and related topics.</p>"
+    opts = dict(supporting=True, local_only=True, selected=[cid])
+    def blocked(row, ctx, checkpoint):
+        assert ctx["require_target"] and ctx["dietary_targets"] == ["Brazil Nut"]
+        return [], 2
+    monkeypatch.setattr(discovery, "_search", blocked)
+    result = run(admin, **opts, discover=True)
+    report, = result["results"]
+    assert not result["failed"] and result["partial"] and not result["calls"]
+    assert report["remaining"] and report["skipped_sources"] == 2
+    assert report["outcome"] == "No relevant dietary guidance found"
+    assert not get(admin)["queue"]
+    assert run(admin, **opts, scope="food_unsuccessful")["total"] == 1
+    def offline(*args, **kwargs):
+        raise source.ReviewError("Unavailable")
+    monkeypatch.setattr(source, "fetch", offline)
+    result = run(admin, **opts)
+    assert not result["failed"] and result["results"][0]["outcome"] == "Source unavailable"
+
+
+def test_browser_supporting_evidence(admin, pages, rules_app):
+    cid = long_article(admin, pages)
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens":os.getenv("RULES_QA"), "evidenceBatch":True})
+    assert not result["errors"] and get(admin)["links"][cid][0]["approved"]
+
+
+def test_changed_source_blocks_and_reports_warning(admin,pages):
     pages[library.records()[EGG]["references"][0]] += "<p>Updated.</p>"
     result = run(admin)
-    assert result["failed"] == 1 and result["calls"] == 0
+    assert not result["failed"] and result["partial"] == 1 and result["calls"] == 0
+    assert result["results"][0]["outcome"] == "Source changed"
     assert EGG in get(admin)["verification_errors"] and not get(admin)["queue"]
 
 

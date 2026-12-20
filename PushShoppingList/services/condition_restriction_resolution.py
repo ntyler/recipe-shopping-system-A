@@ -35,6 +35,8 @@ def stored(food, row):
                 origin = "admin"
             elif entry.get("origin") == "discovered":
                 origin = "discovered"
+            elif entry.get("origin") == "candidate" and foods.candidate_allowed(db, row, url):
+                origin = "candidate"
             else:
                 if url not in row["references"] or not foods.ai_source(db, row, url, cutoff):
                     continue

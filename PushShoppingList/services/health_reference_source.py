@@ -296,6 +296,9 @@ def metadata(page, info):
 
 TEXT_LIMIT = 24000
 MAX_PASSAGES = 256
+# The larger local index is never the model input. Keep the same transport limit.
+DIETARY_TEXT_LIMIT = 180000
+DIETARY_PASSAGES = 1800
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 BLOCKS = HEADINGS | {"p", "li", "tr", "dt", "dd", "caption", "blockquote", "figcaption",
                      "div", "section", "header", "footer", "article", "main", "body"}
@@ -339,7 +342,7 @@ def _chunks(text):
     yield text[start:]
 
 
-def _passages(main, title):
+def _passages(main, title, text_limit=TEXT_LIMIT, passage_limit=MAX_PASSAGES):
     records, section, used = [], "", 0
     if title and not main.find("h1"):
         records.append(dict(text=title, section="", kind="title"))
@@ -363,7 +366,7 @@ def _passages(main, title):
                 continue
             heading = kind in HEADINGS
             for part in _chunks(text):
-                if len(records) >= MAX_PASSAGES or used + len(part) > TEXT_LIMIT:
+                if len(records) >= passage_limit or used + len(part) > text_limit:
                     return records, True
                 # Do not split or retain an unbounded run of unpunctuated text.
                 if len(part) > 2000:
@@ -394,9 +397,14 @@ def extract(url, body):
         raise ReviewError("No readable article found. Check the link or choose a direct article.")
     reviewed = detected.get("source_date", {})
     blocks, truncated = _passages(main, title)
+    extended = None
+    if (truncated or len(text) > TEXT_LIMIT) and len(text) <= DIETARY_TEXT_LIMIT:
+        full, incomplete = _passages(main, title, DIETARY_TEXT_LIMIT, DIETARY_PASSAGES)
+        if not incomplete and full[:len(blocks)] == blocks:
+            extended = full
     # Include the full article and segmentation so an ID cannot silently change meaning.
     digest = sha256(json.dumps([url, title, detected["publisher"]["value"], reviewed.get("value", ""),
-                                text, blocks], ensure_ascii=False).encode()).hexdigest()
+                                text, extended or blocks], ensure_ascii=False).encode()).hexdigest()
     passages = {f"P{i:03d}": dict(block, position=i, url=url, source_hash=digest)
                 for i, block in enumerate(blocks, 1)}
     # Weak headings require a separate AI check before they can be proposed.
@@ -410,8 +418,23 @@ def extract(url, body):
     navigation_only = bool(main.find("a")) and not any(
         node.strip() for node in main.find_all(string=True) if not isinstance(node, Comment)
         and not node.find_parent(["a", *HEADINGS]) and re.search(r"\w", node))
-    return dict(url=url, title=title, publisher=detected["publisher"]["value"], host=host, detected=detected,
+    result = dict(url=url, title=title, publisher=detected["publisher"]["value"], host=host, detected=detected,
                 navigation_only=navigation_only,
                 source_date=reviewed.get("value", ""), date_evidence=reviewed.get("evidence", ""),
                 title_candidates=candidates, text=text[:TEXT_LIMIT], truncated=truncated or len(text) > TEXT_LIMIT,
                 source_hash=digest, passages=passages)
+    if extended:
+        result["dietary_index"] = extended
+    return result
+
+
+def dietary_view(page):
+    """Expose complete, indexed articles for local dietary checks and approval replay only."""
+    if not page.get("dietary_index"):
+        return page
+    result = dict(page)
+    blocks = result.pop("dietary_index")
+    result["passages"] = {f"P{i:03d}":dict(b, position=i, url=page["url"], source_hash=page["source_hash"])
+                          for i,b in enumerate(blocks, 1)}
+    result.update(truncated=False, text="\n".join(b["text"] for b in blocks))
+    return result

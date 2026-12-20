@@ -168,7 +168,10 @@ def _sentences(blocks, name):
             lead = re.split(r"(?<=[.!?])\s+", intro)[-1]
             if re.search(r"\b(?:about|whether|following foods|these foods|avoid|limit|exclude|reduce)\s*:?\s*$", lead, re.I):
                 sentences.append(lead + " " + b["text"])
-    sentences.extend(re.split(r"(?<=[.!?])\s+", " ".join(b["text"] for b in blocks)))
+    # Some publishers put numbered citations directly after a sentence-ending period.
+    # Keep the original paragraph for the quote, including the footnotes and qualifiers.
+    sentences.extend(re.split(r"(?<=[.!?])\s+|(?<=\.)(?:\d{1,3},)+\d{1,3}\s+(?=[A-Z])",
+                              " ".join(b["text"] for b in blocks)))
     return sentences
 
 
@@ -414,7 +417,11 @@ def extract(output, page, row, url, food, targets, stamp, rejected, origin="admi
                     continue
                 if only and not any(terms.equivalent(name, t) for t in only):
                     continue
-            pair = article and allergens.split_citation(finding, row, url, article)
+            # Check every supplied ID before a recognised pair can be split into
+            # its named food and its separate guidance from the same article.
+            ids = finding.get("passage_ids")
+            pair = (article and isinstance(ids, list) and all(isinstance(i,str) and i in page["passages"] for i in ids)
+                    and allergens.split_citation(finding, row, url, article))
             blocks = citations(dict(passage_ids=pair) if pair else finding, page, repair=True)
             if isinstance(name, str) and re.search(r"\b(?:and|or)\b", name, re.I):
                 quote = source.normalize(" ".join(b["text"] for b in blocks))
