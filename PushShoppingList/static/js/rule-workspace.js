@@ -1,0 +1,371 @@
+// The compact and multi-row editors use the same private draft and approval checks.
+function createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,model,tool,clear}) {
+    const find=q=>root.querySelector(q), esc=escapeHtml, attr=escapeAttribute;
+    const {library,choices,insights}=health;
+    const tabs=find(".fr-tabs"), add=find("#frNew"), pageSize=5;
+    const input=find("[data-filter=search]");
+    const storedKey="pantry.ruleLayout";
+    const check='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>';
+    const arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+    const plural=(n,label)=>n+" "+label+(n===1?"":"s");
+    let compact=true, first=0, tab="all", editor, visible=[], busy=false;
+    try {compact=sessionStorage.getItem(storedKey)!=="table";} catch {}
+    function layout(value) {
+        close();
+        compact=value;
+        root.classList.toggle("fr-compact",compact);
+        find("[data-fr=compact]").hidden=compact;
+        find("[data-filter=type]").options[0].textContent=compact?"All types":"All Rule Types";
+        find("[data-filter=profile]").options[0].textContent=compact?"All profiles":"All Profiles";
+        if (!compact) tabs.replaceChildren();
+        input.placeholder=compact?"Search rules or foods":"Search restrictions";
+        input.setAttribute("aria-label",input.placeholder);
+        try {sessionStorage.setItem(storedKey,compact?"compact":"table");} catch {}
+    }
+    layout(compact);
+    const views={all:"All rules",possible:"Suggestions",linked:"Conditions",preference:"Preferences"};
+    const suggestions=r=>[...new Map(insights.facts(r).possible.map(({row})=>[row.id,row])).values()]
+        .filter(row=>!choices.existing(row)?.archived);
+    const accepts=(r,key)=>key==="all" || (key==="possible"?suggestions(r).length>0:insights.facts(r)[key]);
+    function filter(items) {
+        return items.filter(r=>accepts(r,tab)).sort((a,b)=>(b.pin||0)-(a.pin||0) ||
+            (!health.hidden?Number(!!suggestions(b).length)-Number(!!suggestions(a).length):0) ||
+            a.label.localeCompare(b.label));
+    }
+    function reset() {tab="all";first=0;}
+    function why(r) {
+        const f=insights.facts(r), n=suggestions(r).length;
+        if (f.linked) return `<span class="fr-linked">${esc(r.conditions.map(c=>c.name+(c.archived?" (archived)":"")).join(", "))}</span>
+            <small>${esc(insights.status(r))}</small>`;
+        if (f.preference) return "Personal preference";
+        if (f.action) return "No reason";
+        return n?`<span class="fr-match">${plural(n,"suggestion")}</span>`:"＋ Add reason";
+    }
+    function markup(r) {
+        const label=r.label || "New rule", terms=r.terms.join(", ");
+        const warning=r.conflict.length?"Potential conflict":r.duplicate.length?"Possible duplicate":"";
+        const profiles=r.owners.map(p=>p.name+(p.enabled?"":" (disabled)")).join(", ");
+        return `<section class="fr-record" data-fr-id="${r.id}">
+            <div class="fr-cols fr-row${model().changes.has(r.id)?" fr-changed":""}">
+                <button type="button" class="fr-name" id="fr-name-${r.id}" data-fr="open" aria-expanded="false">
+                    ${arrow}<span>${esc(label)}<small title="${attr(terms)}">${esc(terms)}</small>
+                    ${warning?`<small class="fd-warn">${warning}</small>`:""}</span>
+                </button>
+                <div class="fr-type"><span class="fr-tag" data-category="${r.key}">${titles[r.key]}</span></div>
+                <span class="fr-owner">${esc(profiles || "Unassigned")}</span>
+                ${health.hidden?"":`<button type="button" data-fr="reason" class="fr-reason" aria-describedby="fr-name-${r.id}" aria-expanded="false">${why(r)}</button>`}
+                <span class="fr-when">${r.independent?check+" Always":r.active?"With profile":"Inactive"}</span>
+            </div>
+        </section>`;
+    }
+    function draw(items,reveal,added) {
+        close();
+        const {rules,profiles}=model();
+        if (health.hidden) tab="all";
+        find(".fr-summary").textContent=[plural(rules.filter(r=>r.active).length,"active rule"),plural(profiles.length,"profile"),
+            rules.filter(r=>r.independent).length+" always on"].join("　·　");
+        tabs.innerHTML=Object.entries(views).filter(([key])=>key==="all" || !health.hidden).map(([key,name])=>
+            `<button type="button" data-fr="tab" data-view="${key}" aria-pressed="${tab===key}">${name}
+            <span>${rules.filter(r=>accepts(r,key)).length}</span></button>`).join("");
+        find("[data-fr=privacy]").textContent=health.hidden?"Show health details":"Hide health details";
+        find("[data-fr=conditions]").hidden=health.hidden;
+        find("[data-fr=review]").hidden=health.hidden;
+        find("[data-fr=review]").disabled=!rules.length;
+        find("[data-fr=profiles]").disabled=health.hidden && draft.state().profiles.some(health.sensitive);
+        visible=items;
+        const idx=items.findIndex(r=>r.id===reveal);
+        if (idx>=0) first=Math.floor(idx/pageSize)*pageSize;
+        else if (added || first>=items.length) first=0;
+        const rows=items.slice(first,first+pageSize);
+        list.className="fd-list fr-list";
+        const empty=filters.search || filters.type || filters.profile?"No matching rules. Clear filters to see more.":
+            {possible:"No suggestions to review.",linked:"No conditions linked. Choose Add reason on a rule to link one.",
+            preference:"No personal preferences selected. Choose Add reason to set one.",all:"Choose Add rule to get started."}[tab];
+        list.innerHTML=`<div class="fr-cols fr-head"><span>Food restriction</span><span>Rule type</span><span>Dietary profile</span>
+            ${health.hidden?"":"<span>Reason</span>"}<span>Applies</span></div>`+
+            (rows.map(markup).join("") || `<div class="fd-empty">${empty}</div>`);
+        find(".fr-range").textContent=items.length?(first+1)+"–"+(first+rows.length)+" of "+plural(items.length,"rule"):"0 rules";
+        find("[data-fr=prev]").disabled=first===0;
+        find("[data-fr=next]").disabled=first+pageSize>=items.length;
+    }
+    function reveal(id) {
+        const index=visible.findIndex(r=>r.id===id);
+        if (index<0) return;
+        if (index<first || index>=first+pageSize) {first=Math.floor(index/pageSize)*pageSize;render();}
+        const row=list.querySelector(`[data-fr-id="${id}"] .fr-name`);
+        row?.focus({preventScroll:true});
+        row?.scrollIntoView({block:"nearest"});
+    }
+    function lock(value) {
+        for (const el of root.querySelectorAll(".fd-heading,.fr-line,.fd-filters,.fd-alerts,.fd-draft,.fr-row"))
+            el.inert=value;
+    }
+    function close() {
+        if (!editor) return;
+        lock(false);
+        editor.form.remove();
+        add.hidden=true;
+        for (const b of root.querySelectorAll("[data-fr][aria-expanded=true]")) b.setAttribute("aria-expanded","false");
+        editor=null;
+    }
+    const option=(id,text,on)=>`<option value="${attr(id)}" ${on?"selected":""}>${esc(text)}</option>`;
+    const pill=(key,label)=>`<button type="button" data-reason-choice="${attr(key)}">${esc(label)}</button>`;
+    function reasons(r) {
+        const state=draft.state(), picks=r?suggestions(r):[];
+        const saved=state.conditions.filter(c=>!c.archived || r?.conditions.some(linked=>linked.id===c.id));
+        const master=library.search("").filter(row=>!choices.existing(row));
+        const all=[...saved,...master];
+        const ids=new Set(r?.conditions.map(c=>c.id) || []);
+        const action=r?insights.facts(r).action:"";
+        const idsFor=picks.map(row=>choices.existing(row) || row);
+        const selected=new Set([...idsFor,...saved.filter(c=>ids.has(c.id))].map(c=>c.id));
+        editor.targets=new Map(all.map(c=>[c.id,c]));
+        editor.ids=ids;
+        editor.action=action;
+        return `<div class="fr-reasons"><strong>${picks.length?plural(picks.length,"possible link")+" for "+esc(r.terms.join(", ")):"Reason for this rule"}</strong>
+            <p>${picks.length?"These terms appear in the library. Choose only the conditions that apply to you.":"Optional. A reason explains this rule without changing which products match."}</p>
+            <div class="fr-pills">${[...selected].map(id=>pill(id,editor.targets.get(id).name)).join("")}
+                ${pill("preference","Personal preference")}${pill("dismiss","No reason")}</div>
+            <label>Health condition<select data-fr-select>
+                <option value="">${all.length?"Choose a condition…":"No conditions available"}</option>
+                ${all.map(c=>option(c.id,c.name+(c.archived?" (archived)":""),false)).join("")}</select></label>
+            <div class="fr-note" role="status"></div></div>`;
+    }
+    function updateReasons() {
+        const {form,action,ids}=editor;
+        for (const el of form.querySelectorAll("[data-reason-choice]")) {
+            const key=el.dataset.reasonChoice;
+            el.setAttribute("aria-pressed",String(ids.has(key) || key===action));
+        }
+        form.querySelector(".fr-note").textContent=action==="preference"?"No medical evidence needed.":
+            action==="dismiss"?"No condition will be linked. Suggestions pause until the rule or evidence changes.":
+            ids.size?plural(ids.size,"condition")+" selected. Select a name again to unlink.":"";
+    }
+    function choose(id) {
+        const {form,ids,targets}=editor;
+        if (!id) return;
+        if (id==="preference" || id==="dismiss") {
+            ids.clear();
+            editor.action=editor.action===id?"":id;
+        } else {
+            editor.action="";
+            if (ids.has(id)) ids.delete(id);
+            else {
+                ids.add(id);
+                if (![...form.querySelectorAll("[data-reason-choice]")].some(b=>b.dataset.reasonChoice===id))
+                    form.querySelector(".fr-pills").insertAdjacentHTML("afterbegin",pill(id,targets.get(id).name));
+            }
+        }
+        updateReasons();
+        dirty();
+    }
+    function fields(r) {
+        const entry=r?draft.state().entries[r.id]:{label:"",terms:"",key:filters.type||"review",independent:true};
+        const profileIds=r?r.owners.map(p=>p.id):[filters.profile];
+        const profiles=model().profiles;
+        return `<div class="fr-fields">
+            <label>Food restriction<input name="label" value="${attr(entry.label)}" required></label>
+            <label>Rule type<select name="key">${Object.entries(titles).map(([key,name])=>option(key,name,key===entry.key)).join("")}</select></label>
+            <label>Applies<select name="when">${option("always","Always",entry.independent)}${option("profile","With profile",!entry.independent)}</select></label>
+            <label class="fr-terms">Matching terms<textarea name="terms" rows="2" required>${esc(entry.terms)}</textarea></label>
+            <fieldset><legend>Dietary profiles</legend>${profiles.map(p=>`<label><input name="profiles" type="checkbox" value="${p.id}"
+                ${profileIds.includes(p.id)?"checked":""}>${esc(p.name)}${p.enabled?"":" (disabled)"}</label>`).join("") || "No profiles yet."}</fieldset>
+            <div class="fr-note" data-fr-impact></div>
+        </div>`;
+    }
+    function impact() {
+        const {form}=editor;
+        const selected=new FormData(form).getAll("profiles");
+        form.querySelector("[data-fr-impact]").textContent=form.elements.when.value==="always"?
+            "Always on, even if a profile is disabled.":!selected.length?"Select a profile for this rule.":
+            model().profiles.some(p=>selected.includes(p.id) && p.enabled)?"Active while any selected profile is enabled.":
+            "All selected profiles are disabled. This rule will be inactive.";
+    }
+    function dirty() {
+        editor.dirty=true;
+        lock(true);
+        for (const el of editor.form.querySelectorAll("[data-hc],[data-fr=library],[data-fr=delete]")) el.disabled=true;
+        editor.form.querySelector("[role=alert]").textContent="";
+    }
+    function evidence() {
+        if (!editor?.r || health.hidden) return;
+        const panel=editor.form.querySelector("[data-fr-proof]");
+        if (panel) {
+            panel.innerHTML=insights.content(editor.r);
+            if (editor.dirty) for (const b of panel.querySelectorAll("button")) b.disabled=true;
+        }
+    }
+    function open(r,trigger) {
+        const previous=editor;
+        close();
+        if (previous && previous.r===r) return;
+        const form=document.createElement("form");
+        form.className="fr-edit";
+        form.autocomplete="off";
+        form.noValidate=true;
+        editor={r,trigger,form,state:draft.state(),dirty:false};
+        const adding=!r;
+        const info=!adding && !health.hidden?insights.facts(r):null;
+        const needsInput=r && (!r.label.trim() || !r.terms.length);
+        form.innerHTML=`${adding?`<div class="fr-pills"><strong>Add a rule</strong>
+            ${health.hidden?"":'<button type="button" data-fr="library" aria-haspopup="dialog">From a condition</button>'}</div>`:""}
+            ${adding?fields(r):""}
+            ${health.hidden?"":reasons(r)}
+            ${info && (info.related.length || info.possible.length)?`<details><summary>${info.linked?"Supporting evidence":"Why these matches?"}</summary>
+            <div data-fr-proof></div></details>`:""}
+            ${adding?"":`<details ${health.hidden||needsInput?"open":""} data-fr-fields>
+                <summary>Edit rule &amp; matching terms</summary>${fields(r)}</details>`}
+            <p role="alert"></p>
+            <div class="fr-actions">
+                ${adding?"":'<button type="button" data-fr="delete">Remove rule</button>'}
+                <button type="button" data-fr="cancel">Cancel</button>
+                <button type="submit" class="fr-primary">${adding?"Add to draft":"Apply to draft"}</button>
+            </div>`;
+        if (adding) {add.hidden=false;add.append(form);}
+        else trigger.closest(".fr-record").append(form);
+        if (adding) trigger.setAttribute("aria-expanded","true");
+        else for (const b of trigger.closest(".fr-row").querySelectorAll("[aria-expanded]"))
+            b.setAttribute("aria-expanded","true");
+        if (!health.hidden) {updateReasons(); evidence(); if (info) insights.loadDetails();}
+        impact();
+        form.oninput=()=>{dirty();impact();};
+        form.onchange=e=>{
+            if (e.target.matches("[data-fr-select]")) {choose(e.target.value);e.target.value="";}
+        };
+        form.onsubmit=e=>{e.preventDefault();apply();};
+        form.onkeydown=e=>{
+            if (e.key==="Escape" && !busy) {e.preventDefault();close();trigger.focus();}
+        };
+        if (adding || health.hidden || needsInput) form.elements.label.focus();
+        else form.querySelector("[data-reason-choice]")?.focus({preventScroll:true});
+        form.scrollIntoView({block:"nearest"});
+    }
+    function changeLinks(row,scan,changed) {
+        const {state,ids,targets}=editor;
+        let next=state.conditions.map(c=>c.links.some(l=>l.rule_id===row.id) && !ids.has(c.id)?
+            {...c,links:c.links.filter(l=>l.rule_id!==row.id)}:c);
+        for (const id of ids) {
+            const old=next.find(c=>c.id===id);
+            const existing=old?.links.find(l=>l.rule_id===row.id);
+            if (existing && !(changed && existing.ticket)) continue;
+            const master=old?library.get(old.master_id):library.get(id);
+            if ((!old && (!master || master!==targets.get(id) || choices.existing(master,next))) || old?.archived)
+                throw new Error("This condition changed. Cancel and reopen the rule.");
+            const c=old || {...choices.newCondition(master),library_version:master.library_version};
+            // An explicit choice can cover multiple foods. Recheck every term
+            // against the signed passages before attaching library evidence.
+            const candidate=scan?.matches.find(m=>{
+                if (m.cid!==master?.id || m.conflict || !m.ticket) return false;
+                const parts=[{...m.evidence,library:m.library},...(m.evidence.related || [])];
+                return m.complete || splitFoodRestrictionTerms(row.terms).every(t=>parts.some(p=>
+                    p.method==="library" && (p.term===t || conditionRule(p.library).terms.includes(t))));
+            });
+            if (existing && !candidate) throw new Error("The edited rule no longer matches the draft evidence. Unlink it or save the current draft before editing.");
+            const link=candidate?{...healthRuleLink(row.id,"library","Matched a published food recommendation."),
+                library:candidate.library,match:candidate.evidence,ticket:candidate.ticket}:healthRuleLink(row.id);
+            const updated={...c,links:existing?c.links.map(l=>l===existing?link:l):[...c.links,link]};
+            if (old) next[next.indexOf(old)]=updated;
+            else next.push(updated);
+        }
+        if (next.length>100) throw new Error("You can save up to 100 private conditions.");
+        return next;
+    }
+    async function apply() {
+        if (!editor || busy) return;
+        const active=editor;
+        const {form,r,state,action}=active;
+        const data=new FormData(form), selected=data.getAll("profiles");
+        const before=r && state.entries[r.id];
+        const row={...(before || {origin:"manual",id:insights.uid()}),label:data.get("label").trim(),
+            key:data.get("key"),terms:data.get("terms").trim(),independent:data.get("when")==="always"};
+        const terms=splitFoodRestrictionTerms(row.terms);
+        const error=text=>form.querySelector("[role=alert]").textContent=text;
+        if (!row.label || !terms.length || (!selected.length && !row.independent)) {
+            if (r) form.querySelector("[data-fr-fields]").open=true;
+            return error(!row.label || !terms.length?"Enter a food restriction and at least one matching term.":"Select a profile or choose Always.");
+        }
+        if (!before && Object.values(state.entries).some(e=>e.key===row.key &&
+            JSON.stringify(splitFoodRestrictionTerms(e.terms).sort())===JSON.stringify([...terms].sort())))
+            return error("A rule already uses these terms. Open that rule to edit it.");
+        const changed=!before || ["terms","label","key"].some(k=>row[k]!==before[k]);
+        const pending=changed && state.conditions.some(c=>c.links.some(l=>l.rule_id===row.id && l.ticket));
+        if (pending && health.hidden) return error("Show health details before changing a rule with pending evidence.");
+        const decisions={...state.decisions};
+        if (changed) delete decisions[row.id];
+        try {
+            busy=true;
+            form.inert=true;
+            lock(true);
+            let conditions=state.conditions;
+            if (!health.hidden) {
+                const newLink=[...active.ids].some(id=>!r?.conditions.some(c=>c.id===id));
+                let scan;
+                if (newLink || pending || (action && (changed || action!==decisions[row.id]?.action))) {
+                    const response=await fetch("/api/food_rules/condition-links",{method:"POST",signal,
+                        headers:{"Content-Type":"application/json"},
+                        body:JSON.stringify({action:"scan",rules:[{id:row.id,key:row.key,label:row.label,terms}]})});
+                    const result=await response.json();
+                    if (!response.ok || result.results?.[0]?.id!==row.id)
+                        throw new Error(result.error || "Couldn’t check the rule. Try again.");
+                    scan=result.results[0];
+                }
+                if (active!==editor || signal.aborted) return;
+                if (action && scan) decisions[row.id]={action,version:scan.version};
+                if (!action) delete decisions[row.id];
+                conditions=changeLinks(row,scan,changed);
+            }
+            if (draft.state()!==state) throw new Error("Your draft changed. Cancel and reopen the rule.");
+            draft.applyRule(row,selected,conditions,decisions);
+            close();
+            if (!before) clear();
+            render(row.id);
+            reveal(row.id);
+        } catch(e) {
+            error(e.message || "Couldn’t apply the change. Try again.");
+        } finally {
+            busy=false;
+            form.inert=false;
+            if (editor===active) lock(active.dirty);
+        }
+    }
+    root.addEventListener("rule-catalog-ready",()=>{
+        if (!compact || !model().rules) return;
+        if (!editor) render();
+        else if (!editor.dirty && !health.hidden) {
+            const r=editor.r, trigger=editor.trigger;
+            close();open(r,trigger);
+        }
+    },{signal});
+    root.addEventListener("rule-evidence-ready",evidence,{signal});
+    root.addEventListener("click",event=>{
+        const b=event.target.closest("button");
+        if (!b || busy) return;
+        if (b.hasAttribute("data-reason-choice")) return choose(b.dataset.reasonChoice);
+        const action=b.dataset.fr;
+        const id=b.closest("[data-fr-id]")?.dataset.frId;
+        const r=model().byId.get(id);
+        if (!action) return;
+        if (action==="open" || action==="reason" || action==="new") return open(r,b);
+        if (action==="cancel") {const target=editor.trigger;close();return target.focus();}
+        if (action==="library") {close();return health.choices.open();}
+        if (action==="delete") return tool(b,"remove-rule",r.id);
+        if (action==="review") return health.autoLink(null,null,"complete");
+        if (action==="profiles") return tool(b,"profiles");
+        if (action==="conditions") return health.manage();
+        if (action==="privacy") return find("[data-hc=privacy]").click();
+        if (action==="tab") {tab=b.dataset.view;first=0;}
+        if (action==="compact" || action==="bulk") {
+            reset();clear();layout(action==="compact");
+        }
+        if (action==="prev") first=Math.max(0,first-pageSize);
+        if (action==="next") first+=pageSize;
+        render();
+        if (action==="compact" || action==="bulk") find(compact?"[data-fr=bulk]":"[data-fr=compact]").focus({preventScroll:true});
+        if (action==="tab") tabs.querySelector("[aria-pressed=true]").focus({preventScroll:true});
+        if (action==="prev" || action==="next") list.scrollIntoView({block:"nearest"});
+    },{signal});
+    window.addEventListener("beforeunload",e=>{
+        if (editor?.dirty) {e.preventDefault();e.returnValue=true;}
+    },{signal});
+    return {layout,reset,filter,draw,reveal,firstPage(){first=0;},get compact(){return compact;}};
+}

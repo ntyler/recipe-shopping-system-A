@@ -142,9 +142,13 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     function commit(next,title,rid,additions,decisions,profiles) {
         draft.setConditions(next,title,additions,decisions,profiles);
         dialog.close();
-        render(null,!!additions?.length);
-        const trigger=rid && root.querySelector(`tr[data-rid="${rid}"] [data-hc=link]`);
-        (trigger || manager).focus({preventScroll:true});
+        const compact=root.classList.contains("fr-compact");
+        const target=compact && (additions?.[0]?.id || rid);
+        render(target || null,!!additions?.length);
+        const trigger=compact ? root.querySelector(`[data-fr-id="${target}"] .fr-name`) :
+            rid && root.querySelector(`tr[data-rid="${rid}"] [data-hc=link]`);
+        (trigger || (compact?root.querySelector("[data-fr=conditions]"):manager)).focus({preventScroll:true});
+        if (compact && additions?.length) trigger?.scrollIntoView({block:"nearest"});
     }
     function manage(tab) {
         if (typeof tab!=="string" && !conditions().length) return choices.open();
@@ -463,7 +467,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                 return;
             case "auto": {
                 if (healthView.hidden) return;
-                const form=b.closest("form");
+                const form=dialog.contains(b) && b.closest("form");
                 return autoLinks.open(b.dataset.cid,form && b.dataset.cid?()=>{
                     dialog.replaceChildren(form);
                     b.focus();
@@ -658,6 +662,6 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             } finally { if (pending===controller) pending=null; }
         });
     }
-    return {index,cell,matches,details,description,assign,visibleProfiles,sensitive,manage,suggest,insights,autoLink:autoLinks.open,
+    return {index,cell,matches,details,description,assign,visibleProfiles,sensitive,manage,suggest,insights,library,choices,autoLink:autoLinks.open,
         picker,attachPickers,readPicker,withSuggestions,remap,get hidden(){return healthView.hidden;}};
 }

@@ -91,6 +91,11 @@ function createDietaryDraft(data) {
         delete decisions[id];
         history.record({...state(),entries,conditions,decisions,profiles:links(id,[]),pinned:state().pinned.filter(rid=>rid!==id)},"Delete rule");
     }
+    function applyRule(row,selection,conditions,decisions) {
+        if (!row.independent && !selection.length) throw new Error("Choose a profile or select Always.");
+        const original=state().entries[row.id];
+        setConditions(conditions,original?"Edit rule":"Add rule",equal(original,row)?[]:[row],decisions,links(row.id,selection));
+    }
     function snapshot(raw = false) {
         const empty = ()=>Object.fromEntries(["require","avoid","review","prefer"].map(k=>[k,[]]));
         const food_rules = empty(), rows = empty();
@@ -126,6 +131,6 @@ function createDietaryDraft(data) {
             eligibility:checks.eligibilityChecks(body.food_rules,body.dietary)
         };
     }
-    return {revision,initial,state,summary,add,edit,remove,snapshot,apply,confirmations,setConditions,
+    return {revision,initial,state,summary,add,edit,remove,snapshot,apply,applyRule,confirmations,setConditions,
         get history(){return history;}, reset(){history=createEditHistory(initial);}};
 }

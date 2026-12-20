@@ -871,6 +871,7 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
         await linked.close();
         await page.goto(base+"/test-rules");
         await q('[data-settings-section="rules-automation"]').click();
+        await page.locator("#rulesCard [data-fr=bulk]").click();
         const root=q("#rulesCard .dp-private"), modal=root.locator(".hc-dialog");
         const count=()=>root.locator("tr[data-rid]").count();
         await root.locator("[data-hc=manage]").click();

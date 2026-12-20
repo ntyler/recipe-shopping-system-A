@@ -511,6 +511,7 @@ async function checkRegistry(tab,name,menu) {
     try {
         await page.goto(base+"/test-rules");
         await page.locator('[data-settings-section="rules-automation"]').click();
+        await page.locator("#rulesCard [data-fr=bulk]").click();
         await start();
         assert.equal(await page.title(),"Shopping List");
         assert.equal(page.url(),base+"/#rulesCard");

@@ -65,7 +65,7 @@ function dietaryDashboardModel(data) {
 
     // Only the view preference is persisted. Filters and disclosure state survive
     // a lazy refresh in the same page, without storing dietary data on disk.
-    let view = "table", tableDraft;
+    let view = "table", tableDraft, revealSaved;
     const healthView = {hidden:false,filter:new Set()};
     try {
         healthView.hidden = localStorage.getItem("pantry.hideHealthDetails")==="true";
@@ -106,6 +106,7 @@ function dietaryDashboardModel(data) {
                 tool(find(".fd-tools [data-ask]"),"ask",null,{condition,master});
             },
             showRules(cid) {
+                workspace.layout(false);
                 view="conditions";
                 Object.keys(filters).forEach(k=>filters[k]="");
                 healthView.filter.clear();
@@ -117,6 +118,7 @@ function dietaryDashboardModel(data) {
                 toggle?.scrollIntoView({block:"nearest"});
             },
             onPrivacy(){
+                workspace.reset();
                 if (view==="conditions") view="table";
                 if (["condition","evidence"].includes(draft.sort?.field)) draft.sort=null;
                 if (filters.status.startsWith("ci-")) filters.status="";
@@ -129,6 +131,9 @@ function dietaryDashboardModel(data) {
         const table = createDietaryRuleTable({
             root,list,draft,titles,more,render,refresh,placePopover,signal,focusRule,requestDelete,health
         });
+        const workspace=createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,tool,
+            clear:()=>{healthView.filter.clear();Object.keys(filters).forEach(k=>filters[k]="");},
+            model:()=>({rules,profiles,byId,changes})});
         const bar = find(".fd-draft"), message = bar.querySelector("[role=status]");
         const action = key=>bar.querySelector(`[data-table-action="${key}"]`);
         const observer = new ResizeObserver(()=>list.style.setProperty("--fd-draft-height",bar.offsetHeight+"px"));
@@ -162,7 +167,7 @@ function dietaryDashboardModel(data) {
             const help = find(".organize-trigger");
             help.setAttribute("aria-description",rules.length ? "Review profile suggestions before saving." : "Add a restriction before organizing.");
             help.querySelector("button").setAttribute("aria-description",help.getAttribute("aria-description"));
-            find(".fd-empty-profiles").hidden = !!profiles.length || !rules.length;
+            find(".fd-empty-profiles").hidden = workspace.compact || !!profiles.length || !rules.length;
         }
         function refresh(revealId) {
             ({changes,count,invalid}=draft.summary());
@@ -277,37 +282,42 @@ function dietaryDashboardModel(data) {
         }
 
         const matchProfile = p=>!filters.profile || (filters.profile==="enabled" ? p.enabled : filters.profile===p.id);
+        const matchesProfile = r=>filters.profile==="unassigned" ? !r.owners.length :
+            !filters.profile || r.owners.some(matchProfile);
         function filterRules(revealId) {
             // AI results still reveal normally. Manual drafts stay visible outside filters.
             const added = byId.get(revealId);
-            if (added && !added.pin) {
+            if (added && (workspace.compact || !added.pin)) {
                 if (!added.search.includes(filters.search.trim().toLowerCase().replaceAll("’","'"))) filters.search="";
                 if (filters.type!==added.key) filters.type="";
                 if (filters.status && !statuses[filters.status](added)) filters.status="";
-                if (!added.owners.some(p=>filters.profile==="enabled" ? p.enabled : p.id===filters.profile)) filters.profile="";
+                if (!matchesProfile(added)) filters.profile="";
             }
-            if (filters.profile!=="enabled" && !profileMap.has(filters.profile)) filters.profile="";
+            if (filters.profile!=="enabled" && !(workspace.compact && filters.profile==="unassigned") &&
+                !profileMap.has(filters.profile)) filters.profile="";
             const {profile,type,status} = filters;
             const query = filters.search.trim().toLowerCase().replaceAll("’","'");
             const matches = r=>health.matches(r) && (!type || type===r.key) && (!status || statuses[status](r))
-                && (!query || r.search.includes(query)) && (!profile || r.owners.some(matchProfile));
-            const filtered = rules.filter(r=>r.pin || matches(r));
+                && (!query || r.search.includes(query)) && matchesProfile(r);
+            const filtered = rules.filter(r=>(!workspace.compact && r.pin) || matches(r));
             const filtering = Boolean(profile || type || status || query || healthView.filter.size);
             const outside = filtered.filter(r=>r.pin && !matches(r)).length;
-            const text = filtering && filtered.length ?
+            const text = !workspace.compact && filtering && filtered.length ?
                 plural(filtered.length-outside,"matching rule")+" of "+rules.length+
                 (outside ? " · "+plural(outside,"new rule")+" shown outside filters" : "") : "";
             const result = find(".fd-result");
             if (result.textContent!==text) result.textContent=text;
-            return filtered;
+            return workspace.compact?workspace.filter(filtered):filtered;
         }
         function render(revealId, expandDrafts=false) {
             closeMenu();
+            if (workspace.compact && revealId) workspace.reset();
             const {filtered} = refresh(revealId);
             health.insights.toolbar(filtered,filters.status);
             const select = find("[data-filter=profile]");
             while (select.options.length>2) select.remove(2);
             for (const p of profiles) select.add(new Option(p.name,p.id));
+            if (workspace.compact) select.add(new Option("Unassigned","unassigned"));
             const {profile,type,status} = filters;
             const query = filters.search.trim().toLowerCase();
             const filtering = Boolean(profile || type || status || query || healthView.filter.size);
@@ -349,6 +359,10 @@ function dietaryDashboardModel(data) {
             find("[data-hc=browse]").hidden = health.hidden;
             find(".fd-tools [data-hc=auto]").hidden = health.hidden;
             find("[data-clear]").disabled = !filtering;
+            if (workspace.compact) {
+                workspace.draw(filtered,revealId,expandDrafts);
+                return;
+            }
             list.className = "fd-list fd-table"+({profiles:" dp-by-profile",conditions:" dp-by-condition",types:" dp-by-type"}[view] || "");
             const html = view==="table" ? table.html(filtered,"table",changes) : [...groups.values()].map(groupRow).join("");
             list.innerHTML = html || `<div class="fd-empty">${filtering ? "No matching restrictions. Try another search or clear your filters." :
@@ -368,6 +382,7 @@ function dietaryDashboardModel(data) {
             return panel;
         }
         function focusRule(id,key="label",group) {
+            if (workspace.compact) return workspace.reveal(id);
             const r = byId.get(id);
             if (!r) return;
             const belongs = g=>g?.items.some(item=>item.id===id);
@@ -474,18 +489,21 @@ function dietaryDashboardModel(data) {
             draft.reset();
             count=0;
             const region = appMainScrollRegion(), top = region?.scrollTop;
+            revealSaved=workspace.compact?pinned[0]:null;
             let text = await refreshSavedRules(section,"Food Restriction Rules");
+            revealSaved=null;
             if (region) region.scrollTop=top;
             if (root.isConnected) message.textContent="Rules saved. Reload to see your changes.";
             else if (pinned.length) {
                 const saved = new Set(pinned);
-                const rows = [...document.querySelectorAll("#rulesCard .fd-table tr[data-rid]")]
-                    .filter(row=>saved.has(row.dataset.rid) && row.getClientRects().length);
+                const idOf=row=>row.dataset.rid || row.dataset.frId;
+                const rows = [...document.querySelectorAll("#rulesCard .fd-table tr[data-rid],#rulesCard [data-fr-id]")]
+                    .filter(row=>saved.has(idOf(row)) && row.getClientRects().length);
                 for (const row of rows) row.classList.add("fd-just-saved");
                 setTimeout(()=>rows.forEach(row=>row.classList.remove("fd-just-saved")),3000);
-                const latest = rows.find(r=>r.dataset.rid===pinned[0]) || rows[0];
+                const latest = rows.find(r=>idOf(r)===pinned[0]) || rows[0];
                 latest?.scrollIntoView({block:"nearest",behavior:"instant"});
-                const hidden = pinned.length-new Set(rows.map(r=>r.dataset.rid)).size;
+                const hidden = pinned.length-new Set(rows.map(idOf)).size;
                 if (hidden) text+=" "+plural(hidden,"new rule")+" hidden in this view.";
             }
             showRecipeQuantityUpdatedMessage("","","",text);
@@ -501,7 +519,7 @@ function dietaryDashboardModel(data) {
             if (key==="discard") draft.reset();
             else draft.history.move(key);
             render(null,true);
-            if (bar.hidden) find("[aria-pressed=true]").focus({preventScroll:true});
+            if (bar.hidden) find(workspace.compact?".fr-tabs [aria-pressed=true]":"[aria-pressed=true]")?.focus({preventScroll:true});
             else if (action(key).disabled) bar.querySelector("button:enabled")?.focus({preventScroll:true});
         },{signal});
         window.addEventListener("beforeunload",event=>{
@@ -512,6 +530,8 @@ function dietaryDashboardModel(data) {
         },{signal});
 
         function quickFilter(key) {
+            workspace.reset();
+            if (key) workspace.layout(false);
             healthView.filter.clear();
             Object.keys(filters).forEach(k=>filters[k]="");
             if (key==="profiles") {
@@ -645,10 +665,11 @@ function dietaryDashboardModel(data) {
         },{signal});
         for (const input of inputs) input.addEventListener(input.type==="search"?"input":"change",()=>{
             filters[input.dataset.filter]=input.value;
+            workspace.firstPage();
             searchClosed.clear();
             render(null,true);
         },{signal});
-        render(null,true);
+        render(revealSaved,true);
         find(".fd-tools [data-rules-edit]")?.remove();
         for (const el of root.querySelectorAll(".fd-tools button[hidden]:not([data-hc])")) el.hidden=false;
         root.dataset.workspace="ready";

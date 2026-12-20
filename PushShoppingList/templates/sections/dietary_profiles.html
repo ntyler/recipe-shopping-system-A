@@ -17,10 +17,20 @@
                     <p>Link a condition to explain why you chose a rule. Links never change eligibility or ranking. Hide health details when sharing your screen.</p>
                     <p>Saving a health condition is optional. You can use a private or custom name. Profiles cannot determine medical suitability.</p>
                 </div>
+                <button type="button" class="rules-edit-btn fr-advanced" data-fr="compact" hidden>Compact view</button>
             </div>
-            <p>Manage your dietary profiles and food rules. <span class="hc-intro">Add conditions for suggested rules or use +&nbsp;Link on a row.</span></p>
+            <p class="fr-advanced">Manage your dietary profiles and food rules. <span class="hc-intro">Add conditions for suggested rules or use +&nbsp;Link on a row.</span></p>
+            <div class="fr-summary fr-only"></div>
         </div>
-        <div class="fd-actions fd-tools">
+        <div class="fr-actions fr-only">
+            <button type="button" class="fr-ai" data-fr="review" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-9-9 7-1 8-2 9-9ZM19 2v6m-3-3h6"/></svg>Review with AI
+            </button>
+            <button type="button" class="fr-primary" data-fr="new" aria-expanded="false" aria-controls="frNew">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>Add rule
+            </button>
+        </div>
+        <div class="fd-actions fd-tools fr-advanced">
             <button type="button" class="rules-edit-btn" data-add-rule hidden>＋ Add Rule</button>
             <button type="button" class="rules-edit-btn" data-hc="browse" aria-haspopup="dialog" hidden>＋ Add Health Conditions</button>
             <button type="button" class="rules-edit-btn" data-hc="complete" aria-haspopup="dialog" hidden>✧ AI Review &amp; Complete</button>
@@ -41,10 +51,18 @@
             {{ rules_edit("food_restrictions", "Food Restriction Rules") }}
         </div>
     </div>
-    <div class="fd-stats" aria-label="Dietary rule totals" role="group"></div>
-    <div class="ci-stats" role="group" aria-label="Health condition totals" hidden></div>
+    <div id="frNew" class="fr-only" hidden></div>
+    <div class="fr-line fr-only">
+        <div class="fr-tabs" aria-label="Rules by reason" role="group"></div>
+        <div class="fr-options">
+            <button type="button" data-fr="bulk">Table editor</button>
+            <button type="button" data-fr="privacy"></button>
+        </div>
+    </div>
+    <div class="fd-stats fr-advanced" aria-label="Dietary rule totals" role="group"></div>
+    <div class="ci-stats fr-advanced" role="group" aria-label="Health condition totals" hidden></div>
     <div class="fd-alerts" hidden></div>
-    <div class="dp-line dp-toolbar">
+    <div class="dp-line dp-toolbar fr-advanced">
         <div role="group" aria-label="Food rule view">
             <button type="button" data-profile-view="table">Table View</button>
             <button type="button" data-profile-view="profiles">By Dietary Profile</button>
@@ -107,6 +125,15 @@
         </div>
     </div>
     <div class="fd-list"></div>
+    <div class="fr-line fr-only fr-footer">
+        <span class="fr-range" role="status"></span>
+        <div class="fr-options">
+            <button type="button" data-fr="profiles" aria-haspopup="dialog">Manage profiles</button>
+            <button type="button" data-fr="conditions" aria-haspopup="dialog">Manage conditions</button>
+            <button type="button" data-fr="prev" aria-label="Previous page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+            <button type="button" data-fr="next" aria-label="Next page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+        </div>
+    </div>
     <dialog class="hc-dialog" aria-labelledby="hcTitle"></dialog>
     <div id="fdProfileChoices" class="fd-assign" popover="auto" role="group" aria-label="Assign dietary profiles"></div>
     <dialog class="fd-confirm" aria-labelledby="fdConfirmTitle">

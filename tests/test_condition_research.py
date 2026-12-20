@@ -152,6 +152,22 @@ def test_private_insights_only_show_verified_ingredients(client, recommendations
     assert b"Private name" not in client.get(DETAILS).data
 
 
+def test_compact_rule_workspace(client, rules_app, recommendations, fake):
+    script = Path(__file__).with_name("browser") / "rule_workspace.cjs"
+    before = draft(client)
+    result = run_browser(rules_app, script.read_text(encoding="utf8"), {"screens": os.getenv("RULES_QA")})
+    assert result == {"errors": [], "writes": 1}
+    after = draft(client)
+    assert before["food_rules"]["avoid"] == after["food_rules"]["avoid"]
+    assert len(after["food_rules"]["review"]) == 2
+    condition, = after["dietary"]["conditions"]
+    assert condition["master_id"] == "hc009"
+    assert condition["links"][0]["source"] == "library"
+    decision, = after["dietary"]["link_decisions"].values()
+    assert decision["action"] == "preference"
+    assert not fake
+
+
 def test_rule_completion_browser(client, rules_app, recommendations, fake):
     script = Path(__file__).with_name("browser") / "condition_completion.cjs"
     result = run_browser(rules_app, script.read_text(encoding="utf8"), {"screens": os.getenv("RULES_QA")})

@@ -50,6 +50,7 @@ const {screens}=JSON.parse(fs.readFileSync(0,"utf8"));
     try {
         await page.goto(base+"/test-rules");
         await page.locator('[data-settings-section="rules-automation"]').click();
+        await page.locator("#rulesCard [data-fr=bulk]").click();
         for (const [view,width] of [["profiles",768],["conditions",390],["types",360],["table",1540]]) {
             await page.setViewportSize({width,height:900});
             await root.locator("[data-profile-view="+view+"]").click();

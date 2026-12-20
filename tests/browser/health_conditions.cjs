@@ -37,6 +37,7 @@ const {screens,rid}=JSON.parse(fs.readFileSync(0,"utf8"));
     const open=async()=>{
         await page.goto(base+"/test-rules");
         await page.locator('[data-settings-section="rules-automation"]').click();
+        await page.locator("#rulesCard [data-fr=bulk]").click();
         await find(".fd-tools [data-ask]").waitFor();
         assert.equal(page.url(),base+"/#rulesCard");
         assert.equal(await page.title(),"Shopping List");

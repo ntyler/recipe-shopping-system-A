@@ -49,7 +49,23 @@ function createConditionLinks({draft,library,choices,dialog,find,page,error,titl
                 ${unified?complete.settings():`<section><strong>Free library check</strong>
                 <p>Compare matching terms with published recommendations and verified ingredient matches. Review any links before adding them to your private draft.</p>
                 <p>Optional AI review has a separate cost and sharing preview. A food rule cannot establish a diagnosis.</p></section>`}
+                ${unified?`<details class="fr-shortcuts"><summary>Other AI tools</summary>
+                    <div class="fd-actions">
+                        <button type="button" data-fr-tool="auto">Auto-link health conditions</button>
+                        <button type="button" data-fr-tool="ask">Ask AI about a rule</button>
+                        <button type="button" data-fr-tool="organize">Organize profiles</button>
+                    </div></details>`:""}
                 </div>`,"Find Matches",scan);
+            for (const button of dialog.querySelectorAll("[data-fr-tool]")) button.onclick=()=>{
+                const mode=button.dataset.frTool;
+                dialog.addEventListener("close",()=>{
+                    if (signal.aborted) return;
+                    if (mode==="auto") return open();
+                    const panel=dialog.closest(".dp-private");
+                    panel.querySelector(mode==="ask"?".fd-tools [data-ask]":".fd-tools [data-profile-command=organize]").click();
+                },{once:true});
+                dialog.close();
+            };
             const update=()=>{
                 scope=find("[data-al-scope]").value;
                 find("[data-al-picks]").hidden=scope!=="selected";

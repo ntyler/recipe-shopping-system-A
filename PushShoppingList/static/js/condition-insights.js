@@ -31,6 +31,7 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
         loading=failed=false;
         sequence++;
         sync();
+        root.dispatchEvent(new Event("rule-catalog-ready"));
     }
     async function loadDetails() {
         if (!ready || loading || failed || details || healthView.hidden) return;
@@ -44,7 +45,11 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
         } catch {
             if (current===sequence) failed=true;
         } finally {
-            if (current===sequence && !signal.aborted) {loading=false;sync();}
+            if (current===sequence && !signal.aborted) {
+                loading=false;
+                sync();
+                root.dispatchEvent(new Event("rule-evidence-ready"));
+            }
         }
     }
     function index(items) {
@@ -94,7 +99,8 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
         const verified=linked && related.every(item=>item.verified);
         const updates=ready && related.some(({c,l,rec})=>choices.update(c) || (l.library && !same(rec,l.library)));
         const ai=related.some(({l})=>l.source==="ai");
-        const missing=!verified && !action;
+        // A private preference or an unexplained rule makes no medical claim.
+        const missing=linked && !verified;
         const possible=!linked && !action?candidates(r).filter(({rec})=>conditionRule(rec).key===r.key):[];
         const attachable=related.some(item=>!item.verified && item.rec && !qualified(r) &&
             matchingConditionRules(conditionRule(item.rec),[entries()[r.id]]).exact.length);
@@ -170,6 +176,10 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
     }
     function detail(r) {
         if (healthView.hidden || !expanded.has(r.id)) return "";
+        return `<tr class="ci-detail" data-ci-row="${r.id}"><td colspan="8">${content(r)}</td></tr>`;
+    }
+    function content(r) {
+        if (healthView.hidden) return "";
         const f=facts(r);
         const related=f.related.map(({c,row,l,rec,verified})=>{
             const extra=recommendations(row).filter(item=>item!==rec &&
@@ -185,8 +195,7 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
                 ${extra.map(item=>summaryFood(item)).join("")}</details>`:""}
                 ${row && (extra.length || choices.update(c))?button("recommendations",choices.update(c)?"Review library updates":"Add suggested restrictions",c.id):""}</div>`;
         }).join("");
-        return `<tr class="ci-detail" data-ci-row="${r.id}"><td colspan="8">
-            <div class="ci-grid">${related || `<div><strong>${f.preference?"Personal preference":"No condition linked"}</strong>
+        return `<div class="ci-grid">${related || `<div><strong>${f.preference?"Personal preference":"No condition linked"}</strong>
             <p>${esc(r.label)} · ${titles[r.key]} · ${names(r.terms)}</p>
             <p>${f.action?"Suggestions are paused.":"A food match alone cannot tell us which condition applies to you."}</p></div>
             <div>${f.possible.map(({row,rec})=>`<details><summary>${esc(row.name)} · ${esc(rec.name)} · Possible match</summary>
@@ -196,8 +205,7 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
             ${f.possible.length?button("auto","Review possible links",r.id):""}
             ${button("find-evidence",f.attachable?"Review supporting evidence":"Find Supporting Evidence",r.id)}${button("complete","✧ Review with AI",r.id)}
             ${f.linked?"":f.action?button("restore-link","Restore suggestions",r.id):
-                button("keep","Keep as preference",r.id)+button("dismiss-link","Dismiss suggestions",r.id)}</div>
-            </td></tr>`;
+                button("keep","Keep as preference",r.id)+button("dismiss-link","Dismiss suggestions",r.id)}</div>`;
     }
     const summaryFood=rec=>`<p>${esc(rec.name)} · ${esc(type(rec.type))} · ${names(rec.terms)}</p>`;
     function sync() {
@@ -234,7 +242,7 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
             return row?[row.name,row.category,...row.aliases,...row.abbreviations]:[];
         });
     }
-    return {index,toolbar,status,filters,badge,hint,detail,toggle,loaded,sync,summary,search,facts,food,metadata,loadDetails,uid};
+    return {index,toolbar,status,filters,badge,hint,detail,content,toggle,loaded,sync,summary,search,facts,food,metadata,loadDetails,uid};
 }
 
 // Compute suggestions against a fixed draft. Recheck overlaps across the entire batch on apply.
