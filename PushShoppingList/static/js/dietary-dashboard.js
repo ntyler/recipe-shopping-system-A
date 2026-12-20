@@ -332,7 +332,7 @@ function dietaryDashboardModel(data) {
                         add("hc-"+c.id,c.name,rows,null,true,c);
                 }
                 const unlinked = rules.filter(r=>!r.conditions.length);
-                if (unlinked.length) add("unlinked","No linked condition",unlinked);
+                if (unlinked.length) add("unlinked","Unlinked Rules",unlinked);
             }
             for (const input of inputs) if (input.value!==filters[input.dataset.filter]) input.value=filters[input.dataset.filter];
             const applied = [profile,type,status,healthView.filter.size].filter(Boolean).length;
@@ -342,6 +342,7 @@ function dietaryDashboardModel(data) {
                 button.setAttribute("aria-pressed",String(button.dataset.profileView===view));
             for (const button of root.querySelectorAll("[data-expand]")) button.disabled=!groups.size;
             find("[data-group-actions]").hidden = view==="table";
+            find("[data-hc=browse]").hidden = health.hidden || view!=="conditions";
             find("[data-clear]").disabled = !filtering;
             list.className = "fd-list fd-table"+({profiles:" dp-by-profile",conditions:" dp-by-condition",types:" dp-by-type"}[view] || "");
             const html = view==="table" ? table.html(filtered,"table",changes) : [...groups.values()].map(groupRow).join("");

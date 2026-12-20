@@ -404,12 +404,12 @@ def catalog(rows, food, actor=None):
     return view
 
 
-def recommendations(rows, food):
+def recommendations(rows, food, *, assessed=None):
     """Explicit allowlist. No review drafts, identifiers of administrators or private user records."""
     if not food.get("links"):
         return {}
     result = defaultdict(list)
-    for cid, items in catalog(rows, food)["links"].items():
+    for cid, items in (assessed if assessed is not None else catalog(rows, food)["links"]).items():
         for link in items:
             if rows[cid]["active"] and link["status"] == VERIFIED:
                 d = definitions(food)[link["id"]]

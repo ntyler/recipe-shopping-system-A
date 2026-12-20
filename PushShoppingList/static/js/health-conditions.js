@@ -11,7 +11,6 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     const conditions=()=>draft.state().conditions;
     const library=ConditionLibrary.catalog(signal);
     const admin=data.can_manage_conditions;
-    library.load();
     const entries=()=>draft.state().entries;
     const checks=createDietaryChecks(data);
     const sensitive=p=>checks.health(p.kind,p.name);
@@ -39,6 +38,18 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     const manager=root.querySelector('[data-hc="manage"]');
     const filterButton=root.querySelector('[data-hc="filter"]');
     const privacyButton=root.querySelector('[data-hc="privacy"]');
+    const expandLinks=root.querySelector('[data-hc="expand-links"]');
+    const expandedLinks=new Set();
+    const choices=createConditionChoices({library,conditions,entries,uid,admin,dialog,find,page,commit,button,
+        titles,signal,profiles:()=>draft.state().profiles,error});
+    let ready=false;
+    function managerLabel() {
+        const count=conditions().length;
+        manager.textContent="Manage Health Conditions"+(count && !healthView.hidden?" ("+count+")":"")+
+            (ready && !healthView.hidden && conditions().some(choices.update)?" · Updates available":"");
+    }
+    library.load().then(ok=>{ready=ok; managerLabel();});
+    library.events.addEventListener("refresh",()=>{ready=true;managerLabel();},{signal});
     let pending;
     function visibleProfiles(profiles) {
         return healthView.hidden ? profiles.map((p,i)=>sensitive(p) ? {...p,name:"Private profile "+(i+1),kind:"Private"} : p) : profiles;
@@ -50,7 +61,10 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         privacyButton.textContent=hidden?"Show health details":"Hide health details";
         privacyButton.setAttribute("aria-pressed",String(hidden));
         for (const r of rules) r.conditions=[];
+        expandLinks.hidden=true;
+        managerLabel();
         if (hidden) {
+            manager.removeAttribute("title");
             filterButton.textContent="All Conditions";
             filterButton.removeAttribute("title");
             return filter.clear();
@@ -59,7 +73,9 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         const reveal=byId.get(revealId);
         if (reveal && !reveal.pin && !matches(reveal)) filter.clear();
         const linked=rules.filter(r=>r.conditions.length).length;
-        manager.textContent="Manage Health Conditions"+(conditions().length?" ("+conditions().length+")":"");
+        const multiple=rules.filter(r=>r.conditions.length>1);
+        expandLinks.hidden=!multiple.length;
+        expandLinks.textContent=multiple.every(r=>expandedLinks.has(r.id))?"Collapse all links":"Expand all links";
         manager.title=linked+" linked rules · "+(rules.length-linked)+" unlinked";
         const labels=new Map([["linked","With a condition"],["none","No condition"],...conditions().map(c=>[c.id,nameOf(c)])]);
         for (const key of filter) if (!labels.has(key)) filter.delete(key);
@@ -69,22 +85,28 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     }
     const matches=r=>!filter.size || filter.has(r.conditions.length?"linked":"none") || r.conditions.some(c=>filter.has(c.id));
     function cell(r) {
-        const first=r.conditions[0], extra=r.conditions.length-1;
-        return `<button type="button" data-hc="link" aria-haspopup="dialog" aria-label="Health conditions for ${attr(label(r))}"
-            title="${attr(r.conditions.map(nameOf).join(", ") || "Link a health condition")}" class="${first?"hc-selected":""}">
-            <span>${first?esc(nameOf(first)):"＋ Link"}</span>${extra>0?`<b>+${extra}</b>`:""}</button>`;
+        const expanded=expandedLinks.has(r.id), extra=r.conditions.length-1;
+        return `<div class="hc-chips">
+            ${r.conditions.slice(0,expanded?undefined:1).map(c=>`<span>
+                <button type="button" data-hc="edit" data-cid="${c.id}">${esc(nameOf(c))}</button>
+                <button type="button" data-hc="unlink" data-cid="${c.id}" aria-label="Unlink ${attr(c.name)} from ${attr(label(r))}">×</button>
+            </span>`).join("")}
+            ${extra>0?`<button type="button" data-hc="more" aria-expanded="${expanded}">${expanded?"Less":"+"+extra+" more"}</button>`:""}
+            <button type="button" data-hc="link" aria-haspopup="dialog" aria-label="Health conditions for ${attr(label(r))}"
+                title="Link a health condition">＋ Link</button></div>`;
     }
     function details(r) {
         if (healthView.hidden) return "";
         return r.conditions.map(c=>{
             const link=c.links.find(l=>l.rule_id===r.id);
             return `<div class="fd-guidance"><strong>${esc(nameOf(c))}</strong> · ${source[link.source]} · Confirmed by you
-                <p>${esc(link.reason || "No reason provided.")}</p>${reference(link.reference)}
+                <p>${esc(link.reason || "No reason provided.")}</p>${reference(link.reference)}${choices.context(link)}
                 <p>Personal context only. A link does not establish medical suitability.</p></div>`;
         }).join("");
     }
     function description(c) {
-        return c.description ? `<div class="fd-meta">${esc(c.description)}</div>` : "";
+        return `<div class="fd-meta">${esc(c.kind)} · ${esc(c.description)}
+            ${c.links.map(l=>choices.context(l)).join("")}</div>`;
     }
     function page(title,body,action,submit,back) {
         dialog.innerHTML=`<form autocomplete="off">
@@ -114,23 +136,44 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         const trigger=rid && root.querySelector(`tr[data-rid="${rid}"] [data-hc=link]`);
         (trigger || manager).focus({preventScroll:true});
     }
-    function manage() {
+    function manage(tab) {
+        if (typeof tab!=="string" && !conditions().length) return choices.open();
+        const custom=tab==="custom";
+        const personal=conditions().filter(c=>!custom || !c.master_id);
         const linked=new Set(conditions().flatMap(c=>c.links.map(l=>l.rule_id)));
-        page("Manage Health Conditions",`<p>${help}</p>
+        page("Manage Health Conditions",`${choices.tabs(custom?"custom":"mine")}<p>${help}</p>
             ${admin?'<a href="/admin/master-data/health-conditions" target="_blank" rel="noopener noreferrer">Health Conditions Master Library ↗</a>':""}
-            <div class="hc-line"><strong>${conditions().length} condition${conditions().length===1?"":"s"} · ${linked.size} linked rule${linked.size===1?"":"s"}</strong>${button("new","＋ New Health Condition")}</div>
-            ${conditions().length?search("conditions"):"<p>No health conditions yet. Create one to keep track of related restrictions.</p>"}
-            ${conditions().map(c=>`<section data-hc-item>
+            <strong>${custom?"Your custom conditions":conditions().length+" conditions · "+linked.size+" linked rules"}</strong>
+            ${personal.length?search("conditions"):"<p>Browse the library or use New Health Condition to enter a private name.</p>"}
+            ${personal.map(c=>`<section data-hc-item>
                 <div class="hc-line"><strong>${esc(nameOf(c))}</strong>${button("edit","Edit &amp; link rules",c.id)}</div>
                 <p>${esc(c.kind)} · ${c.links.length} linked ${c.links.length===1?"rule":"rules"}</p>
+                ${!c.archived && choices.master(c)?`<div class="hc-line">
+                    ${choices.update(c)?"<strong class='hc-warn'>Updates available</strong>":""}
+                    ${button("recommendations","Review library recommendations",c.id)}</div>`:
+                    ready && !c.archived && c.master_id?"<p>Library entry unavailable. Your rules are unchanged.</p>":""}
                 ${c.description?`<p>${esc(c.description)}</p>`:""}
                 ${c.links.map(l=>`<div class="hc-link"><div><b>${esc(label(entries()[l.rule_id]))}</b> · ${titles[entries()[l.rule_id].key]}</div>
                     <p>${esc(entries()[l.rule_id].terms)}</p>
                     ${l.reason?`<p>${esc(l.reason)}</p>`:""}
-                    <p>${source[l.source]} ${reference(l.reference)}</p></div>`).join("")}
+                    <p>${source[l.source]} ${reference(l.reference)}</p>${choices.context(l)}</div>`).join("")}
                 <div class="fd-actions">${c.links.length?button("show","View rules",c.id):""}${button("archive",c.archived?"Restore":"Archive",c.id)}${button("remove","Remove",c.id)}</div>
             </section>`).join("")}
             <p>${privacy} Archiving keeps existing links and excludes the condition from new suggestions.</p>`);
+        if (!ready) {
+            const form=find("form");
+            library.load().then(ok=>{
+                if (!ok || !form.isConnected) return;
+                ready=true;
+                const field=find("[data-hc-search]"), q=field?.value;
+                manage(tab);
+                if (field) {
+                    const replacement=find("[data-hc-search]");
+                    replacement.value=q;
+                    replacement.oninput();
+                }
+            });
+        }
     }
     function edit(c,rid) {
         const rows=Object.values(entries());
@@ -177,17 +220,24 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                 for (const id of ids) if (!selected.has(id)) links.push(healthRuleLink(id));
                 const next={...(c || {id:uid(),archived:false}),name,kind:find("[data-hc-kind]").value,description,links};
                 if (input.dataset.master || c?.master_id) next.master_id=input.dataset.master;
+                if (next.master_id!==c?.master_id) {
+                    delete next.library_version;
+                    next.links=links.map(({library,...l})=>l);
+                }
                 const additions=[];
                 for (const box of all("[data-recommend]:checked")) {
                     const rec=master?.restrictions?.[Number(box.dataset.recommend)];
                     if (!rec || box.value!==JSON.stringify(rec)) return error("The library changed. Select the condition again.");
                     const key=rec.type==="Avoid"?"avoid":"review";
-                    const existing=rows.find(r=>normalize(r.label)===normalize(rec.name));
-                    if (existing && (existing.key!==key || normalize(existing.terms)!==normalize(rec.terms.join(", "))))
+                    const {exact,conflicts}=matchingConditionRules(conditionRule(rec),[...rows,...additions]);
+                    const existing=exact[0];
+                    if (exact.length>1 || conflicts.length)
                         return error("Review your existing rule for "+rec.name+" before adding this recommendation.");
                     const id=existing?.id || uid();
-                    if (!existing) additions.push({id,origin:"manual",independent:true,label:rec.name,terms:rec.terms.join(", "),key});
-                    if (!links.some(l=>l.rule_id===id)) links.push(healthRuleLink(id,"guidance",rec.type+" · "+rec.name));
+                    if (!existing) additions.push({id,origin:"guidance",independent:true,label:rec.name,terms:rec.terms.join(", "),key});
+                    const prior=next.links.find(l=>l.rule_id===id);
+                    if (prior) next.links[next.links.indexOf(prior)]={...prior,library:rec};
+                    else next.links.push({...healthRuleLink(id,"guidance"),library:rec});
                 }
                 if (additions.length && !window.confirm("Add these rules to your private draft? After saving, Avoid excludes matches and Review flags them.\n"+
                     additions.map(r=>titles[r.key]+" · "+r.terms).join("\n"))) return;
@@ -279,21 +329,25 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             const link=c.links.find(l=>l.rule_id===rid);
             if (link) links.set(c.id,link);
         }
-        const choices=conditions().filter(c=>!c.archived || links.has(c.id));
+        const personal=conditions().filter(c=>!c.archived || links.has(c.id));
         page("Link Health Conditions",`<strong>${esc(label(entries()[rid]))}</strong><p>${help} Select any that apply or leave all unchecked.</p>
-            <div class="hc-line">${button("create-linked","＋ New Health Condition",rid)}${choices.length?button("clear","Clear all"):""}</div>
-            ${choices.length?search("conditions"):"<p>Create a condition to link this rule.</p>"}
-            ${choices.map(c=>{
+            <div class="hc-line">${button("create-linked","＋ New Health Condition",rid)}${button("clear","Clear all")}</div>
+            ${search("conditions, aliases or foods")}
+            ${personal.length?"<strong>My Health Conditions</strong>":""}
+            ${personal.map(c=>{
                 const link=links.get(c.id);
-                return `<section data-hc-item>${check(c.id,nameOf(c),link)}
+                return `<section data-hc-item data-personal="${c.id}">${check(c.id,nameOf(c),link)}
                     <div class="hc-reason">
                         <label>Why this rule? (optional)<input maxlength="240" data-reason value="${attr(link?.reason||"")}"></label>
                         <label>Background reading (optional)<select data-ref>${options(refOptions,link?.reference)}</select></label>
                         <p>${source[link?.source || "manual"]} · For personal reference only</p>
                     </div></section>`;
-            }).join("")}`,choices.length?"Apply to Draft":"",()=>{
+            }).join("")}
+            <strong>Browse Health Conditions</strong>
+            <p>Choosing a library condition adds it to your private draft and links this rule only.</p>
+            <div data-link-library>Loading library…</div>`,"Apply to Draft",()=>{
                 const next=conditions().map(c=>{
-                    const el=find(`[value="${c.id}"]`);
+                    const el=find(`[data-personal="${c.id}"] input[type=checkbox]`);
                     const old=links.get(c.id);
                     if (!el?.checked) return old?{...c,links:c.links.filter(l=>l!==old)}:c;
                     const panel=el.closest("section");
@@ -301,11 +355,32 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                     const ref=panel.querySelector("[data-ref]").value;
                     if (old && old.reason===reason && old.reference===ref) return c;
                     const link=healthRuleLink(rid,"manual",reason,ref);
-                    return {...c,links:old?c.links.map(l=>l===old?link:l):[...c.links,link]};
+                    return {...c,links:old?c.links.map(l=>l===old?{...old,...link}:l):[...c.links,link]};
                 });
+                for (const box of all("[data-link-library] input:checked")) {
+                    const row=library.get(box.value);
+                    if (!row || choices.existing(row)) return error("The library changed. Reopen the link dialog.");
+                    next.push({...choices.newCondition(row),links:[healthRuleLink(rid)]});
+                }
                 if (next.some(c=>c.links.some(l=>/https?:\/\/|@|www\./i.test(l.reason)))) return error("Leave out contact details and links.");
                 commit(next,"Link health conditions",rid);
             });
+        const container=find("[data-link-library]"), field=find("[data-hc-search]");
+        field.oninput=()=>{
+            const q=field.value;
+            for (const el of all("[data-hc-item]")) {
+                const c=personal.find(c=>c.id===el.dataset.personal);
+                const row=c?choices.master(c):library.get(el.querySelector("input").value);
+                el.hidden=!normalize(el.textContent).includes(normalize(q)) && !(row && choices.searchable(row,q));
+            }
+        };
+        library.load().then(ok=>{
+            if (!container.isConnected) return;
+            container.innerHTML=ok?library.search("").filter(row=>!choices.existing(row)).map(row=>
+                `<div data-hc-item>${check(attr(row.id),row.name)}</div>`).join("") || "All conditions already added." :
+                "Library unavailable. You can still link your saved conditions.";
+            field.oninput();
+        });
     }
     function filterPage() {
         page("Filter by Health Condition",`<p>Show rules linked to any selected condition. Leave all unchecked to show every rule.</p>
@@ -320,6 +395,8 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             });
     }
     root.addEventListener("click",e=>{
+        const tab=e.target.closest("[data-view-hc]")?.dataset.viewHc;
+        if (tab) return tab==="browse"?choices.open():manage(tab);
         const b=e.target.closest("[data-hc]");
         if (!b) return;
         const c=conditions().find(c=>c.id===b.dataset.cid);
@@ -330,6 +407,24 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                 return onPrivacy();
             case "close": return dialog.close();
             case "manage": return manage();
+            case "browse": return choices.open();
+            case "recommendations": return choices.open(c);
+            case "more": {
+                const id=b.closest("tr").dataset.rid;
+                if (expandedLinks.has(id)) expandedLinks.delete(id); else expandedLinks.add(id);
+                return render();
+            }
+            case "expand-links": {
+                const expand=b.textContent.startsWith("Expand");
+                expandedLinks.clear();
+                if (expand) for (const id of Object.keys(entries())) expandedLinks.add(id);
+                return render();
+            }
+            case "unlink": {
+                const id=b.closest("tr").dataset.rid;
+                return commit(conditions().map(p=>p===c?{...c,links:c.links.filter(l=>l.rule_id!==id)}:p),
+                    "Unlink health condition",id);
+            }
             case "show":
                 dialog.close();
                 return showRules(c.id);
@@ -340,7 +435,8 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             case "edit": return edit(c);
             case "link": return assign(b.closest("tr").dataset.rid);
             case "archive": return commit(conditions().map(p=>p===c?{...c,archived:!c.archived}:p),"Change archive status");
-            case "remove": return page("Remove health condition?",`<p>Remove ${esc(c.name)} and its ${c.links.length} links? Your food rules, profiles and product checks will stay the same.</p>`,
+            case "remove": return page("Remove health condition?",`<p>Remove ${esc(c.name)} and its ${c.links.length} links? Your food rules, profiles and product checks will stay the same.</p>
+                ${c.links.map(l=>`<p>${esc(label(entries()[l.rule_id]))} · Keep rule${conditions().some(p=>p!==c && p.links.some(x=>x.rule_id===l.rule_id))?" and other links":""}</p>`).join("")}`,
                 "Remove",()=>commit(conditions().filter(p=>p!==c),"Remove health condition"),manage);
         }
     },{signal});

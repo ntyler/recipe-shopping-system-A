@@ -10,7 +10,7 @@ from PushShoppingList.services.dietary_preferences import (
 from PushShoppingList.services.durable_document_runtime_service import atomic_write_json
 from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services import food_rules_service as food
-from PushShoppingList.services import condition_library
+from PushShoppingList.services import condition_library, condition_restrictions
 from PushShoppingList.services.product_food_checks import CATEGORIES
 from PushShoppingList.services.storage_service import active_user_id
 
@@ -123,7 +123,14 @@ def _conditions(incoming, old, approvals, seen, now):
     values = incoming.get("conditions", list(saved.values()))
     check(isinstance(values, list) and len(values) <= 100)
     approved = set(id_list(approvals.get("conditions", [])))
-    catalog, guide_kinds = condition_library.records_with_guide_kinds() if values else ({}, {})
+    catalog, guide_kinds, food_data = condition_library.records_with_guide_kinds(with_food=True) if values else ({}, {}, {})
+    recommendations = None
+
+    def current(master):
+        nonlocal recommendations
+        if recommendations is None:
+            recommendations = condition_restrictions.recommendations(catalog, food_data)
+        return recommendations.get(master, [])
     aliases = {word: rid for rid, row in catalog.items() for word in condition_library.names(row)}
     identities = {}
     result, names, ids = [], set(), set()
@@ -161,6 +168,14 @@ def _conditions(incoming, old, approvals, seen, now):
                 identities[identity] = changed
         previous = {link["rule_id"]: link for link in before.get("links", [])}
         needs_consent = changed or any(clean[k] != before.get(k) for k in ("kind", "description"))
+        same_master = master and master == before.get("master_id")
+        if master and "library_version" in value:
+            version = value["library_version"]
+            if not same_master or version != before.get("library_version"):
+                check(version == condition_library.revision(current(master)),
+                      "The library changed. Review the selected conditions again before saving.")
+                needs_consent = True
+            clean["library_version"] = version
         links, assigned = [], set()
         check(isinstance(value.get("links"), list))
         for item in value["links"]:
@@ -176,6 +191,16 @@ def _conditions(incoming, old, approvals, seen, now):
                   "Confirm each health condition link before saving.")
             link = dict(rule_id=rid, reason=_private_text(item.get("reason", ""), 240),
                         source=item["source"], reference=reference, confirmed=True)
+            # Preserve previously accepted context even if a publisher withdraws it.
+            # New or changed citations can only come from the current public projection.
+            if master and "library" in item:
+                snapshot = item["library"]
+                if same_master and "library" in previous.get(rid, {}) and previous[rid]["library"] == snapshot:
+                    link["library"] = previous[rid]["library"]
+                else:
+                    accepted = next((rec for rec in current(master) if rec == snapshot), None)
+                    check(accepted is not None, "This recommendation changed. Review the library again.")
+                    link["library"] = accepted
             if previous.get(rid) != link:
                 needs_consent = True
             links.append(link)

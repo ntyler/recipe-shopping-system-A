@@ -1,4 +1,108 @@
 /* Private rule context shares the dashboard's existing container and theme. */
+#rulesCard .hc-dialog:has(.hc-nav,.hc-preview) {
+    width: min(930px,calc(100vw - 24px));
+}
+#rulesCard .hc-dialog:has(.hc-chooser) form { height: min(86dvh,850px); max-height: none; }
+#rulesCard .hc-dialog:has(.hc-chooser) .hc-body {
+    grid-template-rows: auto auto 1fr;
+    align-content: start;
+    gap: 10px;
+    padding-top: 10px;
+}
+#rulesCard .hc-dialog:has(.hc-chooser) footer { margin-top: auto; }
+#rulesCard .hc-dialog :is(.hc-nav,.hc-choice-actions,.hc-choice .hc-line,.hc-choice .hc-check,.fd-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    align-items: center;
+}
+#rulesCard .hc-dialog .hc-nav [data-hc=new] { margin-left: auto; }
+#rulesCard .hc-dialog .hc-nav [aria-pressed=true] {
+    border-color: var(--app-primary);
+    background: var(--app-primary-soft);
+    color: var(--app-primary-hover);
+}
+#rulesCard .hc-dialog button:disabled { cursor: default; opacity: .52; }
+#rulesCard .hc-dialog .hc-chooser {
+    position: sticky;
+    top: -10px;
+    z-index: 1;
+    display: grid;
+    gap: 8px;
+    padding-block: 8px;
+    border-bottom: var(--rule-border);
+    background: var(--app-surface);
+}
+#rulesCard .hc-dialog .hc-find { display: grid; gap: 8px; grid-template-columns: 2fr 1fr 1fr; }
+#rulesCard .hc-dialog [data-hc-list] { display: grid; align-content: start; gap: 8px; }
+#rulesCard .hc-dialog .hc-choice { gap: 3px; padding: 10px 14px; }
+#rulesCard .hc-dialog .hc-choice:has([data-pick]:checked) { border-color: var(--app-primary); }
+#rulesCard .hc-dialog .hc-choice .hc-line { justify-content: flex-start; }
+#rulesCard .hc-dialog .hc-choice .hc-line button { margin-left: auto; min-height: 30px; padding: 4px 9px; }
+#rulesCard .hc-dialog .hc-choice .hc-line label { cursor: pointer; font-size: 15px; }
+#rulesCard .hc-dialog :is(.hc-choice small,.hc-summary,[data-total],.hc-topic-body p,.hc-preview p) {
+    color: var(--app-muted);
+    font-size: 13px;
+}
+#rulesCard .hc-dialog .hc-topic-body { display: grid; gap: 6px; margin-top: 5px; }
+#rulesCard .hc-dialog .hc-badge {
+    padding: 2px 7px;
+    background: var(--app-surface);
+    border-radius: 6px;
+    font-size: 12px;
+}
+#rulesCard .hc-dialog :is(.hc-badge.good,.hc-good,[data-ai-preview]) { color: var(--app-primary-hover); }
+#rulesCard .hc-dialog :is(.hc-warn,.hc-badge.warn) { color: var(--app-warning,#d39824); }
+#rulesCard .hc-dialog .hc-preview { border-left: 3px solid var(--app-primary); padding-left: 12px; }
+#rulesCard .hc-dialog .hc-preview strong { display: block; margin-bottom: 5px; }
+#rulesCard .hc-dialog [data-hc-item][hidden] { display: none; }
+#rulesCard .hc-dialog [data-link-library] { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); }
+#rulesCard .hc-evidence { margin: 5px 0; font-size: 13px; }
+#rulesCard .hc-evidence summary { cursor: pointer; color: var(--app-primary-hover); }
+#rulesCard .dp-private .fd-table .hc-chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+#rulesCard .dp-private .fd-table .hc-chips span {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 6px;
+    background: var(--app-primary-soft);
+    max-width: 100%;
+}
+#rulesCard .dp-private .fd-table .hc-chips button:not([data-hc=link]) {
+    padding: 4px 5px;
+    margin: 0;
+    width: auto;
+    border: none;
+    background: transparent;
+    color: var(--app-primary-hover);
+    text-align: left;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+}
+#rulesCard .dp-private .fd-table .hc-chips span button[data-hc=unlink] { flex: none; min-width: 26px; font-size: 16px; }
+#rulesCard .dp-private .fd-table .hc-chips span ~ [data-hc=link] { width: auto; min-height: 28px; }
+#rulesCard .dp-private .hc-tools { flex-wrap: wrap; }
+@media (max-width: 720px) {
+    #rulesCard .hc-dialog:has(.hc-chooser) form { height: 94dvh; }
+    #rulesCard .hc-dialog .hc-chooser { position: static; }
+    #rulesCard .hc-dialog .hc-find { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    #rulesCard .hc-dialog .hc-find input { grid-column: 1/-1; }
+    #rulesCard .hc-dialog .hc-nav { display: grid; grid-template-columns: 1fr 1fr; }
+    #rulesCard .hc-dialog .hc-nav [data-hc=new] { margin: 0; }
+    #rulesCard .hc-dialog .hc-nav button { padding-inline: 5px; font-size: 12px; }
+    #rulesCard .hc-dialog:has(.hc-nav,.hc-preview) footer { padding: 9px; gap: 6px; }
+    #rulesCard .hc-dialog .hc-choice-actions { font-size: 12px; }
+    #rulesCard .hc-dialog .hc-choice-actions button { width: 100%; }
+    #rulesCard .hc-dialog footer .fd-actions { justify-content: end; }
+    #rulesCard .hc-dialog:has(.hc-preview,.hc-chooser) footer .fd-actions {
+        display: flex;
+        width: 100%;
+        flex-wrap: wrap;
+        gap: 5px;
+    }
+    #rulesCard .hc-dialog:has(.hc-preview,.hc-chooser) footer .fd-actions button { flex: none; padding-inline: 7px; }
+    #rulesCard .hc-dialog:has(.hc-preview,.hc-chooser) footer .fd-actions button[type=submit] { flex: 1 0 160px; }
+    #rulesCard .hc-dialog:has(.hc-preview) .hc-body { gap: 8px; }
+}
 #rulesCard .dp-toolbar { flex-wrap: wrap; gap: 8px; }
 #rulesCard .dp-private .hc-tools { gap: 5px; }
 #rulesCard .dp-private .hc-tools button { font-size: 13px; padding: 5px 10px; }

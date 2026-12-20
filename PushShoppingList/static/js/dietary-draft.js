@@ -51,7 +51,8 @@ function createDietaryDraft(data) {
         if (!additions.length && equal(conditions,state().conditions)) return;
         const entries={...state().entries};
         for (const row of additions) entries[row.id]=row;
-        history.record({...state(),conditions,entries,pinned:[...additions.map(r=>r.id),...state().pinned]},label);
+        const added=additions.filter(r=>!state().entries[r.id]);
+        history.record({...state(),conditions,entries,pinned:[...added.map(r=>r.id),...state().pinned]},label);
     }
     function links(id, selection) {
         return state().profiles.map(p=>{
@@ -110,7 +111,7 @@ function createDietaryDraft(data) {
             consent:sensitive.map(p=>p.id),
             conditions:body.dietary.conditions.filter(c=>{
                 const old = initial.conditions.find(item=>item.id===c.id);
-                return !old || ["name","kind","description","master_id"].some(k=>old[k]!==c[k]) ||
+                return !old || ["name","kind","description","master_id","library_version"].some(k=>old[k]!==c[k]) ||
                     c.links.some(link=>!old.links.some(item=>equal(link,item)));
             }),
             pending:sensitive.filter(p=>state().consent[p.id]!==signature(p)),
