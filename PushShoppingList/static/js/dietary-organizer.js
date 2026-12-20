@@ -217,7 +217,7 @@ function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, can
         const nextRows = rows.filter(r=>!merged.has(r.id)).map(r=>({...r,...edits.get(r.id)}));
         for (const [,to] of merged) changes.add(to);
         let on = 0, off = 0, eligibility = 0, ranking = 0;
-        const active = (r, list) => r.independent || linked(list,r.id).some(p=>p.enabled);
+        const active = (r, list) => !r.paused && (r.independent || linked(list,r.id).some(p=>p.enabled));
         for (const old of rows) {
             const r = nextRows.find(item=>item.id === old.id);
             if (r && !r.independent && !linked(profiles,r.id).length)
@@ -422,7 +422,7 @@ function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, can
         for (const key of Object.keys(meta.rows)) {
             const records = plan.nextRows.filter(r=>r.key === key);
             next[key] = records.map(({label,terms})=>({label,terms}));
-            lists[key] = records.map(({id,independent,origin})=>({id,independent,origin}));
+            lists[key] = records.map(({id,independent,origin,paused})=>({id,independent,origin,...(paused===undefined?{}:{paused})}));
         }
         close();
         const result={revision:meta.revision,profiles:plan.profiles,rows:lists};

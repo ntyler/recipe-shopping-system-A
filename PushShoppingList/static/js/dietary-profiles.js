@@ -103,7 +103,7 @@ function createDietaryChecks(data) {
         const enabled = new Set(meta.profiles.filter(p=>p.enabled).flatMap(p=>p.rule_ids));
         const active = new Map();
         for (const [category, rows] of Object.entries(meta.rows)) rows.forEach((row,i) => {
-            if (row.independent || enabled.has(row.id)) {
+            if (!row.paused && (row.independent || enabled.has(row.id))) {
                 const {label,terms} = rules[category][i];
                 active.set(row.id, {category,label,terms});
             }
@@ -142,7 +142,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
     const links = rid => profiles.filter(p => p.rule_ids.includes(rid));
     const activation = (meta, owners = links(meta.id)) => {
         const enabled = owners.filter(p => p.enabled);
-        return {active:meta.independent || enabled.length > 0, enabled};
+        return {active:!meta.paused && (meta.independent || enabled.length > 0), enabled};
     };
     const choice = (attr, text, checked = false) =>
         `<label class="dp-check"><input type="checkbox" ${attr} ${checked ? "checked" : ""}>${escapeHtml(text)}</label>`;
@@ -325,13 +325,14 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         const refresh = () => {
             const owners = selected();
             const independent = find("[data-independent]").checked;
-            const {active, enabled} = activation({independent}, owners);
+            const {active, enabled} = activation({...meta,independent}, owners);
             find("[data-private]").hidden = !owners.some(p => health(p.kind,p.name) && !p.rule_ids.includes(meta.id));
             find("[data-remember]").checked = false;
             const status = find("[data-impact-text]");
             status.dataset.active = String(active);
             find("[data-profile-command=commit]").disabled = !independent && !owners.length;
-            if (independent) status.textContent = "✓ This rule will remain active independently.";
+            if (meta.paused) status.textContent = "This rule is paused. Use Activation in All rules to resume it.";
+            else if (independent) status.textContent = "✓ This rule will remain active independently.";
             else if (!owners.length) status.textContent = "Select a dietary profile or keep this rule active independently.";
             else if (!active) status.textContent = "○ This rule will be inactive because all selected dietary profiles are disabled.";
             else if (enabled.length === 1) status.textContent = `✓ This rule will be active through ${enabled[0].name}.`;
@@ -397,7 +398,7 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
                 const sources = others(row).filter(other=>other.enabled).map(other=>other.name);
                 if (info(row).independent || (retain && exclusive(row))) sources.push("independent");
                 const deleted = remove && !retain && exclusive(row);
-                const enabled = sources.length > 0 || (!remove && !p.enabled);
+                const enabled = !info(row).paused && (sources.length > 0 || (!remove && !p.enabled));
                 if ((deleted || enabled !== activation(info(row)).active) && ["require","avoid"].includes(group(row))) confirm = true;
                 const effect = deleted ? "Delete" : enabled ? "Active" : "Inactive";
                 return `<li>${escapeHtml(label(row))} · <strong>${effect}</strong> ${escapeHtml(sources.join(", "))}</li>`;
@@ -501,7 +502,8 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
         if (!independent.dataset.manual) independent.checked = matches.length ? wasIndependent : !value;
         if (!owners.size) independent.checked = true;
         field("activation").hidden = !owners.size;
-        const active = independent.checked || [...owners.values()].some(p=>p.enabled);
+        const paused = matches.some(({row})=>row.info?.paused || row.paused);
+        const active = !paused && (independent.checked || [...owners.values()].some(p=>p.enabled));
         const sensitive = [...owners.values()].some(p=>health(p.kind,p.name)) || (context.medical && !!owners.size);
         const storage = added.some(p=>health(p.kind,p.name) || context.medical) ||
             (matches.length>1 && [...existing.values()].some(p=>health(p.kind,p.name)));
@@ -516,7 +518,8 @@ function createDietaryProfiles(fields, data, categories, {record, message, sync,
             : storage && !consent.checked ? "Confirm private storage to apply this assignment." : "";
         const info = field("assignment-info");
         info.dataset.warning = String(!active || Boolean(error));
-        info.textContent = [!active ? "All linked profiles are disabled. This rule will be inactive." :
+        info.textContent = [paused ? "This rule is paused. Use Activation in All rules to resume it." :
+            !active ? "All linked profiles are disabled. This rule will be inactive." :
             independent.checked ? "This rule stays active even if all linked profiles are disabled." :
             "This rule applies while any linked profile is active.",error].filter(Boolean).join(" ");
         return {target,added,independent:independent.checked,changed:matches.length && wasIndependent!==independent.checked,

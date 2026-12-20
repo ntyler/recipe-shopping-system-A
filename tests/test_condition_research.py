@@ -7,7 +7,7 @@ import pytest
 from PushShoppingList.services import condition_research as research
 from test_condition_auto_links import rule, first_rule
 from test_condition_choices import recommendations
-from test_food_profiles import client, draft, rules_app, save
+from test_food_profiles import add_profile, client, draft, rules_app, save
 from test_health_reference_reviews import admin
 from test_ingredient_image_lightbox import run_browser
 from test_store_permissions import sign_in
@@ -155,11 +155,19 @@ def test_private_insights_only_show_verified_ingredients(client, recommendations
 def test_compact_rule_workspace(client, rules_app, recommendations, fake):
     script = Path(__file__).with_name("browser") / "rule_workspace.cjs"
     before = draft(client)
+    add_profile(before, before["dietary"]["rows"]["require"][0]["id"], "Local", "Other")
+    add_profile(before, before["dietary"]["rows"]["require"][0]["id"], "Seasonal", "Other")["enabled"] = False
+    assert save(client, before).status_code == 200
     result = run_browser(rules_app, script.read_text(encoding="utf8"), {"screens": os.getenv("RULES_QA")})
     assert result == {"errors": [], "writes": 1}
     after = draft(client)
     assert before["food_rules"]["avoid"] == after["food_rules"]["avoid"]
-    assert len(after["food_rules"]["review"]) == 2
+    assert len(after["food_rules"]["review"]) == 1
+    assert after["food_rules"]["prefer"] == [{"label": "Check local produce", "terms": ["apple", "pear"]}]
+    item, = after["dietary"]["rows"]["prefer"]
+    assert item["paused"] and not item["independent"]
+    assert item["id"] in after["dietary"]["profiles"][0]["rule_ids"]
+    assert client.get("/api/food_rules").json["food_rules"]["prefer"] == []
     condition, = after["dietary"]["conditions"]
     assert condition["master_id"] == "hc009"
     assert condition["links"][0]["source"] == "library"

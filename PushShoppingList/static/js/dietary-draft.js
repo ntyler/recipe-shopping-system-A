@@ -11,7 +11,7 @@ function createDietaryDraft(data) {
             const {label,terms} = food[key][i];
             if (food===data.food_rules) originalTerms.set(row.id,terms);
             entries[row.id] = {id:row.id, independent:row.independent, origin:row.origin,
-                key,label,terms:Array.isArray(terms)?terms.join(", "):terms};
+                key,label,terms:Array.isArray(terms)?terms.join(", "):terms,...(row.paused?{paused:true}:{})};
         });
         const profiles = meta.profiles;
         const permissions = {...consent};
@@ -74,6 +74,7 @@ function createDietaryDraft(data) {
     function edit(id, patch, group, selection) {
         const {entries,profiles} = state();
         const row = {...entries[id],...patch};
+        if (row.paused===false) delete row.paused;
         const next = selection ? links(id,selection) : profiles;
         if (!row.independent && !next.some(p=>p.rule_ids.includes(id))) return false;
         if (!equal(entries[id],row) || !equal(profiles,next)) {
@@ -92,7 +93,7 @@ function createDietaryDraft(data) {
         history.record({...state(),entries,conditions,decisions,profiles:links(id,[]),pinned:state().pinned.filter(rid=>rid!==id)},"Delete rule");
     }
     function applyRule(row,selection,conditions,decisions) {
-        if (!row.independent && !selection.length) throw new Error("Choose a profile or select Always.");
+        if (!row.independent && !selection.length) throw new Error("Choose a profile or select Independent.");
         const original=state().entries[row.id];
         setConditions(conditions,original?"Edit rule":"Add rule",equal(original,row)?[]:[row],decisions,links(row.id,selection));
     }
@@ -100,10 +101,13 @@ function createDietaryDraft(data) {
         const empty = ()=>Object.fromEntries(["require","avoid","review","prefer"].map(k=>[k,[]]));
         const food_rules = empty(), rows = empty();
         const {entries,profiles} = state();
-        for (const {id,origin,label,terms,key,independent} of Object.values(entries)) {
+        for (const {id,origin,label,terms,key,independent,paused} of Object.values(entries)) {
             food_rules[key].push(raw ? {label,terms} : {label:label.trim(),
                 terms:initial.entries[id]?.terms===terms ? originalTerms.get(id) : splitFoodRestrictionTerms(terms)});
-            rows[key].push({id,independent,origin});
+            const meta = {id,independent,origin};
+            // Send an explicit false when resuming an already saved rule.
+            if (paused || initial.entries[id]?.paused) meta.paused=!!paused;
+            rows[key].push(meta);
         }
         const dietary = {revision,rows,profiles,conditions:state().conditions};
         if (Object.keys(state().decisions).length || Object.keys(initial.decisions).length) dietary.link_decisions=state().decisions;

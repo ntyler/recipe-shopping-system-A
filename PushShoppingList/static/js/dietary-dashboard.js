@@ -57,7 +57,7 @@ function dietaryDashboardModel(data) {
         ai:"This rule came from an AI suggestion you chose to apply.",
         guidance:"This rule came from AI Pantry’s built-in dietary guidance."
     };
-    const independentHelp = "Independent rules remain active regardless of whether their associated dietary profiles are enabled or disabled.";
+    const independentHelp = "Independent rules apply regardless of whether their dietary profiles are enabled. You can pause them in All rules.";
     const esc = escapeHtml, attr = escapeAttribute;
     const chevron = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>';
     const dots = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v.1M12 12v.1M12 19v.1"/></svg>';
@@ -132,7 +132,7 @@ function dietaryDashboardModel(data) {
         const table = createDietaryRuleTable({
             root,list,draft,titles,more,render,refresh,placePopover,signal,focusRule,requestDelete,health
         });
-        const workspace=createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,tool,people,
+        const workspace=createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,refresh,tool,people,
             clear:()=>{healthView.filter.clear();Object.keys(filters).forEach(k=>filters[k]="");},
             model:()=>({rules,profiles,byId,changes})});
         const bar = find(".fd-draft"), message = bar.querySelector("[role=status]");
@@ -176,7 +176,10 @@ function dietaryDashboardModel(data) {
             body.dietary.profiles = health.visibleProfiles(body.dietary.profiles);
             const enabled = body.dietary.profiles.filter(p=>p.enabled);
             const activeIds = new Set(enabled.flatMap(p=>p.rule_ids));
-            for (const row of Object.values(body.dietary.rows).flat()) if (row.independent) activeIds.add(row.id);
+            for (const row of Object.values(body.dietary.rows).flat()) {
+                if (row.paused) activeIds.delete(row.id);
+                else if (row.independent) activeIds.add(row.id);
+            }
             const model = dietaryDashboardModel({...body,active_rules:activeIds});
             ({profiles,rules,byId}=model);
             health.index(rules,byId,revealId);
@@ -257,7 +260,7 @@ function dietaryDashboardModel(data) {
             const open = isOpen(g.key);
             const running = g.items.filter(r=>r.active).length;
             const status = g.condition?.archived ? "Archived" : g.p ? (g.p.enabled ? "Active":"Disabled") :
-                (g.key==="independent" ? "Always active" : running+" active");
+                running+" active";
             const total = g.items.length===g.total ? g.total : g.items.length+" of "+g.total;
             const category = view==="types" ? g.key : "";
             const profileActions = g.p ? `
@@ -383,7 +386,7 @@ function dietaryDashboardModel(data) {
             return panel;
         }
         function focusRule(id,key="label",group) {
-            if (workspace.compact) return workspace.reveal(id);
+            if (workspace.compact) return workspace.reveal(id,key);
             const r = byId.get(id);
             if (!r) return;
             const belongs = g=>g?.items.some(item=>item.id===id);

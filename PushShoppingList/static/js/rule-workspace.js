@@ -1,11 +1,10 @@
 // The compact and multi-row editors use the same private draft and approval checks.
-function createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,model,tool,clear,people}) {
+function createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,refresh,model,tool,clear,people}) {
     const find=q=>root.querySelector(q), esc=escapeHtml, attr=escapeAttribute;
     const {library,choices,insights}=health;
     const tabs=find(".fr-tabs"), add=find("#frNew");
     const input=find("[data-filter=search]");
     const storedKey="pantry.ruleLayout";
-    const check='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>';
     const arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
     const plural=(n,label)=>n+" "+label+(n===1?"":"s");
     let compact=true, tab="all", editor, busy=false;
@@ -47,21 +46,51 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         if (f.action) return "No reason";
         return n?`<span class="fr-match">${plural(n,"suggestion")}</span>`:"＋ Add reason";
     }
-    function markup(r) {
-        const label=r.label || "New rule", terms=r.terms.join(", ");
-        const warning=r.conflict.length?"Potential conflict":r.duplicate.length?"Possible duplicate":"";
+    const warning=r=>r.conflict.length?"Potential conflict":r.duplicate.length?"Possible duplicate":"";
+    const needsIndependent=r=>!r.independent && !r.owners.some(p=>p.enabled);
+    const pendingEvidence=(state,id)=>state.conditions.some(c=>c.links.some(l=>l.rule_id===id && l.ticket));
+    const typeOptions=key=>Object.entries(titles).map(([id,name])=>option(id,name,id===key)).join("");
+    function ruleFields(r) {
+        const label=r.label || "New rule", name=attr(label), message=warning(r);
+        const toggle=`type="button" class="fr-name" id="fr-name-${r.id}" data-fr="open" aria-expanded="false"`;
+        if (people?.combined) {
+            const terms=r.terms.join(", ");
+            return `<button ${toggle}>${arrow}<span>${esc(label)}<small title="${attr(terms)}">${esc(terms)}</small>
+                ${message?`<small class="fd-warn">${message}</small>`:""}</span></button>
+                <div class="fr-type"><span class="fr-tag" data-category="${r.key}">${titles[r.key]}</span></div>
+                <span class="fr-owner">${esc(people.owners(r.id))}</span>`;
+        }
+        const state=draft.state(), entry=state.entries[r.id];
+        // Unsaved evidence must go through the detail form's revalidation step.
+        const pending=pendingEvidence(state,r.id);
         const profiles=r.owners.map(p=>p.name+(p.enabled?"":" (disabled)")).join(", ");
+        const text=(key,title)=>`<textarea rows="1" required autocomplete="off" data-inline="${key}"
+            aria-label="${title} for ${name}" placeholder="${title}" ${pending?"readonly":""}
+            aria-invalid="${key==="label"?!r.label.trim():!r.terms.length}"
+            ${key==="terms"?'title="Separate matching terms with commas or line breaks."':""}>${esc(entry[key])}</textarea>`;
+        return `<div class="fr-food">
+                <button ${toggle} aria-label="Edit details for ${name}">${arrow}</button>
+                <div>${text("label","Food restriction")}${text("terms","Matching terms")}
+                    ${pending?'<small>Open details to edit and recheck evidence.</small>':""}
+                    <small class="fd-warn" ${message?"":"hidden"}>${message}</small></div>
+            </div>
+            <select class="fr-type fr-tag" data-inline="key" data-category="${r.key}" aria-label="Rule type for ${name}"
+                ${pending?"disabled":""}>${typeOptions(r.key)}</select>
+            <button type="button" class="fr-owner" data-assign aria-expanded="false" aria-controls="fdProfileChoices"
+                aria-label="Dietary profiles for ${name}" aria-describedby="fr-profiles-${r.id}">
+                <span id="fr-profiles-${r.id}">${esc(profiles || "Unassigned")}</span>${arrow}</button>`;
+    }
+    function markup(r) {
+        const hint=needsIndependent(r)?"Choosing Active will run this rule independently because its profiles are disabled.":
+            "Inactive pauses this rule without removing its assignments.";
         return `<section class="fr-record" data-fr-id="${r.id}">
             <div class="fr-cols fr-row${model().changes.has(r.id)?" fr-changed":""}">
-                <button type="button" class="fr-name" id="fr-name-${r.id}" data-fr="open" aria-expanded="false">
-                    ${arrow}<span>${esc(label)}<small title="${attr(terms)}">${esc(terms)}</small>
-                    ${warning?`<small class="fd-warn">${warning}</small>`:""}</span>
-                </button>
-                <div class="fr-type"><span class="fr-tag" data-category="${r.key}">${titles[r.key]}</span></div>
-                <span class="fr-owner">${esc(people?.combined?people.owners(r.id):profiles || "Unassigned")}</span>
+                ${ruleFields(r)}
                 ${people?.cell(r.id) || ""}
                 ${health.hidden?"":`<button type="button" data-fr="reason" class="fr-reason" aria-describedby="fr-name-${r.id}" aria-expanded="false">${why(r)}</button>`}
-                <span class="fr-when">${people?.combined?"Active":r.independent?check+" Always":r.active?"With profile":"Inactive"}</span>
+                ${people?.combined?'<span class="fr-when">Active</span>':`<select class="fr-when" data-inline="activation"
+                    aria-label="Activation for ${attr(r.label || "New rule")}" title="${hint}" aria-description="${hint}">
+                    ${option("active","Active",r.active)}${option("inactive","Inactive",!r.active)}</select>`}
             </div>
         </section>`;
     }
@@ -70,7 +99,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const {rules,profiles}=model();
         if (health.hidden) tab="all";
         find(".fr-summary").textContent=[plural(rules.filter(r=>r.active).length,"active rule"),plural(profiles.length,"dietary profile"),
-            rules.filter(r=>r.independent).length+" always on"].join("　·　");
+            plural(rules.filter(r=>!r.active).length,"inactive rule")].join("　·　");
         if (people?.combined) find(".fr-summary").textContent=plural(rules.length,"active rule");
         if (people?.sharedCount) find(".fr-summary").textContent=plural(rules.filter(r=>r.active).length,"active personal rule")+
             " · "+plural(people.sharedCount,"active shared rule")+" · "+plural(profiles.length,"dietary profile");
@@ -92,8 +121,9 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         find(".fr-range").textContent=items.length===rules.length
             ? plural(rules.length,"rule") : items.length+" of "+plural(rules.length,"rule");
     }
-    function reveal(id) {
-        const row=list.querySelector(`[data-fr-id="${id}"] .fr-name`);
+    function reveal(id,key) {
+        const record=list.querySelector(`[data-fr-id="${id}"]`);
+        const row=record?.querySelector(key==="profile"?"[data-assign]":`[data-inline="${key}"]`) || record?.querySelector(".fr-name");
         row?.focus({preventScroll:true});
         row?.scrollIntoView({block:"nearest"});
     }
@@ -166,8 +196,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const profiles=model().profiles;
         return `<div class="fr-fields">
             <label>Food restriction<input name="label" value="${attr(entry.label)}" required></label>
-            <label>Rule type<select name="key">${Object.entries(titles).map(([key,name])=>option(key,name,key===entry.key)).join("")}</select></label>
-            <label>Applies<select name="when">${option("always","Always",entry.independent)}${option("profile","With profile",!entry.independent)}</select></label>
+            <label>Rule type<select name="key">${typeOptions(entry.key)}</select></label>
+            <label>Profile behavior<select name="when">${option("always","Independent",entry.independent)}${option("profile","With profile",!entry.independent)}</select></label>
             <label class="fr-terms">Matching terms<textarea name="terms" rows="2" required>${esc(entry.terms)}</textarea></label>
             <fieldset><legend>Dietary profiles</legend>${profiles.map(p=>`<label><input name="profiles" type="checkbox" value="${p.id}"
                 ${profileIds.includes(p.id)?"checked":""}>${esc(p.name)}${p.enabled?"":" (disabled)"}</label>`).join("") || "No profiles yet."}</fieldset>
@@ -177,8 +207,9 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     function impact() {
         const {form}=editor;
         const selected=new FormData(form).getAll("profiles");
-        form.querySelector("[data-fr-impact]").textContent=form.elements.when.value==="always"?
-            "Always on, even if a profile is disabled.":!selected.length?"Select a profile for this rule.":
+        form.querySelector("[data-fr-impact]").textContent=editor.r?.paused?
+            "This rule is paused. Choose Active in the Activation column to resume it.":form.elements.when.value==="always"?
+            "Active even if a profile is disabled.":!selected.length?"Select a profile for this rule.":
             model().profiles.some(p=>selected.includes(p.id) && p.enabled)?"Active while any selected profile is enabled.":
             "All selected profiles are disabled. This rule will be inactive.";
     }
@@ -225,7 +256,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         if (adding) {add.hidden=false;add.append(form);}
         else trigger.closest(".fr-record").append(form);
         if (adding) trigger.setAttribute("aria-expanded","true");
-        else for (const b of trigger.closest(".fr-row").querySelectorAll("[aria-expanded]"))
+        else for (const b of trigger.closest(".fr-row").querySelectorAll("[data-fr][aria-expanded]"))
             b.setAttribute("aria-expanded","true");
         if (!health.hidden) {updateReasons(); evidence(); if (info) insights.loadDetails();}
         impact();
@@ -283,13 +314,13 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const error=text=>form.querySelector("[role=alert]").textContent=text;
         if (!row.label || !terms.length || (!selected.length && !row.independent)) {
             if (r) form.querySelector("[data-fr-fields]").open=true;
-            return error(!row.label || !terms.length?"Enter a food restriction and at least one matching term.":"Select a profile or choose Always.");
+            return error(!row.label || !terms.length?"Enter a food restriction and at least one matching term.":"Select a profile or choose Independent.");
         }
         if (!before && Object.values(state.entries).some(e=>e.key===row.key &&
             JSON.stringify(splitFoodRestrictionTerms(e.terms).sort())===JSON.stringify([...terms].sort())))
             return error("A rule already uses these terms. Open that rule to edit it.");
         const changed=!before || ["terms","label","key"].some(k=>row[k]!==before[k]);
-        const pending=changed && state.conditions.some(c=>c.links.some(l=>l.rule_id===row.id && l.ticket));
+        const pending=changed && pendingEvidence(state,row.id);
         if (pending && health.hidden) return error("Show health details before changing a rule with pending evidence.");
         const decisions={...state.decisions};
         if (changed) delete decisions[row.id];
@@ -329,9 +360,56 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             if (editor===active) lock(active.dirty);
         }
     }
+    let typing;
+    list.addEventListener("focusin",event=>{
+        if (event.target.matches("textarea[data-inline]")) typing={};
+    },{signal});
+    list.addEventListener("input",event=>{
+        const field=event.target, key=field.dataset.inline;
+        if (!compact || people?.combined || !key || busy || editor?.dirty) return;
+        const record=field.closest("[data-fr-id]"), id=record.dataset.frId;
+        close();
+        if (key==="activation" || key==="key") {
+            const r=model().byId.get(id);
+            const patch=key==="key"?{key:field.value}:{paused:field.value==="inactive"};
+            // Resume with the previous mode whenever an enabled profile can run the rule.
+            if (patch.paused===false && needsIndependent(r)) patch.independent=true;
+            draft.edit(id,patch);
+            render();
+            reveal(id,key);
+            return;
+        }
+        draft.edit(id,{[key]:field.value},typing);
+        // Refresh counts and validation without moving the focused row or caret.
+        const {byId,changes}=refresh(), r=byId.get(id);
+        record.querySelector(".fr-row").classList.toggle("fr-changed",changes.has(id));
+        field.setAttribute("aria-invalid",String(key==="label"?!r.label.trim():!r.terms.length));
+        if (key==="label") {
+            const name=r.label || "New rule";
+            const labelFor=(selector,title)=>record.querySelector(selector).setAttribute("aria-label",title+" for "+name);
+            labelFor(".fr-name","Edit details");
+            labelFor("[data-inline=label]","Food restriction");
+            labelFor("[data-inline=terms]","Matching terms");
+            labelFor(".fr-type","Rule type");
+            labelFor(".fr-owner","Dietary profiles");
+            labelFor(".fr-when","Activation");
+        }
+        const reason=record.querySelector(".fr-reason");
+        if (reason) reason.innerHTML=why(r);
+        for (const flag of list.querySelectorAll(".fr-food .fd-warn")) {
+            const message=warning(byId.get(flag.closest("[data-fr-id]").dataset.frId));
+            flag.hidden=!message;
+            if (flag.textContent!==message) flag.textContent=message;
+        }
+        for (const button of tabs.querySelectorAll("[data-view]"))
+            button.querySelector("span").textContent=model().rules.filter(item=>accepts(item,button.dataset.view)).length;
+    },{signal});
     root.addEventListener("rule-catalog-ready",()=>{
         if (!compact || !model().rules) return;
-        if (!editor) render();
+        if (!editor && (find(".fd-assign:popover-open") || list.contains(document.activeElement) && document.activeElement.matches("[data-inline]"))) {
+            for (const button of list.querySelectorAll(".fr-reason"))
+                button.innerHTML=why(model().byId.get(button.closest("[data-fr-id]").dataset.frId));
+        } else if (!editor) render();
         else if (!editor.dirty && !health.hidden) {
             const r=editor.r, trigger=editor.trigger;
             close();open(r,trigger);

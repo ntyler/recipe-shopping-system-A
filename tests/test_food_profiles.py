@@ -107,6 +107,45 @@ def test_shared_rule_only_evaluated_once_and_dormant_until_reenabled(client):
     assert len(save(client, data).json["food_rules"]["prefer"]) == 1
 
 
+@pytest.mark.parametrize("independent", [True, False])
+def test_pause_overrides_enabled_profiles_preserves_assignment_and_resumes(client, independent):
+    data = draft(client)
+    rid = add_rule(data, "prefer")
+    profile = add_profile(data, rid, "Local", "Other")
+    row = data["dietary"]["rows"]["prefer"][0]
+    row.update(independent=independent, paused=True)
+    assert save(client, data).json["food_rules"]["prefer"] == []
+    assert client.get("/api/food_rules").json["food_rules"]["prefer"] == []
+    data = draft(client)
+    assert data["dietary"]["profiles"][0]["rule_ids"] == profile["rule_ids"]
+    assert data["dietary"]["rows"]["prefer"] == [row]
+    # An older editor omitting the new field cannot silently turn a paused rule on.
+    data["dietary"]["rows"]["prefer"][0].pop("paused")
+    assert save(client, data).json["food_rules"]["prefer"] == []
+    data = draft(client)
+    data["dietary"]["rows"]["prefer"][0]["paused"] = "false"
+    assert save(client, data).status_code == 400
+    data["dietary"]["rows"]["prefer"][0]["paused"] = False
+    assert save(client, data).json["food_rules"]["prefer"] == data["food_rules"]["prefer"]
+    assert draft(client)["dietary"]["rows"]["prefer"][0]["independent"] is independent
+
+
+def test_pausing_and_resuming_protected_rule_requires_confirmation(client):
+    data = draft(client)
+    rid = add_rule(data, "avoid")
+    profile = add_profile(data, rid)
+    data["approvals"] = {"consent": [profile["id"]], "eligibility": [rid]}
+    assert save(client, data).status_code == 200
+    for paused, action in [(True, "Deactivate"), (False, "Activate")]:
+        data = draft(client)
+        data["dietary"]["rows"]["avoid"][-1]["paused"] = paused
+        response = save(client, data)
+        assert response.status_code == 409
+        assert response.json["checks"][0]["action"] == action
+        data["approvals"] = {"eligibility": [rid]}
+        assert save(client, data).status_code == 200
+
+
 def test_private_name_keeps_intake_out_of_saved_settings_and_allows_food_names(client, tmp_path):
     data = draft(client)
     rid = add_rule(data)

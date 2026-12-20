@@ -337,6 +337,7 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
                     target={id:replace?old.id:uid(),key:desired.key,label:desired.label,terms:desired.terms.join(", "),
                         independent:true,origin:"guidance"};
                     if (replace) {
+                        if (old.paused) target.paused=true;
                         rules[rules.indexOf(old)]=target;
                         changed++;
                     } else rules.push(target);
@@ -344,7 +345,7 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
                     action=replace?"Update imported rule":"New independent rule";
                 } else {
                     reused++;
-                    const active=target.independent || profiles().some(p=>p.enabled && p.rule_ids.includes(target.id));
+                    const active=!target.paused && (target.independent || profiles().some(p=>p.enabled && p.rule_ids.includes(target.id)));
                     action=(entries()[target.id]?"Reuse":"Share")+" “"+target.label+"”"+(active?"":" · Remains inactive");
                 }
                 const prior=c.links.find(l=>l.rule_id===target.id);

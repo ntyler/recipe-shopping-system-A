@@ -224,8 +224,8 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
         };
         const totals = [], groups = [];
         for (const [key, allRows] of Object.entries(rules)) {
-            const rows = allRows.filter(row => !row.owners?.length || row.info?.independent ||
-                row.independent || row.owners.some(p => p.enabled));
+            const rows = allRows.filter(row => !(row.info?.paused || row.paused) &&
+                (!row.owners?.length || row.info?.independent || row.independent || row.owners.some(p => p.enabled)));
             if (!rows.length) continue;
             const [title, icon] = dietarySections[key];
             const counts = ["added", "merged", "replaced", "linked"].map(op => {
@@ -324,7 +324,7 @@ function createDietaryGuide(root, kinds, {dietarySections, primary, profiles, co
             const combined = merging ? [...new Set([...existing.terms, ...terms])] : terms;
             describeImpact(card, key, merging || action==="link" ? existing.label : label, complete ? combined : [], action, matches.length);
             if (!assignment.active && action!=="keep") field("purpose").textContent =
-                "Inactive until you enable a linked profile or independent activation.";
+                "This rule will be inactive. You can change Activation in All rules.";
             if (!selected) continue;
             selectedCount++;
             if (action === "keep" || action === "unchanged") {

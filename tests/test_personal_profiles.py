@@ -90,6 +90,25 @@ def test_shared_rules_and_overrides(client):
     assert len(change(client, "restore", id=pid)["merged"][1]["people"]) == 2
 
 
+def test_pausing_shared_rule_confirms_impact_and_preserves_recipients(client):
+    person = change(client, "create", name="Alex")["people"][-1]["id"]
+    rid = draft(client)["dietary"]["rows"]["avoid"][0]["id"]
+    change(client, "assign", owner="me", rules=[rid], people=["*"])
+    for paused in (True, False):
+        data = draft(client)
+        data["dietary"]["rows"]["avoid"][0]["paused"] = paused
+        res = client.post("/api/food_rules", json=data)
+        assert res.status_code == 409
+        assert res.get_json()["checks"]["shared"][0]["id"] == rid
+        data["approvals"] = {"shared": [rid]}
+        assert client.post("/api/food_rules", json=data).status_code == 200
+        shared = change(client, "select", people=[person])
+        assert len(shared["merged"]) == (0 if paused else 1)
+        record = next(r for r in shared["records"] if r["id"] == rid)
+        assert person in record["recipients"] and record["active"] is not paused
+        change(client, "select", people=["me"])
+
+
 def test_list_and_label(client):
     new = change(client, "create", name="Alex")
     pid = new["people"][-1]["id"]

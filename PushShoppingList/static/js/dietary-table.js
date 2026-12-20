@@ -3,7 +3,7 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
     const esc = escapeHtml, attr = escapeAttribute;
     const picker = root.querySelector(".fd-assign");
     const columns = {profile:"Dietary Profile",condition:"Health Conditions",label:"Food Restriction",terms:"Matching Terms",key:"Rule Type",evidence:"Evidence",independent:"Independent"};
-    const independentHelp = "Checked rules stay active even when their profiles are disabled. Unchecked rules need an enabled linked profile.";
+    const independentHelp = "Checked rules can run when profiles are disabled. Unchecked rules need an enabled profile. Paused rules stay inactive.";
     const collator = new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
     let typing, interacted;
     const touched = new Set();
@@ -188,7 +188,7 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
     }
 
     function assign(button, unlink = false) {
-        const row = button.closest("tr"), id = row.dataset.rid;
+        const row = button.closest("tr, [data-fr-id]"), id = row.dataset.rid || row.dataset.frId;
         const {entries,profiles} = draft.state();
         const entry = entries[id];
         const choice = (id,name,checked)=>`<label><input type="checkbox" value="${id}" ${checked?"checked":""}>${esc(name)}</label>`;
@@ -210,6 +210,7 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
             const value = selection();
             apply.disabled = !value.independent && !value.profiles.length;
             picker.querySelector("p[role=status]").textContent = apply.disabled ? "Choose a profile or keep the rule independent." :
+                entry.paused ? "This rule is paused. Use Activation in All rules to resume it." :
                 value.independent ? "This rule stays active even when its profiles are disabled." :
                 profiles.some(p=>p.enabled && value.profiles.includes(p.id)) ? "This rule applies while any selected profile is active." : "All selected profiles are disabled. This rule will be inactive.";
         };
@@ -224,15 +225,19 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
             focusRule(id,"profile",group);
         };
         picker.onbeforetoggle = event=>button.setAttribute("aria-expanded",String(event.newState==="open"));
+        picker.opener=button;
         picker.showPopover({source:button});
         placePopover(picker,button);
         picker.querySelector("input").focus({preventScroll:true});
     }
-    function hidePicker(event) {
-        if ((event.type==="resize" || !picker.contains(event.target)) && picker.matches(":popover-open")) picker.hidePopover();
+    function positionPicker(event) {
+        if (!picker.matches(":popover-open") || (event.type==="scroll" && picker.contains(event.target))) return;
+        const anchor=picker.opener, rect=anchor.getBoundingClientRect();
+        if (!anchor.isConnected || rect.bottom<0 || rect.top>=innerHeight) picker.hidePopover();
+        else placePopover(picker,anchor);
     }
-    window.addEventListener("resize",hidePicker,{signal});
-    document.addEventListener("scroll",hidePicker,{capture:true,signal});
+    window.addEventListener("resize",positionPicker,{signal});
+    document.addEventListener("scroll",positionPicker,{capture:true,signal});
 
     return {html,resize,showDetails,assign,showMissing};
 }

@@ -55,6 +55,8 @@ def active_ids(meta):
     for profile in meta["profiles"]:
         if profile["enabled"]:
             active.update(profile["rule_ids"])
+    # A manual pause overrides both independent and profile-based activation.
+    active.difference_update(row["id"] for rows in meta["rows"].values() for row in rows if row.get("paused"))
     return active
 
 
@@ -281,6 +283,7 @@ def _validate(rules, incoming, old_rules, old, approvals):
     rows, seen = {}, set()
     linked = {rid for p in profiles for rid in p["rule_ids"]}
     prior = _indexed(old_rules, old)
+    paused_ids = {row["id"] for values in old["rows"].values() for row in values if row.get("paused")}
     diagnoses = {p["name"].casefold() for p in profiles if p["kind"] == "Medical condition"}
     for key in CATEGORIES:
         values = incoming["rows"].get(key)
@@ -298,6 +301,11 @@ def _validate(rules, incoming, old_rules, old, approvals):
                           for text in [rule["label"], *rule["terms"]]),
                       "Keep health information in a private dietary profile. Use only product labels and terms in rules.")
             rows[key].append(dict(id=rid, independent=row["independent"], origin=origin))
+            # Older clients may edit a rule without sending an activation choice.
+            paused = row.get("paused", rid in paused_ids)
+            check(type(paused) is bool, "Invalid rule activation.")
+            if paused:
+                rows[key][-1]["paused"] = True
     check(linked <= seen)
     current = _indexed(rules, {"rows": rows})
     conditions, guide_kinds = _conditions(incoming, old, approvals, current, now)
