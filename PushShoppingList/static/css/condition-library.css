@@ -470,7 +470,12 @@ html:has(.hc-editor[open]) { scrollbar-gutter: auto; }
 .hc-library [data-food-open] [data-ai-approved=true] { color: var(--app-text); font-weight: 700; }
 .hc-library [data-food-pending][data-ready=false] { color: var(--app-warning); }
 .hc-library [data-food-pending][data-ready=true] { color: var(--app-primary-hover); }
-.hc-queue .hc-food-option { border-left: 3px solid var(--app-primary); padding: 8px 12px; background: var(--app-surface); }
+.hc-queue .hc-food-option, .hc-editor [data-excerpt] { border-left: 3px solid var(--app-primary); padding: 8px 12px; background: var(--app-surface); }
+.hc-editor [data-excerpt] { margin: 8px 0; font-size: 13px; line-height: 1.45; }
+.hc-editor [data-excerpt] p { margin: 4px 0; }
+.hc-editor [data-excerpt=context] { border-color: var(--app-muted); }
+.hc-editor [data-excerpt=conflict] { border-color: var(--app-warning); }
+.hc-editor [data-excerpt=conflict] strong { color: var(--app-warning); }
 .hc-queue .hc-food-option p { color: var(--app-text); }
 .hc-queue [data-second-check=review] { border-color: var(--app-warning); }
 .hc-queue .hc-food-option .hc-food-buttons { margin-top: 8px; }

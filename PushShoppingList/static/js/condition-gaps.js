@@ -133,7 +133,7 @@ function createGapQueue(page, data, filterLibrary, openRow, saveDrafts) {
             return;
         }
         if ((data.food.queue.length || data.food.matches.some(m=>m.status!=="Verified relationship")) && result && !result.items.length) {
-            find("[data-review-food]").click();
+            find(data.food.queue.length?"[data-review-food]":"[data-review-matches]").click();
             return;
         }
         find("[data-review-content]").click();

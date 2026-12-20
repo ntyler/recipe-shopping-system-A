@@ -369,11 +369,10 @@ def check_saved(payload, actor):
         page = source.fetch(url)
     except source.ReviewError as exc:
         raise ValueError(str(exc)) from None
-    sentence = link["explanation"]
-    pid = next((pid for pid, p in page["passages"].items() if sentence and sentence in p["text"]
-                and (not link["passage"] or link["passage"] in p["text"])), None)
+    sentence = link["passage"] or link["explanation"]
+    pid = next((pid for pid, p in page["passages"].items() if sentence and sentence in p["text"]), None)
     if not pid:
-        raise ValueError("Copy a complete sentence from the reference into Educational explanation, then save the row.")
+        raise ValueError("Copy a complete sentence from the reference into Supporting passage, then save the row.")
     finding = dict(name=d["name"], type=link["type"], explanation=sentence, pid=pid, verdict="supported")
     task = dict(url=url, origin="discovered" if foods.is_dietary_source(link) else "admin",
                 baseline=library.revision([foods.definitions(food), foods.links(food, cid)]),

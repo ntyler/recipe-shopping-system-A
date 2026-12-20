@@ -10,6 +10,7 @@ async function pick(tab,control,value) {
 }
 async function checkFloating(tab) {
     const row=tab.locator(".hc-records tr").first();
+    const firstName=await row.locator("[name=name]").inputValue();
     const popup=tab.locator("#hcNames");
     const input=popup.locator("input");
     const add=popup.locator("[data-hc-alias-add]");
@@ -32,7 +33,7 @@ async function checkFloating(tab) {
             if (width>=1280) await tab.locator("#libraryTitle").evaluate(el=>el.scrollIntoView({block:"center"}));
             const before=await row.boundingBox();
             await open("aliases").click();
-            assert.match(await popup.locator("h2").innerText(),/Aliases for Celiac Disease/);
+            assert.equal(await popup.locator("h2").innerText(),"Aliases for "+firstName);
             assert.ok(await input.evaluate(el=>el===document.activeElement));
             assert.ok(await add.isDisabled());
             const after=await row.boundingBox();

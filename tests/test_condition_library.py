@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from PushShoppingList.services import condition_library as library, user_account_service as accounts
-from PushShoppingList.services import dietary_preferences
+from PushShoppingList.services import condition_food_allergens, dietary_preferences
 from test_food_profiles import add_profile, add_rule, client, draft, save
 from test_ingredient_image_lightbox import run_browser
 from test_rules_editor import rules_app
@@ -17,6 +17,25 @@ from test_store_permissions import sign_in
 
 API = "/api/master-data/health-conditions"
 PAGE = "/admin/master-data/health-conditions"
+
+
+def test_individual_allergies_are_distinct_picker_and_food_targets(client):
+    foods = {
+        "Tree Nut", "Peanut", "Fish", "Shellfish", "Egg", "Soy", "Wheat", "Milk", "Sesame",
+        "Almond", "Brazil Nut", "Cashew", "Hazelnut", "Macadamia Nut", "Pecan", "Pine Nut",
+        "Pistachio", "Walnut", "Cod", "Salmon", "Tuna", "Crab", "Lobster", "Shrimp",
+        "Clam", "Mussel", "Oyster", "Scallop", "Squid", "Mustard", "Celery", "Lupin", "Kiwi",
+    }
+    records = client.get(API).json["records"]
+    allergies = {row["name"]: row for row in records if row["kind"] == "Food allergy"}
+    for food in foods:
+        row = allergies[food + " Allergy"]
+        assert row["category"] == "Food allergens" and row["references"]
+        assert condition_food_allergens.trigger(row) == food
+        assert condition_food_allergens.matches(row, food)
+    for food, unrelated in [("Almond", "Tree Nut"), ("Cashew", "Pistachio"),
+                            ("Shrimp", "Shellfish"), ("Tuna", "Salmon"), ("Lupin", "Peanut")]:
+        assert not condition_food_allergens.matches(allergies[food + " Allergy"], unrelated)
 
 
 def test_library_search_and_permissions(client, monkeypatch, tmp_path):

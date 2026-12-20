@@ -149,6 +149,15 @@
     }
     const labels = [...page.querySelectorAll(".hc-table thead th")].map(th=>th.textContent);
     const tagLabels = {aliases:"alias", abbreviations:"abbreviation"};
+    const tagLimits = {aliases:2, abbreviations:1};
+    const expandAll = document.createElement("button");
+    expandAll.type="button";
+    expandAll.dataset.expandAll="";
+    body.id="hcRecords";
+    expandAll.setAttribute("aria-controls",body.id);
+    find("[data-count]").parentElement.append(expandAll);
+    const expandedLists = new Set();
+    const isExpanded = (row,name) => expandedLists.has(row.id+":"+name);
     const more = find("#hcMore");
     const namesPanel=find("#hcNames"), namesEditor=MasterDataAliasEditor.create(namesPanel);
     let editing, popupAnchor, initialText, dialogChanged = false;
@@ -166,20 +175,20 @@
         aria-label="${attr(label)}" title="${attr(label)}">+</button></span>`;
 
     function chips(name, values, expanded=false) {
-        const label=tagLabels[name], limit=name==="aliases"?2:1;
+        const label=tagLabels[name], limit=tagLimits[name];
         const shown=expanded?values:values.slice(0,limit);
         const items=shown.map((text,i)=>`<span class="hc-tag">
             <button type="button" data-tag-edit="${i}" aria-label="Edit ${label} ${attr(text)}">${esc(text)}</button>
             <button type="button" data-tag-remove="${i}" aria-label="Remove ${label} ${attr(text)}">×</button>
         </span>`).join("");
-        const toggle=values.length>limit ? `<button type="button" class="hc-link" data-expand aria-expanded="${expanded}">${expanded?"Less":(values.length-limit)+" more"}</button>` : "";
+        const toggle=values.length>limit ? `<button type="button" class="hc-link" data-expand aria-expanded="${expanded}">${expanded?"Less":"+"+(values.length-limit)+" more"}</button>` : "";
         return (items || `<span class="unit-master-no-aliases">No ${name}</span>`)+toggle;
     }
-    function tags(row,name) {
+    function tags(row,name,expanded=false) {
         const label=tagLabels[name];
         return `<div data-tags="${name}" role="group" aria-label="${name} for ${attr(row.name)}">
             <div class="unit-master-aliases">
-                <span class="unit-master-alias-chip-list">${chips(name,row[name])}</span>
+                <span class="unit-master-alias-chip-list">${chips(name,row[name],expanded)}</span>
                 ${plus("tag-add","Add "+label)}
             </div>
         </div>`;
@@ -187,7 +196,40 @@
 
     const dropdown = createMasterDataDropdown({root:page, id:"hcLibraryMenu"});
     const food=createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,render,openDetails,announceLibraryChange,
-        draft:()=>draft,locked:()=>busy || dirty() || dialog.open,queueChanged:()=>gaps.refresh()});
+        draft:()=>draft,locked:()=>busy || dirty() || dialog.open,queueChanged:()=>gaps.refresh(),isExpanded});
+
+    // Inline edits can temporarily reveal more chips. Use the rendered controls on
+    // this page and the saved view state for the remaining filtered pages.
+    const listButtons="[data-expand],[data-food-expand]";
+    const listKey=button=>button.closest("tr").dataset.id+":"+(button.closest("[data-tags]")?.dataset.tags || "food");
+    let otherPages=[];
+    function offPageKeys(rows,visible) {
+        const shown=new Set(visible.map(row=>row.id));
+        return rows.filter(row=>!shown.has(row.id)).flatMap(row=>{
+            const names=Object.keys(tagLimits).filter(name=>row[name].length>tagLimits[name]);
+            if (food.hasMore(row)) names.push("food");
+            return names.map(name=>row.id+":"+name);
+        });
+    }
+    function updateExpansion() {
+        const buttons=[...body.querySelectorAll(listButtons)];
+        expandAll.hidden=!buttons.length && !otherPages.length;
+        const all=!expandAll.hidden && buttons.every(b=>b.getAttribute("aria-expanded")==="true")
+            && otherPages.every(key=>expandedLists.has(key));
+        expandAll.setAttribute("aria-expanded",String(all));
+        expandAll.textContent=all?"Collapse all":"Expand all";
+        expandAll.title=expandAll.textContent+" food restrictions, aliases and abbreviations in the filtered results";
+    }
+    expandAll.onclick=()=>{
+        if (busy) return;
+        const collapse=expandAll.getAttribute("aria-expanded")==="true";
+        const visible=[...body.querySelectorAll(listButtons)].map(listKey);
+        for (const key of [...visible,...otherPages]) {
+            if (collapse) expandedLists.delete(key);
+            else expandedLists.add(key);
+        }
+        render();
+    };
     const filterButtons = new Map();
     function syncFilters() {
         for (const [select, button] of filterButtons) {
@@ -315,9 +357,9 @@
                         aria-label="Health condition name" maxlength="80" required></label>`+
                 (row.active?"":'<span class="hc-archived">Archived</span>')+
                 (issue?`<small class="hc-issue">${esc(issue)}</small>`:""),
-            tags(row,"aliases"), tags(row,"abbreviations"),
+            tags(row,"aliases",isExpanded(row,"aliases")), tags(row,"abbreviations",isExpanded(row,"abbreviations")),
             choice(row,"category"), choice(row,"kind"),
-            food.chips(row),
+            food.chips(row,isExpanded(row,"food")),
             `<div class="unit-master-aliases hc-refs">
                 <button type="button" class="hc-link" data-details="references" aria-label="${countRefs(row.references.length)} for ${title}">${countRefs(row.references.length)}</button>
                 ${row.references.length<6?plus("new-ref","Add reference"):""}
@@ -345,12 +387,14 @@
         const start = (current-1)*limit, visible = rows.slice(start,start+limit);
         const pinned = draft && !visible.some(r=>r.id===draft.id);
         if (pinned) visible.unshift(draft);
+        otherPages=offPageKeys(rows,visible);
         body.innerHTML = visible.map(row=>display(row.id===draft?.id?draft:row)).join("");
+        updateExpansion();
         bindChoices(body);
         food.bind(body);
         editing=draft && [...body.rows].find(row=>row.dataset.id===draft.id);
         if (pinned) editing.setAttribute("data-pinned","");
-        if (editing) sync();
+        if (editing) sync(false);
         find(".hc-empty").hidden = !!(rows.length || draft);
         find(".hc-empty").textContent = scan && !checks[scan][1].size ? "No records need attention for this check." :
             "No conditions match your filters. Clear filters to see all records.";
@@ -379,6 +423,7 @@
                 bindChoices(find(`tr[data-id="${original.id}"]`));
                 food.bind(find(`tr[data-id="${original.id}"]`));
             }
+            updateExpansion();
         }
         namesEditor.close();
         editing=row;
@@ -417,8 +462,9 @@
         target.setAttribute("aria-invalid","true");
         target.setAttribute("aria-describedby",error.id);
     }
-    function sync() {
+    function sync(listsChanged=true) {
         if (dialog.open) return refreshDetails();
+        if (listsChanged) updateExpansion();
         const changed=dirty();
         const failure=changed && validate();
         find("[data-error]").textContent="";
@@ -877,7 +923,7 @@
         const value=input.value;
         draft[input.name]=value;
         if (input.closest(".hc-inline")) input.previousElementSibling.textContent=value || input.placeholder;
-        sync();
+        sync(false);
     }
     body.addEventListener("focusin",e=>{
         const input=e.target;
@@ -912,7 +958,15 @@
         const button=e.target.closest("button"), row=e.target.closest("tr");
         if (!button || button.matches(".hc-select,[data-food-add]")) return;
         const group=button.closest("[data-tags]");
-        if (button.hasAttribute("data-expand")) return editTag(button,group);
+        if (button.matches(listButtons)) {
+            const key=listKey(button);
+            if (button.getAttribute("aria-expanded")==="true") expandedLists.delete(key);
+            else expandedLists.add(key);
+            if (group) editTag(button,group);
+            else food.click(button,row===editing?draft:existing(row.dataset.id));
+            updateExpansion();
+            return;
+        }
         namesEditor.close();
         if (button.hasAttribute("data-cancel")) return cancel();
         if (button.hasAttribute("data-save")) return save();

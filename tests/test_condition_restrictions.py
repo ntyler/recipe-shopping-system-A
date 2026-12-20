@@ -167,14 +167,17 @@ def test_budget_citations_and_conflicts(admin, article):
     assert len(get(admin)["queue"]) == 3
 
 
-def test_manual_citation_uses_saved_source_and_no_ai(admin, article, monkeypatch):
+@pytest.mark.parametrize("field", ["passage", "explanation"])
+def test_manual_citation_uses_saved_source_and_no_ai(admin, article, monkeypatch, field):
     monkeypatch.setattr(ai, "_request", lambda *args, **kwargs: pytest.fail("Unexpected AI charge"))
     d, = act(admin, "definition", name="Sample grain")["definitions"].values()
     row = library.records()[CID]
     link = dict(id=d["id"], type="Avoid", url=row["references"][0], explanation="Invented sentence.")
     save(admin, CID, [link])
     act(admin, "check_saved", condition=CID, id=d["id"], status=400)
-    save(admin, CID, [dict(link, explanation=SENTENCE)])
+    save(admin, CID, [dict(link, **{field:SENTENCE})])
+    if field == "passage":
+        assert get(admin)["links"][CID][0]["explanation"] == link["explanation"]
     suggestion, = act(admin, "check_saved", condition=CID, id=d["id"])["queue"]
     assert suggestion["eligible"] and suggestion["current"]["id"] == d["id"]
     assert not public(admin)
@@ -234,6 +237,21 @@ def test_shared_suggestion_published_in_separate_drafts(admin, article, monkeypa
 def test_grounding(sentence, expected):
     row = library.records()[CID]
     assert review.evidence(row, "sample grain", "Avoid", sentence, sentence, row["name"]) == expected
+
+
+def test_browser_expand_condition_lists(admin, rules_app):
+    for name in ("Sample grain", "Sample fruit", "Sample spice", "Sample seed"):
+        catalog = act(admin, "definition", name=name)
+    links = [dict(id=key, type="Review") for key in catalog["definitions"]]
+    save(admin, CID, links)
+    save(admin, "hc012", links[:3])
+    save(admin, "hc024", links[:3])
+    before = get(admin)["revision"]
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens":os.getenv("RULES_QA"), "expansion":True})
+    assert result["errors"] == []
+    assert get(admin)["revision"] == before
 
 
 def test_browser_restrictions(admin, article, rules_app, inventory):
@@ -308,7 +326,12 @@ def test_general_ai_rejects_invalid_or_invented_evidence_and_preserves_existing(
     other = next(d["id"] for d in definitions.values() if d["name"] == p["name"])
     save(admin, CID, [*before, dict(id=other, type="Limit")])
     act(admin, "save_ai", id=p["id"], confirmed=True, status=400)
-    assert get(admin)["links"][CID][-1]["type"] == "Limit"
+    view = get(admin)
+    assert view["links"][CID][-1]["type"] == "Limit"
+    assert not view["queue"]
+    linked, = view["history"]
+    assert linked["closed"] == "linked" and linked["linked_id"] == other
+    assert linked["id"] == p["id"] and not linked.get("ai_approved")
     assert not public(admin)
 
 
@@ -330,7 +353,7 @@ def test_general_ai_missing_scope_and_budget(admin, general_ideas):
     assert batch(admin, general=True, selected=["hc022"])["suggestions"] == 0
 
 
-def test_browser_general_ai(admin, general_ideas, rules_app):
+def test_browser_general_ai(admin, general_ideas, rules_app, inventory):
     script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
                          {"screens":os.getenv("RULES_QA"), "general":True})
@@ -395,6 +418,52 @@ def test_selected_three_conditions_four_sources(admin, article, monkeypatch):
 def test_scoped_lists_and_context(phrase, expected):
     row = library.records()[CID]
     assert review.evidence(row, "sample grain", "Avoid", phrase, row["name"]+". "+phrase, "Nutrition") == expected
+
+
+def test_restrictions_in_a_treatment_goal_keep_their_scope():
+    row = library.records()[CID]
+    sentence = ("Prevent future flares, for example by: Making lifestyle changes such as "
+                "losing weight, limiting sample grain, and avoiding sample spice.")
+    assert dietary._instruction(sentence, "sample grain") == "Limit"
+    assert dietary._instruction(sentence, "sample spice") == "Avoid"
+    assert dietary._instruction(sentence, "weight") is None
+    assert dietary._instruction("A study of limiting sample grain.", "sample grain") is None
+    assert dietary._instruction("Limit sample grain and increase sample spice.", "sample spice") is None
+    assert dietary.evidence(row, "sample grain", "Limit", sentence, sentence, row["name"]) == food.MISSING
+    assert dietary.evidence(row, "sample grain", "Review", sentence, sentence, row["name"]) == food.WAITING
+    assert dietary.evidence(row, "sample grain", "Review", sentence, "Do not "+sentence, row["name"]) == food.CONFLICT
+
+
+def test_browser_evidence_blocks_ai_idea(admin, article, monkeypatch, rules_app):
+    article[:] = [dict(name="Sample grain", type="Limit", target="Ingredient group", explanation="Initial idea.")]
+    batch(admin, general=True)
+    sentence = "Prevent future flares, for example by: Making lifestyle changes such as limiting sample grain."
+    body = ARTICLE.replace(SENTENCE.encode(), sentence.encode())
+    monkeypatch.setattr(source, "_request", lambda url, deadline:(url, body))
+    article[:] = [finding(kind="Limit", text=sentence), finding("sample spice", "Limit", "Limit sample spice.", "P005")]
+    batch(admin)
+    evidence = next(p for p in get(admin)["queue"] if not p.get("general") and p["name"] == "sample grain")
+    act(admin, "save_draft", id=evidence["id"])
+    _, overrides, categories, kinds, stored = library._read(with_food=True)
+    idea, = stored["general_suggestions"].values()
+    idea.update(ai_check=dict(decision="Revise", reason="Check category.", revision=dict(
+        type="Limit", target="Food category", explanation="Proposed revision.")),
+        revision_check=dict(decision="Revise", reason="Check classification.", revision=dict(
+        type="Review", target="Ingredient group", explanation="Different revision.")))
+    library._write(overrides, categories, kinds, stored)
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens":os.getenv("RULES_QA"), "related":True})
+    assert result["errors"] == []
+    view = get(admin)
+    assert not view["links"][CID] and not public(admin)
+    updated = next(p for p in view["queue"] if p["id"] == evidence["id"])
+    assert updated["eligible"] and updated["type"] == "Review" and not updated["approved_draft"]
+    assert any(p.get("general") and not p["can_save_ai"] for p in view["queue"])
+    accepted = act(admin, "accept", id=evidence["id"], confirmed=True)
+    assert [p["name"] for p in accepted["queue"]] == ["sample spice"]
+    assert any(p["id"] == idea["id"] and p["closed"] == "linked" for p in accepted["history"])
+    assert accepted["links"][CID][0]["type"] == "Review"
 
 
 def test_multi_passage_independent_failures(admin, article, monkeypatch):
@@ -502,6 +571,41 @@ def inventory(admin):
                 db.execute("""INSERT INTO ingredient_aliases
                     (user_id,ingredient_id,alias_name,normalized_alias,created_at,updated_at) VALUES (?,?,?,?,?,?)""",
                     ("user-a",iid,"sample spice","sample spice","2025-01-01","2025-01-01"))
+
+
+@pytest.mark.parametrize("match,derivatives,expected", [
+    (False, False, set()),
+    (True, False, {"Sample grain", "Sample grains", "Test spice"}),
+    (True, True, {"Sample grain", "Sample grains", "Test spice", "Sample grain oil"}),
+])
+def test_general_ai_save_keeps_requested_local_matches(admin, general_ideas, inventory, match, derivatives, expected):
+    batch(admin, general=True, match=match, derivatives=derivatives)
+    ids = [p["id"] for p in get(admin)["queue"]]
+    view = act(admin, "save_ai_all", ids=ids, confirmed=True, match=not match, derivatives=not derivatives)
+    assert {m["name"] for m in view["matches"]} == expected
+    assert get(admin)["matches"] == view["matches"]
+    assert not any(m["bulk"] or m["eligible"] for m in view["matches"])
+    assert not food.handle({"action":"list"}, "user-b")["matches"] and not public(admin)
+    if expected:
+        m = view["matches"][0]
+        act(admin, "match_approve", condition=CID, restriction=m["restriction"], ingredient=m["ingredient"],
+            ingredient_revision=view["ingredient_revision"], status=400)
+
+
+def test_already_linked_ideas_are_scoped_and_preserved(admin, general_ideas):
+    general_ideas[0]["name"] = "Sample grains"
+    batch(admin, general=True, selected=[CID, "hc001"])
+    d, = act(admin, "definition", name="sample grain")["definitions"].values()
+    save(admin, CID, [dict(id=d["id"], type="Review")])
+    view = get(admin)
+    linked, = view["history"]
+    assert linked["closed"] == "linked" and linked["linked_id"] == d["id"]
+    assert linked["condition"] == CID and linked["name"] == "Sample grains"
+    assert len(view["queue"]) == 3 and not food.handle({"action":"list"}, "user-b")["history"]
+    assert view["links"][CID][0]["type"] == "Review"
+    act(admin, "dismiss_ai", id=linked["id"], confirmed=True, status=400)
+    save(admin, CID, [])
+    assert len(get(admin)["queue"]) == 4 and not get(admin)["history"]
 
 
 def test_scoped_matches_and_invalidation(admin, article, inventory):

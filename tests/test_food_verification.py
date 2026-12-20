@@ -321,6 +321,29 @@ def test_focused_model_ignores_unrelated_results(admin, pages, fiber_idea, monke
     assert len(get(admin)["queue"]) == 1 and not result["results"][0]["rejected"]
 
 
+def test_browser_manual_excerpt_is_separate_from_approval(admin, rules_app, monkeypatch):
+    d, = act(admin, "definition", name="insoluble fiber")["definitions"].values()
+    entry = dict(id=d["id"], type="Review", target="Nutrient", explanation="Individual tolerance varies.",
+                 passage="A sample passage about insoluble fiber.")
+    save(admin, "hc012", [entry])
+    _, changes, categories, kinds, stored = library._read(with_food=True)
+    link, = stored["links"]["hc012"]
+    link.update(origin="admin_correction", excerpt=dict(url="https://example.org/article", publisher="Example",
+                title="Example article", kind="qualified", note="Context from the editor."))
+    library._write(changes, categories, kinds, stored)
+    monkeypatch.setattr(source, "fetch", lambda *a, **k:pytest.fail("Manual citations cannot trigger a fetch"))
+    act(admin, "check_saved", condition="hc012", id=d["id"], status=400)
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"screens":os.getenv("RULES_QA"), "excerpt":True})
+    assert result["errors"] == []
+    save(admin, "hc012", [dict(entry, explanation="New wording.")])
+    item, = get(admin)["links"]["hc012"]
+    assert item["excerpt"] == link["excerpt"] and not item["approved"] and not item["association_verified"]
+    save(admin, "hc012", [dict(entry, passage="Edited", excerpt=link["excerpt"])])
+    assert "excerpt" not in get(admin)["links"]["hc012"][0]
+
+
 def test_browser_focused_food_search(admin, pages, fiber_idea, rules_app):
     script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})",
@@ -414,7 +437,9 @@ def test_keep_correction_protects_existing_links_and_stale_queue(admin, repeated
     d, = act(admin, "definition", name="insoluble fiber")["definitions"].values()
     save(admin, "hc012", [dict(id=d["id"], type="Limit", target="Nutrient")])
     act(admin, "keep_correction", id=pid, revision=before, confirmed=True, status=409)
-    assert not get(admin)["queue"][0]["can_keep_correction"]
+    view = get(admin)
+    assert not view["queue"]
+    assert any(p["id"] == pid and p["closed"] == "linked" for p in view["history"])
     act(admin, "keep_correction", id=pid, confirmed=True, status=400)
     assert get(admin)["links"]["hc012"][0]["type"] == "Limit"
 

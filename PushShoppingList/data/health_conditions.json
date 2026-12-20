@@ -507,5 +507,424 @@
     "created_at": "2026-12-18T19:57:03Z",
     "updated_at": "2026-12-18T19:57:03Z",
     "reviewed_at": null
+  },
+  {
+    "id": "hc029",
+    "name": "Almond Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in almonds.",
+    "references": [
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc030",
+    "name": "Brazil Nut Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in Brazil nuts.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC12683745/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc031",
+    "name": "Cashew Allergy",
+    "aliases": [
+      "Cashew nut allergy"
+    ],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in cashews.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC12683745/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc032",
+    "name": "Hazelnut Allergy",
+    "aliases": [
+      "Filbert allergy"
+    ],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in hazelnuts.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC12683745/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc033",
+    "name": "Macadamia Nut Allergy",
+    "aliases": [
+      "Macadamia allergy"
+    ],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in macadamia nuts.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC11192167/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc034",
+    "name": "Pecan Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in pecans.",
+    "references": [
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc035",
+    "name": "Pine Nut Allergy",
+    "aliases": [
+      "Pignoli allergy"
+    ],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in pine nuts.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC12683745/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc036",
+    "name": "Pistachio Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in pistachios.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC12683745/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc037",
+    "name": "Walnut Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in walnuts.",
+    "references": [
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc038",
+    "name": "Cod Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in cod.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC11250208/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc039",
+    "name": "Salmon Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in salmon.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC11250208/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc040",
+    "name": "Tuna Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in tuna.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC11250208/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc041",
+    "name": "Crab Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in crab.",
+    "references": [
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc042",
+    "name": "Lobster Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in lobster.",
+    "references": [
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc043",
+    "name": "Shrimp Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in shrimp.",
+    "references": [
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc044",
+    "name": "Clam Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in clams.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC3390121/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc045",
+    "name": "Mussel Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in mussels.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC3390121/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc046",
+    "name": "Oyster Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in oysters.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC3390121/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc047",
+    "name": "Scallop Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in scallops.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC3390121/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc048",
+    "name": "Squid Allergy",
+    "aliases": [
+      "Calamari allergy"
+    ],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in squid.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC3390121/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc049",
+    "name": "Mustard Allergy",
+    "aliases": [
+      "Mustard seed allergy"
+    ],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in mustard.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC4412522/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc050",
+    "name": "Celery Allergy",
+    "aliases": [],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in celery.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC4412522/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc051",
+    "name": "Lupin Allergy",
+    "aliases": [
+      "Lupine allergy",
+      "Lupini bean allergy"
+    ],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in lupin.",
+    "references": [
+      "https://www.fda.gov/food/food-additives-petitions/lupin-and-allergenicity-frequently-asked-questions",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
+  },
+  {
+    "id": "hc052",
+    "name": "Kiwi Allergy",
+    "aliases": [
+      "Kiwifruit allergy"
+    ],
+    "abbreviations": [],
+    "kind": "Food allergy",
+    "category": "Food allergens",
+    "description": "An immune reaction to proteins in kiwifruit.",
+    "references": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC3834723/",
+      "https://medlineplus.gov/foodallergy.html"
+    ],
+    "active": true,
+    "created_at": "2026-12-20T01:45:24Z",
+    "updated_at": "2026-12-20T01:45:24Z",
+    "reviewed_at": null
   }
 ]

@@ -96,6 +96,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
     }
     function foodResults(active,done,titles) {
         const rows=batch.results || [], groups=new Map();
+        const ingredientScan=rows[0]?.origin==="local";
         for(const r of rows) {
             if(!groups.has(r.id)) groups.set(r.id,[]);
             groups.get(r.id).push(r);
@@ -144,7 +145,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
                 return `<details ${issues?"open":""}><summary>${esc(group[0].name)} · ${label}${issues?" · Needs attention":""}</summary>
                     ${group.map(details).join("")}</details>`;
             }).join("")}
-            <button type="button" data-food-results data-approval-history="${showSaved}">${search?.no_evidence?"Return to AI suggestion":batch.checking?(showSaved?"View saved decisions":"Review AI decisions"):batch.classify?"Review Restriction Classifications":"Review Pending Restriction Suggestions"}</button>
+            <button type="button" data-food-results data-approval-history="${showSaved}">${ingredientScan?"Review ingredient matches":search?.no_evidence?"Return to AI suggestion":batch.checking?(showSaved?"View saved decisions":"Review AI decisions"):batch.classify?"Review Restriction Classifications":"Review Pending Restriction Suggestions"}</button>
             ${!batch.checking && batch.errors.length?'<button type="button" data-retry>Retry failed reviews</button>':""}`}`;
     }
     const scopes=new Set(["unverified","partial","insufficient","technical","missing","older"]);
@@ -483,7 +484,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             if(batch.checking) return openAiQueue(checkCondition,e.target.dataset.approvalHistory==="true");
             if(batch.results?.[0]?.no_evidence) return openAiQueue(batch.results[0].id,false);
             if(batch.complete_food && batch.results?.length===1) return openAiQueue(batch.results[0].id,false,true);
-            page.querySelector(batch.classify?"[data-review-class]":"[data-review-food]").click();
+            page.querySelector(batch.classify?"[data-review-class]":batch.results?.[0]?.origin==="local"?"[data-review-matches]":"[data-review-food]").click();
         }
         if(e.target.matches("[data-show-queue]")) { modal.close(); page.querySelector("[data-queue]").click(); }
         if (e.target.matches("[data-stop]")) poll("cancel",batch.id);

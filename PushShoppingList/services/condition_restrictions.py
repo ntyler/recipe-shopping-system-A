@@ -90,6 +90,10 @@ def _link(item, row, food, previous=None):
     stamp = now()
     link = dict(values, approved=False, created_at=previous["created_at"] if previous else stamp,
                 updated_at=stamp, last_reviewed=None)
+    # A manual citation is reading material, never a proof or an approved fetch URL.
+    if (previous and previous.get("excerpt") and previous["url"] == url
+            and previous["passage"] == values["passage"]):
+        link["excerpt"] = previous["excerpt"]
     if previous and previous.get("association_proof"):
         link["association_proof"] = previous["association_proof"]
     return link
@@ -376,6 +380,7 @@ def _publish(food, rows, approved, actor):
             link = dict(link, association_proof=proof)
         else:
             link = dict(link, approved=True, proof=proof, updated_at=now(), last_reviewed=now()[:10])
+            link.pop("excerpt", None)
             if item.get("guidance"):
                 link["association_proof"] = {k:v for k,v in proof.items() if k != "guidance"}
             link.pop("classification_reason", None)

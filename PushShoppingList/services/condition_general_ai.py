@@ -92,17 +92,22 @@ def _same_vocabulary(p, d):
             and _terms(d["terms"]) == [_normalized(d["name"])])
 
 
-def _blocked(p, row, food, existing):
+def _blocked(p, row, food, existing, *, related=None):
+    def existing_reason(key):
+        if related is not None:
+            related["blocked_food_key"] = key
+        return existing[key]
+
     if not row or not row["active"] or p["topic"] != foods.topic(row):
         return "The condition changed. Dismiss this idea and run a new review."
-    if reason := existing.get(library.key(p["name"])):
-        return reason
+    if library.key(p["name"]) in existing:
+        return existing_reason(library.key(p["name"]))
     try:
         d = foods.by_name(food, p["name"]) or terms.definition(food, p["name"])
     except ValueError as exc:
         return str(exc)
     if d and library.key(d["name"]) in existing:
-        return existing[library.key(d["name"])]
+        return existing_reason(library.key(d["name"]))
     if d and d["archived"]:
         return "This food definition is archived. Restore it before saving."
     if d and not terms.equivalent(d["name"], p["name"]):
@@ -285,6 +290,9 @@ def project(rows, food, actor, queue, history):
     if not actor:
         return
     excluded = {}
+    linked = {(cid, library.key(d["name"])): d
+              for cid, group in food.get("links", {}).items() for link in group
+              if (d := foods.definitions(food).get(link["id"])) and not d["archived"]}
     for record in food.get("general_suggestions", {}).values():
         if record["owner"] != actor:
             continue
@@ -301,7 +309,15 @@ def project(rows, food, actor, queue, history):
         row = rows.get(cid)
         if cid not in excluded:
             excluded[cid] = _existing(food, cid)
-        reason = _blocked(p, row, food, excluded[cid])
+        # Expose the canonical name key, never another administrator's draft.
+        reason = _blocked(p, row, food, excluded[cid], related=p)
+        # A separate evidence review or manual edit may have linked this food.
+        # Keep the original suggestion for comparison without crediting it as approved.
+        saved = linked.get((cid, p.get("blocked_food_key")))
+        if saved and terms.equivalent(saved["name"], p["name"]):
+            p.update(closed="linked", linked_id=saved["id"])
+            history.append(p)
+            continue
         decision = p.get("ai_check", {}).get("decision")
         repeat = not reason and not p.get("revision_check") and _repeated_classification(record, food)
         if not reason and (repeat or decision == "Uncertain" or (p.get("revision_check") and not _endorsement(p))):
@@ -438,6 +454,7 @@ def store_checks(task, row, output, actor, report):
 
 def decide(food, rows, selected, action, actor):
     saved = 0
+    index = None
     for entry in selected:
         p = food["general_suggestions"][entry["id"]]
         if p["owner"] != actor or p.get("closed"):
@@ -466,6 +483,10 @@ def decide(food, rows, selected, action, actor):
             link["ai_check"] = {k:final[k] for k in ("model", "decision", "reason", "at")}
             p["saved_revision"] = revise
         food.setdefault("links", {}).setdefault(cid, []).append(link)
+        if p.get("match"):
+            if index is None:
+                index = foods.ingredients.index(actor)
+            foods.ingredients.scan(food, cid, link, actor, index, p.get("derivatives", False))
         p.update(closed="saved", closed_at=foods.now())
         saved += 1
     return dict(processed=len(selected), changed=len(selected), saved=saved, skipped=[])

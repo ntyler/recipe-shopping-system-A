@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from test_condition_restrictions import (CID, POST, act, admin, ai, article, batch, food, general_ideas,
+from test_condition_restrictions import (CID, POST, act, admin, ai, article, batch, food, general_ideas, inventory,
                                          get, library, public, rules_app, run_browser, save, sign_in)
 from PushShoppingList.services import condition_general_ai as general
 
@@ -178,7 +178,7 @@ def test_ai_approval_is_in_preview_and_bound_to_scope(admin, checker):
     assert not checker.calls and not get(admin)["links"][CID]
 
 
-def test_ai_auto_approval_and_one_independent_correction_check(admin, checker):
+def test_ai_auto_approval_and_one_independent_correction_check(admin, inventory, checker):
     result = batch(admin, auto_approve_ai=True, **checker.params)
     assert result["calls"] == 1 and result["results"][0]["saved"] == 1
     view = get(admin)
@@ -195,6 +195,8 @@ def test_ai_auto_approval_and_one_independent_correction_check(admin, checker):
     assert checker.calls[1]["suggestions"] == [dict(index=0,name=correction["name"],**correction["ai_check"]["revision"])]
     final = get(admin)
     assert len(final["links"][CID]) == 2 and all(l["ai_approved"] for l in final["links"][CID])
+    assert {m["name"] for m in final["matches"]} == {"Sample grain", "Sample grains", "Test spice"}
+    assert all(m["condition"] == CID and not m["eligible"] for m in final["matches"])
     assert len(_ideas(final)) == 2 and not final["links"]["hc001"]
     corrected = final["links"][CID][1]
     assert all(corrected[k] == v for k,v in correction["ai_check"]["revision"].items())
