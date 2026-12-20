@@ -26,8 +26,8 @@ import requests
 from bs4 import BeautifulSoup
 from openai import OpenAI
 
-from PushShoppingList.services.food_rules_service import annotate_product_food_rules
-from PushShoppingList.services.food_rules_service import load_food_rules, term_matches
+from PushShoppingList.services.food_rules_service import annotate_product_food_rules, PersonalRules
+from PushShoppingList.services.food_rules_service import shopping_rules as load_food_rules, term_matches
 from PushShoppingList.services.home_address_service import load_home_address
 from PushShoppingList.services.ingredient_option_service import ingredient_requirements
 from PushShoppingList.services.ingredient_option_service import resolve_ingredient_requirements
@@ -1295,7 +1295,45 @@ def agent_stage(name, status="done", message="", metadata=None):
 
 
 def product_choices_by_item():
-    return hydrate_saved_product_choices(load_product_choices().get("items", {}))
+    choices = hydrate_saved_product_choices(load_product_choices().get("items", {}))
+    if choices:
+        rules = load_food_rules()
+        if isinstance(rules, PersonalRules):
+            for choice in choices.values():
+                recheck_personal_choices(choice, rules)
+    return choices
+
+
+def recheck_personal_choices(choice, rules):
+    """Recheck the display copy, retaining saved picks for the original people."""
+    def allowed(product):
+        if not isinstance(product, dict) or not product:
+            return True
+        status = annotate_product_food_rules(product, rules)["food_rule_status"]
+        product["food_rule_status"] = status
+        if not status["ok"]:
+            product["viable"] = False
+            product["skip_reasons"] = unique_texts((product.get("skip_reasons") or []) + [status["marker"]])
+        return status["ok"]
+
+    for candidate in choice.get("candidates") or []:
+        allowed(candidate)
+    if not allowed(choice.get("selected_product")):
+        choice.update(selected_product=None, selected_product_id="", manual_override=False,
+                      skip_reason="Saved choice conflicts with the current shopping rules.")
+    for result in list((choice.get("store_results") or {}).values()) + (choice.get("store_results_list") or []):
+        if not isinstance(result, dict):
+            continue
+        for field in ("alternatives", "alternative_products", "valid_alternatives"):
+            for candidate in result.get(field) or []:
+                allowed(candidate)
+        if "valid_alternatives" in result:
+            result["valid_alternatives"] = [c for c in result["valid_alternatives"] or []
+                                            if isinstance(c, dict) and c.get("viable") is not False]
+        if not allowed(result.get("best_product")):
+            result.update(best_product=None, best_product_id="", best_product_match="", best_product_is_viable=False,
+                          price="", selected_price="", unit_price="", product_url="", image_url="",
+                          reason_selected="Review the current shopping rules.")
 
 
 def store_price_cells_for_item(
@@ -7685,9 +7723,9 @@ def rank_product_candidates(ingredient, candidates, quantity_context=None):
         seen.add(key)
         # Store adapters can add label evidence after the initial product card.
         status = candidate.get("food_rule_status")
-        if not status or "checks" in status:
-            if rules is None:
-                rules = load_food_rules()
+        if rules is None:
+            rules = load_food_rules()
+        if isinstance(rules, PersonalRules) or not status or "checks" in status:
             candidate["food_rule_status"] = annotate_product_food_rules(candidate, rules)["food_rule_status"]
         apply_quantity_context_to_candidate(candidate, quantity_context or {})
         score, reasons, skip_reasons, viable = score_candidate(
@@ -9086,6 +9124,12 @@ def select_product_choice(item_key, product_id, store_key=""):
             "error": "That product choice was not found.",
         }
 
+    rules = load_food_rules()
+    if isinstance(rules, PersonalRules):
+        status = annotate_product_food_rules(selected, rules)["food_rule_status"]
+        if not status["ok"]:
+            return {"ok": False, "error": status["marker"]}
+        selected["food_rule_status"] = status
     if selected.get("viable") is False:
         return {
             "ok": False,

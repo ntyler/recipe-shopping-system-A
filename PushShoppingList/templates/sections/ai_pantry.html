@@ -387,6 +387,7 @@
                                      {% if not item.image_url %}hidden{% endif %}>
                             </div>
                             <div class="ai-pantry-item-main ai-pantry-inventory-name">
+                                {% if item.restriction_marker %}<small class="pp-warning">{{ item.restriction_marker }}</small>{% endif %}
                                 <label class="ai-pantry-inventory-name-field">
                                     <span class="sr-only">Ingredient name</span>
                                     <input class="ai-pantry-inventory-name-input"

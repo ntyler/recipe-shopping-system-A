@@ -1,6 +1,7 @@
 {% set available = food_rules.values() | map('length') | sum %}
 {% set help = "Group existing rules by dietary profile. Review all changes before saving." if available else "Add a food restriction rule before organizing profiles." %}
 <div class="dp-private">
+    <div class="pp-bar" data-person-bar hidden></div>
     <div class="fd-heading">
         <div>
             <div class="dp-switch">
@@ -88,7 +89,7 @@
         <button type="button" data-show-filters aria-expanded="false" aria-controls="fdOptions">Filters</button>
         <div id="fdOptions">
             <select aria-label="Dietary profile" data-filter="profile">
-                <option value="">All Profiles</option>
+                <option value="">All Dietary Profiles</option>
                 <option value="enabled">Active Profiles</option>
                 {% for p in dietary.profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
             </select>
@@ -128,7 +129,7 @@
     <div class="fr-line fr-only fr-footer">
         <span class="fr-range" role="status"></span>
         <div class="fr-options">
-            <button type="button" data-fr="profiles" aria-haspopup="dialog">Manage profiles</button>
+            <button type="button" data-fr="profiles" aria-haspopup="dialog">Manage dietary profiles</button>
             <button type="button" data-fr="conditions" aria-haspopup="dialog">Manage conditions</button>
         </div>
     </div>

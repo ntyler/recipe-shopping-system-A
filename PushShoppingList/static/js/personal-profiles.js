@@ -1,0 +1,268 @@
+// Personal profiles select whose rules apply. Dietary profiles still group rules.
+(()=>{
+    const api="/api/personal-profiles";
+    const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    const dialog=document.createElement("dialog");
+    dialog.className="pp-dialog";
+    dialog.setAttribute("aria-labelledby","ppTitle");
+    document.body.append(dialog);
+    const find=q=>dialog.querySelector(q);
+    const button=(action,text,id="",primary=false)=>`<button type="button" data-person="${action}" data-id="${esc(id)}" class="${primary?"pp-primary":""}">${esc(text)}</button>`;
+    let data, pending=false, back, revision;
+    const person=id=>data.people.find(p=>p.id===id);
+    const name=id=>person(id)?.name || "Unavailable member";
+    const names=ids=>ids.map(name).join(", ");
+    const active=()=>data.people.filter(p=>!p.archived);
+    const summary=ids=>ids.includes("*")?"Entire Household":names(ids);
+    const recipients=r=>r.everyone&&!r.excluded.length?"Entire Household":names(r.recipients);
+    const checked=key=>[...dialog.querySelectorAll(`[name="${key}"]:checked`)].map(e=>e.value);
+    const selected=()=>find("[name=all]")?.checked?["*"]:checked("people");
+    const hasDraft=()=>document.querySelector("#rulesCard .fd-draft:not([hidden]), #rulesCard .fr-edit, #rulesCard dialog[open]");
+    function heading(d) {
+        const label=d.selected.includes("*")?"Entire Household":d.selected.map(id=>d.people.find(p=>p.id===id)?.name||"Unavailable").join(", ");
+        const trigger=document.querySelector(".pp-trigger");
+        if (!trigger) return;
+        trigger.querySelector("b").textContent=label;
+        trigger.title="Shopping for "+label;
+        trigger.setAttribute("aria-label",trigger.title);
+        const pin=d.lists.current;
+        const list=document.querySelector("[data-list-people]");
+        if (list) list.textContent=pin?"List pinned to "+(pin.includes("*")?"Entire Household":pin.map(id=>d.people.find(p=>p.id===id)?.name||"Unavailable").join(", ")):"List follows Shopping for";
+    }
+    async function request(body,query="") {
+        const url=new URL(api+query,location.origin);
+        const viewer=document.body.dataset.viewerUserId;
+        if (viewer) url.searchParams.set("viewer_user_id",viewer);
+        const response=await fetch(url,{cache:"no-store",...body&&{
+            method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,revision:data.revision})
+        }});
+        const json=await response.json();
+        if (!response.ok || !json.ok) throw Error(json.error || "Couldn’t load personal profiles.");
+        return json;
+    }
+    function page(title,body,action,submit) {
+        dialog.innerHTML=`<form><header><h2 id="ppTitle">${esc(title)}</h2>${button("close","Close")}</header>
+            <div class="pp-body">${body}</div><div role="alert"></div>
+            <footer>${button(back?"back":"close",back?"Back":"Cancel")}
+            ${submit?`<button class="pp-primary" type="submit">${esc(action)}</button>`:""}</footer></form>`;
+        dialog.querySelector("form").onsubmit=e=>{
+            e.preventDefault();
+            if (submit) run(submit);
+        };
+        if (!dialog.open) dialog.showModal();
+        else find("header button").focus();
+    }
+    async function run(fn) {
+        if (pending) return;
+        pending=true;
+        const form=find("form");
+        if (form) form.inert=true;
+        try {
+            if (find("[role=alert]")) find("[role=alert]").textContent="";
+            await fn();
+        } catch (error) {
+            if (!dialog.open) page("Personal profiles","");
+            find("[role=alert]").textContent=error.message;
+        } finally {
+            if (form) form.inert=false;
+            pending=false;
+        }
+    }
+    async function save(payload) {
+        if (hasDraft()) throw Error("Finish or discard your rule edits before switching profiles.");
+        await request(payload);
+        dialog.close();
+        location.reload();
+    }
+    async function preview(payload) {
+        const {preview}=await request(payload);
+        const previous=find("form"), oldBack=back;
+        back=()=>{dialog.replaceChildren(previous);back=oldBack;};
+        page("Review changes",`<p>${esc(preview.message)}</p>
+            ${preview.affected?`<p><strong>Applies to</strong> · ${esc(preview.affected)}</p>`:""}
+            ${preview.previous?`<p>Previously · ${esc(preview.previous)}</p>`:""}
+            ${preview.labels?`<ul>${preview.labels.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}`,
+            "Confirm changes",()=>save({...payload,confirm:preview}));
+    }
+    function picker(ids,owner="",entire=true,quick=false) {
+        const all=ids.includes("*");
+        return `<fieldset><legend>Applies to</legend>
+            ${entire?`<label class="pp-person"><input type="checkbox" name="all" ${all?"checked":""}>Entire Household<small>Includes future members</small></label>`:""}
+            ${active().map(p=>`<div class="pp-choice"><label class="pp-person"><input type="checkbox" name="people" value="${esc(p.id)}"
+                ${ids.includes(p.id)||owner===p.id?"checked":""} ${all||p.id===owner?"disabled":""} data-fixed="${p.id===owner}">
+                <span class="pp-icon">${esc(p.avatar || Array.from(p.name)[0])}</span>${esc(p.name)}
+                <small>${esc([p.id===owner?"Owner":p.relationship,p.id==="me"?"You":""].filter(Boolean).join(" · "))}</small></label>
+                ${quick?button("use","Only",p.id):""}</div>`).join("")}</fieldset>`;
+    }
+    dialog.addEventListener("change",e=>{
+        if (e.target.name==="all") for (const el of dialog.querySelectorAll('[name="people"]'))
+            el.disabled=e.target.checked||el.dataset.fixed==="true";
+    });
+    function choose() {
+        back=null;
+        page("Shopping for",`<p>Choose one person to edit their rules, or combine rules for several people. This selection stays in your account.</p>
+            ${picker(data.selected,"",true,true)}
+            <div class="pp-actions">${button("manage","Manage profiles")}${button("create","＋ Add person")}${button("lists","Shopping lists")}${button("barcode","Check label")}</div>
+            ${data.lists.current?`<p class="pp-warning">Current list pinned to ${esc(summary(data.lists.current))}. Change this in Shopping lists.</p>`:""}`,
+            "Use selection",()=>save({action:"select",people:selected()}));
+        for (const el of dialog.querySelectorAll('[data-person=use]'))
+            el.setAttribute("aria-label","Shop only for "+name(el.dataset.id));
+    }
+    function manage() {
+        back=choose;
+        const owner=person("me");
+        page("Personal profiles",`<p>Family members can have their own rules and private health links. Dietary profiles group a person’s rules.</p>
+            <div class="pp-actions">${button("create","＋ Add person")}<a href="/settings/family-members">Family members & portions</a></div>
+            ${owner.planner_id?`<p>My Profile in Meal Planner · ${esc(owner.planner_name)} ${button("link","Unlink")}</p>`:""}
+            ${data.people.map(p=>`<div class="pp-record"><strong>${esc(p.avatar||"")} ${esc(p.name)}</strong>
+                <small>${p.archived?"Archived · ":""}${esc(p.relationship||"")} · ${data.records.filter(r=>r.owner===p.id).length} owned rules</small>
+                <div class="pp-actions">${!p.archived?button("use","Switch to",p.id)+button("edit","Edit",p.id)+button("duplicate","Duplicate",p.id):""}
+                ${!owner.planner_id&&!p.archived&&p.id!=="me"&&!data.records.some(r=>r.owner===p.id)&&!p.relationship&&!p.avatar?button("link","This is me",p.id):""}
+                ${p.id==="me"?"":button(p.archived?"restore":"archive",p.archived?"Restore":"Archive",p.id)}</div></div>`).join("")}`);
+    }
+    function rulePicker(owner,ids) {
+        return `<fieldset><legend>Rules</legend>${button("toggle","Select all")}
+            ${data.records.filter(r=>r.owner===owner).map(r=>`<label class="pp-person">
+            <input name="rules" type="checkbox" value="${esc(r.id)}" ${ids.includes(r.id)?"checked":""}>
+            ${esc(r.label)} <small>${esc(r.category)} · ${r.active?esc(recipients(r)):"Inactive"}</small></label>`).join("")}</fieldset>`;
+    }
+    function details(id,duplicate) {
+        back=manage;
+        const p=person(id)||{};
+        const fields=[["name","Display name",60],["relationship","Relationship (optional)",40],["avatar","Initials or emoji (optional)",6]];
+        page(duplicate?"Duplicate personal profile":id?"Edit personal profile":"Add a person",
+            fields.map(([key,text,n])=>`<label>${text}<input type="text" maxlength="${n}" name="${key}" value="${esc(duplicate?"":p[key])}" ${key==="name"?"required":""}></label>`).join("")+
+            (duplicate?`<p>Choose rules to copy as always active. Health links and dietary groups stay with the original person.</p>${rulePicker(id,[])}`:
+            !id?"<p>This also adds a family member for meal planning. Only household rules apply initially.</p>":""),
+            "Preview",()=>preview({action:duplicate||!id?"create":"edit",id:duplicate?"":id,
+                ...Object.fromEntries(fields.map(([k])=>[k,find(`[name="${k}"]`).value.trim()])),
+                ...duplicate&&{source:id,rules:checked("rules")}}));
+    }
+    function assign(rid) {
+        const owner=data.single, row=data.records.find(r=>r.owner===owner && r.id===rid);
+        if (rid && !row) throw Error("Save the rule before sharing it.");
+        back=null;
+        page("Assign or copy rules",`<p>Owned by ${esc(name(owner))}. Only the rule and its matching terms are shared.</p>
+            <label>Action<select name="mode"><option value="assign">Share the same rules</option><option value="copy">Copy as independent rules</option></select></label>
+            <div id="ppRecipients">${picker(row?.everyone&&!row.excluded.length?["*"]:row?.recipients||[owner],owner)}</div>
+            ${rid?`<strong>${esc(row.label)}</strong>`:rulePicker(owner,[])}`,
+            "Preview",()=>preview({action:find("[name=mode]").value,owner,rules:rid?[rid]:checked("rules"),people:selected()}));
+        find("[name=mode]").onchange=e=>{
+            find("#ppRecipients").innerHTML=e.target.value==="copy"?picker([],"",false):picker([owner],owner);
+        };
+    }
+    function inspect(id) {
+        back=null;
+        const r=data.merged.find(row=>row.sources[0].id===id);
+        page(r.label,`<p>${esc(r.category)} · ${esc(r.terms.join(", "))}</p>${r.sources.map(s=>`<div class="pp-record">
+            <strong>${esc(s.label)} · ${esc(name(s.owner))}</strong><small>Applies to ${esc(names(s.people))}</small>
+            ${!person(s.owner)?.archived?button("use","Switch to owner",s.owner):"Owner archived"}</div>`).join("")}`);
+    }
+    async function lists() {
+        const {plans}=await request(null,"?lists=1");
+        back=choose;
+        page("Shopping lists",`<p>Pin a list to specific people, or follow the main selection.</p>
+            <label>List<select name="list">${plans.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
+            <div id="ppList"></div>`,"Preview pin",()=>preview({action:"list",list:find("[name=list]").value,people:selected()}));
+        const select=find("[name=list]");
+        select.onchange=()=>{
+            const ids=data.lists[select.value];
+            find("#ppList").innerHTML=`<p>${ids?"Pinned to "+esc(summary(ids)):"Follows Shopping for"}</p>${picker(ids||data.selected)}
+                ${ids?button("unpin","Follow Shopping for",select.value):""}`;
+        };
+        select.onchange();
+    }
+
+    function barcode() {
+        back=choose;
+        page("Check product label",`<p>Shopping for ${esc(summary(data.selected))}. Search saved pantry barcodes or enter the label.</p>
+            <label>Barcode<input type="text" inputmode="numeric" name="barcode" maxlength="18"></label>
+            ${"BarcodeDetector" in window?'<label>Scan a photo<input name="photo" type="file" accept="image/*" capture="environment"></label>':""}
+            <label>Ingredients and label claims<textarea name="label" rows="4" maxlength="12000"></textarea></label>
+            <div role="status"></div>`,"Check rules",async()=>{
+            const result=await request({action:"label",barcode:find("[name=barcode]").value.trim(),label:find("[name=label]").value.trim()});
+            find("[role=status]").innerHTML=`<strong>${esc(result.name)}</strong>
+                ${result.has_label?"":"<p class='pp-warning'>Unknown ingredients. Check the package before choosing this product.</p>"}
+                ${result.checks.map(c=>`<div class="pp-record"><strong>${esc(name(c.person))}</strong>
+                    ${[["Avoid",c.blocked_by],["Missing requirement",c.missing_required],["Review",c.review],["Unknown",c.insufficient],["Preferred",c.preferred]]
+                    .filter(([,list])=>list.length).map(([key,list])=>`<div>${key} · ${esc(list.join(", "))}</div>`).join("")}
+                    ${result.has_label&&!c.needs_review?"No restriction found in the supplied text.":""}</div>`).join("")}`;
+        });
+        const photo=find("[name=photo]");
+        if (photo) photo.onchange=()=>run(async()=>{
+            const bitmap=await createImageBitmap(photo.files[0]);
+            try {
+                const [code]=await new BarcodeDetector().detect(bitmap);
+                if (!code) throw Error("Couldn’t read this photo. Enter the barcode manually.");
+                find("[name=barcode]").value=code.rawValue;
+            } finally {bitmap.close();}
+        });
+    }
+    const commands={
+        switch:choose, manage, lists, barcode, assign, inspect,
+        link:id=>preview({action:"link",id}),
+        edit:id=>details(id,false),create:()=>details("",false),duplicate:id=>details(id,true),
+        archive:id=>preview({action:"archive",id}),restore:id=>preview({action:"restore",id}),
+        use:id=>save({action:"select",people:[id]}),
+        unpin:id=>preview({action:"list",list:id,people:[]}),
+        toggle:()=>{
+            const boxes=[...dialog.querySelectorAll("[name=rules]")];
+            const value=boxes.some(el=>!el.checked);
+            boxes.forEach(el=>el.checked=value);
+        }
+    };
+    document.addEventListener("click",event=>{
+        const trigger=event.target.closest('[data-person],a[aria-label="Scan Barcode"]');
+        if (!trigger) return;
+        event.preventDefault();
+        const {id,person:action="barcode",owner}=trigger.dataset;
+        if (action==="close") return dialog.close();
+        if (action==="back") return back?.();
+        run(async()=>{
+            if (!dialog.open) {
+                if (hasDraft()) throw Error("Finish or discard your rule edits first. Your draft is still here.");
+                data=await request();
+                if (document.querySelector("#rulesCard .pp-ready") && data.revision!==revision)
+                    throw Error("The selection or rules changed. Reload this page first.");
+            }
+            if (["remove","override"].includes(action))
+                return preview({action,owner,rules:[id],people:[data.single]});
+            await commands[action](id||"");
+        });
+    },true);
+
+    function mount(root,state) {
+        if (!state) return;
+        revision=state.revision;
+        data=state;
+        heading(state);
+        const combined=!state.single;
+        const incoming=state.records.filter(r=>r.owner!==state.single && r.recipients.includes(state.single));
+        root.classList.add("pp-ready");
+        root.classList.toggle("pp-combined",combined);
+        const bar=root.querySelector("[data-person-bar]");
+        bar.hidden=false;
+        const label=summary(state.selected);
+        bar.innerHTML=`<div class="pp-actions"><strong>Shopping for</strong>${button("switch",label+" ▾")}
+            ${button("manage","Manage people")}${combined?"":button("assign","Assign or copy rules")}</div>
+            ${combined?"<small>Combined active rules · Switch to one person to edit rules or health links.</small>":""}
+            ${state.conflicts.length?`<div class="pp-warning">Required and avoided · ${esc(state.conflicts.join(", "))}. Automatic picks blocked.</div>`:""}
+            ${incoming.length?`<details><summary>${incoming.length} shared with ${esc(label)}</summary>${incoming.map(r=>
+                `<div class="pp-actions"><strong>${esc(r.label)}</strong>${esc(r.category)} · ${esc(name(r.owner))} ${r.active?"":"(inactive)"}
+                ${(r.active?button("override","Make personal",r.id):"")+button("remove","Remove for me",r.id)}</div>`).join("")}</details>`:""}`;
+        for (const el of bar.querySelectorAll("[data-person=override],[data-person=remove]"))
+            el.dataset.owner=incoming.find(r=>r.id===el.dataset.id).owner;
+        const group=id=>state.merged.find(r=>r.sources[0].id===id);
+        return {combined,sharedCount:incoming.filter(row=>row.active).length,
+            inspect:id=>run(()=>inspect(id)),owners:id=>names(group(id).sources.map(s=>s.owner)),cell:id=>{
+            const row=state.records.find(r=>r.id===id && r.owner===state.single);
+            const text=combined?names(group(id).people):row?recipients(row):label;
+            return `<button type="button" class="pp-share" data-person="${combined?"inspect":"assign"}" data-id="${esc(id)}">${esc(text)}</button>`;
+        }};
+    }
+    window.personalProfiles={mount};
+    request(null,"?header=1").then(d=>{if (!revision) heading(d);}).catch(()=>{
+        const el=document.querySelector("[data-person-name]");
+        if (el) el.textContent="Unavailable";
+    });
+})();

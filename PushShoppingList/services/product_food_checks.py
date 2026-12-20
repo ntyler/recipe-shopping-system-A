@@ -108,6 +108,14 @@ def _nutrient(product, limit):
     return None, ""
 
 
+def conflicting_terms(rules):
+    # Required terms are alternatives. Only flag a hard contradiction when
+    # every way to satisfy the requirement is explicitly avoided.
+    avoid = {_words(t) for rule in rules.get("avoid", []) for t in rule["terms"]}
+    return [rule["label"] for rule in rules.get("require", [])
+            if rule["terms"] and all(_words(t) in avoid for t in rule["terms"])]
+
+
 def evaluate_product(product, rules):
     product = product if isinstance(product, dict) else {"name": str(product or "")}
     sources = [(source, text) for key, source in SOURCES.items() for text in _strings(product.get(key))]
@@ -175,6 +183,8 @@ def evaluate_product(product, rules):
                     source = source or "No match in available product information"
             result["checks"].append({"category": category, "label": label, "outcome": outcome,
                                      "term": term, "source": source})
+    for label in conflicting_terms(rules):
+        result["blocked_by"].append("Rule conflict · " + label)
     result["ok"] = not (result["missing_required"] or result["blocked_by"])
     result["needs_review"] = bool(not result["ok"] or result["review"] or result["insufficient"])
     return result

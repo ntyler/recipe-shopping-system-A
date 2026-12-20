@@ -121,7 +121,16 @@ def get_openai_client():
     return client
 
 
-def load_food_rules():
+class PersonalRules(dict):
+    """Only product-safe values serialize. A pinned list can have another scope."""
+
+    current_list = None
+
+
+def load_food_rules(*, people=None, list_id=None):
+    if people and not FOOD_RULES_FILE.exists():
+        from PushShoppingList.services.personal_profiles import Household
+        return Household(DEFAULT_FOOD_RULES).effective(people)
     if not FOOD_RULES_FILE.exists():
         return deepcopy_rules(DEFAULT_FOOD_RULES)
 
@@ -133,11 +142,23 @@ def load_food_rules():
     if not isinstance(data, dict):
         return deepcopy_rules(DEFAULT_FOOD_RULES)
 
+    if "_household" in data or people:
+        from PushShoppingList.services.personal_profiles import Household
+        household = Household(data)
+        result = PersonalRules(household.effective(people, list_id))
+        if not list_id and not people and "current" in household.state["lists"]:
+            result.current_list = PersonalRules(household.effective(list_id="current"))
+        return result
     rules = normalize_food_rules(data)
     if "_dietary" in data:
         from PushShoppingList.services.food_profiles_service import effective_rules
         return effective_rules(rules, data["_dietary"])
     return rules
+
+
+def shopping_rules():
+    rules = load_food_rules()
+    return getattr(rules, "current_list", None) or rules
 
 
 def save_food_rules(rules):
@@ -283,7 +304,7 @@ Output shape:
 
 
 def product_matches_food_rules(product, rules=None):
-    return evaluate_product(product, rules if rules is not None else load_food_rules())
+    return evaluate_product(product, rules if rules is not None else shopping_rules())
 
 
 def annotate_product_food_rules(product, rules=None):
@@ -295,7 +316,7 @@ def annotate_product_food_rules(product, rules=None):
 
 def shopping_item_food_rule_status(item_name, rules=None):
     text = str(item_name or "").lower()
-    rules = rules if rules is not None else load_food_rules()
+    rules = rules if rules is not None else shopping_rules()
     blocked_by, review = [], []
     for category in ("avoid", "review"):
         for rule in rules.get(category, []):

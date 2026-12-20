@@ -83,6 +83,7 @@ function dietaryDashboardModel(data) {
         const {signal} = listeners;
         const find = selector => root.querySelector(selector);
         const data = JSON.parse(document.getElementById("rulesEditorData").textContent);
+        const people=window.personalProfiles?.mount(root,data.personal);
         if (typeof createDietaryRuleTable!=="function" || typeof createDietaryDraft!=="function") return;
         if (tableDraft?.revision !== data.dietary.revision ||
             (!tableDraft.history.next("undo") && !tableDraft.history.next("redo"))) {
@@ -131,7 +132,7 @@ function dietaryDashboardModel(data) {
         const table = createDietaryRuleTable({
             root,list,draft,titles,more,render,refresh,placePopover,signal,focusRule,requestDelete,health
         });
-        const workspace=createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,tool,
+        const workspace=createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,tool,people,
             clear:()=>{healthView.filter.clear();Object.keys(filters).forEach(k=>filters[k]="");},
             model:()=>({rules,profiles,byId,changes})});
         const bar = find(".fd-draft"), message = bar.querySelector("[role=status]");
@@ -469,16 +470,20 @@ function dietaryDashboardModel(data) {
             busy = true;
             sync();
             try {
-                try {
-                    await postRulesChange(section,body);
-                } catch (error) {
-                    if (!error.checks?.length) throw error;
-                    if (!await approve(error.checks.map(describe))) {
-                        busy = false;
-                        return sync();
+                for (;;) {
+                    try {
+                        await postRulesChange(section,body);
+                        break;
+                    } catch (error) {
+                        const shared=error.checks?.shared, checks=shared || error.checks;
+                        const key=shared?"shared":"eligibility";
+                        if (!checks?.length || checks.every(c=>body.approvals[key]?.includes(c.id))) throw error;
+                        if (!await approve(checks.map(shared?c=>`${c.label} also affects ${c.people}.`:describe))) {
+                            busy = false;
+                            return sync();
+                        }
+                        body.approvals[key]=[...(body.approvals[key]||[]),...checks.map(c=>c.id)];
                     }
-                    body.approvals.eligibility.push(...error.checks.map(c=>c.id));
-                    await postRulesChange(section,body);
                 }
             } catch (error) {
                 busy = false;

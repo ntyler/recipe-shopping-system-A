@@ -451,6 +451,9 @@
         <div>
             <h2>Shopping Lists</h2>
             <p>Create, manage, and check off your active grocery list.</p>
+            {% if current_user and not is_guest_demo|default(false) %}
+            <button type="button" class="pp-trigger" data-person="lists" data-list-people>List participants</button>
+            {% endif %}
         </div>
         <div class="app-page-actions">
             <a class="app-page-primary-action" href="#recipeUrlsTextarea" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-nav-target="recipeUrlsTextarea">

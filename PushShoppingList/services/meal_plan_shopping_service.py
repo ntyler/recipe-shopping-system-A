@@ -17,6 +17,7 @@ from decimal import Decimal
 from PushShoppingList.services import durable_document_runtime_service as durable_runtime
 from PushShoppingList.services import meal_plan_service as plans
 from PushShoppingList.services import shopping_list_service as shopping
+from PushShoppingList.services import food_rules_service as food
 from PushShoppingList.services.ingredient_option_service import ingredient_name, resolve_ingredient_requirements
 from PushShoppingList.services.item_state_service import load_item_state
 from PushShoppingList.services.pantry_service import load_pantry_inventory, normalize_ingredient_name, pantry_item_lifecycle_status
@@ -193,10 +194,32 @@ def _source_requirements(kind, record, meals, state):
         "id": f"{kind}:{record['id']}", "kind": kind, "record_id": record["id"],
         "recipe_name": record["recipe_name"], "recipe_url": url,
         "servings": plans.servings_number(total), "meal_ids": sorted(meal["id"] for meal in meals),
+        "people": sorted({p["member_id"] for meal in meals for p in meal.get("member_portions") or []}),
         "date_from": min(meal["date"] for meal in meals), "date_to": max(meal["date"] for meal in meals),
         "items": [{"id": row["id"], "name": row["name"], "quantity": _quantity_sum(row["quantities"]),
                    "amount_unspecified": row["amount_unspecified"]} for row in rows.values()],
     }
+
+
+def _review_people(contributions):
+    from PushShoppingList.services.personal_profiles import Household
+    from PushShoppingList.services.food_profiles_service import read_document
+    document = read_document()
+    if "_household" not in document:
+        return []
+    household = Household(document)
+    messages = []
+    for source in contributions:
+        recipients = source.get("people") or household.expand(household.selection)
+        for pid in recipients:
+            if pid == household.planner_id:
+                pid = "me"
+            rules = household.effective([pid])
+            for item in source["items"]:
+                marker = food.shopping_item_food_rule_status(item["name"], rules)["marker"]
+                if marker:
+                    messages.append(f"{source['recipe_name']} · {household.names([pid])} · {item['name']} · {marker}")
+    return list(dict.fromkeys(messages))
 
 
 def review_meal_plan_shopping(selection):
@@ -235,7 +258,9 @@ def review_meal_plan_shopping(selection):
     if any(item["amount_unspecified"] for item in items):
         warnings.append("Some ingredients have no stated amount. Check these before shopping.")
     sources = [{key: value for key, value in source.items() if key != "items"} for source in contributions] + blocked_sources
-    token = _digest({"selection": normalized, "contributions": contributions, "items": items, "blockers": blockers})
+    warnings.extend(_review_people(contributions))
+    token = _digest({"selection": normalized, "contributions": contributions, "items": items,
+                     "blockers": blockers, "warnings": warnings})
     return {"ok": True, "selection": normalized, "review_token": token, "sources": sources, "items": items,
             "warnings": warnings, "blockers": blockers, "can_add": not blockers and bool(items),
             "lists": list_shopping_plans(), "_contributions": contributions}
@@ -251,7 +276,11 @@ def _positive_stock(value):
 def _list_detail(record):
     items = _aggregate(record.get("contributions", []))
     checked = record.get("checked", {})
+    rules = food.load_food_rules(list_id=record["id"])
     for item in items:
+        marker = food.shopping_item_food_rule_status(item["name"], rules)["marker"]
+        if marker:
+            item["rule_warning"] = marker
         item["checked"] = checked.get(item["id"]) is True
         item["pantry_matches"] = []
     return {"id": record["id"], "name": record["name"], "items": items, "item_count": len(items)}

@@ -47,6 +47,7 @@ from PushShoppingList.services.dietary_preferences import KINDS as DIETARY_KINDS
 from PushShoppingList.services.food_profiles_service import editor_context as food_editor_context
 from PushShoppingList.services.food_rules_service import load_food_rules
 from PushShoppingList.services.food_rules_service import shopping_item_food_rule_status
+from PushShoppingList.services.food_rules_service import shopping_rules
 from PushShoppingList.services.feedback_service import feedback_dashboard_for_user
 from PushShoppingList.services.guest_session_service import is_guest_session
 from PushShoppingList.services.cookbook_service import cookbook_view
@@ -631,6 +632,7 @@ def recipe_view_page(recipe_urls, requested_page, page_size=RECIPE_VIEW_PAGE_SIZ
 
 
 def shopping_views_context(recipe_page=None, recipe_batch_only=False):
+    list_rules = shopping_rules()
     items = [] if recipe_batch_only else load_items()
     item_state = load_item_state()
     store_settings = load_store_settings()
@@ -729,7 +731,7 @@ def shopping_views_context(recipe_page=None, recipe_batch_only=False):
         "is_section_header": is_section_header,
         "food_rule_status": lambda item_name: shopping_item_food_rule_status(
             item_name,
-            rules=recipe_context["food_rules"],
+            rules=list_rules,
         ),
     }
 
@@ -761,7 +763,7 @@ def store_options_context():
 
 def rules_context():
     store_settings = load_store_settings()
-    settings = food_editor_context() if active_user_id() else {"food_rules": load_food_rules()}
+    settings = food_editor_context(with_people=True) if active_user_id() else {"food_rules": load_food_rules()}
 
     return {
         "home_address": load_home_address(),
@@ -779,6 +781,9 @@ def pantry_context():
         include_detail_images=False,
     )
     pantry_items = pantry_items_for_view()
+    for item in pantry_items:
+        text = " ".join(str(item.get(k) or "") for k in ("ingredient_name", "product_name", "ingredients"))
+        item["restriction_marker"] = shopping_item_food_rule_status(text, recipe_context["food_rules"])["marker"]
     pantry_storage_locations = pantry_storage_location_options_for_view()
     pantry_receipt_review = hydrate_receipt_review_dates(session.get("pantry_receipt_review", {}))
     if pantry_receipt_review.get("candidates"):

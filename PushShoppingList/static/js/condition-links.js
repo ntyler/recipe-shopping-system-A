@@ -18,6 +18,8 @@ function createConditionLinks({draft,library,choices,dialog,find,page,error,titl
     signal.addEventListener("abort",cancel);
 
     function open(single,returnToLink,mode="") {
+        const combined=!!dialog.closest(".pp-combined");
+        const scopeName=dialog.closest(".dp-private")?.querySelector('[data-person="switch"]')?.textContent.replace(/ ▾$/,"");
         const state=draft.state(), scopeInfo=ruleScope(), filtered=new Set(scopeInfo.filtered);
         const existing=id=>state.conditions.filter(c=>c.links.some(l=>l.rule_id===id));
         const rows=Object.values(state.entries).filter(r=>!single || r.id===single);
@@ -38,6 +40,8 @@ function createConditionLinks({draft,library,choices,dialog,find,page,error,titl
         const choice=(key,label,n)=>`<option value="${key}" ${scope===key?"selected":""}>${label} (${n})</option>`;
         function start() {
             page(title,`<div class="al-panel">
+                ${scopeName?`<strong>Shopping for ${esc(scopeName)}</strong>`:""}
+                ${combined?"<p>Preview only. Switch to a single person to save private health links.</p>":""}
                 <p>${unified?"Check existing rules against the library. Review links, sources and proposed changes together before applying them to your private draft.":"Find possible reasons for your current rules across the active library. You can start without adding any conditions."}</p>
                 <label>Rules to check<select data-al-scope>
                     ${choice("unlinked","Unlinked rules",unlinked.length)}${choice("all","All rules",rows.length)}
@@ -326,12 +330,17 @@ function createConditionLinks({draft,library,choices,dialog,find,page,error,titl
             find('[data-al="expand"]').hidden=!details.length;
             find('[data-al="expand"]').textContent=details.every(el=>el.open)?"Collapse all":"Expand all";
             const n=changed().length;
-            submit.disabled=(!selected.size && !n) || !valid();
+            submit.disabled=combined || (!selected.size && !n) || !valid();
             submit.textContent="Review Selection ("+(selected.size+n)+")";
             find("[data-al-note]").textContent=[note,count(matches.filter(m=>!m.conflict).length,"possible link")+" in view",
                 count(selected.size,unified?"change":"link")+" selected in total",n?count(n,"preference")+" changed":"",
                 "Bulk selection skips partial and ambiguous matches."].filter(Boolean).join(" · ");
             if (!valid()) warn();
+            if (combined) {
+                submit.textContent="Preview only";
+                find("[data-al-note]").textContent="Combined review · Switch to a person to save changes.";
+                for (const el of dialog.querySelectorAll('.al-list input, [data-al="bulk"], [data-al="clear"], .al-list [data-al="preference"], .al-list [data-al="dismiss"]')) el.disabled=true;
+            }
         }
         function draw() {
             const select=find("[data-al-filter]");
@@ -405,6 +414,7 @@ function createConditionLinks({draft,library,choices,dialog,find,page,error,titl
             },show);
         }
         function confirm() {
+            if (combined) return;
             if (!valid()) return warn();
             const next=state.conditions.slice(), ids=new Set(), lines=[];
             for (const r of results) for (const m of r.matches) {

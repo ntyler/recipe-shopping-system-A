@@ -31,6 +31,9 @@ data-viewer-user-id="{{ family_members.viewer_user_id }}"
             </div>
         </div>
         <div class="family-members-header-actions">
+            {% if current_user and not is_guest_demo|default(false) %}
+            <button type="button" data-person="manage">Personal profiles</button>
+            {% endif %}
             <a href="{{ family_members.meal_planner_url }}" class="family-members-link">Meal Planner</a>
             <button type="button" data-family-add-bulk aria-controls="familyMemberBulk" aria-expanded="false">Add multiple people</button>
             <button type="button" class="family-members-primary" data-family-add

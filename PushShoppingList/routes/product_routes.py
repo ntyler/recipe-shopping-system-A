@@ -5,6 +5,7 @@ from flask import request
 
 from PushShoppingList.services.food_rules_service import annotate_product_food_rules
 from PushShoppingList.services.food_rules_service import load_food_rules
+from PushShoppingList.services.food_rules_service import shopping_rules
 from PushShoppingList.services.dietary_preferences import preview_dietary_rules
 from PushShoppingList.services.dietary_organizer import organize_rules
 from PushShoppingList.services.food_profiles_service import save_settings, ProfileError
@@ -31,6 +32,32 @@ from PushShoppingList.scripts.test_grab_aldi_eggs import test_grab_products
 product_bp = Blueprint("product_bp", __name__)
 
 
+@product_bp.route("/api/personal-profiles", methods=["GET", "POST"])
+def personal_profiles():
+    from PushShoppingList.services import personal_profiles as people
+    from PushShoppingList.services.storage_service import active_user_id
+    from PushShoppingList.services.meal_plan_shopping_service import list_shopping_plans
+    if not active_user_id() or request.args.get("viewer_user_id", active_user_id()) != active_user_id():
+        return jsonify(ok=False, error="Sign in to manage personal profiles."), 403
+    try:
+        if request.method == "POST":
+            result = people.handle(request.get_json(silent=True))
+        elif request.args.get("lists"):
+            result = {"plans": list_shopping_plans()}
+        else:
+            workspace = people.Household(people.profiles.read_document())
+            result = workspace.snapshot()
+            if request.args.get("header"):
+                result = {key: result[key] for key in ("revision", "people", "selected", "single", "lists")}
+    except ValueError as error:
+        return jsonify(ok=False, error=str(error)), getattr(error, "status", 400)
+    except (OSError, TimeoutError):
+        return jsonify(ok=False, error="Profile storage is unavailable. Reload before trying again."), 503
+    response = jsonify(ok=True, **result)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 def with_openai_usage_dashboard(result):
     if not isinstance(result, dict):
         return result
@@ -50,7 +77,7 @@ def api_products():
     ]
 
     return jsonify({
-        "food_rules": load_food_rules(),
+        "food_rules": shopping_rules(),
         "products": annotated_products,
     })
 

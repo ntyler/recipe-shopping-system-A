@@ -64,7 +64,7 @@ def effective_rules(rules, meta):
             for key in CATEGORIES}
 
 
-def _read():
+def read_document():
     try:
         data = json.loads(food.FOOD_RULES_FILE.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -72,6 +72,10 @@ def _read():
     except (OSError, ValueError):
         raise ProfileError("Couldn’t read your saved rules. No changes were made.", 409) from None
     check(isinstance(data, dict))
+    return data
+
+
+def unpack_document(data):
     rules = food.normalize_food_rules(data)
     if "_dietary" in data:
         meta = data["_dietary"]
@@ -84,8 +88,22 @@ def _read():
     return rules, {"revision": revision.hex, "profiles": [], "rows": rows}
 
 
-def editor_context():
-    rules, meta = _read()
+def _read():
+    data = read_document()
+    if "_household" in data:
+        from PushShoppingList.services.personal_profiles import Household
+        return Household(data).editor()
+    return unpack_document(data)
+
+
+def editor_context(*, with_people=False):
+    household = None
+    if with_people:
+        from PushShoppingList.services.personal_profiles import Household
+        household = Household(read_document())
+        rules, meta = household.editor()
+    else:
+        rules, meta = _read()
     _, guide_kinds = condition_library.records_with_guide_kinds()
     # The guide speaks in built-in roles. Prefer the original type's current label.
     defaults = {}
@@ -99,6 +117,7 @@ def editor_context():
         guidance_by_id[profile["id"]] = {"note": note, "url": url if url in SOURCES else "",
                                          "publisher": SOURCES.get(url, "")}
     return {"food_rules": rules, "dietary": meta, "active_rules": active_ids(meta),
+            **({"personal": household.snapshot()} if household else {}),
             "profile_guidance": guidance_by_id, "rule_origins": ORIGINS,
             "condition_kinds": list(guide_kinds), "condition_kind_defaults": defaults}
 
@@ -363,13 +382,24 @@ def save_settings(incoming, metadata=None, approvals=None):
     if metadata is not None and not active_user_id():
         raise ProfileError("Sign in to save dietary profiles.", 403)
     with workspace_write_lock("food-rules", timeout_seconds=5):
-        old_rules, old = _read()
+        data = read_document()
+        household = None
+        if "_household" in data:
+            from PushShoppingList.services.personal_profiles import Household
+            household = Household(data)
+            if not household.single or metadata is None:
+                raise ProfileError("Choose one person in Rules & Automation before editing.", 409)
+            old_rules, old = household.editor()
+        else:
+            old_rules, old = unpack_document(data)
         if metadata is None:
             rules, meta = _legacy_update(incoming, old_rules, old)
         else:
             check(all(key in incoming for key in CATEGORIES))
             rules = food.normalize_food_rules(incoming)
             meta = _validate(rules, metadata, old_rules, old, approvals if approvals is not None else {})
+        if household:
+            return household.save_editor(rules, meta, approvals or {})
         meta["revision"] = uuid4().hex
         atomic_write_json(food.FOOD_RULES_FILE, {**rules, "_dietary": meta})
     return effective_rules(rules, meta)
