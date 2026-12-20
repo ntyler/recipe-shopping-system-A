@@ -2,13 +2,13 @@
 function createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,model,tool,clear}) {
     const find=q=>root.querySelector(q), esc=escapeHtml, attr=escapeAttribute;
     const {library,choices,insights}=health;
-    const tabs=find(".fr-tabs"), add=find("#frNew"), pageSize=5;
+    const tabs=find(".fr-tabs"), add=find("#frNew");
     const input=find("[data-filter=search]");
     const storedKey="pantry.ruleLayout";
     const check='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>';
     const arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
     const plural=(n,label)=>n+" "+label+(n===1?"":"s");
-    let compact=true, first=0, tab="all", editor, visible=[], busy=false;
+    let compact=true, tab="all", editor, busy=false;
     try {compact=sessionStorage.getItem(storedKey)!=="table";} catch {}
     function layout(value) {
         close();
@@ -32,7 +32,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             (!health.hidden?Number(!!suggestions(b).length)-Number(!!suggestions(a).length):0) ||
             a.label.localeCompare(b.label));
     }
-    function reset() {tab="all";first=0;}
+    function reset() {tab="all";}
     function why(r) {
         const f=insights.facts(r), n=suggestions(r).length;
         if (f.linked) return `<span class="fr-linked">${esc(r.conditions.map(c=>c.name+(c.archived?" (archived)":"")).join(", "))}</span>
@@ -58,7 +58,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             </div>
         </section>`;
     }
-    function draw(items,reveal,added) {
+    function draw(items) {
         close();
         const {rules,profiles}=model();
         if (health.hidden) tab="all";
@@ -72,26 +72,17 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         find("[data-fr=review]").hidden=health.hidden;
         find("[data-fr=review]").disabled=!rules.length;
         find("[data-fr=profiles]").disabled=health.hidden && draft.state().profiles.some(health.sensitive);
-        visible=items;
-        const idx=items.findIndex(r=>r.id===reveal);
-        if (idx>=0) first=Math.floor(idx/pageSize)*pageSize;
-        else if (added || first>=items.length) first=0;
-        const rows=items.slice(first,first+pageSize);
         list.className="fd-list fr-list";
         const empty=filters.search || filters.type || filters.profile?"No matching rules. Clear filters to see more.":
             {possible:"No suggestions to review.",linked:"No conditions linked. Choose Add reason on a rule to link one.",
             preference:"No personal preferences selected. Choose Add reason to set one.",all:"Choose Add rule to get started."}[tab];
         list.innerHTML=`<div class="fr-cols fr-head"><span>Food restriction</span><span>Rule type</span><span>Dietary profile</span>
             ${health.hidden?"":"<span>Reason</span>"}<span>Applies</span></div>`+
-            (rows.map(markup).join("") || `<div class="fd-empty">${empty}</div>`);
-        find(".fr-range").textContent=items.length?(first+1)+"–"+(first+rows.length)+" of "+plural(items.length,"rule"):"0 rules";
-        find("[data-fr=prev]").disabled=first===0;
-        find("[data-fr=next]").disabled=first+pageSize>=items.length;
+            (items.map(markup).join("") || `<div class="fd-empty">${empty}</div>`);
+        find(".fr-range").textContent=items.length===rules.length
+            ? plural(rules.length,"rule") : items.length+" of "+plural(rules.length,"rule");
     }
     function reveal(id) {
-        const index=visible.findIndex(r=>r.id===id);
-        if (index<0) return;
-        if (index<first || index>=first+pageSize) {first=Math.floor(index/pageSize)*pageSize;render();}
         const row=list.querySelector(`[data-fr-id="${id}"] .fr-name`);
         row?.focus({preventScroll:true});
         row?.scrollIntoView({block:"nearest"});
@@ -353,19 +344,16 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         if (action==="profiles") return tool(b,"profiles");
         if (action==="conditions") return health.manage();
         if (action==="privacy") return find("[data-hc=privacy]").click();
-        if (action==="tab") {tab=b.dataset.view;first=0;}
+        if (action==="tab") tab=b.dataset.view;
         if (action==="compact" || action==="bulk") {
             reset();clear();layout(action==="compact");
         }
-        if (action==="prev") first=Math.max(0,first-pageSize);
-        if (action==="next") first+=pageSize;
         render();
         if (action==="compact" || action==="bulk") find(compact?"[data-fr=bulk]":"[data-fr=compact]").focus({preventScroll:true});
         if (action==="tab") tabs.querySelector("[aria-pressed=true]").focus({preventScroll:true});
-        if (action==="prev" || action==="next") list.scrollIntoView({block:"nearest"});
     },{signal});
     window.addEventListener("beforeunload",e=>{
         if (editor?.dirty) {e.preventDefault();e.returnValue=true;}
     },{signal});
-    return {layout,reset,filter,draw,reveal,firstPage(){first=0;},get compact(){return compact;}};
+    return {layout,reset,filter,draw,reveal,get compact(){return compact;}};
 }

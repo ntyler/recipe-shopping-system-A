@@ -62,8 +62,7 @@
         stroke-linejoin: round;
         flex: none;
     }
-    & .fr-options button { min-height: 31px; font-weight: 500; padding-inline: 7px; }
-    & .fr-options button:not(:has(svg)) { color: var(--app-muted); border-color: transparent; }
+    & .fr-options button { min-height: 31px; font-weight: 500; padding-inline: 7px; color: var(--app-muted); border-color: transparent; }
     & .fr-actions .fr-ai, & .fr-pills button[aria-pressed=true] {
         border-color: var(--app-primary);
         color: var(--fr-accent);
@@ -221,7 +220,6 @@
         & .fr-tabs { width: 100%; justify-content: space-between; gap: 4px; }
         & .fr-tabs button { flex-direction: column; padding: 6px 0; font-size: 12px; gap: 3px; }
         & .fr-footer .fr-options { width: 100%; }
-        & .fr-footer [data-fr=prev] { margin-left: auto; }
         & .fr-summary { font-size: 12px; }
         & .fr-edit :is(input:not([type=checkbox]),select,textarea), & .fd-filters :is(input,select) { font-size: 16px; min-height: 42px; }
     }
@@ -231,7 +229,6 @@
         & .fr-tabs, & .fr-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100%; }
         & .fr-options button { padding-inline: 2px; }
         & .fr-tabs button { flex-direction: row; padding-block: 4px; }
-        & .fr-footer [data-fr=prev] { margin: 0; }
         & .fd-filters select, & .fr-fields > label { grid-column: 1/-1; }
         & .fr-row, &.hc-hidden .fr-row {
             grid-template-areas: "name name" "owner owner" "type when" "reason reason";
@@ -246,5 +243,4 @@
 }
 @media (pointer: coarse) {
     #rulesCard .dp-private.fr-compact :is(.fr-options,.fr-actions,.fr-pills,.fr-row) button { min-height: 44px; }
-    #rulesCard .dp-private.fr-compact .fr-options button:has(svg) { min-width: 44px; }
 }

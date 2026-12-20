@@ -360,7 +360,7 @@ function dietaryDashboardModel(data) {
             find(".fd-tools [data-hc=auto]").hidden = health.hidden;
             find("[data-clear]").disabled = !filtering;
             if (workspace.compact) {
-                workspace.draw(filtered,revealId,expandDrafts);
+                workspace.draw(filtered);
                 return;
             }
             list.className = "fd-list fd-table"+({profiles:" dp-by-profile",conditions:" dp-by-condition",types:" dp-by-type"}[view] || "");
@@ -665,7 +665,6 @@ function dietaryDashboardModel(data) {
         },{signal});
         for (const input of inputs) input.addEventListener(input.type==="search"?"input":"change",()=>{
             filters[input.dataset.filter]=input.value;
-            workspace.firstPage();
             searchClosed.clear();
             render(null,true);
         },{signal});
