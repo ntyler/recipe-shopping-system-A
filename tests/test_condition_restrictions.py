@@ -117,6 +117,34 @@ def test_preview_without_administrator_reviews(admin):
     assert admin.post(POST, json=start).status_code == 400
 
 
+@pytest.mark.parametrize("action,closed", [("kept", "saved"), ("unsupported", "dismissed"), ("duplicate", "dismissed")])
+def test_ai_decisions_survive_identical_source_review(admin, article, action, closed):
+    assert run(admin, "food_missing")["suggestions"] == 2
+    _, overrides, categories, kinds, data = library._read(with_food=True)
+    item = next(iter(data["proposals"].values()))
+    decision = dict(action=action, reason="Reviewed the source and the existing links.")
+    item.update(closed=closed, closed_by="user-a", closed_at=food.now(), ai_resolution=decision)
+    library._write(overrides, categories, kinds, data)
+    assert run(admin, "food_missing", skip_recent=False)["suggestions"] == 1
+    view = get(admin)
+    assert len(view["queue"]) == 1 and view["queue"][0]["name"] != item["name"]
+    assert next(p for p in view["history"] if p["id"] == item["id"])["ai_resolution"] == decision
+    assert not public(admin)
+
+
+@pytest.mark.parametrize("change", [
+    {"condition": "hc002"}, {"source_hash": "v2"}, {"type": "Limit"}, {"verdict": food.WAITING},
+    {"passage": "New evidence"}, {"guidance": {"passage": "New guidance"}},
+    {"conflict_evidence": {"passage": "New conflicting evidence"}}, {"target": "Nutrient"},
+])
+def test_ai_decision_does_not_hide_revised_evidence(change):
+    proposal = dict(name="sample grain", condition=CID, type="Avoid", target="Ingredient",
+                    verdict=food.MISSING, passage=SENTENCE, source_hash="v1", topic="current", url="article")
+    prior = dict(proposal, closed="saved", ai_resolution=dict(action="kept"))
+    assert food.already_reviewed(prior, dict(proposal, name="Sample grains"))
+    assert not food.already_reviewed(prior, dict(proposal, **change))
+
+
 def test_approval_and_invalidation(admin, article, monkeypatch):
     before = library.records()
     assert run(admin, "food_missing")["suggestions"] == 2

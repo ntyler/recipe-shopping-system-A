@@ -526,9 +526,12 @@ def store_results(task, row, page, output, model, actor, *, sent=None):
         index = ingredients.index(actor) if match else {}
         matches = 0
         proposals = food.setdefault("proposals", {})
-        declined = {(p["url"], p["source_hash"], library.key(p["name"]), p["type"]) for p in proposals.values()
-                    if p["condition"] == cid and p["topic"] == foods.topic(row) and p.get("closed") == "dismissed"}
-        items = [p for p in items if (p["url"], p["source_hash"], library.key(p["name"]), p["type"]) not in declined]
+        decided = [p for p in proposals.values() if p["condition"] == cid and p["topic"] == foods.topic(row)
+                   and p.get("closed") in ("dismissed", "saved")]
+        declined = {(p["url"], p["source_hash"], library.key(p["name"]), p["type"]) for p in decided
+                    if p["closed"] == "dismissed" and not p.get("ai_resolution")}
+        items = [p for p in items if (p["url"], p["source_hash"], library.key(p["name"]), p["type"]) not in declined
+                 and not any(foods.already_reviewed(old, p) for old in decided)]
         for old in proposals.values():
             if (old["condition"] == cid and old["url"] == url and not old.get("closed")
                     and (model or not old.get("model")) and library.key(old["name"]) not in excluded

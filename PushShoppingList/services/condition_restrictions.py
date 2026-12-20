@@ -209,6 +209,22 @@ def _conflict(group):
         p["type"] for p in group if p["verdict"] == WAITING and p["type"] in TYPES}) > 1
 
 
+def already_reviewed(previous, candidate):
+    """An admin-only decision settles the same proposal, never stronger or changed evidence."""
+    if not previous.get("ai_resolution") or previous.get("closed") not in ("dismissed", "saved"):
+        return False
+    if not condition_food_terms.equivalent(previous["name"], candidate["name"]):
+        return False
+    if any(previous.get(key) != candidate.get(key) for key in (
+            "condition", "topic", "type", "target", "verdict", "url", "source_hash", "passage")):
+        return False
+    for field in ("guidance", "conflict_evidence"):
+        before, after = previous.get(field) or {}, candidate.get(field) or {}
+        if any(before.get(k) != after.get(k) for k in ("url", "source_hash", "passage")):
+            return False
+    return True
+
+
 def _status(row, link, definition, sources, group):
     from PushShoppingList.services.condition_dietary_evidence import TARGETS
     if _conflict(group):
@@ -282,7 +298,8 @@ def catalog(rows, food, actor=None):
             if actor and p["closed"] in ("saved", "dismissed") and (
                     p["closed"] == "saved" or p.get("closed_by", p.get("draft_by", actor)) == actor):
                 history.append({k: p[k] for k in ("id", "condition", "name", "type", "target", "explanation",
-                                "url", "title", "publisher", "passage", "pid", "citations", "guidance", "closed", "closed_at") if k in p})
+                                "url", "title", "publisher", "passage", "pid", "citations", "guidance",
+                                "closed", "closed_at", "ai_resolution") if k in p})
             continue
         if p.get("draft_by") and p["draft_by"] != actor:
             continue

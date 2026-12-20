@@ -539,6 +539,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         all:["All open",p=>!p.closed],
         ai:["General AI suggestions",p=>p.general && !p.closed],
         aiSaved:["AI approval history",p=>p.general && p.closed==="saved" && p.ai_approved],
+        reviewed:["AI review decisions",p=>p.closed && p.ai_resolution],
         linked:["Already linked",p=>p.closed==="linked"],
         ready:["Ready to approve",p=>p.eligible],
         found:["Found evidence awaiting approval",p=>p.eligible && p.citations?.length && p.current?.evidence_state==="found"],
@@ -571,7 +572,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         return `<button type="button" data-act="${action}" ${primary?'class="hc-primary"':""}
             ${reason?`disabled title="${attr(reason)}" aria-description="${attr(reason)}"`:""}>${esc(label)}</button>`;
     }
-    function aiProposal(p,reason) {
+    function aiProposal(p,reason,original=false) {
         const check=p.ai_check, revision=check?.revision, second=p.revision_check;
         const correction=second?.revision || revision || p;
         const pendingDecision=second && second.decision!=="Endorse";
@@ -585,7 +586,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 <p>${esc(saved.explanation)}</p><small>${esc(linkStatus(saved))}. No action needed on this suggestion.</small></div>
                 <details><summary>Original AI suggestion · Not applied</summary>`:""}
             <div class="hc-food-heading"><strong>${esc(p.name)} · ${esc(label(p.type))}</strong>
-                <span>${p.kept_correction?"Admin correction · Unverified":p.ai_approved?aiLabel:"General AI · Unverified"}${p.closed==="saved"?" · Saved":p.closed==="dismissed"?" · Dismissed":""}</span></div>
+                <span>${p.kept_correction?"Admin correction · Unverified":p.ai_approved?aiLabel:"General AI · Unverified"}${original?"":p.closed==="saved"?" · Saved":p.closed==="dismissed"?" · Dismissed":""}</span></div>
             <small>${esc(p.target)} · ${p.edited_from?"Administrator correction":esc(p.model)}</small><p>${esc(p.explanation)}</p>
             ${p.kept_correction?`<p>You kept your correction. No further action is needed.</p>
                 <details><summary>AI review history · Changes not applied</summary>`:""}
@@ -628,9 +629,23 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         </article>`;
     }
     function proposal(p) {
+        if (p.closed && p.ai_resolution) {
+            const decision=p.ai_resolution, kept=decision.action==="kept";
+            const status=kept?"Saved · Unverified · Admin only":
+                decision.action==="duplicate"?"Dismissed · Duplicate":"Dismissed · Unsupported";
+            const original=originalProposal(p,true);
+            return `<article data-ai-resolution="${attr(decision.action)}">
+                <div class="hc-food-heading"><strong>${esc(p.name)} · ${esc(label(kept?decision.type:p.type))}</strong>
+                    <span>${status}</span></div>
+                <p>${esc(decision.reason)}</p>
+                <details><summary>Original suggestion</summary>${original}</details></article>`;
+        }
+        return originalProposal(p,false);
+    }
+    function originalProposal(p,original) {
         const reason=p.blocked_reason || (locked()?lockedMessage:"");
-        if(p.general) return aiProposal(p,reason);
-        const status=p.closed?(p.closed==="saved"?"Approved and saved":"Dismissed"):
+        if(p.general) return aiProposal(p,reason,original);
+        const status=original?"Original proposal":p.closed?(p.closed==="saved"?"Approved and saved":"Dismissed"):
             p.preserved?"Already saved":p.duplicate?"Duplicate":p.eligible?
             (p.approved_draft?"Approved draft":p.draft?"Draft · Ready to approve":"Ready to approve"):
             (p.draft?"Draft · ":"")+p.status;
@@ -644,7 +659,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             ${p.original && p.original.explanation!==p.explanation?`<small>Previous evidence · ${esc(p.original.explanation)}</small>`:""}
             </details>`;
         const info=`<div class="hc-food-heading"><strong>${esc(p.name)} · ${esc(label(p.type))}</strong>
-            <span data-ready="${!!(p.eligible || p.closed==="saved")}">${esc(status)}</span></div>
+            <span data-ready="${!!(p.eligible || (!original && p.closed==="saved"))}">${esc(status)}</span></div>
             <small>${esc(p.target || "Ingredient")}${p.basis && !p.review_option?" · "+esc(p.basis):""} · ${esc(p.publisher)} · ${esc(p.pid)}</small>`;
         if(p.closed) return `<article>${info}<p>${esc(p.explanation)}</p>${evidence}</article>`;
         return `<article data-food-proposal="${attr(p.id)}">
@@ -762,7 +777,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             flags?`${flags} can change to Individual consideration. This flags foods for discussion without excluding them.${gaps?` ${gaps} more ${gaps===1?"needs":"need"} stronger evidence.`:""}`:
             items.some(p=>p.can_resolve)?"The saved passages were checked. Find stronger evidence, edit the suggestion or dismiss it.":
             "Check the reason on each card. Dismissing a suggestion leaves saved restrictions unchanged.";
-        const history=["saved","dismissed","aiSaved","linked"].includes(filter);
+        const history=["saved","dismissed","aiSaved","linked","reviewed"].includes(filter);
         const buttons=Object.entries(actions).map(([key,[label,test,empty]])=>{
             const n=items.filter(test).length;
             if(!n) return "";
@@ -815,7 +830,10 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             <div data-food-message role="status" aria-live="polite">${esc(message)}</div>
             ${!ready && !history && open.some(filters.ready[1])?button("ready",`Show Ready to Approve (${open.filter(filters.ready[1]).length})`):""}
             ${(filter==="all" || message) && filter!=="issues" && open.some(filters.issues[1])?button("issues",`View Remaining Issues (${open.filter(filters.issues[1]).length})`):""}
-            ${items.length?"":"<p>No food restriction suggestions or drafts in this view.</p>"}
+            ${!open.length && filter==="all" && all.some(filters.reviewed[1])?
+                `<p>All food restriction suggestions have been reviewed. Saved AI decisions remain unverified in the admin library.</p>
+                ${button("reviewed","View AI review decisions")}`:
+                items.length?"":"<p>No food restriction suggestions or drafts in this view.</p>"}
             ${[...groups].map(([cid,rows])=>`<details data-food-group="${attr(cid)}" ${collapsed.has(cid)?"":"open"}>
                 <summary>${esc(data.records.find(row=>row.id===cid)?.name || "Inactive condition")} (${rows.length})</summary>
                 ${rows.map(proposal).join("")}</details>`).join("")}`;
@@ -858,7 +876,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             (prior?.querySelector('[data-act="related_evidence"]') || list.querySelector("[data-food-filter]")).focus();
             return;
         }
-        if(["issues","ready","flags","individual","ai"].includes(action)) { filter=action; collapsed.clear(); drawQueue(); queue.scrollTop=0; return; }
+        if(["issues","ready","flags","individual","ai","reviewed"].includes(action)) { filter=action; collapsed.clear(); drawQueue(); queue.scrollTop=0; return; }
         const attaching=action==="attach_all";
         const checked=attaching && new Set([...list.querySelectorAll("[data-attach-id]:checked")].map(el=>el.dataset.attachId));
         if(attaching && (locked() || data.food.revision!==b.closest("[data-attach-confirm]").dataset.attachConfirm)) {

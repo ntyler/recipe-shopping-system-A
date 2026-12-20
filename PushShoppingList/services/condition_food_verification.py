@@ -311,7 +311,10 @@ def _save(task, row, actor, articles, found, fingerprint, report, previews):
                         and foods._current(row, previous, definition, sources)):
                     continue
             prior = [p for p in proposals.values() if p["condition"] == cid and terms.equivalent(p["name"], item["name"])]
-            if any(p.get("closed") == "dismissed" and p["type"] == item["type"] and p["topic"] == item["topic"]
+            if any(foods.already_reviewed(p, item) for p in prior):
+                continue
+            if any(p.get("closed") == "dismissed" and not p.get("ai_resolution")
+                   and p["type"] == item["type"] and p["topic"] == item["topic"]
                    and p["passage"] == item["passage"] and p.get("guidance", {}).get("passage") ==
                    item.get("guidance", {}).get("passage") for p in prior):
                 continue
