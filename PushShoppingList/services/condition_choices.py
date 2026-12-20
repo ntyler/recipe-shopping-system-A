@@ -42,14 +42,14 @@ SCHEMA = ai._object(findings=dict(type="array", maxItems=20, items=ai._object(
     topic=ai.STRING, passage=ai.STRING, food=ai.STRING, terms=dict(type="array", items=ai.STRING, maxItems=5))))
 
 
-def _topics(rows, ids, published):
+def _topics(rows, ids, published, *, per_condition=None):
     """Send only public names and current article excerpts. Never send account settings."""
     topics, citations = {}, {}
     with reviews.database() as db:
         for cid in ids:
             row = rows[cid]
             texts = {}
-            remaining = 22000 // len(ids)
+            remaining = per_condition or 22000 // len(ids)
             for ref in combined.assess(db, row)["sources"]:
                 if (ref["state"] != "current" or ref["truncated"]
                         or ref["coverage"]["status"] not in ("full", "contributing")):
@@ -65,6 +65,8 @@ def _topics(rows, ids, published):
                     texts[key] = text
                     remaining -= len(text)
                     citations[cid, key] = dict(url=library._url(p["url"]), text=text, passage=pid)
+                    if per_condition:
+                        citations[cid, key].update(title=ref.get("title", ""), source_hash=ref["source_hash"])
             if texts:
                 topics[cid] = dict(condition=row["name"], passages=texts,
                                    published=[d["name"] for d in published.get(cid, [])])

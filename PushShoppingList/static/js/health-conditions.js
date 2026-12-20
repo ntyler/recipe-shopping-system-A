@@ -3,7 +3,7 @@ function healthRuleLink(rule_id, source="manual", reason="", reference="") {
     return {rule_id,source,reason,reference,confirmed:true};
 }
 
-function createHealthConditions({root,draft,data,signal,healthView,render,onPrivacy,showRules,titles,askCondition}) {
+function createHealthConditions({root,draft,data,signal,healthView,render,onPrivacy,showRules,titles,askCondition,ruleScope}) {
     const esc=escapeHtml, attr=escapeAttribute;
     const dialog=root.querySelector(".hc-dialog");
     const find=selector=>dialog.querySelector(selector);
@@ -22,7 +22,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         sodium:{title:"FDA · Sodium in Your Diet",url:"https://www.fda.gov/food/nutrition-education-resources-materials/sodium-your-diet"}
     };
     const filter=healthView.filter;
-    const source={manual:"Manually linked",ai:"AI suggestion",guidance:"Built-in guidance"};
+    const source={manual:"Manually linked",ai:"AI suggestion",guidance:"Built-in guidance",library:"Library match"};
     const uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
     const normalize=s=>s.trim().replace(/\s+/g," ").replaceAll("’","'").toLowerCase();
     const nameOf=c=>c.name+(c.archived?" · Archived":"");
@@ -42,6 +42,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     const expandedLinks=new Set();
     const choices=createConditionChoices({library,conditions,entries,uid,admin,dialog,find,page,commit,button,
         titles,signal,profiles:()=>draft.state().profiles,error});
+    const autoLinks=createConditionLinks({draft,library,choices,dialog,find,page,error,titles,signal,ruleScope,commit,render});
     let ready=false;
     function managerLabel() {
         const count=conditions().length;
@@ -129,8 +130,8 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     function error(text) {
         find("[role=alert]").textContent=text;
     }
-    function commit(next,title,rid,additions) {
-        draft.setConditions(next,title,additions);
+    function commit(next,title,rid,additions,decisions) {
+        draft.setConditions(next,title,additions,decisions);
         dialog.close();
         render(null,!!additions?.length);
         const trigger=rid && root.querySelector(`tr[data-rid="${rid}"] [data-hc=link]`);
@@ -226,7 +227,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                 if (input.dataset.master || c?.master_id) next.master_id=input.dataset.master;
                 if (next.master_id!==c?.master_id) {
                     delete next.library_version;
-                    next.links=links.map(({library,...l})=>l);
+                    next.links=links.map(({library,match,ticket,reviewed_at,...l})=>match?healthRuleLink(l.rule_id):l);
                 }
                 const additions=[];
                 for (const box of all("[data-recommend]:checked")) {
@@ -240,7 +241,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                     const id=existing?.id || uid();
                     if (!existing) additions.push({id,origin:"guidance",independent:true,label:rec.name,terms:rec.terms.join(", "),key});
                     const prior=next.links.find(l=>l.rule_id===id);
-                    if (prior) next.links[next.links.indexOf(prior)]={...prior,library:rec};
+                    if (prior) next.links[next.links.indexOf(prior)]=choices.attach(prior,rec);
                     else next.links.push({...healthRuleLink(id,"guidance"),library:rec});
                 }
                 if (additions.length && !window.confirm("Add these rules to your private draft? After saving, Avoid excludes matches and Review flags them.\n"+
@@ -335,7 +336,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         }
         const personal=conditions().filter(c=>!c.archived || links.has(c.id));
         page("Link Health Conditions",`<strong>${esc(label(entries()[rid]))}</strong><p>${help} Select any that apply or leave all unchecked.</p>
-            <div class="hc-line">${button("create-linked","＋ New Health Condition",rid)}${button("clear","Clear all")}</div>
+            <div class="hc-line">${button("auto","✧ Find Matching Health Conditions",rid)}${button("create-linked","＋ New Health Condition",rid)}${button("clear","Clear all")}</div>
             ${search("conditions, aliases or foods")}
             ${personal.length?"<strong>My Health Conditions</strong>":""}
             ${personal.map(c=>{
@@ -345,6 +346,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                         <label>Why this rule? (optional)<input maxlength="240" data-reason value="${attr(link?.reason||"")}"></label>
                         <label>Background reading (optional)<select data-ref>${options(refOptions,link?.reference)}</select></label>
                         <p>${source[link?.source || "manual"]} · For personal reference only</p>
+                        ${link?.match?choices.context(link):""}
                     </div></section>`;
             }).join("")}
             <strong>Browse Health Conditions</strong>
@@ -375,7 +377,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
                 const ref=panel.querySelector("[data-ref]").value;
                 if (old && old.reason===reason && old.reference===ref) return c;
                 const link=healthRuleLink(rid,"manual",reason,ref);
-                return {...c,links:old?c.links.map(l=>l===old?{...old,...link}:l):[...c.links,link]};
+                return {...c,links:old?c.links.map(l=>l===old?{...old,reason,reference}:l):[...c.links,link]};
             });
             for (const box of all("[data-link-library] input:checked")) {
                 const row=library.get(box.value);
@@ -439,6 +441,14 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             case "close": return dialog.close();
             case "manage": return manage();
             case "browse": return choices.open();
+            case "auto": {
+                if (healthView.hidden) return;
+                const form=b.closest("form");
+                return autoLinks.open(b.dataset.cid,form && b.dataset.cid?()=>{
+                    dialog.replaceChildren(form);
+                    b.focus();
+                }:null);
+            }
             case "recommendations": return choices.open(c);
             case "more": {
                 const id=b.closest("tr").dataset.rid;
@@ -544,7 +554,10 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             const links=c.links.filter(l=>!merged.has(l.rule_id));
             for (const l of c.links) {
                 const id=merged.get(l.rule_id);
-                if (id && !links.some(link=>link.rule_id===id)) links.push({...l,rule_id:id});
+                if (id && !links.some(link=>link.rule_id===id)) {
+                    // A signed source match belongs only to the original rule.
+                    links.push(l.match?healthRuleLink(id,"manual",l.reason,l.reference):{...l,rule_id:id});
+                }
             }
             return {...c,links};
         });
@@ -625,6 +638,6 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             } finally { if (pending===controller) pending=null; }
         });
     }
-    return {index,cell,matches,details,description,assign,visibleProfiles,sensitive,manage,suggest,
+    return {index,cell,matches,details,description,assign,visibleProfiles,sensitive,manage,suggest,autoLink:autoLinks.open,
         picker,attachPickers,readPicker,withSuggestions,remap,get hidden(){return healthView.hidden;}};
 }

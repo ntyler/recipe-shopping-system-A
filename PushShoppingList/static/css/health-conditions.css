@@ -1,6 +1,6 @@
 /* Private rule context shares the dashboard's existing container and theme. */
 #rulesCard .hc-hidden .hc-intro { display: none; }
-#rulesCard .hc-dialog:has(.hc-nav,.hc-preview,[data-link-library]) {
+#rulesCard .hc-dialog:has(.hc-nav,.hc-preview,[data-link-library],.al-list) {
     width: min(930px,calc(100vw - 24px));
 }
 #rulesCard .hc-dialog:has(.hc-chooser) form { height: min(86dvh,850px); max-height: none; }
@@ -18,6 +18,48 @@
     align-items: center;
 }
 #rulesCard .hc-dialog .hc-nav [data-hc=new] { margin-left: auto; }
+#rulesCard .hc-dialog .al-panel,
+#rulesCard .hc-dialog .al-list,
+#rulesCard .hc-dialog .al-options { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
+#rulesCard .hc-dialog .al-picks:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr));
+    max-height: 35dvh;
+    overflow-y: auto;
+}
+#rulesCard .hc-dialog .al-list section {
+    grid-template-columns: minmax(0,1fr) minmax(0,2fr);
+    align-items: start;
+    gap: 12px;
+}
+#rulesCard .hc-dialog .al-panel :is(.al-bar,.al-actions):not([hidden]) {
+    display: flex;
+    gap: 7px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+#rulesCard .hc-dialog .al-panel select[data-al-filter] { flex: 1 1 185px; width: auto; }
+#rulesCard .hc-dialog .al-panel :is(.al-rule p,small,[data-al-note],.al-detail) { font-size: 13px; color: var(--app-muted); }
+#rulesCard .hc-dialog .al-panel .al-rule p { margin-top: 5px; }
+#rulesCard .hc-dialog .al-detail { margin-left: 27px; }
+#rulesCard .hc-dialog .al-detail summary { cursor: pointer; margin-top: 4px; }
+#rulesCard .hc-dialog .al-detail details p { margin-block: 6px; }
+#rulesCard .hc-dialog .al-panel .al-actions:empty { display: none; }
+#rulesCard .hc-dialog .al-panel .al-actions button { padding: 4px 8px; min-height: 30px; font-size: 12px; }
+#rulesCard .hc-dialog :is(.al-verified,.al-detail summary,[data-al=ai],[data-hc=auto]) { color: var(--app-primary-hover); }
+#rulesCard .hc-dialog :is(.al-ai,.al-passage,.al-conflict) { color: var(--app-warning,#d39824); }
+#rulesCard .hc-dialog .al-match:has(:checked) { border-left: 3px solid var(--app-primary); padding-left: 8px; }
+#rulesCard .hc-dialog .al-panel .hc-line { flex-wrap: wrap; }
+@container (max-width: 900px) {
+    #rulesCard .fd-heading .fd-tools [data-profiles] { grid-column: 1/-1; }
+}
+@media (max-width: 660px) {
+    #rulesCard .hc-dialog .al-list section { grid-template-columns: minmax(0,1fr); gap: 5px; }
+    #rulesCard .hc-dialog:has(.al-panel) form { max-height: 92dvh; }
+    #rulesCard .hc-dialog:has(.al-panel) footer .fd-actions { width: 100%; }
+    #rulesCard .hc-dialog:has(.al-panel) footer .fd-actions button { flex: 1 0 auto; }
+    #rulesCard .hc-dialog .al-panel .al-bar button { flex: 1 0 auto; padding-inline: 7px; }
+}
 #rulesCard .hc-dialog .hc-nav [aria-pressed=true] {
     border-color: var(--app-primary);
     background: var(--app-primary-soft);

@@ -101,6 +101,7 @@ function dietaryDashboardModel(data) {
             conflict:r=>r.conflict.length, duplicate:r=>r.duplicate.length
         };
         const health = createHealthConditions({root,draft,data,signal,healthView,render,titles,
+            ruleScope:()=>({filtered:filterRules().map(row=>row.id),byId}),
             askCondition(condition,master) {
                 tool(find(".fd-tools [data-ask]"),"ask",null,{condition,master});
             },
@@ -343,6 +344,7 @@ function dietaryDashboardModel(data) {
             for (const button of root.querySelectorAll("[data-expand]")) button.disabled=!groups.size;
             find("[data-group-actions]").hidden = view==="table";
             find("[data-hc=browse]").hidden = health.hidden;
+            find(".fd-tools [data-hc=auto]").hidden = health.hidden;
             find("[data-clear]").disabled = !filtering;
             list.className = "fd-list fd-table"+({profiles:" dp-by-profile",conditions:" dp-by-condition",types:" dp-by-type"}[view] || "");
             const html = view==="table" ? table.html(filtered,"table",changes) : [...groups.values()].map(groupRow).join("");
@@ -435,14 +437,16 @@ function dietaryDashboardModel(data) {
         async function save() {
             if (busy || action("save").disabled) return;
             const body = draft.snapshot();
-            const {consent,pending,eligibility,conditions} = draft.confirmations(body);
-            if (health.hidden && (pending.length || conditions.length)) return sync("Show health details to review changes before saving.");
+            const {consent,pending,eligibility,conditions,decisions} = draft.confirmations(body);
+            if (health.hidden && (pending.length || conditions.length || decisions)) return sync("Show health details to review changes before saving.");
             const describe = c=>`${c.action} product eligibility · ${titles[c.category]} · ${c.label}`;
             const approvals = pending.map(p=>"Save “"+p.name+"” and its rule assignments in my private settings.")
                 .concat(conditions.map(c=>`Save “${c.name}” and ${plural(c.links.length,"rule link")} in my private settings.`),
                     eligibility.map(describe));
+            if (decisions) approvals.push("Save my private Auto-Link suggestion preferences.");
             if (approvals.length && !await approve(approvals)) return;
             body.approvals = {consent,conditions:conditions.map(c=>c.id),eligibility:eligibility.map(c=>c.id)};
+            if (decisions) body.approvals.link_decisions=true;
             const section = "food_restrictions";
             busy = true;
             sync();

@@ -124,7 +124,7 @@ def _conditions(incoming, old, approvals, seen, now):
     check(isinstance(values, list) and len(values) <= 100)
     approved = set(id_list(approvals.get("conditions", [])))
     catalog, guide_kinds, food_data = condition_library.records_with_guide_kinds(with_food=True) if values else ({}, {}, {})
-    recommendations = None
+    recommendations = auto_catalog = None
 
     def current(master):
         nonlocal recommendations
@@ -187,10 +187,25 @@ def _conditions(incoming, old, approvals, seen, now):
             assigned.add(rid)
             reference = item.get("reference", "")
             check(isinstance(reference, str) and (not reference or reference in HEALTH_REFERENCES))
-            check(item.get("source") in ("manual", "ai", "guidance") and item.get("confirmed") is True,
+            check(item.get("source") in ("manual", "ai", "guidance", "library") and item.get("confirmed") is True,
                   "Confirm each health condition link before saving.")
             link = dict(rule_id=rid, reason=_private_text(item.get("reason", ""), 240),
                         source=item["source"], reference=reference, confirmed=True)
+            prior = previous.get(rid, {})
+            if item["source"] == "library" or "match" in item:
+                check(master and isinstance(item.get("match"), dict), "Choose a current library match.")
+                if (same_master and item.get("match") == prior.get("match") and item["source"] == prior["source"]
+                        and item.get("library") == prior.get("library")):
+                    link.update(match=prior["match"], reviewed_at=prior["reviewed_at"])
+                else:
+                    from PushShoppingList.services.condition_auto_links import Catalog
+                    if auto_catalog is None:
+                        auto_catalog = Catalog(active_user_id(), catalog, food_data)
+                        recommendations = auto_catalog.published
+                    category, rule = seen[rid]
+                    check(not clean["archived"] and auto_catalog.validate(rid, dict(rule, key=category), master, item),
+                          "The rule or its evidence changed. Find matching conditions again before saving.")
+                    link.update(match=item["match"], reviewed_at=now)
             # Preserve previously accepted context even if a publisher withdraws it.
             # New or changed citations can only come from the current public projection.
             if master and "library" in item:
@@ -265,9 +280,22 @@ def _validate(rules, incoming, old_rules, old, approvals):
                       "Keep health information in a private dietary profile. Use only product labels and terms in rules.")
             rows[key].append(dict(id=rid, independent=row["independent"], origin=origin))
     check(linked <= seen)
-    conditions, guide_kinds = _conditions(incoming, old, approvals, seen, now)
+    current = _indexed(rules, {"rows": rows})
+    conditions, guide_kinds = _conditions(incoming, old, approvals, current, now)
     meta = {"rows": rows, "profiles": profiles, "conditions": conditions}
-    current = _indexed(rules, meta)
+    decisions = incoming.get("link_decisions", old.get("link_decisions", {}))
+    check(isinstance(decisions, dict))
+    kept = {}
+    for rid, decision in decisions.items():
+        if rid not in current:
+            continue
+        check(isinstance(decision, dict) and decision.get("action") in ("preference", "dismiss")
+              and isinstance(decision.get("version"), str) and re.fullmatch("[a-f0-9]{64}", decision["version"]))
+        kept[rid] = dict(action=decision["action"], version=decision["version"])
+    if kept != {k:v for k,v in old.get("link_decisions", {}).items() if k in current}:
+        check(approvals.get("link_decisions") is True, "Confirm changes to your private suggestion preferences.")
+    if kept:
+        meta["link_decisions"] = kept
     medical_names = {c["name"].casefold() for c in conditions
                      if guide_kinds.get(c["kind"], "Medical condition") == "Medical condition"}
     for rid, pair in current.items():
@@ -325,6 +353,9 @@ def _legacy_update(incoming, rules, meta):
             raise ProfileError("Edit dietary profile rules in Rules & Automation to preserve their assignments.", 409)
         rules[key] = [rule for rule, row in result + hidden]
         meta["rows"][key] = [row for rule, row in result + hidden]
+    if "link_decisions" in meta:
+        current = _indexed(rules, meta)
+        meta["link_decisions"] = {k:v for k,v in meta["link_decisions"].items() if k in current}
     return rules, meta
 
 

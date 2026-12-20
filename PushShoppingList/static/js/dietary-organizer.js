@@ -82,7 +82,8 @@ function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, can
     function setup() {
         page(`${health?`<label>Organize with AI<select data-organize-mode>
                 <option value="profiles">Organize Dietary Profiles</option>
-                <option value="suggest">Suggest Health Condition Associations</option>
+                <option value="auto">Auto-Link Health Conditions</option>
+                <option value="suggest">Compare with my saved conditions</option>
                 <option value="manage">Review Existing Associations</option>
             </select></label>`:""}<label>Rules to analyze<select data-scope>
             ${options([["independent","Independent rules only"],["all","All existing rules"],
@@ -101,7 +102,8 @@ function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, can
         if (health) find("[data-organize-mode]").onchange=e=>{
             if (e.target.value==="profiles") return;
             stop();
-            if (e.target.value==="suggest") health.suggest();
+            if (e.target.value==="auto") health.autoLink();
+            else if (e.target.value==="suggest") health.suggest();
             else health.manage();
         };
         updateScope();

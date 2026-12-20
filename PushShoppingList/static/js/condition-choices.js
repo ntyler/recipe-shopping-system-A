@@ -52,8 +52,24 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
         return c?.links.some(l=>l.library && sameFood(l.library,rec) && recKey(l.library)===recKey(rec) &&
             matchingConditionRules(conditionRule(rec),[entries()[l.rule_id]]).exact.length);
     }
+    function evidence(match,rec) {
+        const foods=[rec,...(match.related || []).map(item=>item.library)].filter(Boolean);
+        const citations=[...match.citations,...(match.related || []).flatMap(item=>item.citations)];
+        const unique=new Map(citations.map(ref=>[ref.url+"#"+ref.passage,ref]));
+        return foods.map(food=>source(food)).join("")+
+            [...unique.values()].map(ref=>`<p>${link(ref.url,ref.passage)} ${esc(ref.text)}</p>`).join("");
+    }
+    function attach(l,rec) {
+        // Refreshing the guidance explicitly replaces the signed evidence snapshot.
+        if (l.match && (!l.library || recKey(l.library)!==recKey(rec) || !sameFood(l.library,rec)))
+            return {...healthRuleLink(l.rule_id,"guidance",l.reason,l.reference),library:rec};
+        return {...l,library:rec};
+    }
     function context(l) {
         const rec=l.library;
+        if (l.match) return `<details class="hc-evidence"><summary>${l.source==="ai"?"AI suggestion · Unverified":l.match.method==="passage"?"Passage for review":"Library match"} · ${esc(l.match.term)}</summary>
+            <p>${l.reviewed_at?"Confirmed "+esc(l.reviewed_at.slice(0,10)):"Private draft"} · Evidence at time of linking</p>
+            ${evidence(l.match,rec)}</details>`;
         return rec?`<details class="hc-evidence"><summary>Saved guidance · ${esc(type(rec.type))} · ${esc(rec.name)}</summary>
             ${source(rec)}</details>`:"";
     }
@@ -107,7 +123,7 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
         fresh(null,linkDraft);
         browse();
     }
-    async function open(c) {
+    async function open(c,additionalIds=[]) {
         page("Add Health Conditions",tabs("browse")+'<p data-hc-loading role="status">Loading the shared library…</p>');
         const loading=find("[data-hc-loading]");
         const ready=await library.load();
@@ -117,6 +133,10 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
             return;
         }
         fresh(c && master(c));
+        if (additionalIds.length) {
+            records.filter(r=>additionalIds.includes(r.id)).forEach(select);
+            filters.selected=true;
+        }
         browse();
     }
     function card(row) {
@@ -329,7 +349,7 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
                 }
                 const prior=c.links.find(l=>l.rule_id===target.id);
                 if (prior) {
-                    c.links[c.links.indexOf(prior)]={...prior,library:rec};
+                    c.links[c.links.indexOf(prior)]=attach(prior,rec);
                     action+=prior.library?" · Refresh guidance":" · Attach guidance";
                 } else {
                     c.links.push({...healthRuleLink(target.id,"guidance"),library:rec});
@@ -446,5 +466,5 @@ function createConditionChoices({library,conditions,entries,uid,admin,dialog,fin
     dialog.addEventListener("close",()=>{
         records=selected=expanded=filters=skipped=replacements=aiResults=pendingLink=null;
     },{signal});
-    return {open,reviewLinks,tabs,update,context,master,newCondition,existing,searchable};
+    return {open,reviewLinks,tabs,update,context,evidence,attach,master,newCondition,existing,searchable};
 }

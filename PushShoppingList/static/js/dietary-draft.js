@@ -19,7 +19,8 @@ function createDietaryDraft(data) {
         // Manual additions carry their order through history and tool previews only.
         // Tool results can remove rules or return them in category order.
         const conditions = (meta.conditions || []).map(c=>({...c,links:c.links.filter(l=>entries[l.rule_id])}));
-        return {entries,profiles,conditions,consent:permissions,pinned:pinned.filter(id=>entries[id])};
+        const decisions=Object.fromEntries(Object.entries(meta.link_decisions || {}).filter(([id])=>entries[id]));
+        return {entries,profiles,conditions,decisions,consent:permissions,pinned:pinned.filter(id=>entries[id])};
     }
     const initial = unpack(data.food_rules,data.dietary);
     let history = createEditHistory(initial);
@@ -45,14 +46,15 @@ function createDietaryDraft(data) {
         }).length + initial.profiles.filter(p=>!profiles.some(n=>n.id===p.id)).length;
         const conditionCount = state().conditions.filter(c=>!equal(c,initial.conditions.find(old=>old.id===c.id))).length
             + initial.conditions.filter(c=>!state().conditions.some(current=>current.id===c.id)).length;
-        return {changes,count:changes.size+profileCount+conditionCount,invalid};
+        const decisionsChanged=!equal(state().decisions,initial.decisions);
+        return {changes,count:changes.size+profileCount+conditionCount+Number(decisionsChanged),invalid};
     }
-    function setConditions(conditions,label,additions=[]) {
-        if (!additions.length && equal(conditions,state().conditions)) return;
+    function setConditions(conditions,label,additions=[],decisions=state().decisions) {
+        if (!additions.length && equal(conditions,state().conditions) && equal(decisions,state().decisions)) return;
         const entries={...state().entries};
         for (const row of additions) entries[row.id]=row;
         const added=additions.filter(r=>!state().entries[r.id]);
-        history.record({...state(),conditions,entries,pinned:[...added.map(r=>r.id),...state().pinned]},label);
+        history.record({...state(),conditions,entries,decisions,pinned:[...added.map(r=>r.id),...state().pinned]},label);
     }
     function links(id, selection) {
         return state().profiles.map(p=>{
@@ -83,7 +85,9 @@ function createDietaryDraft(data) {
         const entries = {...state().entries};
         delete entries[id];
         const conditions = state().conditions.map(c=>({...c,links:c.links.filter(l=>l.rule_id!==id)}));
-        history.record({...state(),entries,conditions,profiles:links(id,[]),pinned:state().pinned.filter(rid=>rid!==id)},"Delete rule");
+        const decisions={...state().decisions};
+        delete decisions[id];
+        history.record({...state(),entries,conditions,decisions,profiles:links(id,[]),pinned:state().pinned.filter(rid=>rid!==id)},"Delete rule");
     }
     function snapshot(raw = false) {
         const empty = ()=>Object.fromEntries(["require","avoid","review","prefer"].map(k=>[k,[]]));
@@ -95,10 +99,11 @@ function createDietaryDraft(data) {
             rows[key].push({id,independent,origin});
         }
         const dietary = {revision,rows,profiles,conditions:state().conditions};
+        if (Object.keys(state().decisions).length || Object.keys(initial.decisions).length) dietary.link_decisions=state().decisions;
         return {food_rules,dietary:raw ? structuredClone(dietary) : dietary};
     }
     function apply(food,meta,approved,label) {
-        const next = unpack(food,{conditions:state().conditions,...meta},approved,state().consent,state().pinned);
+        const next = unpack(food,{conditions:state().conditions,...meta,link_decisions:state().decisions},approved,state().consent,state().pinned);
         if (!equal(state(),next)) history.record(next,label);
     }
     function confirmations(body) {
@@ -109,6 +114,7 @@ function createDietaryDraft(data) {
         });
         return {
             consent:sensitive.map(p=>p.id),
+            decisions:!equal(state().decisions,initial.decisions),
             conditions:body.dietary.conditions.filter(c=>{
                 const old = initial.conditions.find(item=>item.id===c.id);
                 return !old || ["name","kind","description","master_id","library_version"].some(k=>old[k]!==c[k]) ||
