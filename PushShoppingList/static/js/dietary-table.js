@@ -2,7 +2,7 @@
 function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,placePopover,signal,focusRule,requestDelete,health}) {
     const esc = escapeHtml, attr = escapeAttribute;
     const picker = root.querySelector(".fd-assign");
-    const columns = {profile:"Dietary Profile",condition:"Health Conditions",label:"Food Restriction",terms:"Matching Terms",key:"Rule Type",independent:"Independent"};
+    const columns = {profile:"Dietary Profile",condition:"Health Conditions",label:"Food Restriction",terms:"Matching Terms",key:"Rule Type",evidence:"Evidence",independent:"Independent"};
     const independentHelp = "Checked rules stay active even when their profiles are disabled. Unchecked rules need an enabled linked profile.";
     const collator = new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
     let typing, interacted;
@@ -37,22 +37,23 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
             ${cell("key",`<select data-cell="key" data-category="${r.key}" aria-label="Rule type for ${name}">
                 ${Object.entries(titles).map(([key,title])=>`<option value="${key}" ${r.key===key?"selected":""}>${title}</option>`).join("")}
                 </select><small class="fd-warn" ${warning(r)?"":"hidden"}>${warning(r)}</small>`)}
+            ${health.hidden ? "" : cell("evidence",health.insights.badge(r))}
             ${cell("independent",`<label class="fd-independent" title="${independentHelp}"><input type="checkbox" data-cell="independent"
                 aria-label="Independent activation for ${name}" aria-description="${independentHelp}" ${r.independent?"checked":""}><span>Independent</span></label>`)}
             <td data-column="actions"><div class="fd-row-tools">
                 <button type="button" data-delete title="${remove}" aria-label="${remove} for ${name}">${fresh?cancel:trash}</button>
                 ${more(uid,entry.label)}</div></td>
-        </tr>`;
+        </tr>${health.insights.detail(r)}`;
     }
     function html(items,group,changes) {
         if (!items.length) return "";
         const {field,asc} = draft.sort || (group==="table" ? {field:"profile",asc:true} : {});
-        const value = r=>field==="condition" ? r.conditions.map(c=>c.name).join(", ") :
+        const value = r=>field==="evidence" ? health.insights.status(r) : field==="condition" ? r.conditions.map(c=>c.name).join(", ") :
             field==="profile" ? profileText(r) : field==="key" ? titles[r.key] : String(draft.state().entries[r.id][field]);
         if (field || draft.state().pinned.length) items.sort((a,b)=>
             (b.pin || 0)-(a.pin || 0) || (field ? collator.compare(value(a),value(b))*(asc?1:-1) : 0));
         return `<table aria-label="Editable food restrictions">
-            <thead><tr>${Object.entries(columns).filter(([key])=>key!=="condition" || !health.hidden).map(([key,name])=>
+            <thead><tr>${Object.entries(columns).filter(([key])=>!["condition","evidence"].includes(key) || !health.hidden).map(([key,name])=>
                 `<th scope="col" data-column="${key}" aria-sort="${field===key?(asc?"ascending":"descending"):"none"}">
                     <button type="button" data-sort="${key}" ${key==="independent"?`title="${independentHelp}"`:""}>${name}
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-6-6 6 6 6-6"/></svg>
@@ -144,6 +145,7 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
             if (key==="label") labelControls(copy,value.trim() || "unnamed rule");
         }
         for (const extra of list.querySelectorAll(".fd-extra")) extra.remove();
+        health.insights.sync();
         for (const flag of list.querySelectorAll("td .fd-warn")) {
             const message = warning(byId.get(flag.closest("tr").dataset.rid));
             if (flag.textContent!==message) {

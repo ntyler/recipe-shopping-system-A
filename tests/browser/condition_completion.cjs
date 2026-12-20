@@ -1,0 +1,165 @@
+const {chromium}=require(process.argv[1]);
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const {screens,admin,manual}=JSON.parse(fs.readFileSync(0,"utf8"));
+
+(async()=>{
+    const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const page=await browser.newPage({viewport:{width:1920,height:1080},reducedMotion:"reduce"});
+    const base=process.argv[2], errors=[], writes=[], calls=[];
+    page.setDefaultTimeout(10000);
+    page.on("pageerror",e=>errors.push(e.message));
+    page.on("console",m=>{if (["warning","error"].includes(m.type())) errors.push(m.text());});
+    await page.route("**/*",async route=>{
+        const req=route.request(), {origin,pathname}=new URL(req.url());
+        if (pathname==="/static/js/firebase-auth.js") return route.fulfill({contentType:"text/javascript",body:""});
+        if (origin!==base) return route.fulfill({body:""});
+        if (pathname==="/api/device-status") return route.fulfill({json:{ok:true}});
+        if (req.method()!=="GET") {
+            if (pathname==="/api/food_rules") writes.push(req.postDataJSON());
+            else if (pathname==="/api/food_rules/condition-research") calls.push(req.postDataJSON().action);
+            else if (pathname!=="/api/food_rules/condition-links" && !(admin && pathname.startsWith("/api/master-data/health-conditions/"))) return route.fulfill({json:{ok:true}});
+        }
+        return route.continue();
+    });
+    const root=page.locator("#rulesCard .dp-private"), modal=root.locator(".hc-dialog");
+    const complete=root.locator(".fd-tools [data-hc=complete]");
+    const submit=()=>modal.locator("[type=submit]").click();
+    const command=k=>root.locator("[data-table-action="+k+"]").click();
+    const results=modal.locator("[data-al-id]");
+    const row=root.locator("tr[data-rid]").filter({has:page.getByLabel("Food Restriction for No citric acid")});
+    const shot=async(name,el)=>{
+        assert.ok(await el.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        if (screens) await el.screenshot({path:screens+"/"+name+".png",animations:"disabled"});
+    };
+    try {
+        await page.goto(base+"/test-rules");
+        await page.locator('[data-settings-section="rules-automation"]').click();
+        await complete.waitFor();
+        assert.equal(page.url(),base+"/#rulesCard");
+        assert.equal(await page.title(),"Shopping List");
+        assert.equal(await page.locator("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+        if (manual) {
+            await row.locator(".ci-badge").click();
+            await root.locator(".ci-detail [data-hc=find-evidence]").click();
+            await modal.locator("[data-al=deep]").click();
+            await modal.locator("[data-ci-consent]").check();
+            await submit();
+            const choice=modal.getByLabel(/Attach evidence to existing link/);
+            assert.equal(await choice.isChecked(),false);
+            await choice.check();
+            await submit();
+            await submit();
+            await row.getByText("AI only").waitFor();
+            assert.equal(await row.locator("[data-hc=edit]").count(),1);
+            assert.equal(writes.length,0);
+            await command("save");
+            const confirm=root.locator(".fd-confirm");
+            await confirm.waitFor();
+            for (const input of await confirm.locator("input").all()) await input.check();
+            await confirm.locator("[value=confirm]").click();
+            await root.locator(".fd-draft").waitFor({state:"hidden"});
+            assert.equal(writes.length,1);
+            process.stdout.write(JSON.stringify({errors}));
+            return;
+        }
+        if (admin) {
+            await row.locator(".ci-badge").click();
+            await root.locator(".ci-detail [data-hc=complete]").click();
+            await modal.locator("[data-al=deep]").click();
+            await modal.locator("[data-ci-consent]").check();
+            await submit();
+            await modal.locator(".ci-research summary").click();
+            await modal.locator("[data-al=refer]").click();
+            await modal.getByText("Sent to your admin review queue").waitFor();
+            await page.goto(base+"/admin/master-data/health-conditions");
+            await page.locator("[data-queue]").click();
+            await page.locator("[data-research-inbox] summary").click();
+            await page.locator("[data-start-research]").click();
+            await page.locator(".hc-editor").waitFor();
+            assert.equal(await page.locator(".hc-editor [name=name]").inputValue(),"Example Syndrome");
+            assert.equal(writes.length,0);
+            process.stdout.write(JSON.stringify({errors}));
+            return;
+        }
+        await row.locator(".ci-badge").filter({hasText:"Possible"}).waitFor();
+        const hint=row.locator("[data-hc=possible]");
+        const suggestion=(await hint.innerText()).split(" · ")[1];
+        assert.ok(suggestion);
+        await hint.click();
+        assert.equal(await root.locator(".ci-detail").count(),1);
+        assert.ok((await root.locator(".ci-detail summary").first().innerText()).includes(suggestion));
+        assert.equal(await root.locator(".hc-chips [data-hc=edit]").count(),0);
+        await hint.click();
+        await root.locator("[data-hc=expand-rules]").click();
+        assert.equal(await root.locator(".ci-detail").count(),4);
+        await root.locator("[data-hc=expand-rules]").click();
+        assert.equal(await root.locator(".ci-detail").count(),0);
+        await row.locator(".ci-badge").click();
+        await root.locator(".ci-detail [data-hc=row-link]").click();
+        await modal.locator('[data-link-library] [value=hc009]').check();
+        assert.match(await modal.locator("[data-ci-selected]").innerText(),/2 published/);
+        await submit();
+        await root.locator("[data-ci-filter=ci-linked]").click();
+        assert.equal(await root.locator("tr[data-rid]").count(),1);
+        await complete.click();
+        await modal.locator("[data-al-scope]").selectOption("filtered");
+        await shot("completion-scope",modal);
+        await submit();
+        await results.first().waitFor();
+        assert.equal(await results.count(),1);
+        await shot("completion-review",modal);
+        await modal.locator(".ci-suggestion input").first().check();
+        await modal.locator(".ci-suggestion input").last().check();
+        await submit();
+        await submit();
+        await root.locator("[data-clear]").click();
+        assert.equal(await root.locator("tr[data-rid]").count(),5);
+        assert.equal(await root.locator("tr[data-new] [data-cell=key]").inputValue(),"review");
+        await command("undo");
+        assert.equal(await root.locator("tr[data-rid]").count(),4);
+        await command("redo");
+        assert.equal(await root.locator("tr[data-rid]").count(),5);
+        await root.locator("[data-hc=privacy]").click();
+        assert.equal(await root.locator(".ci-detail,.ci-badge").count(),0);
+        assert.ok(await complete.isHidden());
+        await root.locator("[data-hc=privacy]").click();
+        await complete.click();
+        await modal.locator("[data-al-scope]").selectOption("unlinked");
+        await modal.locator("input[data-ci-option=research]").check();
+        await submit();
+        await modal.locator("[data-ci-consent]").waitFor();
+        await shot("completion-quote",modal);
+        assert.match(await modal.innerText(),/nitrate/);
+        assert.doesNotMatch(await modal.innerText(),/organic|No nitrates/);
+        await submit();
+        assert.deepEqual(calls,["preview"]);
+        await modal.locator("[data-ci-consent]").check();
+        await submit();
+        await modal.getByText(/2 of 2 researched/).waitFor();
+        assert.deepEqual(calls,["preview","review","review"]);
+        assert.equal(await modal.locator(".ci-research").count(),2);
+        await page.keyboard.press("Escape");
+        assert.equal(writes.length,0);
+        await row.locator(".ci-badge").click();
+        for (const width of [1920,1200,768,390]) {
+            await page.setViewportSize({width,height:900});
+            await shot("completion-"+width,root.locator(".fd-list"));
+        }
+        await command("save");
+        const confirm=root.locator(".fd-confirm");
+        for (const input of await confirm.locator("input").all()) await input.check();
+        await confirm.locator("[value=confirm]").click();
+        await root.locator(".fd-draft").waitFor({state:"hidden"});
+        await page.reload();
+        await complete.waitFor();
+        assert.equal(await root.locator("tr[data-rid]").count(),5);
+        assert.equal(writes.length,1);
+        process.stdout.write(JSON.stringify({errors,url:page.url()}));
+    } catch(e) {
+        if (screens) await page.screenshot({path:screens+"/completion-error.png"});
+        console.error(errors,(await root.innerText().catch(()=>"")).slice(-1100));
+        throw e;
+    } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

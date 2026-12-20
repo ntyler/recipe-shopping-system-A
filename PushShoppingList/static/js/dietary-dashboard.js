@@ -118,12 +118,14 @@ function dietaryDashboardModel(data) {
             },
             onPrivacy(){
                 if (view==="conditions") view="table";
-                if (draft.sort?.field==="condition") draft.sort=null;
+                if (["condition","evidence"].includes(draft.sort?.field)) draft.sort=null;
+                if (filters.status.startsWith("ci-")) filters.status="";
                 filters.search="";
                 searchClosed.clear();
                 healthView.filter.clear();
                 render(null,true);
             }});
+        for (const [key,test] of Object.entries(health.insights.filters)) statuses["ci-"+key]=test;
         const table = createDietaryRuleTable({
             root,list,draft,titles,more,render,refresh,placePopover,signal,focusRule,requestDelete,health
         });
@@ -176,7 +178,7 @@ function dietaryDashboardModel(data) {
             pinned.forEach((id,i)=>byId.get(id).pin=pinned.length-i);
             profileMap = new Map(profiles.map(p=>[p.id,p]));
             for (const r of rules) r.search = [r.label,titles[r.key],...r.terms,...r.owners.map(p=>p.name),
-                ...r.conditions.map(c=>c.name)].join(" ").toLowerCase().replaceAll("’","'");
+                ...r.conditions.map(c=>c.name),...health.insights.search(r)].join(" ").toLowerCase().replaceAll("’","'");
             const totals = [enabled.length,activeIds.size,...categories.map(k=>rules.filter(r=>r.active && r.key===k).length),
                 rules.filter(statuses.independent).length,model.conflicts];
             find(".fd-stats").querySelectorAll("b").forEach((el,i)=>{
@@ -302,6 +304,7 @@ function dietaryDashboardModel(data) {
         function render(revealId, expandDrafts=false) {
             closeMenu();
             const {filtered} = refresh(revealId);
+            health.insights.toolbar(filtered,filters.status);
             const select = find("[data-filter=profile]");
             while (select.options.length>2) select.remove(2);
             for (const p of profiles) select.add(new Option(p.name,p.id));
@@ -634,6 +637,8 @@ function dietaryDashboardModel(data) {
             } else if (d.expand) {
                 for (const toggle of list.querySelectorAll(".fd-group > .fd-line > .fd-disclose"))
                     disclose(toggle,d.expand==="all");
+            } else if (d.ciFilter) {
+                quickFilter(filters.status===d.ciFilter?"":d.ciFilter);
             } else if (d.metric || d.review || b.matches("[data-clear]")) {
                 quickFilter(d.metric || d.review || "");
             }

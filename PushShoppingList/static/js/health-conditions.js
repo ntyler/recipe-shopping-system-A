@@ -42,15 +42,22 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     const expandedLinks=new Set();
     const choices=createConditionChoices({library,conditions,entries,uid,admin,dialog,find,page,commit,button,
         titles,signal,profiles:()=>draft.state().profiles,error});
-    const autoLinks=createConditionLinks({draft,library,choices,dialog,find,page,error,titles,signal,ruleScope,commit,render});
+    const insights=createConditionInsights({draft,library,choices,titles,signal,root,healthView,render,button,uid});
+    const autoLinks=createConditionLinks({draft,library,choices,dialog,find,page,error,titles,signal,ruleScope,commit,render,insights,admin});
     let ready=false;
     function managerLabel() {
         const count=conditions().length;
         manager.textContent="Manage Health Conditions"+(count && !healthView.hidden?" ("+count+")":"")+
             (ready && !healthView.hidden && conditions().some(choices.update)?" · Updates available":"");
     }
-    library.load().then(ok=>{ready=ok; managerLabel();});
-    library.events.addEventListener("refresh",()=>{ready=true;managerLabel();},{signal});
+    function loaded(ok) {
+        if (signal.aborted) return;
+        ready=ok;
+        managerLabel();
+        insights.loaded(ok);
+    }
+    library.load().then(loaded);
+    library.events.addEventListener("refresh",()=>loaded(true),{signal});
     let pending;
     function visibleProfiles(profiles) {
         return healthView.hidden ? profiles.map((p,i)=>sensitive(p) ? {...p,name:"Private profile "+(i+1),kind:"Private"} : p) : profiles;
@@ -64,6 +71,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         for (const r of rules) r.conditions=[];
         expandLinks.hidden=true;
         managerLabel();
+        insights.index(rules);
         if (hidden) {
             manager.removeAttribute("title");
             filterButton.textContent="All Conditions";
@@ -94,7 +102,8 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             </span>`).join("")}
             ${extra>0?`<button type="button" data-hc="more" aria-expanded="${expanded}">${expanded?"Show Less":"+"+extra+" more"}</button>`:""}
             <button type="button" data-hc="link" aria-haspopup="dialog" aria-label="Health conditions for ${attr(label(r))}"
-                title="Link a health condition">＋ Link</button></div>`;
+                title="Link a health condition">＋ Link</button></div>
+            ${r.conditions.length?"":`<div data-ci-possible>${insights.hint(r)}</div>`}`;
     }
     function details(r) {
         if (healthView.hidden) return "";
@@ -130,8 +139,8 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
     function error(text) {
         find("[role=alert]").textContent=text;
     }
-    function commit(next,title,rid,additions,decisions) {
-        draft.setConditions(next,title,additions,decisions);
+    function commit(next,title,rid,additions,decisions,profiles) {
+        draft.setConditions(next,title,additions,decisions,profiles);
         dialog.close();
         render(null,!!additions?.length);
         const trigger=rid && root.querySelector(`tr[data-rid="${rid}"] [data-hc=link]`);
@@ -336,8 +345,9 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         }
         const personal=conditions().filter(c=>!c.archived || links.has(c.id));
         page("Link Health Conditions",`<strong>${esc(label(entries()[rid]))}</strong><p>${help} Select any that apply or leave all unchecked.</p>
-            <div class="hc-line">${button("auto","✧ Find Matching Health Conditions",rid)}${button("create-linked","＋ New Health Condition",rid)}${button("clear","Clear all")}</div>
+            <div class="hc-line">${button("auto","✧ Find Matching Health Conditions",rid)}${button("create-linked","＋ New Health Condition",rid)}${button("clear","No medical association · Clear all")}</div>
             ${search("conditions, aliases or foods")}
+            <div data-ci-selected></div>
             ${personal.length?"<strong>My Health Conditions</strong>":""}
             ${personal.map(c=>{
                 const link=links.get(c.id);
@@ -363,6 +373,8 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         };
         function updateActions() {
             const checked=all("[data-hc-item] input:checked");
+            find("[data-ci-selected]").innerHTML=checked.map(selectedMaster).filter(Boolean)
+                .map(row=>insights.summary(row,entries()[rid])).join("");
             more.disabled=!checked.some(selectedMaster);
             save.textContent=checked.length?"Link This Rule Only":"Apply to Draft";
         }
@@ -428,6 +440,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             });
     }
     root.addEventListener("click",e=>{
+        if (e.target.closest("[data-ci-manage]")) return manage();
         const tab=e.target.closest("[data-view-hc]")?.dataset.viewHc;
         if (tab) return tab==="browse"?choices.open():manage(tab);
         const b=e.target.closest("[data-hc]");
@@ -441,6 +454,13 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             case "close": return dialog.close();
             case "manage": return manage();
             case "browse": return choices.open();
+            case "expand-rules": return insights.toggle();
+            case "possible":
+            case "expand-rule": return insights.toggle(b.dataset.cid,b);
+            case "row-link": return assign(b.dataset.cid);
+            case "complete": case "find-evidence": case "keep": case "dismiss-link": case "restore-link":
+                if (!healthView.hidden) return autoLinks.open(b.dataset.cid,null,b.dataset.hc);
+                return;
             case "auto": {
                 if (healthView.hidden) return;
                 const form=b.closest("form");
@@ -638,6 +658,6 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
             } finally { if (pending===controller) pending=null; }
         });
     }
-    return {index,cell,matches,details,description,assign,visibleProfiles,sensitive,manage,suggest,autoLink:autoLinks.open,
+    return {index,cell,matches,details,description,assign,visibleProfiles,sensitive,manage,suggest,insights,autoLink:autoLinks.open,
         picker,attachPickers,readPicker,withSuggestions,remap,get hidden(){return healthView.hidden;}};
 }

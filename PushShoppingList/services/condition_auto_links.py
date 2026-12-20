@@ -57,12 +57,43 @@ def _compatible(key, kind):
     return (key == "avoid" and kind == "Avoid") or (key == "review" and kind in ("Review", "Limit"))
 
 
-def _citations(link):
+def _citations(link, *, metadata=False):
     proof = link.get("proof", {})
     result = []
     for part in (proof, proof.get("guidance") or {}):
         for excerpt in part.get("citations", [])[:3]:
-            result.append(dict(url=library._url(part["url"]), passage=excerpt["pid"], text=excerpt["text"]))
+            ref = dict(url=library._url(part["url"]), passage=excerpt["pid"], text=excerpt["text"])
+            if metadata:
+                ref.update(title=part.get("title", ""), publisher=part.get("publisher", ""))
+            result.append(ref)
+    return result
+
+
+def insights(actor):
+    """Keep private ingredient names out of the public catalog and the AI inputs."""
+    rows, _, food = library.records_with_guide_kinds(with_food=True)
+    view = foods.catalog(rows, food)
+    published = foods.recommendations(rows, food, assessed=view["links"])
+    items = ingredients.index(actor) if food.get("matches", {}).get(actor) else {}
+    verified = defaultdict(list)
+    if items:
+        for match in ingredients.project(food, view, actor, items, rows):
+            if match["status"] == ingredients.VERIFIED and match["ingredient"] in items:
+                entry = items[match["ingredient"]]
+                verified[match["condition"], match["restriction"]].append(
+                    dict(name=entry["name"], aliases=entry["aliases"]))
+    result = {}
+    for cid, recs in published.items():
+        links = {l["id"]: l for l in view["links"].get(cid, []) if l["status"] == foods.VERIFIED}
+        details = {}
+        for rec in recs:
+            fid = rec["food_id"]
+            if fid not in links:
+                continue
+            link = links[fid]
+            details[fid] = dict(target=link.get("target"), reviewed=link.get("last_reviewed"),
+                                citations=_citations(link, metadata=True), ingredients=verified[cid, fid])
+        result[cid] = dict(version=library.revision(recs), details=details)
     return result
 
 
@@ -188,6 +219,11 @@ class Catalog:
         if rec:
             pair = cid, rec["food_id"]
             return self.options.get(pair) == (rec, evidence["citations"])
+        # A signed research snapshot is personal, unverified context. Never refetch
+        # a private search or treat the abstract as published library guidance.
+        if evidence["method"] == "ai" and evidence["citations"] and all(
+                ref.get("research") is True for ref in evidence["citations"]):
+            return True
         return all(any(k[0] == cid and v == ref for k, v in self.passages().items())
                    for ref in evidence["citations"])
 
@@ -319,7 +355,8 @@ def _ai(payload, catalog, selected):
         cid, rec, refs = targets[key]
         found[rid].setdefault(cid, catalog.candidate(rid, selected[rid], cid, term, "ai", rec, refs,
                                                      data["options"][key]["type"]))
-    return dict(results=[dict(id=rid, matches=list(found[rid].values())) for rid in selected])
+    return dict(results=[dict(id=rid, matches=list(found[rid].values())) for rid in selected],
+                sent=list(dict.fromkeys(rid for rid, _ in words.values())))
 
 
 def review(payload, actor):

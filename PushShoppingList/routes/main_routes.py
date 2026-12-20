@@ -217,7 +217,7 @@ from PushShoppingList.services.user_account_service import SUPPORT_ADMIN_EMAILS
 from PushShoppingList.services.user_account_service import SUPPORT_EMAIL
 from PushShoppingList.services.user_account_service import current_public_user
 from PushShoppingList.services.user_account_service import is_admin_user
-from PushShoppingList.services import condition_library, condition_restrictions, condition_choices, condition_auto_links
+from PushShoppingList.services import condition_library, condition_restrictions, condition_choices, condition_auto_links, condition_research
 from PushShoppingList.services import health_reference_reviews as reference_reviews
 from PushShoppingList.services import health_reference_jobs as reference_jobs
 from PushShoppingList.services import health_reference_discovery as reference_discovery
@@ -387,6 +387,8 @@ def shared_page_context(active_public_user=None):
         "health_conditions_js_version": static_asset_version("js/health-conditions.js"),
         "condition_choices_js_version": static_asset_version("js/condition-choices.js"),
         "condition_links_js_version": static_asset_version("js/condition-links.js"),
+        "condition_insights_js_version": static_asset_version("js/condition-insights.js"),
+        "condition_research_js_version": static_asset_version("js/condition-research.js"),
         "condition_picker_js_version": static_asset_version("js/condition-picker.js"),
         "health_conditions_css_version": static_asset_version("css/health-conditions.css"),
         "rules_editor_js_version": static_asset_version("js/rules-editor.js"),
@@ -1776,6 +1778,43 @@ def health_condition_catalog():
         if not payload["record"].get("id") and payload.get("draft_key"):
             reference_reviews.link_new_record(payload["draft_key"], active_user_id(), result["record"])
         response = jsonify(result)
+    response.cache_control.no_store = True
+    return response
+
+
+@main_bp.route("/api/master-data/health-conditions/research", methods=["GET", "POST"])
+def condition_research_inbox():
+    actor = active_user_id()
+    if not actor or is_guest_session() or not is_admin_user(current_public_user()):
+        abort(403)
+    try:
+        payload = request.get_json() if request.method == "POST" else None
+        response = jsonify(items=condition_research.inbox(payload, actor))
+    except ValueError as error:
+        response = jsonify(error=str(error))
+        response.status_code = 400
+    response.cache_control.no_store = True
+    return response
+
+
+@main_bp.post("/api/food_rules/condition-research")
+def research_condition_links():
+    if not active_user_id() or is_guest_session():
+        abort(403)
+    try:
+        response = jsonify(condition_research.review(request.get_json(), active_user_id()))
+    except ValueError as error:
+        response = jsonify(error=str(error))
+        response.status_code = 400
+    response.cache_control.no_store = True
+    return response
+
+
+@main_bp.get("/api/food_rules/condition-insights")
+def condition_insights():
+    if not active_user_id() or is_guest_session():
+        abort(403)
+    response = jsonify(condition_auto_links.insights(active_user_id()))
     response.cache_control.no_store = True
     return response
 

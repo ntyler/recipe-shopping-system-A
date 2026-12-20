@@ -923,6 +923,36 @@
     find("[data-prev]").onclick=()=>{current--;render();};
     find("[data-next]").onclick=()=>{current++;render();};
     find("[data-new]").onclick=()=>begin(null);
+    const research=find("[data-research-inbox]");
+    async function loadResearch(id) {
+        const list=research.querySelector("div");
+        list.textContent="Loading research…";
+        try {
+            const response=await fetch("/api/master-data/health-conditions/research",id?{method:"POST",
+                headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"dismiss",id})}:{cache:"no-store"});
+            if (!response.ok) throw new Error();
+            const {items}=await response.json();
+            list.innerHTML=items.map(({name,ref},i)=>`<section>
+                <strong>${escapeHtml(name)} · AI suggestion · Unverified</strong>
+                <p><a href="${escapeAttribute(ref.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ref.title || ref.url)}</a></p>
+                <blockquote>${escapeHtml(ref.passage)} · ${escapeHtml(ref.text)}</blockquote>
+                <button type="button" data-start-research="${i}">Review as new condition</button>
+                <button type="button" data-close-research="${i}">Close proposal</button></section>`).join("") || "No open research proposals.";
+            list.onclick=e=>{
+                const b=e.target.closest("button");
+                if (!b) return;
+                if (b.hasAttribute("data-close-research")) return loadResearch(items[b.dataset.closeResearch].id);
+                const item=items[b.dataset.startResearch];
+                if (!item || !begin(null)) return;
+                find(".hc-queue").close();
+                draft.name=item.name;
+                draft.references=[item.ref.url];
+                render();
+                openDetails();
+            };
+        } catch {list.textContent="Unable to load research proposals. Close and reopen to retry.";}
+    }
+    research.ontoggle=()=>{if (research.open) loadResearch();};
     function update(input) {
         const row=input.closest("tr");
         if (!begin(row)) {

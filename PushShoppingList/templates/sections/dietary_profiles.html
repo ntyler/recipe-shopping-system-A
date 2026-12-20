@@ -23,6 +23,7 @@
         <div class="fd-actions fd-tools">
             <button type="button" class="rules-edit-btn" data-add-rule hidden>＋ Add Rule</button>
             <button type="button" class="rules-edit-btn" data-hc="browse" aria-haspopup="dialog" hidden>＋ Add Health Conditions</button>
+            <button type="button" class="rules-edit-btn" data-hc="complete" aria-haspopup="dialog" hidden>✧ AI Review &amp; Complete</button>
             <button type="button" class="rules-edit-btn" data-hc="auto" aria-haspopup="dialog" hidden>✧ Auto-Link Health Conditions</button>
             <button type="button" class="rules-edit-btn" data-ask hidden aria-haspopup="dialog">✧ Ask AI</button>
             <span class="organize-trigger" data-dp-tip="organizer" aria-description="{{ help }}" {% if not available %}tabindex="0"{% endif %}>
@@ -41,6 +42,7 @@
         </div>
     </div>
     <div class="fd-stats" aria-label="Dietary rule totals" role="group"></div>
+    <div class="ci-stats" role="group" aria-label="Health condition totals" hidden></div>
     <div class="fd-alerts" hidden></div>
     <div class="dp-line dp-toolbar">
         <div role="group" aria-label="Food rule view">
@@ -50,6 +52,7 @@
             <button type="button" data-profile-view="types">By Rule Type</button>
         </div>
         <div class="fd-actions hc-tools">
+            <button type="button" data-hc="expand-rules" hidden>Expand all rules</button>
             <button type="button" data-hc="expand-links" hidden>Expand all links</button>
             <button type="button" data-hc="manage" aria-haspopup="dialog">Manage Health Conditions</button>
             <button type="button" data-hc="privacy" aria-pressed="false">Hide health details</button>

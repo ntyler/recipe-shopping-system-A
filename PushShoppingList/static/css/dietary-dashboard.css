@@ -29,7 +29,7 @@
 }
 #rulesCard .fd-heading :is([data-rules-edit],[data-add-rule]):hover { background: var(--account-button-hover); }
 #rulesCard .dp-private button:disabled { opacity: .55; cursor: default; }
-#rulesCard .dp-private :is(.fd-stats,.fd-alerts,.dp-toolbar,.fd-filters,.fd-list,.fd-menu,.fd-draft,.fd-assign,.fd-confirm) button:where(:not(.dp-tag)) {
+#rulesCard .dp-private :is(.fd-stats,.ci-stats,.fd-alerts,.dp-toolbar,.fd-filters,.fd-list,.fd-menu,.fd-draft,.fd-assign,.fd-confirm) button:where(:not(.dp-tag)) {
     box-sizing: border-box;
     width: auto;
     min-width: 0;
@@ -47,7 +47,7 @@
     padding: 6px 12px;
     margin: 0;
 }
-#rulesCard .dp-private :is(.fd-stats,.fd-alerts,.dp-toolbar,.fd-filters,.fd-list,.fd-menu,.fd-draft,.fd-assign,.fd-confirm) button:enabled:hover,
+#rulesCard .dp-private :is(.fd-stats,.ci-stats,.fd-alerts,.dp-toolbar,.fd-filters,.fd-list,.fd-menu,.fd-draft,.fd-assign,.fd-confirm) button:enabled:hover,
 #rulesCard .fd-heading [data-profile-command=new]:hover {
     background: var(--app-hover-bg);
     color: var(--app-primary-hover);

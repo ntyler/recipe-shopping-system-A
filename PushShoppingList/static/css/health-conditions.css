@@ -50,8 +50,8 @@
 #rulesCard .hc-dialog :is(.al-ai,.al-passage,.al-conflict) { color: var(--app-warning,#d39824); }
 #rulesCard .hc-dialog .al-match:has(:checked) { border-left: 3px solid var(--app-primary); padding-left: 8px; }
 #rulesCard .hc-dialog .al-panel .hc-line { flex-wrap: wrap; }
-@container (max-width: 900px) {
-    #rulesCard .fd-heading .fd-tools [data-profiles] { grid-column: 1/-1; }
+@container (min-width: 511px) and (max-width: 900px) {
+    #rulesCard .fd-heading .fd-tools [data-profiles] { grid-column: 2/-1; }
 }
 @media (max-width: 660px) {
     #rulesCard .hc-dialog .al-list section { grid-template-columns: minmax(0,1fr); gap: 5px; }
@@ -183,9 +183,70 @@
     background: var(--app-primary-soft);
     color: var(--app-primary-hover);
 }
-#rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=condition] { width: 15%; }
-#rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=profile] { width: 16%; }
-#rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=label] { width: 19%; }
+#rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=condition] { width: 14%; }
+#rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=profile] { width: 15%; }
+#rulesCard .dp-private:not(.hc-hidden) .fd-table th[data-column=label] { width: 17%; }
+#rulesCard .fd-table th[data-column=evidence] { width: 116px; }
+#rulesCard .ci-stats:not([hidden]) { display: flex; gap: 6px; flex-wrap: wrap; margin: -5px 0 14px; }
+#rulesCard .ci-suggestion, #rulesCard .ci-research { border-top: var(--rule-border); padding-top: 8px; }
+@container (max-width: 510px) {
+    #rulesCard .fd-heading .fd-tools { gap: 5px; }
+    #rulesCard .fd-heading .fd-tools .rules-edit-btn { padding-block: 5px; }
+    #rulesCard .dp-private .fd-stats button[data-metric] { padding-block: 6px; }
+    #rulesCard .ci-stats:not([hidden]) { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 5px; }
+    #rulesCard .dp-private .ci-stats button { flex-shrink: 0; }
+}
+#rulesCard .dp-private .ci-stats button { font-size: 12px; min-height: 30px; padding: 4px 8px; color: var(--app-muted); }
+#rulesCard .ci-stats b { color: var(--app-text-strong); margin-right: 3px; }
+#rulesCard .dp-private .ci-stats [aria-pressed=true] { color: var(--app-primary); border-color: currentColor; }
+#rulesCard .fd-table :is(.fd-rule,.ci-detail,[data-hc],.ci-detail summary,.ci-detail a) {
+    scroll-margin-block: calc(var(--fd-draft-height, 0px) + 52px) 16px;
+}
+@media (max-width: 768px) {
+    #rulesCard .fd-table :is(.fd-rule,.ci-detail,[data-hc],.ci-detail summary,.ci-detail a) {
+        scroll-margin-block: calc(var(--fd-draft-height, 0px) + 8px) 155px;
+    }
+}
+#rulesCard .dp-private .fd-table [data-hc=possible] {
+    display: block; width: 100%; padding: 4px 0 0; text-align: left; font-size: 12px;
+    background: transparent; border: 0; white-space: normal; overflow-wrap: anywhere;
+    color: var(--app-muted); text-decoration: underline dotted; text-underline-offset: 3px;
+}
+#rulesCard .dp-private .fd-table .ci-badge {
+    padding: 4px 2px; border-color: transparent; font-size: 12px; text-align: left;
+    white-space: normal; overflow-wrap: anywhere; color: var(--app-muted); width: 100%;
+}
+#rulesCard .ci-badge::before { content: "▸ "; }
+#rulesCard .ci-badge[aria-expanded=true]::before { content: "▾ "; }
+#rulesCard .dp-private .fd-table .ci-badge:is([data-state=good],[aria-expanded=true]) { color: var(--app-primary); }
+#rulesCard .dp-private .fd-table .ci-badge[data-state=warn] { color: var(--app-warning); }
+#rulesCard .fd-table .ci-detail td {
+    background: var(--app-input-bg); border-left: 3px solid var(--app-primary); padding: 14px;
+    white-space: normal; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5;
+}
+#rulesCard .ci-grid, #rulesCard .ci-options {
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 18px;
+}
+#rulesCard .ci-grid > div { min-width: 0; }
+#rulesCard .ci-grid :is(details,p) { margin: 5px 0; }
+#rulesCard .ci-grid summary { cursor: pointer; color: var(--app-text-strong); }
+#rulesCard .ci-detail .fd-actions { justify-content: flex-start; flex-wrap: wrap; margin-top: 10px; }
+#rulesCard .ci-detail a { color: var(--app-primary); }
+#rulesCard :is(.ci-grid,.al-panel) blockquote { margin: 6px 0; border-left: var(--rule-border); padding-inline-start: 10px; }
+#rulesCard .hc-dialog .ci-options label { margin: 0; font-size: 13px; }
+#rulesCard .ci-preview { padding: 5px; }
+@container (min-width: 1100px) {
+    #rulesCard .fd-heading .fd-tools { gap: 6px; }
+    #rulesCard .fd-heading .fd-tools .rules-edit-btn { padding-inline: 8px; font-size: 13px; }
+}
+#rulesCard .hc-dialog:has(.ci-options) { width: min(780px,calc(100vw - 24px)); }
+@container (max-width: 805px) {
+    #rulesCard .fd-table .ci-detail { display: block; }
+    #rulesCard .ci-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 570px) {
+    #rulesCard .ci-options { grid-template-columns: minmax(0,1fr); }
+}
 #rulesCard .hc-dialog {
     padding: 0;
     width: min(570px,calc(100vw - 24px));
@@ -349,7 +410,7 @@
         & tr[data-rid] {
             display: grid;
             grid-template-columns: minmax(0,1fr) minmax(0,1.45fr) 115px 74px;
-            grid-template-areas: "profile condition key actions" "label terms terms terms" "independent independent independent independent";
+            grid-template-areas: "profile condition key actions" "label terms terms terms" "independent evidence evidence evidence";
             align-items: start;
             gap: 6px;
             padding: 10px;
@@ -363,6 +424,7 @@
         & td[data-column=label] { grid-area: label; }
         & td[data-column=terms] { grid-area: terms; }
         & td[data-column=independent] { grid-area: independent; }
+        & td[data-column=evidence] { grid-area: evidence; }
         & td[data-caption]:not([data-column=independent])::before {
             content: attr(data-caption);
             display: block;

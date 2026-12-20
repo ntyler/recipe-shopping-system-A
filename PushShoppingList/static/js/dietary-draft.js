@@ -49,12 +49,12 @@ function createDietaryDraft(data) {
         const decisionsChanged=!equal(state().decisions,initial.decisions);
         return {changes,count:changes.size+profileCount+conditionCount+Number(decisionsChanged),invalid};
     }
-    function setConditions(conditions,label,additions=[],decisions=state().decisions) {
-        if (!additions.length && equal(conditions,state().conditions) && equal(decisions,state().decisions)) return;
+    function setConditions(conditions,label,additions=[],decisions=state().decisions,profiles=state().profiles) {
+        if (!additions.length && equal(conditions,state().conditions) && equal(decisions,state().decisions) && equal(profiles,state().profiles)) return;
         const entries={...state().entries};
         for (const row of additions) entries[row.id]=row;
         const added=additions.filter(r=>!state().entries[r.id]);
-        history.record({...state(),conditions,entries,decisions,pinned:[...added.map(r=>r.id),...state().pinned]},label);
+        history.record({...state(),conditions,entries,decisions,profiles,pinned:[...added.map(r=>r.id),...state().pinned]},label);
     }
     function links(id, selection) {
         return state().profiles.map(p=>{
@@ -77,7 +77,9 @@ function createDietaryDraft(data) {
         const next = selection ? links(id,selection) : profiles;
         if (!row.independent && !next.some(p=>p.rule_ids.includes(id))) return false;
         if (!equal(entries[id],row) || !equal(profiles,next)) {
-            history.record({...state(),entries:{...entries,[id]:row},profiles:next},"Edit rule",group);
+            const decisions={...state().decisions};
+            if (["terms","key","label"].some(key=>row[key]!==entries[id][key])) delete decisions[id];
+            history.record({...state(),entries:{...entries,[id]:row},profiles:next,decisions},"Edit rule",group);
         }
         return true;
     }
