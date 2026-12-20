@@ -15,6 +15,7 @@ from PushShoppingList.services import health_reference_discovery as discovery
 from PushShoppingList.services import condition_general_ai as general_ai
 from PushShoppingList.services import condition_classifications as classifications
 from PushShoppingList.services import condition_food_verification as completion
+from PushShoppingList.services import condition_food_allergens as allergens
 from PushShoppingList.services.condition_dietary_evidence import INSTRUCTIONS, SCHEMA, evidence, extract
 
 SCOPES = {"all", "selected", "food_missing", "food_validate", "food_stale", "food_discover", "food_ai_check",
@@ -359,6 +360,20 @@ def check_saved(payload, actor):
         raise ValueError("Choose a saved active condition.")
     row = rows[cid]
     link = next((l for l in foods.links(food, cid) if l["id"] == rid), None)
+    if (link and not link["passage"] and not link["approved"] and link.get("target") == "Allergen"
+            and allergens.trigger(row)):
+        # A list entry and the corresponding advice may be separate passages.
+        # Reuse the local-only batch path, including the source and approval gates.
+        _, tasks = plan(dict(scope="selected", selected=[cid], restriction_id=rid, complete_food=True,
+                             local_only=True, discover=False, unchanged=False, match=False), actor)
+        if not tasks:
+            raise ValueError("Choose a saved reference for this allergen first.")
+        task, = tasks
+        if task["baseline"] != library.revision([foods.definitions(food), foods.links(food, cid)]):
+            raise library.StaleLibrary
+        data = dict(results=[])
+        run(task, row, data, actor, lambda: None, {})
+        return foods.handle({"action": "list"}, actor)
     if not link or (link["url"] not in foods.approved_urls(row) and not foods.is_dietary_source(link)):
         raise ValueError("Choose a reference with a saved administrator review date.")
     d = foods.definitions(food)[rid]

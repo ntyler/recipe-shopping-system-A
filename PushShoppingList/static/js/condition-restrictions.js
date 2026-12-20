@@ -136,7 +136,10 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     }
     function click(button,row=draft()) {
         if (button.hasAttribute("data-class-pending")) return classes.show(button.dataset.foodPending);
-        if (button.dataset.foodPending) return openQueue(button.dataset.foodPending,button.hasAttribute("data-ai-ideas")?"ai":"all");
+        if (button.dataset.foodPending) {
+            const show=panel.contains(button)?reviewFromEditor:openQueue;
+            return show(button.dataset.foodPending,button.hasAttribute("data-ai-ideas")?"ai":"all");
+        }
         if (button.hasAttribute("data-food-expand")) {
             const group=button.closest("[data-food-list]");
             group.innerHTML=tags(row,button.getAttribute("aria-expanded")!=="true");
@@ -149,7 +152,11 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             if (!editor.open) openDetails("food");
             const card=panel.querySelector(`[data-food-item="${button.dataset.foodOpen}"]`);
             card.open=true;
-            card.querySelector("select").focus();
+            const preview=card.querySelector("[data-passage-preview]");
+            if (preview) {
+                preview.focus({preventScroll:true});
+                preview.scrollIntoView({block:"center"});
+            } else card.querySelector("select").focus();
         }
     }
 
@@ -320,6 +327,24 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         finally { saving=button.disabled=false; }
     }
 
+    function passagePreview(row,link,definition) {
+        if (link.passage || link.approved || definition.archived || !row.active) return "";
+        const proposed=pending(row.id).find(p=>!p.general && p.eligible && p.current?.id===link.id && p.citations?.length);
+        const context=data.food.passage_previews?.[row.id]?.[link.id];
+        const evidence=proposed || context;
+        if (!evidence) return "";
+        const guide=evidence.guidance;
+        const reference=(p,label)=>`<a href="${attr(p.url)}" target="_blank" rel="noopener noreferrer">${label} · ${esc(p.publisher)} ↗</a>`;
+        return `<div class="hc-food-option" tabindex="-1" data-citation data-passage-preview>
+            <strong>${proposed?"Supporting passage found · Awaiting approval":"Source context · Unverified"}</strong>
+            ${reference(evidence,"Food")}
+            ${evidence.citations.map(b=>`<p>${esc(b.pid)} · ${esc(b.text)}</p>`).join("")}
+            ${guide?`${reference(guide,"Dietary guidance")}<p>${esc(guide.pid)} · ${esc(guide.passage)}</p>`:""}
+            ${proposed?`<button type="button" class="btn btn-outline" data-review-passage="${attr(proposed.id)}">Review evidence</button>`:
+                `<small>${evidence.truncated?"The reader could only load part of the article. Choose a complete reference.":
+                "This excerpt is for context only. Check the source and its administrator review date before rechecking the restriction."}</small>`}
+        </div>`;
+    }
     function fields() {
         const row=draft(), container=panel.querySelector("[data-food-fields]");
         container.innerHTML=links(row).map(l=>{
@@ -342,7 +367,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 <label>Supporting reference<select data-link="url"><option value="">${excerpt && !l.url?esc(excerpt.publisher)+" · Manual reference":"Choose a saved reference"}</option>
                     ${refs.map(url=>`<option value="${attr(url)}" ${l.url===url?"selected":""}>${esc(row.reference_details?.[url]?.title || url)}</option>`).join("")}</select></label>
                 ${/^https:\/\//i.test(source)?`<a data-food-url href="${attr(source)}" target="_blank" rel="noopener noreferrer">${esc(excerpt?.title || l.proof?.publisher || "Open reference")} ↗</a>`:""}
-                <label>Supporting passage <span data-citation>${esc(l.proof?.citations?.map(b=>b.pid).join(", ") || l.proof?.pid || "")}</span><textarea rows="${excerpt?5:3}" maxlength="8010" data-link="passage">${esc(l.passage)}</textarea></label>
+                ${passagePreview(row,l,d)}
+                <label>Supporting passage <span data-citation>${esc(l.proof?.citations?.map(b=>b.pid).join(", ") || l.proof?.pid || "")}</span><textarea rows="${excerpt?5:3}" maxlength="8010" data-link="passage" placeholder="Paste an exact passage or attach reviewed evidence.">${esc(l.passage)}</textarea></label>
                 ${excerpt?`<div class="hc-food-option" data-citation data-excerpt="${attr(excerpt.kind)}">
                     <strong>${caption} · Unverified</strong>
                     <p>${esc(excerpt.note)}</p>
@@ -352,8 +378,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                 ${l.proof?.qualification?`<small data-citation>Conditions and exceptions · ${esc(l.proof.qualification)}</small>`:""}
                 ${l.proof?.guidance?`<a data-citation href="${attr(l.proof.guidance.url)}" target="_blank" rel="noopener noreferrer">Dietary instruction · ${esc(l.proof.guidance.publisher)} · ${esc(l.proof.guidance.pid)} ↗</a>`:""}
                 ${row.active && l.status!=="Verified" && !d.archived && data.food.links[row.id]?.some(link=>link.id===l.id)?`<button type="button" data-attach-food="${attr(l.id)}">Attach Supporting Evidence</button>`:""}
-                <small data-food-note ${manual?"hidden":""}>For a free check, use one exact sentence from a reference with an administrator review date. Save the row first.</small>
-                <button type="button" data-check-saved="${d.id}" ${manual?"hidden":""}>Check saved passage</button>
+                <small data-food-note ${manual?"hidden":""}>${!l.passage && l.target==="Allergen" && !l.approved?"Search saved references for the named allergen and any separate dietary guidance.":"For a free check, use one exact sentence from a reference with an administrator review date. Save the row first."}</small>
+                <button type="button" data-check-saved="${d.id}" ${manual?"hidden":""}>${!l.passage && l.target==="Allergen" && !l.approved?"Find passages without AI":"Check saved passage"}</button>
                 <small data-check-message aria-live="polite"></small>
                 ${matchesPanel(row,l)}
             </details>`;
@@ -381,6 +407,7 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         l.status="Additional evidence needed";
         card.querySelector("summary").textContent=catalog()[l.id].name+" · "+label(l.type)+" · "+l.status;
         card.querySelector("small").textContent="Edited draft · Needs review";
+        card.querySelector("[data-passage-preview]")?.remove();
         if (["url","passage"].includes(input.dataset.link)) {
             if(l.excerpt) {
                 delete l.excerpt;
@@ -400,11 +427,23 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     function findEvidence(row,id) {
         foodBatch(row.id,{},null,"complete_food",{id,conditionName:row.name,name:catalog()[id].name});
     }
+    function reviewFromEditor(id,initial="all") {
+        // A clean editor would otherwise keep approval locked behind the queue.
+        if (editor.querySelector("[data-unsaved]").hidden && !edit(draft(),data.records.find(r=>r.id===id))) {
+            editor.querySelector("[data-cancel-details]").click();
+        }
+        openQueue(id,initial);
+    }
     panel.onclick=async e=>{
         const button=e.target.closest("button");
         if (!button) return;
         if (button.hasAttribute("data-match")) return matchAction(button);
-        if (button.dataset.attachFood) {
+        const review=button.dataset.reviewPassage || (button.dataset.attachFood &&
+            button.closest("[data-food-item]").querySelector("[data-review-passage]")?.dataset.reviewPassage);
+        if (review) {
+            reviewFromEditor(draft().id,"ready");
+            list.querySelector(`[data-food-proposal="${CSS.escape(review)}"]`)?.scrollIntoView({block:"nearest"});
+        } else if (button.dataset.attachFood) {
             const row=draft(), id=button.dataset.attachFood;
             if(!editor.querySelector("[data-unsaved]").hidden || edit(row,data.records.find(r=>r.id===row.id))) {
                 button.parentElement.querySelector("[data-check-message]").textContent="Apply changes and save this row first.";
@@ -422,11 +461,21 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
             message.textContent="Checking the original article…";
             try {
                 await request("check_saved",{id:button.dataset.checkSaved,condition:row.id});
-                if (editor.open && draft()===row) openQueue(row.id);
+                if (editor.open && draft()===row) {
+                    const rid=button.dataset.checkSaved, card=button.closest("[data-food-item]");
+                    if (pending(row.id).some(p=>p.current?.id===rid && !p.general)) reviewFromEditor(row.id);
+                    else if (data.food.passage_previews?.[row.id]?.[rid]) {
+                        const current=editable().find(l=>l.id===rid);
+                        card.querySelector("[data-passage-preview]")?.remove();
+                        card.querySelector('[data-link=passage]').closest("label").insertAdjacentHTML("beforebegin",passagePreview(row,current,catalog()[rid]));
+                        card.querySelector("[data-passage-preview]")?.scrollIntoView({block:"nearest"});
+                        message.textContent="Source context found. Review the excerpt above.";
+                    } else message.textContent="No matching passage found. Check the source or choose another reference.";
+                }
             } catch(error) { message.textContent=error.message; }
             finally { button.disabled=false; }
         } else if (button.hasAttribute("data-suggest-food")) foodBatch(draft().id,{},null,"complete_food");
-        else if (button.hasAttribute("data-panel-queue")) openQueue(draft().id);
+        else if (button.hasAttribute("data-panel-queue")) reviewFromEditor(draft().id);
         else if (button.closest("[data-food-chips]")) click(button);
     };
 

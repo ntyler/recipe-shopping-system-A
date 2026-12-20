@@ -100,14 +100,25 @@ def plan(db, payload, actor, selected, rows, food, view, options, model, preview
                     skipped[cid] = skipped.get(cid, 0)+1
                     reason = "No current eligible review for this source"
                     reasons[reason] = reasons.get(reason, 0)+1
+        # Saved, unreviewed articles may be read for context only. They stay outside
+        # the eligible article pool, AI requests, and source verification.
+        previews = {}
+        if options["existing"] and options["passages"] and allergens.trigger(row):
+            for link in view["links"][cid]:
+                name = view["definitions"][link["id"]]["name"]
+                if (link["url"] in row["references"] and not link["passage"] and not link["approved"]
+                        and any(t["name"] == name for t in items) and allergens.matches(row, name)):
+                    previews[link["id"]] = dict(url=link["url"], name=name)
+        context_urls = [url for url in row["references"] if previews and url not in articles]
         searches = options["searches"] if options["discover"] else 0
         fallback = (options["fallback"] and not foods.links(food, cid) and not general.pending(food, actor, row))
-        if not articles and not searches and not fallback:
+        if not articles and not previews and not searches and not fallback:
             continue
         tasks.append(dict(id=cid, mode="restrictions", url="", origin="complete", options=options,
                           expand=not idea_id and not payload.get("restriction_id") and scope in ("selected","all","food_missing"),
                           snapshot=library.revision(row), items=items, targets=[t["name"] for t in items],
-                          exclude=exclude, articles=articles, searches=searches, fallback=fallback,
+                          exclude=exclude, articles=articles, previews=previews, context_urls=context_urls,
+                          searches=searches, fallback=fallback,
                           calls=0 if options["local_only"] else len(articles)+searches+int(fallback), model=model,
                           indexes=discovery._configured("HEALTH_REFERENCE_DISCOVERY_INDEXES", 2),
                           urls=discovery._configured("HEALTH_REFERENCE_DISCOVERY_URLS", 100),
@@ -116,6 +127,7 @@ def plan(db, payload, actor, selected, rows, food, view, options, model, preview
             tasks[-1].update(idea_id=idea_id, idea_revision=library.revision(food["general_suggestions"][idea_id]))
     result, tasks = preview(tasks, actor, scope, model, options, reasons, protected, count, skipped, 0)
     result.update(attached=sum(len(t["articles"]) for t in tasks), discovery=sum(t["searches"] for t in tasks))
+    result["context_only"] = sum(len(t["context_urls"]) for t in tasks)
     return result, tasks
 
 
@@ -228,7 +240,7 @@ def _check(task, row, rows, food):
         raise ValueError("The condition or restrictions changed during review. Refresh and try again.")
 
 
-def _save(task, row, actor, articles, found, fingerprint, report):
+def _save(task, row, actor, articles, found, fingerprint, report, previews):
     cid = row["id"]
     options = task["options"]
     with workspace_write_lock("health_condition_library", lock_root=library._path().parent / ".locks"):
@@ -291,8 +303,14 @@ def _save(task, row, actor, articles, found, fingerprint, report):
             elif item["status"] != foods.MISSING:
                 report["issues"].append(item["name"]+" · "+suggestion["reason"])
                 report["remaining"] += 1
+        # A focused recheck should not clear previews for other foods in the same row.
+        prior_previews = food.get("completion", {}).get(cid, {}).get("previews", {})
+        for rid, preview in prior_previews.items():
+            if rid not in task.get("previews", {}) and preview["time"] >= sources[2]:
+                previews[rid] = preview
         food.setdefault("completion", {})[cid] = dict(fingerprint=fingerprint, time=time.time(),
-                                                       issues=report["issues"], errors=report["errors"])
+                                                       issues=report["issues"], errors=report["errors"],
+                                                       previews=previews)
         library._write(overrides, categories, kinds, food)
 
 
@@ -314,19 +332,41 @@ def run(task, row, data, actor, checkpoint, cache, report, request, ask):
         articles[url] = resolution.snapshot(page, info["origin"], time.time(), row)
         report["examined"] += 1
 
-    for url, info in task["articles"].items():
+    def read(url):
         checkpoint()
+        shared = cache.setdefault("dietary_pages", {})
+        if url not in shared:
+            if len(shared) >= 48:
+                shared.pop(next(iter(shared)))
+            shared[url] = source.fetch(url)
+        return shared[url]
+
+    context_pages = {}
+    for url, info in task["articles"].items():
         try:
-            shared = cache.setdefault("dietary_pages", {})
-            if url not in shared:
-                if len(shared) >= 48:
-                    shared.pop(next(iter(shared)))
-                shared[url] = source.fetch(url)
-            add(url, shared[url], info)
+            context_pages[url] = read(url)
+            add(url, context_pages[url], info)
         except (source.ReviewError, ValueError) as exc:
             report["errors"].append(str(exc))
+    for url in task.get("context_urls", []):
+        try:
+            context_pages[url] = read(url)
+        except source.ReviewError as exc:
+            report["errors"].append(str(exc))
+    previews = {}
+    if task.get("previews"):
+        contexts = {url:resolution.snapshot(page, "context", time.time(), row) for url, page in context_pages.items()
+                    if not page.get("navigation_only") and not page.get("truncated")}
+        guide = allergens.find_guidance(contexts)
+        for rid, target in task["previews"].items():
+            page = context_pages.get(target["url"])
+            if page and (match := allergens.preview(row, target["name"], page)):
+                previews[rid] = dict(match, reference=target["url"], name=target["name"], topic=foods.topic(row),
+                                     time=time.time())
+                if guide:
+                    previews[rid]["guidance"] = {k:guide[0][k] for k in ("url","pid","publisher","passage","source_hash")}
     last = food.get("completion", {}).get(cid, {})
-    key = library.revision([actor, dietary.EVIDENCE_VERSION, task, {u:p["source_hash"] for u,p in pages.items()}])
+    key = library.revision([actor, dietary.EVIDENCE_VERSION, task, {u:p["source_hash"] for u,p in context_pages.items()}])
     if (options["unchanged"] and not report["errors"] and last.get("fingerprint") == key
             and not last["errors"] and last["time"] > time.time()-86400):
         report.update(unchanged=True, resolved=True)
@@ -356,7 +396,8 @@ def run(task, row, data, actor, checkpoint, cache, report, request, ask):
                 return
             output = ask(task, request(dict(task, targets=targets), row, page), data, actor, checkpoint)
             items = dietary.extract(output, page, row, url, food, set(), articles[url]["time"],
-                                     report["rejected"], articles[url]["origin"], only=targets if task.get("idea_id") else ())
+                                     report["rejected"], articles[url]["origin"], only=targets if task.get("idea_id") else (),
+                                     article=articles[url] if allergens.trigger(row) else None)
             for p in items:
                 existing = next((t for t in task["items"] if terms.equivalent(t["name"], p["name"])), None)
                 if (not expand and not existing) or any(terms.equivalent(n, p["name"]) for n in task["exclude"]):
@@ -405,12 +446,14 @@ def run(task, row, data, actor, checkpoint, cache, report, request, ask):
     if task.get("idea_id") and not found and not (data.get("notice") or report["errors"] or report["rejected"]):
         report["no_evidence"] = True
         return dict(status="checked", suggestions=[])
-    if report["remaining"]:
+    if report["remaining"] and previews:
+        report["issues"].append("Source context found. Open the food to review the passage and its reference.")
+    elif report["remaining"]:
         report["issues"].append("Additional dietary guidance required. Check the food, audience and proposed action.")
     report["issues"].extend(report["errors"])
     checkpoint()
     _save(task, row, actor, articles, found, key if not report["rejected"] and not (
-        task["fallback"] and not found) else None, report)
+        task["fallback"] and not found) else None, report, previews)
     if task["fallback"] and not found and not data.get("notice"):
         fallback = dict(task, origin="general")
         output = ask(fallback, {"condition":row["name"], "type":row["kind"]}, data, actor, checkpoint)

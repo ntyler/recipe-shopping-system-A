@@ -76,6 +76,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue) 
             <small>${local?"Local matching only · No AI calls":
                 `${count(info.attached,"saved reference")} · up to ${count(info.discovery,"additional article")} · ${info.skipped} skipped<br>
                 ${info.options.local_only?"Public articles only · No AI charges":`${esc(info.model)} · Up to ${count(info.max_calls,"AI call")} · ${cost} · ${price}`}`}</small>`;
+        if(info.context_only) estimate.innerHTML+=`<small>${count(info.context_only,"reference")} skipped for verification will be checked locally for allergen context only.</small>`;
         if(focus?.ideaId) estimate.innerHTML+=`<small>Searching for “${esc(evidenceFood.value.trim())}” only. The original suggestion stays unchanged until approval.</small>`;
         else if(info.options.complete_food) estimate.innerHTML+=`<small>Review suggested foods before saving. A pending type never excludes food.</small>`;
         if(info.targeted) estimate.innerHTML+=`<small>Searching only for stronger evidence for ${count(info.targeted,"suggestion")}. Results stay in the queue.</small>`;

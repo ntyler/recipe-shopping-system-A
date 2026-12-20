@@ -1,7 +1,7 @@
 const fs=require("node:fs");
 const assert=require("node:assert/strict");
 const {chromium}=require(process.argv[1]);
-const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion,focused,keep,excerpt,expansion,related}=JSON.parse(fs.readFileSync(0,"utf8"));
+const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,exception,completion,focused,keep,excerpt,expansion,related,passages}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page=await browser.newPage({viewport:{width:1920,height:1000}});
@@ -47,6 +47,36 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await q("[data-food-advanced] > summary").click();
             await q("[data-mode]").selectOption(mode);
         };
+        if(passages) {
+            const almond=q("tr[data-id=hc029] [data-food-open]");
+            await almond.click();
+            const preview=editor.locator("[data-passage-preview]");
+            assert.match(await preview.innerText(),/almonds/);
+            assert.match(await preview.innerText(),/avoid foods/);
+            assert.ok(await preview.evaluate(e=>{
+                const rect=e.getBoundingClientRect();
+                const viewport=e.closest(".hc-details").getBoundingClientRect();
+                return rect.top>=viewport.top && rect.bottom<=viewport.bottom;
+            }));
+            assert.equal(await editor.locator('[data-link="passage"]').inputValue(),"");
+            await preview.locator("[data-review-passage]").click();
+            await editor.waitFor({state:"hidden"});
+            await action("accept").click();
+            await q("tr[data-id=hc029] [data-proof=true]").waitFor();
+            await page.reload();
+            await almond.click();
+            assert.match(await editor.locator('[data-link="passage"]').inputValue(),/almonds/);
+            await editor.locator("[data-cancel-details]").click();
+            await page.setViewportSize({width:390,height:844});
+            await q("tr[data-id=hc043] [data-food-open]").click();
+            await editor.locator("[data-check-saved]").click();
+            await editor.getByText(/Source context found/).waitFor();
+            assert.match(await preview.innerText(),/shrimp/);
+            assert.equal(await editor.locator("[data-review-passage]").count(),0);
+            assert.ok(await preview.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if(expansion) {
             assert.equal(page.url(),base+"/admin/master-data/health-conditions");
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
@@ -71,10 +101,16 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             await second.locator("[data-cancel]").click();
             await q("#hcFilter-limit").click();
             await menu.locator('[data-value="25"]').click();
-            await q("[data-next]").click();
-            assert.equal(await count(q('tr[data-id=hc024]')),3);
+            const last=q('tr[data-id=hc024]');
+            let pages=0;
+            while(!await last.count() && await q("[data-next]").isEnabled()) {
+                await q("[data-next]").click();
+                pages++;
+            }
+            assert.ok(pages>0);
+            assert.equal(await count(last),3);
             await all.click();
-            await q("[data-prev]").click();
+            for(let i=0;i<pages;i++) await q("[data-prev]").click();
             assert.equal(await count(row),2);
             assert.equal(await count(other),2);
             await search.fill("Celiac");

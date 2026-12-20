@@ -49,6 +49,8 @@ Exclude incidental mentions, foods to add or increase, general balanced-diet adv
 (including NSAIDs), treatments and unrelated conditions. When targets are supplied return ONLY
 those exact foods, preserving qualifiers such as insoluble. Return an empty array if absent.
 For an allergen list select only the named condition's own allergen. Preserve narrower groups.
+For a named example in an allergy list, cite its introduction and the matching bullet as Pending.
+Keep separate general avoidance guidance out of that citation. The server checks it independently.
 Return one result per distinct food. Use the strongest applicable evidence in the article.
 Use Pending for a meaningful association without a dietary instruction. Never turn a risk or
 allergen list into an instruction. Use Avoid only for explicit exclusion, Limit for explicit
@@ -392,7 +394,8 @@ def review_option(item, food, row):
     return "The source gives conditional guidance. Flag this item for individual consideration."
 
 
-def extract(output, page, row, url, food, targets, stamp, rejected, origin="admin", *, only=()):
+def extract(output, page, row, url, food, targets, stamp, rejected, origin="admin", *, only=(), article=None):
+    from PushShoppingList.services import condition_food_allergens as allergens
     results = []
     for finding in library._list(output.get("restrictions"), 12):
         blocks = []
@@ -411,14 +414,15 @@ def extract(output, page, row, url, food, targets, stamp, rejected, origin="admi
                     continue
                 if only and not any(terms.equivalent(name, t) for t in only):
                     continue
-            blocks = citations(finding, page, repair=True)
+            pair = article and allergens.split_citation(finding, row, url, article)
+            blocks = citations(dict(passage_ids=pair) if pair else finding, page, repair=True)
             if isinstance(name, str) and re.search(r"\b(?:and|or)\b", name, re.I):
                 quote = source.normalize(" ".join(b["text"] for b in blocks))
                 if (re.search(r"\b(?:eat(?:ing)? more|add(?:ing)?|increas(?:e|ing)) " + _term(name), quote, re.I)
                         and not NEGATION.search(quote) and not re.search(
                             r"\b(?:" + "|".join(VERBS.values()) + r")\b", quote, re.I)):
                     continue
-            if finding["type"] == foods.PENDING:
+            if finding["type"] == foods.PENDING or pair:
                 for block in blocks:
                     block["kind"] = page["passages"][block["pid"]]["kind"]
             item = dict(condition=row["id"], topic=foods.topic(row), url=url, title=page["title"], origin=origin,
@@ -426,6 +430,8 @@ def extract(output, page, row, url, food, targets, stamp, rejected, origin="admi
                         passage="\n".join(b["text"] for b in blocks), citations=blocks,
                         time=stamp, model_verdict=finding["verdict"])
             validate_edit(item, finding, food, row, extracting=True)
+            if pair:
+                allergens.combine(item, {url:article}, row, food)
             if not targets or library.key(item["name"]) in targets:
                 results.append(item)
         except ValueError as exc:

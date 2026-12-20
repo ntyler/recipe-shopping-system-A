@@ -39,6 +39,24 @@ def _named(text, row):
 
 ALLERGEN = r"(?:major |common )?(?:food )?allergens?"
 LIST = re.compile(r"\b" + ALLERGEN + r"\b(?:\s+(?:includes?|are|such as|including|listed here are)\b\s*:?|\s*:)\s*(.+)$", re.I)
+ALLERGY_INTRO = re.compile(
+    r"(?:(?:(?:the )?(?:\d+|nine|eight) )?"+ALLERGEN+r"(?: include| are)?|"
+    r"(?:most |common )?food allergies are caused by)[ :]*", re.I)
+
+
+def allergen_member(trigger, intro, text):
+    """Match a whole item or a named example under an explicit allergy list introduction."""
+    if not trigger or not ALLERGY_INTRO.fullmatch(normalize(intro)):
+        return False
+    label = normalize(text).rstrip(".")
+    if _denied(label) or re.search(r"[?!;:]|\b(?:except|excluding|without|but|unless|only|if|myth|incorrect)\b", label, re.I):
+        return False
+    examples = re.fullmatch(r"([\w '-]+?)(?:,\s*(?:such as|including) ([^()]+)| \((?:including|such as) ([^()]+)\))",
+                            label, re.I)
+    if not examples:
+        return bool(trigger.fullmatch(label))
+    members = re.split(r",\s*(?:(?:and|or) )?| (?:and|or) ", examples[2] or examples[3], flags=re.I)
+    return any(trigger.fullmatch(member.strip()) for member in [examples[1], *members])
 
 
 def _trigger(row):
@@ -935,7 +953,20 @@ def assess(field, status, row, passages, page, mapping=None, disputed=None):
     if field in ("name", "relevance"):
         ids = (mapping or disputed or {}).get(row["name"], passages)
         selected = {pid: passages[pid] for pid in ids}
-        return _identity(field, status, row, list(_clauses(selected, page)), trigger)
+        result = _identity(field, status, row, list(_clauses(selected, page)), trigger)
+        if trigger and status in ("supported", "indirect") and result["status"] == "unknown":
+            for pid, bullet in selected.items():
+                intro = bullet.get("introduced_by")
+                if (bullet["kind"] == "li" and intro in selected and
+                        allergen_member(trigger, selected[intro]["text"], bullet["text"])):
+                    if field == "relevance" and status == "supported":
+                        return _finding("supported", "explicit_relationship",
+                                        "The article lists the food as a cause of food allergies.",
+                                        [dict(claim=row["name"], passage_ids=[intro, pid])])
+                    return _finding("indirect", "contextual_support",
+                                    "The source lists the food as an allergen without naming the condition.",
+                                    gaps=[row["name"]], action="Check a reference that explicitly names the condition.")
+        return result
 
     supported, gaps, conflicts = [], [], []
     lines = list(_scoped_clauses(row, passages, page, trigger))

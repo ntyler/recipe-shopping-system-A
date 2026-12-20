@@ -50,17 +50,51 @@ def subgroups(row):
 def association(row, name, text, blocks=()):
     if not matches(row, name):
         return False
+    triggers = [re.compile(terms.term(term), re.I) for term in names(row, name)]
     for block in blocks:
         if block.get("kind") not in ("li", "tr"):
             continue
         intro = next((b["text"] for b in blocks if b["pid"] == block.get("introduced_by")), block.get("section", ""))
-        if re.fullmatch(r"(?:(?:the )?(?:\d+|nine|eight) )?"+evidence.ALLERGEN+r"(?: include| are)?[ :]*",
-                        source.normalize(intro), re.I) and any(
-                terms.equivalent(term, block["text"].strip(". ")) for term in names(row, name)):
+        if (not dietary.NEGATION.search(text) and not re.search(r"\b(?:myth|misconception|false|incorrect|except|unless)\b",
+                                                               text+" "+block.get("section", ""), re.I)
+                and any(evidence.allergen_member(trigger, intro, block["text"]) for trigger in triggers)):
             return True
-    return any(evidence._allergen_link(re.compile(terms.term(term), re.I), line.rstrip("."))
-               for term in names(row, name) for line in re.split(r"(?<=[.!?])\s+", source.normalize(text))
+    return any(evidence._allergen_link(trigger, line.rstrip("."))
+               for trigger in triggers for line in re.split(r"(?<=[.!?])\s+", source.normalize(text))
                if not dietary.NEGATION.search(line) and not re.search(r"\?|myth|misconception|incorrect", line, re.I))
+
+
+def preview(row, name, page):
+    """Find context for an administrator. Never pass these excerpts to the proof checker."""
+    if not matches(row, name) or page.get("navigation_only"):
+        return None
+    terms_re = [re.compile(terms.term(n), re.I) for n in names(row, name)]
+    best = None
+    for pid, block in page["passages"].items():
+        if (block["kind"] not in ("li", "p", "tr") or
+                re.search(r"references|bibliography|further reading", block["section"], re.I)):
+            continue
+        text = block["text"]
+        if not any(t.search(text) for t in terms_re):
+            continue
+        intro = block.get("introduced_by")
+        ids = [intro, pid] if intro in page["passages"] else [pid]
+        citations = [dict(pid=i, text=page["passages"][i]["text"]) for i in ids]
+        context = " ".join(b["text"] for b in citations)
+        if not re.search(r"\ballerg\w*|\banaphyla\w*", context, re.I):
+            continue
+        # Prefer a named relationship to a paragraph that merely mentions both words.
+        direct = any(re.search(t.pattern+r"\s+allerg(?:y|ies)\b|\ballerg(?:ic|y|ies) to "+t.pattern, text, re.I)
+                     or (intro in page["passages"] and evidence.allergen_member(t, citations[0]["text"], text))
+                     for t in terms_re)
+        listed = re.search(r"\b(?:allergies|allergens):\s+([^.!?]+)", text, re.I)
+        in_list = listed and any(t.search(listed[1]) for t in terms_re)
+        rank = (bool(in_list), direct, "?" not in text, -len(context))
+        if not best or rank > best[0]:
+            best = rank, citations
+    if best:
+        return dict(url=page["url"], publisher=page["publisher"], citations=best[1],
+                    truncated=bool(page.get("truncated")), source_hash=page["source_hash"])
 
 
 # Generic advice must explicitly tie avoidance to the reader's own allergy.
@@ -100,12 +134,7 @@ def validate(item, values, row, definition):
                 qualification=sentence)
 
 
-def combine(item, articles, row, food):
-    if item["verdict"] != foods.MISSING or item["type"] != "Avoid" or not association(
-            row, item["name"], item["passage"], item["citations"]):
-        return
-    item.update(target="Allergen", basis="Allergen association",
-                reason="Allergen association confirmed. Additional guidance required to support avoidance.")
+def find_guidance(articles):
     for url, article in articles.items():
         blocks = list(article["blocks"].items())
         for pos, (pid, block) in enumerate(blocks):
@@ -125,6 +154,40 @@ def combine(item, articles, row, food):
                          origin=article["origin"], publisher=article["publisher"], title=article["title"],
                          topic=article["topic"], time=article["time"], pid=pid, passage=block["text"],
                          citations=selected)
-            item.update(guidance=guide, explanation=sentence)
-            validate(item, item, row, foods.by_name(food, item["name"]))
-            return
+            return guide, sentence
+
+
+def split_citation(finding, row, url, article):
+    """Only split an exact allergen list + instruction pair from the same checked article."""
+    ids, name = finding.get("passage_ids"), finding.get("name")
+    if (finding["type"] != "Avoid" or finding.get("target") != "Allergen" or finding["verdict"] != "supported"
+            or not isinstance(name, str) or not matches(row, name)
+            or not isinstance(ids, list) or len(ids) not in (2, 3)
+            or not all(isinstance(i, str) and i in article["blocks"] for i in ids) or len(set(ids)) != len(ids)):
+        return
+    guide = find_guidance({url:article})
+    if not guide or guide[0]["pid"] not in ids:
+        return
+    for pid in ids:
+        block = article["blocks"][pid]
+        intro = block.get("introduced_by")
+        if block["kind"] != "li" or intro not in article["blocks"]:
+            continue
+        if set(ids) | {intro} != {intro, pid, guide[0]["pid"]}:
+            continue
+        pair = [dict(article["blocks"][key], pid=key) for key in (intro, pid)]
+        if association(row, name, " ".join(b["text"] for b in pair), pair):
+            return [intro, pid]
+
+
+def combine(item, articles, row, food):
+    if item["verdict"] != foods.MISSING or item["type"] != "Avoid" or not association(
+            row, item["name"], item["passage"], item["citations"]):
+        return
+    item.update(target="Allergen", basis="Allergen association",
+                reason="Allergen association confirmed. Additional guidance required to support avoidance.")
+    found = find_guidance(articles)
+    if found:
+        guide, sentence = found
+        item.update(guidance=guide, explanation=sentence)
+        validate(item, item, row, foods.by_name(food, item["name"]))

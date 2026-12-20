@@ -144,7 +144,8 @@
 @media (min-width: 1100px) {
     .hc-library .hc-editor:has([data-comparison]) { width: min(1380px,96vw); }
     .hc-editor:has([data-comparison]) .hc-details { grid-template-columns: minmax(365px,34fr) minmax(0,66fr); }
-    .hc-editor:has([data-comparison]) [data-panel=condition] {
+    /* Keep the excerpt in view while the reference comparison loads. */
+    .hc-editor:has([data-comparison], [data-food-item][open] [data-passage-preview]) [data-panel=condition] {
         position: sticky; top: 0; align-self: start; max-height: calc(88dvh - 160px); overflow: auto;
     }
     .hc-editor:has([data-match-panel][open]) [data-panel=condition] {

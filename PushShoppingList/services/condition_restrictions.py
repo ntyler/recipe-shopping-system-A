@@ -321,6 +321,20 @@ def catalog(rows, food, actor=None):
     condition_general_ai.project(rows, food, actor, queue, history)
     view = dict(revision=library.revision(food), definitions=definitions(food), links=items, queue=queue, history=history)
     if actor:
+        # Context belongs to the admin view only. It cannot grant verification or
+        # become a saved passage when an unrelated field is edited.
+        view["passage_previews"] = {}
+        for cid, entry in food.get("completion", {}).items():
+            if cid not in rows or not entry.get("previews"):
+                continue
+            for link in items[cid]:
+                preview = entry["previews"].get(link["id"])
+                if (preview and preview["time"] >= sources[2] and not link["passage"] and not link["approved"] and
+                        preview["topic"] == topic(rows[cid]) and preview["reference"] == link["url"] and
+                        preview["name"] == definitions(food)[link["id"]]["name"] and
+                        preview["reference"] in rows[cid]["references"] and
+                        ("guidance" not in preview or preview["guidance"]["url"] in rows[cid]["references"])):
+                    view["passage_previews"].setdefault(cid, {})[link["id"]] = preview
         from PushShoppingList.services import condition_classifications
         view["verification_errors"] = {cid:entry["errors"] for cid, entry in food.get("completion", {}).items()
                                        if entry.get("errors")}

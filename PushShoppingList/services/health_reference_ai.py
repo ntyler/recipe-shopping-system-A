@@ -72,6 +72,7 @@ insufficient_evidence. A blank field has no claim IDs. A heading alone cannot pr
 description, category or educational recommendation.
 - relevance: establish the subject or a specific relationship. A list explicitly identifying
   eggs as an allergen can establish relevance to Egg Allergy. A recipe mentioning eggs cannot.
+  For examples within allergy lists, cite both the introduction and the bullet naming the food.
 - name: only the canonical name, recorded alias or abbreviation can directly confirm the name.
   An allergen list alone provides indirect context. Cite list introductions with relevant items.
 - description: every material part must be grounded. Cite multiple passages where needed.

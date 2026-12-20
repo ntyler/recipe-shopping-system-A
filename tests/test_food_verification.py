@@ -174,6 +174,133 @@ def test_structured_lists(admin, pages, html):
     assert get(admin)["links"][EGG][0]["association_verified"]
 
 
+ALLERGY_LIST = ("<h1>Food Allergy</h1><p>Most food allergies are caused by:</p>"
+                "<ul><li>Milk</li><li>Fish</li><li>Tree nuts, such as almonds, walnuts, pecans</li>"
+                "<li>Crustacean shellfish, such as shrimp, crab, lobster, and crayfish</li></ul>"
+                "<h2>Other information</h2><p>Testing information.</p><p>Diagnosis information.</p>"
+                "<h2>Treatment</h2><p>People with food allergies should avoid foods they are allergic to.</p>")
+
+
+def test_allergy_example_and_separate_guidance(admin, pages, monkeypatch):
+    pages[GUIDE] = ALLERGY_LIST
+    row = library.records()["hc029"]
+    review(row, GUIDE)
+    d, = act(admin, "definition", name="Almond")["definitions"].values()
+    save(admin, row["id"], [dict(id=d["id"], type="Avoid", target="Allergen", url=GUIDE)])
+    monkeypatch.setattr(ai, "_request", lambda *a, **kw:pytest.fail("Evidence already available"))
+    result = run(admin, selected=[row["id"]])
+    assert result["calls"] == 0 and not result["results"][0]["rejected"]
+    p, = get(admin)["queue"]
+    assert p["eligible"] and p["name"] == "Almond" and p["type"] == "Avoid"
+    assert [b["kind"] for b in p["citations"]] == ["p", "li"]
+    assert p["guidance"]["url"] == GUIDE and p["guidance"]["pid"] not in [b["pid"] for b in p["citations"]]
+    assert not food.recommendations(library.records(), library._read(with_food=True)[-1])
+    with pytest.raises(ValueError, match="unrelated"):
+        evidence.citations(dict(passage_ids=[p["citations"][1]["pid"], p["guidance"]["pid"]]), source.fetch(GUIDE))
+    act(admin, "accept", id=p["id"], confirmed=True)
+    link, = get(admin)["links"][row["id"]]
+    assert link["approved"] and link["passage"] == p["passage"] and link["proof"]["guidance"] == p["guidance"]
+
+
+@pytest.mark.parametrize("extra", ["intro", "none", "sibling", "invented"])
+def test_model_cites_list_and_distant_guidance(admin, pages, monkeypatch, extra):
+    pages[GUIDE] = ALLERGY_LIST
+    row = library.records()["hc029"]
+    review(row, GUIDE)
+    blocks = source.fetch(GUIDE)["passages"]
+    bullet, = [k for k,b in blocks.items() if "almonds" in b["text"]]
+    guide, = [k for k,b in blocks.items() if "avoid" in b["text"]]
+    sibling, = [k for k,b in blocks.items() if b["text"] == "Milk"]
+    intro = blocks[bullet]["introduced_by"]
+    ids = dict(intro=[intro], none=[], sibling=[sibling], invented=["P999"])[extra] + [bullet, guide]
+    proposal = dict(name="Almond", type="Avoid", target="Allergen", explanation="Provider wording",
+                    verdict="supported", passage_ids=ids)
+    def fake(*args, **kwargs):
+        args[4]({})
+        return dict(restrictions=[proposal])
+    monkeypatch.setattr(ai, "_request", fake)
+    result = run(admin, selected=[row["id"]], passages=False)
+    assert result["calls"] == 1
+    if extra in ("sibling", "invented"):
+        assert result["results"][0]["rejected"] and not get(admin)["queue"]
+        return
+    p, = get(admin)["queue"]
+    assert p["eligible"] and [b["pid"] for b in p["citations"]] == [intro, bullet]
+    assert p["guidance"]["pid"] == guide and "Provider wording" not in p["explanation"]
+    act(admin, "accept", id=p["id"], confirmed=True)
+    assert get(admin)["links"][row["id"]][0]["approved"]
+
+
+def test_unreviewed_allergen_context_then_check_saved(admin, pages, monkeypatch):
+    pages[GUIDE] = ALLERGY_LIST
+    row = library.records()["hc043"]
+    d, = act(admin, "definition", name="Shrimp")["definitions"].values()
+    save(admin, row["id"], [dict(id=d["id"], type="Avoid", target="Allergen", url=GUIDE)])
+    monkeypatch.setattr(ai, "_request", lambda *a, **kw:pytest.fail("Free check"))
+    def check():
+        return act(admin, "check_saved", condition=row["id"], id=d["id"])
+    view = check()
+    context = view["passage_previews"][row["id"]][d["id"]]
+    assert "shrimp" in context["citations"][1]["text"] and context["guidance"]["url"] == GUIDE
+    assert not view["queue"] and not view["links"][row["id"]][0]["approved"]
+    assert not library._read(with_food=True)[-1]["sources"].get(row["id"])
+    assert not library.records()[row["id"]].get("reference_details")
+    library.update(dict(row, reference_details={GUIDE:dict(reviewed_at="2025-01-01")}),library.revision(library.records()))
+    proposal, = check()["queue"]
+    assert proposal["eligible"] and proposal["name"] == "Shrimp"
+    assert len(check()["queue"]) == 1
+    save(admin,row["id"],[dict(id=d["id"], type="Avoid",target="Allergen", url="", passage="Manual edit")])
+    assert row["id"] not in get(admin)["passage_previews"]
+
+
+def test_browser_allergy_passages(admin, pages, rules_app):
+    pages[GUIDE] = ALLERGY_LIST
+    review(library.records()["hc029"], GUIDE)
+    for cid, name in (("hc029", "Almond"), ("hc043", "Shrimp")):
+        defs = act(admin, "definition", name=name)["definitions"]
+        rid, = [key for key, d in defs.items() if d["name"] == name]
+        save(admin, cid, [dict(id=rid, type="Avoid", target="Allergen", url=GUIDE)])
+    run(admin, selected=["hc029"], local_only=True)
+    script = Path(__file__).with_name("browser") / "condition_restrictions.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {"passages":True})
+    assert result["errors"] == []
+    view = get(admin)
+    assert view["links"]["hc029"][0]["approved"]
+    assert not view["links"]["hc043"][0]["approved"]
+
+
+def test_allergy_bullet_relevance_preserves_source_context(admin, pages):
+    from test_health_reference_reviews import finding
+    pages[GUIDE] = ALLERGY_LIST
+    page, row = source.fetch(GUIDE), library.records()["hc029"]
+    pid, = [k for k,v in page["passages"].items() if "almonds" in v["text"]]
+    intro = page["passages"][pid]["introduced_by"]
+    assert ai._check(finding([row["name"]], [pid]), "relevance", row, page, [])["status"] == "unknown"
+    item = finding([row["name"]], [intro, pid])
+    relevance = ai._check(item, "relevance", row, page, [])
+    assert relevance["status"] == "supported" and relevance["passage_ids"] == [intro, pid]
+    assert ai._check(item, "name", row, page, [])["status"] == "indirect"
+    assert ai._check(finding(["Peanut Allergy"], [intro, pid]), "relevance", dict(row,name="Peanut Allergy"), page, [])["status"] == "unknown"
+
+
+@pytest.mark.parametrize("food,bullet,accepted", [
+    ("Cashew", "Tree nuts (including almonds, walnuts, pecans, and cashews)", True),
+    ("Pecan", "Tree nuts, such as almonds, pecans, and cashews", True),
+    ("Nut", "Tree nuts, such as almonds, walnuts, pecans", False),
+    ("Milk", "Tree nuts, such as almonds and milk chocolate", False),
+    ("Almond", "Tree nuts, such as almonds, except when cooked", False),
+    ("Peanut", "Tree nuts, such as almonds and walnuts", False),
+    ("Shellfish", "Crustacean shellfish, such as crab and lobster", False),
+])
+def test_named_examples_only(food, bullet, accepted):
+    row = dict(name=food+" Allergy",kind="Food allergy")
+    blocks = [dict(pid="P001",kind="p", text="Most food allergies are caused by:"),
+              dict(pid="P004",kind="li",introduced_by="P001",text=bullet)]
+    assert bool(evidence.association_basis(row,food,blocks,"Food Allergy")) == accepted
+    blocks[0]["text"] = "Foods to try:"
+    assert not evidence.association_basis(row,food,blocks,"Food Allergy")
+
+
 def test_independent_type_and_expiration(admin, pages):
     row = library.records()[EGG]
     d, = act(admin, "definition", name="EGGs")["definitions"].values()
