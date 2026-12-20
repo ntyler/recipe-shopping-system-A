@@ -3,6 +3,8 @@ import math
 import operator
 import re
 
+from PushShoppingList.services import allergen_mapping as allergens
+
 CATEGORIES = ("require", "avoid", "review", "prefer")
 MASS_MG = {"g": 1000, "mg": 1, "mcg": .001, "µg": .001, "μg": .001}
 COMPARISONS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
@@ -49,6 +51,15 @@ def term_matches(text, term):
             continue
         return True
     return False
+
+
+def food_match(text, term):
+    """Expand food exclusions and review rules only. Keep other filters literal."""
+    key = allergens.topic(str(term or ""))
+    if key:
+        return allergens.match(text, key)
+    if term_matches(text, term):
+        return allergens.Hit(term, False)
 
 
 def _number(value):
@@ -115,6 +126,7 @@ def evaluate_product(product, rules):
             label = rule["label"]
             unknown = False
             source = term = ""
+            possible = None
             for candidate in rule["terms"]:
                 limit = LIMIT.fullmatch(candidate.lower())
                 if limit:
@@ -129,15 +141,29 @@ def evaluate_product(product, rules):
                 elif re.search(r"[<>]|\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|µg)\b", candidate):
                     unknown = True
                 else:
-                    found = next((name for name, value in sources if term_matches(value, candidate)), "")
-                    if found:
-                        term, source = candidate, found
+                    for name, value in sources:
+                        if category in ("avoid", "review"):
+                            hit = food_match(value, candidate)
+                            if hit and hit.possible:
+                                possible = possible or (hit.term, name)
+                            elif hit:
+                                term, source = hit.term, name
+                                break
+                        elif term_matches(value, candidate):
+                            term, source = candidate, name
+                            break
+                    if term:
                         break
                     unknown |= not has_ingredients
             if term:
                 outcome = matches[category]
                 if category != "require":
                     result[{"avoid": "blocked_by", "review": "review", "prefer": "preferred"}[category]].append(label)
+            elif possible:
+                term, source = possible
+                source += " · Possible allergen, check label"
+                outcome = "review"
+                result["review"].append(label)
             else:
                 if category == "require":
                     result["missing_required"].append(label)

@@ -2,7 +2,7 @@
 import re
 from collections import defaultdict
 from PushShoppingList.services import condition_library as library, recipe_master_data_service as master
-from PushShoppingList.services import condition_food_terms as terms
+from PushShoppingList.services import allergen_mapping as allergens, condition_food_terms as terms
 
 EXACT, ALIAS, SUGGESTED, AMBIGUOUS = "Exact match", "Alias match", "Suggested match", "Ambiguous match"
 VERIFIED = "Verified relationship"
@@ -38,6 +38,7 @@ def suggest(d, items, derivatives=True):
     keys = {library.key(n) for n in [d["name"], *d["terms"]]}
     tokens = {t for n in [d["name"], *d["terms"]] if (t := _tokens(n))}
     found, direct = [], []
+    topic = allergens.topic(d["name"]) if derivatives else None
     for i in items.values():
         names = [i["name"], *i["aliases"]]
         if library.key(i["name"]) == library.key(d["name"]):
@@ -45,6 +46,12 @@ def suggest(d, items, derivatives=True):
         elif any(library.key(n) in keys for n in names):
             kind = ALIAS
         elif any(_tokens(n) in tokens or terms.equivalent(n, d["name"]) for n in names):
+            kind = SUGGESTED
+        elif topic:
+            # Do not fall back to a substring or store section after an
+            # allergen exception (e.g. almond milk under milk).
+            if not any(allergens.match(n, topic) for n in names):
+                continue
             kind = SUGGESTED
         elif derivatives and (library.key(i["canonical"]) in keys or _tokens(i["section"]) in tokens
                               or any(" "+" ".join(t)+" " in " "+" ".join(_tokens(n))+" "
@@ -60,7 +67,7 @@ def suggest(d, items, derivatives=True):
     if len(direct) > 1:
         for match in direct:
             match["kind"] = AMBIGUOUS
-    return direct + found[:30]
+    return direct + (found if topic else found[:30])
 
 
 def _key(cid, rid):

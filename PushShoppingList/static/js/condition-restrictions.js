@@ -525,6 +525,8 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
         content.hidden=!!showFood;
         list.hidden=showFood!==true && showFood!=="matches";
         matchButton.setAttribute("aria-pressed",String(showFood==="matches"));
+        find("[data-allergen-results]").hidden=showFood!=="allergens";
+        find("[data-review-allergens]").setAttribute("aria-pressed",String(showFood==="allergens"));
         classifications.hidden=showFood!=="class";
         classButton.setAttribute("aria-pressed",String(showFood==="class"));
         foodButton.setAttribute("aria-pressed",String(showFood===true));
@@ -994,6 +996,15 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     };
     foodButton.onclick=()=>openQueue();
     matchButton.onclick=()=>openQueue("","matches");
+    createAllergenScan({page,ingredientLink,switchQueue,startDraft(group) {
+        if(locked()) throw new Error("Save or cancel the current edit before starting another draft.");
+        if(data.records.some(row=>[row.name,...row.aliases].some(n=>ConditionLibrary.key(n)===ConditionLibrary.key(group.name))))
+            throw new Error("This name already exists. Check aliases and archived conditions.");
+        if(!begin(null)) return;
+        queue.close();
+        openDetails("description",{name:group.name,kind:"Food allergy",category:"Food allergens",
+            references:group.draft_url?[group.draft_url]:[]});
+    }});
     contentButton.onclick=()=>switchQueue(false);
     queue.addEventListener("close",()=>{ switchQueue(false); contentButton.hidden=false; });
     find("[data-food-batch]").onclick=()=>foodBatch(null,{},null,"complete_food");

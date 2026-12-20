@@ -5,7 +5,7 @@ import re
 from openai import OpenAI
 
 from PushShoppingList.services.food_rules_service import load_food_rules
-from PushShoppingList.services.food_rules_service import term_matches
+from PushShoppingList.services.product_food_checks import food_match
 from PushShoppingList.services.openai_model_service import supports_custom_temperature
 from PushShoppingList.services.openai_throttle_service import throttled_chat_completion
 from PushShoppingList.services.openai_usage_service import record_openai_usage
@@ -109,7 +109,7 @@ def build_food_review_context(payload):
     blocked_by = [
         rule["label"]
         for rule in rules["avoid"]
-        if any(term_matches(text, term) for term in rule["terms"])
+        if any(food_match(text, term) for term in rule["terms"])
     ]
 
     return {
@@ -275,7 +275,7 @@ def violates_avoid_rules(text, avoid_rules):
     value = str(text or "").lower()
 
     return any(
-        any(term_matches(value, term) for term in rule.get("terms", []))
+        any(food_match(value, term) for term in rule.get("terms", []))
         for rule in avoid_rules
     )
 

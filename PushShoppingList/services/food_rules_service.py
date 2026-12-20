@@ -5,7 +5,7 @@ from pathlib import Path
 
 from openai import OpenAI
 
-from PushShoppingList.services.product_food_checks import CATEGORIES, evaluate_product, term_matches
+from PushShoppingList.services.product_food_checks import CATEGORIES, evaluate_product, food_match, term_matches
 from PushShoppingList.services.openai_model_health import check_retirement, provider_error
 
 from PushShoppingList.services.openai_model_service import supports_custom_temperature
@@ -296,14 +296,17 @@ def annotate_product_food_rules(product, rules=None):
 def shopping_item_food_rule_status(item_name, rules=None):
     text = str(item_name or "").lower()
     rules = rules if rules is not None else load_food_rules()
-    blocked_by = [
-        rule["label"]
-        for rule in rules["avoid"]
-        if any(term_matches(text, term) for term in rule["terms"])
-    ]
+    blocked_by, review = [], []
+    for category in ("avoid", "review"):
+        for rule in rules.get(category, []):
+            hits = [hit for t in rule["terms"] if (hit := food_match(text, t))]
+            if hits:
+                target = blocked_by if category == "avoid" and any(not h.possible for h in hits) else review
+                target.append(rule["label"])
     status = {
         "ok": not blocked_by,
-        "needs_review": bool(blocked_by),
+        "needs_review": bool(blocked_by or review),
+        "review": review,
         "missing_required": [],
         "blocked_by": blocked_by,
     }

@@ -27,6 +27,7 @@
             <div data-gap-coverage></div>
             <div data-gap-counts></div>
             <div class="hc-actions">
+                <button type="button" data-open-allergens>Allergen scan</button>
                 <button type="button" data-queue>Review pending suggestions</button>
                 <button type="button" class="hc-ai" data-find-evidence>✧ Find Missing Supporting Evidence with AI</button>
                 <button type="button" class="hc-ai" data-resolve title="Find missing evidence across all active health conditions">✧ Review All with AI</button>
@@ -202,8 +203,10 @@
             <button type="button" data-review-content aria-pressed="true">Condition content</button>
             <button type="button" data-review-food aria-pressed="false">Food restrictions</button>
             <button type="button" data-review-matches aria-pressed="false">Ingredient matches</button>
+            <button type="button" data-review-allergens aria-pressed="false">Allergen scan</button>
             <button type="button" data-review-class aria-pressed="false">Restriction Classifications</button>
         </div>
+        <section data-allergen-results hidden></section>
         <section data-class-queue hidden></section>
         <section data-food-queue hidden></section>
         <section data-content-queue>
@@ -247,6 +250,7 @@
 <script src="{{ url_for('static', filename='js/condition-picker.js', v=picker_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-references.js', v=references_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-classifications.js', v=classifications_js) }}"></script>
+<script src="{{ url_for('static', filename='js/condition-allergen-scan.js', v=allergen_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-restrictions.js', v=restrictions_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-library.js', v=library_js) }}"></script>
 {% endblock %}

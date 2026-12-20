@@ -666,6 +666,9 @@ def _check_pages(items, rows, food):
 def handle(payload, actor):
     from PushShoppingList.services import condition_classifications
     action = payload.get("action")
+    from PushShoppingList.services import condition_allergen_scan
+    if action in condition_allergen_scan.ACTIONS:
+        return condition_allergen_scan.handle(payload, actor)
     if action == "ingredient_search":
         query = library.key(library._text(payload.get("query"), 80))
         index = ingredients.index(actor)

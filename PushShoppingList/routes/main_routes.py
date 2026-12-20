@@ -1879,6 +1879,7 @@ def master_health_conditions():
         app_css_version=static_asset_version("css/app.css"), app_js_version=static_asset_version("js/app.js"),
         library_css=static_asset_version("css/condition-library.css"),
         library_js=static_asset_version("js/condition-library.js"),
+        allergen_js=static_asset_version("js/condition-allergen-scan.js"),
         restrictions_js=static_asset_version("js/condition-restrictions.js"),
         classifications_js=static_asset_version("js/condition-classifications.js"),
         dropdown_js=static_asset_version("js/master-data-dropdown.js"),
