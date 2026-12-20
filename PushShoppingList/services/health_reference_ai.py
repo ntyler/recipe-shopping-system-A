@@ -142,7 +142,16 @@ def model():
     return openai_model_service.model_value_for_env(MODEL_KEY)[0]
 
 
-def estimate(model_name, inputs=6500, outputs=1100):
+PREVIEW_TOKENS = {"prompt_tokens": 6500, "completion_tokens": 1100}
+
+
+def standard_estimate(model_name):
+    """Illustrative public rates only. Never use them to authorize a budget."""
+    rates = usage.adaptive_token_rates(model_name, {}, PREVIEW_TOKENS, 0)
+    return usage.standard_token_cost(PREVIEW_TOKENS, rates)
+
+
+def estimate(model_name, inputs=PREVIEW_TOKENS["prompt_tokens"], outputs=PREVIEW_TOKENS["completion_tokens"]):
     rates = usage.openai_pricing_config(model_name, FEATURE)
     amounts = [rates.get(k) for k in ("inputCostPer1MTokens", "outputCostPer1MTokens")]
     if any(v is None or not math.isfinite(v) or v < 0 for v in amounts):

@@ -15,6 +15,35 @@ from PushShoppingList.services import health_reference_policy as policy
 MAX_CANDIDATES = 3
 LIFETIME = 1800
 
+# Public article leads for the built-in allergies. PMC URLs are opaque numbers.
+# These give the reader a place to look, never a passage or verification decision.
+ALLERGY_ARTICLES = {
+    "almond allergy": "9358727",
+    "brazil nut allergy": "3827886",
+    "cashew allergy": "13429350",
+    "celery allergy": "10788074",
+    "clam allergy": "4564582",
+    "egg allergy": "2540766",
+    "fish allergy": "11250208",
+    "hazelnut allergy": "11724246",
+    "lobster allergy": "11250208",
+    "lupin allergy": "3943371",
+    "macadamia nut allergy": "11192167",
+    "milk allergy": "3218082",
+    "peanut allergy": "2351952",
+    "pecan allergy": "10516310",
+    "pine nut allergy": "3723588",
+    "pistachio allergy": "10516310",
+    "sesame allergy": "7004863",
+    "shellfish allergy": "11250208",
+    "shrimp allergy": "12486353",
+    "soy allergy": "3667338",
+    "squid allergy": "11758901",
+    "tree nut allergy": "9358727",
+    "walnut allergy": "8142770",
+    "wheat allergy": "13276968",
+}
+
 
 def _configured(key, limit):
     values = re.split(r"[,\s]+", os.environ.get(key, "").strip())
@@ -27,8 +56,8 @@ def _configured(key, limit):
     return list(dict.fromkeys(accepted))[:limit]
 
 
-def _context(db, row, actor):
-    assessment = combined.assess(db, row)
+def _context(db, row, actor, assessment=None):
+    assessment = assessment or combined.assess(db, row)
     urls = _configured("HEALTH_REFERENCE_DISCOVERY_URLS", 100)
     indexes = _configured("HEALTH_REFERENCE_DISCOVERY_INDEXES", 2)
     model = ai.model()
@@ -70,6 +99,14 @@ def _search(row, context, checkpoint=None):
     excluded = set(row["references"]) | {s.get("destination") for s in assessment["sources"]}
     excluded.update(context.get("exclude", ()))
     pool = dict.fromkeys(context["urls"] + context["linked"], "")
+    additional = context.get("additional") and not context.get("dietary")
+    allergy = additional and row["kind"] == "Food allergy"
+    article = ALLERGY_ARTICLES.get(row["name"].casefold()) if allergy else None
+    if article:
+        pool[f"https://pmc.ncbi.nlm.nih.gov/articles/PMC{article}/"] = row["name"]
+    if allergy:
+        pool["https://medlineplus.gov/ency/article/000817.htm"] = "Food allergy"
+        pool["https://www.fda.gov/food/food-labeling-nutrition/food-allergies"] = "Food allergies"
     related = context.get("related", {})
     pool.update(related)
     failures = 0
@@ -80,6 +117,10 @@ def _search(row, context, checkpoint=None):
             pool.update(dict.fromkeys(source.fetch(url).get("related_links", []), ""))
         except source.ReviewError:
             failures += 1
+    # One-hop links already passed the trusted publisher and topic filters.
+    # Their paths may be article numbers, with no condition name in the URL.
+    related_pages = set(pool)
+
     def add_index(index):
         nonlocal failures
         cache = context.get("index_links", {})
@@ -125,16 +166,19 @@ def _search(row, context, checkpoint=None):
             guide = context.get("allergen_guidance") and re.search(r"food ?allerg(?:y|ies)", label)
             return (6 * len(dietary) + len(words & keywords) + int(url in context["urls"]) + 12 * exact
                     + 5 * bool(guide) + 10 * (url in related))
-        if trigger and not trigger.search(label) and url not in context["urls"]:
-            return 0
-        if not keywords & words and url not in context["urls"]:
+        if url not in context["urls"] and ((trigger and not trigger.search(label)) or not keywords & words):
+            if additional and url in related_pages and not words & {"quiz", "videos", "lab"}:
+                return 2 if re.search(r"food ?allerg(?:y|ies)", label) else 1
             return 0
         priority = 5 if words & {"definition", "facts", "overview"} else 2 if words & {"diagnosis", "causes"} else 0
         return (len(keywords & words) * 3 + len(missing & words) + int(url in context["urls"]) + priority
                 + 8 * bool(trigger and trigger.search(label)))
 
     eligible = [url for url in pool if url not in excluded and score(url)]
-    if "index_links" in context and not eligible:
+    # A one-hop link without a matching topic should not displace the normal
+    # health directory fallback. The allergy search already has topic pages.
+    only_related = additional and not allergy and not any(score(url) >= 3 for url in eligible)
+    if "index_links" in context and (not eligible or only_related):
         # Use the same public directory for everyone. No condition names or
         # private draft values are transmitted in search requests.
         fallback = "https://medlineplus.gov/" + ("foodallergy.html" if trigger else "all_healthtopics.html")
@@ -143,13 +187,23 @@ def _search(row, context, checkpoint=None):
             eligible = [url for url in pool if url not in excluded and score(url)]
     pages = []
     selected = sorted(eligible, key=score, reverse=True)[:5]
+    # Cache only public pages within this job. Assess the citations for every
+    # condition independently, even when several conditions share a source.
+    shared = context.get("index_links", {}).setdefault("condition_pages", {}) if additional else {}
     for url in selected:
         if checkpoint:
             checkpoint()
         try:
             cache = context.get("index_links", {}).setdefault("dietary_pages", {}) if context.get("extended_dietary") else {}
-            page = cache.get(url) or source.fetch(url)
+            if url in shared and shared[url] is None:
+                failures += 1
+                continue
+            page = shared.get(url) or cache.get(url) or source.fetch(url)
+            if additional and len(shared) < 32:
+                shared[url] = page
         except source.ReviewError as exc:
+            if additional and len(shared) < 32:
+                shared[url] = None
             failures += 1
             if "warnings" in context:
                 context["warnings"].append(f"{urlsplit(url).hostname} · {exc}")
@@ -167,7 +221,10 @@ def _search(row, context, checkpoint=None):
             continue
         excluded.add(page["url"])
         # Search results, anchors and snippets never count as evidence. Rank actual pages.
-        if not ai.evidence._named(page["text"], row) and not (
+        if additional:
+            if ai.evidence.assess("relevance", "supported", row, page["passages"], page)["status"] != "supported":
+                continue
+        elif not ai.evidence._named(page["text"], row) and not (
                 context.get("allergen_guidance") and re.search(r"\ballerg(?:ies|y|ens?|ic)\b", page["text"], re.I)):
             continue
         if context.get("dietary"):
@@ -198,6 +255,8 @@ def _search(row, context, checkpoint=None):
             if local["status"] != "conflict":
                 covered.update((field, c["claim"]) for c in local["supported_claims"])
         matched = sum((g["field"], g["claim"]) in covered for g in assessment["unresolved"])
+        if allergy and not matched:
+            continue
         rank = score(url) + 20 * fills_duration + 10 * matched + 6 * bool(ai.evidence._named(page["title"], row))
         pages.append((rank, page))
     if context.get("extended_dietary"):
@@ -433,7 +492,7 @@ def _discover(row, actor, context, *, budget=None, limit=None, covered=()):
         inconclusive |= result.get("checks", {}).get("relevance", {}).get("status") == "supported"
         if proposal:
             remaining.difference_update((g["field"], g["claim_id"]) for g in proposal["resolves"])
-    return dict(failures=failures, attempts=attempts, failed_checks=sorted(failed_checks),
+    return dict(failures=failures, attempts=attempts, reviewed=reviewed, failed_checks=sorted(failed_checks),
                 inconclusive=inconclusive, conflict=conflict)
 
 

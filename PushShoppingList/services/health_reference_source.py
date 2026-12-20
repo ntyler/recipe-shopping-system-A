@@ -405,6 +405,17 @@ def extract(url, body):
     # Include the full article and segmentation so an ID cannot silently change meaning.
     digest = sha256(json.dumps([url, title, detected["publisher"]["value"], reviewed.get("value", ""),
                                 text, extended or blocks], ensure_ascii=False).encode()).hexdigest()
+    # A long PMC bibliography can overflow the model window even when the
+    # complete article fits. Only shorten a fully indexed document, and only
+    # when every remaining block has its original position and content.
+    if host == "pmc.ncbi.nlm.nih.gov" and extended and main.select_one("article section.ref-list"):
+        for node in main.select("article section.ref-list, article footer.courtesy-note"):
+            node.decompose()
+        body_text = " ".join(main.get_text(" ", strip=True).split())
+        body_blocks, incomplete = _passages(main, title)
+        if (body_blocks and not incomplete and len(body_text) <= TEXT_LIMIT
+                and body_blocks == extended[:len(body_blocks)]):
+            text, blocks, truncated = body_text, body_blocks, False
     passages = {f"P{i:03d}": dict(block, position=i, url=url, source_hash=digest)
                 for i, block in enumerate(blocks, 1)}
     # Weak headings require a separate AI check before they can be proposed.

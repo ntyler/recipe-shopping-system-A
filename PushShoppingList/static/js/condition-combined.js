@@ -1,6 +1,7 @@
 // All findings are resolved by the server. This panel never changes a condition or accepts metadata.
 const combinedLabels={verified:"Verified",partial:"Partially verified",conflict:"Conflicting information",
     insufficient:"Additional evidence needed",technical:"Verification error",stale:"Review out of date",none:"Not reviewed"};
+const conditionCheckLabels={relevance:"Condition relevance",name:"Condition name",description:"Description",category:"Category"};
 
 function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,update,dirty}) {
     const panel=dialog.querySelector("[data-combined]");
@@ -72,9 +73,11 @@ function createCombinedReview(dialog,{refs,current,data,refresh,request,checks,u
             <span>${a.claims_supported} of ${a.claims_total} claims supported</span>
             <span>${a.contributing} of ${a.sources.length} ${a.sources.length===1?"reference":"references"} contributing</span></div>`}
             ${needsEvidence?`<div class="hc-gap"><strong data-state="partial">Additional evidence needed</strong>
-                <div>Unverified ${missing.length===1?"detail":"details"} · ${missing.map(g=>esc(g.claim)).join(", ")}</div>
+                <div>Unverified · ${[...new Set(missing.map(g=>esc(g.claim)))].join(", ")}</div>
                 ${needsDuration?"Find a reference that specifies how long the finding persists.":
-                    configured?"Search the publisher’s related articles for these details.":"Add a reference that states these details."}</div>`:""}
+                    configured?"Search the publisher’s related articles for these details.":"Add a reference that states these details."}
+                ${!dirty()?`<div class="hc-actions"><button type="button" class="hc-ai" data-review-gaps>✧ Review All with AI</button>
+                    <small>Preview missing evidence across all active conditions</small></div>`:""}</div>`:""}
             ${failures.map(message=>`<small>${esc(message)}</small>`).join("")}
             ${warnings[state]?`<p>${warnings[state]}</p>`:""}
             ${a.sources.some(s=>s.excluded)?"<p>Some evidence was excluded because its scope or citation could not be confirmed.</p>":""}

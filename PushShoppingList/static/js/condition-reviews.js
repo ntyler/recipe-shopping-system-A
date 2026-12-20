@@ -37,7 +37,7 @@ function createConditionReviews(dialog,{refs,data,current,refresh,redrawTags,dir
     const fieldNames={title:"Reference title",publisher:"Publisher",source_date:"Source last reviewed",
         notes:"Administrative notes",dietary:"Educational dietary considerations",description:"Educational description",
         aliases:"Alias",abbreviations:"Abbreviation",category:"Category"};
-    const checks={relevance:"Condition relevance",name:"Condition name",description:"Description",category:"Category"};
+    const checks=conditionCheckLabels;
     const verdicts={supported:"Verified",indirect:"Indirectly supported",not_applicable:"Not applicable",unknown:"Insufficient evidence",conflict:"Conflicting information",
         unverified:"Verification error",skipped:"Not evaluated"};
     const liveVerdict=state=>["indirect","unknown"].includes(state)?"Additional evidence needed":verdicts[state];

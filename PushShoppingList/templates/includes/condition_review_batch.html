@@ -44,6 +44,7 @@
                 <option value="food_insufficient" hidden>Recheck Insufficient Evidence</option>
                 <option value="food_retry" hidden>Retry Failed Restriction Reviews</option>
                 <option value="food_stale" hidden>Recheck Outdated Restriction Evidence</option>
+                <option value="additional" hidden>Additional evidence needed · All active conditions</option>
                 <option value="unverified" hidden>All unverified conditions</option>
                 <option value="partial" hidden>Partially verified conditions</option>
                 <option value="insufficient" hidden>Insufficient evidence</option>
@@ -111,7 +112,8 @@
             <small>Leave blank for no dollar cap. A budget requires configured model pricing.</small>
         </label>
         <fieldset data-gap-options hidden>
-            <legend>Resolution options</legend>
+            <legend>Review options</legend>
+            <label class="hc-check"><input type="checkbox" name="discover" checked>Find supporting references</label>
             <label class="hc-check"><input type="checkbox" name="evidence_only">Recheck saved evidence only · Free</label>
             <div class="hc-gap-limits">
                 <label>Candidate articles per condition<select name="searches">
@@ -122,13 +124,15 @@
                 </select></label>
                 <label>Batch limit in USD<input type="number" name="batchUsd" step="0.01" min="0.01" max="10000" placeholder="Optional"></label>
             </div>
-            <label class="hc-check"><input type="checkbox" name="recheck" checked>Reevaluate outdated results</label>
-            <label class="hc-check"><input type="checkbox" name="preserve" checked>Preserve verified findings</label>
-            <label class="hc-check"><input type="checkbox" name="discover" checked>Find supporting references</label>
-            <label class="hc-check"><input type="checkbox" name="descriptions" checked>Suggest evidence-supported descriptions</label>
-            <label class="hc-check"><input type="checkbox" name="reuse" checked>Recheck earlier suggestions</label>
-            <label class="hc-check"><input type="checkbox" checked disabled>Require administrator approval for changes</label>
-            <small>Model and attempt limits come from AI Model Management. A dollar limit pauses calls when pricing is unavailable.</small>
+            <details>
+                <summary>Advanced options</summary>
+                <label class="hc-check"><input type="checkbox" name="recheck" checked>Reevaluate outdated results</label>
+                <label class="hc-check"><input type="checkbox" name="preserve" checked>Preserve verified findings</label>
+                <label class="hc-check"><input type="checkbox" name="descriptions" checked>Suggest evidence-supported descriptions</label>
+                <label class="hc-check"><input type="checkbox" name="reuse" checked>Recheck earlier suggestions</label>
+                <small>Model and attempt limits come from AI Model Management. Dollar limits require configured pricing.</small>
+            </details>
+            <small>New sources and edits require administrator approval.</small>
         </fieldset>
         <div class="hc-summary">
             <div data-estimate aria-live="polite"></div>

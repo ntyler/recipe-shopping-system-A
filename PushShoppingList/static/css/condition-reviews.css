@@ -240,6 +240,10 @@
 .hc-library :is([data-gap-options],[data-food-options],[data-class-options],[data-completion-options],[data-ai-approval]) legend { font-weight: 650; padding: 0 6px; }
 .hc-batch [data-estimate] { flex: 1 1 240px; overflow-wrap: anywhere; }
 .hc-batch [data-estimate] small { display: block; margin-top: 4px; }
+.hc-batch [data-estimate] details { margin-top: 8px; }
+.hc-batch .hc-review-cost { margin-top: 10px; line-height: 1.45; }
+.hc-batch [data-estimate] .hc-check-list { max-height: 180px; overflow-y: auto; }
+.hc-batch [data-estimate] .hc-check-list div { padding: 6px 0; border-top: 1px solid var(--app-border); }
 .hc-batch [data-progress] { overflow-wrap: anywhere; min-width: 0; }
 .hc-batch [data-outcome=error] { color: var(--app-danger); }
 .hc-batch [data-outcome=warning] { color: var(--app-warning); }

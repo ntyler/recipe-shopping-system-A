@@ -7,7 +7,7 @@ from PushShoppingList.services import health_reference_policy as policy, health_
 from PushShoppingList.services import health_reference_source as source
 
 OPTIONS = ("recheck", "preserve", "discover", "descriptions", "reuse")
-SCOPES = {"unverified", "partial", "insufficient", "technical", "missing", "older", "selected", "all"}
+SCOPES = {"additional", "unverified", "partial", "insufficient", "technical", "missing", "older", "selected", "all"}
 
 
 def _options(payload, limits):
@@ -50,6 +50,9 @@ def plan(payload, actor):
         raise ValueError("Choose the conditions to review.")
     model = ai.model()
     tasks = []
+    additional = scope == "additional"
+    details = []
+    pending = full = 0
     active = verified = claims = attached = searches = 0
     with reviews.database() as db:
         limits = policy.active(db, model)
@@ -63,20 +66,38 @@ def plan(payload, actor):
             verified += int(status == "verified")
             older = any(s.get("needs_recheck") for s in a["sources"])
             if not (scope == "all" or scope == status or scope == "unverified" and status != "verified"
+                    or additional and status in ("partial", "insufficient") and a["unresolved"]
                     or scope == "missing" and not row["references"] or scope == "older" and older
                     or scope == "selected" and row["id"] in selected):
                 continue
-            context = discovery._context(db, row, actor)
-            claims += len(a["unresolved"])
+            context = discovery._context(db, row, actor, assessment=a)
+            missing = a["unresolved"]
             urls = list(_attached(a, model, options)) if status != "conflict" else []
             # With no attached sources, use configured indexes and direct URLs.
             count = (min(options["searches"], 6-len(row["references"]))
                      if options["discover"] and status != "conflict" and (a["unresolved"] or urls) else 0)
+            if additional:
+                # Pending citations only count for this actor and exact record revision.
+                # A recheck may invalidate them, so still budget for the full search then.
+                if not urls:
+                    available = list(discovery._pending(db, row, actor, context))
+                    covered = _coverage(available)
+                    missing = [g for g in missing if (g["field"], g["claim_id"]) not in covered]
+                    if not missing or (available and len(available) >= count):
+                        pending += 1
+                        continue
+                    if len(row["references"]) >= 6:
+                        full += 1
+                        continue
+                    count -= len(available)
+                details.append(dict(name=row["name"], status=status,
+                                    fields=list(dict.fromkeys(g["field"] for g in missing))))
+            claims += len(missing)
             attached += len(urls)
             searches += count
             tasks.append(dict(id=row["id"], snapshot=library.revision(row), mode="resolve",
                               scope=context["scope"], urls=urls, search_limit=count, options=options,
-                              approved_policy=(model, limits)))
+                              additional=additional, approved_policy=(model, limits)))
     pricing = policy.preview(dict(limits, attempts=options["attempts"]), model, attached+searches)
     unit = ai.estimate(model)
     if options["attempts"] <= 1:
@@ -88,6 +109,16 @@ def plan(payload, actor):
                    cost=round((attached+searches)*unit, 5) if unit is not None else None, **pricing)
     if options["evidence_only"]:
         preview.update(max_calls=0, estimated_calls=0, cost=0, estimated_with_retry=0)
+    if additional:
+        preview.update(details=sorted(details, key=lambda d: d["name"].casefold()), pending=pending, full=full)
+        if preview["cost"] is None and preview["max_calls"]:
+            first = ai.standard_estimate(model)
+            retry = ai.standard_estimate(preview["secondary"] or model)
+            if first is not None:
+                preview["illustration"] = dict(
+                    **ai.PREVIEW_TOKENS, first=round(first * preview["references"], 5),
+                    retries=round((first + retry) * preview["references"], 5)
+                    if options["attempts"] > 1 and retry is not None else None)
     preview["token"] = library.revision([tasks, preview, actor])
     return preview, tasks
 
@@ -185,7 +216,8 @@ def resolve(row, actor, task, data, checkpoint, index_links):
                     available = ready()
                 except ValueError as exc:
                     notes.append(str(exc))
-        remaining = min(task["search_limit"], room) - len(available)
+        remaining = min(task["search_limit"], room - len(available),
+                        options["searches"] - len(available))
         if remaining > 0 and len(_coverage(available)) < gaps:
             data["activity"] = "Searching for supporting references"
             checkpoint()
@@ -196,11 +228,19 @@ def resolve(row, actor, task, data, checkpoint, index_links):
                     "SELECT url FROM reviews WHERE mode='discovery' AND actor=? AND condition_hash=? "
                     "AND json_extract(decision,'$.proposal')='dismissed'", (actor, reviews.condition_hash(row))))
             ctx["index_links"] = index_links
-            result = discovery._discover(row, actor, ctx, budget=budget, limit=remaining,
-                                          covered=_coverage(available))
+            ctx["additional"] = task.get("additional", False)
+            covered = _coverage(available)
+            search = ctx
+            if ctx["additional"] and covered:
+                budget.gaps = [g for g in a["unresolved"] if (g["field"], g["claim_id"]) not in covered]
+                search = dict(ctx, assessment=dict(a, unresolved=budget.gaps))
+            result = discovery._discover(row, actor, search, budget=budget, limit=remaining, covered=covered)
             available = ready()
             if result["conflict"]:
                 notes.append("A candidate has conflicting evidence. Review it before changing this entry.")
+            if not available and not result["failures"] and not result["conflict"] and not budget.blocked:
+                notes.append("No new citations supported the missing details." if result["reviewed"] else
+                             "No new readable article matched the missing details.")
             if result["failures"]:
                 notes.append(f"{result['failures']} candidate lookups or reviews failed.")
                 if not available:
@@ -215,9 +255,11 @@ def resolve(row, actor, task, data, checkpoint, index_links):
     descriptions = sum(s["field"] == "description" for s in proposals)
     if a["overall"] == "conflict":
         notes.append("Review the conflicting passages.")
-    elif gaps and not available:
+    elif gaps and not available and not notes:
         notes.append("Review a proposed edit or add a source specific to the remaining claims.")
+    covered = _coverage(available)
     return dict(id=row["id"], name=row["name"], before=before["overall"], after=a["overall"],
                 improved=a["claims_supported"] > before["claims_supported"],
+                remaining=[g for g in a["unresolved"] if (g["field"], g["claim_id"]) not in covered],
                 unresolved=a["unresolved"], candidates=len(available), descriptions=descriptions,
                 proposals=len(available)+len(proposals), notes=notes, errors=failures, stopped=budget.blocked)

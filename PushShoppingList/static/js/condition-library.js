@@ -756,6 +756,15 @@
     dialog.oninput=e=>{ if (!e.isComposing) refreshDetails(); };
     dialog.onclick=e=>{
         if (backdropDown && outside(e)) return dismiss();
+        if (e.target.closest("[data-review-gaps]")) {
+            if (busy || dialogChanged || dirty()) {
+                inside("[data-combined] [role=status]").textContent="Save or cancel your changes before reviewing all conditions.";
+                return;
+            }
+            closeDetails();
+            find("[data-resolve]").click();
+            return;
+        }
         const button=e.target.closest("[data-tags] button");
         if (button) {
             const group=button.closest("[data-tags]");

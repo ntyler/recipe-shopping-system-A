@@ -82,6 +82,121 @@ def test_preview_confirmation_and_limits(crohn, monkeypatch):
     assert result["state"] == "limited" and post()["assessment"]["overall"] == "partial"
 
 
+def test_additional_previews_all_active_gaps_then_only_proposes_sources(crohn):
+    row, log, post = crohn
+    before = library.revision(library.records())
+    values = dict(mode="resolve", scope="additional")
+    assert post("preview", **values)["total"] == 0  # unreviewed
+    post("review")
+    assert post()["assessment"]["overall"] == "partial"
+    log["models"].clear()
+    log["urls"].clear()
+    p = post("preview", selected=["hc001"], **values)
+    assert p["total"] == 1 and p["details"][0]["name"] == row["name"]
+    assert "description" in p["details"][0]["fields"]
+    assert not log["models"] and not log["urls"]
+    post("start", code=400, token=p["token"], **values)
+    post("start", code=400, confirmed=True, token=p["token"], **dict(values, scope="unverified"))
+    result = batch(post, scope="additional")
+    assert result["candidates"] == 1 and result["results"][0]["remaining"] == []
+    assert 0 < result["calls"] <= p["max_calls"]
+    assert library.revision(library.records()) == before
+    again = post("preview", **values)
+    assert again["total"] == again["max_calls"] == 0 and again["pending"] == 1
+    assert post()["assessment"]["overall"] == "partial"
+
+
+def test_additional_public_rate_estimate_never_authorizes_spending(crohn, monkeypatch):
+    _, log, post = crohn
+    monkeypatch.setattr(ai, "model", lambda: "gpt-5.4-mini")
+    monkeypatch.setattr(ai, "estimate", lambda *args: None)
+    post("review")
+    log["models"].clear()
+    values = dict(scope="additional", searches=2, attempts=2)
+    p = post("preview", mode="resolve", **values)
+    assert p["cost"] is None and p["estimated_with_retry"] is None
+    assert p["illustration"]["first"] > 0
+    assert p["illustration"]["retries"] == pytest.approx(p["illustration"]["first"]*2, abs=.00001)
+    result = batch(post, usd=1, **values)
+    assert result["state"] == "limited" and result["calls"] == 0 and not log["models"]
+
+
+def test_additional_allergen_search_reads_numeric_links_and_checks_each_food(admin, monkeypatch):
+    rows = library.records()
+    almond = next(r for r in rows.values() if r["name"] == "Almond Allergy")
+    cashew = next(r for r in rows.values() if r["name"] == "Cashew Allergy")
+    url = "https://medlineplus.gov/ency/article/123456.htm"
+    broken = "https://medlineplus.gov/ency/article/123457.htm"
+    visits = []
+
+    def read(link):
+        visits.append(link)
+        if link == broken:
+            raise source.ReviewError("Unavailable")
+        if link == url:
+            return source.extract(link, b"<main><h1>Food allergies</h1><p>Allergy to almonds can occur.</p></main>")
+        return source.extract(link, b"<main><h1>Other topics</h1><p>Milk allergy.</p></main>")
+
+    monkeypatch.setattr(source, "fetch", read)
+    shared = {}
+    for row in (almond, cashew):
+        with reviews.database() as db:
+            ctx = discovery._context(db, row, "user-a")
+        ctx.update(additional=True, linked=[url, broken], index_links=shared)
+        pages, failed = discovery._search(row, ctx)
+        assert failed == 1
+        assert [p["url"] for p in pages] == ([url] if row is almond else [])
+    assert visits.count(url) == visits.count(broken) == 1
+
+
+def test_additional_scope_combines_insufficient_and_partial_and_skips_full(crohn, monkeypatch):
+    row, log, post = crohn
+    rows = library.records()
+    almond = next(r for r in rows.values() if r["name"] == "Almond Allergy")
+    missing = dict(almond, id="extra", name="Other Allergy",
+                   references=[f"https://medlineplus.gov/ref{i}" for i in range(6)])
+    inactive = dict(almond, id="retired", active=False)
+    post("review")
+    def article(url, deadline):
+        topic = url.rsplit("/", 1)[-1]
+        return url, f"<main><h1>Topic {topic}</h1><p>This article describes a different subject, {topic}. No matching evidence is available here.</p></main>".encode()
+
+    monkeypatch.setattr(source, "_request", article)
+    for record in (almond, missing):
+        for link in record["references"]:
+            report = reviews.run(record, link, "user-a")
+            assert report.get("checks"), (report.get("status"), report.get("error"), report.get("source_status"))
+        with reviews.database() as db:
+            assessment = discovery.combined.assess(db, record)
+            assert assessment["overall"] == "insufficient", [s["state"] for s in assessment["sources"]]
+    monkeypatch.setattr(library, "records", lambda: {r["id"]: r for r in (row, almond, missing, inactive)})
+    preview = post("preview", mode="resolve", scope="additional", descriptions=False)
+    assert preview["active"] == 3
+    assert preview["full"] == 1 and preview["total"] == 2, preview["details"]
+    assert [d["status"] for d in preview["details"]] == ["insufficient", "partial"]
+    assert set(preview["details"][0]["fields"]) == set(ai.CHECKS)
+
+
+def test_pmc_complete_body_keeps_positions_and_does_not_cite_long_bibliography(monkeypatch):
+    monkeypatch.setattr(source, "TEXT_LIMIT", 300)
+    url = "https://pmc.ncbi.nlm.nih.gov/articles/PMC123456/"
+    bibliography = '<section class="ref-list"><h2>References</h2>' + "<p>Cited title.</p>" * 40 + "</section>"
+    body = "<h1>Topic</h1><p>Article body.</p>"
+
+    def page(article, link=url):
+        return source.extract(link, f"<main><article>{article}</article></main>".encode())
+
+    saved = page(body + bibliography)
+    assert not saved["truncated"] and "Cited title" not in saved["text"]
+    assert list(saved["passages"]) == ["P001", "P002"]
+    original = source.dietary_view(saved)
+    assert original["passages"]["P002"] == saved["passages"]["P002"]
+    assert saved["source_hash"] != page(body + bibliography.replace("Cited", "Other"))["source_hash"]
+    assert page(body * 20 + bibliography)["truncated"]
+    assert page(body + bibliography + "<p>Follow-up.</p>")["truncated"]
+    assert page(body + bibliography, "https://www.nih.gov/test")["truncated"]
+
+
 def test_disabled_search_and_stale_drafts(crohn):
     row, log, post = crohn
     result = batch(post, discover=False)
@@ -317,6 +432,8 @@ def test_symptom_equivalence(subject, phrase, ok):
 
 
 def test_browser_gap_approval(crohn, rules_app):
+    _, _, post = crohn
+    post("review")
     script = Path(__file__).with_name("browser") / "reference_gaps.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {"screens": os.getenv("RULES_QA")})
     assert result["errors"] == []

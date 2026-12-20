@@ -165,7 +165,33 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue,o
             <button type="button" data-food-results data-approval-history="${showSaved}">${ingredientScan?"Review ingredient matches":search?.no_evidence?"Return to AI suggestion":batch.checking?(showSaved?"View saved decisions":"Review AI decisions"):batch.classify?"Review Restriction Classifications":"Review Pending Restriction Suggestions"}</button>
             ${!batch.checking && batch.errors.length?'<button type="button" data-retry>Retry failed reviews</button>':""}`}`;
     }
-    const scopes=new Set(["unverified","partial","insufficient","technical","missing","older"]);
+    const scopes=new Set(["additional","unverified","partial","insufficient","technical","missing","older"]);
+    const checkLabels=fields=>[...new Set(fields)].map(field=>esc(conditionCheckLabels[field] || field)).join(", ");
+    function standardCost({first,retries}) {
+        return "Estimated at standard rates · $"+first.toFixed(2)+" for one pass"+
+            (retries==null?"":" · $"+retries.toFixed(2)+" with retries");
+    }
+    function evidencePreview(info) {
+        const {details,pending,full,illustration}=info;
+        const partial=details.filter(d=>d.status==="partial").length;
+        const costs=illustration?`<strong>${standardCost(illustration)}</strong>
+            <small>Assumes ${illustration.prompt_tokens} input and ${illustration.completion_tokens} output tokens per call. Account pricing is unavailable. Actual charges vary.</small>`:
+            info.cost==null?"Pricing unavailable. Charges may apply.":
+            `Estimated $${info.cost.toFixed(4)} for one pass${info.estimated_with_retry==null?"":" · $"+info.estimated_with_retry.toFixed(4)+" with retries"}`;
+        return `<strong>${info.conditions} eligible · ${count(info.unresolved,"unresolved claim")}</strong>
+            ${details.length?`<small>${details.length-partial} with insufficient evidence · ${partial} partially verified</small>
+            ${info.options.evidence_only?"<small>Check saved evidence only. No AI calls or new searches.</small>":`
+            <small>${info.attached} saved articles to recheck · Up to ${info.candidates} new articles</small>
+            ${info.max_calls?`<small>${esc(info.model)}${info.secondary?" · Retry with "+esc(info.secondary):""} · ${info.max_calls} calls maximum</small>
+                <div class="hc-review-cost">${costs}</div>`:"<small>No AI calls with these settings.</small>"}`}`:
+            "<small>No additional searches are needed with these settings.</small>"}
+            ${info.options.usd!=null && info.estimated_with_retry==null?"<small>Configure model pricing to use a dollar limit.</small>":""}
+            ${pending?`<button type="button" data-show-queue>Review pending suggestions (${count(pending,"condition")})</button>`:""}
+            ${full?`<small>${count(full,"condition")} at the six-reference limit. Review those sources individually.</small>`:""}
+            ${details.length?`<details><summary>View conditions and missing checks</summary><div class="hc-check-list">
+                ${details.map(d=>`<div>${esc(d.name)}<small>${checkLabels(d.fields)}</small></div>`).join("")}
+                </div></details>`:""}`;
+    }
     function chooseMode(value, next) {
         mode.value=value;
         if(completing()) {
@@ -207,7 +233,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue,o
         for (const input of foodOptions.querySelectorAll("input")) input.closest("label").hidden=general() && !["match","derivatives"].includes(input.name);
         foodOptions.querySelector("legend").textContent=general()?"Local ingredient matching":"Sources and matching";
         foodOptions.querySelector("small").hidden=general();
-        scope.value=next || (supporting()?"food_questions":classify()?"class_existing":general()?"food_missing":food()?"all":resolving()?"unverified":"none");
+        scope.value=next || (supporting()?"food_questions":classify()?"class_existing":general()?"food_missing":food()?"all":resolving()?"additional":"none");
     }
     function gapOptions() {
         const values={};
@@ -272,6 +298,13 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue,o
                 (input.name==="derivatives" && !foodOptions.querySelector("[name=match]").checked);
         }
         const local=resolving() && get("[name=evidence_only]").checked;
+        if (resolving()) {
+            const all=scope.value==="additional";
+            get("#batchTitle").textContent=all?"Review All with AI":"Resolve Verification Gaps";
+            get("section > p").textContent=all?
+                "Check every active condition with missing evidence, including rows outside your filters. Review proposed sources before adding them. Food restrictions stay unchanged.":
+                "Review the public sources of saved active conditions. Open a condition’s references to approve suggestions.";
+        }
         for (const key of ["attempts","batchUsd","preserve","recheck","discover","descriptions"]) {
             controls.querySelector(`[name=${key}]`).disabled=local;
         }
@@ -317,12 +350,17 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue,o
             if (local) estimate.innerHTML=`<strong>${info.conditions} eligible · ${info.unresolved} unresolved claims</strong>
                 <small>Refetch up to ${info.attached} attached articles and check earlier suggestions against their original citations.</small>
                 <small>No AI calls or new searches. Unresolved checks stay open.</small>`;
+            if (info.details && resolving()) estimate.innerHTML=evidencePreview(info);
             if (food()) foodPreview(info,cost);
             start.disabled=running() || !info.total || (resolving() && info.options.usd!=null && info.estimated_with_retry==null)
                 || (food() && info.options.usd!=null && info.cost==null);
         } catch(e) { if(request===serial) estimate.textContent=e.message; }
     }
     estimate.onclick=e=>{
+        if (e.target.closest("[data-show-queue]") && !running()) {
+            modal.close();
+            return page.querySelector("[data-queue]").click();
+        }
         if(e.target.closest("[data-review-found]") && !running()) {
             modal.close();
             return openFound();
@@ -389,7 +427,8 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue,o
                 ${batch.notice?`<small>${esc(batch.notice)}</small>`:""}
                 ${active?`<button type="button" data-stop ${state==="stopping"?"disabled":""}>Cancel Review</button>`:
                 `<details><summary>View results</summary>${rows.map(r=>`<div class="hc-gap-result"><strong>${esc(r.name)} · ${esc(combinedLabels[r.after])}</strong>
-                    ${r.unresolved.length?`<small>Needs evidence · ${esc(r.unresolved.map(c=>c.claim).join(", "))}</small>`:""}
+                    ${r.candidates?`<small>${count(r.candidates,"supporting reference")} awaiting approval</small>`:""}
+                    ${(r.remaining || r.unresolved).length?`<small>Needs evidence · ${checkLabels((r.remaining || r.unresolved).map(c=>c.field))}</small>`:""}
                     ${[...r.notes,...r.errors].map(t=>`<small>${esc(t)}</small>`).join("")}</div>`).join("")}</details>
                 <div class="hc-actions"><button type="button" data-show-queue>Review pending suggestions</button>
                 ${errors.length?'<button type="button" data-retry>Retry technical errors</button>':""}</div>`}`;
@@ -486,7 +525,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue,o
         if (resolving() || (food() && !localScan())) {
             const question=preview.options.local_only?`Check public articles for ${count(preview.conditions,"condition")} with no AI calls?`:preview.options.evidence_only?
                 `Recheck stored evidence for ${preview.conditions} conditions? This will refresh source pages without any AI calls.`:
-                `Review ${count(preview.conditions,"condition")} with up to ${count(preview.max_calls,"AI call")}? ${preview.cost==null?"Pricing unavailable. Charges may apply.":"Estimated $"+preview.cost.toFixed(4)+" for one pass. Retries may add cost."}`;
+                `Review ${count(preview.conditions,"condition")} with up to ${count(preview.max_calls,"AI call")}? ${preview.illustration?standardCost(preview.illustration)+". Actual charges vary.":preview.cost==null?"Pricing unavailable. Charges may apply.":"Estimated $"+preview.cost.toFixed(4)+" for one pass. Retries may add cost."}`;
             const effect=preview.options.auto_approve_ai?
                 " Save only exact endorsements as AI approved in the admin library. No source verification or personal rule changes.":
                 " No changes will be published.";
