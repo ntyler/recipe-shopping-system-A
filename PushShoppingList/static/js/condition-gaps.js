@@ -117,7 +117,7 @@ function createGapQueue(page, data, filterLibrary, openRow, saveDrafts) {
             result=info;
             const drafts=info.items.filter(i=>i.changes).length+data.food.queue.filter(p=>p.draft).length;
             const n=info.items.filter(i=>!i.changes && i.proposals.length).length+data.food.queue.filter(p=>!p.draft).length+
-                data.food.matches.filter(m=>m.status!=="Verified relationship").length+data.food.classifications.length;
+                data.food.matches.filter(m=>m.pending).length+data.food.classifications.length;
             button.textContent=`Review queue · ${n} pending${drafts?" · "+drafts+" drafts":""}`;
             if(dlg.open) draw();
         } catch(e) {
@@ -132,7 +132,7 @@ function createGapQueue(page, data, filterLibrary, openRow, saveDrafts) {
             find("[data-review-class]").click();
             return;
         }
-        if ((data.food.queue.length || data.food.matches.some(m=>m.status!=="Verified relationship")) && result && !result.items.length) {
+        if ((data.food.queue.length || data.food.matches.some(m=>m.pending)) && result && !result.items.length) {
             find(data.food.queue.length?"[data-review-food]":"[data-review-matches]").click();
             return;
         }

@@ -558,6 +558,14 @@ const base=process.argv[2], {screens,discussion,bulk,general,classify,checking,e
             assert.equal(await list.locator("[data-match-row]").count(),3);
             assert.equal(await list.locator("[data-match=match_approve],[data-match=match_all]").count(),0);
             assert.ok(await q(".hc-queue").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            await list.locator("[data-match=match_keep]").first().click();
+            const kept=list.locator("[data-kept-matches]");
+            await kept.locator("summary").click();
+            assert.equal(await q("[data-review-matches]").innerText(),"Ingredient matches (2 pending)");
+            assert.match(await kept.innerText(),/Admin only · Unverified/);
+            await kept.locator("[data-match=match_reopen]").click();
+            await kept.waitFor({state:"detached"});
+            assert.equal(await q("[data-review-matches]").innerText(),"Ingredient matches (3 pending)");
             await shot("general-matches-mobile");
             await list.locator("[data-match=evidence]").first().click();
             assert.equal(await q("#batchTitle").innerText(),"Find supporting evidence");

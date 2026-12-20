@@ -221,23 +221,28 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     const targets=value=>(targetTypes.includes(value)?"":'<option disabled selected value="">Choose a target</option>')+targetTypes
         .map(t=>`<option ${t===value?"selected":""}>${t}</option>`).join("");
     const forLink=(cid,id)=>data.food.matches.filter(m=>m.condition===cid && m.restriction===id);
-    const pendingMatches=()=>data.food.matches.filter(m=>m.status!=="Verified relationship");
+    const pendingMatches=()=>data.food.matches.filter(m=>m.pending);
     const ingredientLink=m=>`<a href="/admin/master-data/ingredients?search=${encodeURIComponent(m.name)}#ingredientOrder-${m.ingredient}"
         target="_blank" rel="noopener noreferrer">${esc(m.name)} ↗</a>`;
     function ingredientMatch(m,link) {
         const approved=m.status==="Verified relationship", stale=m.status==="Review out of date";
+        const kept=!m.pending && !approved;
         const needsSource=link && link.status!=="Verified" && !catalog()[link.id].archived &&
             data.records.some(r=>r.id===m.condition && r.active);
         return `<div data-match-row data-cid="${attr(m.condition)}" data-rid="${attr(m.restriction)}" data-iid="${m.ingredient}">
             <strong>${ingredientLink(m)}</strong>
-            <small>${esc(m.status)}${approved?" · "+esc(m.kind):""}</small>
+            <small>${esc(m.status)}${m.pending?"":" · "+esc(m.kind)}</small>
+            ${m.ai_reason?`<small>AI review · ${esc(m.ai_reason)}</small>`:""}
             ${m.evidence?`<blockquote>${esc(m.evidence)}</blockquote>`:""}
-            ${!m.eligible && !approved?`<small>${stale?"Recheck this match against the current ingredient.":
+            ${!m.eligible && m.pending?`<small>${stale?(m.can_refresh?"Recheck this match against the current ingredient.":"The current ingredient no longer matches."):
                 needsSource && ["Exact match","Alias match"].includes(m.kind)?"Verify the saved restriction before approving this match.":
                 "Approval requires a verified restriction and evidence naming this ingredient."}</small>`:""}
             <div class="hc-actions">${m.eligible?'<button type="button" data-match="match_approve">Approve match</button>':""}
+            ${m.can_refresh?'<button type="button" data-match="match_refresh">Recheck match</button>':""}
+            ${m.can_keep?'<button type="button" data-match="match_keep">Keep as admin only</button>':""}
+            ${kept?'<button type="button" data-match="match_reopen">Reopen match</button>':""}
             ${needsSource?`<button type="button" data-match="evidence" ${locked()?'disabled title="'+attr(lockedMessage)+'"':""}>Find supporting evidence</button>`:""}
-            <button type="button" data-match="${approved||stale?"match_remove":"match_dismiss"}">${approved||stale?"Remove link":"Dismiss"}</button></div>
+            <button type="button" data-match="${!m.pending||stale?"match_remove":"match_dismiss"}">${!m.pending||stale?"Remove link":"Dismiss"}</button></div>
             <small role="alert"></small></div>`;
     }
     function matchesPanel(row,link) {
@@ -255,11 +260,12 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
     function matchQueue(message) {
         const items=pendingMatches().sort((a,b)=>Number(b.eligible)-Number(a.eligible));
         const verified=data.food.matches.filter(m=>m.status==="Verified relationship");
+        const kept=data.food.matches.filter(m=>!m.pending && m.status!=="Verified relationship");
         const ready=items.filter(m=>m.eligible).length, bulk=items.filter(m=>m.bulk).length;
         const heading=m=>esc(data.records.find(r=>r.id===m.condition)?.name)+" · "+esc(catalog()[m.restriction].name);
         return `<section data-match-queue>
-            <strong>${ready} ready to approve · ${items.length-ready} need review · ${verified.length} verified</strong>
-            <small>Each match links a saved restriction to an ingredient in your library. Approving a match leaves personal food rules unchanged.</small>
+            <strong>${ready} ready to approve · ${items.length-ready} need review · ${verified.length} verified · ${kept.length} admin only</strong>
+            <small>Admin-only matches stay unverified and private. Ingredient matches leave personal food rules unchanged.</small>
             <div data-food-message role="status" aria-live="polite">${esc(message)}</div>
             ${bulk?`<button type="button" data-match="match_all">Approve eligible matches (${bulk})</button>`:""}
             <small role="alert"></small>
@@ -272,8 +278,10 @@ function createConditionRestrictions({page,data,dropdown,foodBatch,begin,sync,re
                     ${link.url?`<a href="${attr(link.url)}" target="_blank" rel="noopener noreferrer">Review source ↗</a>`:""}
                     ${ingredientMatch(m,link)}</article>`;
             }).join("")}
+            ${kept.length?`<details data-kept-matches><summary>Admin-only matches (${kept.length}) · Unverified</summary>
+                ${kept.map(m=>`<article><strong>${heading(m)}</strong>${ingredientMatch(m)}</article>`).join("")}</details>`:""}
             ${verified.length?`<details><summary>Verified matches (${verified.length})</summary>
-                ${verified.map(m=>`<p>${heading(m)} → ${ingredientLink(m)}</p>`).join("")}</details>`:""}
+                ${verified.map(m=>`<p>${heading(m)} → ${ingredientLink(m)}${m.ai_reason?`<small>AI review · ${esc(m.ai_reason)}</small>`:""}</p>`).join("")}</details>`:""}
             </section>`;
     }
     let searchTimer;

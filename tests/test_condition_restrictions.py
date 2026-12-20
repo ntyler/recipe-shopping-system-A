@@ -620,6 +620,61 @@ def test_general_ai_save_keeps_requested_local_matches(admin, general_ideas, inv
             ingredient_revision=view["ingredient_revision"], status=400)
 
 
+@pytest.mark.parametrize("name", ["Sample grain", "Test spice", "Sample grain oil"])
+def test_private_match_survives_rescan_without_approval(admin, general_ideas, inventory, name):
+    batch(admin, general=True, match=True, derivatives=True)
+    ids = [p["id"] for p in get(admin)["queue"]]
+    view = act(admin, "save_ai_all", ids=ids, confirmed=True)
+    target = next(m for m in view["matches"] if m["name"] == name)
+    params = dict(condition=CID, restriction=target["restriction"], ingredient=target["ingredient"],
+                  ingredient_revision=view["ingredient_revision"])
+    assert target["pending"] and target["can_keep"]
+    kept = act(admin, "match_keep", ai_reason="untrusted", approved=True, **params)
+    private, = [m for m in kept["matches"] if not m["pending"]]
+    assert private["status"] == matches.ADMIN_ONLY and not private["ai_reason"]
+    assert not private["eligible"] and not private["bulk"]
+    assert kept["links"] == view["links"] and not public(admin)
+    assert not food.handle({"action":"list"}, "user-b")["matches"]
+    rows, _, _, _, stored = library._read(with_food=True)
+    assert not matches.reverse(rows, stored, "user-a")
+    assert not any("name" in m for g in stored["matches"]["user-a"].values() for m in g.values())
+    assert act(admin, "match_scan", **params)["matches"] == kept["matches"]
+    act(admin, "match_approve", status=400, **params)
+    act(admin, "match_all", status=400, confirmed=True, ingredient_revision=view["ingredient_revision"])
+    reopened = act(admin, "match_reopen", **params)
+    assert reopened["matches"] == view["matches"]
+    act(admin, "match_reopen", status=400, **params)
+
+
+def test_recheck_only_current_stale_match_before_approval(admin, article, inventory):
+    batch(admin, derivatives=True)
+    view = act(admin, "accept_all", confirmed=True)
+    target = next(m for m in view["matches"] if m["name"] == "Sample grain")
+    params = dict(condition=CID, restriction=target["restriction"], ingredient=target["ingredient"],
+                  ingredient_revision=view["ingredient_revision"])
+    act(admin, "match_keep", status=400, **params)
+    act(admin, "match_refresh", status=400, **params)
+    with master.recipe_master_connection(user_id="user-a") as db:
+        db.execute("UPDATE ingredients SET form='whole' WHERE user_id='user-a'")
+    act(admin, "match_refresh", status=409, **params)
+    stale = get(admin)
+    assert all(m["pending"] and m["can_refresh"] for m in stale["matches"])
+    params["ingredient_revision"] = stale["ingredient_revision"]
+    act(admin, "match_keep", status=400, **params)
+    act(admin, "match_approve", status=400, **params)
+    refreshed = act(admin, "match_refresh", **params)
+    assert len(refreshed["matches"]) == len(view["matches"])
+    assert all(m["pending"] for m in refreshed["matches"])
+    assert [m["name"] for m in refreshed["matches"] if m["eligible"]] == ["Sample grain"]
+    result = act(admin, "match_approve", **params)
+    assert [m["name"] for m in result["matches"] if not m["pending"]] == ["Sample grain"]
+    assert result["links"] == view["links"]
+    with master.recipe_master_connection(user_id="user-a") as db:
+        db.execute("UPDATE ingredients SET name='Different target' WHERE name='Sample grain'")
+    params["ingredient_revision"] = get(admin)["ingredient_revision"]
+    act(admin, "match_refresh", status=400, **params)
+
+
 def test_already_linked_ideas_are_scoped_and_preserved(admin, general_ideas):
     general_ideas[0]["name"] = "Sample grains"
     batch(admin, general=True, selected=[CID, "hc001"])

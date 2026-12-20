@@ -6,7 +6,9 @@ from PushShoppingList.services import condition_food_terms as terms
 
 EXACT, ALIAS, SUGGESTED, AMBIGUOUS = "Exact match", "Alias match", "Suggested match", "Ambiguous match"
 VERIFIED = "Verified relationship"
-ACTIONS = ("match_scan", "match_add", "match_remove", "match_approve", "match_all", "match_dismiss")
+ADMIN_ONLY = "Admin only · Unverified"
+ACTIONS = ("match_scan", "match_add", "match_remove", "match_approve", "match_all", "match_dismiss",
+           "match_keep", "match_reopen", "match_refresh")
 
 
 def index(actor):
@@ -119,20 +121,33 @@ def project(food, view, actor, items, rows):
                 stale = (not item or library.revision(item) != entry["version"] or entry["stamp"] != _stamp(d, link)
                          or (direct and current.get(entry["id"]) != entry["kind"]))
                 evidence = _proof(rows[cid], link, item) if item and not direct else ""
-                ready = rows[cid]["active"] and not stale and link["status"] == "Verified" and (direct or bool(evidence))
-                status = ("Review out of date" if stale else VERIFIED if ready and entry["state"] == "approved"
-                          else entry["kind"])
+                active = rows[cid]["active"] and not d.get("archived")
+                ready = active and not stale and link["status"] == "Verified" and (direct or bool(evidence))
+                # A private match is never evidence. Reopen it when the evidence makes it approvable.
+                if stale:
+                    status = "Review out of date"
+                elif ready and entry["state"] == "approved":
+                    status = VERIFIED
+                elif not ready and entry["state"] == "admin_only":
+                    status = ADMIN_ONLY
+                else:
+                    status = entry["kind"]
+                pending = status not in (VERIFIED, ADMIN_ONLY)
                 output.append(dict(condition=cid, restriction=d["id"], ingredient=entry["id"],
                                    name=item["name"] if item else "Removed ingredient", kind=entry["kind"],
-                                   status=status, evidence=evidence, eligible=ready and status != VERIFIED,
-                                   bulk=ready and direct and status != VERIFIED))
+                                   status=status, pending=pending, evidence=evidence, eligible=ready and pending,
+                                   bulk=ready and direct and pending,
+                                   can_keep=active and not stale and not ready and entry["state"] == "pending"
+                                            and entry["kind"] != AMBIGUOUS,
+                                   can_refresh=active and stale and entry["id"] in current,
+                                   ai_reason=entry.get("ai_reason", "") if not pending else ""))
     return output
 
 
 def decide(food, rows, actor, payload, view):
     from PushShoppingList.services import condition_restrictions as foods
     items = index(actor)
-    if payload.get("ingredient_revision") != library.revision(items):
+    if payload.get("ingredient_revision") != view["ingredient_revision"] or view["ingredient_revision"] != library.revision(items):
         raise library.StaleLibrary
     action = payload["action"]
     mappings = food.setdefault("matches", {}).setdefault(actor, {})
@@ -143,8 +158,9 @@ def decide(food, rows, actor, payload, view):
         if not selected:
             raise ValueError("No eligible ingredient matches.")
         for m in selected:
-            mappings[_key(m["condition"], m["restriction"])][str(m["ingredient"])].update(
-                state="approved", reviewed=foods.now())
+            entry = mappings[_key(m["condition"], m["restriction"])][str(m["ingredient"])]
+            entry.pop("ai_reason", None)
+            entry.update(state="approved", reviewed=foods.now())
         return
     cid, rid, iid = (payload.get(k) for k in ("condition", "restriction", "ingredient"))
     if not isinstance(cid, str) or cid not in rows or not isinstance(rid, str):
@@ -171,11 +187,28 @@ def decide(food, rows, actor, payload, view):
         del group[key]
     elif action == "match_dismiss":
         group[key]["state"] = "dismissed"
-    elif action == "match_approve":
-        if not rows[cid]["active"] or not any(m["eligible"] and (cid, rid, iid) == (
-                m["condition"], m["restriction"], m["ingredient"]) for m in view["matches"]):
-            raise ValueError("The current evidence does not support this ingredient. Review its source first.")
-        group[key].update(state="approved", reviewed=foods.now())
+    else:
+        match = next((m for m in view["matches"] if (cid, rid, iid) == (
+            m["condition"], m["restriction"], m["ingredient"])), None)
+        if not match:
+            raise library.StaleLibrary
+        if action == "match_refresh" and match["can_refresh"]:
+            # Refresh just this candidate. No approval or extra derivative suggestions.
+            current = next(m for m in suggest(d, items) if m["id"] == iid)
+            group[key] = dict(current, stamp=_stamp(d, link), state="pending")
+        elif action == "match_keep" and match["can_keep"]:
+            group[key].update(state="admin_only", reviewed=foods.now())
+        elif action == "match_reopen" and match["status"] == ADMIN_ONLY:
+            group[key].update(state="pending")
+            group[key].pop("reviewed", None)
+            group[key].pop("ai_reason", None)
+        elif action == "match_approve":
+            if not match["eligible"]:
+                raise ValueError("The current evidence does not support this ingredient. Review its source first.")
+            group[key].pop("ai_reason", None)
+            group[key].update(state="approved", reviewed=foods.now())
+        else:
+            raise ValueError("This action is unavailable for the current ingredient match.")
 
 
 def reverse(rows, food, actor):
