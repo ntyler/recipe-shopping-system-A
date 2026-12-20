@@ -406,7 +406,8 @@ def _direct_category(value, line, row):
             rf"{actor} is (?:a |an )?(?:common )?(?:(?:type|form) of )?(?:inflammatory )?arthritis", line, re.I):
         return True
     if category == "digestive" and re.match(
-            rf"(?:if you have {subject}, you have|{actor} causes) digestive symptoms\b", line, re.I):
+            rf"(?:if you have {subject}, you have|{actor} causes|{subject} is a condition in which you have) "
+            r"digestive symptoms\b", line, re.I):
         return True
     if category == "nutritional" and re.fullmatch(
             rf"{actor} is (?:a |an )?(?:type of )?(?:vitamin|nutrient|mineral) deficiency(?: disorder)?", line, re.I):
@@ -464,6 +465,8 @@ def category_candidates(row, page):
         return []
     passages = page["passages"]
     found = _mechanism_evidence(row, passages, passages, page)
+    if not found:
+        found = _definition_evidence(row, "category", row["category"], passages, passages, page)
     trigger = _trigger(row)
     for pid, line, anchored in _scoped_clauses(row, passages, page, trigger):
         if (anchored and pid not in found and not _denied(line)
@@ -940,6 +943,112 @@ def _linked_effect(row, claim, passages, allowed):
     return []
 
 
+def _definition_evidence(row, field, claim, passages, allowed, page):
+    """Resolve compound definitions from complete, subject-bound statements.
+
+    Unlike individual clause matching, preserve comparative bounds, causal
+    direction and alternatives across sentences. Only use this claim's IDs.
+    """
+    if page.get("truncated") or page.get("navigation_only") or not allowed:
+        return []
+    blocks = {pid: p for pid, p in passages.items() if pid in allowed and p["kind"] in ("p", "li")
+              and not INCIDENTAL.search(p["section"]) and scope_matches(row, field, page.get("title", ""), [p])}
+    if not blocks:
+        return []
+    subject = _subject_pattern(row)
+    text = {pid: _words(p["text"]) for pid, p in blocks.items() if p["kind"] == "p"}
+
+    def find(pattern):
+        # A dependent statement may immediately follow the defining sentence.
+        sentence = re.compile(r"(?:^|[.!?] )" + pattern + r"(?=[.!?]|$)", re.I)
+        return next((pid for pid, value in text.items() if sentence.search(value)), None)
+
+    def together(*ids):
+        return list(dict.fromkeys(ids)) if all(ids) else []
+
+    value = _clinical_phrases(_words(claim).casefold())
+    category = value if field == "category" else None
+    if category == "metabolic" or (not category and re.fullmatch(
+            r"blood (?:sugar|glucose) is elevated but below the (?:range|threshold) for diabetes", value)):
+        # Preserve both thresholds. A risk of high glucose alone is insufficient.
+        pid = find(r"When (?:your )?blood (?:glucose|sugar) levels (?:get|are) higher than normal "
+                   rf"but not high enough to be diagnosed as diabetes, you have {subject}")
+        return together(pid)
+    if category == "digestive" or (not category and re.fullmatch(
+            r"(?:acid )?reflux that causes recurring symptoms or complications", value)):
+        # GER is the mechanism. It is not itself the diagnosis.
+        reflux = find(r"Gastroesophageal reflux \(GER\) happens when your stomach contents "
+                      r"come back up into your esophagus")
+        disease = find(rf"{subject}(?: \(GERD\))? is a (?:more severe and long lasting )?condition "
+                       r"in which GER causes (?:repeated|recurring) symptoms(?: that are bothersome)? "
+                       r"or leads to complications(?: over time)?")
+        return together(reflux, disease)
+    if category == "nutritional" or (not category and re.fullmatch(
+            r"anemia caused by (?:insufficient|too little) iron to (?:make|produce) hemoglobin", value)):
+        deficient = find(rf"{subject} (?:occurs|develops) when (?:your|the) body does not have enough iron")
+        if category:
+            return together(deficient, find(r"(?:Your|The) body normally gets iron through (?:your|the) diet"))
+        anemia = find(rf"{subject} is (?:the most common |a )?(?:form|type) of anemia")
+        mechanism = find(r"Without iron to make hemoglobin, your blood cannot carry oxygen effectively")
+        return together(deficient, anemia, mechanism)
+    hormonal = (rf"{subject}(?:, also known as {subject}(?: \({subject}\))?,)? "
+                r"is a set of symptoms related to a hormonal imbalance")
+    if category == "hormonal" or (not category and value == "hormonal condition"):
+        return together(find(hormonal))
+    if category:
+        return []
+    if re.fullmatch(r"blood (?:sugar|glucose) rises when the body cannot use insulin "
+                    r"(?:effectively|well) or (?:make|produce) enough(?: insulin)?", value):
+        pid = find(rf"In {subject}, (?:your|the) body (?:doesn't|does not) make enough insulin "
+                   r"or (?:doesn't|does not) use insulin (?:well|effectively)\. "
+                   r"Too much glucose then stays in your blood(?:, and not enough reaches your cells)?")
+        return together(pid)
+    if re.fullmatch(r"(?:form|type) of arthritis caused by (?:urate|uric acid) crystals in (?:the )?joints", value):
+        arthritis = find(rf"{subject} is a (?:common )?(?:type|form) of (?:inflammatory )?arthritis")
+        crystals = find(r"(?:But in some people, )?uric acid forms (?:needle like )?crystals\. "
+                        rf"They can form in your joints, which causes {subject}")
+        return together(arthritis, crystals)
+    if re.fullmatch(r"digestive symptoms after consuming lactose, a sugar (?:found )?in milk", value):
+        pid = find(rf"{subject} is a condition in which you have digestive symptoms"
+                   r"(?: such as (?:bloating|diarrhea|gas|pain)(?:, (?:and )?(?:bloating|diarrhea|gas|pain))*)?"
+                   r" after you consume foods or drinks "
+                   r"that contain lactose\. Lactose is a sugar (?:that is )?(?:naturally )?found in milk"
+                   r"(?: and milk products(?:, like [\w ]{1,50})?)?")
+        return together(pid)
+    if re.fullmatch(r"(?:can|may) affect ovulation and metabolism", value):
+        metabolism = find(hormonal + r"\. These symptoms (?:can|may) include changes in metabolism"
+                          r"(?:, (?:menstrual|reproductive|heart|blood)\b[^.!?]{0,180})?")
+        for pid, p in blocks.items():
+            # The section identifies the subject. Reject a list belonging to
+            # a different condition, even inside a relevant section.
+            intro = page["passages"].get(p.get("introduced_by"), {})
+            if (p["kind"] == "li" and re.fullmatch(rf"What is {subject}\?", p["section"], re.I)
+                    and intro.get("section") == p["section"]
+                    and re.search(rf"(?:^|[.!?] )(?:(?:People|Women) with {subject} (?:usually )?have"
+                                  rf"|{subject} has) (?:at least two of )?the following (?:three )?features:\d*$",
+                                  _words(intro["text"]), re.I)
+                    and re.fullmatch(r"Absence of ovulation(?: \(when the ovary releases [^()]{1,100}\))?"
+                                     r"(?:, leading to irregular menstrual periods(?: or no periods at all)?)?",
+                                     _words(p["text"]), re.I)):
+                return together(metabolism, pid)
+    return []
+
+
+def definition_candidates(row, page):
+    """Offer review hints without assigning a verdict or replacing claim citations."""
+    if page.get("truncated") or page.get("navigation_only"):
+        return {}
+    passages = page["passages"]
+    candidates = {}
+    for target in claim_targets(row, "description"):
+        claim = target["claim"]
+        ids = (_linked_effect(row, claim, passages, passages)
+               or _definition_evidence(row, "description", claim, passages, passages, page))
+        if ids and scope_matches(row, "description", page.get("title", ""), [passages[i] for i in ids]):
+            candidates[target["claim_id"]] = ids
+    return candidates
+
+
 def assess(field, status, row, passages, page, mapping=None, disputed=None):
     """Generate explanations and actions only from server-owned values and verified passages."""
     claims = targets(row, field)
@@ -981,6 +1090,10 @@ def assess(field, status, row, passages, page, mapping=None, disputed=None):
                 outcome, ids = "supported", mechanism
         if field == "description" and outcome in ("indirect", "unknown"):
             ids = _linked_effect(row, claim, passages, allowed)
+            if ids:
+                outcome = "supported"
+        if status == "supported" and outcome in ("indirect", "unknown"):
+            ids = _definition_evidence(row, field, claim, passages, allowed, page)
             if ids:
                 outcome = "supported"
         duration = []

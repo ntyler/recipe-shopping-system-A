@@ -76,6 +76,9 @@ description, category or educational recommendation.
 - name: only the canonical name, recorded alias or abbreviation can directly confirm the name.
   An allergen list alone provides indirect context. Cite list introductions with relevant items.
 - description: every material part must be grounded. Cite multiple passages where needed.
+  If definition_candidates are supplied, treat them as search hints for each claim ID.
+  Read the full passages and verify both parts of a comparison or mechanism. Include
+  a list introduction with its evidence when it establishes the subject or scope.
   Check duration separately from a condition label. Do not infer duration from the name alone.
   Quantitative persistence of the same finding can establish lasting or persistent impairment.
   Examine EVERY duration_candidate in duration_candidates. Independently check the subject, finding, comparator,
@@ -752,6 +755,9 @@ def review(row, source, user_id, model_name, reserve=None, previous=None, info=N
     info = info or {}
     data["category_vocabulary"] = evidence.CATEGORY_TERMS.get((row["category"] or "").casefold(), ())
     data["category_candidates"] = evidence.category_candidates(row, source)
+    definitions = evidence.definition_candidates(row, source)
+    if definitions:
+        data["definition_candidates"] = definitions
     data["current_passages"] = {"dietary": matching_passages(info.get("dietary"), source)}
     data["populated"] = [field for field in ("dietary", "notes") if info.get(field)]
     fields = set(CHECKS) | {"suggestions"}
