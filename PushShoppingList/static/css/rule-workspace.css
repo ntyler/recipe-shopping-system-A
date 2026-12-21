@@ -571,7 +571,7 @@
     #rulesCard .dp-private.fr-compact {
         & .fr-tabs, & .fr-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100%; }
         & .fr-options button { padding-inline: 2px; }
-        &.pp-combined .fr-options [data-fr=columns] { grid-column: 1/-1; }
+        & .fr-options [data-fr=columns] { grid-column: 1/-1; }
         & .fr-tabs button { flex-direction: row; padding-block: 6px; }
         & .fd-filters select, & .fr-fields > label { grid-column: 1/-1; }
         & .fr-row {

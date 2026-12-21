@@ -101,6 +101,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     columnPicker.opener=columnButton;
     columnPicker.addEventListener("toggle",()=>{
         if (!columnPicker.matches(":popover-open")) return;
+        find("[data-fr=restore-health]").hidden=!health.hidden;
         find("[data-column-choices]").innerHTML=availableColumns().map(k=>
             `<label><input type="checkbox" value="${k}">${columns[k][0]}</label>`).join("");
         visibleColumns();
@@ -800,6 +801,11 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const r=model().byId.get(id);
         if (!action) return;
         if (action==="columns") return; // Native popover trigger.
+        if (action==="restore-health") {
+            columnPicker.hidePopover();
+            if (health.hidden) find("[data-hc=privacy]").click();
+            return;
+        }
         if (action==="show-all") {
             for (const key of availableColumns()) hiddenColumns.delete(key);
             columnPicker.hidePopover();
@@ -837,11 +843,11 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         }
         if (action==="conditions") return health.manage();
         if (action==="tab") tab=b.dataset.view;
-        if (action==="compact" || action==="bulk") {
-            reset();clear();layout(action==="compact");
+        if (action==="compact") {
+            reset();clear();layout(true);
         }
         render();
-        if (action==="compact" || action==="bulk") find(compact?"[data-fr=bulk]":"[data-fr=compact]").focus({preventScroll:true});
+        if (action==="compact") columnButton.focus({preventScroll:true});
         if (action==="tab") tabs.querySelector("[aria-pressed=true]").focus({preventScroll:true});
     },{signal});
     window.addEventListener("beforeunload",e=>{

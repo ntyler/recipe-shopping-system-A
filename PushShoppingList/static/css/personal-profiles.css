@@ -40,7 +40,7 @@
 .pp-dialog [role=alert]:not(:empty) { padding:10px 20px; color:var(--app-text); border-left:4px solid #df9e18; }
 .pp-dialog a { color:var(--app-primary-hover); }
 .pp-icon { display:grid; place-items:center; background:var(--app-surface-soft); border-radius:50%; width:30px; height:30px; }
-#rulesCard .pp-combined :is([data-fr="new"],[data-fr="bulk"],[data-fr="profiles"],[data-fr="conditions"],[data-filter="profile"],[data-fr-tool],.fr-shortcuts) { display:none!important; }
+#rulesCard .pp-combined :is([data-fr="new"],[data-fr="profiles"],[data-fr="conditions"],[data-filter="profile"],[data-fr-tool],.fr-shortcuts) { display:none!important; }
 @media(max-width:1000px) {
     .app-toolbar-actions .pp-trigger { width:36px; height:36px; padding:5px; }
     .pp-trigger span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }

@@ -64,8 +64,8 @@ const {screens,profile} = JSON.parse(fs.readFileSync(0,"utf8"));
     };
     try {
         await page.goto(base+"/test-rules");
+        await page.evaluate(()=>sessionStorage.setItem("pantry.ruleLayout","table"));
         await page.locator('[data-settings-section="rules-automation"]').click();
-        await page.locator("#rulesCard [data-fr=bulk]").click();
         await add.waitFor();
         assert.equal(page.url(),base+"/#rulesCard");
         assert.equal(await page.title(),"Shopping List");

@@ -34,8 +34,8 @@ const {screens,admin,manual}=JSON.parse(fs.readFileSync(0,"utf8"));
     };
     try {
         await page.goto(base+"/test-rules");
-        await page.locator('[data-settings-section="rules-automation"]').click();
         if (admin) {
+            await page.locator('[data-settings-section="rules-automation"]').click();
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
             await root.locator(".fr-record .fr-reason").first().click();
             const reason=root.locator(".fr-reason-dialog[open]");
@@ -56,7 +56,9 @@ const {screens,admin,manual}=JSON.parse(fs.readFileSync(0,"utf8"));
             assert.equal(writes.length,0);
             await reason.getByRole("button",{name:"Cancel"}).click();
         }
-        await page.locator("#rulesCard [data-fr=bulk]").click();
+        await page.evaluate(()=>sessionStorage.setItem("pantry.ruleLayout","table"));
+        if (admin) await page.reload();
+        else await page.locator('[data-settings-section="rules-automation"]').click();
         await complete.waitFor();
         assert.equal(page.url(),base+"/#rulesCard");
         assert.equal(await page.title(),"Shopping List");
