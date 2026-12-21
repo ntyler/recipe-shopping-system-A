@@ -386,10 +386,11 @@ def test_home_css_and_javascript_cover_fidelity_and_menu_interactions():
     assert "align-self: start;\n        justify-self: end;" in css
     assert "transform: none;" in css
     assert "min-height: 267px;" not in css
-    assert "@media (min-width: 760px) and (max-width: 1099px)" in css
+    assert "@media (max-width: 1099px)" in css
     assert "@media (max-width: 759px)" in css
     assert "grid-row: 2;" in css
-    assert "width: clamp(240px, 72vw, 320px);" in css
+    assert "width: clamp(90px, 26vw, 136px);" in css
+    assert "scroll-snap-type: x mandatory;" in css
     assert ".app-home-recipe-media img {\n        display: block;" in css
     assert "max-width: 100%;" in css
     assert ".app-home-summary-icon .app-icon-svg" in css
@@ -575,8 +576,8 @@ def test_home_dashboard_uses_common_grid_and_stronger_sidebar_collapse():
     assert ".app-home-meal-list {\n        width: 100%;\n        overflow: hidden;\n        border: 1px solid var(--app-border);" in css
     assert "grid-template-columns: 44px 62px minmax(0, 1fr) 60px;" in css
     assert ".app-home-meal-thumb {\n        display: block;\n        width: 60px;\n        height: 60px;" in css
-    assert "grid-template-columns: 44px 62px minmax(0, 1fr) 54px;" in css
-    assert "grid-template-columns: 40px 56px minmax(0, 1fr) 46px;" in css
+    assert ".app-home-meal-slot .app-home-meal-day," in css
+    assert ".app-home-meal-list > .app-home-meal-slot {\n        grid-template-columns: auto minmax(0, 1fr);" in css
     assert ".app-home-meal-thumb {\n        width: 46px;\n        height: 46px;" in css
     assert ".app-home-meal-footer-action {" in css
     assert "--app-type-section: 11px;" in css
@@ -601,13 +602,14 @@ def test_home_dashboard_uses_common_grid_and_stronger_sidebar_collapse():
     assert "background: color-mix(in srgb, var(--app-primary) 16%, transparent);" in css
     assert "max-width: 160px;" in css
     assert "@media (max-width: 1099px)" in css
-    assert ".app-home-summary-grid > .app-home-summary-card {\n        grid-column: span 6;" in css
+    assert ".app-home-summary-grid {\n        display: grid;\n        grid-column: 1 / -1;" in css
     assert ".app-home-recent-recipes,\n    .app-home-meal-preview {\n        grid-column: 1 / -1;" in css
     assert ".app-home-smart-suggestions,\n    .app-home-price-preview {\n        grid-column: span 6;" in css
     assert "grid-template-columns: repeat(2, minmax(0, 1fr));" in css
     assert "@media (max-width: 860px)" in css
     assert "@media (max-width: 620px)" in css
-    assert ".app-home-dashboard {\n        --app-dashboard-gap: 12px;\n        --app-dashboard-card-padding: 14px;\n        grid-template-columns: minmax(0, 1fr);" in css
+    assert ".app-home-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }" in css
+    assert ".app-home-dashboard .app-home-panel { grid-column: 1 / -1; }" in css
     assert "@media (max-width: 620px)" in css
     assert ".app-home-empty-state button {\n        width: auto;" in css
     assert ".app-search-submit {\n        min-width: 64px;" not in css

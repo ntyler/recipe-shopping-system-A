@@ -699,15 +699,16 @@ def test_app_header_preserves_import_and_profile_across_responsive_widths():
 
     preferred_width = css.index("@media (min-width: 1100px) and (max-width: 1280px)")
     shortcut_hidden = css.index("@media (max-width: 1150px)")
-    plan_hidden = css.index("@media (min-width: 768px) and (max-width: 980px)")
+    compact_profile = css.index(".app-topbar .app-account-label,", shortcut_hidden)
     mobile = css.index("@media (max-width: 767px)")
-    assert preferred_width < shortcut_hidden < plan_hidden < mobile
+    assert preferred_width < shortcut_hidden < compact_profile < mobile
+    compact_shell = css[compact_profile:mobile]
+    assert ".app-topbar .app-profile-menu-trigger-chevron {\n        display: none;" in compact_shell
+    assert ".app-topbar .app-account-button {\n        width: 44px;" in compact_shell
 
     mobile_shell = css[mobile:css.index("/* Desktop mockup fidelity pass", mobile)]
     assert ".app-import-label {\n        display: none;" in mobile_shell
     assert ".app-toolbar-primary {\n        width: 44px;" in mobile_shell
-    assert ".app-account-label {\n        display: grid;" in mobile_shell
-    assert ".app-account-label small {\n        display: none;" in mobile_shell
     assert "max-width: calc(100vw - 176px);" in mobile_shell
 
 

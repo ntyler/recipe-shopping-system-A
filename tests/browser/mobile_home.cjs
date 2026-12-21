@@ -1,0 +1,96 @@
+const {chromium} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const base = process.argv[2];
+
+(async () => {
+    const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const page = await browser.newPage({isMobile: true, hasTouch: true, reducedMotion: "reduce"});
+    const errors = [];
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => {
+        if (["error", "warning"].includes(message.type()))
+            errors.push(message.location().url + " " + message.text());
+    });
+    await page.context().addCookies([{...cookie, url: base}]);
+    await page.route("**/*", route => {
+        const {origin, pathname} = new URL(route.request().url());
+        if (origin !== base || pathname === "/static/js/firebase-auth.js")
+            return route.fulfill({contentType: "text/javascript", body: ""});
+        if (pathname === "/api/device-status") return route.fulfill({json: {ok: true}});
+        return route.continue();
+    });
+
+    const home = page.locator("[data-app-home-dashboard]");
+    const nav = page.locator(".app-mobile-bottom-nav");
+    const meals = home.locator("[data-home-section=meals]");
+    const cards = home.locator(".app-home-recipe-grid");
+    const collapse = page.locator("[data-home-fold-all]");
+    try {
+        await page.setViewportSize({width: 320, height: 680});
+        await page.goto(base);
+        await home.waitFor();
+        for (const width of [320, 390, 430]) {
+            await page.setViewportSize({width, height: 844});
+            const tiles = await home.locator(".app-home-summary-card").evaluateAll(els =>
+                els.map(el => el.getBoundingClientRect()));
+            assert.equal(tiles.length, 4);
+            assert.equal(tiles[0].top, tiles[1].top);
+            assert.equal(tiles[2].top, tiles[3].top);
+            assert.ok(tiles[2].top > tiles[0].bottom);
+            assert.ok(await nav.evaluate(el => el.scrollWidth <= el.clientWidth &&
+                [...el.children].every(link => link.offsetTop === el.firstElementChild.offsetTop)));
+            assert.ok(await home.evaluate(el => el.scrollWidth <= el.clientWidth));
+            assert.ok((await meals.boundingBox()).y < (await cards.boundingBox()).y);
+        }
+        assert.equal(await meals.locator("h2").innerText(), "Today's Meal Plan");
+        assert.equal(await meals.locator(".app-home-meal-slot:visible").count(), 1);
+        assert.match(await meals.innerText(), /2 servings/);
+        await cards.locator("[data-recipe-favorite]").first().tap();
+        await cards.locator('[data-recipe-favorite][aria-pressed="true"]').waitFor();
+        assert.ok(await home.isVisible());
+        await cards.press("ArrowRight");
+        await page.waitForFunction(() => document.querySelector(".app-home-recipe-grid").scrollLeft > 0);
+        await collapse.tap();
+        assert.equal(await collapse.getAttribute("aria-expanded"), "false");
+        assert.ok(await cards.isHidden());
+        await meals.locator(".home-fold-section").tap();
+        await page.reload();
+        await meals.locator(".home-plan-action").waitFor();
+        assert.ok(await cards.isHidden());
+        await page.setViewportSize({width: 1440, height: 900});
+        await cards.waitFor();
+        assert.ok(await collapse.isHidden());
+        assert.equal(await meals.locator(".app-home-meal-slot:visible").count(), 2);
+        await page.setViewportSize({width: 390, height: 844});
+        await collapse.waitFor();
+        await page.evaluate(() => refreshMealPlannerWorkspace());
+        assert.equal(await meals.locator(".app-home-meal-slot:visible").count(), 0);
+        assert.match(await meals.innerText(), /No meals planned for today/);
+        assert.ok(await cards.isHidden());
+
+        // Force the inventory response to arrive after the user has left Pantry.
+        const inventory = page.locator('[data-lazy-section="pantry"]');
+        const url = new URL(await inventory.getAttribute("data-lazy-url"), base);
+        let release;
+        const delay = new Promise(resolve => { release = resolve; });
+        const requested = page.waitForRequest(req => new URL(req.url()).pathname === url.pathname);
+        await page.route(url.href + "*", async route => {
+            await delay;
+            await route.continue();
+        });
+        await home.locator('[data-app-page-target="pantryPage"]').first().tap();
+        await requested;
+        await nav.locator('[data-app-nav-action="home"]').tap();
+        await home.waitFor();
+        release();
+        await page.locator('[data-lazy-section="pantry"][data-lazy-loaded="1"]').waitFor({state: "attached"});
+        assert.ok(await home.isVisible());
+        assert.ok(await page.locator("#pantryPage").isHidden());
+        assert.equal(new URL(page.url()).hash, "#appPageHeader");
+        console.log(JSON.stringify({errors}));
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });

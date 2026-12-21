@@ -610,6 +610,94 @@ function setHomeDashboardVisible(visible) {
     });
 }
 
+// The phone dashboard has its own disclosures. The desktop shopping controls
+// also change cookbook, list and lazy-loading preferences, so keep those separate.
+function initMobileHome() {
+    const dashboard = document.querySelector("[data-app-home-dashboard]");
+    const all = document.querySelector("[data-home-fold-all]");
+    if (!dashboard || !all) return;
+    const mobile = window.matchMedia("(max-width: 1099px)");
+    const storageKey = "home-folded:" + (document.body.dataset.userId || "guest");
+    const folded = new Set((safeStorageGet(localStorage, storageKey) || "").split(",").filter(Boolean));
+    const sections = () => [...dashboard.querySelectorAll("[data-home-section]")];
+
+    function render() {
+        const panels = sections();
+        const hasOpen = panels.some(panel => !folded.has(panel.dataset.homeSection));
+        all.setAttribute("aria-expanded", String(hasOpen));
+        all.querySelector("span").textContent = hasOpen ? "Collapse all" : "Expand all";
+        const targets = [];
+        for (const panel of panels) {
+            const key = panel.dataset.homeSection;
+            const open = !folded.has(key);
+            panel.classList.toggle("is-home-folded", !open);
+            let button = panel.querySelector(".home-fold-section");
+            if (!button) {
+                const heading = panel.querySelector("h2");
+                button = document.createElement("button");
+                button.type = "button";
+                button.className = "home-mobile-only home-fold-section";
+                button.append(all.querySelector("svg").cloneNode(true));
+                heading.after(button);
+            }
+            const ids = [...panel.children].slice(1).map((node, index) => {
+                if (!node.id) node.id = `home-${key}-${index}`;
+                return node.id;
+            });
+            targets.push(...ids);
+            button.setAttribute("aria-controls", ids.join(" "));
+            button.setAttribute("aria-label", (open ? "Collapse " : "Expand ") + panel.querySelector("h2").textContent.trim());
+            button.setAttribute("aria-expanded", String(open));
+        }
+        all.setAttribute("aria-controls", targets.join(" "));
+    }
+
+    function layout() {
+        const primary = dashboard.querySelector(".app-home-primary-grid");
+        const meals = primary.querySelector("[data-home-section=meals]");
+        const cards = primary.querySelector(".app-home-recipe-grid");
+        if (cards) {
+            if (mobile.matches) cards.tabIndex = 0;
+            else cards.removeAttribute("tabindex");
+        }
+        // Match the keyboard order to the reading order at both widths.
+        if (mobile.matches && primary.firstElementChild !== meals) primary.prepend(meals);
+        if (!mobile.matches && primary.lastElementChild !== meals) primary.append(meals);
+        meals.querySelectorAll("[data-mobile-label]").forEach(label => {
+            label.dataset.desktopLabel ||= label.textContent;
+            label.textContent = mobile.matches ? label.dataset.mobileLabel : label.dataset.desktopLabel;
+        });
+        meals.setAttribute("aria-label", mobile.matches ? "Today's meal plan" : "Upcoming meal plan");
+        if (mobile.matches) render();
+    }
+
+    function toggle(panels, collapse) {
+        for (const panel of panels) {
+            if (collapse) folded.add(panel.dataset.homeSection);
+            else folded.delete(panel.dataset.homeSection);
+        }
+        safeStorageSet(localStorage, storageKey, [...folded].join(","));
+        render();
+    }
+    all.addEventListener("click", () => toggle(sections(), all.getAttribute("aria-expanded") === "true"));
+    dashboard.addEventListener("click", event => {
+        const button = event.target.closest(".home-fold-section");
+        if (button) toggle([button.closest("[data-home-section]")], button.getAttribute("aria-expanded") === "true");
+    });
+    dashboard.addEventListener("keydown", event => {
+        if (!mobile.matches || !event.target.matches(".app-home-recipe-grid")) return;
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        const [first, second] = event.target.children;
+        if (!second) return;
+        event.preventDefault();
+        const step = second.offsetLeft - first.offsetLeft;
+        event.target.scrollBy({ left: event.key === "ArrowRight" ? step : -step });
+    });
+    dashboard.addEventListener("home-meals-updated", layout);
+    mobile.addEventListener("change", layout);
+    layout();
+}
+
 function setHomeHeaderVisible(visible) {
     document.querySelectorAll("[data-app-home-header]").forEach(header => {
         header.hidden = !visible;
@@ -630,6 +718,8 @@ function setUserAccountWorkspaceVisible(visible) {
 function hideAppPageWorkspaces(exceptPage = null) {
     document.querySelectorAll("[data-app-page-workspace]").forEach(page => {
         if (page !== exceptPage) {
+            // A late inventory response restores the remembered panel after inserting its markup.
+            if (page.id === "pantryPage" && !page.hidden) clearRememberedAccountPanelOpen("aiPantry");
             page.hidden = true;
         }
     });
@@ -1756,12 +1846,21 @@ async function refreshMealPlannerWorkspace({ date = "" } = {}) {
         if (!response.ok || response.redirected) throw new Error("Unable to refresh Meal Planner. Reopen the planner to try again.");
         const html = await response.text();
         if (controller.signal.aborted || document.getElementById("mealPlannerPage") !== page) return false;
-        const next = new DOMParser().parseFromString(html, "text/html").getElementById("mealPlannerPage");
+        const refreshed = new DOMParser().parseFromString(html, "text/html");
+        const next = refreshed.getElementById("mealPlannerPage");
         if (!next) throw new Error("Unable to refresh Meal Planner. Reopen the planner to try again.");
         if (page.querySelector("dialog[open]")) return false;
         const expanded = new Set([...page.querySelectorAll("[data-meal-family-details][open]")].map(item => item.dataset.mealFamilyDetails));
         // Keep this root node: the integrated preview retains its hidden/inert state.
         page.innerHTML = next.innerHTML;
+        const preview = document.querySelector("[data-home-section=meals]");
+        if (preview) {
+            const updated = refreshed.querySelector("[data-home-section=meals]");
+            if (updated) {
+                preview.replaceWith(updated);
+                updated.dispatchEvent(new Event("home-meals-updated", {bubbles: true}));
+            }
+        }
         page.dataset.mealWeek = next.dataset.mealWeek || week;
         delete page.dataset.mealPendingWeek;
         delete page.dataset.mealPlannerStale;
@@ -70186,6 +70285,7 @@ document.addEventListener("DOMContentLoaded", function () {
         ["consumeAuthCollapseAllRequest", consumeAuthCollapseAllRequest],
         ["restoreScroll", restoreScroll],
         ["restoreScreenSettings", restoreScreenSettings],
+        ["initMobileHome", initMobileHome],
         ["restoreCardCollapseState", restoreCardCollapseState],
         ["restoreHomeAddressHistoryCollapseState", restoreHomeAddressHistoryCollapseState],
         ["restoreOpenStorePanels", restoreOpenStorePanels],

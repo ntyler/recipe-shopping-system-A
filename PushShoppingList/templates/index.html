@@ -72,10 +72,13 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 {% block app_content %}
     <header id="appPageHeader" class="app-page-header" data-app-home-header{% if initial_app_page|default("") == "mealPlannerPage" %} hidden{% endif %}>
         <div class="app-home-hero-copy">
-            <h1>Welcome back{% if current_user %}, {{ current_user.first_name or current_user.display_name }}{% elif is_guest_demo %}, Guest{% endif %}! <span aria-hidden="true">&#128075;</span></h1>
-            <p>Let's get cooking. Here's what's happening in your kitchen.</p>
+            <h1>Welcome back{% if current_user %}, {{ current_user.first_name or current_user.display_name }}{% elif is_guest_demo %}, Guest{% endif %}!&nbsp;<span aria-hidden="true">&#128075;</span></h1>
+            <p>Let's get cooking.<span class="home-desktop-only"> Here's what's happening in your kitchen.</span></p>
         </div>
         <div class="app-home-hero-media" aria-hidden="true"></div>
+        <button class="home-mobile-only home-fold-all" type="button" data-home-fold-all aria-expanded="true">
+            <span>Collapse all</span> {{ shell.svg_icon("chevron-up") }}
+        </button>
         <div class="shopping-global-collapse-controls" data-global-collapse-controls>
             <div class="shopping-global-collapse-actions">
                 <button type="button"
@@ -182,7 +185,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
         </div>
 
         <div class="app-home-primary-grid">
-            <section class="app-home-panel app-home-recent-recipes" aria-label="Recent recipes">
+            <section class="app-home-panel app-home-recent-recipes" aria-label="Recent recipes" data-home-section="recipes">
                 <div class="app-home-panel-header">
                     <h2>Recent Recipes</h2>
                     <a href="#recipesPage"
@@ -193,7 +196,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
                        data-app-nav-lazy-section="current-recipes">View all</a>
                 </div>
                 {% if recipe_preview_rows %}
-                    <div class="app-home-recipe-grid">
+                    <div class="app-home-recipe-grid" role="group" aria-label="Recent recipe cards">
                         {% for recipe in recipe_preview_rows[:4] %}
                             <article class="app-recipe-card app-home-recipe-card"
                                      data-recipe-url="{{ recipe.url }}"
@@ -217,7 +220,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
                                     {% if recipe.cover_image and recipe.cover_image.src %}
                                         <img src="{{ recipe.cover_image.card_url or recipe.cover_image.thumb_url or recipe.cover_image.src }}"
                                              alt="{{ recipe.cover_image.alt or recipe.name }}"
-                                             loading="eager"
+                                             loading="{{ 'eager' if loop.first else 'lazy' }}" decoding="async"
                                              {% if loop.first %}fetchpriority="high"{% endif %}>
                                     {% else %}
                                         {{ shell.app_icon("recipes") }}
@@ -269,20 +272,22 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
                 {% endif %}
             </section>
 
-            <section class="app-home-panel app-home-meal-preview{% if home_meal_plan.slots %} has-meals{% endif %}" aria-label="Upcoming meal plan">
+            {% set has_today = home_meal_plan.slots and home_meal_plan.slots[0].date == home_today %}
+            <section class="app-home-panel app-home-meal-preview{% if home_meal_plan.slots %} has-meals{% endif %}" aria-label="Upcoming meal plan" data-home-section="meals">
                 <div class="app-home-panel-header">
-                    <h2>Upcoming Meal Plan</h2>
-                    <a href="#mealPlannerPage"
+                    <h2 data-mobile-label="Today's Meal Plan">Upcoming Meal Plan</h2>
+                    <a href="#mealPlannerPage" data-mobile-label="View all"
                        data-app-nav-link
                        data-app-nav-action="app-page"
                        data-app-page-target="mealPlannerPage"
                        data-app-nav-target="mealPlannerPage">View planner</a>
                 </div>
                 {% if home_meal_plan.slots %}
-                    <div class="app-home-meal-list-wrap">
+                    <div class="app-home-meal-list-wrap{% if not has_today %} home-desktop-only{% endif %}">
                         <ul class="app-home-meal-list">
                             {% for slot in home_meal_plan.slots %}
                                 <li class="app-home-meal-slot"
+                                    {% if slot.date != home_today %}data-home-future{% endif %}
                                     role="link"
                                     tabindex="0"
                                     aria-label="Open {{ slot.meal_type_label }} for {{ slot.day_label }}, {{ slot.date_label }} in Meal Planner"
@@ -303,6 +308,9 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
                                                    data-recipe-url="{{ meal.recipe_url }}"
                                                    onclick="return jumpToRecipeViewRecipe(this, event)">
                                                     <strong class="app-home-meal-name">{{ meal.recipe_name }}</strong>
+                                                    {% if meal.planned_servings %}
+                                                        <small class="home-mobile-only">{{ '%g' | format(meal.planned_servings | float) }} {{ 'serving' if meal.planned_servings == 1 else 'servings' }}</small>
+                                                    {% endif %}
                                                 </a>
                                                 {% if meal.edit_url %}
                                                 <a class="app-home-meal-thumb-link"
@@ -349,20 +357,37 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
                        data-app-page-target="mealPlannerPage"
                        data-app-nav-target="mealPlannerPage">View full meal plan <span aria-hidden="true">&rarr;</span></a>
                 {% else %}
-                    <div class="app-home-empty-state app-home-empty-state-centered">
+                    <div class="app-home-empty-state app-home-empty-state-centered home-desktop-only">
                         <strong>No meals planned for this week.</strong>
                         <span>Open Meal Planner to add recipes to breakfast, lunch, dinner, or snacks.</span>
                         <button type="button" onclick="return openMealPlannerPageAndDialog()">Add a meal</button>
                     </div>
                 {% endif %}
+                <div class="home-mobile-only home-plan-action">
+                    {% if not has_today %}<span>No meals planned for today.</span>{% endif %}
+                    <button type="button" onclick="return openMealPlannerPageAndDialog()">
+                        {{ shell.svg_icon("plus") }} {{ 'Add meal' if has_today else 'Plan a meal' }}
+                    </button>
+                </div>
             </section>
         </div>
 
         <div class="app-home-secondary-grid">
-            <section class="app-home-panel app-home-smart-suggestions" aria-label="Smart suggestions">
+            <section class="app-home-panel app-home-smart-suggestions" aria-label="Smart suggestions" data-home-section="pantry">
                     <div class="app-home-panel-header">
                         <h2 class="app-home-panel-title">{{ shell.svg_icon("sparkles") }} <span>Smart Suggestions</span></h2>
+                        <a class="home-mobile-only" href="#aiPantryInventory" data-app-nav-link data-app-nav-action="ai-pantry" data-app-page-target="pantryPage" data-app-nav-target="aiPantryInventory" data-app-nav-lazy-section="pantry">Pantry</a>
                     </div>
+                    {% if pantry_alerts %}
+                        <ul class="home-mobile-only home-pantry-alerts">
+                            {% for label, rows in pantry_alerts %}
+                                <li>
+                                    <strong>{{ rows|length }} {{ label|lower }}</strong>
+                                    <span>{{ rows[0].ingredient_name or rows[0].product_name or 'Pantry item' }}{% if rows|length > 1 %} +{{ rows|length - 1 }} more{% endif %}</span>
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    {% endif %}
                     {% if pantry_preview_items %}
                         {% set pantry_suggestion = pantry_preview_items[0] %}
                         <div class="app-home-suggestion-row">
@@ -375,13 +400,13 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
                     {% endif %}
             </section>
 
-            <section class="app-home-panel app-home-price-preview" aria-label="Price comparison">
+            <section class="app-home-panel app-home-price-preview" aria-label="Price comparison" data-home-section="prices">
                     <div class="app-home-panel-header"><h2 class="app-home-panel-title">{{ shell.svg_icon("price") }} <span>Price Comparison</span></h2></div>
                     <p>Compare current shopping items across your enabled stores. Prices appear only after a supported lookup.</p>
                     <a class="app-page-secondary-action" href="#priceComparisonPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="priceComparisonPage" data-app-nav-target="priceComparisonPage">Compare prices</a>
             </section>
 
-            <section class="app-home-panel app-home-recent-imports" aria-label="Recent imports">
+            <section class="app-home-panel app-home-recent-imports" aria-label="Recent imports" data-home-section="imports">
                 <div class="app-home-panel-header">
                     <h2>Recent Imports</h2>
                     <a href="#jobActivitySection" onclick="return openHomeRecentImport()">View all</a>

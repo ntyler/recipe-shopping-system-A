@@ -979,6 +979,15 @@ def shell_context(active_public_user=None):
         for item in pantry_items
         if str(item.get("status") or "").lower() == "out of stock"
     ]
+    # The existing low-stock total includes empty items. Keep the two alerts distinct.
+    pantry_alerts = [
+        (label, rows) for label, rows in (
+            ("Expired", [item for item in pantry_expiring_soon if item["lifecycle_status"]["urgency"] == "expired"]),
+            ("Expiring soon", [item for item in pantry_expiring_soon if item["lifecycle_status"]["urgency"] != "expired"]),
+            ("Running low", [item for item in pantry_running_low if str(item.get("status")).lower() != "out of stock"]),
+            ("Out of stock", pantry_out_of_stock),
+        ) if rows
+    ]
     actor_user_id = str((active_public_user or {}).get("user_id") or "").strip()
     actor_guest_session_id = str(active_guest_session_id() or "").strip()
     home_recent_imports = []
@@ -1026,6 +1035,8 @@ def shell_context(active_public_user=None):
         "pdf_share_view": {"pdfs": []},
         "pantry_preview_items": pantry_items[:5],
         "pantry_use_soon_items": pantry_expiring_soon[:5],
+        "pantry_alerts": pantry_alerts,
+        "home_today": local_calendar_date.isoformat(),
         "pantry_summary": {
             "total": len(pantry_items),
             "running_low": len(pantry_running_low),

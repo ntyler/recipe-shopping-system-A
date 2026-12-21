@@ -36637,6 +36637,28 @@ img[data-deferred-src] {
 
     .app-mobile-bottom-nav {
         display: grid;
+        grid-template-columns: minmax(44px, 1fr) minmax(44px, 1.12fr) minmax(56px, 1.4fr) repeat(3, minmax(44px, 1fr));
+        gap: 0;
+        padding: 4px;
+        bottom: max(6px, env(safe-area-inset-bottom));
+        left: max(6px, env(safe-area-inset-left));
+        right: max(6px, env(safe-area-inset-right));
+    }
+
+    .app-mobile-bottom-nav .app-mobile-nav-link {
+        min-width: 0;
+        min-height: 52px;
+        margin: 0;
+        padding: 4px 0;
+        font-size: clamp(10px, 2.9vw, 12px);
+        line-height: 1.2;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+
+    .app-content:has([data-app-home-dashboard]:not([hidden])) {
+        padding-bottom: calc(80px + env(safe-area-inset-bottom));
+        scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom));
     }
 
     .app-mobile-navigation-open {
@@ -36751,13 +36773,35 @@ img[data-deferred-src] {
     }
 }
 
-@media (min-width: 768px) and (max-width: 980px) {
-    .app-header-profile .app-account-label small {
+@media (max-width: 1099px) {
+    .app-topbar .app-account-label,
+    .app-topbar .app-profile-menu-trigger-chevron {
         display: none;
+    }
+
+    .app-topbar .app-toolbar-actions .pp-trigger span { display: none; }
+    .app-topbar .app-toolbar-actions .pp-trigger,
+    .app-topbar .app-account-button {
+        width: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        padding: 0;
+        justify-content: center;
+    }
+
+    .app-global-search input[type="search"] {
+        font-size: 16px;
+        text-overflow: ellipsis;
+    }
+
+    .app-global-search input::placeholder {
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--app-muted);
     }
 }
 
-@media (min-width: 768px) and (max-width: 840px) {
+@media (min-width: 768px) and (max-width: 900px) {
     .app-help-button {
         display: none;
     }
@@ -36785,15 +36829,15 @@ img[data-deferred-src] {
 @media (max-width: 767px) {
     .app-shell-body {
         --app-page-padding-inline: 12px;
-        --app-toolbar-height: 128px;
+        --app-toolbar-height: 106px;
     }
 
     .app-topbar {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto auto;
-        gap: 10px;
+        gap: 6px;
         min-height: var(--app-toolbar-height);
-        padding: 10px 12px;
+        padding: 6px 12px;
     }
 
     .app-topbar-brand {
@@ -36882,14 +36926,6 @@ img[data-deferred-src] {
         grid-row: 1;
     }
 
-    .app-account-label {
-        display: grid;
-    }
-
-    .app-account-label small {
-        display: none;
-    }
-
     .app-content {
         --app-content-padding-block-start: 16px;
         width: 100%;
@@ -36922,14 +36958,9 @@ img[data-deferred-src] {
         padding: 14px;
     }
 
-    .app-mobile-bottom-nav {
-        right: 8px;
-        bottom: 8px;
-        left: 8px;
-    }
 }
 
-@media (max-width: 430px) {
+@media (max-width: 374px) {
     .app-topbar-brand span:not(.app-brand-mark) {
         display: none;
     }
@@ -37694,7 +37725,10 @@ img[data-deferred-src] {
         line-height: 1.3;
         text-decoration: none;
     }
+}
 
+/* The import controls and job status indicators are shared by both layouts. */
+@media screen {
     .app-home-import-list li {
         min-height: 48px;
         border-bottom: 1px solid var(--app-border);
@@ -37826,7 +37860,9 @@ img[data-deferred-src] {
         content: "";
         animation: app-home-import-spin .8s linear infinite;
     }
+}
 
+@media (min-width: 1100px) {
     .app-home-empty-state {
         min-height: 96px;
         align-content: center;
@@ -38211,10 +38247,6 @@ img[data-deferred-src] {
         display: none;
     }
 
-    .app-home-summary-grid > .app-home-summary-card {
-        grid-column: span 6;
-    }
-
     .app-home-recent-recipes,
     .app-home-meal-preview {
         grid-column: 1 / -1;
@@ -38226,53 +38258,35 @@ img[data-deferred-src] {
     }
 
     .app-home-recent-imports {
+        --app-type-section: 12px;
+        --app-type-meta: 13px;
         grid-column: 1 / -1;
     }
 
-    .app-home-meal-list {
+    .app-home-import-list {
         margin: 0;
         padding: 0;
         list-style: none;
     }
 
-    .app-home-meal-list li {
-        display: grid;
-        grid-template-columns: 44px 62px minmax(0, 1fr) 54px;
-        gap: 8px;
-        align-items: center;
-        min-height: 70px;
-        padding: 7px 9px;
-    }
-
-    .app-home-meal-thumb {
-        display: block;
-        width: 54px;
-        height: 54px;
-        overflow: hidden;
-        border-radius: 8px;
-    }
-
-    .app-home-meal-thumb img {
-        display: block;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-    }
-
-    .app-home-meal-recipe {
-        grid-template-columns: minmax(0, 1fr) 54px;
-        min-height: 62px;
-    }
-
     .app-home-recipe-grid {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: none;
+        grid-auto-flow: column;
+        grid-auto-columns: clamp(170px, 59vw, 248px);
         gap: 10px;
+        min-width: 0;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scroll-snap-type: x mandatory;
+        scrollbar-width: thin;
     }
 
     .app-home-recipe-card {
         position: relative;
         min-width: 0;
+        scroll-snap-align: start;
+        align-content: start;
     }
 
     .app-home-recipe-actions {
@@ -38290,8 +38304,8 @@ img[data-deferred-src] {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 30px;
-        min-height: 30px;
+        width: 44px;
+        min-height: 44px;
         margin: 0;
         padding: 0;
         border: 1px solid rgba(255, 255, 255, .72);
@@ -38323,7 +38337,7 @@ img[data-deferred-src] {
         justify-content: center;
         width: 100%;
         max-width: 100%;
-        aspect-ratio: 1.24 / 1;
+        aspect-ratio: 16 / 10;
         overflow: hidden;
         border-radius: 9px;
         background: var(--app-primary-soft);
@@ -38475,8 +38489,8 @@ html[data-public-auth-theme="dark"] .app-topbar {
     background: rgba(23, 28, 30, .96);
 }
 
-html[data-public-auth-theme="dark"] .app-mobile-bottom-nav {
-    background: rgba(24, 33, 43, .96);
+html[data-public-auth-theme] .app-mobile-bottom-nav {
+    background: var(--app-surface);
 }
 
 html[data-public-auth-theme="dark"] .app-shell-body .guest-demo-banner {
@@ -46105,104 +46119,209 @@ body.recipe-edit-standalone-page .recipe-edit-ingredient-column-view-empty > but
     }
 }
 
-@media (min-width: 760px) and (max-width: 1099px) {
-    .app-page-header {
-        grid-template-columns: minmax(0, 1fr) max-content;
-        gap: clamp(14px, 3vw, 24px);
-        align-items: start;
-        min-height: 0;
-        padding: 6px 0;
+/* Home uses the same breakpoint as the bottom navigation. */
+@media (min-width: 1100px) {
+    .home-mobile-only { display: none !important; }
+}
+
+@media (max-width: 1099px) {
+    .home-desktop-only,
+    [data-app-home-header] [data-global-collapse-controls],
+    .app-home-summary-card small,
+    .app-home-meal-list [data-home-future],
+    .app-home-meal-slot .app-home-meal-day,
+    .app-home-meal-overflow,
+    .app-home-meal-footer-action,
+    .home-pantry-alerts + .app-home-suggestion-row,
+    .app-home-panel.is-home-folded > :not(.app-home-panel-header) {
+        display: none !important;
     }
 
+    [data-app-home-header] {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0 8px;
+        align-items: center;
+        margin-bottom: 4px;
+        padding: 0;
+    }
+
+    .app-home-hero-copy { display: contents; }
+    .app-home-hero-copy h1 {
+        font-size: clamp(20px, 5.4vw, 26px);
+        line-height: 1.18;
+        margin: 0;
+        overflow-wrap: anywhere;
+        text-wrap: balance;
+    }
+
+    .app-home-hero-copy p { grid-column: 1; grid-row: 2; font-size: 14px; }
+
     .app-home-hero-media {
-        position: relative;
         grid-column: 2;
         grid-row: 1;
-        align-self: start;
         justify-self: end;
-        display: block;
-        width: clamp(240px, 30vw, 320px);
-        max-width: min(42vw, 100%);
+        width: clamp(90px, 26vw, 136px);
         aspect-ratio: 310 / 197;
-        background: transparent url("../images/ai-pantry-home-banner-v4.png") center / contain no-repeat;
-        transform: none;
+        background: url("../images/ai-pantry-home-banner-v4.png") center / contain no-repeat;
         pointer-events: none;
     }
-}
 
-@media (max-width: 759px) {
-    .app-page-header {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 12px;
-        min-height: 0;
-        align-items: start;
-        padding: 4px 0;
+    .home-fold-all,
+    .home-fold-section,
+    .home-plan-action button {
+        display: inline-flex;
+        gap: 5px;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--app-primary);
+        font-size: 13px;
+        font-weight: 700;
     }
 
-    .app-home-hero-media {
-        position: relative;
-        grid-column: 1;
-        grid-row: 2;
-        justify-self: end;
-        display: block;
-        width: clamp(240px, 72vw, 320px);
-        max-width: 100%;
-        aspect-ratio: 310 / 197;
-        background: transparent url("../images/ai-pantry-home-banner-v4.png") center / contain no-repeat;
-        transform: none;
-        pointer-events: none;
+    .home-fold-all { grid-column: 2; grid-row: 2; justify-self: end; }
+    .home-fold-section {
+        order: -1;
+        flex: 0 0 44px;
+        margin-inline: -12px;
+        color: var(--app-muted);
     }
-}
+    :is(.home-fold-all, .home-fold-section, .home-plan-action) svg { width: 17px; height: 17px; }
+    :is(.home-fold-all, .home-fold-section)[aria-expanded="false"] svg { transform: rotate(180deg); }
 
-@media (max-width: 620px) {
-    .app-home-dashboard {
-        --app-dashboard-gap: 12px;
-        --app-dashboard-card-padding: 14px;
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .app-home-summary-grid > .app-home-summary-card,
-    .app-home-recent-recipes,
-    .app-home-meal-preview,
-    .app-home-smart-suggestions,
-    .app-home-price-preview,
-    .app-home-recent-imports {
+    .app-home-dashboard { --app-dashboard-gap: 12px; }
+    .app-home-summary-grid {
+        display: grid;
         grid-column: 1 / -1;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
     }
-
-    .app-home-recipe-grid {
-        grid-template-columns: minmax(0, 1fr);
+    .app-home-summary-grid > .app-home-summary-card {
+        grid-column: auto;
+        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-rows: auto auto;
+        gap: 3px 8px;
+        align-content: center;
+        min-height: 76px;
+        padding: 10px;
     }
-
-    .app-home-meal-list li {
-        grid-template-columns: 40px 56px minmax(0, 1fr) 46px;
-        gap: 6px;
-        min-height: 64px;
-        padding: 7px 8px;
+    .app-home-summary-icon { grid-row: 1 / 3; width: 34px; height: 36px; }
+    .app-home-summary-icon .app-icon-svg { width: 20px; height: 20px; }
+    .app-home-summary-card > span:not(.app-home-summary-icon) {
+        font-size: clamp(12px, 3.1vw, 14px);
+        line-height: 1.2;
+        font-weight: 700;
     }
+    .app-home-summary-card strong { font-size: 24px; }
 
+    .app-home-panel {
+        gap: 8px;
+        padding: 4px 12px 12px;
+        height: auto;
+        min-height: 0;
+        align-self: start;
+    }
+    .app-home-panel.is-home-folded { padding-bottom: 4px; }
+    .app-home-panel-header { gap: 6px; min-height: 44px; }
+    .app-home-panel-header h2 { margin-inline-end: auto; font-size: 16px; }
+    .app-home-panel-title { display: flex; align-items: center; gap: 6px; }
+    .app-home-panel-title svg { color: var(--app-primary); flex-shrink: 0; }
+    .app-home-panel-header a { display: inline-flex; align-items: center; min-height: 44px; }
+    .app-home-panel .app-home-empty-state { min-height: 0; padding: 12px 4px; }
+    .app-home-empty-state a {
+        display: inline-flex;
+        align-items: center;
+        justify-self: start;
+        min-height: 44px;
+        padding: 0 12px;
+        border-radius: 8px;
+        background: var(--app-primary-soft);
+        color: var(--app-primary);
+        font-size: 14px;
+        font-weight: 700;
+        text-decoration: none;
+    }
+    .app-home-empty-state-centered a { justify-self: center; }
+
+    .app-home-meal-list > .app-home-meal-slot {
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: center;
+        gap: 10px;
+        min-height: 56px;
+        padding: 0 6px;
+    }
+    .app-home-meal-slot-heading { display: flex; min-height: 0; padding: 0; }
+    .app-home-meal-slot .app-home-meal-type { background: var(--app-primary-soft); color: var(--app-primary); }
+    .app-home-meal-recipe { grid-template-columns: minmax(0, 1fr) 46px; min-height: 56px; }
     .app-home-meal-thumb {
         width: 46px;
         height: 46px;
     }
-
-    .app-home-meal-list > .app-home-meal-slot {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 4px;
-        padding: 8px;
-    }
-
-    .app-home-meal-slot-heading {
-        display: flex;
-        gap: 8px;
+    .app-home-meal-name-link { display: grid; align-content: center; min-height: 44px; }
+    .app-home-meal-name-link small { color: var(--app-muted); font-size: 12px; }
+    .app-home-meal-name,
+    .app-home-recipe-card h3 a {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
         min-height: 0;
-        padding: 2px 0 4px;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+        white-space: normal;
+        font-size: 14px;
+        line-height: 1.32;
+        font-weight: 750;
     }
+    .home-plan-action {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px;
+        font-size: 14px;
+        color: var(--app-muted);
+    }
+    .home-plan-action button { padding-inline: 12px; border-radius: 8px; background: var(--app-primary-soft); }
+    .home-plan-action button:only-child { width: 100%; }
+    .app-home-recipe-body { padding: 10px; gap: 6px; align-content: start; }
+    .app-home-recipe-body h3 { margin: 0; min-height: 0; }
+    .app-home-recipe-metadata { font-size: 12px; }
+    .home-pantry-alerts { margin: 0; padding: 0; list-style: none; }
+    .home-pantry-alerts li {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        padding-block: 8px;
+        font-size: 14px;
+    }
+    .home-pantry-alerts li + li { border-top: 1px solid var(--app-border); }
+    .home-pantry-alerts strong { flex-shrink: 0; }
+    .home-pantry-alerts span { color: var(--app-muted); overflow-wrap: anywhere; text-align: end; }
+    .app-home-suggestion-row { display: flex; gap: 10px; align-items: center; }
+    .app-home-suggestion-row a { display: none; }
+    .app-home-suggestion-row div { display: grid; gap: 4px; overflow-wrap: anywhere; }
+    .app-home-price-preview p,
+    .app-home-suggestion-row div span { margin: 0; color: var(--app-muted); font-size: 14px; }
+    .app-home-price-preview > a { justify-self: start; }
+}
 
-    .app-home-meal-recipe {
-        grid-template-columns: minmax(0, 1fr) 46px;
-        min-height: 54px;
-    }
+@media (max-width: 759px) {
+    .app-home-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .app-home-dashboard .app-home-panel { grid-column: 1 / -1; }
+}
+
+@media (max-width: 374px) {
+    .app-home-hero-media { display: none; }
+    .app-home-hero-copy h1 { grid-column: 1 / -1; }
+    .app-home-summary-grid > .app-home-summary-card { gap: 3px 5px; padding: 8px; }
+    .app-home-summary-icon { width: 28px; height: 32px; }
+}
+
+@media (max-width: 620px) {
 
     .app-meal-planner-grid {
         grid-template-columns: 68px repeat(7, minmax(106px, 1fr));
@@ -46951,23 +47070,6 @@ html[data-app-resolved-theme="light"] :is(#userAccountSection.user-account-card,
         font-weight: 500;
         line-height: 1.35;
     }
-}
-
-@media (max-width: 420px) {
-    /* The six navigation items wrap to two rows on small phones. */
-    .app-content:has(#settingsWorkspaceSection:not([hidden])) {
-        padding-bottom: 168px;
-        scroll-padding-bottom: 168px;
-    }
-
-    .app-mobile-bottom-nav {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
-    .app-mobile-nav-link {
-        min-height: 48px;
-    }
-
 }
 
 /* Phase 2 recipe editor redesign using the AI Pantry shell tokens. */
