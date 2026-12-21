@@ -797,6 +797,11 @@ async function openAppPage(pageId, options = {}) {
     appShellSetActivePageLink(pageId);
 
     const targetId = options.targetId || "";
+    if (pageId === "recipesPage" && (!targetId || targetId === pageId) && window.mobileRecipeBrowser?.active()) {
+        if (options.updateHash !== false) appShellUpdateHash(pageId);
+        await window.mobileRecipeBrowser.open();
+        return false;
+    }
     const panelId = WORKSPACE_PANEL_TARGETS[targetId] || "";
     if (panelId) {
         const panel = document.getElementById(panelId);
@@ -1508,6 +1513,7 @@ function setRecipeFavoriteStateForUrl(recipeUrl, favorite) {
     document
         .querySelectorAll(`[data-recipe-favorite][data-recipe-url="${cssEscape(recipeUrl)}"]`)
         .forEach(button => setRecipeFavoriteButtonState(button, favorite));
+    window.mobileRecipeBrowser?.syncFavorite(recipeUrl, favorite);
 }
 
 function recipeFavoriteSyncUrls(value) {
@@ -1567,8 +1573,11 @@ function publishRecipeFavoriteState(recipeUrls, favorite) {
 }
 
 function recipeFavoriteControlUrls() {
+    // Full collection controls receive the initial flag in bulk and subscribe to
+    // the same favorite events. Don't fetch each recipe again on every focus.
     return recipeFavoriteSyncUrls(
         [...document.querySelectorAll("[data-recipe-favorite][data-recipe-url]")]
+            .filter(button => !button.hasAttribute("data-collection-favorite"))
             .map(button => button.dataset.recipeUrl)
     );
 }
@@ -8158,6 +8167,7 @@ async function loadLazySection(sectionName, options = {}) {
 }
 
 async function refreshLazySection(sectionName, options = {}) {
+    if (sectionName === "current-recipes") window.mobileRecipeBrowser?.invalidate();
     const target = lazySectionElement(sectionName);
 
     if (!target) {
@@ -24597,6 +24607,11 @@ async function createNewRecipe(button) {
             throw new Error((data && data.error) || "Unable to create recipe.");
         }
 
+        // The mobile collection has no editor modal. Use Home's standalone
+        // editor without downloading every management section first.
+        if (button?.hasAttribute("data-mr-add") && openRecipeEditPageFallback(button, data.url)) {
+            return false;
+        }
         await refreshStoreMarkup();
         showRecipeQuantityUpdatedMessage("", "", "", "New recipe created.");
         openRecipeEditor({ dataset: { recipeUrl: data.url } });

@@ -153,6 +153,7 @@ from PushShoppingList.services.recipe_edit_service import PDF_KIND_GENERATED_REC
 from PushShoppingList.services.recipe_edit_service import PDF_KIND_WEBPAGE_BACKUP
 from PushShoppingList.services.recipe_edit_service import normalize_recipe_pdf_storage_metadata
 from PushShoppingList.services.recipe_edit_service import load_recipe_output
+from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
 from PushShoppingList.services.recipe_edit_service import save_recipe_output
 from PushShoppingList.services.recipe_edit_service import delete_generated_recipe_pdf_for_recipe_deletion
 from PushShoppingList.services.product_selection_service import product_choices_by_item
@@ -1013,6 +1014,8 @@ def shell_context(active_public_user=None):
         "raw_items": "\n".join(items),
         "items": items,
         "recipe_preview_rows": recipe_preview_rows,
+        "mobile_recipes_css_version": static_asset_version("css/mobile-recipes.css"),
+        "mobile_recipes_js_version": static_asset_version("js/mobile-recipes.js"),
         "home_recent_imports": home_recent_imports,
         "recipe_collection_breakdown": recipe_collection_breakdown(
             recipe_urls,
@@ -6741,8 +6744,64 @@ def update_meal_plan_ingredient_options_route(meal_id):
     })
 
 
+def mobile_recipe_cards():
+    """Read the current workspace's collection without building the full editors."""
+    index = cookbook_recipe_index()
+    ingredients = load_recipe_ingredients()
+    cards = []
+    for row in recipe_url_rows():
+        url = row["url"]
+        key = normalize_recipe_url_key(url)
+        saved = load_recipe_output_metadata(url) or {}
+        record = index.get("records_by_key", {}).get(key, {})
+        assignment = index.get("assignments", {}).get(key, {})
+        book = clean_display_text(assignment.get("cookbook_name"))
+        if assignment.get("cookbook_is_unclassified"):
+            book = ""
+        elif re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)+", book):
+            book = re.sub(r"[-_]", " ", book).title()
+
+        cover = recipe_cover_image_for_view(url, saved, ingredients.get(key), variants=("thumb", "card"))
+        calories = recipe_view_nutrition_summary(saved.get("nutrition"))["calories"]
+        energy = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(?:k?cal|calories?)?", calories, re.I)
+        time = saved.get("cook_time") or saved.get("total_time") or saved.get("prep_time")
+        # Only explicit assignments qualify. Never infer profiles from ingredients or tags.
+        profiles = saved.get("dietary_profiles") or record.get("dietary_profiles") or []
+        if isinstance(profiles, str):
+            profiles = [profiles]
+        cards.append({
+            "url": url,
+            "name": row["name"],
+            "book": book,
+            "category": recipe_home_badge_label({
+                "meal_type": saved.get("meal_type"),
+                "recipe_category": saved.get("recipe_category") or saved.get("category"),
+                "menu_section": saved.get("menu_section"),
+                "recipe_tags": saved.get("tags") or saved.get("recipe_tags"),
+            }, record),
+            "cuisine": home_label_text(saved.get("cuisine") or record.get("cuisine")),
+            "profiles": [p.strip() for p in profiles if isinstance(p, str) and p.strip()]
+                        if isinstance(profiles, list) else [],
+            "rating": recipe_rating_for_view(saved),
+            "favorite": bool(saved.get("favorite")),
+            "time": recipe_card_cook_time_label({"cook_time": time}),
+            "minutes": duration_minutes(time),
+            "energy": recipe_card_calories_label(calories),
+            "calories": float(energy[1]) if energy else None,
+            "added": saved.get("created_at") or saved.get("imported_at"),
+            "updated": saved.get("updated_at") or saved.get("last_modified"),
+            "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
+            "srcset": cover.get("srcset"),
+        })
+    return cards
+
+
 @main_bp.route("/sections/current-recipes")
 def current_recipes_section():
+    if request.args.get("view") == "cards":
+        response = jsonify(cards=mobile_recipe_cards())
+        response.cache_control.no_store = True
+        return response
     return render_template(
         "sections/current_recipe_url_log.html",
         **current_recipes_context(),

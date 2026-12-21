@@ -11329,7 +11329,8 @@ def recipe_output_index():
     return build_recipe_output_index()
 
 
-def load_recipe_output(url, *, equipment_consumer="recipe_output"):
+def load_recipe_output_metadata(url):
+    """Read saved fields without loading ingredient or equipment requirements."""
     recipe_key = normalize_recipe_url_key(url)
     data = None
     mode = durable_runtime.durable_backend_mode()
@@ -11343,6 +11344,11 @@ def load_recipe_output(url, *, equipment_consumer="recipe_output"):
                     data = direct_data
     if not isinstance(data, dict):
         data = recipe_output_index().get(recipe_key)
+    return data
+
+
+def load_recipe_output(url, *, equipment_consumer="recipe_output"):
+    data = load_recipe_output_metadata(url)
     if not isinstance(data, dict):
         return data
 

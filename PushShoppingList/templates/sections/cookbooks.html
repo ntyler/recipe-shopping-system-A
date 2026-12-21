@@ -1,3 +1,11 @@
+{% import "includes/app_shell_macros.html" as shell %}
+{% macro collection_heart(recipe) %}
+    <button type="button" class="cookbook-mobile-favorite" data-collection-favorite data-recipe-favorite
+            data-recipe-url="{{ recipe.url }}" data-recipe-name="{{ recipe.name }}"
+            aria-label="{{ 'Remove ' ~ recipe.name ~ ' from favorites' if recipe.favorite else 'Add ' ~ recipe.name ~ ' to favorites' }}"
+            aria-pressed="{{ 'true' if recipe.favorite else 'false' }}"
+            onclick="return toggleRecipeFavorite(this, event)">{{ shell.svg_icon("heart") }}</button>
+{% endmacro %}
 <div id="cookbooksCard" class="app-card">
     <button type="button"
             class="card-collapse-toggle cookbooks-toggle"
@@ -494,6 +502,7 @@
                                                                                     {% endfor %}
                                                                                 </div>
                                                                                 <div class="cookbook-menu-recipe-actions">
+                                                                                    {{ collection_heart(recipe) }}
                                                                                     <button type="button"
                                                                                             class="cookbook-menu-action"
                                                                                             data-recipe-url="{{ recipe.url }}"
@@ -788,6 +797,7 @@
                                                             </div>
                                                         </div>
                                                         <div class="recipe-url-summary-actions cookbook-recipe-actions">
+                                                            {{ collection_heart(recipe) }}
                                                             {% set recipe_menu_order_url = recipe.menu_order_url or recipe.deep_link_url %}
                                                             {% if recipe_menu_order_url %}
                                                                 <a class="menu-order-icon-link recipe-url-menu-order-link cookbook-recipe-menu-order-link"
