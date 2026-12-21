@@ -9,10 +9,10 @@ const {screens} = JSON.parse(fs.readFileSync(0, "utf8"));
     const base = process.argv[2], path = "/admin/master-data/dietary-profiles", errors = [];
     page.on("pageerror", error => errors.push(error.message));
     page.setDefaultTimeout(8000);
-    await page.route("**/*", route => {
+    await page.context().route("**/*", route => {
         const req = route.request(), {origin,pathname} = new URL(req.url());
         if (origin !== base || pathname === "/static/js/firebase-auth.js") return route.fulfill({body:""});
-        if (pathname === "/api/device-status" || (req.method() !== "GET" && pathname !== path))
+        if (pathname === "/api/device-status" || (req.method() !== "GET" && ![path,"/api/food_rules"].includes(pathname)))
             return route.fulfill({json:{ok:true}});
         return route.continue();
     });
@@ -68,7 +68,53 @@ const {screens} = JSON.parse(fs.readFileSync(0, "utf8"));
         await page.locator("#dietEmpty").waitFor();
         await page.setViewportSize({width:1540,height:940});
         await page.getByRole("link",{name:"Food restriction rules", exact:true}).click();
+        const editor=page.locator("#rulesCard .fr-reason-dialog[open]");
+        await page.getByRole("button",{name:"Edit rule Certified organic",exact:true}).click();
+        assert.equal(await editor.getByRole("link",{name:"Manage conditions"}).count(),0);
+        await editor.locator("[name=label]").fill("Organic produce");
+        await editor.locator("[name=terms]").fill("organic, certified organic");
+        const link=editor.getByRole("link",{name:"Manage dietary profiles",exact:true});
+        const [library]=await Promise.all([page.waitForEvent("popup"),link.click()]);
+        await library.waitForURL(base+path);
+        await library.locator("#dietAdd").click();
+        await library.locator("#dietName").fill("Fresh foods");
+        await library.locator("#dietSave").click();
+        await library.locator("#dietDialog").waitFor({state:"hidden"});
+        await library.close();
+        await page.bringToFront();
+        await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+        await editor.getByRole("checkbox",{name:"Fresh foods"}).check();
+        assert.equal(await editor.locator("[name=label]").inputValue(),"Organic produce");
+        assert.equal(await editor.locator("[name=terms]").inputValue(),"organic, certified organic");
+        await editor.locator("[type=submit]").click();
+        const [saved]=await Promise.all([
+            page.waitForResponse(res=>new URL(res.url()).pathname==="/api/food_rules" && res.request().method()==="POST"),
+            page.locator("#rulesCard [data-table-action=save]").click()
+        ]);
+        assert.equal(saved.status(),200,await saved.text());
+        await page.locator("#rulesCard .fd-draft").waitFor({state:"hidden"});
+        await page.getByRole("button",{name:"Dietary profiles for Organic produce",exact:true}).getByText("Fresh foods").waitFor();
         await page.locator("#rulesCard [data-inline=label]").first().fill("Draft only");
+        await page.getByRole("button",{name:"Edit rule Organic produce",exact:true}).click();
+        await editor.getByRole("checkbox",{name:"Fresh foods"}).uncheck();
+        const [second]=await Promise.all([page.waitForEvent("popup"),link.click()]);
+        await second.locator("#dietRows tr").filter({hasText:"Fresh foods"}).getByText("Edit").click();
+        await second.locator("#dietName").fill("Produce");
+        await second.locator("#dietSave").click();
+        await second.locator("#dietDialog").waitFor({state:"hidden"});
+        await second.close();
+        await page.bringToFront();
+        await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+        const renamed=editor.getByRole("checkbox",{name:"Produce",exact:true});
+        await renamed.waitFor();
+        assert.equal(await renamed.isChecked(),false);
+        await editor.getByRole("button",{name:"Cancel"}).click();
+        assert.equal(await page.locator("#rulesCard [data-inline=label]").first().inputValue(),"Draft only");
+        await page.locator("#rulesCard [data-table-action=undo]").click();
+        await page.getByRole("button",{name:"Edit rule No citric acid",exact:true}).waitFor();
+        await page.locator("#rulesCard [data-table-action=redo]").click();
+        await page.getByRole("button",{name:"Edit rule Draft only",exact:true}).waitFor();
+        await page.getByRole("button",{name:"Dietary profiles for Organic produce",exact:true}).getByText("Produce").waitFor();
         await page.locator("#rulesCard .fr-owner").first().click();
         await picker.getByRole("button",{name:"Edit profiles in draft"}).waitFor();
         assert.equal(await picker.getByRole("link").count(),0);

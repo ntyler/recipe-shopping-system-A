@@ -249,6 +249,12 @@ def test_admin_research_browser(admin, rules_app, fake, monkeypatch):
     monkeypatch.setattr(research, "_pubmed", search)
     monkeypatch.setattr(research.ai, "_request", lambda *args, **kwargs: dict(findings=[
         dict(term="T0", passage="P1", condition="Example Syndrome", support="direct", kind="Avoid")]))
+    setup = draft(admin)
+    rows = setup["dietary"]["rows"]
+    add_profile(setup, rows["require"][0]["id"], "Organic", "Dietary preference")
+    add_profile(setup, rows["avoid"][0]["id"], "Additives", "Dietary preference")
+    add_profile(setup, rows["avoid"][1]["id"], "Preservatives", "Dietary preference")
+    assert save(admin, setup).status_code == 200
     before = draft(admin)
     script = Path(__file__).with_name("browser") / "condition_completion.cjs"
     result = run_browser(rules_app, script.read_text(encoding="utf8"), {"admin": True, "screens": os.getenv("RULES_QA")})

@@ -55,7 +55,15 @@ function createEditHistory(initial, limit = 50) {
             for (let i = entries.length - 1; i >= 0; i--) if (entries[i].action) entries.splice(i,1);
         }
     }
-    return {next,record,move,recordAction,transferActions,discardActions,
+    // Apply an external update to every snapshot so Undo cannot revert a
+    // change saved in another tab. Validate all patches before committing.
+    function remap(transform) {
+        const edits = [...undo,...redo].filter(entry=>!entry.action);
+        const patches = edits.map(({before,after})=>({before:transform(before),after:transform(after)}));
+        current = transform(current);
+        edits.forEach((entry,i)=>Object.assign(entry,patches[i]));
+    }
+    return {next,record,move,recordAction,transferActions,discardActions,remap,
         replaceRedo(entries) { redo.splice(0,redo.length,...entries); },
         rebase(fields) { current = {...current,...fields}; },
         get current() {return current;}};

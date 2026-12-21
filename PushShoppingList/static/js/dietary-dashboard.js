@@ -133,6 +133,13 @@ function dietaryDashboardModel(data) {
             root,list,draft,titles,more,render,refresh,placePopover,signal,focusRule,requestDelete,health
         });
         const workspace=createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,refresh,tool,people,placePopover,
+            refreshProfiles(fresh) {
+                if (!draft.refreshProfiles(fresh)) return false;
+                Object.assign(data,{dietary:fresh.dietary,personal:fresh.personal,profile_guidance:fresh.profile_guidance});
+                if (people) Object.assign(people,window.personalProfiles.mount(root,fresh.personal));
+                refresh();
+                return true;
+            },
             clear:()=>{healthView.filter.clear();Object.keys(filters).forEach(k=>filters[k]="");},
             model:()=>({rules,profiles,byId,changes,count})});
         const bar = find(".fd-draft"), message = bar.querySelector("[role=status]");

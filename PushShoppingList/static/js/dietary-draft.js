@@ -1,8 +1,8 @@
 // One revision-scoped history for every view. Profile membership lives only in rule_ids.
 // Keep exact text while typing. Materialize aligned category arrays only at a tool/API boundary.
 function createDietaryDraft(data) {
-    const {revision} = data.dietary;
-    const checks = createDietaryChecks(data);
+    let {revision} = data.dietary;
+    let checks = createDietaryChecks(data);
     const originalTerms = new Map();
     const signature = p=>JSON.stringify([p.name,p.kind,[...p.rule_ids].sort()]);
     function unpack(food, meta, approved = [], consent = {}, pinned = []) {
@@ -23,13 +23,84 @@ function createDietaryDraft(data) {
         const notes=Object.fromEntries(Object.entries(meta.rule_notes || {}).filter(([id])=>entries[id]));
         return {entries,profiles,conditions,decisions,notes,consent:permissions,pinned:pinned.filter(id=>entries[id])};
     }
-    const initial = unpack(data.food_rules,data.dietary);
+    let initial = unpack(data.food_rules,data.dietary);
     let history = createEditHistory(initial);
     const state = ()=>history.current;
-    const original = new Map(initial.profiles.map(p=>[p.id,p]));
+    const indexProfiles = profiles=>new Map(profiles.map(p=>[p.id,p]));
+    let original = indexProfiles(initial.profiles);
     const owners = (profiles,id)=>profiles.filter(p=>p.rule_ids.includes(id)).map(p=>p.id);
-    const previous = new Map(Object.values(initial.entries).map(r=>[r.id,owners(initial.profiles,r.id)]));
+    const indexOwners = base=>new Map(Object.keys(base.entries).map(id=>[id,owners(base.profiles,id)]));
+    let previous = indexOwners(initial);
     const equal = (a,b)=>a===b || JSON.stringify(a)===JSON.stringify(b);
+
+    // The library and rules share a revision. Adopt only profile changes,
+    // carrying local assignments and edits forward by stable ID.
+    function refreshProfiles(fresh) {
+        if (!fresh.personal.single || fresh.personal.single!==data.personal.single)
+            throw new Error("Switch back to the same person to refresh dietary profiles.");
+        if (fresh.dietary.revision===revision) return false;
+        const latest=unpack(fresh.food_rules,fresh.dietary);
+        function conflict() {
+            throw new Error("Other rule edits conflict with this draft. Your edits are still here. Review them before reloading.");
+        }
+        if (!equal(data.food_rules,fresh.food_rules) ||
+            ["conditions","decisions","notes"].some(key=>!equal(initial[key],latest[key]))) conflict();
+        const saved=indexProfiles(latest.profiles);
+        const changedRows=[];
+        for (const [id,old] of Object.entries(initial.entries)) {
+            const row=latest.entries[id];
+            if (!row || row.origin!==old.origin || row.key!==old.key || row.label!==old.label || row.terms!==old.terms) conflict();
+            // Removing a last profile can make a rule independent and pause it.
+            if (!equal(row,old)) changedRows.push(row);
+        }
+        function mergeProfiles(profiles) {
+            const local=indexProfiles(profiles);
+            const merged=[];
+            for (const p of latest.profiles) {
+                const old=original.get(p.id), edit=local.get(p.id);
+                if (!old || equal(edit,old)) { merged.push(p); continue; }
+                if (!edit) {
+                    if (!equal(old,p)) conflict();
+                    continue;
+                }
+                const next={...p};
+                for (const key of ["name","enabled","kind"]) if (edit[key]!==old[key]) {
+                    if (p[key]!==old[key] && p[key]!==edit[key]) conflict();
+                    next[key]=edit[key];
+                }
+                next.rule_ids=p.rule_ids.filter(id=>!old.rule_ids.includes(id) || edit.rule_ids.includes(id))
+                    .concat(edit.rule_ids.filter(id=>!old.rule_ids.includes(id) && !p.rule_ids.includes(id)));
+                merged.push(next);
+            }
+            for (const p of profiles) {
+                if (!original.has(p.id)) merged.push(p);
+                else if (!saved.has(p.id) && !equal(p,original.get(p.id))) conflict();
+            }
+            return merged;
+        }
+        history.remap(patch=>{
+            const next={...patch};
+            if (patch.profiles) next.profiles=mergeProfiles(patch.profiles);
+            if (patch.entries && changedRows.length) {
+                next.entries={...patch.entries};
+                for (const row of changedRows) {
+                    const old=initial.entries[row.id], local=patch.entries[row.id];
+                    if (!local) continue;
+                    if (old.independent!==local.independent || old.paused!==local.paused) conflict();
+                    next.entries[row.id]={...local,independent:row.independent};
+                    if (row.paused) next.entries[row.id].paused=true;
+                    else delete next.entries[row.id].paused;
+                }
+            }
+            return next;
+        });
+        initial=latest;
+        original=saved;
+        previous=indexOwners(initial);
+        revision=fresh.dietary.revision;
+        checks=createDietaryChecks({...data,dietary:fresh.dietary});
+        return true;
+    }
 
     function summary() {
         const {entries,profiles} = state();
@@ -147,6 +218,7 @@ function createDietaryDraft(data) {
             eligibility:checks.eligibilityChecks(body.food_rules,body.dietary)
         };
     }
-    return {revision,initial,state,summary,add,edit,remove,snapshot,apply,applyRule,applyReason,confirmations,setConditions,
+    return {get revision(){return revision;},get initial(){return initial;},refreshProfiles,
+        state,summary,add,edit,remove,snapshot,apply,applyRule,applyReason,confirmations,setConditions,
         get history(){return history;}, reset(){history=createEditHistory(initial);}};
 }

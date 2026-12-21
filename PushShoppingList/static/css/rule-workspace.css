@@ -354,7 +354,7 @@
     & .fr-reasons { margin-bottom: 12px; }
     & .fr-reasons .fr-pills { margin: 10px 0 12px; }
     & .fr-condition-controls { display: flex; gap: 8px; margin-top: 5px; }
-    & .fr-condition-controls a {
+    & .fr-manage-link {
         flex: none;
         display: inline-flex;
         align-items: center;
@@ -368,10 +368,12 @@
         font-weight: 600;
         text-decoration: none;
     }
-    & .fr-condition-controls a:is(:hover,:focus-visible) { border-color: currentColor; background: var(--app-hover-bg); }
+    & .fr-manage-link:is(:hover,:focus-visible) { border-color: currentColor; background: var(--app-hover-bg); }
+    & .fr-fields .fr-manage-link { justify-self: end; margin-top: 4px; }
     @media (max-width: 480px) {
         & .fr-condition-controls { flex-direction: column; }
-        & .fr-condition-controls a { min-height: 42px; box-sizing: border-box; }
+        & .fr-manage-link { min-height: 42px; box-sizing: border-box; }
+        & .fr-fields .fr-manage-link { justify-self: stretch; }
     }
     & .fr-edit label { display: grid; font-size: var(--fr-detail); gap: 5px; color: var(--fr-secondary); min-width: 0; }
     & .fr-edit :is(input:not([type=checkbox]),select,textarea) {
@@ -393,13 +395,18 @@
     & .fr-fields :is(.fr-terms,fieldset,.fr-note) { grid-column: 1/-1; }
     & .fr-fields fieldset {
         display: grid;
-        grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr));
+        grid-template-columns: minmax(0,1fr);
         gap: 6px;
         border: var(--rule-border);
         border-radius: 6px;
         margin: 0;
         min-width: 0;
         padding: 10px;
+    }
+    & .fr-profile-choices {
+        display: grid;
+        grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr));
+        gap: 6px;
     }
     & .fr-fields fieldset label { display: flex; align-items: center; color: var(--app-text); }
     & .fr-fields input[type=checkbox] { accent-color: var(--app-primary); width: 16px; height: 16px; flex: none; }

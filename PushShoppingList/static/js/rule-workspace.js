@@ -1,5 +1,5 @@
 // The compact and multi-row editors use the same private draft and approval checks.
-function createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,refresh,model,tool,clear,people,placePopover}) {
+function createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,refresh,refreshProfiles,model,tool,clear,people,placePopover}) {
     const find=q=>root.querySelector(q), esc=escapeHtml, attr=escapeAttribute;
     const {library,choices,insights}=health;
     const tabs=find(".fr-tabs"), add=find("#frNew");
@@ -302,9 +302,17 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         for (const b of root.querySelectorAll("[data-fr][aria-expanded=true]")) b.setAttribute("aria-expanded","false");
         editor=null;
     }
+    function cancelEdit() {
+        const {r,trigger,profilesChanged}=editor;
+        close();
+        if (profilesChanged) {
+            render();
+            reveal(r.id);
+        } else trigger.focus({preventScroll:true});
+    }
     ruleDialog.addEventListener("cancel",event=>{
         event.preventDefault();
-        if (!busy) close();
+        if (!busy && editor) cancelEdit();
     },{signal});
     const option=(id,text,on,disabled=false)=>`<option value="${attr(id)}"${on?" selected":""}${disabled?" disabled":""}>${esc(text)}</option>`;
     const pill=(key,label,tip)=>`<button type="button" data-reason-choice="${attr(key)}"${tip?` title="${attr(tip)}"`:""}>${esc(label)}</button>`;
@@ -335,7 +343,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
                 <select id="frReasonCondition" data-fr-select>
                     <option value="">${all.length?"Choose a condition…":"No conditions available"}</option>
                     ${all.map(c=>option(c.id,c.name+(c.archived?" (archived)":""),false)).join("")}</select>
-                ${editor.reasonOnly && health.canManageConditions ? `<a href="/admin/master-data/health-conditions"
+                ${r && health.canManageConditions ? `<a class="fr-manage-link" href="/admin/master-data/health-conditions"
                     target="_blank" rel="noopener noreferrer" title="Open the Health Conditions Master Library in a new tab">
                     Manage conditions <span aria-hidden="true">↗</span></a>` : ""}
             </div>
@@ -369,17 +377,73 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         updateReasons();
         dirty();
     }
+    function profileChoices(selected) {
+        return model().profiles.map(p=>`<label><input name="profiles" type="checkbox" value="${attr(p.id)}"
+            ${selected.has(p.id)?"checked":""}>${esc(p.name)}${p.enabled?"":" (disabled)"}</label>`).join("") || "No profiles yet.";
+    }
+    async function reloadProfiles() {
+        const active=editor;
+        if (!active?.profileUrl || active.refreshing || document.hidden || busy) return;
+        const {form,r}=active;
+        const status=form.querySelector("[data-fr-profile-status]");
+        const submit=form.querySelector("[type=submit]");
+        active.refreshing=true;
+        submit.disabled=true;
+        status.textContent="Checking dietary profiles…";
+        try {
+            const response=await fetch(active.profileUrl,{headers:{Accept:"application/json"},cache:"no-store",signal});
+            if (!response.ok) throw new Error();
+            const fresh=await response.json();
+            if (editor!==active || signal.aborted || draft.state()!==active.state) return;
+            if (fresh.owner!==document.body.dataset.userId) throw new Error();
+            status.textContent="";
+            try {
+                if (!refreshProfiles(fresh)) return;
+            } catch (error) {
+                status.textContent=error.message;
+                return;
+            }
+            active.profilesChanged=true;
+            active.state=draft.state();
+            active.r=model().byId.get(r.id);
+            // Preserve checkbox changes made here while picking up assignments
+            // made in the library. Leave the rest of the open form intact.
+            const before=new Set(r.owners.map(p=>p.id));
+            const checked=new Set(new FormData(form).getAll("profiles"));
+            const selected=new Set(active.r.owners.map(p=>p.id));
+            for (const id of before) if (!checked.has(id)) selected.delete(id);
+            for (const id of checked) if (!before.has(id)) selected.add(id);
+            form.querySelector(".fr-profile-choices").innerHTML=profileChoices(selected);
+            if ((form.elements.when.value==="always")===r.independent)
+                form.elements.when.value=active.r.independent?"always":"profile";
+            impact();
+            status.textContent="Dietary profiles updated.";
+        } catch {
+            if (editor===active && !signal.aborted)
+                status.textContent="Couldn’t refresh profiles. Reopen the library to try again.";
+        } finally {
+            active.refreshing=false;
+            submit.disabled=false;
+        }
+    }
+    window.addEventListener("focus",reloadProfiles,{signal});
+    document.addEventListener("visibilitychange",reloadProfiles,{signal});
     function fields(r) {
         const entry=r?draft.state().entries[r.id]:{label:"",terms:"",key:filters.type||"review",independent:true};
-        const profileIds=r?r.owners.map(p=>p.id):[filters.profile];
-        const profiles=model().profiles;
+        const profileIds=new Set(r?r.owners.map(p=>p.id):[filters.profile]);
+        const libraryUrl=r && find(".fd-assign").dataset.profileLibrary;
         return `<div class="fr-fields">
             <label>Food restriction<input name="label" value="${attr(entry.label)}" required></label>
             <label>Rule type<select name="key">${typeOptions(entry.key)}</select></label>
             <label>Profile behavior<select name="when">${behaviorOptions(entry.independent)}</select></label>
             <label class="fr-terms">Matching terms<textarea name="terms" rows="2" required>${esc(entry.terms)}</textarea></label>
-            <fieldset><legend>Dietary profiles</legend>${profiles.map(p=>`<label><input name="profiles" type="checkbox" value="${p.id}"
-                ${profileIds.includes(p.id)?"checked":""}>${esc(p.name)}${p.enabled?"":" (disabled)"}</label>`).join("") || "No profiles yet."}</fieldset>
+            <fieldset><legend>Dietary profiles</legend>
+                <div class="fr-profile-choices">${profileChoices(profileIds)}</div>
+                ${libraryUrl?`<a class="fr-manage-link" data-fr-profile-library href="${attr(libraryUrl)}"
+                    target="_blank" rel="noopener noreferrer" title="Open Dietary Profiles in a new tab">
+                    Manage dietary profiles <span aria-hidden="true">↗</span></a>
+                    <div class="fr-note" role="status" data-fr-profile-status></div>`:""}
+            </fieldset>
             <div class="fr-note" data-fr-impact></div>
         </div>`;
     }
@@ -544,6 +608,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             if (!proof.open && editor?.form===form && editor.book) closeInline(false);
         };
         if (!reasonOnly) impact();
+        const library=form.querySelector("[data-fr-profile-library]");
+        if (library) library.onclick=library.onauxclick=()=>{editor.profileUrl=library.href;};
         form.oninput=()=>{
             dirty();
             if (reasonOnly) return;
@@ -564,7 +630,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             if (e.key==="Escape" && !busy) {
                 e.preventDefault();
                 if (editor.book) return closeInline();
-                close();trigger.focus();
+                cancelEdit();
             }
         };
         (reasonOnly?form.elements.note:form.elements.label).focus({preventScroll:true});
@@ -601,7 +667,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         return next;
     }
     async function apply() {
-        if (!editor || busy) return;
+        if (!editor || busy || editor.refreshing) return;
         const active=editor;
         const {form,r,state,action,reasonOnly}=active;
         const data=new FormData(form), selected=data.getAll("profiles");
@@ -776,7 +842,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     }
     root.addEventListener("rule-catalog-ready",()=>{
         if (!compact || !model().rules) return;
-        if (sourceView || editor?.book || editor?.dirty) {
+        if (sourceView || editor?.book || editor?.dirty || editor?.profileUrl) {
             refreshSources();
             insights.loadDetails();
             return;
@@ -828,7 +894,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         }
         if (people?.combined && ["inspect","edit-rule","reason"].includes(action)) return people.inspect(id);
         if (action==="edit-rule" || action==="reason" || action==="new") return open(r,b);
-        if (action==="cancel" || action==="close-reason") {const target=editor.trigger;close();return target.focus({preventScroll:true});}
+        if (action==="cancel" || action==="close-reason") return cancelEdit();
         if (action==="library") {close();return health.choices.open();}
         if (action==="delete") {
             const {trigger,r}=editor;

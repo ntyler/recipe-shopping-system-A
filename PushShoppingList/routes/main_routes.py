@@ -1944,6 +1944,13 @@ def master_dietary_profiles():
         if request.method == "POST":
             dietary_profile_library.save(request.get_json(silent=True))
             response = jsonify(ok=True, library=dietary_profile_library.view())
+        elif request.accept_mimetypes.best == "application/json":
+            # The rule editor needs the matching save revision and membership
+            # from the same read when returning from the profile library.
+            state = food_editor_context(with_people=True)
+            response = jsonify(owner=active_user_id(), food_rules=state["food_rules"],
+                               dietary=state["dietary"], personal=state["personal"],
+                               profile_guidance=state["profile_guidance"])
         else:
             response = make_response(render_template(
                 "dietary_profile_library.html", current_user=current_public_user(), is_guest_demo=False,
