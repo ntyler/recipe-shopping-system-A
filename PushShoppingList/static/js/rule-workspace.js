@@ -102,11 +102,12 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         close();
         const {rules,profiles}=model();
         if (health.hidden) tab="all";
-        find(".fr-summary").textContent=[plural(rules.filter(r=>r.active).length,"active rule"),plural(profiles.length,"dietary profile"),
-            plural(rules.filter(r=>!r.active).length,"inactive rule")].join("　·　");
-        if (people?.combined) find(".fr-summary").textContent=plural(rules.length,"active rule");
-        if (people?.sharedCount) find(".fr-summary").textContent=plural(rules.filter(r=>r.active).length,"active personal rule")+
-            " · "+plural(people.sharedCount,"active shared rule")+" · "+plural(profiles.length,"dietary profile");
+        const active=rules.filter(r=>r.active).length, profileCount=plural(profiles.length,"dietary profile");
+        const summary=people?.sharedCount
+            ? [plural(active,"active personal rule"),plural(people.sharedCount,"active shared rule"),profileCount]
+            : people?.combined ? [plural(rules.length,"active rule")]
+            : [plural(active,"active rule"),profileCount,plural(rules.length-active,"inactive rule")];
+        find(".fr-summary").innerHTML=summary.map(text=>`<span>${esc(text)}</span>`).join(" ");
         tabs.innerHTML=Object.entries(views).filter(([key])=>key==="all" || !health.hidden && !people?.combined).map(([key,name])=>
             `<button type="button" data-fr="tab" data-view="${key}" aria-pressed="${tab===key}">${name}
             <span>${rules.filter(r=>accepts(r,key)).length}</span></button>`).join("");
