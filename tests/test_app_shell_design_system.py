@@ -108,7 +108,7 @@ def test_sidebar_has_exact_group_order_and_one_import_destination():
     assert positions == sorted(positions)
     assert navigation.count('<span class="app-nav-text">Import</span>') == 1
     assert 'data-app-page-target="importPage"' in navigation
-    assert 'data-app-page-aliases="recipeUrlsPage importDocumentPage generateImagePage menuUrlPage menuDocumentPage"' in navigation
+    assert 'data-app-page-aliases="recipeUrlsPage importDocumentPage scanRecipePage generateImagePage menuUrlPage menuDocumentPage"' in navigation
     for removed_label in ("Recipe URL", "Recipe Document", "Recipe Image", "Menu URL", "Menu Document"):
         assert f'<span class="app-nav-text">{removed_label}</span>' not in navigation
     assert "Stores / Store Links" not in navigation
@@ -116,16 +116,17 @@ def test_sidebar_has_exact_group_order_and_one_import_destination():
     assert 'href="{{ url_for(\'pantry_bp.pantry_coming_soon_route\') }}"' in navigation
 
     create_heading = import_workspace.index('id="createRecipesImportHeading"')
-    menu_heading = import_workspace.index('id="importMenusHeading"')
+    menu_heading = import_workspace.index('id="createMenusImportHeading"')
     assert create_heading < menu_heading
     for page_target in (
         "recipeUrlsPage",
         "importDocumentPage",
+        "scanRecipePage",
         "generateImagePage",
         "menuUrlPage",
         "menuDocumentPage",
     ):
-        assert f'data-app-page-target="{page_target}"' in import_workspace
+        assert f'import_link("{page_target}"' in import_workspace
     assert "Scan Barcode" not in import_workspace[create_heading:menu_heading + 1000]
 
 
@@ -192,7 +193,7 @@ def test_recipe_editor_sidebar_uses_the_same_import_task_groups():
     assert '{% include "includes/app_navigation_sections.html" %}' in sidebar_template
     assert '<span class="app-nav-text">Import</span>' in navigation
     assert "home_href ~ '#importPage'" in navigation
-    assert 'data-app-page-aliases="recipeUrlsPage importDocumentPage generateImagePage menuUrlPage menuDocumentPage"' in navigation
+    assert 'data-app-page-aliases="recipeUrlsPage importDocumentPage scanRecipePage generateImagePage menuUrlPage menuDocumentPage"' in navigation
     assert "url_for('pantry_bp.pantry_coming_soon_route')" in navigation
 
 
@@ -236,6 +237,7 @@ def test_sidebar_import_targets_keep_existing_active_state_and_barcode_behavior(
     for page_target in (
         "recipeUrlsPage",
         "importDocumentPage",
+        "scanRecipePage",
         "generateImagePage",
         "menuUrlPage",
         "menuDocumentPage",
@@ -254,7 +256,7 @@ def test_sidebar_import_targets_keep_existing_active_state_and_barcode_behavior(
     assert "overflow-y: auto;" in css
     assert navigation.count('data-tooltip=') == 14
     assert navigation.count('aria-label=') == 14
-    assert 'data-app-page-aliases="recipeUrlsPage importDocumentPage generateImagePage menuUrlPage menuDocumentPage"' in navigation
+    assert 'data-app-page-aliases="recipeUrlsPage importDocumentPage scanRecipePage generateImagePage menuUrlPage menuDocumentPage"' in navigation
     assert 'data-app-mobile-nav-toggle' in mobile_navigation
     assert 'data-app-mobile-nav-drawer' in mobile_navigation
     assert 'data-app-mobile-nav-backdrop' in mobile_navigation
@@ -531,11 +533,11 @@ def test_app_workspaces_define_mockup_style_individual_pages():
     assert 'class="app-recipe-card{% if recipe.cover_image and recipe.cover_image.src %}' in template
     assert 'data-deferred-src="{{ recipe.cover_image.card_url or recipe.cover_image.thumb_url or recipe.cover_image.src }}"' in template
     assert 'data-app-page-target="recipeUrlsPage"' in template
-    assert "app-import-method-grid" in template
-    assert 'class="app-import-flow-card"' in template
+    assert 'class="im-grid"' in template
+    assert 'class="im-panel"' in template
     assert 'data-recipe-media-upload-status-mirror' in template
-    assert 'id="menuUrlsTextarea"' in template
-    assert "submitMenuUrlPageImport(this)" in template
+    assert 'url_field("menuUrlsTextarea", true)' in template
+    assert 'data-import-mode="menu-url"' in template
     assert "Import Menu From Document" in template
     assert '{% include "sections/edit_items.html" %}' in template
 
@@ -778,7 +780,7 @@ def test_app_shell_navigation_reuses_existing_lazy_and_account_panel_functions()
     assert "generateImagePage" in script
     assert "menuUrlPage" in script
     assert "menuDocumentPage" in script
-    assert "function submitMenuUrlPageImport" in script
+    assert 'loadWorkspaceAssets("importWorkspaceAssets")' in script
     assert "function setRecipeMediaUploadStatus" in script
     assert "openFeedbackSupportSection()" in script
     assert "toggleUserProfileEditor(true)" in script

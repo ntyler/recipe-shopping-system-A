@@ -746,7 +746,7 @@ def start_doc_photo_import_job_route():
     upload_mode = str(payload.get("upload_mode") or "auto").strip().lower()
     if import_mode in {"menu", "menu_extract", "menu-extract"}:
         payload = with_model_metadata(payload, resolve_menu_model(), resolve_menu_model_source(), "OPENAI_MENU_MODEL")
-    elif upload_mode == "image":
+    elif upload_mode in {"image", "vision", "manual_description"}:
         payload = with_model_metadata(payload, resolve_vision_model(), resolve_vision_model_source(), "OPENAI_VISION_MODEL")
     else:
         payload = with_active_model_metadata(payload, "OPENAI_RECIPE_MODEL", MODEL, "recipe")

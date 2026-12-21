@@ -1890,14 +1890,24 @@ def mark_stuck_jobs():
         )
 
 
-def recent_jobs(user_id="", guest_session_id="", include_all=False, limit=25, *, job_type=""):
+def recent_jobs(user_id="", guest_session_id="", include_all=False, limit=25, *, job_type="", job_types=()):
     cleanup_expired_jobs()
     mark_stuck_jobs()
     limit = max(1, min(100, int(limit or 25)))
     user_id = str(user_id or "").strip()
     guest_session_id = str(guest_session_id or "").strip()
 
-    if include_all:
+    if job_types:
+        # Import history is always personal, even in the admin workspace.
+        owner_column = "guest_session_id" if guest_session_id else "user_id"
+        owner = guest_session_id or user_id
+        if not owner:
+            return []
+        placeholders = ", ".join("?" for _ in job_types)
+        query = (f"SELECT * FROM jobs WHERE {owner_column} = ? AND job_type IN ({placeholders}) "
+                 "ORDER BY updated_at DESC, rowid DESC LIMIT ?")
+        args = (owner, *job_types, limit)
+    elif include_all:
         query = "SELECT * FROM jobs ORDER BY updated_at DESC LIMIT ?"
         args = (limit,)
     elif guest_session_id:

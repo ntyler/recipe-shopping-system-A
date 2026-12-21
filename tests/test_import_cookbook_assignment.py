@@ -119,7 +119,7 @@ def test_import_cookbook_selector_static_hooks_are_present():
     css = (ROOT / "PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
     routes = (ROOT / "PushShoppingList/routes/recipe_routes.py").read_text(encoding="utf-8")
 
-    assert "Save extracted recipes to cookbook:" in template
+    assert "Save to cookbook" in template
     assert "data-import-cookbook-selector" in template
     assert "Create New Cookbook" in template
     assert "Remove cookbook assignment" in template
@@ -151,26 +151,20 @@ def test_import_buttons_match_edit_items_button_size():
     assert ".recipe-import-actions {\n                grid-template-columns: 1fr;\n            }" in import_button_block
 
 
-def test_enter_recipe_links_has_four_independent_import_actions():
+def test_import_methods_stage_files_and_use_separate_extraction_modes():
     template = (ROOT / "PushShoppingList/templates/sections/enter_recipe_links.html").read_text(encoding="utf-8")
+    pages = (ROOT / "PushShoppingList/templates/sections/app_workspaces.html").read_text(encoding="utf-8")
+    workspace = (ROOT / "PushShoppingList/static/js/import-workspace.js").read_text(encoding="utf-8")
     script = (ROOT / "PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
-    css = (ROOT / "PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
-
-    assert "{% set can_import_menus = current_user and current_user.is_admin %}" in template
-    assert "Import Recipe URLs" in template
-    assert "Import Doc / Photo" in template
-    assert "Import Recipe URLs (Menu Extract)" in template
-    assert "Import Doc / Photo (Menu Extract)" in template
-    assert 'data-extraction-mode="menu_extract"' in template
-    assert "{% if can_import_menus %}" in template
-    assert 'title="Admin only"' in template
-    assert "openRecipeMediaUpload('menu_extract')" in template
+    for mode in ("recipe", "document", "scan", "generate", "menu-url", "menu"):
+        assert f'data-import-mode="{mode}"' in pages
+    assert "onchange=" not in template
+    assert "{% set can_import_menus = current_user and current_user.is_admin %}" in pages
+    assert "{% if can_import_menus %}" in pages
+    assert 'mode(page) === "generate" ? "vision" : "read_text"' in workspace
+    assert 'mode(page) === "menu-url" ? "menu_extract" : "recipe"' in workspace
     assert 'formData.set("import_mode", normalizedImportMode)' in script
     assert 'extraction_mode: extractionMode' in script
-    assert "grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));" in css
-    assert ".recipe-import-actions .extract-btn:disabled" in css
-    assert ".recipe-import-action-url-menu { order: 3; }" in css
-    assert ".recipe-import-action-upload-menu { order: 4; }" in css
 
 
 def test_menu_recipe_progress_checklist_static_hooks_are_present():

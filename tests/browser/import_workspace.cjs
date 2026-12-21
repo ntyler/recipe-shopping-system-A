@@ -1,0 +1,186 @@
+const {chromium} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const cookie = JSON.parse(fs.readFileSync(0, "utf8"));
+const base = process.argv[2];
+
+(async () => {
+    const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const page = await browser.newPage({
+        viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true, reducedMotion: "reduce"
+    });
+    page.setDefaultTimeout(6500);
+    const errors = [];
+    const uploads = [];
+    const assets = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => {
+        if (["error", "warning"].includes(message.type())) errors.push(message.text());
+    });
+    await page.context().addCookies([{...cookie, url: base}]);
+    const intercept = route => {
+        const request = route.request();
+        const {origin, pathname} = new URL(request.url());
+        if (origin !== base || pathname === "/static/js/firebase-auth.js")
+            return route.fulfill({contentType: "text/javascript", body: ""});
+        if (pathname === "/api/device-status") return route.fulfill({json: {ok: true}});
+        if (pathname.includes("/import-workspace.")) assets.push(pathname);
+        if (pathname.startsWith("/api/jobs/") && request.method() === "POST") {
+            uploads.push({pathname, body: request.postDataBuffer().toString()});
+            return route.fulfill({json: {ok: false, error: "Test import stopped before processing"}});
+        }
+        return route.continue();
+    };
+    await page.route("**/*", intercept);
+    const shot = async name => {
+        if (process.env.RULES_QA) await page.screenshot({path: process.env.RULES_QA + "/" + name + ".png"});
+    };
+    const home = page.locator("#importPage");
+    const flow = page.locator(".im-flow:visible");
+    const back = () => flow.locator(".im-back").click();
+    const open = async id => {
+        await home.locator("a[href='#" + id + "']").click();
+        await page.locator("#" + id).waitFor();
+    };
+
+    try {
+        await page.goto(base + "/");
+        assert.equal(assets.length, 0);
+        await page.locator(".app-toolbar-primary[aria-label=Import]").click();
+        await home.locator(".im-result").first().waitFor();
+        assert.equal(await home.locator(".im-result").count(), 5);
+        assert.equal(await home.locator(".im-method").count(), 6);
+        assert.ok(page.url().endsWith("#importPage"));
+        assert.ok(await page.title());
+        for (const theme of ["light", "dark"]) {
+            await page.evaluate(mode => window.aiPantryTheme.setPreference(mode), theme);
+            for (const [width, height] of [[320,680], [375,812], [390,844], [393,852], [430,932], [768,1024], [1440,900], [1920,1080]]) {
+                await page.setViewportSize({width, height});
+                await shot("import-" + width + "-" + theme);
+                assert.ok(await page.locator("[data-app-content]").evaluate(el => el.scrollWidth <= el.clientWidth), String(width));
+                assert.ok(await home.locator(".im-method").evaluateAll(rows => rows.every(el => el.getBoundingClientRect().height >= 44)));
+            }
+        }
+        await page.setViewportSize({width:390, height:844});
+        await open("recipeUrlsPage");
+        const field = flow.locator("textarea");
+        const start = flow.locator("[data-import-start]");
+        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+            configurable:true, value:{readText:async () => "https://example.com/main"}
+        }));
+        await flow.locator("[data-import-paste]").click();
+        assert.equal(await field.inputValue(), "https://example.com/main");
+        await page.context().setOffline(true);
+        await start.click();
+        assert.match(await flow.innerText(), /Reconnect/);
+        assert.equal(uploads.length, 0);
+        await page.context().setOffline(false);
+        await field.fill("https://example.com/main\nwrong link");
+        assert.ok(await start.isDisabled());
+        assert.match(await flow.innerText(), /line 2/);
+        await field.fill("https://example.com/main\nhttps://example.com/main\nhttps://example.com/other");
+        assert.match(await flow.innerText(), /duplicate skipped/);
+        await shot("website");
+        await flow.locator(".recipe-import-cookbook-select").click();
+        await shot("destination");
+        await page.locator('[data-import-cookbook-option][data-cookbook-id="test"]').first().click();
+        await start.click();
+        await page.locator("#extractSummary", {hasText:"Test import stopped before processing"}).waitFor();
+        assert.equal(uploads.length, 1);
+        assert.deepEqual(JSON.parse(uploads[0].body).urls, ["https://example.com/main", "https://example.com/other"]);
+        assert.equal(JSON.parse(uploads[0].body).cookbook_id, "test");
+        const hideUrls = () => page.locator("#extractProgressModalBackdrop button[onclick*='hideExtractProgressModal']:visible").first().click();
+        await hideUrls();
+        await back();
+        const photo = {name:"sample.png", mimeType:"image/png",
+            buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=", "base64")};
+        const doc = {name:"soup.txt", mimeType:"text/plain", buffer:Buffer.from("Soup recipe")};
+        async function choose(selector, file, source) {
+            const waiting = page.waitForEvent("filechooser");
+            await flow.locator(selector).click();
+            if (source) await page.locator('[data-file-source="' + source + '"]').click();
+            const chooser = await waiting;
+            assert.equal(await chooser.element().getAttribute("capture"), source === "camera" ? "environment" : null);
+            if (file) await chooser.setFiles(file);
+        }
+        for (const [id, file, source, uploadMode] of [
+            ["scanRecipePage", photo, "camera", "read_text"], ["generateImagePage", photo, "photos", "vision"],
+            ["importDocumentPage", doc, null, "read_text"], ["menuDocumentPage", doc, "files", "read_text"]
+        ]) {
+            const before = uploads.length;
+            await open(id);
+            if (id === "scanRecipePage") {
+                await flow.locator("[data-import-choose]").click();
+                await shot("sources");
+                await page.keyboard.press("Escape");
+                await page.waitForSelector("#importSourceSheet", {state:"hidden"});
+                assert.equal(await page.locator("dialog[open]").count(), 0);
+                await choose("[data-import-choose]", doc, "files");
+                assert.ok(await start.isDisabled());
+            }
+            await choose("[data-import-choose]", file, source);
+            await flow.locator("[data-file-name]", {hasText:file.name}).waitFor();
+            if (file === photo) await flow.locator(".im-preview img").waitFor();
+            await shot(id);
+            await choose("[data-import-replace]", null, source);
+            assert.equal(await flow.locator("[data-file-name]").textContent(), file.name);
+            await flow.locator("[data-import-remove]").click();
+            assert.ok(await start.isDisabled());
+            await choose("[data-import-choose]", file, source);
+            assert.equal(uploads.length, before);
+            await start.click();
+            await page.locator("#recipeFileLoadingOverlay .recipe-qty-progress-close").waitFor();
+            await page.waitForFunction(() => !document.querySelector(".im-flow[aria-busy=true]"));
+            assert.equal(uploads.length, before + 1);
+            const {pathname, body} = uploads[before];
+            assert.equal(pathname, "/api/jobs/doc-photo-import");
+            assert.ok(body.includes('filename="' + file.name + '"'));
+            assert.ok(body.includes('name="upload_mode"\r\n\r\n' + uploadMode));
+            assert.ok(body.includes('name="cookbook_id"\r\n\r\ntest'));
+            assert.ok(body.includes('name="import_mode"\r\n\r\n' + (id === "menuDocumentPage" ? "menu_extract" : "recipe")));
+            await page.locator("#recipeFileLoadingOverlay .recipe-qty-progress-close").click();
+            await back();
+        }
+        await open("menuUrlPage");
+        await field.fill("https://example.com/menu");
+        const menuRequest = page.waitForRequest("**/api/jobs/menu-import");
+        await start.click();
+        await menuRequest;
+        await page.locator("#extractSummary", {hasText:"Test import stopped before processing"}).waitFor();
+        assert.equal(uploads.at(-1).pathname, "/api/jobs/menu-import");
+        await hideUrls();
+        await back();
+        await page.locator('.app-mobile-bottom-nav [data-app-page-target="cookbooksPage"]').click();
+        await page.locator("#mobileCookbooks [data-cb=import]").click();
+        await home.waitFor();
+        await open("recipeUrlsPage");
+        assert.equal(await flow.locator("[data-import-cookbook-name]").textContent(), "pisco-mar");
+        await back();
+        assert.equal(assets.length, 2);
+        await home.locator(".im-history").scrollIntoViewIfNeeded();
+        await shot("recent");
+        await home.locator(".im-result").first().click();
+        await page.waitForURL("**/recipe/edit?**");
+        assert.equal(new URL(page.url()).searchParams.get("url"), "https://example.com/dish0");
+        assert.equal(new URL(page.url()).hash, "");
+        const desktop = await browser.newPage({viewport: {width:1440, height:900}});
+        desktop.setDefaultTimeout(8000);
+        desktop.on("pageerror", error => errors.push(error.message));
+        await desktop.route("**/*", intercept);
+        await desktop.context().addCookies([{...cookie, url:base}]);
+        await desktop.goto(base + "/#generateImagePage");
+        const chooser = desktop.waitForEvent("filechooser");
+        await desktop.locator("#generateImagePage [data-import-choose]").click();
+        await (await chooser).setFiles(photo);
+        await desktop.locator("#generateImagePage .im-preview img").waitFor();
+        assert.equal(await desktop.locator("dialog[open]").count(), 0);
+        assert.equal(uploads.length, 6);
+        process.stdout.write(JSON.stringify({errors}));
+    } catch (error) {
+        await shot("failure");
+        console.error(errors, page.url());
+        throw error;
+    } finally {
+        await browser.close();
+    }
+})().catch(error => {console.error(error); process.exitCode = 1;});

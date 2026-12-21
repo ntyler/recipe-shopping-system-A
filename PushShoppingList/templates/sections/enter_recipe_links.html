@@ -1,5 +1,3 @@
-<div class="app-section-divider recipe-entry-section-divider" aria-hidden="true"></div>
-
 {% set import_unclassified_cookbook = namespace(id="", name="unclassified", present=false) %}
 {% if cookbook_view and cookbook_view.cookbooks %}
     {% for cookbook in cookbook_view.cookbooks %}
@@ -10,16 +8,16 @@
         {% endif %}
     {% endfor %}
 {% endif %}
-{% set can_import_menus = current_user and current_user.is_admin %}
 
-<div class="recipe-card">
-    <h2 id="enterRecipeLinks" class="recipe-entry-heading">Enter Recipe Links</h2>
-    <p class="helper-text recipe-entry-helper">Paste one recipe URL per line</p>
-
+<div id="enterRecipeLinks">
+    {{ url_field("recipeUrlsTextarea") }}
+    {{ import_submit("Import recipes") }}
+</div>
+<div hidden>
     <form id="extractRecipeForm"
           method="POST"
           action="/extract_recipe"
-          onsubmit="startRecipeExtraction(event)">
+          onsubmit="return false">
         <input type="hidden"
                name="cookbook_id"
                data-import-cookbook-id-field
@@ -28,13 +26,7 @@
                name="cookbook_name"
                data-import-cookbook-name-field
                value="{{ import_unclassified_cookbook.name }}">
-        <textarea
-            class="recipe-url-box"
-            id="recipeUrlsTextarea"
-            name="recipe_urls"
-            placeholder="https://www.forkinthekitchen.com/homemade-cheese-ravioli/&#10;https://www.forkinthekitchen.com/homemade-crispy-falafel/"></textarea>
     </form>
-
     <form id="menuImportUrlPreviewForm"
           method="POST"
           action="{{ url_for('menu_bp.menu_import_preview_route') }}"
@@ -57,7 +49,7 @@
          data-default-cookbook-name="{{ import_unclassified_cookbook.name }}"
          data-selected-cookbook-id="{{ import_unclassified_cookbook.id }}"
          data-selected-cookbook-name="{{ import_unclassified_cookbook.name }}">
-        <span class="recipe-edit-cookbook-label">Save extracted recipes to cookbook:</span>
+        <span class="recipe-edit-cookbook-label">Save to cookbook</span>
         <div class="recipe-url-summary-cookbook-value recipe-edit-cookbook-value recipe-import-cookbook-value recipe-url-summary-cookbook-menu-wrap recipe-edit-row-menu-wrap">
             <button type="button"
                     class="recipe-url-summary-cookbook-select recipe-edit-cookbook-select recipe-import-cookbook-select recipe-edit-row-menu-btn"
@@ -114,14 +106,6 @@
         </div>
     </div>
 
-    <div class="recipe-import-actions">
-        <button class="extract-btn recipe-import-action-url"
-                type="submit"
-                form="extractRecipeForm"
-                name="extraction_mode"
-                value="recipe"
-                data-extraction-mode="recipe">Import Recipe URLs</button>
-
         <form id="recipeMediaUploadForm"
               class="recipe-media-upload-form"
               method="POST"
@@ -140,24 +124,8 @@
                    name="recipe_media"
                    type="file"
                    accept="image/*,application/pdf,.pdf,.doc,.docx,.txt,.md"
-                   onchange="submitRecipeMediaUpload(this)"
                    hidden>
-            <button class="recipe-media-upload-btn recipe-import-action-upload" type="button" onclick="openRecipeMediaUpload('recipe')">
-                Import Doc / Photo
-            </button>
-            <button class="recipe-media-upload-btn recipe-import-action-upload-menu"
-                    type="button"
-                    {% if can_import_menus %}
-                    onclick="openRecipeMediaUpload('menu_extract')"
-                    {% else %}
-                    disabled
-                    aria-disabled="true"
-                    title="Admin only"
-                    {% endif %}>
-                Import Doc / Photo (Menu Extract)
-            </button>
         </form>
-
         <form id="menuMediaPreviewForm"
               class="recipe-media-upload-form"
               method="POST"
@@ -175,23 +143,8 @@
                    name="menu_media"
                    type="file"
                    accept="image/*,application/pdf,.pdf,.doc,.docx,.txt,.md"
-                   onchange="submitMenuMediaPreviewUpload(this)"
                    hidden>
         </form>
-
-        <button class="extract-btn recipe-import-action-url-menu"
-                type="button"
-                name="extraction_mode"
-                value="menu_extract"
-                data-extraction-mode="menu_extract"
-                aria-label="Import Recipe URLs (Menu Extract)"
-                {% if can_import_menus %}
-                onclick="return submitMenuUrlPreviewFromEntry()"
-                {% else %}
-                disabled
-                aria-disabled="true"
-                title="Admin only"
-                {% endif %}>Import Menu URL</button>
 
         <form id="customMenuBuilderImportForm"
               class="recipe-media-upload-form"
@@ -206,12 +159,6 @@
                    name="cookbook_name"
                    data-import-cookbook-name-field
                    value="{{ import_unclassified_cookbook.name }}">
-            <button class="recipe-media-upload-btn recipe-import-action-menu-builder"
-                    type="submit">
-                Custom Restaurant Menu Builder
-            </button>
         </form>
-
-    </div>
-    <div id="recipeMediaUploadStatus" class="recipe-media-upload-status" aria-live="polite"></div>
+    <div id="recipeMediaUploadStatus" role="status"></div>
 </div>

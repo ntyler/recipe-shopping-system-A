@@ -105,7 +105,7 @@
    data-tooltip="Import"
    {% if active_item in ['import', 'recipe-url', 'recipe-document', 'recipe-image', 'menu-url', 'menu-document'] %}aria-current="page"{% endif %}
    {% if app_nav_surface == 'sidebar' %}data-global-search-quick-action data-global-search-shortcut-order="1" data-global-search-title="Import" data-global-search-secondary="Import recipes or restaurant menus"{% endif %}
-   {% if in_shell %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-page-aliases="recipeUrlsPage importDocumentPage generateImagePage menuUrlPage menuDocumentPage" data-app-nav-target="importPage"{% endif %}>
+   {% if in_shell %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-page-aliases="recipeUrlsPage importDocumentPage scanRecipePage generateImagePage menuUrlPage menuDocumentPage" data-app-nav-target="importPage"{% endif %}>
     {{ shell.sidebar_icon("import") }}
     <span class="app-nav-text">Import</span>
 </a>

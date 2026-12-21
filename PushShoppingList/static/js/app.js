@@ -267,6 +267,8 @@ const APP_PAGE_TARGETS = {
     importDocumentPage: "importDocumentPage",
     recipeMediaUploadForm: "importDocumentPage",
     recipeMediaUploadInput: "importDocumentPage",
+    scanRecipePage: "scanRecipePage",
+    enterRecipeLinks: "recipeUrlsPage",
     generateImagePage: "generateImagePage",
     menuUrlPage: "menuUrlPage",
     menuUrlsTextarea: "menuUrlPage",
@@ -720,6 +722,7 @@ function hideAppPageWorkspaces(exceptPage = null) {
     document.querySelectorAll("[data-app-page-workspace]").forEach(page => {
         if (page !== exceptPage) {
             // A late inventory response restores the remembered panel after inserting its markup.
+            if (page.dataset.importMode && !page.hidden) window.importWorkspace?.leave(page);
             if (page.id === "pantryPage" && !page.hidden) clearRememberedAccountPanelOpen("aiPantry");
             page.hidden = true;
         }
@@ -797,6 +800,29 @@ async function openAppPage(pageId, options = {}) {
     }
     initDeferredImages(page);
     appShellSetActivePageLink(pageId);
+    if (page.classList.contains("im-page")) {
+        const pending = document.getElementById("importPending");
+        pending.dataset.page = pageId;
+        pending.hidden = false;
+        pending.querySelector("[role=status]").textContent = "Opening Import…";
+        const retry = pending.querySelector("button");
+        retry.hidden = true;
+        page.hidden = true;
+        try {
+            await loadWorkspaceAssets("importWorkspaceAssets");
+        } catch (error) {
+            if (pending.hidden || pending.dataset.page !== pageId) return false;
+            pending.querySelector("[role=status]").textContent = "Couldn’t load Import. Check your connection.";
+            retry.hidden = false;
+            retry.onclick = () => openAppPage(pageId, options);
+            return false;
+        }
+        if (pending.hidden || pending.dataset.page !== pageId) return false;
+        pending.hidden = true;
+        page.hidden = false;
+        window.importWorkspace.open(page);
+        page.querySelector("h2")?.focus({preventScroll: true});
+    }
 
     const targetId = options.targetId || "";
     if (pageId === "cookbooksPage" && window.mobileCookbooks?.active() && !options.fullCookbooks) {
@@ -6637,6 +6663,7 @@ function renderJobActivityPanel(jobs) {
     const clearableCount = sortedJobs.filter(jobCanClearActivity).length;
     const visibleJobIds = new Set(sortedJobs.map(job => String(job.id || job.job_id || "").trim()).filter(Boolean));
     lastJobActivityJobs = sortedJobs;
+    window.importWorkspace?.activityChanged(sortedJobs);
     Array.from(jobActivityExpandedRows).forEach(jobId => {
         if (!visibleJobIds.has(jobId)) {
             jobActivityExpandedRows.delete(jobId);
@@ -7352,7 +7379,7 @@ async function clearJobActivityLog(button) {
     return false;
 }
 
-async function retryJobActivityJob(jobId) {
+async function retryJobActivityJob(jobId, trigger = null) {
     if (!jobId) {
         return false;
     }
@@ -7374,7 +7401,7 @@ async function retryJobActivityJob(jobId) {
         }
         scheduleJobActivityPolling(500);
     } catch (err) {
-        const summary = jobActivitySummaryElement();
+        const summary = trigger?.parentElement?.querySelector("p") || jobActivitySummaryElement();
         if (summary) {
             summary.textContent = err.message || "Unable to retry job.";
         }
@@ -8094,25 +8121,25 @@ function afterDynamicMarkupLoaded(options = {}) {
     }
 }
 
-// Keep rule-specific dependencies off the critical path. Start their downloads
+// Keep workspace dependencies off the critical path. Start their downloads
 // together, execute classic scripts in document order, and retry only failed files.
-const rulesAssetLoads = new Map();
-function loadRulesWorkspaceAssets() {
-    const template = document.getElementById("rulesWorkspaceAssets");
+const workspaceAssetLoads = new Map();
+function loadWorkspaceAssets(templateId) {
+    const template = document.getElementById(templateId);
     if (!template) return;
     return Promise.all([...template.content.children].map(source => {
         const url = source.getAttribute("src") || source.getAttribute("href");
-        if (!rulesAssetLoads.has(url)) {
+        if (!workspaceAssetLoads.has(url)) {
             const resource = document.createElement(source.localName);
             const loaded = new Promise((resolve, reject) => {
                 resource.onload = resolve;
                 resource.onerror = () => {
                     resource.remove();
-                    rulesAssetLoads.delete(url);
-                    reject(new Error("Unable to load rule editor assets."));
+                    workspaceAssetLoads.delete(url);
+                    reject(new Error("Unable to load workspace assets."));
                 };
             });
-            rulesAssetLoads.set(url, loaded);
+            workspaceAssetLoads.set(url, loaded);
             if (source.localName === "script") {
                 resource.async = false;
                 resource.src = url;
@@ -8123,7 +8150,7 @@ function loadRulesWorkspaceAssets() {
                 document.head.insertBefore(resource, document.head.querySelector('link[href*="/css/light-mode.css"]'));
             }
         }
-        return rulesAssetLoads.get(url);
+        return workspaceAssetLoads.get(url);
     }));
 }
 
@@ -8198,7 +8225,7 @@ async function loadLazySection(sectionName, options = {}) {
             });
             const [response] = await Promise.all([
                 sectionRequest,
-                sectionName === "rules" ? loadRulesWorkspaceAssets() : null,
+                sectionName === "rules" ? loadWorkspaceAssets("rulesWorkspaceAssets") : null,
             ]);
             if (response.status === 204) {
                 placeholder.remove();
@@ -16741,34 +16768,12 @@ function purgeUnclassifiedCookbookRecipes(button) {
     return purgeAllCookbookRecipes(button);
 }
 
-let recipeMediaImportMode = "recipe";
 
 function normalizeRecipeImportMode(mode) {
     const normalized = String(mode || "recipe").trim().toLowerCase();
     return (normalized === "menu" || normalized === "menu_extract" || normalized === "menu-extract")
         ? "menu_extract"
         : "recipe";
-}
-
-function openRecipeMediaUpload(importMode = "recipe") {
-    recipeMediaImportMode = normalizeRecipeImportMode(importMode);
-    if (recipeMediaImportMode === "menu_extract") {
-        openMenuMediaPreviewUpload();
-        return;
-    }
-    const input = document.getElementById("recipeMediaUploadInput");
-
-    if (input) {
-        input.click();
-    }
-}
-
-function openMenuMediaPreviewUpload() {
-    const input = document.getElementById("menuMediaPreviewInput");
-
-    if (input) {
-        input.click();
-    }
 }
 
 function recipeMediaUploadStatusElements() {
@@ -16779,7 +16784,7 @@ function recipeMediaUploadStatusElements() {
         elements.push(primary);
     }
 
-    document.querySelectorAll("[data-recipe-media-upload-status-mirror]").forEach(status => {
+    document.querySelectorAll(".im-page:not([hidden]) [data-recipe-media-upload-status-mirror]").forEach(status => {
         if (!elements.includes(status)) {
             elements.push(status);
         }
@@ -16793,112 +16798,6 @@ function setRecipeMediaUploadStatus(message, isError = false) {
         status.textContent = message || "";
         status.classList.toggle("error", Boolean(isError));
     });
-}
-
-function submitMenuMediaPreviewUpload(input) {
-    const form = document.getElementById("menuMediaPreviewForm");
-    const fileInput = input && input.files ? input : document.getElementById("menuMediaPreviewInput");
-    const destination = prepareImportCookbookDestination();
-
-    if (!form || !fileInput || !fileInput.files || !fileInput.files.length) {
-        return false;
-    }
-
-    const formData = new FormData(form);
-    formData.set("cookbook_id", destination.cookbookId || "");
-    formData.set("cookbook_name", destination.cookbookName || "");
-    formData.set("import_mode", "menu_extract");
-    formData.set("extraction_mode", "menu_extract");
-
-    startBackgroundJob("/api/jobs/doc-photo-import", {
-        form,
-        formData,
-        creatingText: "Starting...",
-    }).then(data => {
-        const jobId = data && data.job_id;
-        if (!jobId) {
-            return null;
-        }
-        return waitForJobCompletion(jobId, {
-            onUpdate(job) {
-                setRecipeMediaUploadStatus(job.current_step || "Importing menu file...");
-            },
-        });
-    }).then(job => {
-        if (job && job.status === "completed") {
-            window.location.reload();
-        }
-    }).catch(err => {
-        setRecipeMediaUploadStatus(err.message || "Unable to import menu file.", true);
-    });
-    return false;
-}
-
-function submitMenuUrlPreviewFromEntry() {
-    const textarea = document.getElementById("recipeUrlsTextarea");
-    const urls = textarea
-        ? textarea.value.split(/\r?\n/).map(url => url.trim()).filter(Boolean)
-        : [];
-
-    if (!urls.length) {
-        alert("Paste at least one menu URL.");
-        return false;
-    }
-
-    const button = document.querySelector(".recipe-import-action-url-menu");
-    startRecipeExtractionUrls(urls, { extractionMode: "menu_extract", button });
-    return false;
-}
-
-function submitMenuUrlPageImport(button = null) {
-    const menuTextarea = document.getElementById("menuUrlsTextarea");
-    const recipeTextarea = document.getElementById("recipeUrlsTextarea");
-
-    if (!menuTextarea || !recipeTextarea) {
-        return false;
-    }
-
-    recipeTextarea.value = menuTextarea.value;
-    const urls = menuTextarea.value
-        .split(/\r?\n/)
-        .map(url => url.trim())
-        .filter(Boolean);
-
-    if (!urls.length) {
-        alert("Paste at least one menu URL.");
-        return false;
-    }
-
-    startRecipeExtractionUrls(urls, { extractionMode: "menu_extract", button });
-    return false;
-}
-
-function updateMenuUrlImportCount() {
-    const textarea = document.getElementById("menuUrlsTextarea");
-    const label = document.querySelector("[data-menu-url-count-label]");
-
-    if (!textarea || !label) {
-        return;
-    }
-
-    const count = textarea.value
-        .split(/\r?\n/)
-        .map(url => url.trim())
-        .filter(Boolean)
-        .length;
-    label.textContent = `${count} URL${count === 1 ? "" : "s"} added`;
-}
-
-function bindMenuUrlImportPage() {
-    const textarea = document.getElementById("menuUrlsTextarea");
-
-    if (!textarea || textarea.dataset.menuUrlImportBound === "1") {
-        return;
-    }
-
-    textarea.dataset.menuUrlImportBound = "1";
-    textarea.addEventListener("input", updateMenuUrlImportCount);
-    updateMenuUrlImportCount();
 }
 
 function getRecipeMediaUploadInput() {
@@ -17082,18 +16981,19 @@ function resetRecipeFileImageNextSteps() {
 }
 
 async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode = "read_text", importMode = null) {
-    const form = document.getElementById("recipeMediaUploadForm");
     const fileInput = input && input.files ? input : getRecipeMediaUploadInput();
     const photoDescription = String(manualDescription || "").trim();
     const normalizedUploadMode = normalizeRecipeUploadMode(uploadMode);
-    const normalizedImportMode = normalizeRecipeImportMode(importMode || recipeMediaImportMode);
+    const normalizedImportMode = normalizeRecipeImportMode(importMode);
     const isMenuExtract = normalizedImportMode === "menu_extract";
+    const form = document.getElementById(isMenuExtract ? "menuMediaPreviewForm" : "recipeMediaUploadForm");
     const selectedFile = fileInput && fileInput.files && fileInput.files.length
         ? fileInput.files[0]
         : null;
-    const isImageUpload = selectedFile
-        ? String(selectedFile.type || "").startsWith("image/")
-        : false;
+    const isImageUpload = !isMenuExtract && selectedFile && (
+        String(selectedFile.type || "").startsWith("image/") || normalizedUploadMode === "vision"
+        || recipeUploadedPathLooksLikeImage(selectedFile.name)
+    );
 
     if (!form || !fileInput || !fileInput.files || !fileInput.files.length) {
         return;
@@ -17101,20 +17001,24 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
 
     const file = fileInput.files[0];
     const destination = prepareImportCookbookDestination();
+    setRecipeMediaUploadPath("");
+    setRecipeMediaUploadMetadata({}, file);
+    recipeMediaUploadPreview = null;
+    fileInput.dataset.uploadMode = normalizedUploadMode;
 
     const sourceTypeLabel = recipeUploadSourceTypeLabel(file);
     const fileLabel = file.name || "uploaded file";
 
+    const status = document.querySelector(".im-page:not([hidden]) [data-recipe-media-upload-status-mirror]");
     setRecipeMediaUploadStatus(`Importing ${fileLabel}...`);
 
-    console.log("[recipe_import] selected import cookbook", destination);
     showRecipeFileLoadingOverlay(file.name, sourceTypeLabel, isImageUpload);
+    document.getElementById("recipeFileLoadingTitle").textContent = isMenuExtract ? "Importing menu"
+        : !isImageUpload ? "Importing document" : normalizedUploadMode === "read_text" ? "Scanning recipe" : "Generating recipe";
     setRecipeFileManualDescriptionPanelVisible(false);
     setRecipeFileEstimatedBanner(false);
     setRecipeFileExtractionMode(isMenuExtract ? "Menu Extract" : (isImageUpload ? recipeUploadModeLabel(normalizedUploadMode) : "N/A"));
     setRecipeFileActionButtonsEnabled(false);
-    await waitForNextPaint();
-
     const formData = new FormData(form);
     formData.set("ajax", "1");
     formData.set("cookbook_id", destination.cookbookId || "");
@@ -17131,6 +17035,7 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
 
     let keepFileInput = false;
     const isReadMode = !isImageUpload || normalizedUploadMode === "read_text";
+    await waitForNextPaint();
 
     updateRecipeFileLoadingStep("upload", "running", "Uploading file");
     if (isMenuExtract) {
@@ -17257,7 +17162,7 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
                 visible: true,
                 errorData: data,
             });
-            if (status) {
+            if (status && !status.closest("[hidden]")) {
                 status.textContent = data.error_message || "No visible recipe text found.";
             }
             return;
@@ -17351,11 +17256,11 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
                 ).trim(),
             })
             : "";
-        const reason = responseErrorMessage || "No failure reason was returned by the backend.";
+        const reason = responseErrorMessage || err.message || "No failure reason was returned by the backend.";
         const message = recipeFileErrorMessageWithReason(
             connectionErrorMessage,
             reason,
-            isImageUpload ? "Could not estimate a recipe from this file." : "Unable to load file.",
+            isImageUpload && !isReadMode ? "Could not estimate a recipe from this file." : "Unable to load file.",
             recipeFileErrorCode(data, debug)
         );
 
@@ -17411,7 +17316,8 @@ async function submitRecipeMediaUpload(input, manualDescription = "", uploadMode
         }
         setRecipeFileLoadingSummary(message);
 
-        if (status) {
+        if (status && !status.closest("[hidden]")) {
+            status.classList.add("error");
             status.textContent = message;
         }
     } finally {
@@ -18293,6 +18199,10 @@ async function submitRecipeMediaVision() {
 }
 
 async function submitRecipeMediaRetry() {
+    const input = getRecipeMediaUploadInput();
+    if (input?.files.length && input.dataset.uploadMode === "read_text") {
+        return submitRecipeMediaReadText();
+    }
     const uploadedFilePath = getRecipeMediaUploadPath();
     const isImageUploadPath = recipeUploadedPathLooksLikeImage(uploadedFilePath);
 
@@ -18301,7 +18211,7 @@ async function submitRecipeMediaRetry() {
         return;
     }
 
-    await submitRecipeMediaUpload(getRecipeMediaUploadInput(), "", "retry", "recipe");
+    await submitRecipeMediaUpload(input, "", input?.dataset.uploadMode || "retry", "recipe");
 }
 
 function setRecipeFileManualDescriptionPanelVisible(visible, message = "", description = "") {
@@ -70434,7 +70344,6 @@ document.addEventListener("DOMContentLoaded", function () {
         ["bindRecipeQuantityInputs", bindRecipeQuantityInputs],
         ["bindRecipeNameInputs", bindRecipeNameInputs],
         ["bindImportCookbookSelector", bindImportCookbookSelector],
-        ["bindMenuUrlImportPage", bindMenuUrlImportPage],
         ["bindStoreButtons", bindStoreButtons],
         ["bindStoreLinks", bindStoreLinks],
         ["bindPantryLocationChoices", bindPantryLocationChoices],
@@ -70517,27 +70426,6 @@ window.addEventListener("scroll", scheduleAddStoreStickyVisibilityUpdate, { pass
 window.addEventListener("pageshow", () => {
     restoreRecipeEditPageReturnState();
 });
-
-async function startRecipeExtraction(event) {
-    event.preventDefault();
-
-    const textarea = document.getElementById("recipeUrlsTextarea");
-    const submitterMode = event && event.submitter
-        ? event.submitter.dataset.extractionMode || event.submitter.value || ""
-        : "";
-    const extractionMode = normalizeRecipeImportMode(submitterMode);
-    const urls = textarea.value
-        .split(/\r?\n/)
-        .map(x => x.trim())
-        .filter(Boolean);
-
-    if (!urls.length) {
-        alert("Paste at least one recipe URL.");
-        return;
-    }
-
-    await startRecipeExtractionUrls(urls, { extractionMode, button: event.submitter || null });
-}
 
 function wholeExtractionPercent(value) {
     const numeric = Number(value);
@@ -70724,10 +70612,9 @@ async function startRecipeExtractionUrls(urls, options = {}) {
     const isMenuExtract = extractionMode === "menu_extract";
     const endpoint = isMenuExtract ? "/api/jobs/menu-import" : "/api/jobs/recipe-import";
     const button = options.button || null;
+    const originalLabel = button?.textContent;
     lastRecipeUrlExtractionMode = extractionMode;
     const destination = prepareImportCookbookDestination();
-    console.log("[recipe_import] selected import cookbook", destination);
-
     showExtractionOverlay();
     activeExtractProgressDriver = "job";
     hiddenExtractJobId = null;
@@ -70758,9 +70645,9 @@ async function startRecipeExtractionUrls(urls, options = {}) {
                 <div class="bulk-progress-title-line">
                     <span class="bulk-progress-text">${index + 1}. </span>
                     <a class="bulk-progress-text extract-url-progress-link"
-                       href="${url}"
+                       href="${escapeAttribute(url)}"
                        target="_blank"
-                       rel="noopener noreferrer">${url}</a>
+                       rel="noopener noreferrer">${escapeHtml(url)}</a>
                 </div>
                 <div class="bulk-skip-reason">
                     waiting...
@@ -70771,8 +70658,9 @@ async function startRecipeExtractionUrls(urls, options = {}) {
         list.appendChild(row);
     });
 
-    await waitForNextPaint();
-
+    document.getElementById("extractProgressTitle").textContent = isMenuExtract ? "Importing menu" : "Importing recipes";
+    const subtitle = document.querySelector(".extract-old-subtitle");
+    if (subtitle) subtitle.textContent = "You can hide this window and follow progress in Recent Imports.";
     status.textContent = isMenuExtract
         ? `Downloading ${urls.length} menu page${urls.length === 1 ? "" : "s"}...`
         : `Downloading ${urls.length} recipe${urls.length === 1 ? "" : "s"}...`;
@@ -70783,6 +70671,7 @@ async function startRecipeExtractionUrls(urls, options = {}) {
         bar.style.width = "0%";
     }
     updateExtractionPercentElements(0);
+    await waitForNextPaint();
 
     try {
         const startData = await startBackgroundJob(endpoint, {
@@ -70855,7 +70744,7 @@ async function startRecipeExtractionUrls(urls, options = {}) {
         currentExtractAbortControllers = [];
         if (button) {
             button.disabled = false;
-            button.textContent = isMenuExtract ? "Import Menu URL" : "Import Recipe URLs";
+            button.textContent = originalLabel;
         }
     }
 }

@@ -220,12 +220,12 @@ def test_menu_workflow_static_hooks_are_present():
     app_css = (ROOT / "PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
     menu_builder_css = (ROOT / "PushShoppingList/static/css/menu_builder.css").read_text(encoding="utf-8")
 
-    assert "Import Menu URL" in entry_template
+    pages = (ROOT / "PushShoppingList/templates/sections/app_workspaces.html").read_text(encoding="utf-8")
+    assert "Restaurant Website" in pages
     assert 'id="enterRecipeLinks"' in entry_template
     assert "menuImportUrlPreviewForm" in entry_template
     assert "menuMediaPreviewForm" in entry_template
-    assert "Custom Restaurant Menu Builder" in entry_template
-    assert "recipe-import-action-menu-builder" in entry_template
+    assert 'form="customMenuBuilderImportForm">Open Menu Builder' in pages
     assert "selected_cookbook_menu_builder_route" in entry_template
     assert 'id="customMenuBuilderImportForm"' in entry_template
     assert 'onsubmit="prepareImportCookbookDestination()"' in entry_template

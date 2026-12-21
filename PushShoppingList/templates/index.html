@@ -369,6 +369,10 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}" defer></script>
 <script src="{{ url_for('static', filename='js/family-members.js', v=family_members_js_version) }}" defer></script>
 <script src="{{ url_for('static', filename='js/edit-history.js', v=edit_history_js_version) }}"></script>
+<template id="importWorkspaceAssets">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/import-workspace.css') }}">
+    <script src="{{ url_for('static', filename='js/import-workspace.js') }}"></script>
+</template>
 <template id="rulesWorkspaceAssets">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/rules-editor.css', v=rules_editor_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-organizer.css', v=dietary_organizer_css_version) }}">

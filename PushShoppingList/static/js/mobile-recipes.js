@@ -173,7 +173,7 @@ function createMobileRecipeBrowser(root, cookbook) {
         if (!records.length && cookbook) {
             showMessage("This cookbook is empty.", "Add recipes", cookbook.add);
         } else if (!records.length) {
-            showMessage("No recipes yet", "Import recipes", () => openAppPage("recipeUrlsPage"));
+            showMessage("No recipes yet", "Import recipes", () => openAppPage("importPage"));
         } else if (!visible.length) {
             const noFavorites = favorites && !records.some(row => row.favorite);
             showMessage(noFavorites ? "No favorites yet. Tap a heart to save a recipe." : "No matching recipes",

@@ -171,7 +171,7 @@
             ensureImportCookbookMenuOption(book);
             setImportCookbookDestination({cookbookId: book.id, cookbookName: book.name});
         }
-        openAppPage("recipeUrlsPage", {targetId: "recipeUrlsTextarea"});
+        openAppPage("importPage");
     }
 
     async function submit(control, url, values, method, message) {

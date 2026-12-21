@@ -1,0 +1,250 @@
+.im-page[hidden], .im-page [hidden], #importSourceSheet:not([open]) { display: none !important; }
+.im-page.app-page-workspace, #importSourceSheet {
+    color: var(--app-text);
+    font-size: 15px;
+    text-align: left;
+    line-height: 1.4;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.im-page.app-page-workspace { gap: 18px; padding-bottom: 16px; }
+.im-page :is(h2, h3, p), #importSourceSheet h3 { text-align: left; margin: 0; }
+.im-page header h2 { font-size: 30px; line-height: 1.16; letter-spacing: -.025em; color: var(--app-text-strong); }
+.im-page header p { color: var(--app-muted); margin-top: 5px; }
+.im-page h3, #importSourceSheet h3 { font-size: 18px; color: var(--app-text-strong); }
+.im-page :is(button, a), #importSourceSheet button {
+    font-family: inherit;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.im-page :is(button, a, textarea, summary):focus-visible, #importSourceSheet button:focus-visible {
+    outline: 2px solid var(--app-focus);
+    outline-offset: 2px;
+}
+.im-page :is(.im-method, .im-result, .im-link, .im-primary, .im-choose), #importSourceSheet button {
+    display: flex;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    min-height: 44px;
+    height: auto;
+    align-items: center;
+    background: none;
+    border: none;
+    box-shadow: none;
+    text-align: left;
+    color: var(--app-text-strong);
+    text-decoration: none;
+    font-size: inherit;
+}
+.im-page .im-library, .im-page .im-methods, .im-page .im-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+}
+.im-page .im-grid {
+    margin-top: 9px;
+    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+}
+.im-page .im-method, .im-page .im-history, .im-page .im-panel {
+    background: var(--app-surface);
+    border: 1px solid var(--app-border);
+    border-radius: 12px;
+}
+.im-page .im-method { gap: 14px; padding: 18px 16px; }
+.im-page .im-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: var(--app-primary-soft);
+    color: var(--app-primary-hover);
+}
+.im-page .im-icon svg, #importSourceSheet svg { width: 22px; height: 22px; }
+.im-page .im-label { flex: 1; min-width: 0; }
+.im-page .im-label strong { font-size: 16px; font-weight: 720; }
+.im-page .im-label small {
+    display: inline-block;
+    vertical-align: middle;
+    padding: 1px 6px;
+    margin-left: 4px;
+    background: var(--app-primary-soft);
+    color: var(--app-primary-hover);
+    border-radius: 5px;
+    font-size: 11px;
+}
+.im-page .im-method > svg { width: 17px; height: 17px; flex: none; color: var(--app-muted); }
+.im-page .im-label > span, .im-page .im-result strong span, .im-page .im-note,
+.im-page .im-preview p, .im-page .im-tips p, .im-page .im-status {
+    display: block;
+    font-size: 14px;
+    color: var(--app-muted);
+    font-weight: 450;
+    margin: 3px 0 0;
+}
+.im-page .im-line { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.im-page .im-library .im-line { margin: -10px 0 0; }
+.im-page .im-link {
+    display: inline-flex;
+    width: auto;
+    flex: 0 0 auto;
+    gap: 6px;
+    color: var(--app-primary-hover);
+    min-width: 44px;
+    font-size: 14px;
+    font-weight: 650;
+}
+.im-page .im-link svg { width: 16px; height: 16px; }
+.im-page .im-link:hover { text-decoration: underline; }
+.im-page .im-history { padding: 15px; color: var(--app-muted); font-size: 14px; }
+.im-page .im-history:has(.im-item) { padding: 0; }
+.im-page .im-item { padding: 0 14px; }
+.im-page .im-item + .im-item { border-top: 1px solid var(--app-border); }
+.im-page .im-item p { font-size: 13px; margin-bottom: 8px; }
+.im-page .im-result { justify-content: space-between; gap: 12px; width: 100%; padding: 12px 0; }
+.im-page .im-result strong span { font-size: 13px; }
+.im-page .im-result > span { font-size: 12px; font-weight: 650; flex: none; color: var(--app-muted); }
+.im-page .im-result [data-status=completed] { color: var(--app-success); }
+.im-page .im-result :is([data-status=running], [data-status=queued]) { color: var(--app-primary-hover); }
+.im-page .im-result [data-status=failed], .im-page .im-status.error { color: var(--app-danger); }
+.im-page .im-tips { margin: 6px 0; }
+.im-page .im-tips summary { line-height: 44px; cursor: pointer; font-size: 14px; font-weight: 650; }
+
+.im-flow.app-page-workspace { width: min(100%, 660px); margin: 0 auto; }
+.im-flow .im-back svg { transform: rotate(180deg); }
+.im-flow .im-panel { padding: clamp(14px, 3vw, 24px); min-width: 0; }
+.im-flow .im-panel textarea {
+    font: inherit;
+    font-size: 16px;
+    color: var(--app-text-strong);
+    background: var(--app-input-bg, var(--app-bg));
+    border: 1px solid var(--app-border-strong);
+    border-radius: 8px;
+    width: 100%;
+    min-height: 112px;
+    resize: vertical;
+    padding: 10px;
+    margin: 4px 0;
+    scroll-margin-block: 110px;
+}
+.im-flow textarea[aria-invalid=true] { border-color: var(--app-danger); }
+.im-flow .im-primary, .im-flow .im-choose {
+    width: 100%;
+    min-height: 48px;
+    border-radius: 9px;
+    justify-content: center;
+    font-size: 16px;
+    font-weight: 680;
+    margin-top: 15px;
+    background: var(--app-primary);
+    color: var(--app-on-primary, var(--app-bg));
+}
+.im-flow .im-primary:disabled { opacity: .56; cursor: default; }
+.im-flow .im-choose {
+    gap: 10px;
+    min-height: 92px;
+    margin: 0 0 10px;
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+    border: 1px dashed var(--app-primary);
+}
+.im-flow .im-choose svg { height: 24px; width: 24px; }
+.im-flow .im-preview { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+.im-flow .im-preview img {
+    width: 36%;
+    max-width: 160px;
+    max-height: 180px;
+    border-radius: 8px;
+    object-fit: contain;
+    image-orientation: from-image;
+}
+.im-flow .im-preview .im-link { margin-right: 12px; }
+.im-flow .im-preview [data-import-remove] { color: var(--app-danger); }
+.im-flow .im-status:empty { display: none; }
+.im-flow .im-status:not(:empty) { margin-top: 10px; }
+.im-flow [data-import-destination] { margin: 18px 0 12px; }
+.im-flow .recipe-import-cookbook-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.im-flow .recipe-import-cookbook-field .recipe-edit-cookbook-label, .im-flow .im-line label {
+    color: var(--app-text-strong); font-size: 15px; font-weight: 650;
+}
+.im-flow .recipe-import-cookbook-field button, .recipe-import-cookbook-menu.recipe-edit-floating-menu button {
+    min-height: 44px;
+    font-size: 16px;
+    color: var(--app-text);
+    background: var(--app-bg);
+}
+.recipe-import-cookbook-menu.recipe-edit-floating-menu {
+    min-width: 0;
+    max-height: min(300px, 38dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: var(--app-surface);
+}
+.recipe-import-cookbook-menu.recipe-edit-floating-menu button.selected { color: var(--app-primary-hover); background: var(--app-primary-soft); }
+.im-flow .recipe-import-cookbook-field button:hover, .im-page .im-result:hover, .im-page .im-method:hover,
+#importSourceSheet button:hover { background: var(--app-hover-bg, var(--app-primary-soft)); }
+#importSourceSheet {
+    width: min(100%, 500px);
+    max-width: 100vw;
+    max-height: 92dvh;
+    margin: auto auto 0;
+    padding: 20px 18px calc(12px + env(safe-area-inset-bottom, 0px));
+    border-radius: 18px 18px 0 0;
+    border: 1px solid var(--app-border);
+    background: var(--app-surface);
+    overscroll-behavior: contain;
+}
+#importSourceSheet::backdrop { background: rgb(0 0 0 / 58%); }
+#importSourceSheet h3 { margin-bottom: 10px; }
+#importSourceSheet button { min-height: 54px; width: 100%; gap: 14px; border-radius: 0; border-top: 1px solid var(--app-border); font-size: 16px; }
+#importSourceSheet svg, #importSourceSheet button:last-child { color: var(--app-primary-hover); }
+#importSourceSheet button:last-child { justify-content: center; }
+body:has(#importSourceSheet[open]) [data-app-content] { overflow: hidden; }
+
+/* The app header otherwise covers the progress dialog's Hide button on phones. */
+#extractProgressModalBackdrop, #recipeFileLoadingOverlay {
+    z-index: var(--app-layer-modal-backdrop);
+    padding-block: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-bottom));
+}
+#recipeFileLoadingOverlay .recipe-qty-progress-card { max-height: 88dvh; overscroll-behavior: contain; }
+#recipeFileLoadingOverlay .recipe-qty-progress-close, #extractProgressModalBackdrop .extract-top-hide-btn {
+    min-width: 44px;
+    min-height: 44px;
+}
+#recipeFileLoadingOverlay button { min-height: 44px; }
+#recipeFileLoadingOverlay textarea { font-size: 16px; }
+@media (max-width: 699px) {
+    #extractProgressModalBackdrop .extract-old-header { padding: 0 0 12px; }
+    #extractProgressModalBackdrop .extract-old-title-row { display: flex; align-items: center; justify-content: space-between; }
+    #extractProgressModalBackdrop .extract-old-spacer,
+    #extractProgressModalBackdrop .mobile-title-break { display: none; }
+    #extractProgressModalBackdrop .extract-old-title-wrap h2,
+    #recipeFileLoadingTitle { text-align: left; font-size: 20px; }
+    #extractProgressModalBackdrop .extract-old-subtitle { text-align: left; font-size: 14px; }
+}
+
+@media (min-width: 1220px) {
+    .im-page .im-library { grid-template-columns: minmax(0, 2fr) minmax(295px, 1fr); gap: 28px; }
+}
+@media (max-width: 1099px) {
+    .im-page.app-page-workspace { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+    .im-page header h2 { font-size: 25px; }
+    .im-page header p { font-size: 14px; }
+    .im-page .im-method { gap: 11px; padding: 11px 12px; }
+    .im-page .im-label strong { font-size: 15px; }
+    .im-page .im-label > span { font-size: 13px; margin-top: 1px; }
+    .im-page .im-icon { flex-basis: 38px; height: 38px; }
+    .im-page .im-icon svg { width: 20px; height: 20px; }
+    .im-page .im-grid { gap: 8px; }
+    .im-page .im-methods { gap: 16px; }
+}
+@media (max-width: 699px) {
+    .im-page .im-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 360px) {
+    .im-page .im-method { gap: 8px; padding-inline: 9px; }
+}

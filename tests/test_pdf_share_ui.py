@@ -93,11 +93,11 @@ def test_shared_recipe_pdf_section_is_wired_into_user_account_menu():
     assert "recipeArchivePdfDownloadUrl" in js
 
 
-def test_recipe_entry_divider_and_ai_pantry_centering_are_wired():
+def test_recipe_entry_and_ai_pantry_centering_are_wired():
     enter_template = read_text("PushShoppingList/templates/sections/enter_recipe_links.html")
     css = read_text("PushShoppingList/static/css/app.css")
 
-    assert "recipe-entry-section-divider" in enter_template
+    assert 'url_field("recipeUrlsTextarea")' in enter_template
     assert ".app-section-divider" in css
     assert ".recipe-entry-section-divider" in css
     assert "#aiPantrySection .ai-pantry-toggle" in css

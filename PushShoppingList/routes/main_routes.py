@@ -216,7 +216,10 @@ from PushShoppingList.services.global_search_service import record_recent_global
 from PushShoppingList.services.request_security_service import build_canonical_url
 from PushShoppingList.services.request_security_service import validate_authenticated_viewer
 from PushShoppingList.services.job_service import job_for_client
+from PushShoppingList.services.job_service import job_recipe_result_urls
 from PushShoppingList.services.job_service import recent_jobs
+from PushShoppingList.services.job_service import retryable_job_type
+from PushShoppingList.services.recipe_url_service import load_recipe_urls_for_owner
 from PushShoppingList.services.legal_content import legal_document as get_legal_document
 from PushShoppingList.services.storage_service import active_guest_session_id
 from PushShoppingList.services.storage_service import active_user_id
@@ -1039,7 +1042,8 @@ def shell_context(active_public_user=None):
             for job in recent_jobs(
                 user_id=actor_user_id,
                 guest_session_id=actor_guest_session_id,
-                limit=100,
+                limit=3,
+                job_types=HOME_IMPORT_JOB_TYPES,
             )
         ])
 
@@ -4758,6 +4762,44 @@ def home_recent_import_rows(jobs, limit=3, reference_time=None):
         if len(rows) >= max(1, int(limit or 3)):
             break
     return rows
+
+
+@main_bp.get("/api/imports/recent")
+def recent_imports_route():
+    user = current_public_user() or {}
+    user_id = str(user.get("user_id") or "").strip()
+    guest_id = str(active_guest_session_id() or "").strip()
+    if not user_id and not guest_id:
+        return jsonify({"ok": False, "error": "Sign in to view imports."}), 403
+
+    jobs = recent_jobs(user_id=user_id, guest_session_id=guest_id, limit=5, job_types=HOME_IMPORT_JOB_TYPES)
+    existing = load_recipe_urls_for_owner(user_id=user_id, guest_session_id=guest_id) if jobs else []
+    owned = {normalize_recipe_url_key(url): url for url in existing}
+    summaries = home_recent_import_rows(
+        [job_for_client(job, existing_recipe_urls=existing) for job in jobs], limit=5,
+    )
+    for row, job in zip(summaries, jobs):
+        payload = job.get("input_payload") or {}
+        result = job.get("result_payload") or {}
+        menu_file = job["job_type"] == "doc-photo-import" and (
+            payload.get("import_mode") in {"menu_extract", "menu", "menu-extract"} or result.get("menu_extract")
+        )
+        if result.get("read_text_only"):
+            row.update(status="needs_review", count_text="No written recipe found")
+        elif menu_file:
+            row["source_icon"] = "menus"
+            if row["status"] == "completed":
+                count = result.get("created_count", home_import_success_count(job))
+                row["count_text"] = home_import_count_text(count, "menu items extracted")
+        elif row["status"] == "completed" and job["job_type"] in {"recipe-import", "doc-photo-import"}:
+            urls = job_recipe_result_urls(job) or [result.get("source_url")]
+            if len(urls) == 1:
+                row["recipe_url"] = owned.get(normalize_recipe_url_key(urls[0] or ""), "")
+        row["can_retry"] = row["status"] == "failed" and retryable_job_type(job["job_type"])
+        row["updated_at"] = job.get("updated_at")
+    response = jsonify(ok=True, imports=summaries)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 def recipe_top_ingredient_rows(recipe_urls, recipe_ingredient_data=None, limit=5):
