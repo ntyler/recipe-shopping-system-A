@@ -43,7 +43,9 @@ from PushShoppingList.services import unit_suggestion_service as unit_suggestion
 from PushShoppingList.services import ingredient_editor_service as ingredient_editor
 from PushShoppingList.services import master_image_preview_service as master_image_preview
 from PushShoppingList.services import ingredient_deletion_service as ingredient_deletion
-from PushShoppingList.services.dietary_preferences import KINDS as DIETARY_KINDS
+from PushShoppingList.services import dietary_profile_library
+from PushShoppingList.services.dietary_preferences import HEALTH, KINDS as DIETARY_KINDS
+from PushShoppingList.services.food_profiles_service import ProfileError
 from PushShoppingList.services.food_profiles_service import editor_context as food_editor_context
 from PushShoppingList.services.food_rules_service import load_food_rules
 from PushShoppingList.services.food_rules_service import shopping_item_food_rule_status
@@ -1930,6 +1932,33 @@ def health_reference_review():
         return jsonify(error=str(exc)), 400
     response = jsonify(result)
     response.cache_control.no_store = True
+    return response
+
+
+@main_bp.route("/admin/master-data/dietary-profiles", methods=["GET", "POST"])
+def master_dietary_profiles():
+    if not active_user_id() or is_guest_session() or any(
+            key in request.args for key in ("viewer_user_id", "user_id")):
+        abort(403)
+    try:
+        if request.method == "POST":
+            dietary_profile_library.save(request.get_json(silent=True))
+            response = jsonify(ok=True, library=dietary_profile_library.view())
+        else:
+            response = make_response(render_template(
+                "dietary_profile_library.html", current_user=current_public_user(), is_guest_demo=False,
+                app_css_version=static_asset_version("css/app.css"),
+                app_js_version=static_asset_version("js/app.js"),
+                library_css=static_asset_version("css/dietary-profile-library.css"),
+                library_js=static_asset_version("js/dietary-profile-library.js"),
+                library=dietary_profile_library.view(), kinds=DIETARY_KINDS,
+                health_patterns={kind: DIETARY_KINDS[kind] for kind in HEALTH},
+            ))
+    except ProfileError as exc:
+        response = make_response(jsonify(ok=False, error=str(exc), checks=exc.checks), exc.status)
+    except (OSError, TimeoutError):
+        response = make_response(jsonify(ok=False, error="Unable to access your profiles. Please retry."), 503)
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 

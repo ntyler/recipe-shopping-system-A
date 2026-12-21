@@ -192,10 +192,13 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
         const {entries,profiles} = draft.state();
         const entry = entries[id];
         const choice = (id,name,checked)=>`<label><input type="checkbox" value="${id}" ${checked?"checked":""}>${esc(name)}</label>`;
+        const editDraft = !picker.dataset.profileLibrary || draft.summary().count > 0;
         picker.innerHTML = `<strong>Dietary profiles</strong>
+            ${editDraft ? '<button type="button" data-profiles>Edit profiles in draft</button>' :
+                `<a class="fd-profile-library" href="${attr(picker.dataset.profileLibrary)}">Manage dietary profiles</a>`}
             ${profiles.length?'<input type="search" data-search-profiles placeholder="Search profiles" aria-label="Search dietary profiles">':""}
             ${health.visibleProfiles(profiles).map(p=>choice(p.id,p.name+(p.enabled?"":" · Disabled"),p.rule_ids.includes(id))).join("") ||
-                "<p>Choose New Dietary Profile to create your first profile.</p>"}
+                "<p>Create a dietary profile to group your rules.</p>"}
             ${choice("independent","Keep active independently",entry.independent && !unlink)}
             <p role="status"></p><div class="fd-actions">
                 <button type="button" data-back>Cancel</button><button type="button" data-apply>Apply</button></div>`;
@@ -215,6 +218,7 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
                 profiles.some(p=>p.enabled && value.profiles.includes(p.id)) ? "This rule applies while any selected profile is active." : "All selected profiles are disabled. This rule will be inactive.";
         };
         picker.oninput();
+        if (editDraft) picker.querySelector("[data-profiles]").onclick = () => picker.hidePopover();
         picker.querySelector("[data-back]").onclick=()=>picker.hidePopover();
         apply.onclick = ()=>{
             const value = selection();

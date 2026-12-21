@@ -60,7 +60,7 @@ const base = process.argv[2];
         await page.waitForURL(base + "/#rulesCard");
         await entry.click();
         await testPage("ingredients", "Ingredient");
-        assert.equal(await nav.getByRole("link").count(), 7);
+        assert.equal(await nav.getByRole("link").count(), 8);
         await shot("ingredients");
         await nav.getByRole("link", {name: "Equipment"}).click();
         await testPage("equipment", "Equipment");
@@ -182,7 +182,7 @@ const base = process.argv[2];
         assert.deepEqual(await page.evaluate(() => window.masterDataPageResults("health conditions")), []);
         await entry.click();
         await testPage("ingredients", "Ingredient");
-        assert.equal(await picker.locator("option").count(),6);
+        assert.equal(await picker.locator("option").count(),7);
         console.log(JSON.stringify({errors}));
     } catch (error) {
         await shot("error");

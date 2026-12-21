@@ -14,6 +14,7 @@ class Library:
     title: str = ""
     admin_only: bool = False
     workspace_scoped: bool = True
+    signed_in_only: bool = False
 
 
 LIBRARIES = (
@@ -27,6 +28,8 @@ LIBRARIES = (
             "cuisines cuisine category"),
     Library("store_sections", "Store Sections", "main_bp.master_data_store_sections_route",
             "store section aisles"),
+    Library("dietary_profiles", "Dietary Profiles", "main_bp.master_dietary_profiles",
+            "dietary profile food restriction rules", signed_in_only=True, workspace_scoped=False),
     Library("health_conditions", "Health Conditions", "main_bp.master_health_conditions",
             "health condition library", title="Health Conditions Master Library",
             admin_only=True, workspace_scoped=False),
@@ -45,7 +48,7 @@ def navigation(user, guest):
         dict(key=item.key, label=item.label, title=item.title or item.label, active=request.endpoint == item.endpoint,
              url=url_for(item.endpoint), keywords=item.keywords)
         for item in LIBRARIES
-        if not item.admin_only or (user_id and user.get("is_admin"))
+        if (not item.signed_in_only or user_id) and (not item.admin_only or (user_id and user.get("is_admin")))
     ]
     if not libraries:
         return {}

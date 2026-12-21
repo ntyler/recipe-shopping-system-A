@@ -134,7 +134,7 @@ function dietaryDashboardModel(data) {
         });
         const workspace=createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,refresh,tool,people,
             clear:()=>{healthView.filter.clear();Object.keys(filters).forEach(k=>filters[k]="");},
-            model:()=>({rules,profiles,byId,changes})});
+            model:()=>({rules,profiles,byId,changes,count})});
         const bar = find(".fd-draft"), message = bar.querySelector("[role=status]");
         const action = key=>bar.querySelector(`[data-table-action="${key}"]`);
         const observer = new ResizeObserver(()=>list.style.setProperty("--fd-draft-height",bar.offsetHeight+"px"));
@@ -537,6 +537,11 @@ function dietaryDashboardModel(data) {
                 event.preventDefault();
                 event.returnValue=true;
             }
+        },{signal});
+        // Back from Master Data may restore a cached copy of the old profile picker.
+        window.addEventListener("pageshow",event=>{
+            if (event.persisted && !count && !busy && !document.querySelector("dialog[open]"))
+                refreshLazySection("rules",{cacheBust:true});
         },{signal});
 
         function quickFilter(key) {

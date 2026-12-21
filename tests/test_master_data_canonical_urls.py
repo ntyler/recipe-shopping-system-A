@@ -96,7 +96,9 @@ def test_shared_master_data_tabs_and_current_page(master_data_app, admin):
     client = master_data_app.test_client()
     sign_in(client, "admin-user" if admin else "user-a")
     library = "/admin/master-data/health-conditions"
-    expected = [*MASTER_DATA_PAGES, library] if admin else list(MASTER_DATA_PAGES)
+    expected = [*MASTER_DATA_PAGES, "/admin/master-data/dietary-profiles"]
+    if admin:
+        expected.append(library)
     for path in expected:
         response = client.get(path, follow_redirects=True)
         assert response.status_code == 200, path
@@ -1353,13 +1355,14 @@ def test_page_tabs_keep_canonical_admin_target_scope(master_data_app):
     assert response.status_code == 200
     soup = BeautifulSoup(response.get_data(as_text=True), "html.parser")
     tab_links = soup.select("nav.master-data-tabs a[href]")
-    assert len(tab_links) == len(MASTER_DATA_PAGES) + 1
+    assert len(tab_links) == len(MASTER_DATA_PAGES) + 2
     assert {urlsplit(link["href"]).path for link in tab_links} == {
-        *MASTER_DATA_PAGES, "/admin/master-data/health-conditions",
+        *MASTER_DATA_PAGES, "/admin/master-data/dietary-profiles", "/admin/master-data/health-conditions",
     }
     for link in tab_links:
         path, params = canonical_query_from_href(link["href"])
         if path in {
+            "/admin/master-data/dietary-profiles",
             "/admin/master-data/health-conditions",
             "/admin/master-data/equipment",
             "/admin/master-data/store-sections",

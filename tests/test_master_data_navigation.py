@@ -29,17 +29,19 @@ def test_master_navigation_discovery(rules_app, monkeypatch, role):
     assert ("Health Conditions" in home.select_one("#masterDataHelp").text) == (role == "admin")
     shortcuts = json.loads(home.select_one("#masterDataShortcuts").string)
     assert (shortcuts[-1]["key"] == "health_conditions") == (role == "admin")
-    assert len(shortcuts) == (8 if role == "admin" else 7)
+    assert len(shortcuts) == {"admin": 9, "user": 8, "guest": 7}[role]
     for query, expected in [
         ("measurement units", "units"), ("ingredient management", "ingredients"),
         ("core tables", "ingredients"), ("reference data", "ingredients"),
         ("health conditions", "health-conditions" if role == "admin" else None),
+        ("dietary profiles", "dietary-profiles" if role != "guest" else None),
     ]:
         results = client.get("/search", query_string={"q": query}, follow_redirects=True)
         soup = BeautifulSoup(results.data, "html.parser")
         hrefs = [a["href"] for a in soup.select('.global-search-result-row[href^="/admin/master-data/"]')]
         assert hrefs == ([f"/admin/master-data/{expected}"] if expected else [])
     assert client.get("/admin/master-data/health-conditions").status_code == (200 if role == "admin" else 403)
+    assert client.get("/admin/master-data/dietary-profiles").status_code == (403 if role == "guest" else 200)
 
 
 def test_master_navigation_browser(rules_app, monkeypatch):

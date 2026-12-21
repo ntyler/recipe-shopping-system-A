@@ -135,7 +135,8 @@
     </div>
     <dialog class="fr-reason-dialog" aria-labelledby="frReasonTitle"></dialog>
     <dialog class="hc-dialog" aria-labelledby="hcTitle"></dialog>
-    <div id="fdProfileChoices" class="fd-assign" popover="auto" role="group" aria-label="Assign dietary profiles"></div>
+    <div id="fdProfileChoices" class="fd-assign" popover="auto" role="group" aria-label="Assign dietary profiles"
+         data-profile-library="{{ master_shortcuts|selectattr('key', 'eq', 'dietary_profiles')|map(attribute='url')|first|default('') }}"></div>
     <dialog class="fd-confirm" aria-labelledby="fdConfirmTitle">
         <form method="dialog">
             <h3 id="fdConfirmTitle">Review rule changes</h3>

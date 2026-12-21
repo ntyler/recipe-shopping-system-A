@@ -490,6 +490,8 @@
 #rulesCard .fd-confirm { width: 450px; }
 #rulesCard .fd-confirm::backdrop { background: rgb(0 0 0 / 55%); }
 #rulesCard .fd-assign { position: fixed; inset: auto; margin: 0; width: 310px; }
+#rulesCard .fd-profile-library { display: block; width: fit-content; margin: 5px 0 10px; font-size: 14px; color: var(--app-primary-hover); }
+#rulesCard .fd-profile-library:hover { text-decoration: underline; }
 #rulesCard :is(.fd-assign,.fd-confirm) label { display: flex; align-items: start; gap: 9px; margin: 0; padding: 8px 0; font-size: 14px; line-height: 1.4; }
 #rulesCard :is(.fd-assign,.fd-confirm) input[type=checkbox] { flex: none; margin: 1px 0; width: 17px; height: 17px; accent-color: var(--app-primary); }
 #rulesCard :is(.fd-assign,.fd-confirm) .fd-actions { justify-content: end; margin-top: 10px; }

@@ -1,0 +1,78 @@
+{% extends "layouts/app_layout.html" %}
+{% set app_page_title = "Dietary Profiles" %}
+{% set app_shell_mode = "route" %}
+{% set app_active_nav_item = "settings" %}
+{% set app_content_class = "master-data-app-content" %}
+{% set rules_url = url_for('main_bp.index', _anchor='rulesCard') %}
+{% block app_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-profile-library.css', v=library_css) }}">
+{% endblock %}
+{% block app_content %}
+<section class="master-data-page master-data-inline-page diet-library" aria-labelledby="libraryTitle">
+    {% include "includes/master_data_tabs.html" %}
+    <header class="master-data-header">
+        <div>
+            <h1 id="libraryTitle">{{ app_page_title }}</h1>
+            {% if library.person %}
+            <p>Shopping for <strong>{{ library.person }}</strong> · These profiles appear in Food Restriction Rules.</p>
+            {% else %}
+            <p>You're shopping for multiple people. Choose one person in Rules &amp; Automation to manage their private profiles.</p>
+            {% endif %}
+        </div>
+        <div class="diet-actions">
+            <a href="{{ rules_url }}">{{ 'Food restriction rules' if library.person else 'Choose one person' }}</a>
+            {% if library.person %}<button type="button" class="diet-primary" id="dietAdd">+ New dietary profile</button>{% endif %}
+        </div>
+    </header>
+    {% if library.person %}
+    <div class="diet-panel">
+        <div class="diet-tools">
+            <input type="search" id="dietSearch" placeholder="Search profiles or linked rules" aria-label="Search profiles or linked rules">
+            <select id="dietStatus" aria-label="Filter by status">
+                <option value="all">All statuses</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+            </select>
+            <span id="dietCount"></span>
+            <button type="button" id="dietPrivacy" hidden>Show health details</button>
+        </div>
+        <div role="status" id="dietMessage"></div>
+        <table aria-label="Dietary profiles">
+            <thead><tr><th>Dietary profile</th><th>Type</th><th>Linked rules</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody id="dietRows"></tbody>
+        </table>
+        <p id="dietEmpty" hidden></p>
+    </div>
+    <dialog id="dietDialog" aria-labelledby="dietTitle">
+        <form id="dietForm">
+            <header><h2 id="dietTitle"></h2><button type="button" data-close aria-label="Close">×</button></header>
+            <fieldset id="dietFields">
+                <label>Profile name<input required maxlength="80" autocomplete="off" id="dietName"></label>
+                <div class="diet-options">
+                    <label>Type<select id="dietKind">{% for kind in kinds %}<option>{{ kind }}</option>{% endfor %}</select></label>
+                    <label>Status<select id="dietEnabled"><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+                </div>
+                <div>
+                    <strong id="dietRuleCount">Linked rules</strong>
+                    <p>Independent rules stay active when a profile is inactive. Paused rules stay off.</p>
+                    <div id="dietRules" role="group" aria-labelledby="dietRuleCount"></div>
+                </div>
+                <label class="diet-check" hidden><input type="checkbox" id="dietConsent">I agree to save this private health profile and its rule assignments.</label>
+            </fieldset>
+            <p id="dietRemoval" hidden></p>
+            <div id="dietError" role="alert"></div>
+            <div id="dietConfirm"></div>
+            <a href="{{ url_for('main_bp.master_dietary_profiles') }}" hidden id="dietReload">Reload profiles</a>
+            <footer><button type="button" data-close>Cancel</button><button class="diet-primary" type="submit" id="dietSave">Save profile</button></footer>
+        </form>
+    </dialog>
+    {% endif %}
+</section>
+{% endblock %}
+{% block app_scripts %}
+{% if library.person %}
+<script type="application/json" id="dietaryLibraryData">{{ library|tojson }}</script>
+<script type="application/json" id="dietHealthPatterns">{{ health_patterns|tojson }}</script>
+<script src="{{ url_for('static', filename='js/dietary-profile-library.js', v=library_js) }}"></script>
+{% endif %}
+{% endblock %}

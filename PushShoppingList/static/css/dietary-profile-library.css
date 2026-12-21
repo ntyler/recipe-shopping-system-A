@@ -1,0 +1,130 @@
+.diet-library {
+    container: dietary / inline-size;
+    color: var(--app-text);
+    font-size: 15px;
+    line-height: 1.45;
+}
+.diet-library [hidden], .diet-library :is([role="alert"], [role="status"], #dietConfirm):empty { display: none; }
+.diet-library .master-data-header p, .diet-library form p { margin: 5px 0 0; color: var(--app-muted); font-size: 14px; }
+.diet-library .master-data-header strong { color: var(--app-text); }
+.diet-actions, .diet-tools, .diet-library form :is(header,footer) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+.diet-actions, .diet-library form footer { justify-content: end; }
+.diet-panel {
+    background: var(--app-surface);
+    border: 1px solid var(--app-border);
+    border-radius: 10px;
+    overflow: hidden;
+}
+.diet-library :is(.diet-panel, .diet-actions, form) :where(a,button,input:not([type=checkbox]),select) {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 38px;
+    margin: 0;
+    border-radius: 7px;
+    border: 1px solid var(--app-border-strong);
+    padding: 8px 12px;
+    background: var(--app-input-bg);
+    color: var(--app-text);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.35;
+}
+.diet-library :is(.diet-panel, .diet-actions, form) :is(a,button) {
+    width: auto;
+    font-weight: 650;
+    text-decoration: none;
+    cursor: pointer;
+}
+.diet-library :is(.diet-actions, form) button.diet-primary {
+    background: var(--app-primary);
+    border-color: var(--app-primary);
+    color: var(--app-on-primary, #071b12);
+}
+.diet-library :is(.diet-panel,.diet-actions,form) :is(a,button):hover {
+    background: var(--app-primary-soft);
+    border-color: var(--app-primary);
+    color: var(--app-primary-hover);
+}
+.diet-library :focus-visible { outline: 2px solid var(--app-primary); outline-offset: 2px; }
+.diet-tools { padding: 16px; }
+.diet-tools input { flex: 1 1 240px; max-width: 480px; }
+.diet-tools select { width: auto; }
+#dietCount { margin-left: auto; color: var(--app-muted); font-size: 14px; }
+#dietMessage { color: var(--app-primary-hover); padding: 0 16px 14px; }
+#dietEmpty { margin: 0; padding: 36px 16px; text-align: center; color: var(--app-muted); }
+.diet-panel table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.diet-panel :is(th,td) { padding: 14px 16px; border-top: 1px solid var(--app-border); text-align: left; overflow-wrap: anywhere; }
+.diet-panel thead th { background: var(--app-bg-soft); font-size: 14px; color: var(--app-muted); }
+.diet-library .diet-panel tbody th[scope=row] {
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--app-text);
+    background: transparent;
+}
+.diet-panel thead th:first-child { width: 25%; }
+.diet-panel thead th:nth-child(4) { width: 116px; }
+.diet-panel thead th:last-child { width: 190px; text-align: right; }
+.diet-panel summary { cursor: pointer; color: var(--app-primary-hover); font-weight: 600; }
+.diet-panel ul { padding-left: 20px; margin: 8px 0 0; }
+.diet-state { display: inline-flex; gap: 7px; align-items: center; font-size: 14px; color: var(--app-muted); }
+.diet-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.diet-state.is-active { color: var(--app-primary-hover); }
+.diet-panel .diet-actions button { min-height: 34px; padding: 6px 10px; }
+.diet-panel .diet-actions [data-action="remove"] { border-color: transparent; background: transparent; color: var(--app-muted); }
+.diet-library form button.diet-primary.diet-danger, .diet-panel .diet-actions [data-action="remove"]:hover {
+    border-color: var(--app-danger);
+    color: var(--app-danger);
+    background: var(--app-bg-soft);
+}
+.diet-library dialog {
+    width: min(530px, 94vw);
+    max-height: 90dvh;
+    box-sizing: border-box;
+    border: 1px solid var(--app-border-strong);
+    border-radius: 14px;
+    padding: 0;
+    background: var(--app-surface);
+    color: var(--app-text);
+}
+.diet-library dialog::backdrop { background: rgb(0 0 0 / 62%); backdrop-filter: blur(3px); }
+.diet-library form, .diet-library fieldset { display: grid; min-width: 0; margin: 0; gap: 16px; padding: 0; border: 0; }
+.diet-library form { padding: 20px; overflow-wrap: anywhere; }
+.diet-library form header { justify-content: space-between; }
+.diet-library h2 { font-size: 21px; margin: 0; }
+.diet-library label { display: grid; gap: 6px; min-width: 0; margin: 0; font-weight: 600; font-size: 14px; }
+.diet-library label :is(input:not([type=checkbox]),select) { width: 100%; font-weight: 400; }
+.diet-options { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+#dietRules { margin-top: 10px; max-height: 27dvh; overflow: auto; padding: 0 12px; border: 1px solid var(--app-border); border-radius: 8px; }
+#dietRules p { padding: 10px 0; }
+.diet-library .diet-check { display: flex; align-items: center; gap: 10px; padding: 9px 0; cursor: pointer; }
+.diet-check + .diet-check { border-top: 1px solid var(--app-border); }
+.diet-check input { width: 17px; height: 17px; margin: 0; flex: none; accent-color: var(--app-primary); }
+.diet-check small { display: block; font-size: 13px; color: var(--app-muted); font-weight: 400; }
+#dietError { color: var(--app-danger); }
+@container dietary (max-width: 850px) {
+    .diet-panel :is(table,tbody) { display: block; }
+    .diet-panel thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    .diet-panel tbody tr { display: grid; gap: 10px; padding: 16px; border-top: 1px solid var(--app-border); }
+    .diet-panel :is(th,td) { padding: 0; border: 0; }
+    .diet-panel td[data-label] { display: grid; grid-template-columns: 100px minmax(0,1fr); }
+    .diet-panel td[data-label]::before { content: attr(data-label); color: var(--app-muted); }
+    .diet-tools input { max-width: 100%; }
+    .diet-actions { justify-content: start; }
+}
+@media (max-width: 520px) {
+    .diet-options { grid-template-columns: 1fr; }
+}
+/* On narrow phones the fixed navigation wraps to two rows. */
+@media (max-width: 420px) {
+    .app-content.master-data-app-content:has(.diet-library) {
+        padding-bottom: 168px;
+        scroll-padding-bottom: 168px;
+    }
+}

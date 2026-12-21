@@ -189,7 +189,12 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         find("[data-fr=conditions]").hidden=health.hidden;
         find("[data-fr=review]").hidden=health.hidden;
         find("[data-fr=review]").disabled=!rules.length;
-        find("[data-fr=profiles]").disabled=health.hidden && draft.state().profiles.some(health.sensitive);
+        const manageProfiles=find("[data-fr=profiles]");
+        const editDraft=!find(".fd-assign").dataset.profileLibrary || model().count;
+        manageProfiles.disabled=editDraft && health.hidden && draft.state().profiles.some(health.sensitive);
+        manageProfiles.textContent=editDraft?"Edit profiles in draft":"Manage dietary profiles";
+        if (editDraft) manageProfiles.setAttribute("aria-haspopup","dialog");
+        else manageProfiles.removeAttribute("aria-haspopup");
         list.className="fd-list fr-list";
         const empty=filters.search || filters.type || filters.profile?"No matching rules. Clear filters to see more.":people?.combined?"No active rules. Switch to one person to add a rule.":
             {possible:"No suggestions to review.",linked:"No conditions linked. Choose Add reason on a rule to link one.",
@@ -675,7 +680,11 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         if (action==="library") {close();return health.choices.open();}
         if (action==="delete") return tool(b,"remove-rule",r.id);
         if (action==="review") return health.autoLink(null,null,"complete");
-        if (action==="profiles") return tool(b,"profiles");
+        if (action==="profiles") {
+            const url=find(".fd-assign").dataset.profileLibrary;
+            if (!url || model().count) return tool(b,"profiles");
+            return location.assign(url);
+        }
         if (action==="conditions") return health.manage();
         if (action==="privacy") return find("[data-hc=privacy]").click();
         if (action==="tab") tab=b.dataset.view;
