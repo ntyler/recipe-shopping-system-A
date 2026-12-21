@@ -2,8 +2,7 @@
     // Use the rendered navigation so only panels available to this user can be shown.
     // The main app still handles loading, focus, and subsequent navigation.
     (function showInitialSettings() {
-        if (!document.body.classList.contains("resolving-workspace")) return;
-        document.body.classList.remove("resolving-workspace");
+        if (document.body.hasAttribute("data-initial-home")) return;
         const workspace = document.querySelector("[data-settings-workspace]");
         const target = location.hash.slice(1);
         const buttons = [...workspace.querySelectorAll("[data-settings-nav-button]")];

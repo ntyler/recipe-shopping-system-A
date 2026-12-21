@@ -32733,8 +32733,23 @@ img[data-deferred-src] {
     margin-bottom: 24px;
 }
 
-.resolving-workspace [data-app-home-header],
-.resolving-workspace [data-app-home-dashboard],
+/* A fragment can point to a different workspace. Even a cached shell must wait
+   for navigation to initialize before showing the default Home view. */
+@media (scripting: enabled) {
+    html:not([data-app-shell-navigation-bound]) body[data-app-shell-mode="spa"]:not([data-initial-home], .account-action-token)
+    [data-app-content] > :is([data-app-home-header], [data-app-home-dashboard], #userAccountSection, #feedbackSupportSection) {
+        display: none !important;
+    }
+
+    html:not([data-app-shell-navigation-bound]) body[data-app-shell-mode="spa"]:not([data-initial-home])
+    [data-app-nav-action="home"].is-active {
+        background: transparent;
+        color: var(--app-text);
+        box-shadow: none;
+        transition: none;
+    }
+}
+
 .app-home-dashboard[hidden] {
     display: none !important;
 }

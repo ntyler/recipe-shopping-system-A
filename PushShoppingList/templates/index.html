@@ -9,9 +9,9 @@
 {# Process the one-time login confirmation before a calendar date reload. #}
 {% block app_body_start %}
     <script>
-        // Fragments aren't sent to the server. Hold Home until the Settings markup is parsed.
-        if (location.hash && location.hash !== "#appPageHeader") {
-            document.body.classList.add("resolving-workspace");
+        // Only paint the default dashboard immediately for a direct visit to Home.
+        if (!location.hash || location.hash === "#appPageHeader") {
+            document.body.dataset.initialHome = "";
         }
         (function syncAppLocalCalendarDate() {
             var cookieName = "ai_pantry_local_date";
