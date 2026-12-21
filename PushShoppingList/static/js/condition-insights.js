@@ -116,7 +116,7 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
         error:"Verification error",loading:"Checking sources…"};
     // Match the master library's food tooltip. Foods with the same guidance
     // can share a single explanation and source within this condition.
-    function foodTooltip(foods,status) {
+    function foodGroups(foods) {
         const groups=new Map();
         for (const rec of foods) {
             const key=JSON.stringify([rec.type,rec.explanation,rec.url]);
@@ -125,31 +125,34 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
             group.foods.push(rec.name);
             for (const term of rec.terms) group.terms.add(term);
         }
-        return [...groups.values()].map(({rec,foods,terms})=>[
-            type(rec.type)+" · "+foods.join(", "),status,[...terms].join(", "),rec.explanation,rec.url
-        ].filter(Boolean).join("\n")).join("\n\n") || status;
+        return [...groups.values()];
     }
     function sources(r,c) {
         const linked=facts(r).related.find(item=>item.c.id===c.id);
         const row=linked?linked.row:library.get(c.master_id || c.id);
         const l=linked?.l, match=l?.match, ai=l?.source==="ai" || match?.method==="ai";
-        const references=new Map(), explanations=new Set(), covered=new Set(), citedFoods=[];
+        const references=new Map(), explanations=new Set(), covered=new Set(), citedFoods=[], otherTypes=[];
         function result(state) {
             const label=ai?"AI suggestion · Unverified by sources":sourceLabels[state];
-            const tooltip=foodTooltip(citedFoods,state==="verified"?"Food and type verified":label);
-            return {state,label,ai,tooltip,references:[...references.values()],explanations:[...explanations],covered};
+            const context=foodGroups(otherTypes).map(group=>({...group,
+                note:`Unverified · Your rule uses ${titles[r.key]}. The library lists ${group.rec.type}.`}));
+            const tooltip=[...foodGroups(citedFoods),...context].map(({rec,foods,terms,note})=>[
+                type(rec.type)+" · "+foods.join(", "),note || (state==="verified"?"Food and type verified":label),
+                [...terms].join(", "),rec.explanation,rec.url
+            ].filter(Boolean).join("\n")).join("\n\n") || label;
+            return {state,label,ai,tooltip,context,references:[...references.values()],explanations:[...explanations],covered};
         }
         if (healthView.hidden || c.archived) return result("none");
         if (!ready) return result(catalogFailed?"error":"loading");
         if (!row || !r.label.trim() || !r.terms.length || qualified(r)) return result("none");
+        const validCitation=ref=>ref?.text && /^https:\/\//i.test(ref.url) && URL.canParse(ref.url);
         function collect(ref,reviewed) {
-            if (!ref?.text || !/^https:\/\//i.test(ref.url) || !URL.canParse(ref.url)) return false;
+            if (!validCitation(ref)) return;
             if (!references.has(ref.url)) references.set(ref.url,{url:ref.url,title:ref.title,publisher:ref.publisher,
                 dates:new Set(),passages:new Map()});
             const source=references.get(ref.url);
             if (reviewed) source.dates.add(reviewed);
             source.passages.set(JSON.stringify([ref.passage,ref.text]),ref);
-            return true;
         }
         // A saved AI or passage suggestion is context only, even with a quotation.
         if (ai || match?.method==="passage") {
@@ -162,20 +165,22 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
         const foods=linked?recommendations(row).filter(food=>parts.some(p=>
             p.library?.food_id===food.food_id && same(food,p.library))):
             candidates(r).filter(item=>item.row===row).map(item=>item.rec);
-        const matches=foods.filter(rec=>conditionRule(rec).key===r.key);
-        if (!matches.length) return result("none");
+        if (!foods.length) return result("none");
         if (failed || (details && details[row.id]?.version!==row.library_version)) return result("error");
         if (!details) return result("loading");
-        for (const rec of matches) {
+        for (const rec of foods) {
             const meta=metadata(row,rec);
-            if (!meta) continue;
-            const terms=conditionRule(rec).terms;
+            if (!meta?.citations?.some(validCitation)) continue;
+            const {key,terms}=conditionRule(rec);
             const matched=r.terms.filter(t=>terms.includes(t) || rec.name.toLowerCase()===t ||
                 parts.some(p=>p.method==="library" && p.library?.food_id===rec.food_id && p.term===t));
             if (!matched.length) continue;
-            let cited=false;
-            for (const ref of meta.citations || []) if (collect(ref,meta.reviewed)) cited=true;
-            if (!cited) continue;
+            // A different published action explains the food match but cannot support this rule.
+            if (key!==r.key) {
+                otherTypes.push(rec);
+                continue;
+            }
+            for (const ref of meta.citations) collect(ref,meta.reviewed);
             citedFoods.push(rec);
             if (rec.explanation) explanations.add(rec.explanation);
             for (const term of matched) covered.add(term);
@@ -184,16 +189,18 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
         return result(covered.size===r.terms.length && (!linked || linked.verified)?"verified":"partial");
     }
     function sourceContent(c,info) {
-        const {state,label,references,explanations,covered}=info;
+        const {state,label,references,explanations,covered,context}=info;
         const messages={
             loading:"Loading supporting passages…",
             error:"Couldn’t check the current source records. Refresh the library and try again.",
-            none:"No verified supporting evidence is currently available for this food restriction and health condition.",
+            none:context.length?"":"No verified supporting evidence is currently available for this food restriction and health condition.",
             partial:"Only part of this association is supported. Review the matching ingredients and rule type."
         };
         return `<div class="fr-source-title"><strong>${esc(c.name)}</strong>
             <span data-source-state="${state}" role="status">${esc(label)}</span></div>
             ${messages[state]?`<p>${messages[state]}</p>`:""}
+            ${context.map(({rec,foods,note})=>`<h4>Library guidance · ${names(foods)}</h4><p>${esc(note)}</p>
+                <p>${esc(rec.explanation)}</p>${link(rec.url,"Open library source")}`).join("")}
             ${covered.size?`<h4>Relevant ingredients</h4><p>${names([...covered])}</p>`:""}
             ${explanations.length?`<h4>Why this rule is suggested</h4>${explanations.map(t=>`<p>${esc(t)}</p>`).join("")}`:""}
             ${references.length?`<h4>${state==="none"?"Saved references · Unverified":"Supporting references"} (${references.length})</h4>`:""}

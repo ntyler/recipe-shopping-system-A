@@ -100,10 +100,11 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     },{signal});
     const bookIcon=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14"/></svg>`;
     const bookLabel=(c,info)=>"Show supporting evidence for "+c.name+" · "+info.label;
+    const bookTitle=(c,info)=>info.tooltip===info.label?bookLabel(c,info):info.tooltip;
     function book(c,info,inline) {
         const label=attr(bookLabel(c,info));
         return `<button type="button" class="fr-book" data-fr="source" data-condition="${attr(c.id)}"
-            data-source-state="${info.state}" title="${label}" aria-label="${label}"
+            data-source-state="${info.state}" title="${attr(bookTitle(c,info))}" aria-label="${label}"
             ${inline?'aria-expanded="false"':'aria-haspopup="dialog"'}>${bookIcon}</button>`;
     }
     function why(r) {
@@ -412,8 +413,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             if (!c) continue;
             const info=insights.sources(r,c);
             b.dataset.sourceState=info.state;
-            b.title=bookLabel(c,info);
-            b.setAttribute("aria-label",b.title);
+            b.title=bookTitle(c,info);
+            b.setAttribute("aria-label",bookLabel(c,info));
             const name=b.parentElement.querySelector(".fr-linked,[data-reason-choice][title]");
             if (name) name.title=info.tooltip;
             const label=b.parentElement.querySelector("[data-source-label]");
