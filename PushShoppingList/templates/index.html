@@ -6,38 +6,24 @@
 {% set app_search_id = "appGlobalSearch" %}
 {% set app_body_class = "account-action-token" if password_reset_token|default("") or two_factor_recovery_token|default("") or account_delete_token|default("") else "" %}
 
-{# Process the one-time login confirmation before a calendar date reload. #}
+{# Update the calendar cookie before any requests for date-dependent content. #}
 {% block app_body_start %}
     <script>
         // Only paint the default dashboard immediately for a direct visit to Home.
         if ((!location.hash && !document.body.dataset.familyEntry) || location.hash === "#appPageHeader") {
             document.body.dataset.initialHome = "";
         }
-        (function syncAppLocalCalendarDate() {
+        window.syncAppLocalCalendarDate = function () {
             var cookieName = "ai_pantry_local_date";
             var now = new Date();
             var pad = function (value) { return String(value).padStart(2, "0"); };
-            var localDate = now.getFullYear()
-                + "-" + pad(now.getMonth() + 1)
-                + "-" + pad(now.getDate());
-            var readCookie = function (name) {
-                var prefix = name + "=";
-                var cookie = document.cookie.split("; ").find(function (item) {
-                    return item.indexOf(prefix) === 0;
-                });
-                return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : "";
-            };
-
-            if (readCookie(cookieName) === localDate) {
-                return;
+            var localDate = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate());
+            if (!document.cookie.split("; ").includes(cookieName + "=" + localDate)) {
+                document.cookie = cookieName + "=" + localDate + "; Path=/; Max-Age=31536000; SameSite=Lax";
             }
-
-            document.cookie = cookieName + "=" + encodeURIComponent(localDate)
-                + "; Path=/; Max-Age=31536000; SameSite=Lax";
-            if (readCookie(cookieName) === localDate) {
-                window.location.reload();
-            }
-        }());
+            return localDate;
+        };
+        window.syncAppLocalCalendarDate();
     </script>
 {% endblock %}
 
@@ -45,11 +31,6 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-recipes.css', v=mobile_recipes_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-cookbooks.css', v=mobile_cookbooks_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/family-members.css', v=family_members_css_version) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/rules-editor.css', v=rules_editor_css_version) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-organizer.css', v=dietary_organizer_css_version) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-dashboard.css', v=dietary_dashboard_css_version) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/health-conditions.css', v=health_conditions_css_version) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/rule-workspace.css', v=rule_workspace_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/menu_builder.css', v=menu_builder_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/extraction_overlay_old.css') }}">
 {% endblock %}
@@ -78,7 +59,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
             <p>Let's get cooking.<span class="home-desktop-only"> Here's what's happening in your kitchen.</span></p>
             {% if current_user %}<button type="button" class="rd-shortcut" data-discover>✦ Discover recipes with AI</button>{% endif %}
         </div>
-        <div class="app-home-hero-media" aria-hidden="true"></div>
+        <div class="app-home-hero-media" aria-hidden="true" style="background-image: url('{{ url_for('static', filename='images/ai-pantry-home-banner-v4.png') }}')"></div>
         <button class="home-mobile-only home-fold-all" type="button" data-home-fold-all aria-expanded="true">
             <span>Collapse all</span> {{ shell.svg_icon("chevron-up") }}
         </button>
@@ -275,103 +256,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
                 {% endif %}
             </section>
 
-            {% set has_today = home_meal_plan.slots and home_meal_plan.slots[0].date == home_today %}
-            <section class="app-home-panel app-home-meal-preview{% if home_meal_plan.slots %} has-meals{% endif %}" aria-label="Upcoming meal plan" data-home-section="meals">
-                <div class="app-home-panel-header">
-                    <h2 data-mobile-label="Today's Meal Plan">Upcoming Meal Plan</h2>
-                    <a href="#mealPlannerPage" data-mobile-label="View all"
-                       data-app-nav-link
-                       data-app-nav-action="app-page"
-                       data-app-page-target="mealPlannerPage"
-                       data-app-nav-target="mealPlannerPage">View planner</a>
-                </div>
-                {% if home_meal_plan.slots %}
-                    <div class="app-home-meal-list-wrap{% if not has_today %} home-desktop-only{% endif %}">
-                        <ul class="app-home-meal-list">
-                            {% for slot in home_meal_plan.slots %}
-                                <li class="app-home-meal-slot"
-                                    {% if slot.date != home_today %}data-home-future{% endif %}
-                                    role="link"
-                                    tabindex="0"
-                                    aria-label="Open {{ slot.meal_type_label }} for {{ slot.day_label }}, {{ slot.date_label }} in Meal Planner"
-                                    onclick="return openHomeMealPlanSlot(this, event)"
-                                    onkeydown="return handleHomeMealPlanSlotKeydown(this, event)">
-                                    <div class="app-home-meal-slot-heading">
-                                        <time class="app-home-meal-day" datetime="{{ slot.date }}">
-                                            <span class="app-home-meal-day-primary">{{ slot.day_label }}</span>
-                                            <span class="app-home-meal-date-exact">{{ slot.date_label }}</span>
-                                        </time>
-                                        <span class="app-home-meal-type">{{ slot.meal_type_label }}</span>
-                                    </div>
-                                    <div class="app-home-meal-recipes">
-                                        {% for meal in slot.meals %}
-                                            <div class="app-home-meal-recipe">
-                                                <a class="app-home-meal-name-link"
-                                                   {% if meal.edit_url %}href="{{ meal.edit_url }}" onclick="return openRecipeEditPageFromMenu(this, event)"{% endif %}
-                                                   data-recipe-url="{{ meal.recipe_url }}">
-                                                    <strong class="app-home-meal-name">{{ meal.recipe_name }}</strong>
-                                                    {% if meal.planned_servings %}
-                                                        <small class="home-mobile-only">{{ '%g' | format(meal.planned_servings | float) }} {{ 'serving' if meal.planned_servings == 1 else 'servings' }}</small>
-                                                    {% endif %}
-                                                </a>
-                                                {% if meal.edit_url %}
-                                                <a class="app-home-meal-thumb-link"
-                                                   href="{{ meal.edit_url }}"
-                                                   aria-label="Edit recipe: {{ meal.recipe_name }}"
-                                                   onkeydown="return handleHomeMealThumbnailKeydown(this, event)">
-                                                {% endif %}
-                                                <span class="app-home-meal-thumb" aria-hidden="true">
-                                                    {% if meal.cover_image and meal.cover_image.src %}
-                                                        <img src="{{ meal.cover_image.thumb_url or meal.cover_image.card_url or meal.cover_image.src }}"
-                                                             alt=""
-                                                             loading="lazy"
-                                                             decoding="async">
-                                                    {% endif %}
-                                                </span>
-                                                {% if meal.edit_url %}</a>{% endif %}
-                                            </div>
-                                        {% endfor %}
-                                        {% if slot.remaining_count %}
-                                            <a class="app-home-meal-more"
-                                               href="#mealPlannerPage"
-                                               data-app-nav-link
-                                               data-app-nav-action="app-page"
-                                               data-app-page-target="mealPlannerPage"
-                                               data-app-nav-target="mealPlannerPage">+{{ slot.remaining_count }} more</a>
-                                        {% endif %}
-                                    </div>
-                                </li>
-                            {% endfor %}
-                        </ul>
-                        {% if home_meal_plan.hidden_meal_count %}
-                            <a class="app-home-meal-overflow"
-                               href="#mealPlannerPage"
-                               data-app-nav-link
-                               data-app-nav-action="app-page"
-                               data-app-page-target="mealPlannerPage"
-                               data-app-nav-target="mealPlannerPage">+{{ home_meal_plan.hidden_meal_count }} more planned recipe{% if home_meal_plan.hidden_meal_count != 1 %}s{% endif %}</a>
-                        {% endif %}
-                    </div>
-                    <a class="app-home-meal-footer-action"
-                       href="#mealPlannerPage"
-                       data-app-nav-link
-                       data-app-nav-action="app-page"
-                       data-app-page-target="mealPlannerPage"
-                       data-app-nav-target="mealPlannerPage">View full meal plan <span aria-hidden="true">&rarr;</span></a>
-                {% else %}
-                    <div class="app-home-empty-state app-home-empty-state-centered home-desktop-only">
-                        <strong>No meals planned for this week.</strong>
-                        <span>Open Meal Planner to add recipes to breakfast, lunch, dinner, or snacks.</span>
-                        <button type="button" onclick="return openMealPlannerPageAndDialog()">Add a meal</button>
-                    </div>
-                {% endif %}
-                <div class="home-mobile-only home-plan-action">
-                    {% if not has_today %}<span>No meals planned for today.</span>{% endif %}
-                    <button type="button" onclick="return openMealPlannerPageAndDialog()">
-                        {{ shell.svg_icon("plus") }} {{ 'Add meal' if has_today else 'Plan a meal' }}
-                    </button>
-                </div>
-            </section>
+            {% include "sections/home_meals.html" %}
         </div>
 
         <div class="app-home-secondary-grid">
@@ -484,6 +369,12 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}" defer></script>
 <script src="{{ url_for('static', filename='js/family-members.js', v=family_members_js_version) }}" defer></script>
 <script src="{{ url_for('static', filename='js/edit-history.js', v=edit_history_js_version) }}"></script>
+<template id="rulesWorkspaceAssets">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/rules-editor.css', v=rules_editor_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-organizer.css', v=dietary_organizer_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-dashboard.css', v=dietary_dashboard_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/health-conditions.css', v=health_conditions_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/rule-workspace.css', v=rule_workspace_css_version) }}">
 <script src="{{ url_for('static', filename='js/dietary-conflicts.js', v=dietary_conflicts_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/dietary-profile-match.js', v=dietary_profile_match_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/dietary-guide.js', v=dietary_guide_js_version) }}"></script>
@@ -500,7 +391,8 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 <script src="{{ url_for('static', filename='js/rule-workspace.js', v=rule_workspace_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/dietary-dashboard.js', v=dietary_dashboard_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/rules-editor.js', v=rules_editor_js_version) }}"></script>
+</template>
 <script id="supportPublicConfig" type="application/json">{{ support_public_config|tojson }}</script>
 <script id="firebaseWebConfig" type="application/json">{{ firebase_web_config|tojson }}</script>
-<script type="module" src="{{ url_for('static', filename='js/firebase-auth.js', v=firebase_auth_js_version) }}"></script>
+<script type="module" async src="{{ url_for('static', filename='js/firebase-auth.js', v=firebase_auth_js_version) }}"></script>
 {% endblock %}

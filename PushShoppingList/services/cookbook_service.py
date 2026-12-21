@@ -1987,6 +1987,7 @@ def build_cookbook_recipe_index():
     return {
         "assignments": assignments,
         "records_by_key": records_by_key,
+        "cookbooks": payload.get("cookbooks", []),
     }
 
 

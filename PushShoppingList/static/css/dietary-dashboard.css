@@ -530,6 +530,10 @@
     #rulesCard .dp-private .fd-table :is(button[data-assign],textarea,select) { padding-inline: 4px; font-size: 13px; }
 }
 @container (max-width: 510px) {
+    /* Keep newly focused draft fields above the fixed phone navigation. */
+    #rulesCard .dp-private .fd-table tr[data-pinned] :is(button[data-assign],textarea,select) {
+        scroll-margin-block-end: calc(84px + env(safe-area-inset-bottom));
+    }
     #rulesCard .fd-table [data-pinned] td[data-column=profile] { position: relative; }
     #rulesCard .fd-table .fd-new { position: absolute; top: -1px; left: 96px; padding-block: 0; }
     #rulesCard .fd-table table, #rulesCard .fd-table tbody, #rulesCard .fd-table .fd-extra { display: block; }

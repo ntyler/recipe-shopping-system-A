@@ -1,0 +1,105 @@
+"""Regression checks for public bundle delivery and the private, lazy planner."""
+import gzip
+import json
+from pathlib import Path
+
+from flask import url_for
+
+from PushShoppingList.routes import main_routes
+from PushShoppingList.services import job_service
+from PushShoppingList.services.static_asset_service import warm_startup_resources
+from test_ingredient_image_lightbox import run_browser
+from test_mobile_recipes import recipe_client, rules_app
+
+
+def test_static_variants_and_browser_cache(rules_app, recipe_client):
+    warm_startup_resources(rules_app)
+    with rules_app.test_request_context():
+        url = url_for("static", filename="css/app.css", v="parent-bundle")
+    assert "parent-bundle" not in url
+    plain = recipe_client.get(url)
+    zipped = recipe_client.get(url, headers={"Accept-Encoding": "br, gzip"})
+    assert zipped.status_code == plain.status_code == 200
+    assert gzip.decompress(zipped.data) == plain.data
+    assert len(zipped.data) < len(plain.data) * .3
+    assert zipped.content_length == len(zipped.data)
+    assert zipped.headers["Content-Encoding"] == "gzip"
+    assert zipped.mimetype == "text/css"
+    assert zipped.get_etag() != plain.get_etag()
+    for response in (plain, zipped):
+        assert "Accept-Encoding" in response.vary
+        assert "Cookie" not in response.vary
+        assert response.cache_control.public and response.cache_control.immutable
+        assert "Set-Cookie" not in response.headers
+    head = recipe_client.head(url, headers={"Accept-Encoding": "gzip"})
+    assert not head.data and head.content_length == zipped.content_length
+    assert head.headers["Content-Encoding"] == "gzip"
+    conditional = {"If-None-Match": zipped.headers["ETag"], "Accept-Encoding": "gzip"}
+    cached = recipe_client.get(url, headers=conditional)
+    assert cached.status_code == 304 and "Accept-Encoding" in cached.vary
+    assert recipe_client.get(url, headers={**conditional, "Accept-Encoding": "gzip;q=0"}).status_code == 200
+    partial = recipe_client.get(url, headers={"Range": "bytes=0-19", "Accept-Encoding": "gzip"})
+    assert partial.status_code == 206 and partial.data == plain.data[:20]
+    assert "Content-Encoding" not in partial.headers
+    plain.close()
+
+
+def test_only_current_asset_urls_are_immutable(rules_app, tmp_path, monkeypatch):
+    monkeypatch.setattr(rules_app, "static_folder", str(tmp_path))
+    path = tmp_path / "js" / "demo.js"
+    path.parent.mkdir()
+    path.write_bytes(b"a" * 2000)
+    client = rules_app.test_client()
+    headers = {"Accept-Encoding": "gzip"}
+    with rules_app.test_request_context():
+        old = url_for("static", filename="js/demo.js")
+        assert gzip.decompress(client.get(old, headers=headers).data) == path.read_bytes()
+        path.write_bytes(b"b" * 2100)
+        new = url_for("static", filename="js/demo.js")
+    assert new != old
+    for url in (old, new, "/static/js/demo.js"):
+        result = client.get(url, headers=headers)
+        assert bool(result.cache_control.immutable) == (url == new)
+        assert gzip.decompress(result.data) == path.read_bytes()
+    assert client.get("/static/js/missing.js").status_code == 404
+
+
+def test_home_loads_only_preview_and_planner_is_private(rules_app, recipe_client, monkeypatch, tmp_path):
+    monkeypatch.setattr(job_service, "JOBS_DB_PATH", tmp_path / "jobs.sqlite3")
+    calls = []
+    original = main_routes.meal_plan_recipe_option_rows
+
+    def record(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(main_routes, "meal_plan_recipe_option_rows", record)
+    recipe_client.set_cookie("ai_pantry_local_date", "2026-07-09")
+    home = recipe_client.get("/", headers={"Accept-Encoding": "gzip"})
+    assert home.cache_control.no_store and home.cache_control.private
+    html = gzip.decompress(home.data)
+    assert b'data-calendar-date="2026-07-09"' in html
+    assert b'id="mealPlannerRecipe"' not in html
+    calendar = html.split(b"window.syncAppLocalCalendarDate =", 1)[1].split(b"</script>", 1)[0]
+    assert b'window.location.reload();' not in calendar
+    endpoint = "/api/meal-plan/workspace"
+    preview = recipe_client.get(endpoint + "?preview=1")
+    assert b'data-calendar-date="2026-07-09"' in preview.data
+    assert b'id="mealPlannerPage"' not in preview.data
+    assert not calls
+    planner = recipe_client.get(endpoint + "?meal_week=2026-07-12")
+    assert planner.cache_control.no_store and planner.cache_control.private
+    assert b'id="mealPlannerRecipe"' in planner.data and b"dish12" in planner.data
+    assert b"app-shell-body" not in planner.data and len(calls) == 1
+    assert recipe_client.get(endpoint + "?viewer_user_id=user-b").status_code == 403
+    assert rules_app.test_client().get(endpoint).status_code in (401, 403, 302)
+
+
+def test_calendar_rollover_without_navigation(rules_app, recipe_client, monkeypatch, tmp_path):
+    monkeypatch.setattr(job_service, "JOBS_DB_PATH", tmp_path / "jobs.sqlite3")
+    cookie = recipe_client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    scenario = Path(__file__).with_name("browser") / "startup_calendar.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(scenario.resolve()))})", {
+        "name": cookie.key, "value": cookie.value,
+    })
+    assert result["errors"] == []

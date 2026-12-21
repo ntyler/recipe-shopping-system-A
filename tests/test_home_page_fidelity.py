@@ -541,7 +541,7 @@ def test_home_banner_image_asset_exists():
 
 
 def test_home_dashboard_uses_common_grid_and_stronger_sidebar_collapse():
-    template = read_text("PushShoppingList/templates/index.html")
+    template = read_text("PushShoppingList/templates/index.html") + read_text("PushShoppingList/templates/sections/home_meals.html")
     css = read_text("PushShoppingList/static/css/app.css")
 
     assert template.count("app-home-empty-state app-home-empty-state-centered") == 2

@@ -108,7 +108,9 @@ def run_waitress_server():
 
 if __name__ == "__main__":
     from PushShoppingList.services.health_reference_monitor import start_monitor
+    from PushShoppingList.services.static_asset_service import warm_startup_resources
 
+    warm_startup_resources(app)
     start_monitor()
     server = os.getenv("SHOPPING_APP_SERVER", "waitress").strip().lower()
 

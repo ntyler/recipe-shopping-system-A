@@ -337,8 +337,8 @@ def lightweight_cookbook_view():
 
 def shared_page_context(active_public_user=None):
     active_public_user = active_public_user or current_public_user()
-    admin_support_notices = support_access_notices_for_user(active_public_user, limit=2)
     admin_support_history = support_access_notices_for_user(active_public_user, limit=None)
+    admin_support_notices = admin_support_history[:2]
     openai_usage_dashboard = openai_usage_dashboard_for_user(active_public_user)
     chatgpt_force_refresh = bool(session.pop("chatgpt_model_force_refresh", False))
     chatgpt_show_advanced = bool(session.get("chatgpt_model_show_advanced", False))
@@ -885,6 +885,84 @@ def meal_plan_recipe_option_rows(recipe_urls, recipe_ingredient_data=None):
     return options
 
 
+def meal_workspace_context(local_calendar_date, requested_meal_week, *, include_planner,
+                           recipe_urls, recipe_ingredient_data, cookbook_assignments, recipe_preview_rows=()):
+    """Home needs its preview, but only the planner needs the full recipe picker."""
+    meal_plan = meal_plan_for_week(
+        requested_meal_week,
+        reference_date=local_calendar_date,
+    ) if include_planner else None
+    home_meal_plan = meal_plan_home_preview(reference_date=local_calendar_date)
+    home_preview_meals = [
+        meal
+        for slot in home_meal_plan["slots"]
+        for meal in slot["meals"]
+    ]
+    recipe_options = meal_plan_recipe_option_rows(
+        recipe_urls,
+        recipe_ingredient_data=recipe_ingredient_data,
+    ) if include_planner else []
+    meals = [*meal_plan["meals"], *home_preview_meals] if meal_plan else home_preview_meals
+    planned_recipe_keys = {
+        normalize_recipe_url_key(meal.get("recipe_url"))
+        for meal in meals
+        if normalize_recipe_url_key(meal.get("recipe_url"))
+    }
+    preview_recipe_keys = {
+        normalize_recipe_url_key(recipe.get("url"))
+        for recipe in recipe_preview_rows
+        if normalize_recipe_url_key(recipe.get("url"))
+    }
+    missing_planned_recipe_keys = planned_recipe_keys - preview_recipe_keys
+    planned_recipe_rows = [
+        recipe
+        for recipe in recipe_urls
+        if normalize_recipe_url_key(recipe.get("url")) in missing_planned_recipe_keys
+    ]
+    planned_preview_rows = (
+        recipe_url_log_rows(
+            planned_recipe_rows,
+            cookbook_assignments,
+            image_variants=("card", "thumb"),
+            recipe_ingredient_data=recipe_ingredient_data,
+        )
+        if planned_recipe_rows
+        else []
+    )
+    recipe_preview_by_key = {
+        normalize_recipe_url_key(recipe.get("url")): recipe
+        for recipe in [*recipe_preview_rows, *planned_preview_rows]
+        if normalize_recipe_url_key(recipe.get("url"))
+    }
+    for meal in meals:
+        preview = recipe_preview_by_key.get(normalize_recipe_url_key(meal["recipe_url"]), {})
+        meal["cover_image"] = preview.get("cover_image") or {}
+        linked_recipe_url = str(preview.get("url") or "").strip()
+        meal["edit_url"] = recipe_edit_page_url(linked_recipe_url)
+
+    return {
+        "home_today": local_calendar_date.isoformat(),
+        "meal_plan": meal_plan,
+        "home_meal_plan": home_meal_plan,
+        "meal_plan_recipe_options": recipe_options,
+    }
+
+
+@main_bp.get("/api/meal-plan/workspace")
+def meal_workspace_route():
+    if not current_public_user() and not is_guest_session():
+        return jsonify({"ok": False, "error": "Sign in to view your plan."}), 403
+    validate_master_data_viewer_scope()
+    preview_only = request.args.get("preview") == "1"
+    context = meal_workspace_context(
+        request_local_calendar_date(), request.args.get("meal_week", ""),
+        include_planner=not preview_only, recipe_urls=recipe_url_rows(),
+        recipe_ingredient_data=load_recipe_ingredients(),
+        cookbook_assignments=cookbook_recipe_index().get("assignments", {}),
+    )
+    return render_template("sections/meal_workspace_update.html", **context, planner_only=True)
+
+
 def shell_context(active_public_user=None):
     items = load_items()
     recipe_urls = recipe_url_rows()
@@ -915,63 +993,16 @@ def shell_context(active_public_user=None):
     cookbook_view_data = {"cookbooks": [
         {"id": book["id"], "name": book["name"], "is_unclassified": is_unclassified_cookbook(book),
          "recipe_count": len(book["recipes"]), "recipes": []}
-        for book in load_cookbooks()["cookbooks"]
+        for book in recipe_cookbook_index["cookbooks"]
     ]}
     store_settings = load_store_settings()
     pantry_items = pantry_items_for_view()
-    local_calendar_date = request_local_calendar_date()
     requested_meal_week = str(request.args.get("meal_week") or "").strip()
-    meal_plan = meal_plan_for_week(
-        requested_meal_week,
-        reference_date=local_calendar_date,
+    meal_context = meal_workspace_context(
+        request_local_calendar_date(), requested_meal_week, include_planner=bool(requested_meal_week),
+        recipe_urls=recipe_urls, recipe_ingredient_data=recipe_ingredient_data,
+        cookbook_assignments=cookbook_assignments, recipe_preview_rows=recipe_preview_rows,
     )
-    home_meal_plan = meal_plan_home_preview(reference_date=local_calendar_date)
-    home_preview_meals = [
-        meal
-        for slot in home_meal_plan["slots"]
-        for meal in slot["meals"]
-    ]
-    recipe_options = meal_plan_recipe_option_rows(
-        recipe_urls,
-        recipe_ingredient_data=recipe_ingredient_data,
-    )
-    planned_recipe_keys = {
-        normalize_recipe_url_key(meal.get("recipe_url"))
-        for meal in [*meal_plan["meals"], *home_preview_meals]
-        if normalize_recipe_url_key(meal.get("recipe_url"))
-    }
-    preview_recipe_keys = {
-        normalize_recipe_url_key(recipe.get("url"))
-        for recipe in recipe_preview_rows
-        if normalize_recipe_url_key(recipe.get("url"))
-    }
-    missing_planned_recipe_keys = planned_recipe_keys - preview_recipe_keys
-    planned_recipe_rows = [
-        recipe
-        for recipe in recipe_urls
-        if normalize_recipe_url_key(recipe.get("url")) in missing_planned_recipe_keys
-    ]
-    planned_preview_rows = (
-        recipe_url_log_rows(
-            planned_recipe_rows,
-            cookbook_assignments,
-            image_variants=("card", "thumb"),
-            recipe_ingredient_data=recipe_ingredient_data,
-        )
-        if planned_recipe_rows
-        else []
-    )
-    recipe_preview_by_key = {
-        normalize_recipe_url_key(recipe.get("url")): recipe
-        for recipe in [*recipe_preview_rows, *planned_preview_rows]
-        if normalize_recipe_url_key(recipe.get("url"))
-    }
-    for meal in [*meal_plan["meals"], *home_preview_meals]:
-        preview = recipe_preview_by_key.get(normalize_recipe_url_key(meal["recipe_url"]), {})
-        meal["cover_image"] = preview.get("cover_image") or {}
-        linked_recipe_url = str(preview.get("url") or "").strip()
-        meal["edit_url"] = recipe_edit_page_url(linked_recipe_url)
-
     pantry_running_low = [
         item
         for item in pantry_items
@@ -1002,15 +1033,9 @@ def shell_context(active_public_user=None):
     actor_guest_session_id = str(active_guest_session_id() or "").strip()
     home_recent_imports = []
     if actor_user_id or actor_guest_session_id:
+        existing_urls = [row["url"] for row in recipe_urls if isinstance(row, dict) and row.get("url")]
         home_recent_imports = home_recent_import_rows([
-            job_for_client(
-                job,
-                existing_recipe_urls=[
-                    recipe.get("url")
-                    for recipe in recipe_urls
-                    if isinstance(recipe, dict) and recipe.get("url")
-                ],
-            )
+            job_for_client(job, existing_recipe_urls=existing_urls)
             for job in recent_jobs(
                 user_id=actor_user_id,
                 guest_session_id=actor_guest_session_id,
@@ -1050,16 +1075,13 @@ def shell_context(active_public_user=None):
         "pantry_preview_items": pantry_items[:5],
         "pantry_use_soon_items": pantry_expiring_soon[:5],
         "pantry_alerts": pantry_alerts,
-        "home_today": local_calendar_date.isoformat(),
+        **meal_context,
         "pantry_summary": {
             "total": len(pantry_items),
             "running_low": len(pantry_running_low),
             "expiring_soon": len(pantry_expiring_soon),
             "out_of_stock": len(pantry_out_of_stock),
         },
-        "meal_plan": meal_plan,
-        "home_meal_plan": home_meal_plan,
-        "meal_plan_recipe_options": recipe_options,
         "initial_app_page": "mealPlannerPage" if requested_meal_week else "",
         "settings_legal_documents": [
             (endpoint, get_legal_document(slug)) for slug, endpoint in LEGAL_PAGE_ENDPOINTS.items()

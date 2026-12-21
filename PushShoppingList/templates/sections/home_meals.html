@@ -1,0 +1,98 @@
+{% import "includes/app_shell_macros.html" as shell %}
+{% set has_today = home_meal_plan.slots and home_meal_plan.slots[0].date == home_today %}
+<section class="app-home-panel app-home-meal-preview{% if home_meal_plan.slots %} has-meals{% endif %}" aria-label="Upcoming meal plan" data-home-section="meals" data-calendar-date="{{ home_today }}">
+    <div class="app-home-panel-header">
+        <h2 data-mobile-label="Today's Meal Plan">Upcoming Meal Plan</h2>
+        <a href="#mealPlannerPage" data-mobile-label="View all"
+           data-app-nav-link
+           data-app-nav-action="app-page"
+           data-app-page-target="mealPlannerPage"
+           data-app-nav-target="mealPlannerPage">View planner</a>
+    </div>
+    {% if home_meal_plan.slots %}
+        <div class="app-home-meal-list-wrap{% if not has_today %} home-desktop-only{% endif %}">
+            <ul class="app-home-meal-list">
+                {% for slot in home_meal_plan.slots %}
+                    <li class="app-home-meal-slot"
+                        {% if slot.date != home_today %}data-home-future{% endif %}
+                        role="link"
+                        tabindex="0"
+                        aria-label="Open {{ slot.meal_type_label }} for {{ slot.day_label }}, {{ slot.date_label }} in Meal Planner"
+                        onclick="return openHomeMealPlanSlot(this, event)"
+                        onkeydown="return handleHomeMealPlanSlotKeydown(this, event)">
+                        <div class="app-home-meal-slot-heading">
+                            <time class="app-home-meal-day" datetime="{{ slot.date }}">
+                                <span class="app-home-meal-day-primary">{{ slot.day_label }}</span>
+                                <span class="app-home-meal-date-exact">{{ slot.date_label }}</span>
+                            </time>
+                            <span class="app-home-meal-type">{{ slot.meal_type_label }}</span>
+                        </div>
+                        <div class="app-home-meal-recipes">
+                            {% for meal in slot.meals %}
+                                <div class="app-home-meal-recipe">
+                                    <a class="app-home-meal-name-link"
+                                       {% if meal.edit_url %}href="{{ meal.edit_url }}" onclick="return openRecipeEditPageFromMenu(this, event)"{% endif %}
+                                       data-recipe-url="{{ meal.recipe_url }}">
+                                        <strong class="app-home-meal-name">{{ meal.recipe_name }}</strong>
+                                        {% if meal.planned_servings %}
+                                            <small class="home-mobile-only">{{ '%g' | format(meal.planned_servings | float) }} {{ 'serving' if meal.planned_servings == 1 else 'servings' }}</small>
+                                        {% endif %}
+                                    </a>
+                                    {% if meal.edit_url %}
+                                    <a class="app-home-meal-thumb-link"
+                                       href="{{ meal.edit_url }}"
+                                       aria-label="Edit recipe: {{ meal.recipe_name }}"
+                                       onkeydown="return handleHomeMealThumbnailKeydown(this, event)">
+                                    {% endif %}
+                                    <span class="app-home-meal-thumb" aria-hidden="true">
+                                        {% if meal.cover_image and meal.cover_image.src %}
+                                            <img src="{{ meal.cover_image.thumb_url or meal.cover_image.card_url or meal.cover_image.src }}"
+                                                 alt=""
+                                                 loading="lazy"
+                                                 decoding="async">
+                                        {% endif %}
+                                    </span>
+                                    {% if meal.edit_url %}</a>{% endif %}
+                                </div>
+                            {% endfor %}
+                            {% if slot.remaining_count %}
+                                <a class="app-home-meal-more"
+                                   href="#mealPlannerPage"
+                                   data-app-nav-link
+                                   data-app-nav-action="app-page"
+                                   data-app-page-target="mealPlannerPage"
+                                   data-app-nav-target="mealPlannerPage">+{{ slot.remaining_count }} more</a>
+                            {% endif %}
+                        </div>
+                    </li>
+                {% endfor %}
+            </ul>
+            {% if home_meal_plan.hidden_meal_count %}
+                <a class="app-home-meal-overflow"
+                   href="#mealPlannerPage"
+                   data-app-nav-link
+                   data-app-nav-action="app-page"
+                   data-app-page-target="mealPlannerPage"
+                   data-app-nav-target="mealPlannerPage">+{{ home_meal_plan.hidden_meal_count }} more planned recipe{% if home_meal_plan.hidden_meal_count != 1 %}s{% endif %}</a>
+            {% endif %}
+        </div>
+        <a class="app-home-meal-footer-action"
+           href="#mealPlannerPage"
+           data-app-nav-link
+           data-app-nav-action="app-page"
+           data-app-page-target="mealPlannerPage"
+           data-app-nav-target="mealPlannerPage">View full meal plan <span aria-hidden="true">&rarr;</span></a>
+    {% else %}
+        <div class="app-home-empty-state app-home-empty-state-centered home-desktop-only">
+            <strong>No meals planned for this week.</strong>
+            <span>Open Meal Planner to add recipes to breakfast, lunch, dinner, or snacks.</span>
+            <button type="button" onclick="return openMealPlannerPageAndDialog()">Add a meal</button>
+        </div>
+    {% endif %}
+    <div class="home-mobile-only home-plan-action">
+        {% if not has_today %}<span>No meals planned for today.</span>{% endif %}
+        <button type="button" onclick="return openMealPlannerPageAndDialog()">
+            {{ shell.svg_icon("plus") }} {{ 'Add meal' if has_today else 'Plan a meal' }}
+        </button>
+    </div>
+</section>

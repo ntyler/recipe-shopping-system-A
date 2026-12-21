@@ -40,6 +40,7 @@ from PushShoppingList.services.image_variant_service import is_cacheable_generat
 from PushShoppingList.services import master_data_navigation
 from PushShoppingList.services.request_security_service import apply_private_no_store
 from PushShoppingList.services.sms_service import password_reset_sms_configured
+from PushShoppingList.services.static_asset_service import accepts_gzip, public_asset_response, version_asset_url
 from PushShoppingList.services.user_account_service import current_public_user
 from PushShoppingList.services.user_account_service import current_user
 from PushShoppingList.services.user_account_service import is_admin_user
@@ -293,18 +294,17 @@ def guest_restricted_response():
 
 def gzip_response_if_supported(response):
     if (
-        request.method == "HEAD"
-        or response.status_code < 200
-        or response.status_code >= 300
+        response.status_code != 200
         or response.direct_passthrough
+        or response.is_streamed
         or response.headers.get("Content-Encoding")
-        or "gzip" not in request.headers.get("Accept-Encoding", "").lower()
     ):
         return response
 
     compressible_mimetypes = {
         "application/javascript",
         "application/json",
+        "image/svg+xml",
         "text/css",
         "text/html",
         "text/javascript",
@@ -313,6 +313,9 @@ def gzip_response_if_supported(response):
     if response.mimetype not in compressible_mimetypes:
         return response
 
+    response.vary.add("Accept-Encoding")
+    if not accepts_gzip():
+        return response
     body = response.get_data()
     if len(body) < 1024:
         return response
@@ -321,7 +324,6 @@ def gzip_response_if_supported(response):
     response.headers["Content-Encoding"] = "gzip"
     response.headers["Content-Length"] = str(len(response.get_data()))
     response.headers.pop("ETag", None)
-    response.headers.add("Vary", "Accept-Encoding")
     return response
 
 
@@ -353,6 +355,7 @@ def create_app(config=None):
     app.register_blueprint(recipe_bp)
     app.register_blueprint(store_bp)
     app.register_blueprint(product_bp)
+    app.url_defaults(version_asset_url)
     app.teardown_request(close_request_requirement_connection)
 
     @app.before_request
@@ -361,6 +364,10 @@ def create_app(config=None):
             return None
 
         endpoint = request.endpoint or ""
+        if endpoint == "static" and request.method in ("GET", "HEAD"):
+            asset = public_asset_response()
+            if asset is not None:
+                return asset
         g.clear_guest_demo_cookie = False
         g.session_identity_validated = False
         g.authenticated_user_id = ""

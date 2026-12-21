@@ -101,6 +101,7 @@ def test_weekly_grid_places_prep_steps_on_their_dates_and_labels_batch_meals():
     source = (ROOT / "PushShoppingList/templates/sections/app_workspaces.html").read_text(encoding="utf-8")
     grid_start = source.index('<section class="app-meal-planner-grid"')
     template = Environment(autoescape=True).from_string(source[grid_start:source.index("</section>", grid_start)])
+    template.globals["recipe_edit_page_url"] = lambda url: "/recipe/edit?url=" + url
     days = [
         {"date": "2026-09-28", "weekday": "Mon", "day_label": "9/28"},
         {"date": "2026-09-29", "weekday": "Tue", "day_label": "9/29"},
@@ -240,7 +241,7 @@ const window = {
  }},
 };
 const ctx = {
- AbortController,Set,URL,window,document:{getElementById:()=>page},
+ AbortController,Set,URL,window,document:{getElementById:()=>page,querySelector:()=>null},
  withCanonicalViewerUserId:url=>`${url}&viewer_user_id=test-user`,initDeferredImages(){},
  DOMParser:class {parseFromString(week){return {getElementById:()=>({innerHTML:`week:${week}`,dataset:{mealWeek:week}})};}},
  fetch:async(url,options)=>{calls.push({url,options});return responseFactory();},
@@ -319,7 +320,7 @@ let responseFactory, calls = [], viewInits = [];
 const ctx = {
     AbortController, Set, encodeURIComponent,
     window: {PlannerViews: {init(root) {viewInits.push({root, html:root.innerHTML, hidden:root.hidden, inert:root.inert});}}},
-    document: {getElementById: () => page},
+    document: {getElementById: () => page, querySelector: () => null},
     withCanonicalViewerUserId: url => `${url}&viewer_user_id=test-user`,
     initDeferredImages() {},
     DOMParser: class {parseFromString(html) {return {getElementById: () => ({innerHTML: html, dataset: {mealWeek: '2026-10-05'}})}}},
@@ -331,7 +332,7 @@ const ok = html => ({ok: true, redirected: false, text: async () => html});
 (async () => {
     responseFactory = () => ok('fresh');
     assert.equal(await ctx.refreshMealPlannerWorkspace({date: '2026-10-06'}), true);
-    assert.equal(calls[0].url, '/?meal_week=2026-10-06&viewer_user_id=test-user');
+    assert.equal(calls[0].url, '/api/meal-plan/workspace?meal_week=2026-10-06&viewer_user_id=test-user');
     assert.equal(page.innerHTML, 'fresh');
     assert.equal(page.hidden, true, 'Refreshing must not reveal the planner underneath the recipe preview');
     assert.equal(page.inert, true);

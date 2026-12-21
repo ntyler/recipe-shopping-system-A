@@ -793,6 +793,7 @@ async function openAppPage(pageId, options = {}) {
     page.hidden = false;
     if (pageId === "mealPlannerPage" && page.dataset.mealPlannerStale === "1") {
         await refreshMealPlannerWorkspace();
+        if (page.hidden) return false;
     }
     initDeferredImages(page);
     appShellSetActivePageLink(pageId);
@@ -1838,6 +1839,61 @@ function setAppMobileNavigationOpen(open, options = {}) {
     return false;
 }
 
+function initHomeCalendar() {
+    if (!window.syncAppLocalCalendarDate) return;
+    let pending;
+    let timer;
+    async function synchronize() {
+        clearTimeout(timer);
+        if (document.hidden) return;
+        const midnight = new Date();
+        midnight.setHours(24, 0, 1, 0);
+        timer = setTimeout(synchronize, midnight.getTime() - Date.now());
+        const today = window.syncAppLocalCalendarDate();
+        const preview = document.querySelector("[data-home-section=meals]");
+        if (!preview || preview.dataset.calendarDate === today || pending) return;
+        const page = document.getElementById("mealPlannerPage");
+        if (page) {
+            page.dataset.mealPlannerStale = "1";
+            // A deliberate week selection survives a date rollover.
+            page.dataset.mealPendingWeek ||= new URL(location.href).searchParams.get("meal_week") || today;
+            if (!page.hidden && !page.querySelector("dialog[open]")) {
+                if (!mealPlannerRefreshController) await refreshMealPlannerWorkspace();
+                return;
+            }
+        }
+        pending = true;
+        preview.setAttribute("aria-busy", "true");
+        try {
+            const response = await fetch(withCanonicalViewerUserId("/api/meal-plan/workspace?preview=1"), {
+                cache: "no-store",
+            });
+            if (!response.ok || response.redirected) throw new Error();
+            const refreshed = new DOMParser().parseFromString(await response.text(), "text/html");
+            const updated = refreshed.querySelector("[data-home-section=meals]");
+            if (updated?.dataset.calendarDate !== today) throw new Error();
+            if (preview.isConnected) {
+                preview.replaceWith(updated);
+                updated.dispatchEvent(new Event("home-meals-updated", {bubbles: true}));
+            }
+        } catch {
+            if (preview.isConnected && !preview.querySelector("[data-calendar-retry]")) {
+                const retry = document.createElement("button");
+                retry.dataset.calendarRetry = "";
+                retry.textContent = "Meal plan may be out of date. Retry";
+                retry.addEventListener("click", synchronize);
+                preview.prepend(retry);
+            }
+        } finally {
+            pending = false;
+            preview.removeAttribute("aria-busy");
+        }
+    }
+    document.addEventListener("visibilitychange", synchronize);
+    window.addEventListener("online", synchronize);
+    void synchronize();
+}
+
 let mealPlannerRefreshController = null;
 
 async function refreshMealPlannerWorkspace({ date = "" } = {}) {
@@ -1852,7 +1908,7 @@ async function refreshMealPlannerWorkspace({ date = "" } = {}) {
     page.setAttribute("aria-busy", "true");
     const week = page.dataset.mealPendingWeek || page.dataset.mealWeek || "";
     try {
-        const response = await fetch(withCanonicalViewerUserId(`/?meal_week=${encodeURIComponent(week)}`), {
+        const response = await fetch(withCanonicalViewerUserId(`/api/meal-plan/workspace?meal_week=${encodeURIComponent(week)}`), {
             cache: "no-store", signal: controller.signal,
         });
         if (!response.ok || response.redirected) throw new Error("Unable to refresh Meal Planner. Reopen the planner to try again.");
@@ -1895,6 +1951,8 @@ async function refreshMealPlannerWorkspace({ date = "" } = {}) {
                 status.textContent = error.message || "Unable to refresh Meal Planner. Reopen the planner to try again.";
                 status.classList.add("error");
             }
+            const retry = page.querySelector("[data-planner-retry]");
+            if (retry) retry.hidden = false;
         }
         return false;
     } finally {
@@ -1907,7 +1965,7 @@ async function refreshMealPlannerWorkspace({ date = "" } = {}) {
 
 function openMealPlannerPageAndDialog() {
     openAppPage("mealPlannerPage", { targetId: "mealPlannerPage" }).then(() => {
-        openMealPlannerDialog();
+        if (!document.getElementById("mealPlannerPage")?.hidden) openMealPlannerDialog();
     });
     return false;
 }
@@ -8036,6 +8094,39 @@ function afterDynamicMarkupLoaded(options = {}) {
     }
 }
 
+// Keep rule-specific dependencies off the critical path. Start their downloads
+// together, execute classic scripts in document order, and retry only failed files.
+const rulesAssetLoads = new Map();
+function loadRulesWorkspaceAssets() {
+    const template = document.getElementById("rulesWorkspaceAssets");
+    if (!template) return;
+    return Promise.all([...template.content.children].map(source => {
+        const url = source.getAttribute("src") || source.getAttribute("href");
+        if (!rulesAssetLoads.has(url)) {
+            const resource = document.createElement(source.localName);
+            const loaded = new Promise((resolve, reject) => {
+                resource.onload = resolve;
+                resource.onerror = () => {
+                    resource.remove();
+                    rulesAssetLoads.delete(url);
+                    reject(new Error("Unable to load rule editor assets."));
+                };
+            });
+            rulesAssetLoads.set(url, loaded);
+            if (source.localName === "script") {
+                resource.async = false;
+                resource.src = url;
+                document.head.append(resource);
+            } else {
+                resource.rel = "stylesheet";
+                resource.href = url;
+                document.head.insertBefore(resource, document.head.querySelector('link[href*="/css/light-mode.css"]'));
+            }
+        }
+        return rulesAssetLoads.get(url);
+    }));
+}
+
 async function loadLazySection(sectionName, options = {}) {
     const placeholder = lazySectionElement(sectionName);
     const userRequestedLoad = options.userInitiated === true || options.focus === true;
@@ -8099,12 +8190,16 @@ async function loadLazySection(sectionName, options = {}) {
         }
 
         try {
-            const response = await fetch(requestUrl.toString(), {
+            const sectionRequest = fetch(requestUrl.toString(), {
                 cache: "no-store",
                 headers: {
                     "X-Requested-With": "fetch",
                 },
             });
+            const [response] = await Promise.all([
+                sectionRequest,
+                sectionName === "rules" ? loadRulesWorkspaceAssets() : null,
+            ]);
             if (response.status === 204) {
                 placeholder.remove();
                 return null;
@@ -70357,6 +70452,7 @@ document.addEventListener("DOMContentLoaded", function () {
         ["initGlobalAppSearch", initGlobalAppSearch],
         ["initSettingsWorkspace", () => initSettingsWorkspace({ scroll: false })],
         ["initAppShellInitialWorkspace", initAppShellInitialWorkspace],
+        ["initHomeCalendar", initHomeCalendar],
         ["initLazySections", initLazySections],
         ["restoreRecipeEditPageReturnState", restoreRecipeEditPageReturnState],
         ["initRecipeEditTabs", initRecipeEditTabs],

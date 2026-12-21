@@ -658,7 +658,7 @@ def test_meal_plan_routes_create_and_delete_real_entries(monkeypatch, isolated_m
 
 def test_desktop_workspace_wires_meal_planner_and_sidebar_controls():
     workspaces = read_text("PushShoppingList/templates/sections/app_workspaces.html")
-    index = read_text("PushShoppingList/templates/index.html")
+    index = read_text("PushShoppingList/templates/index.html") + read_text("PushShoppingList/templates/sections/home_meals.html")
     sidebar = read_text("PushShoppingList/templates/includes/app_sidebar.html")
     script = read_text("PushShoppingList/static/js/app.js")
 
@@ -724,7 +724,7 @@ def test_homepage_syncs_browser_local_calendar_date_without_utc_conversion():
     assert "now.getDate()" in index
     assert "toISOString()" not in index
     assert "SameSite=Lax" in index
-    assert "window.location.reload();" in index
+    assert "window.location.reload();" not in index
 
 
 def test_request_local_calendar_date_uses_browser_cookie():
@@ -764,7 +764,7 @@ def test_meal_plan_styles_compact_multiple_items_and_keep_mobile_contained():
     assert "planned_preview_rows = (" in route
     assert "recipe_url_log_rows(" in route
     assert "home_meal_plan = meal_plan_home_preview(reference_date=local_calendar_date)" in route
-    assert 'for meal in [*meal_plan["meals"], *home_preview_meals]' in route
+    assert 'meals = [*meal_plan["meals"], *home_preview_meals] if meal_plan else home_preview_meals' in route
     assert '"home_meal_plan": home_meal_plan' in route
 
 

@@ -1,4 +1,5 @@
 {% import "includes/app_shell_macros.html" as shell %}
+{% if not planner_only %}
 {% set menu_page_summary = namespace(count=0, pdf_count=0) %}
 {% if cookbook_view and cookbook_view.cookbooks %}
     {% for cookbook in cookbook_view.cookbooks %}
@@ -654,6 +655,16 @@
     </div>
 </section>
 
+{% endif %}
+{% if meal_plan is none %}
+<section id="mealPlannerPage" class="app-page-workspace app-page-workspace-meal-planner"
+         data-app-page-workspace data-meal-planner-stale="1" hidden>
+    <h2>Meal Planner</h2>
+    <p role="status" data-meal-planner-refresh-status>Loading your week…</p>
+    <button type="button" class="app-page-secondary-action" data-planner-retry hidden
+            onclick="refreshMealPlannerWorkspace()">Try again</button>
+</section>
+{% else %}
 <section id="mealPlannerPage"
          class="app-page-workspace app-page-workspace-meal-planner"
          data-app-page-workspace
@@ -1028,6 +1039,8 @@
     </dialog>
 </section>
 
+{% endif %}
+{% if not planner_only %}
 <dialog id="shoppingTripDialog" class="app-dialog planner-trip-dialog" aria-labelledby="shoppingTripDialogTitle">
     <div class="app-dialog-card">
         <div class="app-dialog-header">
@@ -1891,3 +1904,4 @@
         </aside>
     </div>
 </section>
+{% endif %}

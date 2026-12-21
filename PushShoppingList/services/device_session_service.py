@@ -7,7 +7,7 @@ from contextlib import closing, contextmanager
 from hashlib import sha256
 from pathlib import Path
 
-from flask import current_app, request, session
+from flask import current_app, g, request, session
 from flask.sessions import SecureCookieSessionInterface
 
 from PushShoppingList.services import user_account_service
@@ -58,6 +58,9 @@ class DeviceSessionInterface(SecureCookieSessionInterface):
         return state
 
     def save_session(self, app, session, response):
+        # Never renew or attach a user's cookie to a shared public asset.
+        if request.endpoint == "static" and getattr(g, "serving_public_asset", False):
+            return
         if (session.get("user_id") or session.get("pending_2fa_user_id")) and "_login_id" not in session:
             session["_login_id"] = secrets.token_urlsafe(24)
         super().save_session(app, session, response)
