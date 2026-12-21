@@ -132,7 +132,7 @@ function dietaryDashboardModel(data) {
         const table = createDietaryRuleTable({
             root,list,draft,titles,more,render,refresh,placePopover,signal,focusRule,requestDelete,health
         });
-        const workspace=createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,refresh,tool,people,
+        const workspace=createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,refresh,tool,people,placePopover,
             clear:()=>{healthView.filter.clear();Object.keys(filters).forEach(k=>filters[k]="");},
             model:()=>({rules,profiles,byId,changes,count})});
         const bar = find(".fd-draft"), message = bar.querySelector("[role=status]");
@@ -601,9 +601,20 @@ function dietaryDashboardModel(data) {
             const above=box.top-12, below=innerHeight-box.bottom-12;
             panel.style.maxHeight=Math.max(above,below)+"px";
             const x = panel===menu ? box.right-panel.offsetWidth : box.left;
-            panel.style.left=Math.max(8,Math.min(x,innerWidth-panel.offsetWidth-8))+"px";
+            // The stable scrollbar gutter takes up space even when the page itself doesn't scroll.
+            const right=document.documentElement.getBoundingClientRect().right;
+            panel.style.left=Math.max(8,Math.min(x,right-panel.offsetWidth-8))+"px";
             panel.style.top=(panel.offsetHeight<=below ? box.bottom+4 : box.top-panel.offsetHeight-4)+"px";
         }
+        function positionPicker(event) {
+            const picker=find(":is(.fd-assign,.fr-term-editor):popover-open");
+            if (!picker || (event.type==="scroll" && picker.contains(event.target))) return;
+            const anchor=picker.opener, rect=anchor.getBoundingClientRect();
+            if (!anchor.isConnected || rect.bottom<0 || rect.top>=innerHeight) picker.hidePopover();
+            else placePopover(picker,anchor);
+        }
+        window.addEventListener("resize",positionPicker,{signal});
+        document.addEventListener("scroll",positionPicker,{capture:true,signal});
         document.addEventListener("pointerdown", e=>{
             if (!menu.hidden && !menu.contains(e.target) && !menu.opener.contains(e.target)) closeMenu();
         },{signal});

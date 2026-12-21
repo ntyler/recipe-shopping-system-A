@@ -238,12 +238,76 @@
         color: var(--app-text);
         font-weight: 650;
     }
-    & .fr-match-terms, & .fr-row textarea[data-inline=terms] {
-        min-width: 0;
-        font-size: var(--fr-detail);
-        color: var(--fr-secondary);
-        font-weight: 400;
+    & .fr-match-terms { min-width: 0; font-size: var(--fr-detail); color: var(--fr-secondary); }
+    & .fr-term-list {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        --term-color: var(--fr-accent);
     }
+    & .fr-term-list[data-type=avoid] { --term-color: var(--app-danger); }
+    & .fr-term-list[data-type=review] { --term-color: var(--app-warning); }
+    & .fr-term-list[data-type=prefer] { --term-color: var(--fr-blue); }
+    & .fr-term {
+        display: inline-flex;
+        align-items: center;
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+        background: var(--app-bg-soft);
+        border: 1px solid var(--app-border);
+        border-left: 3px solid var(--term-color);
+        border-radius: 5px;
+        color: var(--app-text);
+    }
+    & .fr-row .fr-term-list button {
+        min-height: 26px;
+        font-size: inherit;
+        line-height: 1.35;
+        border-radius: 4px;
+    }
+    & .fr-row .fr-term .fr-term-name {
+        min-width: 0;
+        padding: 3px 0 3px 7px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+    }
+    & .fr-term span.fr-term-name { padding-right: 7px; }
+    & .fr-row:has(.fr-reason-cell .fr-book[data-source-state=verified]) .fr-term-name::before {
+        content: "✓";
+        color: var(--fr-accent);
+    }
+    & .fr-row .fr-term-list :is([data-fr=term-remove],[data-fr=term-add]) {
+        justify-content: center;
+        color: var(--app-muted);
+        min-width: 25px;
+        flex: none;
+        font-size: 1rem;
+    }
+    & .fr-row .fr-term-list [data-fr=term-remove]:hover { color: var(--app-danger); }
+    & .fr-row .fr-term-list [data-fr=term-more] { color: var(--fr-accent); padding-inline: 3px; }
+    & .fr-row .fr-term-list [data-fr=term-add]:only-child { color: var(--app-danger); font-size: inherit; }
+    & .fr-term-editor label { display: grid; gap: 8px; font-size: var(--fr-text); font-weight: 600; }
+    & .fr-term-editor textarea {
+        box-sizing: border-box;
+        width: 100%;
+        min-width: 0;
+        min-height: 4.5em;
+        height: auto;
+        padding: 8px;
+        border: 1px solid var(--app-border-strong);
+        border-radius: 6px;
+        color: var(--app-text);
+        background: var(--app-surface-soft);
+        font: inherit;
+        font-weight: 400;
+        resize: vertical;
+    }
+    & .fr-term-editor p { color: var(--fr-secondary); margin: 6px 0 12px; font-size: var(--fr-detail); }
+    & .fr-term-editor .fr-actions { justify-content: flex-end; }
+    & .fr-term-editor button:disabled { opacity: .5; cursor: default; }
+    &:not(.pp-combined) .fr-term-list { padding-inline-start: 9px; }
     & .fr-row :is([data-inline]:focus,button:focus-visible) { outline: 2px solid var(--fr-accent); outline-offset: -1px; }
     & .fr-row [data-inline][aria-invalid=true] { border-color: var(--app-danger); }
     & .fr-edit {
@@ -416,6 +480,11 @@
         column-gap: 4px;
     }
 }
+@container (806px < width <= 880px) {
+    #rulesCard .dp-private.fr-compact:not(.pp-combined) {
+        & .fr-head button[data-field=terms], & .fr-term-list { padding-inline-start: 0; }
+    }
+}
 @container (max-width: 760px) {
     #rulesCard .dp-private.fr-compact {
         & .fr-line { flex-wrap: wrap-reverse; gap: 2px; }
@@ -448,8 +517,8 @@
         }
         & .fr-row > button.fr-name, & .fr-food { grid-area: name; }
         & .fr-match-terms { grid-area: terms; padding-inline-start: 24px; }
-        & .fr-match-terms::before { content: "Matching terms"; display: block; font-weight: 600; }
-        & .fr-match-terms:has(textarea)::before { padding-inline-start: 8px; }
+        & .fr-match-terms::before { content: "Matching terms"; display: block; font-weight: 600; margin-bottom: 4px; }
+        &:not(.pp-combined) .fr-match-terms::before { padding-inline-start: 9px; }
         & .fr-row select[data-inline] { width: 108px; }
         & .fr-type { grid-area: type; justify-self: end; }
         & .fr-when { grid-area: when; justify-self: end; }
@@ -501,4 +570,5 @@
 }
 @media (pointer: coarse) {
     #rulesCard .dp-private.fr-compact :is(.fr-options,.fr-actions,.fr-pills,.fr-row) button { min-height: 44px; }
+    #rulesCard .dp-private.fr-compact .fr-row .fr-term-list button { min-height: 44px; min-width: min(40px,45%); }
 }

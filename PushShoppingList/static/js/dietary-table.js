@@ -234,14 +234,6 @@ function createDietaryRuleTable({root,list,draft,titles,more,render,refresh,plac
         placePopover(picker,button);
         picker.querySelector("input").focus({preventScroll:true});
     }
-    function positionPicker(event) {
-        if (!picker.matches(":popover-open") || (event.type==="scroll" && picker.contains(event.target))) return;
-        const anchor=picker.opener, rect=anchor.getBoundingClientRect();
-        if (!anchor.isConnected || rect.bottom<0 || rect.top>=innerHeight) picker.hidePopover();
-        else placePopover(picker,anchor);
-    }
-    window.addEventListener("resize",positionPicker,{signal});
-    document.addEventListener("scroll",positionPicker,{capture:true,signal});
 
     return {html,resize,showDetails,assign,showMissing};
 }

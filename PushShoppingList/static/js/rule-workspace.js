@@ -1,5 +1,5 @@
 // The compact and multi-row editors use the same private draft and approval checks.
-function createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,refresh,model,tool,clear,people}) {
+function createRuleWorkspace({root,list,draft,health,titles,filters,signal,render,refresh,model,tool,clear,people,placePopover}) {
     const find=q=>root.querySelector(q), esc=escapeHtml, attr=escapeAttribute;
     const {library,choices,insights}=health;
     const tabs=find(".fr-tabs"), add=find("#frNew");
@@ -130,30 +130,50 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     const needsIndependent=r=>!r.independent && !r.owners.some(p=>p.enabled);
     const pendingEvidence=(state,id)=>state.conditions.some(c=>c.links.some(l=>l.rule_id===id && l.ticket));
     const typeOptions=key=>Object.entries(titles).map(([id,name])=>option(id,name,id===key)).join("");
+    const termLimit=2, expandedTerms=new Set();
+    let termSearch="";
+    function termTags(r,readonly) {
+        const expanded=expandedTerms.has(r.id);
+        const shown=expanded?r.terms:r.terms.slice(0,termLimit);
+        const tags=shown.map((term,i)=>{
+            const text=esc(term), name=attr(term);
+            return `<span class="fr-term" title="${titles[r.key]} · ${name}">
+                ${readonly?`<span class="fr-term-name">${text}</span>`:`
+                    <button type="button" class="fr-term-name" data-fr="term-edit" data-index="${i}"
+                        aria-label="Edit matching term ${name}" aria-haspopup="dialog">${text}</button>
+                    <button type="button" data-fr="term-remove" data-index="${i}" aria-label="Remove matching term ${name}"
+                        title="Remove matching term">×</button>`}</span>`;
+        }).join("");
+        const extra=r.terms.length-termLimit;
+        return `<div class="fr-term-list" data-type="${r.key}">${tags}
+            ${extra>0?`<button type="button" data-fr="term-more" aria-expanded="${expanded}"
+                title="${attr(r.terms.join(", "))}">${expanded?"Less":"+"+extra+" more"}</button>`:""}
+            ${readonly?"":`<button type="button" data-fr="term-add" aria-label="Add matching term" title="Add matching term"
+                aria-haspopup="dialog">+${tags?"":" Add term"}</button>`}</div>`;
+    }
     function ruleFields(r) {
         const label=r.label || "New rule", name=attr(label), message=warning(r);
         const toggle=`type="button" class="fr-name" id="fr-name-${r.id}" data-fr="open" aria-expanded="false"`;
+        // Unsaved evidence must go through the detail form's revalidation step.
+        const pending=people?.combined || pendingEvidence(draft.state(),r.id);
+        const terms=`<div class="fr-match-terms" id="fr-terms-${r.id}" role="group" aria-label="Matching terms for ${name}">
+            ${termTags(r,pending)}</div>`;
         if (people?.combined) {
-            const terms=r.terms.join(", ");
             return `<button ${toggle} aria-describedby="fr-terms-${r.id}">${arrow}<span>${esc(label)}
                 ${message?`<small class="fd-warn">${message}</small>`:""}</span></button>
-                <div class="fr-match-terms" id="fr-terms-${r.id}">${esc(terms)}</div>
+                ${terms}
                 <div class="fr-type"><span class="fr-tag" data-category="${r.key}">${titles[r.key]}</span></div>
                 <span class="fr-owner">${esc(people.owners(r.id))}</span>`;
         }
-        const state=draft.state(), entry=state.entries[r.id];
-        // Unsaved evidence must go through the detail form's revalidation step.
-        const pending=pendingEvidence(state,r.id);
-        const text=(key,title)=>`<textarea rows="1" required autocomplete="off" data-inline="${key}"
-            aria-label="${title} for ${name}" placeholder="${title}" ${pending?"readonly":""}
-            aria-invalid="${key==="label"?!r.label.trim():!r.terms.length}"
-            ${key==="terms"?'title="Separate matching terms with commas or line breaks."':""}>${esc(entry[key])}</textarea>`;
+        const entry=draft.state().entries[r.id];
         return `<div class="fr-food">
                 <button ${toggle} aria-label="Edit details for ${name}">${arrow}</button>
-                <div>${text("label","Food restriction")}
+                <div><textarea rows="1" required autocomplete="off" data-inline="label"
+                    aria-label="Food restriction for ${name}" placeholder="Food restriction" ${pending?"readonly":""}
+                    aria-invalid="${!r.label.trim()}">${esc(entry.label)}</textarea>
                     <small class="fd-warn" ${message?"":"hidden"}>${message}</small></div>
             </div>
-            <div class="fr-match-terms">${text("terms","Matching terms")}</div>
+            ${terms}
             <select class="fr-type fr-tag" data-inline="key" data-category="${r.key}" aria-label="Rule type for ${name}"
                 ${pending?"disabled":""}>${typeOptions(r.key)}</select>
             <button type="button" class="fr-owner" data-assign aria-expanded="false" aria-controls="fdProfileChoices"
@@ -178,6 +198,15 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         closeSources();
         close();
         const {rules,profiles}=model();
+        const query=filters.search.trim().toLowerCase().replaceAll("’","'");
+        if (termSearch!==query) {
+            termSearch=query;
+            expandedTerms.clear();
+            if (query) for (const r of rules) {
+                if (r.terms.slice(termLimit).some(t=>t.toLowerCase().replaceAll("’","'").includes(query)))
+                    expandedTerms.add(r.id);
+            }
+        }
         if (health.hidden) tab="all";
         if (health.hidden && sortField==="reason") sortField="";
         const active=rules.filter(r=>r.active).length, profileCount=plural(profiles.length,"dietary profile");
@@ -600,6 +629,73 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             if (editor===active) lock(active.dirty);
         }
     }
+    function changeTerm(button,r) {
+        if (editor?.dirty) return;
+        const cell=button.closest(".fr-match-terms"), action=button.dataset.fr;
+        const readonly=people?.combined || pendingEvidence(draft.state(),r.id);
+        if (action==="term-more") {
+            if (expandedTerms.has(r.id)) expandedTerms.delete(r.id);
+            else expandedTerms.add(r.id);
+            cell.innerHTML=termTags(r,readonly);
+            cell.querySelector("[data-fr=term-more]").focus({preventScroll:true});
+            return;
+        }
+        if (readonly) return;
+        close();
+        const adding=action==="term-add", index=adding?r.terms.length:Number(button.dataset.index);
+        function commit(terms) {
+            draft.edit(r.id,{terms:terms.join(", ")});
+            if (terms.length<=termLimit) expandedTerms.delete(r.id);
+            else if (action!=="term-remove") expandedTerms.add(r.id);
+            const current=refreshInline(cell.closest("[data-fr-id]"));
+            cell.innerHTML=termTags(current,false);
+            const next=cell.querySelector(`[data-fr="term-edit"][data-index="${index}"]`);
+            (next || cell.querySelector("[data-fr=term-add]")).focus({preventScroll:true});
+        }
+        const rest=r.terms.filter((_,i)=>i!==index);
+        if (action==="term-remove") return commit(rest);
+        const form=document.createElement("form");
+        form.className="fr-term-editor";
+        form.popover="auto";
+        form.setAttribute("role","dialog");
+        form.setAttribute("aria-label",(adding?"Add matching terms for ":"Edit matching term for ")+r.label);
+        form.innerHTML=`<label>${adding?"Add matching terms":"Edit matching term"}
+                <textarea rows="2" required autocomplete="off" aria-describedby="frTermHelp"></textarea></label>
+            <p id="frTermHelp" role="status"></p>
+            <div class="fr-actions"><button type="button">Cancel</button>
+                <button type="submit" class="fr-primary">${adding?"Add":"Apply"}</button></div>`;
+        const field=form.querySelector("textarea"), submit=form.querySelector("[type=submit]");
+        field.value=adding?"":r.terms[index];
+        const values=()=>splitFoodRestrictionTerms(field.value).filter(term=>!rest.includes(term));
+        form.oninput=()=>{
+            submit.disabled=!values().length;
+            form.querySelector("p").textContent=field.value.trim() && submit.disabled?
+                "Enter a new matching term.":"Use commas or line breaks.";
+        };
+        form.oninput();
+        form.onsubmit=event=>{
+            event.preventDefault();
+            if (submit.disabled || !button.isConnected) return;
+            const terms=[...rest];
+            terms.splice(index,0,...values());
+            form.hidePopover();
+            commit(terms);
+        };
+        field.onkeydown=event=>{
+            if (event.key==="Enter" && !event.shiftKey && !event.isComposing) {
+                event.preventDefault();
+                if (!submit.disabled) form.requestSubmit();
+            }
+        };
+        form.querySelector("[type=button]").onclick=()=>{form.hidePopover();button.focus({preventScroll:true});};
+        form.opener=button;
+        form.ontoggle=event=>{if (event.newState==="closed") form.remove();};
+        list.append(form);
+        form.showPopover({source:button});
+        placePopover(form,button);
+        field.focus({preventScroll:true});
+        field.select();
+    }
     let typing;
     list.addEventListener("focusin",event=>{
         if (event.target.matches("textarea[data-inline]")) typing={};
@@ -620,20 +716,23 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             return;
         }
         draft.edit(id,{[key]:field.value},typing);
-        // Refresh counts and validation without moving the focused row or caret.
-        const {byId,changes}=refresh(), r=byId.get(id);
-        record.querySelector(".fr-row").classList.toggle("fr-changed",changes.has(id));
-        field.setAttribute("aria-invalid",String(key==="label"?!r.label.trim():!r.terms.length));
+        const r=refreshInline(record);
+        field.setAttribute("aria-invalid",String(!r.label.trim()));
         if (key==="label") {
             const name=r.label || "New rule";
             const labelFor=(selector,title)=>record.querySelector(selector).setAttribute("aria-label",title+" for "+name);
             labelFor(".fr-name","Edit details");
             labelFor("[data-inline=label]","Food restriction");
-            labelFor("[data-inline=terms]","Matching terms");
+            labelFor(".fr-match-terms","Matching terms");
             labelFor(".fr-type","Rule type");
             labelFor(".fr-owner","Dietary profiles");
             labelFor(".fr-when","Activation");
         }
+    },{signal});
+    // Refresh counts and validation without moving the focused row or caret.
+    function refreshInline(record) {
+        const id=record.dataset.frId, {byId,changes}=refresh(), r=byId.get(id);
+        record.querySelector(".fr-row").classList.toggle("fr-changed",changes.has(id));
         const reason=record.querySelector(".fr-reason-cell");
         if (reason) reason.innerHTML=why(r);
         for (const flag of list.querySelectorAll(".fr-food .fd-warn")) {
@@ -643,7 +742,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         }
         for (const button of tabs.querySelectorAll("[data-view]"))
             button.querySelector("span").textContent=model().rules.filter(item=>accepts(item,button.dataset.view)).length;
-    },{signal});
+        return r;
+    }
     root.addEventListener("rule-catalog-ready",()=>{
         if (!compact || !model().rules) return;
         if (sourceView || editor?.book || editor?.dirty) {
@@ -651,7 +751,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             insights.loadDetails();
             return;
         }
-        if (!editor && (find(".fd-assign:popover-open") || list.contains(document.activeElement) && document.activeElement.matches("[data-inline]"))) {
+        if (!editor && (find(":is(.fd-assign,.fr-term-editor):popover-open") || list.contains(document.activeElement) && document.activeElement.matches("[data-inline]"))) {
             for (const button of list.querySelectorAll(".fr-reason-cell"))
                 button.innerHTML=why(model().byId.get(button.closest("[data-fr-id]").dataset.frId));
             if (list.querySelector(".fr-book")) insights.loadDetails();
@@ -670,6 +770,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const id=b.closest("[data-fr-id]")?.dataset.frId;
         const r=model().byId.get(id);
         if (!action) return;
+        if (action.startsWith("term-")) return changeTerm(b,r);
         if (action==="sort") {
             const field=b.dataset.field;
             return sortBy(field,field!==sortField || !ascending,`.fr-head [data-field="${field}"]`);

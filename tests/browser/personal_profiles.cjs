@@ -52,8 +52,11 @@ const {screens}=JSON.parse(fs.readFileSync(0,"utf8"));
         await root.evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));
         await shot("pp-combined");
         await root.locator('.fr-head [data-field=terms]').click();
-        const terms=await root.locator(".fr-row > .fr-match-terms").allTextContents();
+        const terms=await root.locator(".fr-row > .fr-match-terms").evaluateAll(cells=>cells.map(
+            cell=>[...cell.querySelectorAll(".fr-term-name")].map(el=>el.textContent).join(", ")));
         assert.equal(terms.length,4);
+        assert.ok(terms.every(Boolean));
+        assert.equal(await root.locator("[data-fr=term-edit],[data-fr=term-remove],[data-fr=term-add]").count(),0);
         assert.deepEqual(terms,[...terms].sort((a,b)=>a.localeCompare(b)));
         const applies=root.locator('.fr-head [data-field=people]');
         await applies.click();
