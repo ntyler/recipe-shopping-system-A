@@ -253,11 +253,14 @@
         for (const el of bar.querySelectorAll("[data-person=override],[data-person=remove]"))
             el.dataset.owner=incoming.find(r=>r.id===el.dataset.id).owner;
         const group=id=>state.merged.find(r=>r.sources[0].id===id);
-        return {combined,sharedCount:incoming.filter(row=>row.active).length,
-            inspect:id=>run(()=>inspect(id)),owners:id=>names(group(id).sources.map(s=>s.owner)),cell:id=>{
+        const appliesTo=id=>{
+            if (combined) return names(group(id).people);
             const row=state.records.find(r=>r.id===id && r.owner===state.single);
-            const text=combined?names(group(id).people):row?recipients(row):label;
-            return `<button type="button" class="pp-share" data-person="${combined?"inspect":"assign"}" data-id="${esc(id)}">${esc(text)}</button>`;
+            return row?recipients(row):label;
+        };
+        return {combined,appliesTo,sharedCount:incoming.filter(row=>row.active).length,
+            inspect:id=>run(()=>inspect(id)),owners:id=>names(group(id).sources.map(s=>s.owner)),cell:id=>{
+            return `<button type="button" class="pp-share" data-person="${combined?"inspect":"assign"}" data-id="${esc(id)}">${esc(appliesTo(id))}</button>`;
         }};
     }
     window.personalProfiles={mount};

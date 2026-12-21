@@ -112,9 +112,26 @@
     &.pp-ready .fr-cols { grid-template-columns: minmax(0,2fr) minmax(105px,.7fr) minmax(130px,1.24fr) minmax(96px,.88fr) minmax(124px,1fr) minmax(98px,.7fr); }
     &.pp-ready.hc-hidden .fr-cols { grid-template-columns: minmax(0,1.8fr) minmax(105px,.72fr) minmax(115px,1.24fr) minmax(0,1fr) minmax(98px,.7fr); }
     & .fr-row .pp-share { color: var(--fr-accent); text-align: left; white-space: normal; }
-    & .fr-head { font-weight: 650; color: var(--app-text); background: var(--app-surface-soft); }
-    & .fr-head span:first-child { padding-inline-start: 32px; }
-    &:not(.pp-combined) .fr-head span:not(:first-child) { padding-inline-start: 9px; }
+    & .fr-head { padding-block: 0; font-weight: 650; color: var(--app-text); background: var(--app-surface-soft); }
+    & .fr-head button {
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 4px;
+        padding: 8px 0;
+        min-height: 44px;
+        height: 100%;
+        border: 0;
+        font: inherit;
+        text-align: left;
+        overflow-wrap: normal;
+    }
+    & .fr-head button:first-child { padding-inline-start: 32px; }
+    &:not(.pp-combined) .fr-head button:not(:first-child) { padding-inline-start: 9px; }
+    & .fr-head button[aria-pressed=true] { color: var(--fr-accent); }
+    & .fr-head svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; opacity: 0; }
+    & .fr-head button:is(:hover,:focus-visible,[aria-pressed=true]) svg { opacity: 1; }
+    & .fr-sort-menu { display: none; }
     & .fr-record { border-top: var(--rule-border); margin: 0; padding: 0; }
     & .fr-row { min-height: 61px; }
     & .fr-row:hover { background: var(--app-hover-bg); }
@@ -371,6 +388,13 @@
     & :is(.fr-name,.fr-list,.fr-edit,.fr-edit button,.fr-edit input) { scroll-margin-block: calc(var(--fd-draft-height,0px) + 12px) 60px; }
 }
 .fr-shortcuts .fd-actions { margin-top: 6px; }
+@container (min-width: 741px) and (max-width: 1120px) {
+    #rulesCard .dp-private.fr-compact .fr-head {
+        font-size: var(--fr-detail);
+        & button { gap: 2px; }
+        & svg { width: 13px; }
+    }
+}
 @container (max-width: 760px) {
     #rulesCard .dp-private.fr-compact {
         & .fr-line { flex-wrap: wrap-reverse; gap: 2px; }
@@ -385,7 +409,16 @@
 @container (max-width: 740px) {
     #rulesCard .dp-private.fr-compact {
         & .fr-head { display: none; }
-        & .fr-record:first-of-type { border-top: 0; }
+        & .fr-sort-menu {
+            display: block;
+            width: 100%;
+            min-height: 44px;
+            background-color: var(--app-surface-soft);
+            color: var(--app-text);
+            font-size: var(--fr-text);
+            padding-inline: 12px;
+            border: 0;
+        }
         & .fr-row, &.hc-hidden .fr-row, &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row {
             grid-template-columns: minmax(0,1fr) auto;
             grid-template-areas: "name type" "owner when" "reason reason";

@@ -38,6 +38,65 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             a.label.localeCompare(b.label));
     }
     function reset() {tab="all";}
+    // Sort only the displayed rows. Keep the default suggestion order and draft
+    // order available to the review tools and the separate table editor.
+    const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+    const profileText=r=>r.owners.map(p=>p.name+(p.enabled?"":" (disabled)")).join(", ") || "Unassigned";
+    function reasonText(r) {
+        if (people?.combined || health.hidden) return "";
+        const f=insights.facts(r);
+        if (f.linked) return r.conditions.map(c=>c.name).join(", ");
+        if (f.preference) return "Personal preference";
+        const note=draft.state().notes[r.id];
+        if (note) return note;
+        const n=suggestions(r).length;
+        return n?plural(n,"suggestion"):"";
+    }
+    const columns={
+        label:["Food restriction",r=>r.label],
+        key:["Rule type",r=>titles[r.key]],
+        profile:[people?.combined?"Owner":"Dietary profile",people?.combined?r=>people.owners(r.id):profileText],
+        people:["Applies to",r=>people.appliesTo(r.id)],
+        reason:["Reason",reasonText],
+        activation:["Activation",r=>r.active?"Active":"Inactive"]
+    };
+    let sortField="", ascending=true;
+    function ordered(items) {
+        if (!sortField) return items;
+        const value=columns[sortField][1];
+        const values=new Map(items.map(r=>[r,value(r)]));
+        return [...items].sort((a,b)=>{
+            const x=values.get(a), y=values.get(b);
+            if (Boolean(x)!==Boolean(y)) return x?-1:1;
+            return (ascending?1:-1)*(collator.compare(x,y) || collator.compare(a.label,b.label));
+        });
+    }
+    function sortHeader() {
+        const fields=Object.keys(columns).filter(k=>(k!=="people" || people) && (k!=="reason" || !health.hidden));
+        const buttons=fields.map(k=>{
+            const active=k===sortField, up=!active || !ascending;
+            const hint=(active?"Sorted "+(ascending?"ascending":"descending")+". ":"")+"Sort "+(up?"ascending":"descending");
+            return `<button type="button" data-fr="sort" data-field="${k}" aria-pressed="${active}"
+                aria-description="${hint}" title="${hint}">${columns[k][0]}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${active && !ascending?"M12 4v16m-6-6 6 6 6-6":"M12 20V4m-6 6 6-6 6 6"}"/></svg></button>`;
+        }).join("");
+        const options=fields.map(k=>option(k,columns[k][0]+" ↑",sortField===k && ascending)+
+            option("-"+k,columns[k][0]+" ↓",sortField===k && !ascending)).join("");
+        return `<div class="fr-cols fr-head" role="group" aria-label="Sort rules by">${buttons}</div>
+            <select class="fr-sort-menu" aria-label="Sort rules by"><option value="">Sort by · Default order</option>${options}</select>`;
+    }
+    function sortBy(field,asc,control) {
+        if (editor?.dirty || busy) return;
+        sortField=field;
+        ascending=asc;
+        render();
+        find(control)?.focus({preventScroll:true});
+    }
+    list.addEventListener("change",event=>{
+        if (!event.target.matches(".fr-sort-menu")) return;
+        const value=event.target.value;
+        sortBy(value.replace(/^-/,""),!value.startsWith("-"),".fr-sort-menu");
+    },{signal});
     const bookIcon=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14"/></svg>`;
     const bookLabel=(c,info)=>"Show supporting evidence for "+c.name+" · "+info.label;
     function book(c,info,inline) {
@@ -82,7 +141,6 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const state=draft.state(), entry=state.entries[r.id];
         // Unsaved evidence must go through the detail form's revalidation step.
         const pending=pendingEvidence(state,r.id);
-        const profiles=r.owners.map(p=>p.name+(p.enabled?"":" (disabled)")).join(", ");
         const text=(key,title)=>`<textarea rows="1" required autocomplete="off" data-inline="${key}"
             aria-label="${title} for ${name}" placeholder="${title}" ${pending?"readonly":""}
             aria-invalid="${key==="label"?!r.label.trim():!r.terms.length}"
@@ -96,7 +154,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
                 ${pending?"disabled":""}>${typeOptions(r.key)}</select>
             <button type="button" class="fr-owner" data-assign aria-expanded="false" aria-controls="fdProfileChoices"
                 aria-label="Dietary profiles for ${name}" aria-describedby="fr-profiles-${r.id}">
-                <span id="fr-profiles-${r.id}">${esc(profiles || "Unassigned")}</span></button>`;
+                <span id="fr-profiles-${r.id}">${esc(profileText(r))}</span></button>`;
     }
     function markup(r) {
         const hint=needsIndependent(r)?"Choosing Active will run this rule independently because its profiles are disabled.":
@@ -117,6 +175,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         close();
         const {rules,profiles}=model();
         if (health.hidden) tab="all";
+        if (health.hidden && sortField==="reason") sortField="";
         const active=rules.filter(r=>r.active).length, profileCount=plural(profiles.length,"dietary profile");
         const summary=people?.sharedCount
             ? [plural(active,"active personal rule"),plural(people.sharedCount,"active shared rule"),profileCount]
@@ -135,9 +194,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const empty=filters.search || filters.type || filters.profile?"No matching rules. Clear filters to see more.":people?.combined?"No active rules. Switch to one person to add a rule.":
             {possible:"No suggestions to review.",linked:"No conditions linked. Choose Add reason on a rule to link one.",
             preference:"No personal preferences selected. Choose Add reason to set one.",all:"Choose Add rule to get started."}[tab];
-        list.innerHTML=`<div class="fr-cols fr-head"><span>Food restriction</span><span>Rule type</span><span>${people?.combined?"Owner":"Dietary profile"}</span>
-            ${people?"<span>Applies to</span>":""}${health.hidden?"":"<span>Reason</span>"}<span>Activation</span></div>`+
-            (items.map(markup).join("") || `<div class="fd-empty">${empty}</div>`);
+        list.innerHTML=sortHeader()+(ordered(items).map(markup).join("") || `<div class="fd-empty">${empty}</div>`);
         if (list.querySelector(".fr-book")) insights.loadDetails();
         find(".fr-range").textContent=items.length===rules.length
             ? plural(rules.length,"rule") : items.length+" of "+plural(rules.length,"rule");
@@ -149,7 +206,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         row?.scrollIntoView({block:"nearest"});
     }
     function lock(value) {
-        for (const el of root.querySelectorAll(".fd-heading,.fr-line,.fd-filters,.fd-alerts,.fd-draft,.fr-row"))
+        for (const el of root.querySelectorAll(".fd-heading,.fr-line,.fd-filters,.fd-alerts,.fd-draft,.fr-head,.fr-sort-menu,.fr-row"))
             el.inert=value;
     }
     function close() {
@@ -598,6 +655,10 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const id=b.closest("[data-fr-id]")?.dataset.frId;
         const r=model().byId.get(id);
         if (!action) return;
+        if (action==="sort") {
+            const field=b.dataset.field;
+            return sortBy(field,field!==sortField || !ascending,`.fr-head [data-field="${field}"]`);
+        }
         if (action==="source") return showSources(b,r);
         if (action==="close-source") return closeSources();
         if (action==="close-inline") return closeInline();
