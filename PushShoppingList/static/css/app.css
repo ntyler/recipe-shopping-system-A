@@ -3773,6 +3773,29 @@ body {
             vertical-align: baseline;
         }
 
+        .recipe-title-links {
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .recipe-source-link {
+            display: inline-flex;
+            padding: 4px;
+            vertical-align: middle;
+            color: inherit;
+        }
+
+        .recipe-source-link svg {
+            width: 16px;
+            height: 16px;
+        }
+
+        .cookbook-menu-recipe-main h4 a {
+            color: inherit;
+            text-decoration: none;
+        }
+
+        .cookbook-menu-recipe-main h4 a:hover,
         .recipe-view-name-link:hover,
         .recipe-view-name-link:focus-visible {
             color: #7dd3fc;
@@ -15110,11 +15133,18 @@ body {
 }
 
 .app-page-workspace-recipes .app-recipe-card {
+    position: relative;
     min-height: 0;
     border-color: var(--app-border-subtle);
     border-radius: 12px;
     background: #ffffff;
     box-shadow: 0 1px 2px rgba(16, 29, 49, 0.025), 0 8px 22px rgba(16, 29, 49, 0.035);
+}
+
+.app-page-workspace-recipes .app-recipe-card-body h3 a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
 }
 
 .app-page-workspace-recipes .app-recipe-card-media {
@@ -15124,6 +15154,7 @@ body {
 }
 
 .app-page-workspace-recipes .app-recipe-favorite {
+    z-index: 1;
     top: 8px;
     right: 8px;
     width: 38px;

@@ -41,7 +41,8 @@ def test_recipes_page_preserves_real_actions_and_recipe_metadata():
     recipes_page = recipes_page_markup()
 
     assert 'onclick="return createNewRecipe(this)"' in recipes_page
-    assert 'onclick="return jumpToRecipeViewRecipe(this, event)"' in recipes_page
+    assert 'href="{{ recipe_edit_page_url(recipe.url) }}"' in recipes_page
+    assert 'onclick="return openRecipeEditPageFromMenu(this, event)"' in recipes_page
     assert 'data-recipe-url="{{ recipe.url }}"' in recipes_page
     assert 'data-deferred-src="{{ recipe.cover_image.card_url or recipe.cover_image.thumb_url or recipe.cover_image.src }}"' in recipes_page
     assert 'data-app-page-target="cookbooksPage"' in recipes_page

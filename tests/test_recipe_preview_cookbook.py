@@ -155,8 +155,8 @@ def test_assignment_create_section_draft_cancel_and_save(monkeypatch, tmp_path):
         await ready();
         assert.equal(saves,1);
         await page.goto(base + '/test-quick-edit');
-        await page.locator('#recipeEditIngredientCount').filter({hasText:/\(10\)/}).waitFor();
-        await render('Preview Recipe',page);
+        await ready();
+        assert(await preview.getByRole('button',{name:'Quick Edit',exact:true}).isVisible());
         await render('Quick Edit');
         await open();
         assert.equal(await section.inputValue(),'Family Sides');
@@ -390,7 +390,7 @@ def test_quick_cookbook_created_now_assigned_on_save(monkeypatch, tmp_path):
         assert.equal(calls.filter(url => url.endsWith('/move_recipes')).length, 1);
         assert.equal(await savedBook(), 'Family Favorites');
         assert.match(await assignment.innerText(), /Family Favorites/);
-        await page.goto(base + '/test-quick-edit');
+        await page.goto(base + '/test-quick-edit#recipe-editor');
         await page.locator('#recipeEditIngredientCount').filter({hasText:/\(10\)/}).waitFor();
         assert.equal(await page.locator('#recipeEditCookbookName').textContent(), 'Family Favorites');
         await render('Preview Recipe', page);

@@ -100,8 +100,21 @@ const base = process.argv[2];
 
         await region.evaluate(el => { el.scrollTop = 540; });
         const y = await region.evaluate(el => el.scrollTop);
-        await cards.nth(7).locator(".mr-open").tap();
-        await page.locator("#recipeView").waitFor();
+        const link = cards.nth(7).locator(".mr-open");
+        const url = await link.getAttribute("data-recipe-url");
+        await link.tap();
+        const preview = page.locator("#recipePreviewPage");
+        const pencil = preview.getByRole("button", {name: "Quick Edit", exact: true});
+        await pencil.waitFor();
+        await preview.locator("h1").waitFor();
+        assert.equal(new URL(page.url()).searchParams.get("url"), url);
+        assert.equal(await page.locator("#recipeEditModal").isVisible(), false);
+        assert.equal(await preview.locator(".quick-banner").count(), 0);
+        // No ingredients in this fixture. A hidden ingredient dialog must not intercept taps.
+        await pencil.tap();
+        await preview.locator(".quick-banner").waitFor();
+        await preview.getByRole("button", {name: "Cancel", exact: true}).tap();
+        await pencil.waitFor();
         await page.goBack();
         await cards.first().waitFor();
         await page.waitForFunction(y => document.querySelector("[data-app-content]").scrollTop === y, y);

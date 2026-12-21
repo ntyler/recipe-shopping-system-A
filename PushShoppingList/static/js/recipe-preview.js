@@ -479,7 +479,13 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     else document.getElementById('appContent').setAttribute('aria-label', state.contentLabel);
     document.querySelector('[data-app-main-shell]')?.scrollTo(0, state.shellScroll);
     state.trigger?.focus({preventScroll: true});
-    if (history && window.history.state?.recipePreview) window.history.back();
+    if (history && window.history.state?.recipeEntry) {
+        // Direct opens have no previous full editor entry. Keep Back to Editor on this recipe.
+        const {recipeEntry, recipePreview, ...rest} = window.history.state;
+        window.history.replaceState(rest, '', '#recipe-editor');
+    } else if (history && window.history.state?.recipePreview) {
+        window.history.back();
+    }
 }
 
 async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''} = {}) {

@@ -1,0 +1,14 @@
+{% from "includes/app_shell_macros.html" import svg_icon %}
+{% macro recipe_title(recipe, name_class="recipe-url-summary-name") %}
+    <span class="recipe-title-links">
+        <a class="{{ name_class }} {{ name_class }}-link"
+           href="{{ recipe_edit_page_url(recipe.url) }}"
+           data-recipe-url="{{ recipe.url }}"
+           onclick="return openRecipeEditPageFromMenu(this, event)">{{ recipe.name }}</a>
+        {% if recipe.source_href %}
+            <a class="recipe-source-link" href="{{ recipe.source_href }}" target="_blank" rel="noopener noreferrer"
+               aria-label="Open original source for {{ recipe.name }} in a new tab"
+               title="{{ recipe.source_display_url }}" onclick="event.stopPropagation()">{{ svg_icon("external-link") }}</a>
+        {% endif %}
+    </span>
+{% endmacro %}

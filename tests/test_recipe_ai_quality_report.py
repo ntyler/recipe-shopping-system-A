@@ -208,7 +208,7 @@ def test_report_inline_edits_only_update_recipe_draft(monkeypatch, tmp_path):
             page.on('pageerror', error => errors.push(error.message));
             const base = process.argv[2];
             await page.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
-            await page.goto(base + '/test-report');
+            await page.goto(base + '/test-report#recipe-editor');
             await page.locator('#recipeEditIngredientCount').filter({hasText: /\(1\)/}).waitFor();
             await page.locator('[data-recipe-edit-tab="recipeinformation"]').click();
             await page.locator('#recipeEditAiAnalysisButton').click();

@@ -780,7 +780,7 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         assert(await preview.getByRole('button', {name:'Quick Edit'}).isVisible());
         assert.equal(await page.locator('#appContent').evaluate(el => el.scrollTop), 0);
         await preview.getByRole('button', {name:'Back to Editor'}).click();
-        await page.waitForURL(u => !u.hash);
+        await page.waitForURL(u => u.hash === '#recipe-editor');
         assert(await editor.isVisible());
         await page.setViewportSize({width:390, height:844});
         await search.fill('Tomato Soup');

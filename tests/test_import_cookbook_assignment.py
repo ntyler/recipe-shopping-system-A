@@ -261,7 +261,7 @@ def test_job_activity_can_reopen_import_progress_overlay():
     assert '"doc-photo-import", "estimate-per-serving", "create-recipe-pdf"' in script
     assert "jobCanOpenRecipePopup(job)" in script
     assert "openJobActivityRecipePopup" in script
-    assert "await openRecipeEditor({ dataset: { recipeUrl } });" in script
+    assert "window.location.assign(recipeEditPageUrl(recipeUrl));" in script
     assert "function menuEnrichmentRecipeUrls(job)" in script
     assert "function menuEnrichmentAlreadyQueuedForJob(job)" in script
     assert "function jobBlocksMenuEnrichmentAction(job)" in script

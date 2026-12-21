@@ -463,7 +463,7 @@ class ProductSelectionServiceTest(unittest.TestCase):
         self.assertIn("purgeAllCookbookRecipes(this)", cookbook_template)
         self.assertIn("data-cookbook-card", cookbook_template)
         self.assertIn("resolveCookbookOverwritePrompt(false)", cookbook_template)
-        self.assertIn("openRecipeEditor(this)", cookbook_template)
+        self.assertIn("openRecipeEditPageFallback(this, this.dataset.recipeUrl)", cookbook_template)
         self.assertIn("/api/cookbooks/restore_recipes", cookbook_template)
         self.assertIn("/rename", script)
         self.assertIn("cookbook_recipe_exists", script)
@@ -511,7 +511,7 @@ class ProductSelectionServiceTest(unittest.TestCase):
         block = script[start:script.index("function openRecipeEditorSection", start)]
 
         self.assertIn("View Recipe", cookbook_template)
-        self.assertIn("openRecipeEditor(this); return false;", cookbook_template)
+        self.assertIn("openRecipeEditPageFallback(this, this.dataset.recipeUrl); return false;", cookbook_template)
         self.assertIn('lazySectionElement("current-recipes")', block)
         self.assertIn('await loadLazySection("current-recipes", { allowDuringAuthCollapse: true });', block)
         self.assertIn('modal = document.getElementById("recipeEditModal");', block)

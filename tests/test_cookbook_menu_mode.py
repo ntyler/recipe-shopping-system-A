@@ -623,7 +623,8 @@ def test_uploaded_recipe_without_archive_pdf_does_not_render_dead_source_link(
     assert view["cookbooks"][0]["recipes"][0]["source_href"] == ""
     assert view["cookbooks"][0]["recipes"][0]["source_display_url"] == "Uploaded file: meal.png"
     assert 'href="uploaded://meal.png"' not in html
-    assert 'class="recipe-url-summary-name recipe-url-summary-name-link"' not in html
+    assert 'class="recipe-url-summary-name recipe-url-summary-name-link"' in html
+    assert 'class="recipe-source-link"' not in html
     assert "Photo Rice Bowl" in html
 
 

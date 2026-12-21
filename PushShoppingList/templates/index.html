@@ -306,9 +306,8 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
                                         {% for meal in slot.meals %}
                                             <div class="app-home-meal-recipe">
                                                 <a class="app-home-meal-name-link"
-                                                   href="#recipeView"
-                                                   data-recipe-url="{{ meal.recipe_url }}"
-                                                   onclick="return jumpToRecipeViewRecipe(this, event)">
+                                                   {% if meal.edit_url %}href="{{ meal.edit_url }}" onclick="return openRecipeEditPageFromMenu(this, event)"{% endif %}
+                                                   data-recipe-url="{{ meal.recipe_url }}">
                                                     <strong class="app-home-meal-name">{{ meal.recipe_name }}</strong>
                                                     {% if meal.planned_servings %}
                                                         <small class="home-mobile-only">{{ '%g' | format(meal.planned_servings | float) }} {{ 'serving' if meal.planned_servings == 1 else 'servings' }}</small>

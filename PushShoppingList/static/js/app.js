@@ -1475,11 +1475,7 @@ function openHomeRecipeAction(button, action, event = null) {
         event.stopPropagation();
     }
     closeHomeRecipeMenus();
-    if (action === "edit") {
-        const recipeUrl = button ? button.dataset.recipeUrl || "" : "";
-        return openRecipeEditPageFallback(button, recipeUrl);
-    }
-    return jumpToRecipeViewRecipe(button, event);
+    return openRecipeEditPageFallback(button, button?.dataset.recipeUrl);
 }
 
 function openHomeRecipeCardEditor(card, event = null) {
@@ -6943,7 +6939,7 @@ function renderJobActivityRow(job, index = 0) {
     const openProgressButton = jobCanOpenImportProgress(job)
         ? `<button type="button" class="job-activity-row-action" onclick="return openJobActivityImportProgress('${escapeAttribute(job.id || job.job_id || "")}')">Open Popup</button>`
         : jobCanOpenRecipePopup(job)
-            ? `<button type="button" class="job-activity-row-action" onclick="return openJobActivityRecipePopup('${escapeAttribute(job.id || job.job_id || "")}')">Open Popup</button>`
+            ? `<button type="button" class="job-activity-row-action" onclick="return openJobActivityRecipePopup('${escapeAttribute(job.id || job.job_id || "")}')">Open recipe</button>`
         : "";
     const startEnrichmentButton = jobCanStartMenuEnrichment(job)
         ? `<button type="button" class="job-activity-row-action job-activity-enrichment-action" onclick="return startMenuEnrichmentFromJobActivity('${escapeAttribute(job.id || job.job_id || "")}', this, 'fast')">Generate Fast Recipes</button>
@@ -7330,7 +7326,7 @@ async function openJobActivityRecipePopupAsync(jobId) {
     const summary = jobActivitySummaryElement();
     if (!jobId) {
         if (summary) {
-            summary.textContent = "This job does not have a recipe popup.";
+            summary.textContent = "This job has no linked recipe.";
         }
         return;
     }
@@ -7341,24 +7337,19 @@ async function openJobActivityRecipePopupAsync(jobId) {
         const recipeUrl = jobPopupRecipeUrl(job);
         if (!recipeUrl) {
             if (summary) {
-                summary.textContent = "This job does not have a recipe popup.";
+                summary.textContent = "This job has no linked recipe.";
             }
             return;
         }
 
         if (summary) {
-            summary.textContent = "Opening recipe popup...";
+            summary.textContent = "Opening recipe...";
         }
-        await refreshStoreMarkup({ requireRecipeLog: true, cacheBust: true });
-        await openRecipeEditor({ dataset: { recipeUrl } });
-        const refreshedSummary = jobActivitySummaryElement();
-        if (refreshedSummary) {
-            refreshedSummary.textContent = "Recipe popup opened.";
-        }
+        window.location.assign(recipeEditPageUrl(recipeUrl));
     } catch (err) {
         const currentSummary = jobActivitySummaryElement();
         if (currentSummary) {
-            currentSummary.textContent = err.message || "Unable to open recipe popup.";
+            currentSummary.textContent = err.message || "Unable to open recipe.";
         }
     }
 }
@@ -24619,7 +24610,7 @@ async function createNewRecipe(button) {
 
         // The mobile collection has no editor modal. Use Home's standalone
         // editor without downloading every management section first.
-        if (button?.hasAttribute("data-mr-add") && openRecipeEditPageFallback(button, data.url)) {
+        if (button?.hasAttribute("data-mr-add") && openRecipeEditPageFallback(button, data.url, {fullEditor: true})) {
             return false;
         }
         await refreshStoreMarkup();
@@ -25721,7 +25712,7 @@ async function openRecipeEditor(button, options = {}) {
     recipeEditInferenceContext = {};
     // Direct previews need the editor's draft, but should never flash the editor.
     let previewLoading;
-    if (recipeEditorStandalonePageIsActive() && window.location.hash === "#recipe-preview") {
+    if (recipeEditorStandalonePageIsActive() && optionObject.openPreview) {
         previewLoading = document.createElement("p");
         previewLoading.className = "recipe-preview-status";
         previewLoading.setAttribute("role", "status");
@@ -25977,7 +25968,7 @@ function openRecipeEditPageFallback(button, recipeUrl, options = {}) {
 
     rememberRecipeEditPageReturnState(button);
     rememberRecipeEditPendingAction(recipeUrl, options);
-    window.location.assign(pageUrl);
+    window.location.assign(options.fullEditor ? pageUrl + "#recipe-editor" : pageUrl);
     return true;
 }
 
@@ -35186,7 +35177,9 @@ function saveRecipeEditIngredientView(view) {
 
 function addEmptyRecipeIngredientRow() {
     if (recipeEditIngredientView === "table") {
-        addRecipeIngredientRow({}, { expanded: true });
+        // Expanding an empty row opens a modal that would block the preview above it.
+        const editor = document.getElementById("recipeEditModal");
+        addRecipeIngredientRow({}, { expanded: !editor?.inert && !editor?.classList.contains("is-loading-preview") });
         return;
     }
     addRecipeIngredientRow({}, { expanded: false });
@@ -47831,8 +47824,8 @@ function updateRecipeEditorSavedIdentity(identity = {}, submittedPayload = {}, o
         }
         if (recipeEditorStandalonePageIsActive()) {
             document.body.dataset.recipeEditUrl = savedSourceUrl;
-            const previewHash = window.history.state?.recipePreview ? "#recipe-preview" : "";
-            window.history.replaceState(window.history.state, "", recipeEditPageUrl(savedSourceUrl) + previewHash);
+            const editorHash = window.history.state?.recipePreview ? "#recipe-preview" : "#recipe-editor";
+            window.history.replaceState(window.history.state, "", recipeEditPageUrl(savedSourceUrl) + editorHash);
         }
     }
     if (savedRecipeId) {

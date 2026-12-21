@@ -3472,7 +3472,7 @@ const assert = require('node:assert/strict');
             assert(await button.isEnabled());
             await tab.close();
         };
-        await page.goto(base + '/test-quick-edit');
+        await page.goto(base + '/test-quick-edit#recipe-editor');
         await page.locator('#recipeEditIngredientCount').filter({hasText: /\(10\)/}).waitFor();
         await page.locator('[data-recipe-edit-tab="recipeinformation"]').click();
         await page.locator('#recipeEditDescription').fill('Earlier editor draft');

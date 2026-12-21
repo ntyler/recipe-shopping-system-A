@@ -195,10 +195,16 @@ const base='http://127.0.0.1:5083/recipe/edit?viewer_user_id=viewer&url='+encode
   {hash:'#recipe-preview',loaded:true,existing:true},
   {hash:'#recipe-preview',loaded:false,existing:false},
   {hash:'',loaded:true,existing:false},
+  {hash:'',loaded:false,existing:false},
+  {hash:'#recipe-editor',loaded:true,editor:true},
+  {hash:'#unit-usage=target',loaded:true,editor:true},
+  ...['scrollToIngredient','scrollToSection','scrollToFoodReview','activateFoodReview','inferMissingDetails']
+    .map(action=>({hash:'',loaded:true,editor:true,action})),
  ]){
   let boot,resolveLoad;const opened=[],replacements=[];
   const location=new URL(base+scenario.hash);
-  const entries=[{url:base,state:null},{url:location.href,state:scenario.existing?{recipePreview:true}:null}];
+  const list='http://127.0.0.1:5083/#recipesPage';
+  const entries=[{url:list,state:null},{url:location.href,state:scenario.existing?{recipePreview:true}:null}];
   const history={state:entries.at(-1).state,
    replaceState(state,unused,url){replacements.push(url);this.state=state;location.href=new URL(url,location).href;entries[entries.length-1]={url:location.href,state};},
    pushState(state,unused,url){this.state=state;location.href=new URL(url,location).href;entries.push({url:location.href,state});},
@@ -207,20 +213,20 @@ const base='http://127.0.0.1:5083/recipe/edit?viewer_user_id=viewer&url='+encode
   const ctx={window:{location,history,addEventListener(type,handler){boot=handler;}},
    document:{body:{dataset:{recipeEditUrl:source}}},
    organizeRecipeEditCompactSummary(){},organizeRecipeEditCompactSections(){},organizeRecipeEditCoverDialog(){},syncRecipeEditCompactSummary(){},
-   consumeRecipeEditPendingAction(url){assert.equal(url,source);return {section:'ingredients'};},
-   openRecipeEditor(button,options){assert.equal(button.dataset.recipeUrl,source);assert.equal(options.section,'ingredients');return new Promise(resolve=>resolveLoad=resolve);},
+   consumeRecipeEditPendingAction(url){assert.equal(url,source);return scenario.action?{[scenario.action]:true}:{};},
+   openRecipeEditor(button,options){assert.equal(button.dataset.recipeUrl,source);assert.equal(options.openPreview,!scenario.editor);return new Promise(resolve=>resolveLoad=resolve);},
    openIntegratedRecipePreview(options){opened.push(options);if(options.history)history.pushState({recipePreview:true},'','#recipe-preview');},
   };
   vm.createContext(ctx);vm.runInContext(inline,ctx);boot();
   assert.equal(opened.length,0,'Wait for the editor data before opening its preview');
   resolveLoad(scenario.loaded);await new Promise(resolve=>setImmediate(resolve));
-  if(!scenario.loaded||!scenario.hash){assert.equal(opened.length,0);assert.equal(replacements.length,0);continue;}
-  assert.equal(opened.length,1);assert.equal(opened[0].history,!scenario.existing);
+  if(!scenario.loaded||scenario.editor){assert.equal(opened.length,0);assert.equal(replacements.length,0);continue;}
+  assert.equal(opened.length,1);assert.equal(opened[0].history,false);
   assert.equal(replacements.length,scenario.existing?0:1);
   assert.equal(location.href,base+'#recipe-preview');
   assert.equal(location.searchParams.get('url'),source);
   assert.equal(location.searchParams.get('viewer_user_id'),'viewer');
-  history.back();assert.equal(location.href,base,'Back to Editor stays on this recipe');
+  history.back();assert.equal(location.href,list,'Browser Back returns directly to the recipe list');
  }
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """

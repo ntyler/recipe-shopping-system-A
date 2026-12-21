@@ -1,4 +1,5 @@
 {% import "includes/app_shell_macros.html" as shell %}
+{% from "includes/recipe_title.html" import recipe_title with context %}
 {% macro collection_heart(recipe) %}
     <button type="button" class="cookbook-mobile-favorite" data-collection-favorite data-recipe-favorite
             data-recipe-url="{{ recipe.url }}" data-recipe-name="{{ recipe.name }}"
@@ -481,7 +482,8 @@
                                                                                      fetchpriority="low">
                                                                             {% endif %}
                                                                             <div class="cookbook-menu-recipe-main">
-                                                                                <h4>{{ recipe.name }}</h4>
+                                                                                <h4><a href="{{ recipe_edit_page_url(recipe.url) }}" data-recipe-url="{{ recipe.url }}"
+                                                                                       onclick="return openRecipeEditPageFromMenu(this, event)">{{ recipe.name }}</a></h4>
                                                                                 {% if recipe.short_description %}
                                                                                     <p>{{ recipe.short_description }}</p>
                                                                                 {% endif %}
@@ -506,7 +508,7 @@
                                                                                     <button type="button"
                                                                                             class="cookbook-menu-action"
                                                                                             data-recipe-url="{{ recipe.url }}"
-                                                                                            onclick="openRecipeEditor(this); return false;">
+                                                                                            onclick="openRecipeEditPageFallback(this, this.dataset.recipeUrl); return false;">
                                                                                         View Recipe
                                                                                     </button>
                                                                                     <button type="button"
@@ -617,21 +619,7 @@
                                                                     {% set recipe_has_menu_snapshot = recipe.parent_menu_snapshot_id or recipe.menu_mega_snapshot_id %}
                                                                     <span class="recipe-url-summary-title-line">
                                                                         <span class="recipe-url-summary-number">Recipe {{ recipe.number or loop.index }}:</span>
-                                                                        {% if recipe.source_href %}
-                                                                            <a class="recipe-url-summary-name recipe-url-summary-name-link"
-                                                                               href="{{ recipe.source_href }}"
-                                                                               target="_blank"
-                                                                               rel="noopener noreferrer"
-                                                                               title="{{ recipe.source_display_url }}"
-                                                                               onclick="event.stopPropagation()">
-                                                                                 {{ recipe.name }}
-                                                                             </a>
-                                                                        {% else %}
-                                                                            <span class="recipe-url-summary-name"
-                                                                                  title="{{ recipe.source_display_url }}">
-                                                                                {{ recipe.name }}
-                                                                            </span>
-                                                                        {% endif %}
+                                                                    {{ recipe_title(recipe) }}
                                                                          {% if recipe.import_failure_status and recipe.import_failure_status.failed %}
                                                                              <span class="menu-recipe-status-badge menu-recipe-status-failed"
                                                                                    title="{{ recipe.import_failure_status.title }}"

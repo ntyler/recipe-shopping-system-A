@@ -49,6 +49,7 @@ function createMobileRecipeBrowser(root, cookbook) {
         const get = selector => card.querySelector(selector);
         const link = get(".mr-open");
         link.dataset.recipeUrl = row.url;
+        link.href = recipeEditPageUrl(row.url);
         link.title = row.name;
         get("h3").textContent = row.name;
         const heart = get(".mr-heart");
@@ -56,7 +57,6 @@ function createMobileRecipeBrowser(root, cookbook) {
         heart.dataset.recipeName = row.name;
         setRecipeFavoriteButtonState(heart, row.favorite);
         if (cookbook) {
-            link.href = recipeEditPageUrl(row.url);
             get(".mr-more").setAttribute("aria-label", "Actions for " + row.name);
             get(".mr-more").onclick = () => cookbook.actions(row);
         }
@@ -323,15 +323,10 @@ function createMobileRecipeBrowser(root, cookbook) {
         if (heart) return toggleRecipeFavorite(heart, event);
         const link = event.target.closest(".mr-open");
         if (!link) return;
-        if (cookbook && (event.metaKey || event.ctrlKey || event.shiftKey)) return;
+        if (shouldLetRecipeEditorLinkNavigate(event)) return;
         restore = scroller.scrollTop;
         save(restore);
-        if (cookbook) {
-            event.preventDefault();
-            openRecipeEditPageFallback(link, link.dataset.recipeUrl);
-            return;
-        }
-        jumpToRecipeViewRecipe(link, event);
+        rememberRecipeEditPageReturnState(link);
     });
 
     setView();

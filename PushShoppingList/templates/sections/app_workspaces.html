@@ -83,10 +83,10 @@
                         </div>
                         <div class="app-recipe-card-body">
                             <h3>
-                                <a href="#recipeView"
+                                <a href="{{ recipe_edit_page_url(recipe.url) }}"
                                    data-recipe-url="{{ recipe.url }}"
                                    title="{{ recipe.name }}"
-                                   onclick="return jumpToRecipeViewRecipe(this, event)">{{ recipe.name }}</a>
+                                   onclick="return openRecipeEditPageFromMenu(this, event)">{{ recipe.name }}</a>
                             </h3>
                             <div class="app-recipe-card-metadata">
                                 <div class="app-recipe-card-meta-line app-recipe-card-meta-line-primary">
@@ -712,7 +712,7 @@
                         {% for step in meal_plan.get('prep_steps_by_day', {}).get(day.date, []) %}
                             <article class="app-meal-prep-step{% if step.completed %} is-complete{% endif %}" data-meal-prep-step data-meal-prep-batch-id="{{ step.batch_id }}">
                                 <span class="app-meal-action-preview-label" aria-hidden="true"></span>
-                                <a href="#recipeView" data-recipe-url="{{ step.recipe_url }}" onclick="return jumpToRecipeViewRecipe(this, event)">{{ step.recipe_name }}</a>
+                                <a href="{{ recipe_edit_page_url(step.recipe_url) }}" data-recipe-url="{{ step.recipe_url }}" onclick="return openRecipeEditPageFromMenu(this, event)">{{ step.recipe_name }}</a>
                                 <label>
                                     <input type="checkbox"
                                            data-batch-id="{{ step.batch_id }}"
@@ -744,7 +744,11 @@
                                                 <img src="{{ meal.cover_image.thumb_url or meal.cover_image.card_url or meal.cover_image.src }}" alt="">
                                             </a>
                                         {% endif %}
-                                        <a href="#recipeView" data-recipe-url="{{ meal.recipe_url }}" onclick="return jumpToRecipeViewRecipe(this, event)">{{ meal.recipe_name }}</a>
+                                        {% if meal.edit_url %}
+                                            <a href="{{ meal.edit_url }}" data-recipe-url="{{ meal.recipe_url }}" onclick="return openRecipeEditPageFromMenu(this, event)">{{ meal.recipe_name }}</a>
+                                        {% else %}
+                                            <span>{{ meal.recipe_name }}</span>
+                                        {% endif %}
                                         <button type="button" id="mealActionsTrigger{{ meal.id }}" class="app-meal-actions-toggle"
                                                 data-meal-card-actions-toggle data-menu-id="mealActions{{ meal.id }}"
                                                 data-meal-id="{{ meal.id }}" data-plan-id="{{ meal.plan_id or '' }}" data-batch-id="{{ meal.batch_id or '' }}" data-meal-name="{{ meal.recipe_name }}"

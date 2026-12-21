@@ -1,4 +1,5 @@
 {% import "includes/app_shell_macros.html" as shell %}
+{% from "includes/recipe_title.html" import recipe_title with context %}
 <script id="ingredientUnitConfig" type="application/json">{{ ingredient_unit_config | default({"units": [], "aliases": {}}) | tojson }}</script>
 <script id="ingredientTypeConfig" type="application/json">{{ ingredient_type_config | default({"types": []}) | tojson }}</script>
 {% set unclassified_cookbook = namespace(id="", name="unclassified") %}
@@ -138,23 +139,12 @@
                                         <a class="recipe-url-summary-number recipe-jump-link"
                                            href="#recipeView"
                                            data-recipe-url="{{ recipe.url }}"
+                                           title="Jump to {{ recipe.name }} in Shopping Lists"
                                            data-recipe-index-label
                                            onclick="return jumpToRecipeViewRecipe(this, event)">
                                             Recipe {{ loop.index }}:
                                         </a>
-                                        {% if recipe.source_href %}
-                                            <a class="recipe-url-summary-name recipe-url-summary-name-link"
-                                               href="{{ recipe.source_href }}"
-                                               target="_blank"
-                                               rel="noopener noreferrer"
-                                               title="{{ recipe.source_display_url }}"
-                                               onclick="event.stopPropagation()"
-                                               data-recipe-url="{{ recipe.url }}">{{ recipe.name }}</a>
-                                        {% else %}
-                                            <span class="recipe-url-summary-name"
-                                                  title="{{ recipe.source_display_url }}"
-                                                  data-recipe-url="{{ recipe.url }}">{{ recipe.name }}</span>
-                                        {% endif %}
+                                        {{ recipe_title(recipe) }}
                                         {% if recipe.import_failure_status and recipe.import_failure_status.failed %}
                                             <span class="menu-recipe-status-badge menu-recipe-status-failed"
                                                   title="{{ recipe.import_failure_status.title }}"

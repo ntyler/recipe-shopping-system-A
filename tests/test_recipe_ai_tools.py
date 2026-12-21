@@ -64,7 +64,7 @@ const assert = require('node:assert/strict');
             }[action];
             await route.fulfill({json: {ok: true, preview_only: data.preview_only, ...result}});
         });
-        await page.goto(base + '/test-ai-tools');
+        await page.goto(base + '/test-ai-tools#recipe-editor');
         await page.locator('#recipeEditIngredientCount').filter({hasText: /\(10\)/}).waitFor();
         const trigger = page.locator('#recipeEditAiToolsButton');
         const menu = page.locator('#recipeEditAiToolsMenu');

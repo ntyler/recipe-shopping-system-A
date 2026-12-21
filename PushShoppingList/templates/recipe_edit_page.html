@@ -51,18 +51,21 @@ window.addEventListener("DOMContentLoaded", () => {
         const pendingOptions = typeof consumeRecipeEditPendingAction === "function"
             ? consumeRecipeEditPendingAction(recipeUrl)
             : {};
+        // Specific editor tasks and deep links (e.g. unit usage) own their destination.
+        const { scrollToFoodReview, scrollToIngredient, scrollToSection, activateFoodReview, inferMissingDetails } = pendingOptions;
+        pendingOptions.openPreview = ["", "#recipe-preview"].includes(window.location.hash)
+            && !(scrollToFoodReview || scrollToIngredient || scrollToSection || activateFoodReview || inferMissingDetails);
         openRecipeEditor({ dataset: { recipeUrl } }, pendingOptions).then(loaded => {
             syncRecipeEditCompactSummary();
             if (typeof openRecipeIngredientUsageTarget === "function") {
                 openRecipeIngredientUsageTarget(window.location.hash);
             }
-            if (loaded && window.location.hash === "#recipe-preview" && typeof openIntegratedRecipePreview === "function") {
-                const existingPreview = Boolean(window.history.state?.recipePreview);
-                if (!existingPreview) {
-                    // Give Back to Editor a same-page destination for direct links.
-                    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+            if (loaded && pendingOptions.openPreview && typeof openIntegratedRecipePreview === "function") {
+                // Opening a recipe is one navigation. Browser Back should return to the list.
+                if (!window.history.state?.recipePreview) {
+                    window.history.replaceState({...window.history.state, recipePreview: true, recipeEntry: true}, "", "#recipe-preview");
                 }
-                openIntegratedRecipePreview({history: !existingPreview});
+                openIntegratedRecipePreview({history: false});
             }
         });
     }
