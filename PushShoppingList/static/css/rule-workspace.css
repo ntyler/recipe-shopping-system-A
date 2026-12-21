@@ -18,7 +18,7 @@
 #rulesCard .dp-private.fr-compact {
     --fr-accent: var(--app-primary-hover);
     --fr-blue: light-dark(#155e9b,#8ac5ff);
-    --fr-gap: clamp(6px,2cqi - 10px,20px);
+    --fr-gap: clamp(6px,4cqi - 40px,20px);
     --fr-text: clamp(1rem,1.1cqi,1.125rem);
     --fr-detail: clamp(.875rem,1cqi,1rem);
     --fr-secondary: color-mix(in srgb,var(--app-muted) 65%,var(--app-text));
@@ -100,7 +100,8 @@
     & .fr-list { overflow: clip; background: var(--app-surface); }
     & .fr-cols {
         display: grid;
-        --fr-rule-columns: minmax(160px,1.55fr) minmax(110px,1.9fr) minmax(90px,.77fr) minmax(126px,1.3fr);
+        --fr-profile-columns: minmax(136px,1.05fr) minmax(126px,1.3fr);
+        --fr-rule-columns: minmax(160px,1.55fr) minmax(110px,1.9fr) minmax(90px,.77fr) var(--fr-profile-columns);
         --fr-activation-column: minmax(108px,.75fr);
         grid-template-columns: var(--fr-rule-columns) minmax(106px,1.05fr) var(--fr-activation-column);
         align-items: center;
@@ -110,6 +111,7 @@
         line-height: 1.45;
         overflow-wrap: anywhere;
     }
+    &.pp-combined .fr-cols { --fr-profile-columns: minmax(126px,1.3fr); }
     &.hc-hidden .fr-cols { grid-template-columns: var(--fr-rule-columns) var(--fr-activation-column); }
     &.pp-ready .fr-cols { grid-template-columns: var(--fr-rule-columns) minmax(82px,.9fr) minmax(106px,1.05fr) var(--fr-activation-column); }
     &.pp-ready.hc-hidden .fr-cols { grid-template-columns: var(--fr-rule-columns) minmax(82px,.9fr) var(--fr-activation-column); }
@@ -465,21 +467,21 @@
     & :is(.fr-name,.fr-list,.fr-edit,.fr-edit button,.fr-edit input) { scroll-margin-block: calc(var(--fd-draft-height,0px) + 12px) 60px; }
 }
 .fr-shortcuts .fd-actions { margin-top: 6px; }
-@container (max-width: 1120px) {
+@container (max-width: 1320px) {
     #rulesCard .dp-private.fr-compact .fr-head {
         font-size: var(--fr-detail);
         & button { gap: 2px; }
         & svg { width: 13px; }
     }
 }
-@container (max-width: 880px) {
+@container (max-width: 1030px) {
     #rulesCard .dp-private.fr-compact .fr-cols {
         --fr-activation-column: minmax(96px,.75fr);
         padding-inline: 6px;
         column-gap: 4px;
     }
 }
-@container (806px < width <= 880px) {
+@container (950px < width <= 1030px) {
     #rulesCard .dp-private.fr-compact:not(.pp-combined) {
         & .fr-head button[data-field=terms], & .fr-term-list { padding-inline-start: 0; }
     }
@@ -495,7 +497,7 @@
         & .fd-filters label, & .fd-filters [data-clear] { grid-column: 1/-1; }
     }
 }
-@container (max-width: 806px) {
+@container (max-width: 950px) {
     #rulesCard .dp-private.fr-compact {
         & .fr-head { display: none; }
         & .fr-sort-menu {
@@ -510,7 +512,7 @@
         }
         & .fr-row, &.hc-hidden .fr-row, &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row {
             grid-template-columns: minmax(0,1fr) auto;
-            grid-template-areas: "name type" "terms terms" "owner when" "reason reason";
+            grid-template-areas: "name type" "terms terms" "owner when" "behavior behavior" "reason reason";
             gap: 5px 10px;
             padding: 12px;
         }
@@ -522,7 +524,10 @@
         & .fr-type { grid-area: type; justify-self: end; }
         & .fr-when { grid-area: when; justify-self: end; }
         & .fr-owner { grid-area: owner; }
-        &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row { grid-template-areas: "name type" "terms terms" "owner when" "people people" "reason reason"; }
+        & .fr-behavior { grid-area: behavior; display: flex; align-items: center; flex-wrap: wrap; padding-inline-start: 23px; }
+        & .fr-behavior::before { content: "Profile behavior"; padding-inline-start: 9px; color: var(--fr-secondary); font-size: var(--fr-detail); }
+        & .fr-row .fr-behavior select[data-inline] { width: 140px; max-width: 100%; }
+        &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row { grid-template-areas: "name type" "terms terms" "owner when" "behavior behavior" "people people" "reason reason"; }
         & .fr-row .pp-share { grid-area: people; }
         & .pp-share:before { content:"Applies to · "; color:var(--fr-secondary); }
         & .fr-row .fr-reason-cell { grid-area: reason; }
@@ -544,13 +549,13 @@
         & .fr-tabs button { flex-direction: row; padding-block: 6px; }
         & .fd-filters select, & .fr-fields > label { grid-column: 1/-1; }
         & .fr-row, &.hc-hidden .fr-row {
-            grid-template-areas: "name name" "terms terms" "owner owner" "type when" "reason reason";
+            grid-template-areas: "name name" "terms terms" "owner owner" "behavior behavior" "type when" "reason reason";
             gap: 7px;
         }
         & .fr-type { justify-self: start; }
         & .fr-row select.fr-type[data-inline] { padding-inline-start: 31px; width: 100%; }
         &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row {
-            grid-template-areas: "name name" "terms terms" "owner owner" "type when" "people people" "reason reason";
+            grid-template-areas: "name name" "terms terms" "owner owner" "behavior behavior" "type when" "people people" "reason reason";
         }
         & .fr-actions { gap: 5px; }
         & .fr-actions button, & .pp-bar button { flex: auto; padding-inline: 6px; font-size: var(--fr-detail); }
@@ -561,7 +566,7 @@
     #rulesCard .dp-private.fr-compact {
         & .fr-row, &.hc-hidden .fr-row, &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row {
             grid-template-columns: minmax(0,1fr);
-            grid-template-areas: "name" "terms" "owner" "type" "when" "people" "reason";
+            grid-template-areas: "name" "terms" "owner" "behavior" "type" "when" "people" "reason";
         }
         & .fr-row select[data-inline] { width: 100%; }
         & .fr-row select.fr-when[data-inline] { padding-inline-start: 31px; }

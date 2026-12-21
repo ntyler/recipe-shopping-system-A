@@ -41,6 +41,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     // Sort only the displayed rows. Keep the default suggestion order and draft
     // order available to the review tools and the separate table editor.
     const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+    const behaviorText=independent=>independent?"Independent":"With profile";
     const profileText=r=>r.owners.map(p=>p.name+(p.enabled?"":" (disabled)")).join(", ") || "Unassigned";
     function reasonText(r) {
         if (people?.combined || health.hidden) return "";
@@ -56,6 +57,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         label:["Food restriction",r=>r.label],
         terms:["Matching terms",r=>r.terms.join(", ")],
         key:["Rule type",r=>titles[r.key]],
+        independent:["Profile behavior",r=>behaviorText(r.independent)],
         profile:[people?.combined?"Owner":"Dietary profile",people?.combined?r=>people.owners(r.id):profileText],
         people:["Applies to",r=>people.appliesTo(r.id)],
         reason:["Reason",reasonText],
@@ -73,7 +75,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         });
     }
     function sortHeader() {
-        const fields=Object.keys(columns).filter(k=>(k!=="people" || people) && (k!=="reason" || !health.hidden));
+        const fields=Object.keys(columns).filter(k=>(k!=="people" || people) && (k!=="reason" || !health.hidden)
+            && (k!=="independent" || !people?.combined));
         const buttons=fields.map(k=>{
             const active=k===sortField, up=!active || !ascending;
             const hint=(active?"Sorted "+(ascending?"ascending":"descending")+". ":"")+"Sort "+(up?"ascending":"descending");
@@ -130,6 +133,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     const needsIndependent=r=>!r.independent && !r.owners.some(p=>p.enabled);
     const pendingEvidence=(state,id)=>state.conditions.some(c=>c.links.some(l=>l.rule_id===id && l.ticket));
     const typeOptions=key=>Object.entries(titles).map(([id,name])=>option(id,name,id===key)).join("");
+    const behaviorOptions=(independent,hasProfile=true)=>option("always",behaviorText(true),independent)+
+        option("profile",behaviorText(false),!independent,!hasProfile);
     function termTags(r,readonly) {
         const tags=r.terms.map((term,i)=>{
             const text=esc(term), name=attr(term);
@@ -159,6 +164,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
                 <span class="fr-owner">${esc(people.owners(r.id))}</span>`;
         }
         const entry=draft.state().entries[r.id];
+        const behaviorHint=!r.owners.length?"Assign a dietary profile first to use With profile.":
+            "Independent ignores dietary profile status. With profile requires at least one enabled dietary profile.";
         return `<div class="fr-food">
                 <button ${toggle} aria-label="Edit details for ${name}">${arrow}</button>
                 <div><textarea rows="1" required autocomplete="off" data-inline="label"
@@ -169,6 +176,10 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             ${terms}
             <select class="fr-type fr-tag" data-inline="key" data-category="${r.key}" aria-label="Rule type for ${name}"
                 ${pending?"disabled":""}>${typeOptions(r.key)}</select>
+            <div class="fr-behavior">
+                <select data-inline="independent" aria-label="Profile behavior for ${name}" title="${behaviorHint}"
+                    aria-description="${behaviorHint}">${behaviorOptions(r.independent,r.owners.length>0)}</select>
+            </div>
             <button type="button" class="fr-owner" data-assign aria-expanded="false" aria-controls="fdProfileChoices"
                 aria-label="Dietary profiles for ${name}" aria-describedby="fr-profiles-${r.id}">
                 <span id="fr-profiles-${r.id}">${esc(profileText(r))}</span></button>`;
@@ -244,7 +255,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         event.preventDefault();
         if (!busy) close();
     },{signal});
-    const option=(id,text,on)=>`<option value="${attr(id)}" ${on?"selected":""}>${esc(text)}</option>`;
+    const option=(id,text,on,disabled=false)=>`<option value="${attr(id)}"${on?" selected":""}${disabled?" disabled":""}>${esc(text)}</option>`;
     const pill=(key,label,tip)=>`<button type="button" data-reason-choice="${attr(key)}"${tip?` title="${attr(tip)}"`:""}>${esc(label)}</button>`;
     function conditionPill(id) {
         const c=editor.targets.get(id);
@@ -314,7 +325,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         return `<div class="fr-fields">
             <label>Food restriction<input name="label" value="${attr(entry.label)}" required></label>
             <label>Rule type<select name="key">${typeOptions(entry.key)}</select></label>
-            <label>Profile behavior<select name="when">${option("always","Independent",entry.independent)}${option("profile","With profile",!entry.independent)}</select></label>
+            <label>Profile behavior<select name="when">${behaviorOptions(entry.independent)}</select></label>
             <label class="fr-terms">Matching terms<textarea name="terms" rows="2" required>${esc(entry.terms)}</textarea></label>
             <fieldset><legend>Dietary profiles</legend>${profiles.map(p=>`<label><input name="profiles" type="checkbox" value="${p.id}"
                 ${profileIds.includes(p.id)?"checked":""}>${esc(p.name)}${p.enabled?"":" (disabled)"}</label>`).join("") || "No profiles yet."}</fieldset>
@@ -678,9 +689,10 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         if (!compact || people?.combined || !key || busy || editor?.dirty) return;
         const record=field.closest("[data-fr-id]"), id=record.dataset.frId;
         close();
-        if (key==="activation" || key==="key") {
+        if (key==="activation" || key==="key" || key==="independent") {
             const r=model().byId.get(id);
-            const patch=key==="key"?{key:field.value}:{paused:field.value==="inactive"};
+            const patch=key==="key"?{key:field.value}:
+                key==="independent"?{independent:field.value==="always"}:{paused:field.value==="inactive"};
             // Resume with the previous mode whenever an enabled profile can run the rule.
             if (patch.paused===false && needsIndependent(r)) patch.independent=true;
             draft.edit(id,patch);
@@ -698,6 +710,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             labelFor("[data-inline=label]","Food restriction");
             labelFor(".fr-match-terms","Matching terms");
             labelFor(".fr-type","Rule type");
+            labelFor("[data-inline=independent]","Profile behavior");
             labelFor(".fr-owner","Dietary profiles");
             labelFor(".fr-when","Activation");
         }
