@@ -62,7 +62,8 @@
             });
             page.querySelector('[data-family-bulk]')?.addEventListener('submit', event => { event.preventDefault(); this.createBulk(); });
             page.querySelector('[data-family-group-create]')?.addEventListener('submit', event => { event.preventDefault(); this.createGroup(); });
-            this.render();
+            if (Array.isArray(members) && Array.isArray(groups)) this.render();
+            else this.load(true);
         }
 
         visibleMembers() {
@@ -81,6 +82,18 @@
             return clean(current.first_name) !== saved.first_name || clean(current.last_name) !== saved.last_name
                 || Number(current.default_portion) !== Number(saved.default_portion)
                 || JSON.stringify(ids(current.group_ids).sort()) !== JSON.stringify(saved.group_ids.sort());
+        }
+
+        hasChanges() {
+            if (this.creating || this.bulkBusy || this.groupCreating || this.pending.size || this.groupPending.size) return true;
+            if (this.members.some(member => this.dirty(member))) return true;
+            if (this.groups.some(group => this.groupDrafts.has(group.id) && clean(this.groupDrafts.get(group.id)) !== group.name)) return true;
+            if (clean(this.page.querySelector('[data-family-group-create] input').value)) return true;
+            const create = this.page.querySelector('[data-family-create]');
+            if (!create.hidden && (this.createGroups.length || [...create.querySelectorAll('input:not([type=checkbox])')]
+                .some(input => input.value !== input.defaultValue))) return true;
+            return !this.page.querySelector('[data-family-bulk]').hidden && (this.bulkGroups.length > 0 ||
+                this.bulkRows.some(row => row.name || row.first_name || row.last_name || Number(row.default_portion) !== 1));
         }
 
         addBulkRow() { this.bulkRows.push({key:String(this.nextBulkId++), name:'', first_name:'', last_name:'', default_portion:1}); }
@@ -241,10 +254,14 @@
             let data;
             try { data = await response.json(); } catch (_error) { throw new Error('Unable to read the response. Please try again.'); }
             if (!response.ok || !data.ok) throw new Error(data.error || 'Unable to save family members. Please try again.');
+            if (options.method && options.method !== 'GET') {
+                const planner = document.querySelector('#mealPlannerPage');
+                if (planner) planner.dataset.mealPlannerStale = '1';
+            }
             return data;
         }
 
-        async load() {
+        async load(initial = false) {
             if (this.loading || this.creating || this.bulkBusy || this.pending.size || this.groupPending.size || this.groupCreating) return;
             const focused = this.focusState();
             this.loading = true;
@@ -255,8 +272,9 @@
                 if (!Array.isArray(data.members)) throw new Error('Unable to load family members. Please try again.');
                 this.members = data.members;
                 if (Array.isArray(data.groups)) this.groups = data.groups;
-                this.setStatus('Family members refreshed.');
-            } catch (error) { this.setStatus(error.message, true); }
+                this.stale = false;
+                this.setStatus(initial ? '' : 'Family members refreshed.');
+            } catch (error) { this.stale = true; this.setStatus(error.message, true); }
             finally {
                 const returnFocus = focused && this.mayReturnFocus(focused.memberId);
                 this.loading = false;
@@ -584,15 +602,37 @@
     }
 
     root.FamilyMembersPage = FamilyMembersPage;
-    function init() {
-        const page = document.querySelector('[data-family-members-page]');
-        if (!page) return;
-        let members = [], groups = [];
-        try { members = JSON.parse(document.getElementById('familyMembersData').textContent); } catch (_error) { /* Refresh can recover missing initial data. */ }
-        try { groups = JSON.parse(document.getElementById('familyGroupsData').textContent); } catch (_error) { /* Refresh also returns groups. */ }
-        const controller = new FamilyMembersPage(page, members, groups);
-        controller.load();
-    }
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-    else init();
+    // Keep one editor mounted across Settings switches, including unsaved rows.
+    let controller;
+    root.familyMembersSettings = {
+        show() {
+            const page = document.querySelector('[data-family-members-page]');
+            if (!page || page.hidden) return;
+            document.title = 'Family Members · AI Pantry';
+            if (controller) {
+                if (controller.stale && !controller.hasChanges()) controller.load(true);
+                return;
+            }
+            let members, groups;
+            try {
+                members = JSON.parse(document.getElementById('familyMembersData')?.textContent || 'null');
+                groups = JSON.parse(document.getElementById('familyGroupsData')?.textContent || 'null');
+            } catch { /* Recover using the same API as Refresh. */ }
+            controller = new FamilyMembersPage(page, members, groups);
+            root.addEventListener('beforeunload', event => {
+                if (!controller.hasChanges()) return;
+                event.preventDefault();
+                event.returnValue = '';
+            });
+        },
+        invalidate() {
+            if (controller) controller.stale = true;
+        },
+        hide() {
+            controller?.closeGroupEditor(false);
+            if (document.title === 'Family Members · AI Pantry') document.title = 'Shopping List';
+        },
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', root.familyMembersSettings.show);
+    else root.familyMembersSettings.show();
 })(typeof window !== 'undefined' ? window : globalThis);

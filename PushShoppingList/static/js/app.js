@@ -213,6 +213,7 @@ const SETTINGS_SECTION_TARGETS = {
     accountPushNotificationsPanel: "communications",
     feedbackSupportSection: "communications",
     settingsSessionsPanel: "sessions",
+    settingsFamilyMembersPanel: "family-members",
     screenSettingsCard: "display",
     settingsDisplayPanel: "display",
     rulesCard: "rules-automation",
@@ -362,7 +363,7 @@ function targetIdFromHash(hash = window.location.hash) {
     const rawTargetId = String(hash || "").replace(/^#/, "");
 
     if (!rawTargetId) {
-        return "";
+        return window.location.pathname === "/settings/family-members" ? "settingsFamilyMembersPanel" : "";
     }
 
     try {
@@ -545,7 +546,7 @@ function appShellSetSearchStatus(message) {
     }
 }
 
-// Keep the legacy model query and the workspace hash in one history entry.
+// Preserve the public Family Members path and the legacy model query in history.
 function appShellUpdateHash(targetId, replace = false) {
     if (!targetId || !window.history?.pushState) return;
     const url = new URL(window.location.href);
@@ -554,7 +555,18 @@ function appShellUpdateHash(targetId, replace = false) {
     } else if (url.searchParams.get("account_panel") === "chatgpt_models") {
         url.searchParams.delete("account_panel");
     }
-    url.hash = targetId;
+    if (targetId === "settingsFamilyMembersPanel") {
+        if (url.pathname !== "/settings/family-members") url.search = "";
+        url.pathname = "/settings/family-members";
+        url.hash = "";
+    } else {
+        if (url.pathname === "/settings/family-members") {
+            url.pathname = "/";
+            url.searchParams.delete("status");
+            url.searchParams.delete("viewer_user_id");
+        }
+        url.hash = targetId;
+    }
     if (url.href !== window.location.href) {
         if (replace) window.history.replaceState(window.history.state, "", url);
         else window.history.pushState(null, "", url);
@@ -754,6 +766,7 @@ function setSettingsWorkspaceVisible(visible) {
     if (workspace) {
         workspace.hidden = !visible;
         if (!visible) {
+            window.familyMembersSettings?.hide();
             const models = workspace.querySelector("[data-chatgpt-models-panel]");
             if (models) models.hidden = true;
             setModelNavigationActive(false);
@@ -791,6 +804,8 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     workspace.querySelectorAll("[data-settings-panel]").forEach(panel => {
         panel.hidden = panel !== activePanel;
     });
+    if (activeSection === "family-members") window.familyMembersSettings?.show();
+    else window.familyMembersSettings?.hide();
 
     workspace.querySelectorAll("[data-settings-nav-button]").forEach(button => {
         const isActive = button.dataset.settingsSection === activeSection;
@@ -821,6 +836,7 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
             targetId: options.targetId || "",
             userInitiated: true,
         });
+        if (workspace.hidden || activePanel.hidden) return false;
     }
 
     restoreHomeAddressHistoryCollapseState();
@@ -1200,6 +1216,17 @@ function initAppShellNavigation() {
             closeHomeRecipeMenus();
         }
 
+        const familyLink = event.target.closest?.("[data-family-settings-link]");
+        if (familyLink && document.getElementById("settingsFamilyMembersPanel") && !event.defaultPrevented &&
+            event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+            event.preventDefault();
+            familyLink.closest("dialog[open]")?.close();
+            const menu = familyLink.closest("details[open]");
+            if (menu) closeAccountMenuDropdown(menu);
+            openSettingsSection("family-members", {targetId: "settingsFamilyMembersPanel"});
+            return;
+        }
+
         const mobileNavigationToggle = event.target && event.target.closest
             ? event.target.closest("[data-app-mobile-nav-toggle]")
             : null;
@@ -1245,7 +1272,9 @@ function initAppShellNavigation() {
     window.addEventListener("popstate", () => {
         restoredLocation = "";
         if (document.body.dataset.appShellMode !== "spa") return;
-        if (targetIdFromHash() === "chatGptModelsSection" ||
+        if (targetIdFromHash() === "settingsFamilyMembersPanel" ||
+            document.querySelector("#settingsFamilyMembersPanel:not([hidden])") ||
+            targetIdFromHash() === "chatGptModelsSection" ||
             document.querySelector("[data-chatgpt-models-panel]:not([hidden])")) {
             restoredLocation = window.location.href;
             openHashTargetWorkspace(window.location.hash, { scroll: true });
@@ -1712,6 +1741,7 @@ let mealPlannerRefreshController = null;
 async function refreshMealPlannerWorkspace({ date = "" } = {}) {
     const page = document.getElementById("mealPlannerPage");
     if (!page) return false;
+    window.familyMembersSettings?.invalidate();
     page.dataset.mealPlannerStale = "1";
     if (date) page.dataset.mealPendingWeek = date;
     if (page.querySelector("dialog[open]")) return false;
@@ -3209,6 +3239,7 @@ function mealPlannerPanelOptions(dialog, entry, recipeTitle, defaultServings) {
         onSubmit: () => saveMealPlannerBatch(),
         onCancel: () => closeMealPlannerDialog(),
         onMembersChanged: async () => {
+            window.familyMembersSettings?.invalidate();
             const page = document.getElementById('mealPlannerPage');
             if (page) page.dataset.mealPlannerStale = '1';
             // Other editors keep their own portions; refreshed people are offered

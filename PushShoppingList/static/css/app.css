@@ -34722,6 +34722,54 @@ img[data-deferred-src] {
     line-height: 1.45;
 }
 
+.settings-legal h4 {
+    margin: 0 0 8px;
+    color: var(--app-text-strong);
+    font-size: 15px;
+}
+
+.settings-legal a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 12px;
+    border-top: 1px solid var(--app-border);
+    color: var(--app-text-strong);
+    font-size: 14px;
+    text-decoration: none;
+}
+
+.settings-legal small {
+    display: block;
+    margin-top: 4px;
+    color: var(--app-muted);
+    font-size: 12px;
+}
+
+.settings-legal-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--app-primary);
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.settings-legal-action .app-icon-svg {
+    width: 15px;
+    height: 15px;
+}
+
+.settings-legal a:is(:hover, :focus-visible) {
+    background: var(--app-surface-soft);
+}
+
+.settings-legal a:focus-visible {
+    outline: 2px solid var(--app-primary);
+    outline-offset: -2px;
+}
+
 @media (prefers-color-scheme: dark) {
     .app-home-summary-card,
     .app-home-panel,

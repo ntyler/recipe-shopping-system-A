@@ -239,6 +239,10 @@ main_bp = Blueprint("main_bp", __name__)
 address_openai_client = None
 APP_LOCAL_DATE_COOKIE = "ai_pantry_local_date"
 RECIPE_VIEW_PAGE_SIZE = 8
+LEGAL_PAGE_ENDPOINTS = {
+    "terms": "main_bp.terms_route",
+    "privacy": "main_bp.privacy_route",
+}
 MASTER_DATA_PAGE_CONFIG = {
     "ingredients": {
         "title": "Ingredient",
@@ -437,7 +441,7 @@ def public_auth_page_context():
 def legal_page_context(slug):
     """Return shared context for a public legal document."""
     document = get_legal_document(slug)
-    endpoint = "main_bp.terms_route" if slug == "terms" else "main_bp.privacy_route"
+    endpoint = LEGAL_PAGE_ENDPOINTS[slug]
 
     return {
         "app_public_auth": True,
@@ -1032,6 +1036,12 @@ def shell_context(active_public_user=None):
         "home_meal_plan": home_meal_plan,
         "meal_plan_recipe_options": recipe_options,
         "initial_app_page": "mealPlannerPage" if requested_meal_week else "",
+        "settings_legal_documents": [
+            (endpoint, get_legal_document(slug)) for slug, endpoint in LEGAL_PAGE_ENDPOINTS.items()
+        ],
+        "family_members_css_version": static_asset_version("css/family-members.css"),
+        "family_members_js_version": static_asset_version("js/family-members.js"),
+        "alias_js": static_asset_version("js/master-data-alias-editor.js"),
     }
 
 
@@ -6208,27 +6218,22 @@ def global_search_results_route():
 
 @main_bp.route("/settings/family-members")
 def family_members_route():
-    if not current_public_user() and not is_guest_session():
+    user = current_public_user()
+    if not user and not is_guest_session():
         return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
-    viewer_user_id = validate_master_data_viewer_scope()
-    return render_template(
-        "family_members.html",
+    validate_master_data_viewer_scope()
+    # Direct visits use the same Settings workspace. Only bootstrap the list
+    # here, so ordinary visits to the app don't fetch the household registry.
+    response = make_response(render_template(
+        "index.html",
+        **shell_context(user),
         family_members={
             "members": list_meal_plan_members(include_archived=True),
             "groups": list_meal_plan_groups(include_archived=True),
-            "viewer_user_id": "" if is_guest_session() else viewer_user_id,
-            "settings_url": url_for("main_bp.index", _anchor="settingsProfilePanel"),
-            "meal_planner_url": url_for("main_bp.index", _anchor="mealPlannerPage"),
-            "api_url": url_for("main_bp.meal_plan_members_route"),
-            "groups_api_url": url_for("main_bp.meal_plan_groups_route"),
         },
-        current_user=current_public_user(),
-        is_guest_demo=is_guest_session(),
-        app_css_version=static_asset_version("css/app.css"),
-        app_js_version=static_asset_version("js/app.js"),
-        family_members_css_version=static_asset_version("css/family-members.css"),
-        family_members_js_version=static_asset_version("js/family-members.js"),
-    )
+    ))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @main_bp.route("/api/planning/week", methods=["GET"])

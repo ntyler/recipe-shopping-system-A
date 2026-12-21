@@ -109,7 +109,7 @@
     <div class="app-toolbar-actions" aria-label="Quick actions">
         {% if search_viewer_user_id and not is_guest_demo|default(false) %}
         <link rel="stylesheet" href="{{ url_for('static', filename='css/personal-profiles.css', v=1) }}">
-        <script defer src="{{ url_for('static', filename='js/personal-profiles.js', v=1) }}"></script>
+        <script defer src="{{ url_for('static', filename='js/personal-profiles.js', v=2) }}"></script>
         <button type="button" class="pp-trigger" data-person="switch" aria-haspopup="dialog" aria-label="Shopping for">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M2 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2M17 8l3 3 3-3"/></svg>
             <span>Shopping for <b data-person-name>…</b></span>

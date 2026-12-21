@@ -29,11 +29,7 @@
         {{ item("sessions", "Sessions", "settings", "settingsSessionsPanel") }}
 
         <div class="settings-category-group-label">Preferences</div>
-        <a class="settings-category-button"
-           href="{{ url_for('main_bp.family_members_route') }}">
-            {{ shell.svg_icon("user") }}
-            <span>Family Members</span>
-        </a>
+        {{ item("family-members", "Family Members", "user", "settingsFamilyMembersPanel") }}
         {{ item("display", "Display & Accessibility", "settings", "settingsDisplayPanel") }}
 
         {% if current_user and current_user.is_admin and not is_guest_demo %}

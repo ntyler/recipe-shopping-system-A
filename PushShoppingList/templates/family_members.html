@@ -1,40 +1,28 @@
-{% extends "layouts/app_layout.html" %}
-{% set app_page_title = "Family Members · AI Pantry" %}
-{% set app_shell_mode = "route" %}
-{% set app_active_nav_item = "settings" %}
-{% set app_search_id = "familyMembersGlobalSearch" %}
-{% set app_content_class = "master-data-app-content family-members-app-content" %}
-
-{% block app_body_attributes %}
-data-user-id="{{ family_members.viewer_user_id }}"
-data-viewer-user-id="{{ family_members.viewer_user_id }}"
-{% endblock %}
-
-{% block app_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/family-members.css', v=family_members_css_version) }}">
-{% endblock %}
-
-{% block app_content %}
-<section class="master-data-page family-members-page" aria-labelledby="familyMembersTitle"
-         data-family-members-page data-api-url="{{ family_members.api_url }}" data-groups-api-url="{{ family_members.groups_api_url }}">
+{% import "includes/app_shell_macros.html" as shell %}
+<section id="settingsFamilyMembersPanel" class="settings-panel family-members-page"
+         data-settings-panel="family-members" aria-labelledby="familyMembersTitle" hidden
+         data-family-members-page data-api-url="{{ url_for('main_bp.meal_plan_members_route') }}"
+         data-groups-api-url="{{ url_for('main_bp.meal_plan_groups_route') }}">
+    {% if family_members is defined %}
     <script id="familyMembersData" type="application/json">{{ family_members.members | tojson }}</script>
-    <script id="familyGroupsData" type="application/json">{{ family_members.groups | default([]) | tojson }}</script>
-    <header class="master-data-header">
+    <script id="familyGroupsData" type="application/json">{{ family_members.groups | tojson }}</script>
+    {% endif %}
+    <header class="settings-panel-header">
         <div>
-            <a class="master-data-home-link" href="{{ family_members.settings_url }}">Settings</a>
-            <h1 id="familyMembersTitle">Family Members (<span data-family-total>{{ family_members.members | length }}</span>)</h1>
+            <h3 id="familyMembersTitle">Family Members</h3>
             <p>Manage the people available when planning meals for your household.</p>
             <div class="family-members-summary" aria-label="Family member summary">
-                <span><strong data-family-active>{{ family_members.members | rejectattr('archived') | list | length }}</strong> active</span>
-                <span><strong data-family-archived>{{ family_members.members | selectattr('archived') | list | length }}</strong> archived</span>
-                <span><strong data-family-used>{{ family_members.members | selectattr('meal_count') | list | length }}</strong> in use</span>
+                <span><strong data-family-total>–</strong> total</span>
+                <span><strong data-family-active>–</strong> active</span>
+                <span><strong data-family-archived>–</strong> archived</span>
+                <span><strong data-family-used>–</strong> in use</span>
             </div>
         </div>
         <div class="family-members-header-actions">
             {% if current_user and not is_guest_demo|default(false) %}
             <button type="button" data-person="manage">Personal profiles</button>
             {% endif %}
-            <a href="{{ family_members.meal_planner_url }}" class="family-members-link">Meal Planner</a>
+            <a href="{{ url_for('main_bp.index', _anchor='mealPlannerPage') }}" data-app-nav-link data-app-nav-action="app-page" data-app-nav-target="mealPlannerPage" class="family-members-link">Meal Planner</a>
             <button type="button" data-family-add-bulk aria-controls="familyMemberBulk" aria-expanded="false">Add multiple people</button>
             <button type="button" class="family-members-primary" data-family-add
                     aria-controls="familyMemberCreate" aria-expanded="false">{{ shell.svg_icon('plus') }} Add member</button>
@@ -42,7 +30,7 @@ data-viewer-user-id="{{ family_members.viewer_user_id }}"
     </header>
 
     <div class="family-members-status" role="status" aria-live="polite" data-family-status hidden></div>
-    <section class="unit-master-panel family-members-panel" aria-labelledby="familyMemberRegistryTitle">
+    <section class="family-members-panel" aria-labelledby="familyMemberRegistryTitle">
         <h2 id="familyMemberRegistryTitle" class="sr-only">Saved family members</h2>
         <div class="family-members-toolbar">
             <strong data-family-visible-count aria-live="polite"></strong>
@@ -77,7 +65,7 @@ data-viewer-user-id="{{ family_members.viewer_user_id }}"
             <div class="family-members-row-actions"><button type="submit" class="family-members-primary" data-family-bulk-submit>Add people</button><button type="button" data-family-cancel-bulk>Cancel</button></div>
         </form>
         <details class="family-members-groups-section" data-family-groups-section>
-            <summary>Manage groups (<span data-family-group-count>{{ family_members.groups | default([]) | length }}</span>)</summary>
+            <summary>Manage groups (<span data-family-group-count>–</span>)</summary>
             <p class="family-members-help">A person can belong to several groups. Archiving a group keeps its existing members and meal history.</p>
             <form class="family-members-group-create" data-family-group-create>
                 <label>New group<input type="text" name="name" placeholder="Group name" maxlength="100" required autocomplete="off" aria-describedby="familyGroupCreateError"></label>
@@ -111,9 +99,3 @@ data-viewer-user-id="{{ family_members.viewer_user_id }}"
         </footer>
     </div>
 </section>
-{% endblock %}
-
-{% block app_scripts %}
-<script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=family_members_js_version) }}" defer></script>
-<script src="{{ url_for('static', filename='js/family-members.js', v=family_members_js_version) }}" defer></script>
-{% endblock %}

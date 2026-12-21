@@ -57,7 +57,7 @@ const base = process.argv[2];
         await page.waitForLoadState();
         await page.locator(`[data-settings-panel="${section}"]`).waitFor();
         assert.ok(await page.locator("[data-app-home-dashboard]").isHidden());
-        assert.equal(await page.title(), "Shopping List");
+        assert.equal(await page.title(), section === "family-members" ? "Family Members · AI Pantry" : "Shopping List");
     };
     const testPage = async (path, title) => {
         await page.waitForURL(base + "/admin/master-data/" + path);
@@ -257,6 +257,9 @@ const base = process.argv[2];
         await testPage("units", "Units");
         await returnToSettings(page.locator('#masterSettingsNav [data-settings-section="rules-automation"]'), "rulesCard", "rules-automation");
         await page.locator("#rulesCard .dp-private").waitFor();
+        await entry.click();
+        await testPage("units", "Units");
+        await returnToSettings(page.locator('[data-settings-section="family-members"]'), "settingsFamilyMembersPanel", "family-members");
         await entry.click();
         await testPage("units", "Units");
         await returnToSettings(page.locator('[data-settings-section="display"]'), "settingsDisplayPanel", "display");

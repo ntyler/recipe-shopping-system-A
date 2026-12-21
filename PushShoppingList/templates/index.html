@@ -1,6 +1,6 @@
 {% extends "layouts/app_layout.html" %}
 {% import "includes/app_shell_macros.html" as shell %}
-{% set app_page_title = "Shopping List" %}
+{% set app_page_title = "Family Members · AI Pantry" if family_members is defined else "Shopping List" %}
 {% set app_shell_mode = "spa" %}
 {% set app_active_nav_item = "meal-planner" if initial_app_page|default("") == "mealPlannerPage" else "home" %}
 {% set app_search_id = "appGlobalSearch" %}
@@ -10,7 +10,7 @@
 {% block app_body_start %}
     <script>
         // Only paint the default dashboard immediately for a direct visit to Home.
-        if (!location.hash || location.hash === "#appPageHeader") {
+        if ((!location.hash && !document.body.dataset.familyEntry) || location.hash === "#appPageHeader") {
             document.body.dataset.initialHome = "";
         }
         (function syncAppLocalCalendarDate() {
@@ -42,6 +42,7 @@
 {% endblock %}
 
 {% block app_styles %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/family-members.css', v=family_members_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/rules-editor.css', v=rules_editor_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-organizer.css', v=dietary_organizer_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-dashboard.css', v=dietary_dashboard_css_version) }}">
@@ -56,6 +57,7 @@ data-performance-diagnostics="{{ '1' if performance_diagnostics_enabled else '0'
 data-user-id="{{ current_user.user_id if current_user else '' }}"
 data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"
 data-app-initial-page="{{ initial_app_page|default('') }}"
+{% if family_members is defined %}data-family-entry="settingsFamilyMembersPanel"{% endif %}
 {% endblock %}
 
 {% block app_overlays %}
@@ -450,6 +452,8 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 {% endblock %}
 
 {% block app_scripts %}
+<script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}" defer></script>
+<script src="{{ url_for('static', filename='js/family-members.js', v=family_members_js_version) }}" defer></script>
 <script src="{{ url_for('static', filename='js/edit-history.js', v=edit_history_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/dietary-conflicts.js', v=dietary_conflicts_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/dietary-profile-match.js', v=dietary_profile_match_js_version) }}"></script>

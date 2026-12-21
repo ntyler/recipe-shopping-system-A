@@ -4,7 +4,7 @@
     (function showInitialSettings() {
         if (document.body.hasAttribute("data-initial-home")) return;
         const workspace = document.querySelector("[data-settings-workspace]");
-        const target = location.hash.slice(1);
+        const target = location.hash.slice(1) || document.body.dataset.familyEntry;
         const buttons = [...workspace.querySelectorAll("[data-settings-nav-button]")];
         const button = buttons.find(item => target === workspace.id
             ? item.dataset.settingsSection === "profile"

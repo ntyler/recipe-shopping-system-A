@@ -1,9 +1,13 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
 from flask import Flask, g, session
-from jinja2 import FileSystemLoader
+
+from test_ingredient_image_lightbox import run_browser
+from test_rules_editor import rules_app
+from test_store_permissions import sign_in as sign_in_user
 
 from PushShoppingList.routes import main_routes
 from PushShoppingList.services import meal_plan_service as service
@@ -131,6 +135,11 @@ def scoped_client(monkeypatch, tmp_path):
     monkeypatch.setattr(main_routes, "recipe_url_rows", lambda: [])
     monkeypatch.setattr(main_routes, "meal_plan_recipe_option_rows", lambda rows: [{"url": "recipe://soup", "name": "Soup", "default_servings": 12}])
     monkeypatch.setattr(main_routes, "load_recipe_output", lambda url: {"ingredients": [{"name": "carrot"}]})
+    # This fixture mounts only the meal planner blueprint. Exercise the whole
+    # Settings shell separately with the complete rules_app fixture below.
+    monkeypatch.setattr(main_routes, "shell_context", lambda user: {
+        "current_user": user, "is_guest_demo": main_routes.is_guest_session(),
+    })
     app = Flask(__name__)
     app.secret_key = "family-members-test-only"
     app.register_blueprint(main_routes.main_bp)
@@ -258,15 +267,10 @@ def test_family_members_page_shares_saved_members_counts_and_workspace_scope(sco
     client.patch(f"/api/meal-plan/members/{nate['id']}", json={"archived": True})
     assert client.get("/settings/family-members").status_code == 200
     template, context = captured[-1]
-    assert template == "family_members.html"
+    assert template == "index.html"
     assert context["family_members"] == {
         "members": [{**nate, "archived": True, "meal_count": 2}, alex],
         "groups": [],
-        "viewer_user_id": "" if guest else identity,
-        "settings_url": "/#settingsProfilePanel",
-        "meal_planner_url": "/#mealPlannerPage",
-        "api_url": "/api/meal-plan/members",
-        "groups_api_url": "/api/meal-plan/groups",
     }
     assert context["is_guest_demo"] is guest
     assert context["current_user"] == (None if guest else {"user_id": identity})
@@ -289,18 +293,12 @@ def test_family_members_page_rejects_forged_or_duplicate_viewers(scoped_client, 
     assert rendered == []
     if not guest:
         assert scoped_client.get("/settings/family-members?viewer_user_id=alice").status_code == 200
-        assert rendered[-1]["family_members"]["viewer_user_id"] == "alice"
+        assert rendered[-1]["current_user"]["user_id"] == "alice"
 
 
-def test_family_members_page_renders_shared_shell_and_safe_member_bootstrap(scoped_client, monkeypatch):
-    template_dir = Path(main_routes.__file__).resolve().parents[1] / "templates"
-    scoped_client.application.jinja_loader = FileSystemLoader(str(template_dir))
-    # The shared shell links to these other blueprints; this isolated app only
-    # exercises the main blueprint, so supply their URL building targets.
-    scoped_client.application.add_url_rule("/pantry", endpoint="pantry_bp.pantry_coming_soon_route", view_func=lambda: "pantry")
-    scoped_client.application.add_url_rule("/sign-out", endpoint="account_bp.sign_out_route", view_func=lambda: "sign out")
-    monkeypatch.setattr(main_routes, "current_public_user", lambda: {"user_id": g.authenticated_user_id, "display_name": "Alice", "email": "alice@example.test"})
-    sign_in(scoped_client, "alice")
+def test_family_members_page_renders_shared_shell_and_safe_member_bootstrap(rules_app):
+    scoped_client = rules_app.test_client()
+    sign_in_user(scoped_client, "user-a")
     member = scoped_client.post("/api/meal-plan/members", json={"name": '<Nate & "family">'}).json["member"]
     scoped_client.patch(f"/api/meal-plan/members/{member['id']}", json={"archived": True})
     response = scoped_client.get("/settings/family-members")
@@ -308,7 +306,13 @@ def test_family_members_page_renders_shared_shell_and_safe_member_bootstrap(scop
     html = response.get_data(as_text=True)
     assert '<title>Family Members · AI Pantry</title>' in html
     assert 'data-app-layout' in html
-    assert 'data-viewer-user-id="alice"' in html
+    assert 'data-viewer-user-id="user-a"' in html
+    assert 'data-settings-panel="family-members"' in html
+    assert 'data-settings-section="family-members"' in html
+    assert 'data-app-shell-mode="spa"' in html
+    assert 'data-groups-api-url="/api/meal-plan/groups"' in html
+    assert 'no-store' in response.headers['Cache-Control']
+    assert 'familyMembersData' not in scoped_client.get("/").get_data(as_text=True)
     assert 'data-api-url="/api/meal-plan/members"' in html
     assert 'css/family-members.css' in html and 'js/family-members.js' in html
     assert 'Used in meal plans</th>' in html
@@ -316,6 +320,18 @@ def test_family_members_page_renders_shared_shell_and_safe_member_bootstrap(scop
     data = html.split('<script id="familyMembersData" type="application/json">', 1)[1].split('</script>', 1)[0]
     assert '<Nate' not in data
     assert json.loads(data) == [{**member, "archived": True}]
+
+
+def test_family_members_settings_browser(rules_app):
+    client = rules_app.test_client()
+    sign_in_user(client, "user-a")
+    for name in ("Alex", "Sam", "Jordan"):
+        assert client.post("/api/meal-plan/members", json={"name": name}).status_code == 201
+    script = Path(__file__).with_name("browser") / "family_settings.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "screens": os.getenv("RULES_QA"),
+    })
+    assert result["errors"] == []
 
 
 def test_member_details_and_explicit_groups_persist_without_name_inference(isolated_plan):
@@ -477,7 +493,6 @@ def test_groups_and_bulk_routes_share_workspace_and_return_member_metadata(scope
     monkeypatch.setattr(main_routes, "render_template", lambda *args, **kwargs: captured.append(kwargs) or "page")
     assert client.get("/settings/family-members").status_code == 200
     assert captured[0]["family_members"]["groups"] == [archived]
-    assert captured[0]["family_members"]["groups_api_url"] == "/api/meal-plan/groups"
     assert client.delete(f"/api/meal-plan/groups/{group['id']}").status_code == 405
     for identity, guest in (("bob", False), ("guest1", True)):
         sign_in(client, identity, guest)

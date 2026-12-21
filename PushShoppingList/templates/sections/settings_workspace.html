@@ -185,6 +185,8 @@
                 {% endif %}
             </section>
 
+            {% include "family_members.html" %}
+
             <section id="settingsDisplayPanel"
                      class="settings-panel"
                      data-settings-panel="display"
@@ -325,6 +327,19 @@
                         <span>Recipes, lists, pantry records, and preferences are scoped to the active user or guest workspace.</span>
                     </div>
                 </article>
+                <nav class="settings-legal" aria-labelledby="settingsLegalTitle">
+                    <h4 id="settingsLegalTitle">Legal &amp; Policies</h4>
+                    {% for endpoint, document in settings_legal_documents %}
+                        <a href="{{ url_for(endpoint) }}" target="_blank" rel="noopener noreferrer">
+                            <span>
+                                <strong>{{ document.short_title }}</strong>
+                                <small>Last updated {{ document.last_updated }}</small>
+                            </span>
+                            <span class="settings-legal-action" aria-hidden="true">View {{ shell.svg_icon("external-link") }}</span>
+                            <span class="sr-only">(opens in a new tab)</span>
+                        </a>
+                    {% endfor %}
+                </nav>
             </section>
 
             <section id="settingsDangerZonePanel"

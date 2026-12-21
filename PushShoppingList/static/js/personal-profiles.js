@@ -112,7 +112,7 @@
         back=choose;
         const owner=person("me");
         page("Personal profiles",`<p>Family members can have their own rules and private health links. Dietary profiles group a person’s rules.</p>
-            <div class="pp-actions">${button("create","＋ Add person")}<a href="/settings/family-members">Family members & portions</a></div>
+            <div class="pp-actions">${button("create","＋ Add person")}<a data-family-settings-link href="/settings/family-members">Family members & portions</a></div>
             ${owner.planner_id?`<p>My Profile in Meal Planner · ${esc(owner.planner_name)} ${button("link","Unlink")}</p>`:""}
             ${data.people.map(p=>`<div class="pp-record"><strong>${esc(p.avatar||"")} ${esc(p.name)}</strong>
                 <small>${p.archived?"Archived · ":""}${esc(p.relationship||"")} · ${data.records.filter(r=>r.owner===p.id).length} owned rules</small>
@@ -244,7 +244,7 @@
         bar.hidden=false;
         const label=summary(state.selected);
         bar.innerHTML=`<div class="pp-actions"><strong>Shopping for</strong>${button("switch",label+" ▾")}
-            ${button("manage","Manage people")}${combined?"":button("assign","Assign or copy rules")}</div>
+            <a data-family-settings-link href="/settings/family-members">Manage people</a>${combined?"":button("assign","Assign or copy rules")}</div>
             ${combined?"<small>Combined active rules · Switch to one person to edit rules or health links.</small>":""}
             ${state.conflicts.length?`<div class="pp-warning">Required and avoided · ${esc(state.conflicts.join(", "))}. Automatic picks blocked.</div>`:""}
             ${incoming.length?`<details><summary>${incoming.length} shared with ${esc(label)}</summary>${incoming.map(r=>

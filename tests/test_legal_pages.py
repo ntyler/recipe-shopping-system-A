@@ -1,6 +1,8 @@
 import re
 from pathlib import Path
 
+from bs4 import BeautifulSoup
+
 from PushShoppingList.app import PUBLIC_ENDPOINTS
 from PushShoppingList.app import create_app
 from PushShoppingList.services import guest_session_service
@@ -169,6 +171,30 @@ def test_sign_in_legal_sentence_and_footer_use_same_tab_links(monkeypatch, tmp_p
     assert 'autocomplete="current-password"' in template
     assert ".reset(" not in script
     assert "form.reset" not in script
+
+
+def test_settings_privacy_links_to_current_public_documents_in_new_tabs(monkeypatch, tmp_path):
+    app = seeded_app(monkeypatch, tmp_path)
+    monkeypatch.setitem(LEGAL_DOCUMENTS["privacy"], "last_updated", "August 1, 2026")
+    with app.test_client() as client:
+        login = BeautifulSoup(client.get("/").data, "html.parser")
+        login_links = [link["href"] for link in login.select(".public-auth-legal a")]
+        assert login_links == ["/terms", "/privacy"]
+        with client.session_transaction() as session:
+            session["user_id"] = "legal-page-user"
+        for path in ("/", "/settings/family-members"):
+            html = BeautifulSoup(client.get(path).data, "html.parser")
+            section = html.select_one("#settingsPrivacyPanel .settings-legal")
+            assert section.h4.get_text(strip=True) == "Legal & Policies"
+            links = section.select("a")
+            assert [link["href"] for link in links] == login_links
+            for link in links:
+                document = LEGAL_DOCUMENTS[link["href"].lstrip("/")]
+                assert link.strong.get_text(strip=True) == document["short_title"]
+                assert link.small.get_text(strip=True) == f"Last updated {document['last_updated']}"
+                assert link["target"] == "_blank"
+                assert "noopener" in link["rel"]
+                assert "opens in a new tab" in link.get_text()
 
 
 def test_legal_pages_reuse_light_and_dark_public_theme_and_responsive_contract(monkeypatch, tmp_path):
