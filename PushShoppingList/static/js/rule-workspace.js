@@ -263,7 +263,6 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         tabs.innerHTML=Object.entries(views).filter(([key])=>key==="all" || !health.hidden && !people?.combined).map(([key,name])=>
             `<button type="button" data-fr="tab" data-view="${key}" aria-pressed="${tab===key}">${name}
             <span>${rules.filter(r=>accepts(r,key)).length}</span></button>`).join("");
-        find("[data-fr=privacy]").textContent=health.hidden?"Show health details":"Hide health details";
         find("[data-fr=conditions]").hidden=health.hidden;
         find("[data-fr=review]").hidden=health.hidden;
         find("[data-fr=review]").disabled=!rules.length;
@@ -837,7 +836,6 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             return location.assign(url);
         }
         if (action==="conditions") return health.manage();
-        if (action==="privacy") return find("[data-hc=privacy]").click();
         if (action==="tab") tab=b.dataset.view;
         if (action==="compact" || action==="bulk") {
             reset();clear();layout(action==="compact");
