@@ -171,6 +171,7 @@ def test_compact_rule_workspace(client, rules_app, recommendations, fake):
     condition, = after["dietary"]["conditions"]
     assert condition["master_id"] == "hc009"
     assert condition["links"][0]["source"] == "library"
+    assert set(after["dietary"]["rule_notes"].values()) == {"Private citrus note", "Household choice"}
     decision, = after["dietary"]["link_decisions"].values()
     assert decision["action"] == "preference"
     assert not fake

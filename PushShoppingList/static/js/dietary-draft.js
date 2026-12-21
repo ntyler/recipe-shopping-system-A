@@ -20,7 +20,8 @@ function createDietaryDraft(data) {
         // Tool results can remove rules or return them in category order.
         const conditions = (meta.conditions || []).map(c=>({...c,links:c.links.filter(l=>entries[l.rule_id])}));
         const decisions=Object.fromEntries(Object.entries(meta.link_decisions || {}).filter(([id])=>entries[id]));
-        return {entries,profiles,conditions,decisions,consent:permissions,pinned:pinned.filter(id=>entries[id])};
+        const notes=Object.fromEntries(Object.entries(meta.rule_notes || {}).filter(([id])=>entries[id]));
+        return {entries,profiles,conditions,decisions,notes,consent:permissions,pinned:pinned.filter(id=>entries[id])};
     }
     const initial = unpack(data.food_rules,data.dietary);
     let history = createEditHistory(initial);
@@ -35,7 +36,7 @@ function createDietaryDraft(data) {
         const changes = new Set();
         let invalid = false;
         for (const row of Object.values(entries)) {
-            if (!equal(row,initial.entries[row.id]) ||
+            if (!equal(row,initial.entries[row.id]) || state().notes[row.id]!==initial.notes[row.id] ||
                 (profiles!==initial.profiles && !equal(previous.get(row.id),owners(profiles,row.id)))) changes.add(row.id);
             if (!row.label.trim() || !splitFoodRestrictionTerms(row.terms).length) invalid = true;
         }
@@ -90,7 +91,16 @@ function createDietaryDraft(data) {
         const conditions = state().conditions.map(c=>({...c,links:c.links.filter(l=>l.rule_id!==id)}));
         const decisions={...state().decisions};
         delete decisions[id];
-        history.record({...state(),entries,conditions,decisions,profiles:links(id,[]),pinned:state().pinned.filter(rid=>rid!==id)},"Delete rule");
+        const notes={...state().notes};
+        delete notes[id];
+        history.record({...state(),entries,conditions,decisions,notes,profiles:links(id,[]),pinned:state().pinned.filter(rid=>rid!==id)},"Delete rule");
+    }
+    function applyReason(id,text,conditions,decisions) {
+        const previous=state(), notes={...previous.notes};
+        if (text) notes[id]=text;
+        else delete notes[id];
+        if (previous.notes[id]===notes[id] && equal(previous.conditions,conditions) && equal(previous.decisions,decisions)) return;
+        history.record({...previous,notes,conditions,decisions},"Edit reason");
     }
     function applyRule(row,selection,conditions,decisions) {
         if (!row.independent && !selection.length) throw new Error("Choose a profile or select Independent.");
@@ -110,11 +120,12 @@ function createDietaryDraft(data) {
             rows[key].push(meta);
         }
         const dietary = {revision,rows,profiles,conditions:state().conditions};
+        if (!raw && (Object.keys(state().notes).length || Object.keys(initial.notes).length)) dietary.rule_notes=state().notes;
         if (Object.keys(state().decisions).length || Object.keys(initial.decisions).length) dietary.link_decisions=state().decisions;
         return {food_rules,dietary:raw ? structuredClone(dietary) : dietary};
     }
     function apply(food,meta,approved,label) {
-        const next = unpack(food,{conditions:state().conditions,...meta,link_decisions:state().decisions},approved,state().consent,state().pinned);
+        const next = unpack(food,{conditions:state().conditions,...meta,link_decisions:state().decisions,rule_notes:state().notes},approved,state().consent,state().pinned);
         if (!equal(state(),next)) history.record(next,label);
     }
     function confirmations(body) {
@@ -126,6 +137,7 @@ function createDietaryDraft(data) {
         return {
             consent:sensitive.map(p=>p.id),
             decisions:!equal(state().decisions,initial.decisions),
+            notes:Object.keys(state().entries).some(id=>state().notes[id]!==initial.notes[id]),
             conditions:body.dietary.conditions.filter(c=>{
                 const old = initial.conditions.find(item=>item.id===c.id);
                 return !old || ["name","kind","description","master_id","library_version"].some(k=>old[k]!==c[k]) ||
@@ -135,6 +147,6 @@ function createDietaryDraft(data) {
             eligibility:checks.eligibilityChecks(body.food_rules,body.dietary)
         };
     }
-    return {revision,initial,state,summary,add,edit,remove,snapshot,apply,applyRule,confirmations,setConditions,
+    return {revision,initial,state,summary,add,edit,remove,snapshot,apply,applyRule,applyReason,confirmations,setConditions,
         get history(){return history;}, reset(){history=createEditHistory(initial);}};
 }

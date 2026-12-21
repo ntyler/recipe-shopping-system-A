@@ -109,6 +109,37 @@ def test_pausing_shared_rule_confirms_impact_and_preserves_recipients(client):
         change(client, "select", people=["me"])
 
 
+def test_rule_reasons_stay_with_the_owner_and_require_confirmation(client):
+    person = change(client, "create", name="Alex")["people"][-1]["id"]
+    rid = draft(client)["dietary"]["rows"]["avoid"][0]["id"]
+    change(client, "assign", owner="me", rules=[rid], people=["*"])
+    original = client.get("/api/food_rules").json["food_rules"]
+    data = draft(client)
+    note = "Private household reason"
+    data["dietary"]["rule_notes"] = {rid: note}
+    assert client.post("/api/food_rules", json=data).status_code == 400
+    data["approvals"] = {"rule_notes": True}
+    for invalid in ("x"*241, "name@example.test", 42):
+        data["dietary"]["rule_notes"][rid] = invalid
+        assert client.post("/api/food_rules", json=data).status_code == 400
+    data["dietary"]["rule_notes"][rid] = note
+    assert client.post("/api/food_rules", json=data).status_code == 200
+    assert client.get("/api/food_rules").json["food_rules"] == original
+    assert note not in str(read(client))
+    legacy = draft(client)
+    assert legacy["dietary"].pop("rule_notes") == {rid: note}
+    assert client.post("/api/food_rules", json=legacy).status_code == 200
+    change(client, "select", people=[person])
+    assert note not in str(draft(client))
+    change(client, "select", people=["me"])
+    data = draft(client)
+    assert data["dietary"]["rule_notes"] == {rid: note}
+    data["dietary"]["rule_notes"] = {}
+    data["approvals"] = {"rule_notes": True}
+    assert client.post("/api/food_rules", json=data).status_code == 200
+    assert "rule_notes" not in draft(client)["dietary"]
+
+
 def test_list_and_label(client):
     new = change(client, "create", name="Alex")
     pid = new["people"][-1]["id"]

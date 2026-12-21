@@ -459,16 +459,18 @@ function dietaryDashboardModel(data) {
         async function save() {
             if (busy || action("save").disabled) return;
             const body = draft.snapshot();
-            const {consent,pending,eligibility,conditions,decisions} = draft.confirmations(body);
-            if (health.hidden && (pending.length || conditions.length || decisions)) return sync("Show health details to review changes before saving.");
+            const {consent,pending,eligibility,conditions,decisions,notes} = draft.confirmations(body);
+            if (health.hidden && (pending.length || conditions.length || decisions || notes)) return sync("Show health details to review changes before saving.");
             const describe = c=>`${c.action} product eligibility · ${titles[c.category]} · ${c.label}`;
             const approvals = pending.map(p=>"Save “"+p.name+"” and its rule assignments in my private settings.")
                 .concat(conditions.map(c=>`Save “${c.name}” and ${plural(c.links.length,"rule link")} in my private settings.`),
                     eligibility.map(describe));
             if (decisions) approvals.push("Save my private Auto-Link suggestion preferences.");
+            if (notes) approvals.push("Save changes to my private rule reasons.");
             if (approvals.length && !await approve(approvals)) return;
             body.approvals = {consent,conditions:conditions.map(c=>c.id),eligibility:eligibility.map(c=>c.id)};
             if (decisions) body.approvals.link_decisions=true;
+            if (notes) body.approvals.rule_notes=true;
             const section = "food_restrictions";
             busy = true;
             sync();

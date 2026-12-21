@@ -310,6 +310,16 @@ def _validate(rules, incoming, old_rules, old, approvals):
     current = _indexed(rules, {"rows": rows})
     conditions, guide_kinds = _conditions(incoming, old, approvals, current, now)
     meta = {"rows": rows, "profiles": profiles, "conditions": conditions}
+    # Keep private explanations separate from product terms, shared rules and evidence.
+    prior_notes = {rid: text for rid, text in old.get("rule_notes", {}).items() if rid in current}
+    notes = incoming.get("rule_notes", prior_notes)
+    check(isinstance(notes, dict) and notes.keys() <= current.keys(), "Choose a saved rule for each reason.")
+    notes = {rid: _private_text(text, 240) for rid, text in notes.items()}
+    notes = {rid: text for rid, text in notes.items() if text}
+    if notes != prior_notes:
+        check(approvals.get("rule_notes") is True, "Confirm changes to your private rule reasons.")
+    if notes:
+        meta["rule_notes"] = notes
     decisions = incoming.get("link_decisions", old.get("link_decisions", {}))
     check(isinstance(decisions, dict))
     kept = {}
@@ -358,6 +368,7 @@ def _legacy_update(incoming, rules, meta):
     active = active_ids(meta)
     linked = {rid for p in meta["profiles"] for rid in p["rule_ids"]}
     linked.update(_condition_rules(meta))
+    linked.update(meta.get("rule_notes", {}))
     for key, proposed in food.normalize_food_rules(incoming).items():
         if key not in incoming:
             continue
