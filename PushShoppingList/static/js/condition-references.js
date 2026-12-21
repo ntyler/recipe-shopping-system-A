@@ -167,7 +167,7 @@ function createConditionReferences(dialog, {trusted, validText, today, refresh})
             anchor=null;
         }
     });
-    window.addEventListener("resize",position);
+    window.masterEditor.listen(window, "resize",position);
     dialog.addEventListener("scroll",position,true);
     menu.onclick=e=>{
         const button=e.target.closest("button");

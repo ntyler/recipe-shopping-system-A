@@ -165,7 +165,7 @@
         };
 
         const draftIsDirty = draft => cleanText(draft.name) !== cleanText(draft.originalName);
-        window.addEventListener("beforeunload", event => {
+        window.masterEditor.listen(window, "beforeunload", event => {
             if (![...drafts.values()].some(draftIsDirty) && (createForm.hidden || !cleanText(createName.value))) return;
             event.preventDefault();
             event.returnValue = "";

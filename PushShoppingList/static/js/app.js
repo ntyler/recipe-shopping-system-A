@@ -50248,7 +50248,7 @@ function initStoreSectionMasterTable() {
         if (liveRegion) liveRegion.textContent = message;
     };
     initStoreSectionMasterAddShortcut(page, announce);
-    window.addEventListener("beforeunload", event => {
+    window.masterEditor.listen(window, "beforeunload", event => {
         const creating = inlineCreate && !inlineCreate.hidden && (
             inlineCreate.querySelector('input[name="display_name"]').value.trim() ||
             inlineCreate.querySelector('select[name="icon"] option:checked:not([selected])')
@@ -50947,7 +50947,7 @@ function initStoreSectionMasterTable() {
 
     search?.addEventListener("input", applyFilters);
     iconFilter?.addEventListener("change", applyFilters);
-    window.addEventListener("resize", applyResponsiveLayout);
+    window.masterEditor.listen(window, "resize", applyResponsiveLayout);
     applyResponsiveLayout();
     updateRowOrderControls();
     applyFilters();

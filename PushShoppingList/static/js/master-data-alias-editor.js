@@ -108,10 +108,10 @@ window.MasterDataAliasEditor = {
         panel.addEventListener("focusout",e=>{
             if (session && e.relatedTarget && !panel.contains(e.relatedTarget)) panel.hidePopover();
         });
-        window.addEventListener("resize",position);
-        window.visualViewport?.addEventListener("resize",position);
-        window.visualViewport?.addEventListener("scroll",position);
-        document.addEventListener("scroll",position,true);
+        window.masterEditor.listen(window, "resize",position);
+        window.masterEditor.listen(window.visualViewport, "resize",position);
+        window.masterEditor.listen(window.visualViewport, "scroll",position);
+        window.masterEditor.listen(document, "scroll",position,true);
         function open(options) {
             close();
             session=options;

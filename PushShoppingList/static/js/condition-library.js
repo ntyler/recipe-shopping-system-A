@@ -557,8 +557,8 @@
             popupAnchor=null;
         }
     });
-    window.addEventListener("resize",positionPopup);
-    document.addEventListener("scroll",positionPopup,true);
+    window.masterEditor.listen(window, "resize",positionPopup);
+    window.masterEditor.listen(document, "scroll",positionPopup,true);
     const availability=find("#hcAvailability");
     const availabilityItem=more.querySelector("[data-availability]");
     const confirmAvailability=availability.querySelector("[data-confirm-availability]");
@@ -640,8 +640,8 @@
         dialog.style.setProperty("--hc-height",height+"px");
         dialog.style.setProperty("--hc-top",offsetTop+"px");
     }
-    window.visualViewport?.addEventListener("resize",fitViewport);
-    window.visualViewport?.addEventListener("scroll",fitViewport);
+    window.masterEditor.listen(window.visualViewport, "resize",fitViewport);
+    window.masterEditor.listen(window.visualViewport, "scroll",fitViewport);
 
     function refreshDetails() {
         showChoice(detail("category"));
@@ -1039,7 +1039,7 @@
             group.querySelector("[data-tag-add]").focus({preventScroll:true});
         } else startTag(group,button.hasAttribute("data-tag-edit")?Number(button.dataset.tagEdit):undefined);
     }
-    window.addEventListener("beforeunload",e=>{
+    window.masterEditor.listen(window, "beforeunload",e=>{
         if (!dirty() && !dialogChanged) return;
         e.preventDefault();
         e.returnValue="";

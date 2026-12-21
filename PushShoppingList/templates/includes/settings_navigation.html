@@ -1,0 +1,86 @@
+{% import "includes/app_shell_macros.html" as shell %}
+{% set in_library = master_navigation and master_navigation.current %}
+{% macro item(key, label, icon, panel, target=none) %}
+    {% set active = key == "profile" and not in_library %}
+    {% set target = target or panel %}
+    {% set classes = "settings-category-button" ~ (" is-active" if active else " settings-category-danger" if key == "danger-zone" else "") %}
+    {% if in_library %}
+    <a class="{{ classes }}" data-settings-section="{{ key }}" href="{{ url_for('main_bp.index', _anchor=target) }}">
+    {% else %}
+    <button type="button" class="{{ classes }}" data-settings-nav-button data-settings-section="{{ key }}"
+            aria-controls="{{ panel }}" {% if active %}aria-current="page"{% endif %}
+            onclick="return openSettingsSection('{{ key }}', { targetId: '{{ target }}' });">
+    {% endif %}
+        {{ shell.svg_icon(icon) }}
+        <span>{{ label }}</span>
+    {% if in_library %}</a>{% else %}</button>{% endif %}
+{% endmacro %}
+<aside class="settings-workspace-nav" {% if in_library %}id="masterSettingsNav"{% endif %} aria-label="Settings categories">
+    <div class="settings-workspace-heading">
+        <h2>Settings</h2>
+        <p>Manage account, automation, location, stores, data, and privacy.</p>
+    </div>
+    <nav class="settings-category-list" aria-label="Settings sections">
+        <div class="settings-category-group-label">Account</div>
+        {{ item("profile", "Profile", "user", "settingsProfilePanel") }}
+        {{ item("usage-billing", "Usage & Billing", "billing", "settingsUsageBillingPanel") }}
+        {{ item("security", "Security", "help", "settingsSecurityPanel") }}
+        {{ item("communications", "Communications", "bell", "settingsCommunicationsPanel") }}
+        {{ item("sessions", "Sessions", "settings", "settingsSessionsPanel") }}
+
+        <div class="settings-category-group-label">Preferences</div>
+        <a class="settings-category-button"
+           href="{{ url_for('main_bp.family_members_route') }}">
+            {{ shell.svg_icon("user") }}
+            <span>Family Members</span>
+        </a>
+        {{ item("display", "Display & Accessibility", "settings", "settingsDisplayPanel") }}
+
+        {% if current_user and current_user.is_admin and not is_guest_demo %}
+        <div class="settings-category-group-label">Artificial Intelligence</div>
+        <a class="settings-category-button"
+           href="{{ url_for('main_bp.index', account_panel='chatgpt_models', _anchor='chatGptModelsSection') }}"
+           data-settings-nav-button data-settings-section="chatgpt_models"
+           data-app-nav-link data-app-nav-action="settings-section"
+           data-app-nav-target="chatGptModelsSection" data-model-nav
+           aria-controls="chatGptModelsSection">
+            {{ shell.svg_icon("sparkles") }}
+            <span>AI Model Management</span>
+            {{ shell.model_health_badge() }}
+        </a>
+        {% endif %}
+
+        {% if master_navigation %}
+        <div class="settings-category-group-label">Data Management</div>
+        <div class="master-settings-entry">
+            <a class="settings-category-button{% if in_library %} is-active{% endif %}" data-master-entry
+               {% if in_library %}aria-current="page"{% endif %} href="{{ master_navigation.libraries[0].url }}">
+                {{ shell.svg_icon("database") }}
+                <span>Master Data Management</span>
+            </a>
+            <button type="button" class="master-settings-help" aria-label="About Master Data Management"
+                    aria-controls="masterDataHelp" aria-expanded="false" popovertarget="masterDataHelp">?</button>
+            <div id="masterDataHelp" popover class="master-navigation-popup" role="region" aria-label="About Master Data Management">
+                <strong>Master Data Management</strong>
+                <p>Manage the standard names and categories AI Pantry uses across your workspace.</p>
+                <span>{% for library in master_navigation.libraries %}{{ 'Measurement units' if library.key == 'units' else library.label }}{% if not loop.last %} · {% endif %}{% endfor %}</span>
+            </div>
+        </div>
+        {% endif %}
+
+        <div class="settings-category-group-label">Automation</div>
+        {{ item("rules-automation", "Rules & Automation", "recipes", "settingsRulesAutomationPanel", "rulesCard") }}
+
+        <div class="settings-category-group-label">Location</div>
+        {{ item("location", "Home Address", "stores", "settingsLocationPanel", "home-address-section") }}
+
+        <div class="settings-category-group-label">Stores</div>
+        {{ item("stores-shopping", "Stores & Shopping", "stores", "settingsStoresShoppingPanel", "storeOptionsSection") }}
+
+        <div class="settings-category-group-label">Data</div>
+        {{ item("privacy", "Privacy", "help", "settingsPrivacyPanel") }}
+
+        <div class="settings-category-group-label settings-category-danger-label">Danger Zone</div>
+        {{ item("danger-zone", "Delete Account", "more", "settingsDangerZonePanel") }}
+    </nav>
+</aside>

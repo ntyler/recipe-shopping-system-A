@@ -1,4 +1,4 @@
-{% extends "layouts/app_layout.html" %}
+{% extends "layouts/master_workspace.html" %}
 {% from "partials/master_data_alias_editor.html" import accepted_alias_editor %}
 {% set app_page_title = master_data.title %}
 {% set app_shell_mode = "route" %}
@@ -11,7 +11,7 @@ data-user-id="{{ master_data.viewer_user_id }}"
 data-viewer-user-id="{{ master_data.viewer_user_id }}"
 {% endblock %}
 
-{% block app_content %}
+{% block library_content %}
     <script id="ingredientUnitConfig" type="application/json">{{ master_data.registry | tojson }}</script>
     <section class="master-data-page unit-master-page unit-master-page--registry-v2"
              aria-labelledby="unitsTitle"
@@ -305,9 +305,9 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
     </section>
 {% endblock %}
 
-{% block app_scripts %}
+{% block library_scripts %}
 <script src="{{ url_for('static', filename='js/master-data-dropdown.js', v=dropdown_js) }}" defer></script>
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=units_js_version) }}" defer></script>
 <script src="{{ url_for('static', filename='js/unit_categories.js', v=unit_categories_js_version) }}" defer></script>
-<script src="{{ url_for('static', filename='js/units.js', v=units_js_version) }}" defer></script>
+<script data-master-init src="{{ url_for('static', filename='js/units.js', v=units_js_version) }}" defer></script>
 {% endblock %}

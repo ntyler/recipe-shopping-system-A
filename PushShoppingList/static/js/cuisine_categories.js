@@ -198,7 +198,7 @@
             normalizedDraft(draft),
             normalizedDraft(draft.baseline),
         );
-        window.addEventListener("beforeunload", event => {
+        window.masterEditor.listen(window, "beforeunload", event => {
             const creating = !createForm.hidden && (createNameInput.value.trim() ||
                 createAbbreviationInput.value.trim() || createIconChoiceExplicit);
             if (!creating && ![...rowDrafts.values()].some(draftIsDirty)) return;
@@ -1769,7 +1769,7 @@
             }
         });
 
-        document.addEventListener("click", event => {
+        window.masterEditor.listen(document, "click", event => {
             const trigger = event.target.closest(
                 "[data-cuisine-category-master-create-icon-trigger], "
                 + "[data-cuisine-category-master-row-icon-trigger]",
@@ -1782,8 +1782,8 @@
                 closeIconPicker();
             }
         });
-        window.addEventListener("resize", () => closeIconPicker());
-        document.addEventListener("scroll", event => {
+        window.masterEditor.listen(window, "resize", () => closeIconPicker());
+        window.masterEditor.listen(document, "scroll", event => {
             if (event.target instanceof Node && iconPicker.contains(event.target)) return;
             closeIconPicker();
         }, {

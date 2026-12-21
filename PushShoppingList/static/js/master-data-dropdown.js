@@ -165,12 +165,12 @@ window.createMasterDataDropdown = function ({root, id}) {
     const outside = event => {
         if (trigger && !menu.contains(event.target) && !trigger.contains(event.target)) close(false);
     };
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("focusin", outside, true);
-    document.addEventListener("scroll", event => {
+    window.masterEditor.listen(document, "pointerdown", outside, true);
+    window.masterEditor.listen(document, "focusin", outside, true);
+    window.masterEditor.listen(document, "scroll", event => {
         if (trigger && !menu.contains(event.target)) position();
     }, true);
-    window.addEventListener("resize", position);
-    window.visualViewport?.addEventListener("resize", position);
+    window.masterEditor.listen(window, "resize", position);
+    window.masterEditor.listen(window.visualViewport, "resize", position);
     return {bind, open, close};
 };

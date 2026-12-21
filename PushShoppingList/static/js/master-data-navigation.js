@@ -1,12 +1,10 @@
-// Navigation is separate from the editors. Links use normal browser history
-// and the same beforeunload checks as a direct visit or a refresh.
+// Server-rendered library links also work on direct visits and in new tabs.
 (() => {
     const source = document.getElementById("masterDataShortcuts");
     const [workspace, ...libraries] = JSON.parse(source.textContent);
     const owner = source.dataset.owner;
     const preference = "aiPantry.masterData." + owner;
-    const tabs = document.querySelector(".master-data-tabs[data-library]");
-    const back = document.querySelector("[data-master-return]");
+    let tabs = document.querySelector(".master-data-tabs[data-library]");
     const entryLinks = document.querySelectorAll("[data-master-entry]");
 
     function syncLinks() {
@@ -19,7 +17,7 @@
         workspace.url = (libraries.find(item => item.key === preferred) || libraries[0]).url;
         entryLinks.forEach(link => { link.href = workspace.url; });
     }
-    syncLinks();
+    if (!tabs) syncLinks();
     window.addEventListener("pageshow", syncLinks);
     window.addEventListener("storage", event => {
         if (!tabs && (event.key === null || event.key === preference)) syncLinks();
@@ -30,14 +28,16 @@
     const settingsEntry = document.querySelector(".master-settings-entry [data-master-entry]");
     const returnKey = preference + ".return";
     settingsEntry?.addEventListener("click", event => {
-        if (!owner || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        if (tabs || !owner || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         const target = location.hash.slice(1);
         try {
             if (Object.hasOwn(SETTINGS_SECTION_TARGETS, target)) sessionStorage.setItem(returnKey, target);
             else sessionStorage.removeItem(returnKey);
         } catch { /* Use the Settings root. */ }
     });
-    if (owner && back) {
+    function syncReturnLink() {
+        const back = document.querySelector("[data-master-return]");
+        if (!owner || !back) return;
         try {
             const target = sessionStorage.getItem(returnKey);
             if (Object.hasOwn(SETTINGS_SECTION_TARGETS, target) &&
@@ -59,7 +59,8 @@
 
     // Both popovers use the browser's top layer so scrollable tables and the
     // Settings panel can't clip them. Native popovers handle Escape and dismissal.
-    for (const popup of document.querySelectorAll(".master-navigation-popup")) {
+    function bindPopup(popup, signal) {
+        if (!popup) return;
         const trigger = document.querySelector('[popovertarget="' + popup.id + '"]');
         function position() {
             const anchor = trigger.getBoundingClientRect();
@@ -76,8 +77,8 @@
             if (open) {
                 position();
                 popup.querySelector("a")?.focus({preventScroll: true});
-                window.addEventListener("scroll", position, true);
-                window.addEventListener("resize", position);
+                window.addEventListener("scroll", position, {capture: true, signal});
+                window.addEventListener("resize", position, {signal});
             } else {
                 window.removeEventListener("scroll", position, true);
                 window.removeEventListener("resize", position);
@@ -85,39 +86,208 @@
         });
     }
 
+    bindPopup(document.getElementById("masterDataHelp"));
     if (!tabs) return;
-    const links = tabs.querySelector(".master-library-links");
-    const items = [...links.children];
-    const more = tabs.querySelector(".master-library-more");
-    const overflow = tabs.querySelector("#masterMore");
-    const select = tabs.querySelector("select");
-    select.addEventListener("change", () => {
-        const url = select.value;
-        // Leave the original selection in place if the user cancels navigation.
-        select.selectedIndex = items.findIndex(link => link.hasAttribute("aria-current"));
-        location.assign(url);
-    });
 
-    function fitLibraries() {
-        if (overflow.matches(":popover-open")) overflow.hidePopover();
-        if (overflow.childElementCount) links.replaceChildren(...items);
-        more.hidden = true;
-        if (!links.offsetWidth || links.offsetWidth <= tabs.clientWidth) return;
+    const shell = document.querySelector("[data-master-workspace]");
+    const panel = document.getElementById("settingsMasterDataPanel");
+    const settingsNav = document.getElementById("masterSettingsNav");
+    // A page served from the old template cache can still use ordinary links.
+    const canSwap = !!(shell && settingsNav && panel?.querySelector("[data-master-expand]"));
+    const guards = new Set();
+    let scope = new AbortController();
+    // A library owns its document handlers, popovers and polling for exactly
+    // as long as its panel is mounted. Element listeners leave with the DOM.
+    window.masterEditor = {
+        get signal() { return scope.signal; },
+        listen(target, type, handler, options = {}) {
+            if (type === "beforeunload") guards.add(handler);
+            if (typeof options === "boolean") options = {capture: options};
+            target?.addEventListener(type, handler, {...options, signal: scope.signal});
+        },
+        onLeave(cleanup) { scope.signal.addEventListener("abort", cleanup, {once: true}); },
+    };
 
-        more.hidden = false;
-        const gap = parseFloat(getComputedStyle(tabs).columnGap);
-        let remaining = tabs.clientWidth - more.getBoundingClientRect().width;
-        const widths = items.map(link => link.getBoundingClientRect().width + gap);
-        const active = items.findIndex(link => link.hasAttribute("aria-current"));
-        remaining -= widths[active];
-        // Reserve the current library even when it is last in the registry.
-        items.forEach((link, index) => {
-            if (index === active) return;
-            if (widths[index] <= remaining) remaining -= widths[index];
-            else overflow.append(link);
-        });
+    function hasUnsavedEdits() {
+        const check = new Event("beforeunload", {cancelable: true});
+        for (const guard of guards) guard(check);
+        return check.defaultPrevented;
     }
-    fitLibraries();
-    new ResizeObserver(fitLibraries).observe(tabs);
-    document.fonts.ready.then(fitLibraries);
+
+    function updateExpandLabel() {
+        const expanded = shell.classList.contains("is-expanded");
+        panel.querySelector("[data-master-expand] span").textContent =
+            expanded ? "Restore workspace" : "Expand workspace";
+    }
+
+    function bindTabs() {
+        syncLinks();
+        syncReturnLink();
+        if (canSwap) updateExpandLabel();
+        bindPopup(tabs.querySelector("#masterMore"), scope.signal);
+        const links = tabs.querySelector(".master-library-links");
+        const items = [...links.children];
+        const more = tabs.querySelector(".master-library-more");
+        const overflow = tabs.querySelector("#masterMore");
+        const select = tabs.querySelector("select");
+        select.addEventListener("change", () => {
+            const url = select.value;
+            // Leave the original selection in place if the user cancels navigation.
+            select.selectedIndex = items.findIndex(link => link.hasAttribute("aria-current"));
+            if (canSwap) visit(url);
+            else location.assign(url);
+        });
+
+        function fitLibraries() {
+            if (overflow.matches(":popover-open")) overflow.hidePopover();
+            if (overflow.childElementCount) links.replaceChildren(...items);
+            more.hidden = true;
+            if (!links.offsetWidth || links.offsetWidth <= tabs.clientWidth) return;
+
+            more.hidden = false;
+            const gap = parseFloat(getComputedStyle(tabs).columnGap);
+            let remaining = tabs.clientWidth - more.getBoundingClientRect().width;
+            const widths = items.map(link => link.getBoundingClientRect().width + gap);
+            const active = items.findIndex(link => link.hasAttribute("aria-current"));
+            remaining -= widths[active];
+            // Reserve the current library even when it is last in the registry.
+            items.forEach((link, index) => {
+                if (index === active) return;
+                if (widths[index] <= remaining) remaining -= widths[index];
+                else overflow.append(link);
+            });
+        }
+        fitLibraries();
+        const observer = new ResizeObserver(fitLibraries);
+        observer.observe(tabs);
+        window.masterEditor.onLeave(() => observer.disconnect());
+    }
+
+    const loaded = new Set();
+
+    async function mountEditors(next) {
+        const holder = document.querySelector("[data-master-scripts]");
+        for (const script of holder.querySelectorAll("script[src]")) {
+            loaded.add(new URL(script.src).pathname);
+        }
+        holder.replaceChildren(...next.querySelectorAll('script[type="application/json"]'));
+        const pending = [];
+        // Shared helper scripts declare globals once. Only editor entry points
+        // need to run again when revisiting a library.
+        for (const source of next.querySelectorAll("script[src]")) {
+            const url = new URL(source.getAttribute("src"), location.href);
+            if (url.origin !== location.origin) throw new Error("Invalid library script");
+            if (loaded.has(url.pathname) && !source.hasAttribute("data-master-init")) continue;
+            const script = document.createElement("script");
+            script.src = url.href;
+            script.async = false;
+            pending.push(new Promise((resolve, reject) => {
+                script.onload = resolve;
+                script.onerror = reject;
+            }));
+            holder.append(script);
+        }
+        await Promise.all(pending);
+        if (panel.querySelector(".store-section-master-page")) initStoreSectionMasterPage();
+    }
+
+    bindTabs();
+    if (!canSwap) return;
+    const layout = new ResizeObserver(() => {
+        const compact = !!panel.querySelector(".master-settings-menu")?.offsetWidth;
+        if (compact) settingsNav.setAttribute("popover", "auto");
+        else settingsNav.removeAttribute("popover");
+    });
+    layout.observe(shell);
+
+    let index = history.state?.masterIndex ?? 0;
+    history.replaceState({...history.state, masterIndex: index}, "");
+    let loading = false;
+
+    async function visit(href, historyIndex) {
+        const restoring = historyIndex !== undefined;
+        if (loading) {
+            if (restoring) location.reload();
+            return;
+        }
+        const url = new URL(href, location.href);
+        if (!restoring && url.href === location.href) return;
+        if (hasUnsavedEdits()) {
+            // Use the editor's native browser prompt for an ordinary link.
+            if (!restoring) return location.assign(url);
+            if (!window.confirm("Leave this library and discard your unsaved changes?")) {
+                history.go(index - historyIndex);
+                return;
+            }
+        }
+        loading = true;
+        panel.inert = true;
+        panel.setAttribute("aria-busy", "true");
+        try {
+            const response = await fetch(url, {cache: "no-store", headers: {Accept: "text/html"}});
+            if (!response.ok || response.redirected) throw new Error("Open the full page");
+            const next = new DOMParser().parseFromString(await response.text(), "text/html");
+            const shortcuts = next.getElementById("masterDataShortcuts");
+            const content = next.getElementById(panel.id);
+            const scripts = next.querySelector("[data-master-scripts]");
+            // Rebuild the full shell if the account or allowed libraries changed.
+            if (shortcuts?.dataset.owner !== owner || shortcuts.textContent !== source.textContent ||
+                !content?.querySelector(".master-data-tabs") || !scripts) throw new Error("Workspace changed");
+
+            if (restoring) index = historyIndex;
+            else history.pushState({masterIndex: ++index}, "", url);
+            scope.abort();
+            guards.clear();
+            scope = new AbortController();
+            document.title = next.title;
+            const main = panel.closest("main");
+            main.className = next.querySelector("main").className;
+            for (const name of ["userId", "viewerUserId"]) {
+                if (name in next.body.dataset) document.body.dataset[name] = next.body.dataset[name];
+                else delete document.body.dataset[name];
+            }
+            document.querySelectorAll("link[data-master-style]").forEach(link => link.remove());
+            const styles = [...next.querySelectorAll("link[data-master-style]")];
+            const ready = styles.map(link => new Promise((resolve, reject) => {
+                link.onload = resolve;
+                link.onerror = reject;
+            }));
+            document.querySelector('link[href*="/light-mode.css"]').before(...styles);
+            panel.replaceChildren(...content.childNodes);
+            tabs = panel.querySelector(".master-data-tabs");
+            bindTabs();
+            await Promise.all([...ready, mountEditors(scripts)]);
+            panel.inert = false;
+            panel.removeAttribute("aria-busy");
+            main.scrollTop = 0;
+            const heading = panel.querySelector("h1");
+            if (heading) {
+                heading.tabIndex = -1;
+                heading.focus({preventScroll: true});
+            }
+        } catch {
+            // Keep the canonical route usable for expired sessions and failed requests.
+            if (url.href === location.href) location.reload();
+            else location.assign(url);
+        } finally {
+            loading = false;
+        }
+    }
+
+    panel.addEventListener("click", event => {
+        if (event.target.closest("[data-master-expand]")) {
+            shell.classList.toggle("is-expanded");
+            updateExpandLabel();
+            return;
+        }
+        const link = event.target.closest(".master-data-tabs a");
+        if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+            event.shiftKey || event.altKey || link.origin !== location.origin) return;
+        event.preventDefault();
+        visit(link.href);
+    });
+    window.addEventListener("popstate", event => {
+        const target = event.state?.masterIndex;
+        if (Number.isInteger(target) && target !== index) visit(location.href, target);
+    });
 })();

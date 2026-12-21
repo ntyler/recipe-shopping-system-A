@@ -134,6 +134,6 @@
     el("Add").onclick = () => openEditor("create");
     el("Privacy").onclick = () => { hidden = !hidden; render(); };
     search.oninput = status.onchange = render;
-    window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+    window.masterEditor.listen(window, "pageshow", event => { if (event.persisted) location.reload(); });
     render();
 })();

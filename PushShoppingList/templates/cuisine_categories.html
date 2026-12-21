@@ -1,4 +1,4 @@
-{% extends "layouts/app_layout.html" %}
+{% extends "layouts/master_workspace.html" %}
 {% set app_page_title = master_data.title %}
 {% set app_shell_mode = "route" %}
 {% set app_active_nav_item = "settings" %}
@@ -42,7 +42,7 @@ data-user-id="{{ master_data.viewer_user_id }}"
 data-viewer-user-id="{{ master_data.viewer_user_id }}"
 {% endblock %}
 
-{% block app_content %}
+{% block library_content %}
     <script id="cuisineCategoryConfig" type="application/json">{{ master_data.registry | tojson }}</script>
     <section class="master-data-page unit-master-page type-master-page cuisine-category-master-page"
              aria-labelledby="cuisineCategoriesTitle"
@@ -508,6 +508,6 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
     </section>
 {% endblock %}
 
-{% block app_scripts %}
-<script src="{{ url_for('static', filename='js/cuisine_categories.js', v=cuisine_categories_js_version) }}" defer></script>
+{% block library_scripts %}
+<script data-master-init src="{{ url_for('static', filename='js/cuisine_categories.js', v=cuisine_categories_js_version) }}" defer></script>
 {% endblock %}

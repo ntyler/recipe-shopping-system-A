@@ -322,7 +322,7 @@ def test_authenticated_full_page_templates_extend_the_single_app_layout():
     authenticated_pages = (
         "PushShoppingList/templates/index.html",
         "PushShoppingList/templates/recipe_edit_page.html",
-        "PushShoppingList/templates/master_data.html",
+        "PushShoppingList/templates/layouts/master_workspace.html",
         "PushShoppingList/templates/pdfs.html",
         "PushShoppingList/templates/search_results.html",
         "PushShoppingList/templates/menus/cookbook_menu_pdf_log_page.html",
@@ -348,6 +348,17 @@ def test_authenticated_full_page_templates_extend_the_single_app_layout():
         assert '{% extends "layouts/app_layout.html" %}' in page
         assert '<header class="app-topbar"' not in page
         assert '<aside class="app-sidebar' not in page
+
+
+def test_master_libraries_share_the_settings_workspace():
+    layout = read_text("PushShoppingList/templates/layouts/master_workspace.html")
+    assert '{% include "includes/settings_navigation.html" %}' in layout
+    assert 'id="settingsMasterDataPanel"' in layout
+    for name in ("master_data", "units", "types", "cuisine_categories", "store_sections",
+                 "condition_library", "dietary_profile_library"):
+        page = read_text(f"PushShoppingList/templates/{name}.html")
+        assert '{% extends "layouts/master_workspace.html" %}' in page
+        assert '{% include "includes/master_data_tabs.html" %}' in page
 
 
 def test_home_and_recipe_editor_reuse_the_single_app_header_and_account_control():
@@ -534,10 +545,10 @@ def test_settings_workspace_groups_moved_sections_without_renaming_behaviors():
 
     assert 'id="settingsWorkspaceSection"' in template
     assert 'data-settings-workspace' in template
-    assert 'data-settings-section="usage-billing"' in template
-    assert 'data-settings-section="rules-automation"' in template
-    assert 'data-settings-section="location"' in template
-    assert 'data-settings-section="stores-shopping"' in template
+    assert '{% include "includes/settings_navigation.html" %}' in template
+    navigation = read_text("PushShoppingList/templates/includes/settings_navigation.html")
+    for key in ("usage-billing", "rules-automation", "location", "stores-shopping"):
+        assert f'item("{key}"' in navigation
     assert 'Rules &amp; Automation' in template
     assert 'Stores &amp; Shopping' in template
     assert '{% include "sections/home_address.html" %}' in template

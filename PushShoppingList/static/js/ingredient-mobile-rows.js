@@ -84,7 +84,7 @@
         syncRow(row);
     });
 
-    phoneLayout.addEventListener('change', () => {
+    window.masterEditor.listen(phoneLayout, 'change', () => {
         if (phoneLayout.matches) {
             const active = document.activeElement;
             const row = active?.closest(rowSelector);

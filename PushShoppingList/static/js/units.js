@@ -1478,9 +1478,9 @@
             pressedRow = event.target.closest('[data-unit-master-row]');
             pressedRow?.classList.add('is-pressed');
         });
-        document.addEventListener('pointerup', clearPressedRow);
-        document.addEventListener('pointercancel', clearPressedRow);
-        window.addEventListener('blur', clearPressedRow);
+        window.masterEditor.listen(document, 'pointerup', clearPressedRow);
+        window.masterEditor.listen(document, 'pointercancel', clearPressedRow);
+        window.masterEditor.listen(window, 'blur', clearPressedRow);
         root.addEventListener("click", event => {
             const selectedRow = event.target.closest('[data-unit-master-row]');
             if (selectedRow) selectRow(selectedRow.dataset.unitId);
@@ -1665,7 +1665,7 @@
             setEditorFeedback("");
             syncEditorState();
         });
-        window.addEventListener("beforeunload", event => {
+        window.masterEditor.listen(window, "beforeunload", event => {
             if (mutationPending || [...rowDrafts.keys()].some(rowIsDirty) || (!form.hidden && editorIsDirty())) { event.preventDefault(); event.returnValue = ""; }
         });
         form.addEventListener("keydown", event => {
@@ -1686,26 +1686,26 @@
             event.stopPropagation();
             closeEditor();
         });
-        document.addEventListener('pointerdown', event => {
+        window.masterEditor.listen(document, 'pointerdown', event => {
             if (!editorUnitId || form.hidden || form.contains(event.target) || event.target.closest('[data-unit-row-alias]')) return;
             closeEditor({restoreFocus: !event.target.closest('button, input, select, textarea, a[href], [tabindex]')});
         });
-        document.addEventListener('focusin', event => {
+        window.masterEditor.listen(document, 'focusin', event => {
             if (!editorUnitId || form.hidden || form.contains(event.target) || event.target.closest('[data-unit-row-alias]')) return;
             closeEditor({restoreFocus: false});
         });
-        document.addEventListener('keydown', event => {
+        window.masterEditor.listen(document, 'keydown', event => {
             if (event.key !== 'Escape' || event.defaultPrevented || !editorUnitId || form.hidden) return;
             event.preventDefault(); event.stopPropagation(); closeEditor();
         }, true);
-        window.addEventListener('resize', positionAliasPopover);
-        phoneLayout.addEventListener('change', () => {
+        window.masterEditor.listen(window, 'resize', positionAliasPopover);
+        window.masterEditor.listen(phoneLayout, 'change', () => {
             if (phoneLayout.matches && inlineUnitId) expandedUnitIds.add(inlineUnitId);
             syncOrderControls();
         });
-        document.addEventListener('scroll', positionAliasPopover, true);
-        window.visualViewport?.addEventListener('resize', positionAliasPopover);
-        window.visualViewport?.addEventListener('scroll', positionAliasPopover);
+        window.masterEditor.listen(document, 'scroll', positionAliasPopover, true);
+        window.masterEditor.listen(window.visualViewport, 'resize', positionAliasPopover);
+        window.masterEditor.listen(window.visualViewport, 'scroll', positionAliasPopover);
         new ResizeObserver(positionAliasPopover).observe(form);
         root.querySelectorAll("[data-unit-master-usage-close]").forEach(button => {
             button.addEventListener("click", closeUsage);
@@ -1746,7 +1746,7 @@
                 }
             } catch (_) { /* The next usage open retries through the normal error state. */ }
         };
-        window.addEventListener("focus", refreshUsageCounts);
+        window.masterEditor.listen(window, "focus", refreshUsageCounts);
         form.addEventListener("submit", event => { event.preventDefault(); addPendingAlias(); });
         let previousSearch = search.value;
         search.addEventListener("input", () => {

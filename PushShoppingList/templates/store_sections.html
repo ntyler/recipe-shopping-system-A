@@ -1,4 +1,4 @@
-{% extends "layouts/app_layout.html" %}
+{% extends "layouts/master_workspace.html" %}
 {% import "includes/app_shell_macros.html" as shell %}
 {% set app_page_title = master_data.title %}
 {% set app_shell_mode = "route" %}
@@ -100,7 +100,7 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
     </noscript>
 {% endblock %}
 
-{% block app_content %}
+{% block library_content %}
     <section class="master-data-page store-section-master-page"
              aria-labelledby="storeSectionsTitle"
              aria-busy="true"

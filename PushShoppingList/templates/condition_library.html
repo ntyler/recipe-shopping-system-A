@@ -1,14 +1,14 @@
-{% extends "layouts/app_layout.html" %}
+{% extends "layouts/master_workspace.html" %}
 {% from "partials/master_data_alias_editor.html" import accepted_alias_editor %}
 {% set app_page_title = "Health Conditions Master Library" %}
 {% set app_shell_mode = "route" %}
 {% set app_active_nav_item = "settings" %}
 {% set app_content_class = "master-data-app-content" %}
 {% block app_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/condition-library.css', v=library_css) }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/condition-reviews.css', v=reviews_css) }}">
+<link data-master-style rel="stylesheet" href="{{ url_for('static', filename='css/condition-library.css', v=library_css) }}">
+<link data-master-style rel="stylesheet" href="{{ url_for('static', filename='css/condition-reviews.css', v=reviews_css) }}">
 {% endblock %}
-{% block app_content %}
+{% block library_content %}
 <section class="master-data-page master-data-inline-page hc-library" aria-labelledby="libraryTitle">
     {% include "includes/master_data_tabs.html" %}
     <header class="master-data-header">
@@ -240,7 +240,7 @@
 </section>
 <script type="application/json" id="libraryData">{{ library|tojson }}</script>
 {% endblock %}
-{% block app_scripts %}
+{% block library_scripts %}
 <script src="{{ url_for('static', filename='js/master-data-dropdown.js', v=dropdown_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-categories.js', v=categories_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-reviews.js', v=reviews_js) }}"></script>
@@ -253,5 +253,5 @@
 <script src="{{ url_for('static', filename='js/condition-classifications.js', v=classifications_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-allergen-scan.js', v=allergen_js) }}"></script>
 <script src="{{ url_for('static', filename='js/condition-restrictions.js', v=restrictions_js) }}"></script>
-<script src="{{ url_for('static', filename='js/condition-library.js', v=library_js) }}"></script>
+<script data-master-init src="{{ url_for('static', filename='js/condition-library.js', v=library_js) }}"></script>
 {% endblock %}

@@ -34,10 +34,13 @@ const base = process.argv[2];
     const active = nav.locator("a[aria-current=page]");
     const testPage = async (path, title) => {
         await page.waitForURL(base + "/admin/master-data/" + path);
+        await page.waitForFunction(value => document.title === value &&
+            !!document.querySelector("#settingsMasterDataPanel:not([aria-busy])"), title);
         assert.equal(await page.title(), title);
         await page.locator("main h1").first().waitFor();
         assert.equal(await page.locator("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(), 0);
-        assert.equal(await page.locator(".settings-workspace-nav").count(), 0);
+        assert.equal(await page.locator(".settings-workspace-nav").count(), 1);
+        assert.equal(await entry.getAttribute("aria-current"), "page");
         assert.equal(await page.locator('[data-app-sidebar] [aria-label="Settings"][aria-current="page"]').count(), 1);
         assert.equal(await active.textContent(), await page.locator(".master-breadcrumb [aria-current]").innerText());
     };
@@ -61,13 +64,20 @@ const base = process.argv[2];
         await entry.click();
         await testPage("ingredients", "Ingredient");
         assert.equal(await nav.getByRole("link").count(), 8);
+        assert.ok(await entry.isVisible());
+        await page.evaluate(() => { window.originalSidebar = document.querySelector(".settings-workspace-nav"); });
         await shot("ingredients");
+        await page.getByRole("button", {name: "Expand workspace"}).click();
+        assert.ok(await entry.isHidden());
         await nav.getByRole("link", {name: "Equipment"}).click();
         await testPage("equipment", "Equipment");
+        await page.getByRole("button", {name: "Restore workspace"}).click();
+        assert.ok(await entry.isVisible());
         await page.goBack();
         await testPage("ingredients", "Ingredient");
         await page.goForward();
         await testPage("equipment", "Equipment");
+        assert.ok(await page.evaluate(() => window.originalSidebar === document.querySelector(".settings-workspace-nav")));
         await page.locator("[data-master-return]").click();
         await page.waitForURL(base + "/#rulesCard");
         await page.locator('[data-settings-section="rules-automation"][aria-current=page]').waitFor();
@@ -93,12 +103,27 @@ const base = process.argv[2];
         await testPage("health-conditions", "Health Conditions Master Library");
         await page.locator(".hc-records tr").first().waitFor();
         await shot("workspace");
+        await page.evaluate(() => { window.originalSidebar = document.querySelector(".settings-workspace-nav"); });
+        for (const [path, label, title = label] of [
+            ["units", "Units"], ["types", "Types"], ["store-sections", "Store Sections"],
+            ["cuisine-categories", "Cuisine Categories"], ["dietary-profiles", "Dietary Profiles"],
+            ["ingredients", "Ingredients", "Ingredient"], ["equipment", "Equipment"],
+            ["health-conditions", "Health Conditions", "Health Conditions Master Library"],
+        ]) {
+            await nav.getByRole("link", {name: label, exact: true}).click();
+            await testPage(path, title);
+            assert.ok(await page.evaluate(() => window.originalSidebar === document.querySelector(".settings-workspace-nav")), path);
+            if (path === "units") await shot("units");
+        }
+        await page.locator(".hc-records tr").first().waitFor();
         const checkFit = async width => {
-            assert.ok(await page.locator(".master-library-bar, .master-data-tabs, .master-data-page").evaluateAll(
-                nodes => nodes.every(el => el.scrollWidth <= el.clientWidth + 1 &&
+            await page.waitForFunction(
+                () => [...document.querySelectorAll(".master-library-bar, .master-data-tabs, .master-data-page")]
+                    .every(el => el.scrollWidth <= el.clientWidth + 1 &&
                     el.getBoundingClientRect().right <= document.documentElement.clientWidth + 1)
-            ), "overflow at " + width);
+            );
             assert.equal(await picker.isVisible(), width <= 390);
+            assert.equal(await page.locator("[data-master-expand]").isVisible(), await entry.isVisible());
             assert.equal(await active.isVisible(), width > 390);
             if (width <= 390) assert.equal(await picker.locator("option:checked").textContent(), "Health Conditions");
         };
@@ -121,7 +146,13 @@ const base = process.argv[2];
                 }
             }
         }
-        await resize(1024);
+        await resize(768);
+        const menu = page.getByRole("button", {name: "Settings menu"});
+        await menu.click();
+        await page.locator("#masterSettingsNav:popover-open").waitFor();
+        assert.ok(await entry.isVisible());
+        await page.keyboard.press("Escape");
+        await entry.waitFor({state: "hidden"});
         await more.focus();
         await page.keyboard.press("Enter");
         const popup = nav.locator("#masterMore");

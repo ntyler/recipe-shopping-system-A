@@ -1,4 +1,13 @@
 (function () {
+    const {signal} = window.masterEditor;
+    const later = (callback, delay) => window.setTimeout(() => {
+        if (!signal.aborted) callback();
+    }, delay);
+    window.masterEditor.onLeave(() => {
+        delete window.MasterDataImageLightbox;
+        delete window.MasterDataRegistryRefresh;
+        delete window.MasterDataMerge;
+    });
     const POLL_INTERVAL_MS = 700;
     const REFRESH_DELAY_MS = 1200;
     const MASTER_DATA_THUMBNAIL_SIZE_STORAGE_KEY = "master-data-thumbnail-size";
@@ -192,7 +201,7 @@
         }
 
         masterDataThumbnailSizeEventsBound = true;
-        document.addEventListener("click", (event) => {
+        window.masterEditor.listen(document, "click", (event) => {
             const target = event.target && event.target.closest ? event.target : null;
             if (!target) {
                 return;
@@ -303,6 +312,10 @@
             syncMasterDataLightboxImageState(lightbox);
         });
         document.body.appendChild(lightbox);
+        window.masterEditor.onLeave(() => {
+            lightbox.remove();
+            document.body.classList.remove("image-lightbox-open");
+        });
 
         return lightbox;
     }
@@ -442,7 +455,7 @@
 
     function initMasterDataImageLightbox() {
         decorateMasterDataLightboxImages(document);
-        document.addEventListener("click", (event) => {
+        window.masterEditor.listen(document, "click", (event) => {
             const image = masterDataImageTrigger(event);
             if (!image) {
                 return;
@@ -451,7 +464,7 @@
             event.stopPropagation();
             openMasterDataImageLightbox(image);
         }, true); // Claim thumbnails before row click handlers can change or cancel the draft.
-        document.addEventListener("keydown", (event) => {
+        window.masterEditor.listen(document, "keydown", (event) => {
             const lightbox = document.getElementById('recipeImageLightbox');
             if (lightbox?.classList.contains('open') && event.key === "Escape") {
                 event.preventDefault();
@@ -478,7 +491,7 @@
             event.stopPropagation();
             openMasterDataImageLightbox(image);
         }, true);
-        document.addEventListener('focusin', event => {
+        window.masterEditor.listen(document, 'focusin', event => {
             const lightbox = document.getElementById('recipeImageLightbox');
             if (lightbox?.classList.contains('open') && !lightbox.contains(event.target)) {
                 lightbox.querySelector('.recipe-image-lightbox-close').focus({preventScroll: true});
@@ -1144,7 +1157,7 @@
             usage.dialog.addEventListener("close", () => { if (!usage.dialog.open) restoreMasterDataUsageFocus(); });
             usage.dialog.addEventListener("keydown", trapRecipeUsageFocus);
         }
-        document.addEventListener("click", event => {
+        window.masterEditor.listen(document, "click", event => {
             const button = event.target.closest?.("[data-master-usage-button]");
             if (button) { event.preventDefault(); void openMasterDataUsage(button); }
         });
@@ -1726,7 +1739,7 @@
         };
         root.addEventListener('input', updateInlineValue);
         root.addEventListener('change', updateInlineValue);
-        document.addEventListener('pointerdown', event => {
+        window.masterEditor.listen(document, 'pointerdown', event => {
             if (ingredientAliasAnchor && !form.contains(event.target) && !ingredientAliasAnchor.contains(event.target)) {
                 closeIngredientAliases({restoreFocus: false}); syncIngredientRowControls();
             }
@@ -1734,8 +1747,8 @@
         const positionAliases = () => {
             if (ingredientAliasAnchor) window.MasterDataAliasEditor.positionPopover(form, ingredientAliasAnchor);
         };
-        window.addEventListener('resize', positionAliases);
-        document.addEventListener('scroll', positionAliases, true);
+        window.masterEditor.listen(window, 'resize', positionAliases);
+        window.masterEditor.listen(document, 'scroll', positionAliases, true);
         root.addEventListener('submit', event => {
             if (event.target.matches('.master-data-filter-form') && ingredientRowIsDirty(ingredientEditingRow)) {
                 if (!cancelIngredientRow(ingredientEditingRow, {restoreFocus: false})) event.preventDefault();
@@ -1802,7 +1815,7 @@
             clearDrag(); dragged = null;
         });
         root.addEventListener('dragend', () => { clearDrag(); dragged = null; });
-        window.addEventListener('beforeunload', event => {
+        window.masterEditor.listen(window, 'beforeunload', event => {
             if (ingredientRowIsDirty(ingredientEditingRow) || ingredientMutationPending) { event.preventDefault(); event.returnValue = ''; }
         });
     }
@@ -1973,7 +1986,7 @@
 
         window.clearTimeout(masterDataMergeSearchTimer);
         const delay = options.immediate ? 0 : 180;
-        masterDataMergeSearchTimer = window.setTimeout(async () => {
+        masterDataMergeSearchTimer = later(async () => {
             const requestId = ++masterDataMergeRequestId;
             const queryValue = text(els.search.value).trim();
             renderMasterDataMergeOptions([], `Loading canonical ${masterDataMergeRecordLabel(true)}...`);
@@ -2132,7 +2145,7 @@
             } catch (storageError) {
                 console.debug("Unable to notify other tabs about the ingredient merge.", storageError);
             }
-            window.setTimeout(() => {
+            later(() => {
                 window.location.assign(
                     canonicalMasterDataUrl(data.redirect_url || window.location.href).toString()
                 );
@@ -2150,7 +2163,7 @@
         if (!els.dialog || !els.form) {
             return;
         }
-        document.addEventListener("click", (event) => {
+        window.masterEditor.listen(document, "click", (event) => {
             const target = event.target && event.target.closest ? event.target : null;
             const openButton = target && target.closest("[data-master-merge-open]");
             const closeButton = target && target.closest("[data-master-merge-close]");
@@ -4326,12 +4339,12 @@
 
     function schedulePoll(form, jobId, delay) {
         window.clearTimeout(pollTimer);
-        pollTimer = window.setTimeout(() => pollProgress(form, jobId), delay);
+        pollTimer = later(() => pollProgress(form, jobId), delay);
     }
 
     function scheduleImagePoll(form, jobId, delay) {
         window.clearTimeout(imagePollTimer);
-        imagePollTimer = window.setTimeout(() => pollImageProgress(form, jobId), delay);
+        imagePollTimer = later(() => pollImageProgress(form, jobId), delay);
     }
 
     async function pollProgress(form, jobId) {
@@ -4401,7 +4414,7 @@
                         setImageBusy(form, false);
                         if (data.progress.status === "complete") {
                             window.clearTimeout(imageRefreshTimer);
-                            imageRefreshTimer = window.setTimeout(() => {
+                            imageRefreshTimer = later(() => {
                                 window.location.assign(
                                     canonicalMasterDataUrl(
                                         form.dataset.imageRedirectUrl || window.location.href
@@ -4462,7 +4475,7 @@
             }
             window.clearTimeout(pollTimer);
             if (data.redirect_url) {
-                window.setTimeout(() => {
+                later(() => {
                     window.location.assign(canonicalMasterDataUrl(data.redirect_url).toString());
                 }, REFRESH_DELAY_MS);
             } else {
@@ -4523,7 +4536,7 @@
                 setImageBusy(form, false);
                 if (data.progress.status === "complete") {
                     window.clearTimeout(imageRefreshTimer);
-                    imageRefreshTimer = window.setTimeout(() => {
+                    imageRefreshTimer = later(() => {
                         window.location.assign(
                             canonicalMasterDataUrl(
                                 form.dataset.imageRedirectUrl || window.location.href
@@ -5200,7 +5213,7 @@
                     applyButton.textContent = "Applied";
                     applyButton.disabled = true;
                 }
-                window.setTimeout(() => window.location.reload(), REFRESH_DELAY_MS);
+                later(() => window.location.reload(), REFRESH_DELAY_MS);
             } else {
                 renderMiscReclassification(panel, data);
             }
@@ -5784,7 +5797,7 @@
                 els.status.textContent = data.message || "The previous store-section assignments were restored.";
             }
             if (summary) summary.textContent = data.message || "The previous store-section assignments were restored.";
-            window.setTimeout(() => window.location.reload(), REFRESH_DELAY_MS);
+            later(() => window.location.reload(), REFRESH_DELAY_MS);
         } catch (error) {
             const errorMessage = error && error.message
                 ? error.message

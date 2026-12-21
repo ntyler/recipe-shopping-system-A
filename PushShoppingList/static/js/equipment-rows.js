@@ -30,6 +30,10 @@
     typeMenu.tabIndex = -1;
     typeMenu.hidden = true;
     document.body.append(typeMenu);
+    window.masterEditor.onLeave(() => {
+        typeMenu.remove();
+        delete window.EquipmentRegistry;
+    });
     let activeTypePicker = null, activeTypeIndex = 0, typeSearch = '', typeSearchAt = 0;
 
     function typeLabel(value, text) {
@@ -173,15 +177,15 @@
         if (activeTypePicker && !activeTypePicker.trigger.isConnected) closeTypeMenu();
     }
     typeMenu.addEventListener('keydown', typeMenuKey);
-    document.addEventListener('pointerdown', event => {
+    window.masterEditor.listen(document, 'pointerdown', event => {
         if (activeTypePicker && !typeMenu.contains(event.target) && !activeTypePicker.trigger.contains(event.target)) closeTypeMenu();
     });
-    document.addEventListener('focusin', event => {
+    window.masterEditor.listen(document, 'focusin', event => {
         if (activeTypePicker && !typeMenu.contains(event.target) && event.target !== activeTypePicker.trigger) closeTypeMenu();
     });
-    window.addEventListener('resize', positionTypeMenu);
-    window.visualViewport?.addEventListener('resize', positionTypeMenu);
-    document.addEventListener('scroll', event => { if (event.target !== typeMenu) positionTypeMenu(); }, true);
+    window.masterEditor.listen(window, 'resize', positionTypeMenu);
+    window.masterEditor.listen(window.visualViewport, 'resize', positionTypeMenu);
+    window.masterEditor.listen(document, 'scroll', event => { if (event.target !== typeMenu) positionTypeMenu(); }, true);
 
     function state(row) {
         if (!row.equipmentOriginal) {
@@ -672,9 +676,9 @@
             if (event.target === editor('alias-input') && ['Enter', ','].includes(event.key)) { event.preventDefault(); addAlias(); }
             else if (event.key === 'Escape') { event.preventDefault(); closeAliases(); sync(); }
         });
-        document.addEventListener('pointerdown', event => { if (aliasAnchor && !manager.contains(event.target) && !aliasAnchor.contains(event.target)) { closeAliases({restoreFocus: false}); sync(); } });
+        window.masterEditor.listen(document, 'pointerdown', event => { if (aliasAnchor && !manager.contains(event.target) && !aliasAnchor.contains(event.target)) { closeAliases({restoreFocus: false}); sync(); } });
         const position = () => { if (aliasAnchor) window.MasterDataAliasEditor?.positionPopover(manager, aliasAnchor); };
-        window.addEventListener('resize', position); document.addEventListener('scroll', position, true);
+        window.masterEditor.listen(window, 'resize', position); window.masterEditor.listen(document, 'scroll', position, true);
     }
     let dragged = null, dropTarget = null, dropAfter = false;
     const clearDrag = () => { rows().forEach(row => row.classList.remove('is-row-dragging', 'is-row-drop-before', 'is-row-drop-after')); dropTarget = null; };
@@ -696,8 +700,8 @@
         clearDrag(); dragged = null;
     });
     root.addEventListener('dragend', () => { clearDrag(); dragged = null; });
-    window.addEventListener('beforeunload', event => { if (dirty(editingRow) || mutationPending || editingRow?.equipmentImagePending) { event.preventDefault(); event.returnValue = ''; } });
-    phone.addEventListener('change', () => {
+    window.masterEditor.listen(window, 'beforeunload', event => { if (dirty(editingRow) || mutationPending || editingRow?.equipmentImagePending) { event.preventDefault(); event.returnValue = ''; } });
+    window.masterEditor.listen(phone, 'change', () => {
         const row = document.activeElement?.closest(rowSelector);
         if (phone.matches && row && document.activeElement.closest(detailSelector)) { syncMobile(row); rowStates.get(row.dataset.masterRecordId).expanded = true; }
         rows().forEach(syncMobile);

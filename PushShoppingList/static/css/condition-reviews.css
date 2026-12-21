@@ -270,10 +270,10 @@
     .hc-library :is(.hc-batch,.hc-queue) > section { padding: 14px; gap: 12px; }
     .hc-library .hc-dashboard .hc-actions { flex-wrap: wrap; }
 }
-@container health-library (min-width: 1401px) {
+@container health-library (min-width: 1521px) {
     .hc-filters { grid-template-columns: minmax(175px,1.35fr) minmax(128px,1fr) minmax(155px,1fr) minmax(135px,1fr) minmax(157px,1fr) minmax(166px,1fr) minmax(173px,1fr) 70px max-content; }
 }
-@container health-library (min-width: 871px) and (max-width: 1400px) {
+@container health-library (min-width: 871px) and (max-width: 1520px) {
     .hc-filters { grid-template-columns: repeat(5,minmax(0,1fr)); }
     .hc-filters label:first-child { grid-column: span 2; }
     .hc-filters .hc-actions { justify-content: end; }

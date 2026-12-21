@@ -276,6 +276,11 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue,o
     };
     monitor.oninput=()=>get("[data-saved]").textContent="";
     let batch, preview, serial=0, timer, started;
+    const {signal} = window.masterEditor;
+    window.masterEditor.onLeave(() => {
+        serial++;
+        clearTimeout(timer);
+    });
     const running=()=>["running","stopping"].includes(batch?.state);
     const options=()=>({mode:food()?"restrictions":mode.value,scope:scope.value,selected:[...selection.querySelectorAll(":checked")].map(el=>el.value),
         job:batch?.id,...(resolving()?gapOptions():food()?foodSettings():{})});
@@ -433,7 +438,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue,o
                 <div class="hc-actions"><button type="button" data-show-queue>Review pending suggestions</button>
                 ${errors.length?'<button type="button" data-retry>Retry technical errors</button>':""}</div>`}`;
         }
-        if (active) {
+        if (active && !signal.aborted) {
             start.disabled=true;
             timer=setTimeout(()=>poll("progress",batch.id),1500);
         }
@@ -441,6 +446,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue,o
     async function poll(action,job) {
         try {
             const result=await healthReviewRequest(action,{job});
+            if (signal.aborted) return;
             batch=result.batch;
             if (running() && ["resolve","restrictions"].includes(batch.mode)) {
                 if (batch.id!==started) chooseMode(batch.supporting?"support_food":batch.complete_food?"complete_food":batch.classify?"classify":batch.general?"general":batch.mode,batch.checking?"food_ai_check":undefined);
@@ -451,7 +457,7 @@ function createReviewBatch(page,data,refreshReviews,openUnreviewed,openAiQueue,o
             if (modal.open && !running()) calculate();
         } catch(e) {
             error.textContent=e.message;
-            if (running()) timer=setTimeout(()=>poll("progress",job),6000);
+            if (!signal.aborted && running()) timer=setTimeout(()=>poll("progress",job),6000);
         }
     }
     function openBatch(value="complete",id,defaults={},ids=null,association=null) {

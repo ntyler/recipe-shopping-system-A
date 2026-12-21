@@ -41,10 +41,86 @@
 #masterDataHelp p { margin: 6px 0 10px; }
 #masterDataHelp span { color: var(--app-muted); }
 
+.master-workspace { container: master-workspace / inline-size; }
+.app-shell-body .master-workspace .settings-workspace-section.app-card { overflow: clip; }
+.master-workspace .settings-panel {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0;
+}
+.master-workspace .settings-category-button { text-decoration: none; }
+.master-workspace.is-expanded .settings-workspace-layout { grid-template-columns: minmax(0, 1fr); }
+.master-workspace.is-expanded .settings-workspace-nav,
+.master-workspace.is-expanded .expand-icon,
+.master-workspace:not(.is-expanded) .restore-icon { display: none; }
+.master-workspace .master-library-bar :is(.master-expand, .master-settings-menu) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    margin: 0;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--app-muted);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.master-workspace .master-library-bar :is(.master-expand, .master-settings-menu):hover {
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+}
+.master-workspace #settingsMasterDataPanel[aria-busy="true"] { opacity: .7; }
+.master-workspace .master-library-bar .master-settings-menu { display: none; }
+/* A second permanent sidebar would crowd out the inline editors here.
+   The same Settings navigation is available in the browser's top layer. */
+@container master-workspace (max-width: 1280px) {
+    .app-shell-body .master-workspace .settings-workspace-section.app-card {
+        border: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+    .master-workspace .settings-workspace-layout { grid-template-columns: minmax(0, 1fr); }
+    .master-workspace .settings-workspace-panels { padding: 0; }
+    .master-workspace .master-library-bar .master-expand,
+    .master-workspace .settings-workspace-nav { display: none; }
+    .master-workspace .master-library-bar .master-settings-menu { display: inline-flex; }
+    .master-workspace .settings-workspace-nav:popover-open {
+        display: grid;
+        position: fixed;
+        inset: 10px 10px 10px auto;
+        width: min(310px, 100vw - 20px);
+        max-height: calc(100dvh - 20px);
+        box-sizing: border-box;
+        margin: 0;
+        padding: 14px;
+        overflow: auto;
+        color: var(--app-text);
+        background: var(--app-surface);
+        border: 1px solid var(--app-border-strong);
+        border-radius: 12px;
+        box-shadow: var(--app-shadow-md);
+    }
+    .master-workspace .settings-category-list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1181px) {
+    /* Reserve room for editable names and aliases beside the Settings sidebar. */
+    .master-workspace .unit-master-page--registry-v2 :is(.unit-master-table-head, .unit-master-row) {
+        grid-template-columns: 116px minmax(0, .7fr) minmax(0, 1.22fr) 118px 90px 92px 160px;
+    }
+    @container master-workspace (max-width: 960px) {
+        .store-section-master-table-head,
+        .store-section-master-row {
+            grid-template-columns: 116px 54px minmax(0, 1fr) 124px 104px 148px;
+            column-gap: 8px;
+        }
+    }
+}
 .master-library-bar {
     container: master-bar / inline-size;
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 8px 20px;
     min-width: 0;
@@ -67,11 +143,16 @@
 }
 .master-breadcrumb a:hover { text-decoration: underline; }
 .master-breadcrumb [aria-current] { color: var(--app-text-strong); }
+.master-library-bar .master-data-tabs {
+    grid-column: 1 / -1;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--app-border);
+}
 .master-library-bar .master-data-tabs,
 .master-library-links {
     display: flex;
     flex-wrap: nowrap;
-    justify-content: flex-end;
+    justify-content: flex-start;
     align-items: center;
     min-width: 0;
     gap: 6px;
@@ -93,6 +174,7 @@
     font-size: 13px;
     font-weight: 700;
     white-space: nowrap;
+    text-decoration: none;
     cursor: pointer;
 }
 .master-library-bar .master-data-tabs .master-library-more[hidden],
@@ -114,8 +196,8 @@
 #masterMore a { justify-content: flex-start; border-color: transparent; }
 .master-library-bar + .master-data-header h1 { margin-top: 0; }
 
-@container master-bar (max-width: 690px) {
-    .master-breadcrumb, .master-library-bar .master-data-tabs { grid-column: 1 / -1; }
+@container master-bar (max-width: 540px) {
+    .master-settings-menu span { display: none; }
     .master-breadcrumb { font-size: 12px; column-gap: 5px; }
     .master-library-links, .master-library-bar .master-data-tabs .master-library-more { display: none; }
     .master-library-bar .master-library-picker {

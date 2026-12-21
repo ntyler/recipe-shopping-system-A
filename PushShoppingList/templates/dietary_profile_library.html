@@ -1,13 +1,13 @@
-{% extends "layouts/app_layout.html" %}
+{% extends "layouts/master_workspace.html" %}
 {% set app_page_title = "Dietary Profiles" %}
 {% set app_shell_mode = "route" %}
 {% set app_active_nav_item = "settings" %}
 {% set app_content_class = "master-data-app-content" %}
 {% set rules_url = url_for('main_bp.index', _anchor='rulesCard') %}
 {% block app_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-profile-library.css', v=library_css) }}">
+<link data-master-style rel="stylesheet" href="{{ url_for('static', filename='css/dietary-profile-library.css', v=library_css) }}">
 {% endblock %}
-{% block app_content %}
+{% block library_content %}
 <section class="master-data-page master-data-inline-page diet-library" aria-labelledby="libraryTitle">
     {% include "includes/master_data_tabs.html" %}
     <header class="master-data-header">
@@ -69,10 +69,10 @@
     {% endif %}
 </section>
 {% endblock %}
-{% block app_scripts %}
+{% block library_scripts %}
 {% if library.person %}
 <script type="application/json" id="dietaryLibraryData">{{ library|tojson }}</script>
 <script type="application/json" id="dietHealthPatterns">{{ health_patterns|tojson }}</script>
-<script src="{{ url_for('static', filename='js/dietary-profile-library.js', v=library_js) }}"></script>
+<script data-master-init src="{{ url_for('static', filename='js/dietary-profile-library.js', v=library_js) }}"></script>
 {% endif %}
 {% endblock %}

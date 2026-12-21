@@ -1,4 +1,4 @@
-{% extends "layouts/app_layout.html" %}
+{% extends "layouts/master_workspace.html" %}
 {% from "partials/master_data_recipe_usage.html" import recipe_usage_dialog %}
 {% from "includes/master_data_controls.html" import registry_order, registry_section_icon, equipment_type_label %}
 {% set app_page_title = master_data.title %}
@@ -25,10 +25,10 @@
 {% endblock %}
 {% block app_styles %}
 {% if master_data.record_type == 'equipment' %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/equipment-rows.css', v=equipment_css_version) }}">
+<link data-master-style rel="stylesheet" href="{{ url_for('static', filename='css/equipment-rows.css', v=equipment_css_version) }}">
 {% endif %}
 {% if master_data.record_type in ['ingredients', 'equipment'] %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/ingredient-mobile-rows.css', v=app_css_version) }}">
+<link data-master-style rel="stylesheet" href="{{ url_for('static', filename='css/ingredient-mobile-rows.css', v=app_css_version) }}">
 {% endif %}
 {% endblock %}
 {% macro master_data_reference_url(row, master_data) -%}
@@ -377,7 +377,7 @@
 data-user-id="{{ master_data.viewer_user_id }}"
 data-viewer-user-id="{{ master_data.viewer_user_id }}"
 {% endblock %}
-{% block app_content %}
+{% block library_content %}
     <section class="master-data-page master-data-inline-page{% if master_data.record_type == 'equipment' %} equipment-master-page{% else %} ingredient-master-page{% endif %}"
              aria-labelledby="masterDataTitle">
         {% include "includes/master_data_tabs.html" %}
@@ -1403,13 +1403,13 @@ data-viewer-user-id="{{ master_data.viewer_user_id }}"
         {{ recipe_usage_dialog(master_data.record_type) }}
     </section>
 {% endblock %}
-{% block app_scripts %}
+{% block library_scripts %}
 {% if master_data.record_type == 'equipment' %}
-<script src="{{ url_for('static', filename='js/equipment-rows.js', v=equipment_js_version) }}" defer></script>
+<script data-master-init src="{{ url_for('static', filename='js/equipment-rows.js', v=equipment_js_version) }}" defer></script>
 {% endif %}
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=master_data_js_version) }}" defer></script>
-<script src="{{ url_for('static', filename='js/master-data.js', v=master_data_js_version) }}" defer></script>
+<script data-master-init src="{{ url_for('static', filename='js/master-data.js', v=master_data_js_version) }}" defer></script>
 {% if master_data.record_type == 'ingredients' %}
-<script src="{{ url_for('static', filename='js/ingredient-mobile-rows.js', v=master_data_js_version) }}" defer></script>
+<script data-master-init src="{{ url_for('static', filename='js/ingredient-mobile-rows.js', v=master_data_js_version) }}" defer></script>
 {% endif %}
 {% endblock %}

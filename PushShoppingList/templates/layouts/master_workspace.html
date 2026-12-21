@@ -1,0 +1,22 @@
+{% extends "layouts/app_layout.html" %}
+
+{% block app_content %}
+<div class="master-workspace" data-master-workspace>
+    <section class="settings-workspace-section app-card">
+        <div class="settings-workspace-layout">
+            {% include "includes/settings_navigation.html" %}
+            <div class="settings-workspace-panels">
+                <section class="settings-panel settings-panel-flush" id="settingsMasterDataPanel">
+                    {% block library_content %}{% endblock %}
+                </section>
+            </div>
+        </div>
+    </section>
+</div>
+{% endblock %}
+
+{% block app_scripts %}
+<div hidden data-master-scripts>
+    {% block library_scripts %}{% endblock %}
+</div>
+{% endblock %}
