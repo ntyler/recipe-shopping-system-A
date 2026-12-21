@@ -1464,6 +1464,7 @@
                                                 data-recipe-edit-cookbook-option
                                                 data-cookbook-id="{{ cookbook.id }}"
                                                 data-cookbook-name="{{ cookbook.name }}"
+                                                data-recipe-count="{{ cookbook.recipe_count | default(cookbook.recipes | length) }}"
                                                 data-cookbook-unclassified="{% if cookbook.is_unclassified %}1{% else %}0{% endif %}"
                                                 onclick="return moveRecipeLogCookbook(this)">
                                             {{ cookbook.name }}

@@ -1343,6 +1343,99 @@ body.recipe-preview-active { overflow: auto; }
     .quick-assignment .quick-cookbook-row { grid-template-columns: minmax(0,1fr); }
 }
 
+/* Recipe Preview assignment keeps a single modal and its visual-viewport bounds. */
+html:has(.mobile-assignment[open]),
+body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none; }
+.preview-edit-dialog.mobile-assignment {
+    overscroll-behavior: contain;
+    --assignment-gutter: clamp(12px, 4vw, 20px);
+}
+.mobile-assignment .quick-cookbook-row { grid-template-columns: minmax(0,1fr); }
+.mobile-assignment :is(header,footer,.quick-fields) { padding: 12px var(--assignment-gutter); }
+.mobile-assignment .quick-fields { padding-block: 16px; }
+.mobile-assignment .quick-fields:has(.quick-grid) { container-type: inline-size; }
+.mobile-assignment .quick-fields .quick-grid {
+    grid-template-columns: minmax(0, 7fr) minmax(6rem, 3fr);
+    gap: 10px;
+}
+@container (width < 16rem) {
+    .mobile-assignment .quick-fields .quick-grid { grid-template-columns: minmax(0,1fr); }
+}
+.preview-edit-dialog.mobile-assignment button { font-size: 15px; line-height: 1.35; }
+.preview-edit-dialog.mobile-assignment input:not([type=hidden]),
+.preview-edit-dialog.mobile-assignment [data-assignment-field] {
+    font-size: 16px; font-weight: 500; min-height: 46px; border-radius: 9px; height: auto;
+}
+.mobile-assignment .assignment-field,
+.mobile-assignment label {
+    display: grid; min-width: 0; gap: 6px; font-size: 14px; font-weight: 600; color: var(--app-muted);
+}
+.preview-edit-dialog.mobile-assignment [data-assignment-field] {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    text-align: start; width: 100%; padding: 8px 10px; min-width: 0;
+    background: var(--app-surface-soft); border-color: var(--app-border-strong); color: var(--app-text);
+}
+.mobile-assignment [data-assignment-field] > span:first-child { overflow-wrap: anywhere; }
+.mobile-assignment [data-assignment-field].has-placeholder > span:first-child,
+.mobile-assignment [data-assignment-field] .recipe-edit-inline-icon { color: var(--app-muted); }
+.mobile-assignment .recipe-edit-inline-icon { flex: none; }
+.mobile-assignment .creating-book :is(.quick-cookbook-row, .quick-grid, footer, p[role=alert]),
+.mobile-assignment .creating-book .quick-fields > .assignment-field { display: none; }
+.mobile-assignment .quick-cookbook-panel { transition: none; }
+.mobile-assignment .quick-cookbook-fields { margin: 0; border: none; padding: 0; background: transparent; gap: 16px; }
+.preview-edit-dialog.mobile-assignment:has(.assignment-picker:not([hidden])) {
+    width: min(100%, 520px); margin: auto auto 0; border-radius: 20px 20px 0 0;
+    max-height: calc(var(--dialog-height) - env(safe-area-inset-top, 0px) - 8px);
+}
+.mobile-assignment > .assignment-picker {
+    max-height: min(80dvh, calc(var(--dialog-height) - env(safe-area-inset-top, 0px) - 12px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.mobile-assignment .assignment-picker header { padding-block: 10px; }
+.mobile-assignment .assignment-picker header button { border: 0; background: transparent; }
+.mobile-assignment .assignment-picker header [aria-label] { font-size: 24px; font-weight: 400; }
+.mobile-assignment .assignment-picker header:has(button:first-child) { justify-content: flex-start; }
+.mobile-assignment .assignment-picker footer { flex-wrap: wrap; }
+.mobile-assignment .assignment-picker footer:has(.assignment-create) { justify-content: space-evenly; gap: 6px; }
+.mobile-assignment .assignment-picker .assignment-create {
+    flex: 1 auto; background: var(--app-primary-soft); color: var(--app-primary-hover);
+    border-color: transparent; white-space: normal;
+}
+.mobile-assignment .assignment-picker .quick-fields { gap: 4px; padding: 8px; }
+.mobile-assignment .assignment-picker:has(.assignment-search) { height: min(80dvh, 46rem); }
+.mobile-assignment .assignment-search + .quick-fields { flex: 1; align-content: start; }
+.mobile-assignment .assignment-picker .quick-fields:has(input) { padding: 16px; gap: 10px; }
+.mobile-assignment .assignment-picker .quick-fields :is(p,small) {
+    margin: 0; font-size: 14px; overflow-wrap: anywhere;
+}
+.mobile-assignment .assignment-picker p[role=status] { color: var(--app-muted); padding: 16px 8px; text-align: center; }
+.mobile-assignment .assignment-picker p[role=alert] { padding: 0; }
+.mobile-assignment .assignment-picker .assignment-option {
+    display: grid; grid-template-columns: minmax(0,1fr) auto 18px; align-items: center; gap: 8px;
+    border: 0; border-radius: 10px; padding: 12px; min-height: 50px; text-align: start;
+    font-size: 16px; font-weight: 550; white-space: normal; overflow-wrap: anywhere; background: transparent;
+}
+.mobile-assignment .assignment-option small { color: var(--app-muted); text-align: end; font-weight: 450; }
+.mobile-assignment .assignment-option .recipe-edit-inline-icon { color: var(--app-primary-hover); }
+.mobile-assignment .assignment-option:not([aria-pressed=true]) .recipe-edit-inline-icon { visibility: hidden; }
+.mobile-assignment .assignment-option[aria-pressed=true] { background: var(--app-primary-soft); }
+.mobile-assignment .assignment-search { position: relative; margin: 12px var(--assignment-gutter) 4px; }
+.mobile-assignment .assignment-search input[type=search] { padding-inline: 36px 46px; }
+.mobile-assignment .assignment-search input::-webkit-search-cancel-button { display: none; }
+.mobile-assignment .assignment-search .recipe-edit-inline-icon {
+    position: absolute; top: calc(50% - 8px); left: 12px; color: var(--app-muted); pointer-events: none;
+}
+.mobile-assignment .assignment-search button {
+    position: absolute; right: 1px; top: 1px; border: 0; background: transparent; font-size: 20px;
+}
+@media (max-width: 360px) {
+    .mobile-assignment .assignment-picker footer button { padding-inline: 6px; font-size: 14px; }
+}
+@media (max-height: 450px) {
+    .mobile-assignment :is(header,footer) { padding-block: 6px; }
+    .mobile-assignment .assignment-picker { max-height: calc(var(--dialog-height) - 12px); }
+}
+
 /* Step details and the smaller association pickers share the same row layout. */
 .preview-edit-dialog.step-dialog { width: min(920px, calc(100vw - 24px)); }
 .preview-edit-dialog:is(.step-dialog,.step-picker) :is(header,footer) { flex-shrink: 0; }

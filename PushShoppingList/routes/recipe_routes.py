@@ -337,6 +337,7 @@ def recipe_edit_cookbook_view():
 
     for cookbook in view.get("cookbooks", []):
         # Keep counts for the section picker without embedding recipes in the editor.
+        cookbook["recipe_count"] = len(cookbook.get("recipes", []))
         cookbook["menu_section_counts"] = Counter(
             str(recipe["menu_section"]).strip().lower()
             for recipe in cookbook.get("recipes", []) if recipe.get("menu_section")

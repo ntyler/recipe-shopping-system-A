@@ -1,5 +1,6 @@
 import {action, dialog, fitDialog, input, select, setInput} from './recipe-preview-edit-controls.js';
 import {createPreviewPicker} from './recipe-preview-picker.js';
+import {bindMobileAssignment} from './recipe-preview-assignment.js';
 
 const byId = id => document.getElementById(id);
 
@@ -20,7 +21,7 @@ function registerCookbook(cookbook) {
         button.textContent = cookbook.name;
         Object.assign(button.dataset, {
             recipeEditCookbookAction: '', recipeEditCookbookOption: '', recipeUrl: field.dataset.recipeUrl,
-            cookbookId: cookbook.id, cookbookName: cookbook.name, cookbookUnclassified: '0',
+            cookbookId: cookbook.id, cookbookName: cookbook.name, cookbookUnclassified: '0', recipeCount: '0',
         });
         button.onclick = () => moveRecipeLogCookbook(button);
         menu.insertBefore(button, menu.querySelector('[data-recipe-edit-cookbook-delete]'));
@@ -71,7 +72,12 @@ function setupCookbookCreation(form, books) {
         toggle.setAttribute('aria-expanded', String(open));
         book.disabled = done.disabled = open;
         if (!open) fields.scrollTop = 0;
-        (open ? newBook : focus).focus({preventScroll:true});
+        const trigger = form.querySelector('[data-assignment-field="book"]');
+        if (trigger) {
+            form.classList.toggle('creating-book', open);
+            form.querySelector('h2').textContent = open ? 'New Cookbook' : 'Cookbook assignment';
+        }
+        (open ? newBook : trigger || focus).focus({preventScroll:true});
     }
 
     function selectBook(id, text) {
@@ -118,7 +124,7 @@ function setupCookbookCreation(form, books) {
             if (!cookbook?.id || !cookbook.name) throw new Error();
             registerCookbook(cookbook);
             if (!box.open) return;
-            books.push({cookbookId: cookbook.id, cookbookName: cookbook.name});
+            books.push({cookbookId: cookbook.id, cookbookName: cookbook.name, recipeCount: '0'});
             book.add(new Option(cookbook.name, cookbook.id));
             selectBook(cookbook.id, reuse ? 'Selected “' + cookbook.name + '”.' : 'Cookbook “' + cookbook.name + '” created.');
         } catch (error) {
@@ -153,14 +159,18 @@ function setupCookbookCreation(form, books) {
         if (!busy) setOpen(false);
     });
 
-    // Keep the inline controls in view as the panel expands or the keyboard opens.
-    // Only scroll the dialog, leaving the recipe underneath at its reading position.
+    // Scroll only the dialog as the keyboard shrinks the space above its footer.
     const observer = new ResizeObserver(() => {
-        if (panel.inert || !panel.contains(document.activeElement)) return;
+        const active = document.activeElement;
+        if (!fields.contains(active)) return;
+        if (panel.inert && !box.classList.contains('mobile-assignment')) return;
+        const target = panel.inert ? active.closest('label') || active : panel;
         const area = fields.getBoundingClientRect();
-        const controls = panel.getBoundingClientRect();
+        const controls = target.getBoundingClientRect();
         const overflow = controls.bottom - area.bottom + 6;
-        if (overflow > 0 && controls.top > area.top) {
+        if (controls.top < area.top) {
+            fields.scrollTop -= area.top - controls.top + 6;
+        } else if (overflow > 0 && controls.top > area.top) {
             fields.scrollTop += Math.min(overflow, controls.top - area.top);
         }
     });
@@ -184,10 +194,9 @@ function assignmentOption(item, id) {
     </button>`;
 }
 
-function bindAssignmentPickers(form) {
+function bindAssignmentPickers(form, books) {
     const box = form.closest('dialog');
     const {book, section, currency} = form.elements;
-    for (const field of [section,currency]) field.closest('label').classList.add('quick-picker-lookup');
 
     // The editor renders these rows in two menus. Keep the cookbook's order and
     // use its original spelling even when the same name is typed differently.
@@ -213,6 +222,12 @@ function bindAssignmentPickers(form) {
         if (name && !choices().has(key(name))) choices().set(key(name),{name});
         setInput(section,name);
     }
+    // Keep the same interaction model until dismissal, even if the keyboard resizes the viewport.
+    if (matchMedia('(max-width: 1099px)').matches) {
+        bindMobileAssignment(form, books, choices, stageSection);
+        return;
+    }
+    for (const field of [section,currency]) field.closest('label').classList.add('quick-picker-lookup');
     const create = action('Create New Section', () => {
         const name = section.value.trim();
         closeRecipeEditRowMenus();
@@ -302,6 +317,6 @@ export function editAssignment(original, refresh) {
         refresh();
     }, form => {
         setupCookbookCreation(form, books);
-        bindAssignmentPickers(form);
+        bindAssignmentPickers(form, books);
     });
 }

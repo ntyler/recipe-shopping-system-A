@@ -191,17 +191,163 @@ def test_assignment_currency_without_optional_price(monkeypatch, tmp_path):
     assert "restaurant_name" not in saved
 
 
-def test_quick_cookbook_created_now_assigned_on_save(monkeypatch, tmp_path):
-    saved = run_quick_edit(monkeypatch, tmp_path, COOKBOOK + r"""
+MOBILE = COOKBOOK + r"""
         await page.setViewportSize({width:393, height:852});
+        const field = name => dialog.locator('[data-assignment-field="'+name+'"]');
+        const picker = dialog.locator('.assignment-picker');
+        const rows = picker.locator('.assignment-option');
+        const search = picker.getByRole('searchbox');
+        const section = dialog.locator('[name=section]');
+        const price = dialog.locator('[name=price]');
+        const currency = dialog.locator('[name=currency]');
+        const noKeyboard = async () => assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BUTTON');
+        const choose = async name => {
+            await rows.filter({hasText:name}).first().click();
+            await picker.waitFor({state:'hidden'});
+        };
+        const createSection = async name => {
+            await field('section').click();
+            await click('+ Create New Section',picker);
+            await picker.getByRole('textbox').fill(name);
+            await click('Create',picker);
+        };
         await open();
+"""
+
+
+def test_mobile_picker_search_navigation_and_scoped_drafts(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, MOBILE + r"""
+        await noKeyboard();
+        await price.fill('12.50');
+        await field('section').click();
+        await noKeyboard();
+        assert.equal(await dialog.count(),1);
+        assert.equal(await search.count(),0);
+        assert.equal(await rows.count(),2);
+        assert.match(await rows.first().innerText(),/Appetizers\s+2 recipes/);
+        await choose('Appetizers');
+        assert.equal(await section.inputValue(),'APPETIZERS');
+        assert(await field('section').evaluate(el => document.activeElement === el));
+        await field('section').click();
+        assert.equal(await rows.first().getAttribute('aria-pressed'),'true');
+        await click('Clear section',picker);
+        assert.equal(await section.inputValue(),'');
+        await field('section').click();
+        await choose('BBQ');
+        await field('book').click();
+        await noKeyboard();
+        assert.match(await rows.first().innerText(),/4 recipes/);
+        await search.fill('mOrNiNg');
+        assert.equal(await rows.count(),1);
+        await choose('Morning Meals');
+        assert.equal(await section.inputValue(),'');
+        await field('section').click();
+        await noKeyboard();
+        assert.equal(await rows.count(),7);
+        await search.fill('missing');
+        assert.match(await picker.innerText(), /No matching sections/);
+        await click('Clear search',picker);
+        assert.equal(await rows.count(),7);
+        await search.fill('oAt');
+        await choose('Oats');
+        await field('book').click();
+        await choose('Weeknight Dinners');
+        assert.equal(await section.inputValue(),'BBQ');
+        await field('book').click();
+        await choose('Morning Meals');
+        assert.equal(await section.inputValue(),'Oats');
+        await field('section').click();
+        await page.goBack();
+        await field('section').waitFor();
+        await noKeyboard();
+        assert.equal(await price.inputValue(),'12.50');
+        await field('section').click();
+        await click('+ Create New Section',picker);
+        const input = picker.getByRole('textbox');
+        assert(await input.evaluate(el => document.activeElement === el));
+        await input.fill('   ');
+        await click('Create',picker);
+        assert.match(await picker.innerText(),/Enter a section name/);
+        await input.fill('  oaTS  ');
+        await input.press('Enter');
+        assert.match(await picker.innerText(),/already exists/);
+        await input.press('Escape');
+        await search.waitFor();
+        await page.keyboard.press('Escape');
+        await field('section').waitFor();
+        await createSection('  Holiday Specials  ');
+        assert.equal(await section.inputValue(),'Holiday Specials');
+        await click('Cancel',dialog.locator('footer'));
+        assert.equal(await snapshot(),draft);
+        await open();
+        await field('book').click();
+        await choose('Morning Meals');
+        await field('section').click();
+        assert.equal(await rows.filter({hasText:'Holiday Specials'}).count(),0);
+        assert.deepEqual(calls,[]);
+        assert.equal(saves,0);
+    """, initial_cookbook="Weeknight Dinners", cookbook_sections={
+        "Weeknight Dinners": ["APPETIZERS", "APPETIZERS", "BBQ"],
+        "Morning Meals": ["Breads", "Oats", "Cereals", "Fruit", "Eggs", "Sides", "Desserts"],
+        **{f"Book {i}": ["Lunch"] for i in range(5)},
+    })
+
+
+def test_mobile_picker_layout_and_currency(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, MOBILE + r"""
+        for (const [width,height] of [[320,568],[390,844],[768,1024],[1024,768]]) {
+            await page.setViewportSize({width,height});
+            const [p,c] = await Promise.all([price.boundingBox(),field('currency').boundingBox()]);
+            assert.equal(p.y,c.y);
+            assert(p.width > c.width && p.x+p.width < c.x);
+            await field('section').click();
+            await noKeyboard();
+            assert.equal(await search.count(),0);
+            assert.equal(await rows.count(),6);
+            assert(await picker.evaluate(el => el.scrollWidth <= el.clientWidth &&
+                el.getBoundingClientRect().bottom <= innerHeight));
+            await choose('Long section');
+            assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+        }
+        await field('currency').click();
+        await noKeyboard();
+        await search.fill('euro');
+        await choose('EUR');
+        assert.equal(await currency.inputValue(),'EUR');
+        assert.equal(await price.inputValue(),'');
+        await field('currency').click();
+        await search.fill('XYZ123');
+        assert.match(await picker.innerText(),/No matching currencies/);
+        await click('Close picker', picker);
+        assert.equal(await currency.inputValue(),'EUR');
+        // Preserve the editor's validation for a currency prefix without an amount.
+        await price.fill('EUR');
+        await page.setViewportSize({width:390,height:325});
+        await page.waitForFunction(() => {
+            const dialog = document.querySelector('.quick-assignment');
+            const input = dialog.querySelector('[name=price]').getBoundingClientRect();
+            const area = dialog.querySelector('.quick-fields').getBoundingClientRect();
+            return input.top >= area.top && input.bottom <= area.bottom;
+        });
+        await click('Done',dialog);
+        assert.match(await dialog.innerText(),/Enter a valid price/);
+        assert.equal(await snapshot(),draft);
+        assert.deepEqual(calls,[]);
+    """, initial_cookbook="Weeknight Dinners", cookbook_sections={
+        "Weeknight Dinners": ["Long section " + "abc" * 25, "Oats", "Cereals", "Fruit", "Eggs", "Sides"],
+    })
+
+
+def test_quick_cookbook_created_now_assigned_on_save(monkeypatch, tmp_path):
+    saved = run_quick_edit(monkeypatch, tmp_path, MOBILE + r"""
         const top = () => page.locator('#appContent').evaluate(el => el.scrollTop);
         const before = await top();
-        await dialog.locator('[name=section]').fill('Family sides');
-        await dialog.locator('[name=price]').fill('4.50');
-        await dialog.locator('[name=currency]').fill('EUR');
-        await dialog.locator('[name=currency]').press('Enter');
-        await expand();
+        await price.fill('4.50');
+        await field('currency').click();
+        await search.fill('EUR');
+        await choose('EUR');
+        await field('book').click();
+        await click('+ New Cookbook',picker);
         assert(await name.evaluate(el => document.activeElement === el));
         // Simulate the smaller viewport available above a phone keyboard.
         await page.setViewportSize({width:393, height:365});
@@ -218,12 +364,16 @@ def test_quick_cookbook_created_now_assigned_on_save(monkeypatch, tmp_path):
         await created();
         assert.equal(await top(), before);
         assert.equal(await selected(), 'Family Favorites');
+        await field('section').click();
+        assert.match(await picker.innerText(), /No sections yet/);
+        await click('Close picker',picker);
+        await createSection('  Family sides  ');
         assert.equal(await dialog.locator('[name=section]').inputValue(), 'Family sides');
         assert.equal(await dialog.locator('[name=price]').inputValue(), '4.50');
         assert.equal(await dialog.locator('[name=currency]').inputValue(), 'EUR');
-        await dialog.locator('[name=section]').click();
-        assert.equal(await dialog.locator('.quick-section-menu [role=option]').count(), 0);
-        await dialog.locator('[name=section]').press('Escape');
+        await field('section').click();
+        assert.equal(await rows.count(), 1);
+        await page.keyboard.press('Escape');
         assert.equal(await page.locator('[data-recipe-edit-cookbook-option][data-cookbook-name="Family Favorites"]').count(), 1);
         assert.equal(await snapshot(), draft);
         await render('Done', dialog);
