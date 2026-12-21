@@ -53,6 +53,8 @@ from PushShoppingList.services.food_rules_service import shopping_rules
 from PushShoppingList.services.feedback_service import feedback_dashboard_for_user
 from PushShoppingList.services.guest_session_service import is_guest_session
 from PushShoppingList.services.cookbook_service import cookbook_view
+from PushShoppingList.services.cookbook_service import apply_menu_store_metadata_to_recipe
+from PushShoppingList.services.cookbook_service import merged_cookbook_menu_section_choices
 from PushShoppingList.services.cookbook_service import duration_minutes
 from PushShoppingList.services.cookbook_service import create_cookbook
 from PushShoppingList.services.cookbook_service import find_cookbook
@@ -173,6 +175,7 @@ from PushShoppingList.services.openai_throttle_service import throttled_chat_com
 from PushShoppingList.services.openai_usage_service import openai_usage_dashboard_for_user
 from PushShoppingList.services.openai_usage_service import record_openai_usage
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_by_cookbook
+from PushShoppingList.services.menu_store_service import load_menu_store, menu_pdf_logs_for_cookbook
 from PushShoppingList.services.menu_store_service import menus_by_cookbook
 from PushShoppingList.services.meal_plan_service import add_meal
 from PushShoppingList.services.meal_plan_service import add_meal_prep_batch
@@ -907,7 +910,13 @@ def shell_context(active_public_user=None):
         recipe["home_preview_time"] = recipe_home_preview_time_label(recipe)
         recipe["card_cook_time"] = recipe_card_cook_time_label(recipe)
         recipe["card_calories"] = recipe_card_calories_label(recipe.get("calories"))
-    cookbook_view_data = lightweight_cookbook_view()
+    # The shell only needs names and counts. Grouping every recipe by every
+    # menu sort belongs to the full cookbook editor, not initial navigation.
+    cookbook_view_data = {"cookbooks": [
+        {"id": book["id"], "name": book["name"], "is_unclassified": is_unclassified_cookbook(book),
+         "recipe_count": len(book["recipes"]), "recipes": []}
+        for book in load_cookbooks()["cookbooks"]
+    ]}
     store_settings = load_store_settings()
     pantry_items = pantry_items_for_view()
     local_calendar_date = request_local_calendar_date()
@@ -1016,6 +1025,8 @@ def shell_context(active_public_user=None):
         "recipe_preview_rows": recipe_preview_rows,
         "mobile_recipes_css_version": static_asset_version("css/mobile-recipes.css"),
         "mobile_recipes_js_version": static_asset_version("js/mobile-recipes.js"),
+        "mobile_cookbooks_css_version": static_asset_version("css/mobile-cookbooks.css"),
+        "mobile_cookbooks_js_version": static_asset_version("js/mobile-cookbooks.js"),
         "home_recent_imports": home_recent_imports,
         "recipe_collection_breakdown": recipe_collection_breakdown(
             recipe_urls,
@@ -6744,16 +6755,34 @@ def update_meal_plan_ingredient_options_route(meal_id):
     })
 
 
-def mobile_recipe_cards():
+def mobile_menu_item_fields(record, saved):
+    def field(name):
+        return clean_display_text(record.get(name) or saved.get(name))
+
+    order_url = field("menu_order_url") or field("deep_link_url")
+    return {
+        "section": field("menu_section") or field("section_name"),
+        "price": field("menu_price"),
+        "description": field("menu_description") or field("description")[:240],
+        "orderUrl": order_url if re.match(r"^https?://", order_url, re.I) else "",
+        "inferred": bool(record.get("ai_inferred") or saved.get("ai_inferred")
+                         or field("source_type") == "menu_item_inferred"),
+    }
+
+
+def mobile_recipe_cards(cookbook=None, menu_store=None):
     """Read the current workspace's collection without building the full editors."""
-    index = cookbook_recipe_index()
+    index = {} if cookbook else cookbook_recipe_index()
     ingredients = load_recipe_ingredients()
     cards = []
-    for row in recipe_url_rows():
+    rows = cookbook["recipes"] if cookbook else recipe_url_rows()
+    for row in rows:
         url = row["url"]
         key = normalize_recipe_url_key(url)
         saved = load_recipe_output_metadata(url) or {}
         record = index.get("records_by_key", {}).get(key, {})
+        if cookbook:
+            record = apply_menu_store_metadata_to_recipe(row.copy(), menu_store, cookbook["id"])
         assignment = index.get("assignments", {}).get(key, {})
         book = clean_display_text(assignment.get("cookbook_name"))
         if assignment.get("cookbook_is_unclassified"):
@@ -6761,17 +6790,20 @@ def mobile_recipe_cards():
         elif re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)+", book):
             book = re.sub(r"[-_]", " ", book).title()
 
-        cover = recipe_cover_image_for_view(url, saved, ingredients.get(key), variants=("thumb", "card"))
+        if cookbook:
+            cover = cookbook_cover_image_for_view(row, saved, ingredients.get(key), variants=("thumb", "card"))
+        else:
+            cover = recipe_cover_image_for_view(url, saved, ingredients.get(key), variants=("thumb", "card"))
         calories = recipe_view_nutrition_summary(saved.get("nutrition"))["calories"]
         energy = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(?:k?cal|calories?)?", calories, re.I)
-        time = saved.get("cook_time") or saved.get("total_time") or saved.get("prep_time")
+        time = saved.get("cook_time") or saved.get("total_time") or saved.get("prep_time") or record.get("cook_time")
         # Only explicit assignments qualify. Never infer profiles from ingredients or tags.
         profiles = saved.get("dietary_profiles") or record.get("dietary_profiles") or []
         if isinstance(profiles, str):
             profiles = [profiles]
         cards.append({
             "url": url,
-            "name": row["name"],
+            "name": (saved.get("recipe_title") if cookbook else "") or row["name"],
             "book": book,
             "category": recipe_home_badge_label({
                 "meal_type": saved.get("meal_type"),
@@ -6782,7 +6814,7 @@ def mobile_recipe_cards():
             "cuisine": home_label_text(saved.get("cuisine") or record.get("cuisine")),
             "profiles": [p.strip() for p in profiles if isinstance(p, str) and p.strip()]
                         if isinstance(profiles, list) else [],
-            "rating": recipe_rating_for_view(saved),
+            "rating": recipe_rating_for_view(saved if "rating" in saved else record),
             "favorite": bool(saved.get("favorite")),
             "time": recipe_card_cook_time_label({"cook_time": time}),
             "minutes": duration_minutes(time),
@@ -6793,6 +6825,8 @@ def mobile_recipe_cards():
             "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
             "srcset": cover.get("srcset"),
         })
+        if cookbook:
+            cards[-1].update(mobile_menu_item_fields(record, saved))
     return cards
 
 
@@ -6836,8 +6870,87 @@ def shared_recipe_pdfs_section():
     )
 
 
+def mobile_cookbook_library():
+    """List memberships and resolve just one cover per book, in saved order."""
+    books = load_cookbooks()["cookbooks"]
+    assigned = {normalize_recipe_url_key(row["url"]) for book in books for row in book["recipes"]}
+    unassigned = [row for row in recipe_url_rows() if normalize_recipe_url_key(row["url"]) not in assigned]
+    if unassigned:
+        # Keep the same Unclassified membership as the full collection.
+        rows = recipe_view_rows(unassigned, image_variants=("thumb", "card"), include_detail_images=False)
+        books = ensure_unclassified_cookbook_for_recipes(rows)["cookbooks"]
+    store = load_menu_store()
+    menu_ids = {item.get("cookbook_id") for group in ("menus", "pdf_logs") for item in store.get(group, [])}
+    ingredients = load_recipe_ingredients()
+    summaries = []
+    for book in books:
+        rows = book["recipes"]
+        cover = {}
+        for row in rows:
+            url = row["url"]
+            meta = ingredients.get(normalize_recipe_url_key(url))
+            cover = cookbook_cover_image_for_view(row, recipe_meta=meta, variants=("thumb", "card"))
+            if not cover:
+                cover = recipe_cover_image_for_view(url, load_recipe_output_metadata(url), variants=("thumb", "card"))
+            if cover:
+                break
+        summaries.append({
+            "id": book["id"], "name": book["name"], "count": len(rows),
+            "titles": [row["name"] for row in rows],
+            "system": is_unclassified_cookbook(book),
+            "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
+            "srcset": cover.get("srcset"),
+            "menu": book["id"] in menu_ids or any(
+                row.get("menu_section") or row.get("menu_id") or row.get("menu_price")
+                or row.get("menu_order_url") or row.get("restaurant_id")
+                or row.get("source_type", "").startswith("menu_item") for row in rows
+            ),
+        })
+    return summaries
+
+
+def mobile_cookbook_detail(book):
+    store = load_menu_store()
+    cards = mobile_recipe_cards(book, store)
+    links = []
+    for menu in store.get("menus", []):
+        if menu.get("cookbook_id") == book["id"] and menu.get("id"):
+            links.append({"name": menu.get("menu_title") or "Restaurant menu",
+                          "url": url_for("menu_bp.menu_view_route", menu_id=menu["id"])})
+    for log in menu_pdf_logs_for_cookbook(book["id"]):
+        if log.get("local_pdf_path"):
+            url = url_for("menu_bp.view_menu_pdf_route", menu_id=log["menu_id"], log_id=log["id"])
+        else:
+            url = log.get("cloudflare_pdf_url") or ""
+            if not re.match(r"^https?://", url, re.I):
+                continue
+        links.append({"name": (log.get("pdf_title") or log.get("menu_title") or "Menu") + " (PDF)", "url": url})
+    return {"cards": cards, "links": links, "sections": merged_cookbook_menu_section_choices(book)}
+
+
 @main_bp.route("/sections/cookbooks")
 def cookbooks_section():
+    view = request.args.get("view")
+    if view == "library":
+        response = jsonify(books=mobile_cookbook_library())
+        response.cache_control.no_store = True
+        return response
+    if view in {"cards", "choices"}:
+        book = find_cookbook(load_cookbooks(), request.args.get("id", ""))
+        if not book:
+            return jsonify(error="Cookbook not found."), 404
+        if view == "choices":
+            index = cookbook_recipe_index()["assignments"]
+            choices = []
+            for row in recipe_url_rows():
+                owner = index.get(normalize_recipe_url_key(row["url"]), {})
+                if owner.get("cookbook_id") != book["id"]:
+                    choices.append({"name": row["name"], "url": row["url"], "book": owner.get("cookbook_name")})
+            response = jsonify(choices=choices)
+        else:
+            response = jsonify(mobile_cookbook_detail(book))
+        response.cache_control.no_store = True
+        return response
     return render_template(
         "sections/cookbooks.html",
         **cookbooks_context(),

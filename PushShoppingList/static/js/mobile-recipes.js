@@ -1,9 +1,7 @@
-(() => {
+function createMobileRecipeBrowser(root, cookbook) {
     "use strict";
-    const root = document.getElementById("mobileRecipes");
-    if (!root) return;
     const mobile = matchMedia("(max-width: 1099px)");
-    const page = root.closest("#recipesPage");
+    const page = root.closest("[data-app-page-workspace]");
     const scroller = page.closest("[data-app-content]");
     const find = selector => root.querySelector(selector);
     const results = find(".mr-results");
@@ -11,7 +9,7 @@
     const sheet = find("dialog");
     const form = sheet.querySelector("form");
     const chips = find(".mr-chips");
-    const key = "recipe-browser:" + recipeFavoriteSyncScope();
+    const key = "recipe-browser:" + recipeFavoriteSyncScope() + (cookbook ? ":book:" + cookbook.id : "");
     const filterFields = ["query", "book", "category", "cuisine", "profiles", "rating", "minutes", "calories"];
     const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: "base"});
     const byUrl = new Map();
@@ -47,7 +45,7 @@
     }
 
     function makeCard(row) {
-        const card = find("#mobileRecipeCard").content.firstElementChild.cloneNode(true);
+        const card = find("[data-mr-card]").content.firstElementChild.cloneNode(true);
         const get = selector => card.querySelector(selector);
         const link = get(".mr-open");
         link.dataset.recipeUrl = row.url;
@@ -57,6 +55,11 @@
         heart.dataset.recipeUrl = row.url;
         heart.dataset.recipeName = row.name;
         setRecipeFavoriteButtonState(heart, row.favorite);
+        if (cookbook) {
+            link.href = recipeEditPageUrl(row.url);
+            get(".mr-more").setAttribute("aria-label", "Actions for " + row.name);
+            get(".mr-more").onclick = () => cookbook.actions(row);
+        }
         if (row.image) {
             const image = new Image();
             image.alt = "";
@@ -78,8 +81,8 @@
         get(".mr-energy").hidden = !row.energy;
         get(".mr-category").hidden = !row.category;
         get(".mr-category").textContent = row.category;
-        get(".mr-book").hidden = !row.book;
-        get(".mr-book span").textContent = row.book;
+        get(".mr-book").hidden = !row.book && !row.inferred;
+        get(".mr-book span").textContent = row.inferred ? "AI inferred" : row.book;
         return card;
     }
 
@@ -164,9 +167,12 @@
         if (nodes.length !== results.childElementCount || nodes.some((node, i) => node !== results.children[i])) {
             results.replaceChildren(...nodes);
         }
-        find("[data-mr-count]").textContent = visible.length;
+        if (cookbook) cookbook.updateCount(visible.length);
+        else find("[data-mr-count]").textContent = visible.length;
         updateToolbar();
-        if (!records.length) {
+        if (!records.length && cookbook) {
+            showMessage("This cookbook is empty.", "Add recipes", cookbook.add);
+        } else if (!records.length) {
             showMessage("No recipes yet", "Import recipes", () => openAppPage("recipeUrlsPage"));
         } else if (!visible.length) {
             const noFavorites = favorites && !records.some(row => row.favorite);
@@ -183,6 +189,20 @@
             scroller.scrollTop = 0;
             save();
         }
+    }
+
+    function setCards(cards) {
+        records = cards;
+        byUrl.clear();
+        records.forEach(row => {
+            row.search = searchText(row.name + " " + row.book);
+            row.added = Date.parse(row.added) || null;
+            row.updated = Date.parse(row.updated) || null;
+            byUrl.set(row.url, row);
+        });
+        prepareOptions();
+        render();
+        loaded = true;
     }
 
     function prepareOptions() {
@@ -214,17 +234,7 @@
             const response = await fetch(root.dataset.cardsUrl, {headers: {"X-Requested-With": "fetch"}});
             if (!response.ok || response.redirected) throw new Error("Unable to load recipes");
             const data = await response.json();
-            records = data.cards;
-            byUrl.clear();
-            records.forEach(row => {
-                row.search = searchText(row.name + " " + row.book);
-                row.added = Date.parse(row.added) || null;
-                row.updated = Date.parse(row.updated) || null;
-                byUrl.set(row.url, row);
-            });
-            prepareOptions();
-            render();
-            loaded = true;
+            setCards(data.cards);
         } catch (error) {
             showMessage("Couldn’t load recipes.", "Try again", open);
             console.warn("Recipe collection", error);
@@ -262,7 +272,7 @@
 
     function showSheet(panel) {
         const sorting = panel === "sort";
-        find("#mobileRecipeSheetTitle").textContent = sorting ? "Sort recipes" : "Filter recipes";
+        sheet.querySelector("h3").textContent = sorting ? "Sort recipes" : "Filter recipes";
         find(".mr-fields").hidden = sorting;
         find("footer").hidden = sorting;
         find(".mr-sort").hidden = !sorting;
@@ -302,7 +312,7 @@
         safeStorageSet(localStorage, key + ":view", list ? "list" : "grid");
         setView();
     };
-    find("[data-mr-add]").onclick = async event => {
+    if (!cookbook) find("[data-mr-add]").onclick = async event => {
         const button = event.currentTarget;
         const label = [...button.childNodes];
         await createNewRecipe(button);
@@ -313,10 +323,19 @@
         if (heart) return toggleRecipeFavorite(heart, event);
         const link = event.target.closest(".mr-open");
         if (!link) return;
+        if (cookbook && (event.metaKey || event.ctrlKey || event.shiftKey)) return;
         restore = scroller.scrollTop;
         save(restore);
+        if (cookbook) {
+            event.preventDefault();
+            openRecipeEditPageFallback(link, link.dataset.recipeUrl);
+            return;
+        }
         jumpToRecipeViewRecipe(link, event);
     });
+
+    setView();
+    if (cookbook) return {syncFavorite, setCards, open};
 
     mobile.addEventListener("change", () => {
         root.hidden = !mobile.matches;
@@ -328,7 +347,10 @@
     window.addEventListener("pageshow", event => {
         if (event.persisted) invalidate();
     });
-    setView();
     root.hidden = !mobile.matches;
-    window.mobileRecipeBrowser = {active: () => mobile.matches, open, invalidate, syncFavorite};
-})();
+    return {active: () => mobile.matches, open, invalidate, syncFavorite};
+}
+
+if (document.getElementById("mobileRecipes")) {
+    window.mobileRecipeBrowser = createMobileRecipeBrowser(document.getElementById("mobileRecipes"));
+}

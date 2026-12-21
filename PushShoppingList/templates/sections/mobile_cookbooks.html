@@ -1,0 +1,79 @@
+<div id="mobileCookbooks" data-url="{{ url_for('main_bp.cookbooks_section') }}" hidden>
+    <section class="cb-library" aria-label="Cookbook library">
+        <div class="cb-heading">
+            <h2>Cookbooks <span class="cb-count" aria-live="polite">{{ cookbook_count | default(0) }}</span></h2>
+            <button class="cb-primary" type="button" data-cb="new">{{ shell.svg_icon("plus") }} New Cookbook</button>
+        </div>
+        <div class="cb-tools">
+            <label class="cb-search">{{ shell.svg_icon("search") }}
+                <input type="search" aria-label="Search cookbooks and recipes" placeholder="Search cookbooks or recipes" autocomplete="off">
+            </label>
+            <div class="cb-bar">
+                <strong>All Cookbooks</strong>
+                <button type="button" data-cb="import">{{ shell.svg_icon("import") }} Import</button>
+                <button type="button" data-cb="sort" aria-haspopup="dialog" title="Sort cookbooks">{{ shell.svg_icon("sort") }} Sort</button>
+                <button type="button" data-cb="view" aria-label="Switch to list view">{{ shell.svg_icon("list") }}{{ shell.svg_icon("grid") }}</button>
+            </div>
+        </div>
+        <div class="cb-books"></div>
+        <div class="cb-empty" hidden>
+            {{ shell.svg_icon("cookbooks") }}
+            <h3></h3><p></p><button type="button" class="cb-primary"></button>
+        </div>
+        <details class="cb-insights" hidden>
+            <summary>Cookbook Insights</summary>
+            <dl></dl>
+        </details>
+        <button type="button" class="cb-manage" data-cb="manage">{{ shell.svg_icon("settings") }} Manage all cookbooks</button>
+    </section>
+    <section class="cb-detail" hidden>
+        <button class="cb-back" type="button">{{ shell.svg_icon("chevron-right") }} Cookbooks</button>
+        <div class="cb-heading">
+            <h2></h2><button type="button" data-cb="actions" aria-label="Cookbook actions" aria-haspopup="dialog">{{ shell.svg_icon("more") }}</button>
+        </div>
+        <div class="cb-detail-bar">
+            <span data-cb-count aria-live="polite"></span>
+            <button type="button" data-cb="add">{{ shell.svg_icon("plus") }} Add recipes</button>
+        </div>
+        <div class="cb-tabs" role="group" aria-label="Cookbook view" hidden>
+            <button type="button" data-cb="recipes">Recipes</button>
+            <button type="button" data-cb="menu">{{ shell.svg_icon("menus") }} Restaurant Menu</button>
+        </div>
+        <div class="cb-recipes"></div>
+        <div class="cb-menu" hidden></div>
+        <button type="button" class="cb-manage" data-cb="advanced">{{ shell.svg_icon("settings") }} Manage cookbook</button>
+    </section>
+    <button type="button" class="cb-back cb-return" hidden>{{ shell.svg_icon("chevron-right") }} Back to Cookbooks</button>
+    <div class="cb-skeleton" role="status" aria-label="Loading cookbooks" hidden>
+        {% for i in range(4) %}<span></span>{% endfor %}
+    </div>
+    <div class="cb-error" role="alert" hidden>
+        <p></p><button type="button" data-cb="retry">Try again</button>
+    </div>
+
+    <template id="cbBook">
+        <article class="cb-card">
+            <a class="cb-open">
+                <div class="cb-cover">{{ shell.svg_icon("cookbooks") }}
+                    <span class="cb-menu-badge" hidden>{{ shell.svg_icon("menus") }} Menu</span>
+                </div>
+                <div class="cb-caption"><h3></h3><span></span></div>
+            </a>
+            <button type="button" class="cb-more" aria-haspopup="dialog">{{ shell.svg_icon("more") }}</button>
+        </article>
+    </template>
+    <template id="cbBrowser">
+        <div id="mobileBookRecipes">
+            {% set sheet_id = "mobileBookSheet" %}
+            {% include "sections/recipe_browser.html" %}
+        </div>
+    </template>
+    <dialog id="cbSheet" aria-labelledby="cbSheetTitle">
+        <div class="cb-heading">
+            <h3 id="cbSheetTitle"></h3>
+            <button type="button" aria-label="Close" data-cb="close">{{ shell.svg_icon("x") }}</button>
+        </div>
+        <div class="cb-options"></div>
+        <p role="alert" hidden></p>
+    </dialog>
+</div>

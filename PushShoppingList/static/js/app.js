@@ -361,6 +361,7 @@ function lazySectionElement(sectionName) {
 
 function targetIdFromHash(hash = window.location.hash) {
     const rawTargetId = String(hash || "").replace(/^#/, "");
+    if (rawTargetId.startsWith("cookbooksCard/")) return "cookbooksCard";
 
     if (!rawTargetId) {
         return window.location.pathname === "/settings/family-members" ? "settingsFamilyMembersPanel" : "";
@@ -797,6 +798,11 @@ async function openAppPage(pageId, options = {}) {
     appShellSetActivePageLink(pageId);
 
     const targetId = options.targetId || "";
+    if (pageId === "cookbooksPage" && window.mobileCookbooks?.active() && !options.fullCookbooks) {
+        if (options.updateHash !== false) appShellUpdateHash("cookbooksCard");
+        await window.mobileCookbooks.open();
+        return false;
+    }
     if (pageId === "recipesPage" && (!targetId || targetId === pageId) && window.mobileRecipeBrowser?.active()) {
         if (options.updateHash !== false) appShellUpdateHash(pageId);
         await window.mobileRecipeBrowser.open();
@@ -1514,6 +1520,7 @@ function setRecipeFavoriteStateForUrl(recipeUrl, favorite) {
         .querySelectorAll(`[data-recipe-favorite][data-recipe-url="${cssEscape(recipeUrl)}"]`)
         .forEach(button => setRecipeFavoriteButtonState(button, favorite));
     window.mobileRecipeBrowser?.syncFavorite(recipeUrl, favorite);
+    window.mobileCookbooks?.syncFavorite(recipeUrl, favorite);
 }
 
 function recipeFavoriteSyncUrls(value) {
@@ -8167,6 +8174,7 @@ async function loadLazySection(sectionName, options = {}) {
 }
 
 async function refreshLazySection(sectionName, options = {}) {
+    if (sectionName === "cookbooks") window.mobileCookbooks?.invalidate();
     if (sectionName === "current-recipes") window.mobileRecipeBrowser?.invalidate();
     const target = lazySectionElement(sectionName);
 
@@ -15642,7 +15650,9 @@ async function restoreSingleCookbookRecipe(button) {
         showRecipeQuantityUpdatedMessage("", "", "", "Recipe added to current recipes.");
     } catch (err) {
         console.warn("Unable to add cookbook recipe to current recipes.", err);
-        setCookbookStatus(err.message || "Unable to add recipe to current recipes.", true);
+        const message = err.message || "Unable to add recipe to current recipes.";
+        if (button?.closest("#mobileCookbooks")) showRecipeQuantityUpdatedMessage("", "", "", message);
+        else setCookbookStatus(message, true);
     } finally {
         if (button && button.isConnected) {
             button.disabled = false;

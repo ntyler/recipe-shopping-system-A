@@ -43,6 +43,7 @@
 
 {% block app_styles %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-recipes.css', v=mobile_recipes_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-cookbooks.css', v=mobile_cookbooks_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/family-members.css', v=family_members_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/rules-editor.css', v=rules_editor_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-organizer.css', v=dietary_organizer_css_version) }}">
@@ -479,6 +480,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 
 {% block app_scripts %}
 <script src="{{ url_for('static', filename='js/mobile-recipes.js', v=mobile_recipes_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/mobile-cookbooks.js', v=mobile_cookbooks_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}" defer></script>
 <script src="{{ url_for('static', filename='js/family-members.js', v=family_members_js_version) }}" defer></script>
 <script src="{{ url_for('static', filename='js/edit-history.js', v=edit_history_js_version) }}"></script>

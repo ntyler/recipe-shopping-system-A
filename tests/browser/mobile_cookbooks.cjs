@@ -1,0 +1,107 @@
+const {chromium} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const base = process.argv[2];
+
+(async () => {
+    const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const page = await browser.newPage({
+        viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true, reducedMotion: "reduce"
+    });
+    const errors = [];
+    page.setDefaultTimeout(12000);
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => {
+        if (["error", "warning"].includes(message.type())) errors.push(message.text());
+    });
+    await page.context().addCookies([{...cookie, url: base}]);
+    await page.route("**/*", route => {
+        const {origin, pathname} = new URL(route.request().url());
+        if (origin !== base || pathname === "/static/js/firebase-auth.js")
+            return route.fulfill({contentType: "text/javascript", body: ""});
+        if (pathname === "/api/device-status") return route.fulfill({json: {ok: true}});
+        return route.continue();
+    });
+
+    const root = page.locator("#mobileCookbooks");
+    const region = page.locator("[data-app-content]");
+    const library = root.locator(".cb-library");
+    const cards = library.locator(".cb-open");
+    const search = library.getByRole("searchbox");
+    const detail = root.locator(".cb-detail");
+    const sheet = root.locator("#cbSheet");
+    const choose = name => sheet.getByRole("button", {name, exact: true}).tap();
+    const requests = [];
+    page.on("request", req => {
+        const url = new URL(req.url());
+        if (url.pathname === "/sections/cookbooks") requests.push(url.searchParams.get("view"));
+    });
+    try {
+        await page.goto(base + "/#cookbooksCard");
+        await cards.first().waitFor();
+        assert.deepEqual(requests, ["library"]);
+        for (const width of [320, 768, 1024, 390]) {
+            await page.setViewportSize({width, height: 844});
+            assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth));
+            const [a, b] = await cards.evaluateAll(els => els.slice(0, 2).map(el => el.getBoundingClientRect()));
+            assert.equal(a.top, b.top);
+            assert.ok(b.left > a.left);
+        }
+        await search.fill("missing");
+        await library.getByText("Clear search").tap();
+        await search.fill("huancaina");
+        assert.equal(await cards.count(), 1);
+        await cards.first().tap();
+        await detail.locator(".mr-card").first().waitFor();
+        assert.equal(await detail.locator(".mr-card").count(), 2);
+        await detail.locator("[data-mr-tab=favorites]").tap();
+        assert.equal(await detail.locator(".mr-card").count(), 1);
+        await detail.getByText("Restaurant Menu").tap();
+        const menu = detail.locator(".cb-menu");
+        await menu.getByText("$12.50").waitFor();
+        assert.equal(await menu.getByText("Order online", {exact: false}).getAttribute("href"), "https://example.com/order");
+        await page.goBack();
+        await library.waitFor();
+        assert.equal(await search.inputValue(), "huancaina");
+        await search.fill("");
+        await library.locator("[data-cb=sort]").tap();
+        await choose("Name A–Z");
+        assert.equal(await cards.first().locator("h3").textContent(), "Breads");
+        await library.locator("[data-cb=view]").tap();
+        await page.reload();
+        await root.locator(".cb-list .cb-open").first().waitFor();
+        await cards.last().scrollIntoViewIfNeeded();
+        const scroll = await region.evaluate(el => el.scrollTop);
+        assert.ok(scroll > 0);
+        await cards.last().tap();
+        await detail.waitFor();
+        await detail.locator(".cb-back").tap();
+        await page.waitForFunction(y => document.querySelector("[data-app-content]").scrollTop === y, scroll);
+
+        await library.locator("[data-cb=new]").tap();
+        await sheet.locator("input").fill("Quick meals");
+        await choose("Create cookbook");
+        await library.getByRole("button", {name: "Actions for Quick meals"}).tap();
+        await choose("Rename cookbook");
+        await sheet.locator("input").fill("Quick dinners");
+        await choose("Save name");
+        await library.getByText("Quick dinners", {exact: true}).tap();
+        await detail.getByText("This cookbook is empty.").waitFor();
+        await detail.locator("[data-cb=add]").tap();
+        await sheet.locator(".cb-choices label").filter({hasText: "Challah"}).tap();
+        await choose("Move 1 recipe");
+        await detail.getByText("Challah").waitFor();
+        await detail.locator("[data-cb=actions]").tap();
+        await choose("Delete cookbook");
+        await choose("Delete cookbook");
+        await library.getByText("Unclassified", {exact: true}).tap();
+        await detail.getByText("Challah").waitFor();
+        assert.equal(requests.includes(null), false);
+        await detail.locator("[data-cb=advanced]").tap();
+        await page.locator("#cookbookFilterSelect").waitFor();
+        assert.equal(await page.locator("#cookbookFilterSelect").inputValue(), "unclassified");
+        console.log(JSON.stringify({errors}));
+    } finally {
+        await browser.close();
+    }
+})().catch(error => {console.error(error); process.exitCode = 1;});
