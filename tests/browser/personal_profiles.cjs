@@ -52,6 +52,13 @@ const {screens}=JSON.parse(fs.readFileSync(0,"utf8"));
         await root.evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));
         await shot("pp-combined");
         assert.equal(await root.locator('.fr-head [data-field=independent],.fr-row [data-inline=independent]').count(),0);
+        await root.locator('[data-fr=columns]').click();
+        const columnPicker=root.locator("#frColumnPicker");
+        await columnPicker.getByLabel("Owner",{exact:true}).check();
+        assert.equal(await columnPicker.getByLabel("Profile behavior").count(),0);
+        assert.ok(await root.locator(".fr-row .fr-owner").first().isHidden());
+        await columnPicker.getByRole("button",{name:"Show all"}).click();
+        assert.ok(await root.locator(".fr-row .fr-owner").first().isVisible());
         await root.locator('.fr-head [data-field=terms]').click();
         const terms=await root.locator(".fr-row > .fr-match-terms").evaluateAll(cells=>cells.map(
             cell=>[...cell.querySelectorAll(".fr-term-name")].map(el=>el.textContent).join(", ")));

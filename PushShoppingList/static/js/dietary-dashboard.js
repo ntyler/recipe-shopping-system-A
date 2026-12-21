@@ -600,14 +600,15 @@ function dietaryDashboardModel(data) {
             const box=button.getBoundingClientRect();
             const above=box.top-12, below=innerHeight-box.bottom-12;
             panel.style.maxHeight=Math.max(above,below)+"px";
-            const x = panel===menu ? box.right-panel.offsetWidth : box.left;
+            const {width,height}=panel.getBoundingClientRect();
+            const x = panel===menu || panel.matches(".fr-column-picker") ? box.right-width : box.left;
             // The stable scrollbar gutter takes up space even when the page itself doesn't scroll.
             const right=document.documentElement.getBoundingClientRect().right;
-            panel.style.left=Math.max(8,Math.min(x,right-panel.offsetWidth-8))+"px";
-            panel.style.top=(panel.offsetHeight<=below ? box.bottom+4 : box.top-panel.offsetHeight-4)+"px";
+            panel.style.left=Math.max(8,Math.min(x,right-width-8))+"px";
+            panel.style.top=(below>=above || height<=below ? box.bottom+4 : box.top-height-4)+"px";
         }
         function positionPicker(event) {
-            const picker=find(":is(.fd-assign,.fr-term-editor):popover-open");
+            const picker=find(":is(.fd-assign,.fr-term-editor,.fr-column-picker):popover-open");
             if (!picker || (event.type==="scroll" && picker.contains(event.target))) return;
             const anchor=picker.opener, rect=anchor.getBoundingClientRect();
             if (!anchor.isConnected || rect.bottom<0 || rect.top>=innerHeight) picker.hidePopover();
