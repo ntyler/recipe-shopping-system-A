@@ -254,6 +254,8 @@ def inject_private_recipe_url_builders():
         "recipe_preview_css_version": static_asset_version("css/recipe-preview.css"),
         "recipe_preview_js_version": static_asset_version("js/recipe-preview.js"),
         "recipe_preview_renderer_js_version": static_asset_version("js/recipe-preview-renderer.js"),
+        "discovery_js_version": static_asset_version("js/recipe-discovery.js"),
+        "discovery_css_version": static_asset_version("css/recipe-discovery.css"),
     }
 
 
@@ -1515,6 +1517,37 @@ def with_openai_usage_dashboard(result):
         **result,
         "openai_usage_dashboard": openai_usage_dashboard_for_user(current_user()),
     }
+
+
+@recipe_bp.route("/api/recipe-discovery", methods=["GET", "POST"])
+@recipe_bp.route("/api/recipe-discovery/<job_id>", methods=["GET", "POST"])
+def recipe_discovery(job_id=None):
+    from PushShoppingList.services import recipe_discovery as discovery
+
+    uid = active_user_id()
+    if not uid or is_guest_session() or not current_user():
+        return jsonify(error="Sign in to discover recipes with AI."), 401
+    try:
+        data = request.get_json(silent=True) if request.method == "POST" else {}
+        if not isinstance(data, dict):
+            raise discovery.DiscoveryError("Expected a JSON object.")
+        if job_id:
+            job = discovery.owned_job(job_id)
+            if request.method == "GET":
+                body = discovery.job_view(job)
+            elif data.get("action") == "run":
+                body = discovery.run_local_job(job)
+            else:
+                body = discovery.apply_draft(job, data)
+        elif request.method == "POST":
+            body = discovery.submit(data, start_import_background_job)
+        else:
+            body = discovery.settings()
+        response = jsonify(body)
+        response.cache_control.no_store = True
+        return response
+    except discovery.DiscoveryError as exc:
+        return jsonify(error=str(exc)), exc.status
 
 
 def start_import_background_job(job_type, payload, total_items=0):

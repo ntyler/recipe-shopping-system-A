@@ -92,7 +92,7 @@ function createMobileRecipeBrowser(root, cookbook) {
 
     function matches(row, criteria, onlyFavorites) {
         return (!onlyFavorites || row.favorite) &&
-            (!criteria.query || row.search.includes(criteria.query)) &&
+            (!criteria.query || recipeSearchMatches(row.search, criteria.query)) &&
             (!criteria.book || row.book === criteria.book) &&
             (!criteria.category || row.category === criteria.category) &&
             (!criteria.cuisine || row.cuisine === criteria.cuisine) &&
@@ -195,7 +195,7 @@ function createMobileRecipeBrowser(root, cookbook) {
         records = cards;
         byUrl.clear();
         records.forEach(row => {
-            row.search = searchText(row.name + " " + row.book);
+            row.search = recipeSearchIndex(row);
             row.added = Date.parse(row.added) || null;
             row.updated = Date.parse(row.updated) || null;
             byUrl.set(row.url, row);
@@ -278,6 +278,7 @@ function createMobileRecipeBrowser(root, cookbook) {
         find(".mr-sort").hidden = !sorting;
         for (const field of filterFields) form.elements[field].value = filters[field] || "";
         form.elements.favorites.checked = favorites;
+        updateCount();
         sheet.showModal();
         if (sorting) sheet.querySelector('[aria-pressed="true"]')?.focus({preventScroll: true});
     }
@@ -289,7 +290,17 @@ function createMobileRecipeBrowser(root, cookbook) {
         sheet.close();
         render(true);
     });
-    find("[data-mr-clear]").onclick = () => form.reset();
+    let countTimer;
+    function updateCount() {
+        const criteria = draftFilters();
+        const count = records.filter(row => matches(row, criteria, form.elements.favorites.checked)).length;
+        find("[data-local-count]").textContent = count + (count === 1 ? " match" : " matches");
+    }
+    form.addEventListener("input", () => {
+        clearTimeout(countTimer);
+        countTimer = setTimeout(updateCount, 180);
+    });
+    find("[data-mr-clear]").onclick = () => { form.reset(); updateCount(); };
     find("[data-mr-close]").onclick = () => sheet.close();
     for (const button of root.querySelectorAll("[data-mr-panel]")) {
         button.onclick = () => showSheet(button.dataset.mrPanel);

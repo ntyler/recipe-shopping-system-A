@@ -32,6 +32,7 @@ ACTIVE_LIMITS_BY_KEY = {
     "menu-heavy": 1,
     "cookbook-routine": 1,
     "recipe-import": 2,
+    "recipe-discovery": 1,
     "media-import": 1,
 }
 RECIPE_RESULT_JOB_TYPES = {
@@ -930,6 +931,10 @@ def mark_recipe_pdf_result_cleanup(
 def job_for_client(job, include_input=False, existing_recipe_urls=None):
     if not job:
         return None
+
+    if job.get("job_type") == "recipe-discovery":
+        # Prompts, optional pantry context and unsaved drafts belong only on the owner endpoint.
+        job = {**job, "input_payload": {}, "result_payload": {}}
 
     input_payload = job.get("input_payload") if isinstance(job.get("input_payload"), dict) else {}
     model_details = job_model_details(job)
@@ -1885,7 +1890,7 @@ def mark_stuck_jobs():
         )
 
 
-def recent_jobs(user_id="", guest_session_id="", include_all=False, limit=25):
+def recent_jobs(user_id="", guest_session_id="", include_all=False, limit=25, *, job_type=""):
     cleanup_expired_jobs()
     mark_stuck_jobs()
     limit = max(1, min(100, int(limit or 25)))
@@ -1898,6 +1903,9 @@ def recent_jobs(user_id="", guest_session_id="", include_all=False, limit=25):
     elif guest_session_id:
         query = "SELECT * FROM jobs WHERE guest_session_id = ? ORDER BY updated_at DESC LIMIT ?"
         args = (guest_session_id, limit)
+    elif job_type:
+        query = "SELECT * FROM jobs WHERE user_id = ? AND job_type = ? ORDER BY updated_at DESC LIMIT ?"
+        args = (user_id, normalize_job_type(job_type), limit)
     else:
         query = "SELECT * FROM jobs WHERE COALESCE(user_id, '') = ? ORDER BY updated_at DESC LIMIT ?"
         args = (user_id, limit)

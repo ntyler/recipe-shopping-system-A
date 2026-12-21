@@ -6770,6 +6770,32 @@ def mobile_menu_item_fields(record, saved):
     }
 
 
+def recipe_search_terms(saved, record, ingredient_record, assignment):
+    """Index only searchable fields. Keep notes, instructions and internal IDs off the cards."""
+    fields = ("recipe_title", "display_name", "description", "menu_description", "menu_section",
+              "cookbook_name", "section_name", "restaurant_name", "restaurant", "source_name",
+              "meal_type", "category", "course", "recipe_category", "recipe_categories", "categories",
+              "cuisine_tags", "main_ingredient", "tags", "recipe_tags", "custom_tags", "cooking_method",
+              "preparation_method", "dietary_preferences", "dietary_profiles", "ingredients")
+
+    def words(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, list):
+            for item in value:
+                yield from words(item)
+        elif isinstance(value, dict):
+            for name in ("name", "ingredient", "preparation", "display_name", "label", "title",
+                         "cuisine", "cuisine_tags", "meal_type", "cooking_method", "category", "tags"):
+                yield from words(value.get(name))
+
+    terms = dict.fromkeys(term for source in (saved, record, assignment) for field in fields
+                          for term in words(source.get(field)))
+    if isinstance(ingredient_record, dict):
+        terms.update(dict.fromkeys(words(ingredient_record.get("ingredients"))))
+    return " ".join(terms)[:5000]
+
+
 def mobile_recipe_cards(cookbook=None, menu_store=None):
     """Read the current workspace's collection without building the full editors."""
     index = {} if cookbook else cookbook_recipe_index()
@@ -6804,6 +6830,7 @@ def mobile_recipe_cards(cookbook=None, menu_store=None):
         cards.append({
             "url": url,
             "name": (saved.get("recipe_title") if cookbook else "") or row["name"],
+            "search_terms": recipe_search_terms(saved, record, ingredients.get(key), assignment),
             "book": book,
             "category": recipe_home_badge_label({
                 "meal_type": saved.get("meal_type"),

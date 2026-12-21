@@ -4408,9 +4408,10 @@ function globalAppSearchRenderGroups(form, groups, query, options = {}) {
     content.hidden = false;
     content.replaceChildren();
     const renderedResults = [];
+    const discover = query && !globalAppSearchFavorites(form) && form.dataset.discoverRecipes;
     const maxOptions = options.includeViewAll === false
         ? GLOBAL_APP_SEARCH_OPTION_LIMIT
-        : GLOBAL_APP_SEARCH_OPTION_LIMIT - 1;
+        : GLOBAL_APP_SEARCH_OPTION_LIMIT - (discover ? 2 : 1);
 
     groups.forEach(group => {
         if (!group.results || !group.results.length || renderedResults.length >= maxOptions) {
@@ -4449,6 +4450,12 @@ function globalAppSearchRenderGroups(form, groups, query, options = {}) {
     }
 
     const favorites = globalAppSearchFavorites(form);
+    if (discover) {
+        const suggestion = {title: `Discover more “${query}” with AI`, type: "Recipes", icon: "recipes",
+            secondary: "Review your search before using AI", discoverQuery: query, url: "/#recipesPage"};
+        content.append(globalAppSearchCreateOption(form, suggestion, "", renderedResults.length));
+        renderedResults.push(suggestion);
+    }
     if (options.includeViewAll !== false && (favorites || String(query || "").trim().length >= GLOBAL_APP_SEARCH_MIN_QUERY_LENGTH)) {
         const viewAll = {
             title: favorites
@@ -4576,7 +4583,7 @@ async function globalAppSearchFetch(form, query) {
         if (pages.length) {
             groups.push({ key: "pages", label: "PAGES", results: pages });
         }
-        if (!groups.length) {
+        if (!groups.length && (favorites || !form.dataset.discoverRecipes)) {
             const emptyMessage = favorites
                 ? (query ? `No favorite recipes match “${query}”.` : "No favorite recipes yet. Mark a recipe with the heart to find it here.")
                 : `No results for “${query}”`;
@@ -4650,6 +4657,11 @@ function globalAppSearchRememberResult(form, result) {
 function globalAppSearchOpenResult(form, index) {
     const result = Array.isArray(form._globalSearchResults) ? form._globalSearchResults[index] : null;
     if (!result) {
+        return false;
+    }
+    if (result.discoverQuery) {
+        globalAppSearchCloseDropdown(form);
+        openRecipeDiscovery(result.discoverQuery);
         return false;
     }
     globalAppSearchRememberResult(form, result);
@@ -4792,6 +4804,7 @@ function toggleRecipeBrowseFilters(button) {
     panel.hidden = !panel.hidden;
     button?.setAttribute("aria-expanded", panel.hidden ? "false" : "true");
     if (!panel.hidden) {
+        loadDesktopRecipeSearch();
         panel.querySelector("input, select")?.focus();
     }
     return false;
@@ -4803,9 +4816,9 @@ function applyRecipeBrowseFilters() {
     const cookbook = normalizeAppShellSearchText(panel?.querySelector("[data-recipe-browse-cookbook]")?.value || "");
     let visibleCount = 0;
     recipeBrowseCards().forEach(card => {
-        const searchable = normalizeAppShellSearchText(`${card.dataset.recipeName || ""} ${card.dataset.recipeCookbook || ""}`);
-        const matchesQuery = !query || searchable.includes(query);
-        const matchesCookbook = !cookbook || normalizeAppShellSearchText(card.dataset.recipeCookbook).includes(cookbook);
+        const searchable = card.dataset.searchIndex || recipeSearchIndex({name: card.dataset.recipeName, book: card.dataset.recipeCookbook});
+        const matchesQuery = !query || recipeSearchMatches(searchable, query);
+        const matchesCookbook = !cookbook || recipeSearchText(card.dataset.recipeCookbook) === recipeSearchText(cookbook);
         card.hidden = !(matchesQuery && matchesCookbook);
         if (!card.hidden) {
             visibleCount += 1;

@@ -38,7 +38,8 @@
             </div>
 
             <div id="recipeBrowseFilters" class="app-recipe-browse-filters" hidden>
-                <label>Search recipes<input type="search" data-recipe-browse-search placeholder="Search recipe names or cookbooks" oninput="return applyRecipeBrowseFilters()"></label>
+                {% if current_user %}{% include "sections/recipe_search_modes.html" %}{% endif %}
+                <label>Search recipes<input type="search" data-recipe-browse-search placeholder="Name, cuisine, ingredient or cookbook"></label>
                 <label>Cookbook
                     <select data-recipe-browse-cookbook onchange="return applyRecipeBrowseFilters()">
                         <option value="">All cookbooks</option>

@@ -1754,7 +1754,7 @@ def log_recipe_pdf_fields(action, recipe_data):
     print(f"[recipe_pdf_fields] action={action} fields={recipe_pdf_field_snapshot(recipe_data)}")
 
 
-def create_new_recipe():
+def create_new_recipe(*, initial=None):
     source_url = f"manual://recipe/{uuid.uuid4().hex}"
     created_at = now_iso()
     recipe_data = {
@@ -1785,6 +1785,12 @@ def create_new_recipe():
         "generated_cloudflare_pdf_url": "",
     }
 
+    if initial:
+        for field in ("recipe_title", "servings", "description", "cuisine", "meal_type",
+                      "prep_time", "cook_time", "total_time", "ingredients", "instructions", "recipe_origin"):
+            if field in initial:
+                recipe_data[field] = initial[field]
+
     recipe_data = save_recipe_output_with_requirements(
         source_url,
         recipe_data,
@@ -1792,7 +1798,7 @@ def create_new_recipe():
     )
     save_recipe_urls(load_recipe_urls() + [source_url])
     save_recipe_url_quantity(source_url, 1)
-    save_recipe_url_name(source_url, "New Recipe")
+    save_recipe_url_name(source_url, recipe_data["recipe_title"])
     update_recipe_ingredient_record(
         source_url,
         1,
@@ -1801,11 +1807,11 @@ def create_new_recipe():
     )
     ensure_unclassified_cookbook_for_recipes([{
         "url": source_url,
-        "name": "New Recipe",
+        "name": recipe_data["recipe_title"],
         "source_href": source_url,
         "source_display_url": source_url,
         "quantity": 1,
-        "base_servings": "",
+        "base_servings": recipe_data["servings"],
     }])
     result = load_editable_recipe(source_url)
     result["url"] = source_url

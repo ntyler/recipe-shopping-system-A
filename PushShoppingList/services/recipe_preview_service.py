@@ -375,6 +375,12 @@ def prepare_recipe_preview(payload):
         recipe.update({key: deepcopy(value) for key, value in draft.items() if key in allowed})
         if "instructions" in draft:
             recipe["instructions"] = preview_instruction_rows(draft["instructions"], saved.get("instructions", []))
+    return project_recipe_preview(payload, url, saved, recipe)
+
+
+def project_recipe_preview(payload, url, saved, recipe):
+    """Project a resolved recipe, including a server-created unsaved draft."""
+    draft = payload.get("recipe")
     options = preview_options(payload.get("options"), recipe)
     type_registry = ingredient_type_service.ingredient_type_registry_payload()
     resolved, selected = resolve_preview_recipe(recipe, options["scale"], payload.get("ingredient_option_selections"), type_registry)

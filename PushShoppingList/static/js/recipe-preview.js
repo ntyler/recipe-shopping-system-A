@@ -447,6 +447,12 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         inputs.forEach(input => { input.disabled = false; });
     }
     await Promise.all([refreshIntegratedRecipePreview(), refreshRecipePreviewMeals(state)]);
+    const previewUrl = new URL(location.href);
+    if (previewUrl.searchParams.get("plan_discovery") === "1" && integratedRecipePreview === state) {
+        previewUrl.searchParams.delete("plan_discovery");
+        window.history.replaceState(window.history.state, "", previewUrl);
+        openRecipePreviewMealPanel();
+    }
 }
 
 function closeIntegratedRecipePreview({history = true} = {}) {

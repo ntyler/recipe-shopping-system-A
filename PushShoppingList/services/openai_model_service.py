@@ -264,9 +264,9 @@ OPENAI_MODEL_USAGE_BY_ENV = {
         "kind": "recipe",
         "icon": "HELP",
         "title": "Recipe helpers",
-        "detail": "General recipe AI fallback",
+        "detail": "Recipe discovery and general recipe AI fallback",
         "href": "/#recipesPage",
-        "surfaces": ("Recipes", "Editor helpers"),
+        "surfaces": ("Recipes", "Discover with AI", "Editor helpers"),
     },
     "OPENAI_COOKBOOK_ITEM_MODEL": {
         "kind": "recipe",

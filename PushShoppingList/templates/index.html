@@ -76,6 +76,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
         <div class="app-home-hero-copy">
             <h1>Welcome back{% if current_user %}, {{ current_user.first_name or current_user.display_name }}{% elif is_guest_demo %}, Guest{% endif %}!&nbsp;<span aria-hidden="true">&#128075;</span></h1>
             <p>Let's get cooking.<span class="home-desktop-only"> Here's what's happening in your kitchen.</span></p>
+            {% if current_user %}<button type="button" class="rd-shortcut" data-discover>✦ Discover recipes with AI</button>{% endif %}
         </div>
         <div class="app-home-hero-media" aria-hidden="true"></div>
         <button class="home-mobile-only home-fold-all" type="button" data-home-fold-all aria-expanded="true">

@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode.css', v=app_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode-recipes.css', v=app_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode-reference.css', v=app_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-discovery.css', v=discovery_css_version) }}">
     {% if master_navigation and (app_shell_mode == "spa" or master_navigation.current) %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/master-data-navigation.css', v=master_navigation_css_version) }}">
     {% endif %}
@@ -82,6 +83,8 @@
 <script src="{{ url_for('static', filename='js/planner-views.js', v=app_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/recipe-preview-renderer.js', v=recipe_preview_renderer_js_version|default(app_js_version)) }}"></script>
 <script src="{{ url_for('static', filename='js/recipe-preview.js', v=recipe_preview_js_version|default(app_js_version)) }}"></script>
+{% if current_user %}{% include "sections/recipe_discovery.html" %}{% endif %}
+<script src="{{ url_for('static', filename='js/recipe-discovery.js', v=discovery_js_version) }}"></script>
 {% endif %}
 {% block app_scripts %}{% endblock %}
 </body>

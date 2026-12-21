@@ -1069,7 +1069,15 @@ def test_pdf_popup_blocked_download_and_retry(monkeypatch, tmp_path):
             return route.fulfill({contentType:'application/pdf',body:'%PDF-test'});
         });
         await page.evaluate(()=>{window.realOpen = window.open; window.open = () => null;});
-        await button.click();
+        // On phones PDF moves into Preview Options after the viewport changes.
+        const openMobilePdf = async () => {
+            await preview.locator('#recipePreviewOptions [data-preview-action=pdf]').waitFor({state:'attached'});
+            if (await preview.locator('[data-preview-action=options]').getAttribute('aria-expanded') === 'false') {
+                await click('Preview Options', preview.locator('.recipe-preview-heading'));
+            }
+            await button.click();
+        };
+        await openMobilePdf();
         await sheet.getByText(/Your browser blocked/).waitFor();
         const link = sheet.getByRole('link', {name:'Open PDF', exact:true});
         assert.equal(await link.getAttribute('target'), '_blank');
@@ -1085,7 +1093,7 @@ def test_pdf_popup_blocked_download_and_retry(monkeypatch, tmp_path):
         assert.equal(requests, 1);
         await click('Cancel',sheet);
         await page.evaluate(()=>{window.open = window.realOpen;});
-        await button.click();
+        await openMobilePdf();
         await sheet.getByText('Rendering failed').waitFor();
         assert.equal(await notice.textContent(), '');
         assert(await link.isHidden());
@@ -1733,7 +1741,7 @@ def test_mobile_preview_options_keep_reading_position_and_draft(monkeypatch, tmp
         await checkClosed();
         await render('Cancel', heading);
         await click('Back to Editor', heading);
-        await page.waitForURL(u => !u.hash);
+        await page.waitForURL(u => u.hash === '#recipe-editor');
         await render('Preview Recipe', page);
         await checkClosed();
         assert.equal(await toggle.getAttribute('aria-controls'), 'recipePreviewOptions');
@@ -1799,7 +1807,7 @@ def test_mobile_preview_options_keep_reading_position_and_draft(monkeypatch, tmp
         await page.setViewportSize({width: 390, height: 844});
         await checkClosed();
         await click('Back to Editor', heading);
-        await page.waitForURL(u => !u.hash);
+        await page.waitForURL(u => u.hash === '#recipe-editor');
         assert.deepEqual(await snapshot(), draft);
         assert.equal(saves, 0);
     """)

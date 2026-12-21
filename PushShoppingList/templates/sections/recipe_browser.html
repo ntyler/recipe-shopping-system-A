@@ -60,9 +60,13 @@
                 <button type="button" data-mr-close aria-label="Close" title="Close">{{ shell.svg_icon("x") }}</button>
             </header>
             <div class="mr-fields">
+                {% if current_user and sheet_id == "mobileRecipeSheet" %}
+                {% include "sections/recipe_search_modes.html" %}
+                {% endif %}
                 <label class="mr-full">Search recipes
                     <input type="search" name="query" autocomplete="off"
-                           placeholder="{{ 'Recipe name' if sheet_id == 'mobileBookSheet' else 'Recipe name or cookbook' }}">
+                           placeholder="Name, cuisine, ingredient or cookbook">
+                    <span data-local-count role="status"></span>
                 </label>
                 <label>Cookbook<select name="book"></select></label>
                 <label>Category<select name="category"></select></label>
