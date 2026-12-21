@@ -55,9 +55,12 @@ function createConditionLinks({draft,library,choices,dialog,find,page,error,titl
                 <p>Optional AI review has a separate cost and sharing preview. A food rule cannot establish a diagnosis.</p></section>`}
                 ${unified?`<details class="fr-shortcuts"><summary>Other AI tools</summary>
                     <div class="fd-actions">
-                        <button type="button" data-fr-tool="auto">Auto-link health conditions</button>
-                        <button type="button" data-fr-tool="ask">Ask AI about a rule</button>
-                        <button type="button" data-fr-tool="organize">Organize profiles</button>
+                        <button type="button" data-fr-tool="auto" data-dp-tip="action"
+                            aria-description="Find health conditions that may relate to your existing food rules. Choose which links to keep.">Auto-link health conditions</button>
+                        <button type="button" data-fr-tool="ask" data-dp-tip="action"
+                            aria-description="Enter an allergy, a health condition, or a food you want to avoid. Ask AI for rule suggestions.">Ask AI about a rule</button>
+                        <button type="button" data-fr-tool="organize" data-dp-tip="action"
+                            aria-description="Get suggestions for grouping related food rules into dietary profiles. Review the groups before saving.">Organize profiles</button>
                     </div></details>`:""}
                 </div>`,"Find Matches",scan);
             for (const button of dialog.querySelectorAll("[data-fr-tool]")) button.onclick=()=>{

@@ -65,7 +65,8 @@
     });
     document.addEventListener("click", event => {
         const button = trigger(event.target);
-        if (!button) {
+        // Tool actions open another dialog and can forward the click to a hidden control.
+        if (!button || button.dataset.dpTip === "action" || !button.getClientRects().length) {
             if (!tip?.contains(event.target)) dismiss();
         } else if (button === owner && pinned) dismiss();
         else {
