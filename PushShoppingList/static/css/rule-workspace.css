@@ -39,7 +39,7 @@
     }
     & .fr-line { justify-content: space-between; border-bottom: var(--rule-border); margin-bottom: 14px; }
     & .fr-footer { border: none; margin: 12px 0 0; }
-    & :is(.fr-line,.fr-actions,.fr-pills,.fr-row) button {
+    & :is(.fr-line,.fr-actions,.fr-pills,.fr-row,.fr-term-list) button {
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -163,7 +163,7 @@
         box-shadow: inset 3px 0 var(--app-primary);
         background: color-mix(in srgb,var(--app-primary) 7%,transparent);
     }
-    & .fr-row button { padding: 0; text-align: left; border: none; justify-content: start; }
+    & :is(.fr-row,.fr-term-list) button { padding: 0; text-align: left; border: none; justify-content: start; }
     & .fr-row button[data-fr=edit-rule] {
         position: absolute;
         inset-inline-end: 4px;
@@ -285,13 +285,13 @@
         border-radius: 5px;
         color: var(--app-text);
     }
-    & .fr-row .fr-term-list button {
+    & .fr-match-terms .fr-term-list button {
         min-height: 26px;
         font-size: inherit;
         line-height: 1.35;
         border-radius: 4px;
     }
-    & .fr-row .fr-term .fr-term-name {
+    & .fr-match-terms .fr-term .fr-term-name {
         min-width: 0;
         padding: 3px 0 3px 7px;
         font-weight: 600;
@@ -302,15 +302,23 @@
         content: "✓";
         color: var(--fr-accent);
     }
-    & .fr-row .fr-term-list :is([data-fr=term-remove],[data-fr=term-add]) {
+    & .fr-match-terms .fr-term-list :is([data-fr=term-remove],[data-fr=term-add]) {
         justify-content: center;
         color: var(--app-muted);
         min-width: 25px;
         flex: none;
         font-size: 1rem;
     }
-    & .fr-row .fr-term-list [data-fr=term-remove]:hover { color: var(--app-danger); }
+    & .fr-match-terms .fr-term-list [data-fr=term-remove]:hover { color: var(--app-danger); }
     & .fr-row .fr-term-list [data-fr=term-add]:only-child { color: var(--app-danger); font-size: inherit; }
+    & .fr-edit .fr-terms[role=group] { min-width: 0; font-size: var(--fr-detail); color: var(--fr-secondary); }
+    & .fr-edit .fr-term-list { gap: 6px; margin-top: 5px; font-size: var(--fr-text); }
+    & .fr-edit .fr-term-list button { min-height: 34px; }
+    & .fr-edit .fr-term-list :is([data-fr=term-remove],[data-fr=term-add]) { min-width: 32px; font-size: 1.25rem; }
+    & .fr-edit .fr-term-list [data-fr=term-add] { color: var(--fr-accent); border: var(--rule-border); border-radius: 5px; }
+    & .fr-edit .fr-term-list [data-fr=term-add]:only-child { padding-inline: 10px; font-size: var(--fr-text); }
+    & .fr-edit .fr-term-list button:hover { color: var(--fr-accent); background: var(--app-hover-bg); }
+    & .fr-edit .fr-term-list button:focus-visible { outline: 2px solid var(--fr-accent); }
     & .fr-term-editor label { display: grid; gap: 8px; font-size: var(--fr-text); font-weight: 600; }
     & .fr-term-editor textarea {
         box-sizing: border-box;
@@ -330,7 +338,7 @@
     & .fr-term-editor p { color: var(--fr-secondary); margin: 6px 0 12px; font-size: var(--fr-detail); }
     & .fr-term-editor .fr-actions { justify-content: flex-end; }
     & .fr-term-editor button:disabled { opacity: .5; cursor: default; }
-    &:not(.pp-combined) .fr-term-list { padding-inline-start: 9px; }
+    &:not(.pp-combined) .fr-row .fr-term-list { padding-inline-start: 9px; }
     & .fr-row :is([data-inline]:focus,button:focus-visible) { outline: 2px solid var(--fr-accent); outline-offset: -1px; }
     & .fr-row [data-inline][aria-invalid=true] { border-color: var(--app-danger); }
     & .fr-edit {
@@ -433,7 +441,6 @@
     & .fr-reason-dialog:has(.fr-fields) { width: min(760px,calc(100vw - 24px)); }
     & .fr-reason-dialog .fr-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
     & .fr-reason-dialog .fr-fields > label:first-child { grid-column: 1/-1; }
-    & .fr-reason-dialog .fr-fields textarea { height: auto; min-height: 4.5em; field-sizing: content; }
     & .fr-source-dialog { width: min(620px,calc(100vw - 24px)); overflow-wrap: anywhere; }
     & .fr-source-dialog[open] { display: flex; flex-direction: column; }
     & .fr-source-dialog :is(header,footer) {
@@ -525,7 +532,7 @@
 }
 @container (950px < width <= 1030px) {
     #rulesCard .dp-private.fr-compact:not(.pp-combined) {
-        & .fr-head button[data-field=terms], & .fr-term-list { padding-inline-start: 0; }
+        & .fr-head button[data-field=terms], & .fr-row .fr-term-list { padding-inline-start: 0; }
     }
 }
 @container (max-width: 760px) {
@@ -561,9 +568,9 @@
         & .fr-row > * { margin-block: 3px; }
         & .fr-row button[data-fr=edit-rule] { top: 10px; }
         & .fr-food { grid-area: name; }
-        & .fr-match-terms { grid-area: terms; }
-        & .fr-match-terms::before { content: "Matching terms"; display: block; font-weight: 600; margin-bottom: 4px; }
-        &:not(.pp-combined) .fr-match-terms::before { padding-inline-start: 9px; }
+        & .fr-row .fr-match-terms { grid-area: terms; }
+        & .fr-row .fr-match-terms::before { content: "Matching terms"; display: block; font-weight: 600; margin-bottom: 4px; }
+        &:not(.pp-combined) .fr-row .fr-match-terms::before { padding-inline-start: 9px; }
         & .fr-row select[data-inline] { width: 108px; }
         & .fr-type { grid-area: type; justify-self: end; }
         & .fr-when { grid-area: when; justify-self: end; }
@@ -613,5 +620,5 @@
 @media (pointer: coarse) {
     #rulesCard .dp-private.fr-compact .fr-column-picker label { min-height: 44px; }
     #rulesCard .dp-private.fr-compact :is(.fr-options,.fr-actions,.fr-pills,.fr-row) button { min-height: 44px; }
-    #rulesCard .dp-private.fr-compact .fr-row .fr-term-list button { min-height: 44px; min-width: min(40px,45%); }
+    #rulesCard .dp-private.fr-compact .fr-match-terms .fr-term-list button { min-height: 44px; min-width: min(40px,45%); }
 }

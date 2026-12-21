@@ -72,7 +72,10 @@ const {screens} = JSON.parse(fs.readFileSync(0, "utf8"));
         await page.getByRole("button",{name:"Edit rule Certified organic",exact:true}).click();
         assert.equal(await editor.getByRole("link",{name:"Manage conditions"}).count(),0);
         await editor.locator("[name=label]").fill("Organic produce");
-        await editor.locator("[name=terms]").fill("organic, certified organic");
+        await editor.getByRole("button",{name:"Add matching term"}).click();
+        const termInput=editor.locator(".fr-term-editor:popover-open textarea");
+        await termInput.fill("organic, certified organic");
+        await termInput.press("Enter");
         const link=editor.getByRole("link",{name:"Manage dietary profiles",exact:true});
         const [library]=await Promise.all([page.waitForEvent("popup"),link.click()]);
         await library.waitForURL(base+path);
@@ -85,7 +88,7 @@ const {screens} = JSON.parse(fs.readFileSync(0, "utf8"));
         await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
         await editor.getByRole("checkbox",{name:"Fresh foods"}).check();
         assert.equal(await editor.locator("[name=label]").inputValue(),"Organic produce");
-        assert.equal(await editor.locator("[name=terms]").inputValue(),"organic, certified organic");
+        assert.deepEqual(await editor.locator(".fr-term-name").allTextContents(),["organic","certified organic"]);
         await editor.locator("[type=submit]").click();
         const [saved]=await Promise.all([
             page.waitForResponse(res=>new URL(res.url()).pathname==="/api/food_rules" && res.request().method()==="POST"),

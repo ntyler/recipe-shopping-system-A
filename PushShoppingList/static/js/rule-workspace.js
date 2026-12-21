@@ -296,6 +296,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     function close() {
         if (!editor) return;
         lock(false);
+        ruleDialog.querySelector(".fr-term-editor:popover-open")?.hidePopover();
         if (ruleDialog.open) ruleDialog.close();
         editor.form.remove();
         add.hidden=true;
@@ -436,7 +437,11 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             <label>Food restriction<input name="label" value="${attr(entry.label)}" required></label>
             <label>Rule type<select name="key">${typeOptions(entry.key)}</select></label>
             <label>Profile behavior<select name="when">${behaviorOptions(entry.independent)}</select></label>
-            <label class="fr-terms">Matching terms<textarea name="terms" rows="2" required>${esc(entry.terms)}</textarea></label>
+            ${r?`<div class="fr-terms" role="group" aria-labelledby="frMatchingTerms">
+                <span id="frMatchingTerms">Matching terms</span>
+                <input type="hidden" name="terms" value="${attr(entry.terms)}">
+                <div class="fr-match-terms">${termTags(r,false)}</div>
+            </div>`:`<label class="fr-terms">Matching terms<textarea name="terms" rows="2" required></textarea></label>`}
             <fieldset><legend>Dietary profiles</legend>
                 <div class="fr-profile-choices">${profileChoices(profileIds)}</div>
                 ${libraryUrl?`<a class="fr-manage-link" data-fr-profile-library href="${attr(libraryUrl)}"
@@ -610,9 +615,12 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         if (!reasonOnly) impact();
         const library=form.querySelector("[data-fr-profile-library]");
         if (library) library.onclick=library.onauxclick=()=>{editor.profileUrl=library.href;};
-        form.oninput=()=>{
+        form.oninput=event=>{
             dirty();
             if (reasonOnly) return;
+            if (r && event.target===form.elements.key) {
+                form.querySelector(".fr-match-terms").innerHTML=termTags(formTerms(form),false);
+            }
             impact();
             // The full editor can change the rule while an old passage is visible.
             if (proof) {
@@ -734,15 +742,31 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             if (editor===active) lock(active.dirty);
         }
     }
+    function formTerms(form) {
+        const {label,key,terms}=form.elements;
+        return {label:label.value,key:key.value,terms:splitFoodRestrictionTerms(terms.value)};
+    }
     function changeTerm(button,r) {
-        if (editor?.dirty || people?.combined || pendingEvidence(draft.state(),r.id)) return;
+        const editForm=button.closest(".fr-edit");
+        if (editForm) r=formTerms(editForm);
+        else {
+            if (editor?.dirty || people?.combined || pendingEvidence(draft.state(),r.id)) return;
+            close();
+        }
         const cell=button.closest(".fr-match-terms"), action=button.dataset.fr;
-        close();
         const adding=action==="term-add", index=adding?r.terms.length:Number(button.dataset.index);
         function commit(terms) {
-            draft.edit(r.id,{terms:terms.join(", ")});
-            const current=refreshInline(cell.closest("[data-fr-id]"));
-            cell.innerHTML=termTags(current,false);
+            const value=terms.join(", ");
+            if (editForm) {
+                // Stay within the dialog until Apply to draft, including evidence checks.
+                const input=editForm.elements.terms;
+                input.value=value;
+                input.dispatchEvent(new Event("input",{bubbles:true}));
+                cell.innerHTML=termTags(formTerms(editForm),false);
+            } else {
+                draft.edit(r.id,{terms:value});
+                cell.innerHTML=termTags(refreshInline(cell.closest("[data-fr-id]")),false);
+            }
             const next=cell.querySelector(`[data-fr="term-edit"][data-index="${index}"]`);
             (next || cell.querySelector("[data-fr=term-add]")).focus({preventScroll:true});
         }
@@ -784,7 +808,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         form.querySelector("[type=button]").onclick=()=>{form.hidePopover();button.focus({preventScroll:true});};
         form.opener=button;
         form.ontoggle=event=>{if (event.newState==="closed") form.remove();};
-        list.append(form);
+        // Keep the popover inside the active modal, alongside its form.
+        (editForm?ruleDialog:list).append(form);
         form.showPopover({source:button});
         placePopover(form,button);
         field.focus({preventScroll:true});
@@ -842,7 +867,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     }
     root.addEventListener("rule-catalog-ready",()=>{
         if (!compact || !model().rules) return;
-        if (sourceView || editor?.book || editor?.dirty || editor?.profileUrl) {
+        if (sourceView || editor?.book || editor?.dirty || editor?.profileUrl || ruleDialog.querySelector(".fr-term-editor:popover-open")) {
             refreshSources();
             insights.loadDetails();
             return;
