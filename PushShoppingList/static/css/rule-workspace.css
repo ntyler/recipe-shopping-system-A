@@ -100,7 +100,9 @@
     & .fr-list { overflow: clip; background: var(--app-surface); }
     & .fr-cols {
         display: grid;
-        grid-template-columns: minmax(0,1.65fr) minmax(105px,.7fr) minmax(0,1fr) minmax(0,1.05fr) minmax(98px,.75fr);
+        --fr-rule-columns: minmax(160px,1.55fr) minmax(110px,1.9fr) minmax(90px,.77fr) minmax(126px,1.3fr);
+        --fr-activation-column: minmax(108px,.75fr);
+        grid-template-columns: var(--fr-rule-columns) minmax(106px,1.05fr) var(--fr-activation-column);
         align-items: center;
         gap: var(--fr-gap);
         padding: 10px 14px;
@@ -108,9 +110,9 @@
         line-height: 1.45;
         overflow-wrap: anywhere;
     }
-    &.hc-hidden .fr-cols { grid-template-columns: minmax(0,2fr) minmax(105px,.7fr) minmax(0,1fr) minmax(98px,.75fr); }
-    &.pp-ready .fr-cols { grid-template-columns: minmax(0,2fr) minmax(105px,.7fr) minmax(130px,1.24fr) minmax(96px,.88fr) minmax(124px,1fr) minmax(98px,.7fr); }
-    &.pp-ready.hc-hidden .fr-cols { grid-template-columns: minmax(0,1.8fr) minmax(105px,.72fr) minmax(115px,1.24fr) minmax(0,1fr) minmax(98px,.7fr); }
+    &.hc-hidden .fr-cols { grid-template-columns: var(--fr-rule-columns) var(--fr-activation-column); }
+    &.pp-ready .fr-cols { grid-template-columns: var(--fr-rule-columns) minmax(82px,.9fr) minmax(106px,1.05fr) var(--fr-activation-column); }
+    &.pp-ready.hc-hidden .fr-cols { grid-template-columns: var(--fr-rule-columns) minmax(82px,.9fr) var(--fr-activation-column); }
     & .fr-row .pp-share { color: var(--fr-accent); text-align: left; white-space: normal; }
     & .fr-head { padding-block: 0; font-weight: 650; color: var(--app-text); background: var(--app-surface-soft); }
     & .fr-head button {
@@ -224,7 +226,7 @@
     }
     & .fr-row select.fr-when:has([value=active]:checked) { color: var(--fr-accent); }
     & .fr-row select option { background: var(--app-surface); color: var(--app-text); }
-    & .fr-food textarea[data-inline] {
+    & .fr-row textarea[data-inline] {
         display: block;
         field-sizing: content;
         height: auto;
@@ -236,7 +238,8 @@
         color: var(--app-text);
         font-weight: 650;
     }
-    & .fr-food textarea[data-inline=terms] {
+    & .fr-match-terms, & .fr-row textarea[data-inline=terms] {
+        min-width: 0;
         font-size: var(--fr-detail);
         color: var(--fr-secondary);
         font-weight: 400;
@@ -399,11 +402,18 @@
     & :is(.fr-name,.fr-list,.fr-edit,.fr-edit button,.fr-edit input) { scroll-margin-block: calc(var(--fd-draft-height,0px) + 12px) 60px; }
 }
 .fr-shortcuts .fd-actions { margin-top: 6px; }
-@container (min-width: 741px) and (max-width: 1120px) {
+@container (max-width: 1120px) {
     #rulesCard .dp-private.fr-compact .fr-head {
         font-size: var(--fr-detail);
         & button { gap: 2px; }
         & svg { width: 13px; }
+    }
+}
+@container (max-width: 880px) {
+    #rulesCard .dp-private.fr-compact .fr-cols {
+        --fr-activation-column: minmax(96px,.75fr);
+        padding-inline: 6px;
+        column-gap: 4px;
     }
 }
 @container (max-width: 760px) {
@@ -417,7 +427,7 @@
         & .fd-filters label, & .fd-filters [data-clear] { grid-column: 1/-1; }
     }
 }
-@container (max-width: 740px) {
+@container (max-width: 806px) {
     #rulesCard .dp-private.fr-compact {
         & .fr-head { display: none; }
         & .fr-sort-menu {
@@ -432,16 +442,19 @@
         }
         & .fr-row, &.hc-hidden .fr-row, &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row {
             grid-template-columns: minmax(0,1fr) auto;
-            grid-template-areas: "name type" "owner when" "reason reason";
+            grid-template-areas: "name type" "terms terms" "owner when" "reason reason";
             gap: 5px 10px;
             padding: 12px;
         }
         & .fr-row > button.fr-name, & .fr-food { grid-area: name; }
+        & .fr-match-terms { grid-area: terms; padding-inline-start: 24px; }
+        & .fr-match-terms::before { content: "Matching terms"; display: block; font-weight: 600; }
+        & .fr-match-terms:has(textarea)::before { padding-inline-start: 8px; }
         & .fr-row select[data-inline] { width: 108px; }
         & .fr-type { grid-area: type; justify-self: end; }
         & .fr-when { grid-area: when; justify-self: end; }
         & .fr-owner { grid-area: owner; }
-        &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row { grid-template-areas: "name type" "owner when" "people people" "reason reason"; }
+        &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row { grid-template-areas: "name type" "terms terms" "owner when" "people people" "reason reason"; }
         & .fr-row .pp-share { grid-area: people; }
         & .pp-share:before { content:"Applies to · "; color:var(--fr-secondary); }
         & .fr-row .fr-reason-cell { grid-area: reason; }
@@ -463,13 +476,13 @@
         & .fr-tabs button { flex-direction: row; padding-block: 6px; }
         & .fd-filters select, & .fr-fields > label { grid-column: 1/-1; }
         & .fr-row, &.hc-hidden .fr-row {
-            grid-template-areas: "name name" "owner owner" "type when" "reason reason";
+            grid-template-areas: "name name" "terms terms" "owner owner" "type when" "reason reason";
             gap: 7px;
         }
         & .fr-type { justify-self: start; }
         & .fr-row select.fr-type[data-inline] { padding-inline-start: 31px; width: 100%; }
         &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row {
-            grid-template-areas: "name name" "owner owner" "type when" "people people" "reason reason";
+            grid-template-areas: "name name" "terms terms" "owner owner" "type when" "people people" "reason reason";
         }
         & .fr-actions { gap: 5px; }
         & .fr-actions button, & .pp-bar button { flex: auto; padding-inline: 6px; font-size: var(--fr-detail); }
@@ -480,7 +493,7 @@
     #rulesCard .dp-private.fr-compact {
         & .fr-row, &.hc-hidden .fr-row, &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row {
             grid-template-columns: minmax(0,1fr);
-            grid-template-areas: "name" "owner" "type" "when" "people" "reason";
+            grid-template-areas: "name" "terms" "owner" "type" "when" "people" "reason";
         }
         & .fr-row select[data-inline] { width: 100%; }
         & .fr-row select.fr-when[data-inline] { padding-inline-start: 31px; }

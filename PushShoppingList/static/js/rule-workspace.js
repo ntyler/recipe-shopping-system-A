@@ -54,6 +54,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     }
     const columns={
         label:["Food restriction",r=>r.label],
+        terms:["Matching terms",r=>r.terms.join(", ")],
         key:["Rule type",r=>titles[r.key]],
         profile:[people?.combined?"Owner":"Dietary profile",people?.combined?r=>people.owners(r.id):profileText],
         people:["Applies to",r=>people.appliesTo(r.id)],
@@ -133,8 +134,9 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const toggle=`type="button" class="fr-name" id="fr-name-${r.id}" data-fr="open" aria-expanded="false"`;
         if (people?.combined) {
             const terms=r.terms.join(", ");
-            return `<button ${toggle}>${arrow}<span>${esc(label)}<small title="${attr(terms)}">${esc(terms)}</small>
+            return `<button ${toggle} aria-describedby="fr-terms-${r.id}">${arrow}<span>${esc(label)}
                 ${message?`<small class="fd-warn">${message}</small>`:""}</span></button>
+                <div class="fr-match-terms" id="fr-terms-${r.id}">${esc(terms)}</div>
                 <div class="fr-type"><span class="fr-tag" data-category="${r.key}">${titles[r.key]}</span></div>
                 <span class="fr-owner">${esc(people.owners(r.id))}</span>`;
         }
@@ -147,9 +149,10 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             ${key==="terms"?'title="Separate matching terms with commas or line breaks."':""}>${esc(entry[key])}</textarea>`;
         return `<div class="fr-food">
                 <button ${toggle} aria-label="Edit details for ${name}">${arrow}</button>
-                <div>${text("label","Food restriction")}${text("terms","Matching terms")}
+                <div>${text("label","Food restriction")}
                     <small class="fd-warn" ${message?"":"hidden"}>${message}</small></div>
             </div>
+            <div class="fr-match-terms">${text("terms","Matching terms")}</div>
             <select class="fr-type fr-tag" data-inline="key" data-category="${r.key}" aria-label="Rule type for ${name}"
                 ${pending?"disabled":""}>${typeOptions(r.key)}</select>
             <button type="button" class="fr-owner" data-assign aria-expanded="false" aria-controls="fdProfileChoices"
