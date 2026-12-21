@@ -10,7 +10,7 @@ const {screens,admin,manual}=JSON.parse(fs.readFileSync(0,"utf8"));
     page.setDefaultTimeout(10000);
     page.on("pageerror",e=>errors.push(e.message));
     page.on("console",m=>{if (["warning","error"].includes(m.type())) errors.push(m.text());});
-    await page.route("**/*",async route=>{
+    await page.context().route("**/*",async route=>{
         const req=route.request(), {origin,pathname}=new URL(req.url());
         if (pathname==="/static/js/firebase-auth.js") return route.fulfill({contentType:"text/javascript",body:""});
         if (origin!==base) return route.fulfill({body:""});
@@ -35,6 +35,27 @@ const {screens,admin,manual}=JSON.parse(fs.readFileSync(0,"utf8"));
     try {
         await page.goto(base+"/test-rules");
         await page.locator('[data-settings-section="rules-automation"]').click();
+        if (admin) {
+            await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+            await root.locator(".fr-record .fr-reason").first().click();
+            const reason=root.locator(".fr-reason-dialog[open]");
+            const manage=reason.getByRole("link",{name:"Manage profile",exact:true});
+            const note=reason.locator("[name=note]");
+            await note.fill("Unsaved reason");
+            const condition=reason.getByLabel("Health condition",{exact:true});
+            await shot("manage-condition-profile",reason);
+            await condition.selectOption({index:1});
+            const selected=reason.locator('[data-reason-choice][aria-pressed="true"]');
+            const name=await selected.innerText();
+            const [library]=await Promise.all([page.waitForEvent("popup"),manage.click()]);
+            await library.getByRole("heading",{name:"Health Conditions Master Library"}).waitFor();
+            assert.equal(library.url(),base+"/admin/master-data/health-conditions");
+            await library.close();
+            assert.equal(await note.inputValue(),"Unsaved reason");
+            assert.equal(await selected.innerText(),name);
+            assert.equal(writes.length,0);
+            await reason.getByRole("button",{name:"Cancel"}).click();
+        }
         await page.locator("#rulesCard [data-fr=bulk]").click();
         await complete.waitFor();
         assert.equal(page.url(),base+"/#rulesCard");

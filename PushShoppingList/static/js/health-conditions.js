@@ -663,5 +663,5 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         });
     }
     return {index,cell,matches,details,description,assign,visibleProfiles,sensitive,manage,suggest,insights,library,choices,autoLink:autoLinks.open,
-        picker,attachPickers,readPicker,withSuggestions,remap,get hidden(){return healthView.hidden;}};
+        picker,attachPickers,readPicker,withSuggestions,remap,canManageConditions:admin,get hidden(){return healthView.hidden;}};
 }

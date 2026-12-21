@@ -263,6 +263,17 @@
     & [data-fr-proof] .fd-actions button { flex: 1 1 auto; }
     & .fr-reasons { margin-bottom: 12px; }
     & .fr-reasons .fr-pills { margin: 10px 0 12px; }
+    & .fr-condition-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px; margin-bottom: 5px; }
+    & .fr-condition-heading a {
+        border: 1px solid var(--app-border-strong);
+        border-radius: 6px;
+        padding: 6px 10px;
+        color: var(--fr-accent);
+        font-size: var(--fr-detail);
+        font-weight: 600;
+        text-decoration: none;
+    }
+    & .fr-condition-heading a:is(:hover,:focus-visible) { border-color: currentColor; background: var(--app-hover-bg); }
     & .fr-edit label { display: grid; font-size: var(--fr-detail); gap: 5px; color: var(--fr-secondary); min-width: 0; }
     & .fr-edit :is(input:not([type=checkbox]),select,textarea) {
         background: var(--app-surface);

@@ -58,6 +58,7 @@ const {screens}=JSON.parse(fs.readFileSync(0,"utf8"));
         const popup=root.locator(".fr-reason-dialog[open]"), note=popup.locator("[name=note]");
         await citric.locator(".fr-reason").click();
         assert.ok(await popup.isVisible());
+        assert.equal(await popup.getByRole("link",{name:"Manage profile"}).count(),0);
         assert.equal(await citric.locator(".fr-edit").count(),0);
         assert.equal(await popup.locator("[data-fr-fields],[data-fr=delete]").count(),0);
         assert.ok(await note.evaluate(el=>el===document.activeElement));

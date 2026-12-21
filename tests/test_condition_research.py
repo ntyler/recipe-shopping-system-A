@@ -251,7 +251,7 @@ def test_admin_research_browser(admin, rules_app, fake, monkeypatch):
         dict(term="T0", passage="P1", condition="Example Syndrome", support="direct", kind="Avoid")]))
     before = draft(admin)
     script = Path(__file__).with_name("browser") / "condition_completion.cjs"
-    result = run_browser(rules_app, script.read_text(encoding="utf8"), {"admin": True})
+    result = run_browser(rules_app, script.read_text(encoding="utf8"), {"admin": True, "screens": os.getenv("RULES_QA")})
     assert result["errors"] == []
     assert draft(admin) == before and len(admin.get(INBOX).json["items"]) == 1
     assert "Example Syndrome" not in str(research.library.records())

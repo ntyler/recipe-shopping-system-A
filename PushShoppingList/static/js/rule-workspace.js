@@ -251,9 +251,15 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             ${picks.length?"<p>Choose only the conditions that apply to you.</p>":editor.popup?"":"<p>Optional. A reason explains this rule without changing which products match.</p>"}
             <div class="fr-pills">${[...selected].map(conditionPill).join("")}
                 ${pill("preference","Personal preference")}${pill("dismiss","No reason")}</div>
-            <label>Health condition<select data-fr-select>
+            <div class="fr-condition-heading">
+                <label for="frReasonCondition">Health condition</label>
+                ${editor.popup && health.canManageConditions ? `<a href="/admin/master-data/health-conditions"
+                    target="_blank" rel="noopener noreferrer" title="Open the Health Conditions Master Library in a new tab">
+                    Manage profile <span aria-hidden="true">↗</span></a>` : ""}
+            </div>
+            <select id="frReasonCondition" data-fr-select>
                 <option value="">${all.length?"Choose a condition…":"No conditions available"}</option>
-                ${all.map(c=>option(c.id,c.name+(c.archived?" (archived)":""),false)).join("")}</select></label>
+                ${all.map(c=>option(c.id,c.name+(c.archived?" (archived)":""),false)).join("")}</select>
             <div class="fr-note" role="status"></div></div>`;
     }
     function updateReasons() {
