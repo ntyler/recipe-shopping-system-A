@@ -145,16 +145,16 @@
         min-width: 0;
         min-height: 34px;
         padding: 6px 8px;
-        border: var(--rule-border);
+        border: 1px solid transparent;
         border-radius: 6px;
         margin: 0;
-        background-color: var(--app-surface-soft);
+        background-color: transparent;
+        box-shadow: none;
         font-family: inherit;
         line-height: 1.4;
         scroll-margin-block: calc(var(--fd-draft-height,0px) + 12px) 60px;
     }
     & .fr-row select[data-inline] { display: block; cursor: pointer; font-size: 13px; }
-    & .fr-row select.fr-tag { background-color: color-mix(in srgb,currentColor 8%,var(--app-surface-soft)); }
     & .fr-row select.fr-when:has([value=active]:checked) { color: var(--fr-accent); }
     & .fr-row select option { background: var(--app-surface); color: var(--app-text); }
     & .fr-row button.fr-owner { justify-content: space-between; }
@@ -170,18 +170,14 @@
         max-height: 5em;
         color: var(--app-text);
         font-weight: 650;
-        border-radius: 6px 6px 0 0;
     }
     & .fr-food textarea[data-inline=terms] {
-        margin-top: -1px;
         font-size: 12px;
         color: var(--app-muted);
         font-weight: 400;
-        border-radius: 0 0 6px 6px;
     }
     & .fr-food textarea[data-inline]:focus { max-height: 12em; position: relative; }
-    & .fr-row :is([data-inline],button.fr-owner,button.pp-share,button.fr-reason):hover { border-color: var(--app-border-strong); }
-    & .fr-row [data-inline]:focus { outline: 2px solid var(--fr-accent); outline-offset: -1px; }
+    & .fr-row :is([data-inline]:focus,button:focus-visible) { outline: 2px solid var(--fr-accent); outline-offset: -1px; }
     & .fr-row [data-inline][aria-invalid=true] { border-color: var(--app-danger); }
     & .fr-edit {
         padding: 16px 18px;
@@ -291,7 +287,6 @@
         &.pp-ready .fr-row, &.pp-ready.hc-hidden .fr-row {
             grid-template-areas: "name name" "owner owner" "type when" "people people" "reason reason";
         }
-        & .fr-row button.fr-reason { border-top: var(--rule-border); border-radius: 0; }
         & .fr-actions { gap: 5px; }
         & .fr-actions button { flex: auto; padding-inline: 6px; }
         & .fr-summary { line-height: 1.5; }
