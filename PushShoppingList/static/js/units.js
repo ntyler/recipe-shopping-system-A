@@ -1,4 +1,4 @@
-(function () {
+window.masterEditor.mount(function () {
     "use strict";
 
     const LEGACY_CUSTOM_UNITS_KEY = "recipeIngredientCustomUnits";
@@ -1817,4 +1817,4 @@
     } else {
         initUnitMasterPage();
     }
-}());
+});

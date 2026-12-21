@@ -1,4 +1,4 @@
-(() => {
+window.masterEditor.mount(() => {
     'use strict';
     const root = document.querySelector('.equipment-master-page');
     if (!root) return;
@@ -741,4 +741,4 @@
             field(row)?.focus({preventScroll:true});
         }
     }
-})();
+});

@@ -71,7 +71,17 @@
     color: var(--app-primary-hover);
     background: var(--app-primary-soft);
 }
-.master-workspace #settingsMasterDataPanel[aria-busy="true"] { opacity: .7; }
+.master-workspace #settingsMasterDataPanel[aria-busy="true"] .master-library-bar { opacity: .7; }
+
+/* Defer desktop controls in distant rows. Keep labels, mobile disclosures
+   and rows that can be dragged at their natural size for stable scrolling. */
+@media screen and (min-width: 761px) {
+    .master-workspace .unit-master-row > :is(.unit-master-order-cell, .unit-master-action-cell),
+    .master-workspace tr.master-data-record-row[data-order-enabled="false"] > :is(.ingredient-order-cell, .ingredient-section-cell, .ingredient-action-cell) {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto 36px;
+    }
+}
 .master-workspace .master-library-bar .master-settings-menu { display: none; }
 /* A second permanent sidebar would crowd out the inline editors here.
    The same Settings navigation is available in the browser's top layer. */

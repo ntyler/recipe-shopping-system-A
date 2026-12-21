@@ -94,6 +94,39 @@ const base = process.argv[2];
         assert.ok(await entry.isVisible());
         await page.evaluate(() => { window.originalSidebar = document.querySelector(".settings-workspace-nav"); });
         await shot("ingredients");
+        const loads = [];
+        page.on("request", request => {
+            const path = new URL(request.url()).pathname;
+            if (path.startsWith("/admin/master-data/") && request.resourceType() === "fetch") loads.push(path);
+        });
+        const switchLibrary = async (path, title) => {
+            await nav.locator(`a[href="/admin/master-data/${path}"]`).click();
+            await testPage(path, title);
+        };
+        await switchLibrary("units", "Units");
+        const firstLoads = loads.length;
+        await switchLibrary("ingredients", "Ingredient");
+        await switchLibrary("units", "Units");
+        assert.equal(loads.length, firstLoads, "recent registries should not be fetched twice");
+        await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", {key: "ingredient-master-data-version"})));
+        await switchLibrary("ingredients", "Ingredient");
+        assert.equal(loads.filter(path => path.endsWith("/ingredients")).length, 1);
+        // A refresh after a single edit must preserve the untouched editor.
+        await page.route("**/admin/master-data/ingredients", async route => {
+            const response = await route.fetch();
+            await route.fulfill({response, body: (await response.text()).replaceAll("Tomato", "Roma tomato")});
+        }, {times: 1});
+        const preserved = await page.evaluate(async () => {
+            const apple = document.querySelector('[data-ingredient-master-row][data-record-name="Apple"]');
+            await window.MasterDataRegistryRefresh();
+            return apple?.isConnected && !!apple.querySelector("[data-recipe-edit-store-section-trigger]");
+        });
+        assert.ok(preserved);
+        await page.locator('[data-ingredient-master-row][data-record-name="Roma tomato"]').waitFor();
+        await switchLibrary("units", "Units");
+        await switchLibrary("ingredients", "Ingredient");
+        await page.locator('[data-ingredient-master-row][data-record-name="Tomato"]').waitFor();
+        assert.equal(loads.filter(path => path.endsWith("/ingredients")).length, 3);
         await page.getByRole("button", {name: "Expand workspace"}).click();
         assert.ok(await entry.isHidden());
         await nav.getByRole("link", {name: "Equipment"}).click();

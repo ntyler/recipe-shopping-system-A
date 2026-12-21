@@ -1,4 +1,4 @@
-(function () {
+window.masterEditor.mount(function () {
     const {signal} = window.masterEditor;
     const later = (callback, delay) => window.setTimeout(() => {
         if (!signal.aborted) callback();
@@ -1211,6 +1211,9 @@
 
     function ingredientEditorControl(key) { return document.querySelector(`[data-ingredient-editor-${key}]`); }
     function ingredientRows() { return Array.from(document.querySelectorAll('[data-ingredient-master-row]')); }
+    // Editors decorate the DOM. Compare the original server rows instead of
+    // comparing a live picker, validation message or mobile toggle to raw HTML.
+    const ingredientMarkup = new WeakMap(ingredientRows().map(row => [row, row.outerHTML]));
     function ingredientAliases(row) { return Array.from(row.querySelectorAll('[data-ingredient-alias]'), chip => chip.dataset.ingredientAlias); }
     function ingredientRowValues(row) {
         if (row === ingredientEditingRow) {
@@ -1300,9 +1303,16 @@
                 chip.classList.toggle('has-error', Boolean(errors.aliases[index])); chip.title = errors.aliases[index] || '';
             });
         }
+        // A keystroke usually only affects the active row. Other rows need
+        // updates when locking, deletion, or their ordering controls change.
+        const locks = [ingredientMutationPending, ingredientImagePending, dirty].join('/');
         ingredientRows().forEach(row => {
             const editing = row === ingredientEditingRow;
             const confirmingDelete = row === ingredientDeletingRow;
+            const idleState = editing || confirmingDelete ? null :
+                [locks, row.dataset.orderEnabled, row.dataset.sortOrder, row.dataset.sectionCount].join('/');
+            if (idleState && row.ingredientIdleState === idleState) return;
+            row.ingredientIdleState = idleState;
             row.classList.toggle('is-editing', editing);
             row.classList.toggle('is-dirty', editing && dirty);
             row.classList.toggle('is-confirming-delete', confirmingDelete);
@@ -2327,14 +2337,37 @@
         }
     }
 
+    function updateIngredientRows(current, incoming) {
+        const body = current.querySelector('.master-data-ingredients-table:not(.master-data-equipment-table) tbody');
+        const nextBody = incoming.querySelector('.master-data-ingredients-table:not(.master-data-equipment-table) tbody');
+        if (!nextBody) return false;
+        const rows = body ? [...body.rows] : [];
+        const nextRows = [...nextBody.rows];
+        // Use the full fragment if records moved, groups changed or an open
+        // editor needs to be carried over with its pending reorder.
+        const sameOrder = !ingredientEditingRow && rows.length === nextRows.length &&
+            rows.every((row, i) => row.id ? row.id === nextRows[i].id : row.isEqualNode(nextRows[i]));
+        nextRows.forEach((next, i) => {
+            if (!next.hasAttribute('data-ingredient-master-row')) return;
+            const html = next.outerHTML;
+            if (sameOrder && ingredientMarkup.get(rows[i]) === html) return;
+            ingredientMarkup.set(next, html);
+            if (sameOrder) rows[i].replaceWith(next);
+        });
+        return sameOrder;
+    }
+
     async function refreshMasterDataRecordResults() {
+        window.masterEditor.invalidate();
         const response = await fetch(canonicalMasterDataUrl(window.location.href).toString(), {
             headers: { Accept: "text/html", "X-Requested-With": "fetch" },
+            signal,
         });
         if (!response.ok) {
             throw new Error("The ingredient table could not be refreshed.");
         }
         const html = await response.text();
+        if (signal.aborted) return;
         const nextDocument = new DOMParser().parseFromString(html, "text/html");
         const requiredSelectors = [
             "[data-master-results-header]",
@@ -2352,7 +2385,10 @@
             return [current, incoming];
         });
         if (editingId) closeIngredientAliases({restoreFocus: false});
-        replacements.forEach(([current, incoming]) => current.replaceWith(incoming));
+        replacements.forEach(([current, incoming]) => {
+            if (current.hasAttribute("data-master-record-results") && updateIngredientRows(current, incoming)) return;
+            if (!current.isEqualNode(incoming)) current.replaceWith(incoming);
+        });
 
         if (editingId) {
             ingredientEditingRow = document.querySelector(`[data-ingredient-master-row][data-master-record-id="${editingId}"]`);
@@ -6053,4 +6089,4 @@
     } else {
         initMasterDataPage();
     }
-}());
+});

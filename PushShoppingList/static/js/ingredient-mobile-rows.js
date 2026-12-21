@@ -1,4 +1,4 @@
-(() => {
+window.masterEditor.mount(() => {
     'use strict';
 
     const root = document.querySelector('.ingredient-master-page');
@@ -115,4 +115,4 @@
     }
     syncRows();
     root.classList.add('has-mobile-ingredient-rows');
-})();
+});

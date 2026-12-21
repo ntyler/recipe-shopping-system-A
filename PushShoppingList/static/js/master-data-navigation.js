@@ -95,11 +95,25 @@
     // A page served from the old template cache can still use ordinary links.
     const canSwap = !!(shell && settingsNav && panel?.querySelector("[data-master-expand]"));
     const guards = new Set();
+    // Only pristine, unfiltered registries may be reused in this document.
+    // Never retain live editors, selected records or health/profile libraries.
+    const reusable = new Set(libraries
+        .filter(item => ["ingredients", "equipment", "units", "types", "store_sections", "cuisine_categories"].includes(item.key))
+        .map(item => new URL(item.url, location.href).href));
+    const recent = new Map();
+    const invalidate = () => recent.clear();
+    const initializers = new Map();
     let scope = new AbortController();
     // A library owns its document handlers, popovers and polling for exactly
     // as long as its panel is mounted. Element listeners leave with the DOM.
     window.masterEditor = {
         get signal() { return scope.signal; },
+        invalidate,
+        // Retain the initializer, never its per-visit state or listeners.
+        mount(initialize) {
+            initializers.set(document.currentScript.src, initialize);
+            initialize();
+        },
         listen(target, type, handler, options = {}) {
             if (type === "beforeunload") guards.add(handler);
             if (typeof options === "boolean") options = {capture: options};
@@ -157,7 +171,8 @@
                 else overflow.append(link);
             });
         }
-        fitLibraries();
+        // ResizeObserver also runs before the first paint. Avoid forcing an
+        // extra layout of the table while its editors are still mounting.
         const observer = new ResizeObserver(fitLibraries);
         observer.observe(tabs);
         window.masterEditor.onLeave(() => observer.disconnect());
@@ -178,6 +193,12 @@
             const url = new URL(source.getAttribute("src"), location.href);
             if (url.origin !== location.origin) throw new Error("Invalid library script");
             if (loaded.has(url.pathname) && !source.hasAttribute("data-master-init")) continue;
+            const initialize = initializers.get(url.href);
+            if (initialize) {
+                if (pending.length) await Promise.all(pending);
+                initialize();
+                continue;
+            }
             const script = document.createElement("script");
             script.src = url.href;
             script.async = false;
@@ -191,8 +212,73 @@
         if (panel.querySelector(".store-section-master-page")) initStoreSectionMasterPage();
     }
 
+    function readView(doc) {
+        const shortcuts = doc.getElementById("masterDataShortcuts");
+        const content = doc.getElementById(panel.id);
+        const scripts = doc.querySelector("[data-master-scripts]");
+        // Rebuild the full shell if the account or allowed libraries changed.
+        if (shortcuts?.dataset.owner !== owner || shortcuts.textContent !== source.textContent ||
+            !content?.querySelector(".master-data-tabs") || !scripts) throw new Error("Workspace changed");
+        return {
+            content, scripts, title: doc.title, mainClass: doc.querySelector("main").className,
+            dataset: {...doc.body.dataset}, styles: [...doc.querySelectorAll("link[data-master-style]")],
+        };
+    }
+
+    function copyView(view) {
+        return {
+            ...view,
+            content: view.content.cloneNode(true),
+            scripts: view.scripts.cloneNode(true),
+            styles: view.styles.map(link => link.cloneNode(true)),
+        };
+    }
+
+    function remember(href, view) {
+        if (!owner || !reusable.has(href) || document.hidden) return;
+        recent.delete(href);
+        if (recent.size >= 3) recent.delete(recent.keys().next().value);
+        recent.set(href, {view: copyView(view), expires: performance.now() + 30000});
+    }
+
+    async function loadView(url) {
+        const cached = recent.get(url.href);
+        if (cached && performance.now() < cached.expires) {
+            // Keep the three most recently used views without extending freshness.
+            recent.delete(url.href);
+            recent.set(url.href, cached);
+            return copyView(cached.view);
+        }
+        const response = await fetch(url, {cache: "no-store", headers: {Accept: "text/html"}});
+        if (!response.ok || response.redirected) throw new Error("Open the full page");
+        const view = readView(new DOMParser().parseFromString(await response.text(), "text/html"));
+        remember(url.href, view);
+        return view;
+    }
+
+    // The initial registry scripts are deferred. Capture their original markup
+    // after parsing and before they decorate fields and attach event handlers.
+    if (canSwap && owner && reusable.has(location.href)) {
+        document.addEventListener("readystatechange", () => {
+            // A resize may already have moved some links into the More menu.
+            if (document.querySelector("[data-master-scripts]") && !tabs.querySelector("#masterMore a")) {
+                remember(location.href, readView(document));
+            }
+        }, {once: true});
+    }
     bindTabs();
     if (!canSwap) return;
+    window.addEventListener("pagehide", invalidate);
+    window.addEventListener("blur", invalidate);
+    window.addEventListener("storage", invalidate);
+    document.addEventListener("visibilitychange", invalidate);
+    // Edits in one registry can affect the options and counts in another.
+    for (const type of ["input", "change", "submit", "drop", "click"]) {
+        panel.addEventListener(type, event => {
+            if (event.target.closest(".master-library-bar")) return;
+            if (type !== "click" || event.target.closest("button")) invalidate();
+        }, true);
+    }
     const layout = new ResizeObserver(() => {
         const compact = !!panel.querySelector(".master-settings-menu")?.offsetWidth;
         if (compact) settingsNav.setAttribute("popover", "auto");
@@ -224,30 +310,21 @@
         panel.inert = true;
         panel.setAttribute("aria-busy", "true");
         try {
-            const response = await fetch(url, {cache: "no-store", headers: {Accept: "text/html"}});
-            if (!response.ok || response.redirected) throw new Error("Open the full page");
-            const next = new DOMParser().parseFromString(await response.text(), "text/html");
-            const shortcuts = next.getElementById("masterDataShortcuts");
-            const content = next.getElementById(panel.id);
-            const scripts = next.querySelector("[data-master-scripts]");
-            // Rebuild the full shell if the account or allowed libraries changed.
-            if (shortcuts?.dataset.owner !== owner || shortcuts.textContent !== source.textContent ||
-                !content?.querySelector(".master-data-tabs") || !scripts) throw new Error("Workspace changed");
+            const {title, mainClass, dataset, content, scripts, styles} = await loadView(url);
 
             if (restoring) index = historyIndex;
             else history.pushState({masterIndex: ++index}, "", url);
             scope.abort();
             guards.clear();
             scope = new AbortController();
-            document.title = next.title;
+            document.title = title;
             const main = panel.closest("main");
-            main.className = next.querySelector("main").className;
+            main.className = mainClass;
             for (const name of ["userId", "viewerUserId"]) {
-                if (name in next.body.dataset) document.body.dataset[name] = next.body.dataset[name];
+                if (name in dataset) document.body.dataset[name] = dataset[name];
                 else delete document.body.dataset[name];
             }
             document.querySelectorAll("link[data-master-style]").forEach(link => link.remove());
-            const styles = [...next.querySelectorAll("link[data-master-style]")];
             const ready = styles.map(link => new Promise((resolve, reject) => {
                 link.onload = resolve;
                 link.onerror = reject;
