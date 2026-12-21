@@ -80,15 +80,15 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         if (available.every(k=>hiddenColumns.has(k))) hiddenColumns.delete("label");
         const fields=available.filter(k=>!hiddenColumns.has(k));
         if (!fields.includes(sortField)) sortField="";
-        const count=available.length-fields.length, badge=columnButton.querySelector("span");
-        badge.hidden=!count;
-        badge.textContent=count?String(count):"";
+        const allVisible=fields.length===available.length, badge=columnButton.querySelector("span");
+        badge.hidden=allVisible;
+        badge.textContent=allVisible?"":fields.length+"/"+available.length;
         if (columnPicker.matches(":popover-open")) {
             for (const box of columnPicker.querySelectorAll("input")) {
-                box.checked=hiddenColumns.has(box.value);
-                box.disabled=!box.checked && fields.length===1;
+                box.checked=fields.includes(box.value);
+                box.disabled=box.checked && fields.length===1;
             }
-            find("[data-fr=show-all]").disabled=!count;
+            find("[data-fr=show-all]").disabled=allVisible;
         }
         list.style.setProperty("--fr-columns",fields.map(k=>`var(--fr-col-${k})`).join(" "));
         return fields;
@@ -109,8 +109,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     },{signal});
     columnPicker.addEventListener("change",event=>{
         const box=event.target;
-        if (box.checked) hiddenColumns.add(box.value);
-        else hiddenColumns.delete(box.value);
+        if (box.checked) hiddenColumns.delete(box.value);
+        else hiddenColumns.add(box.value);
         saveColumns();
     },{signal});
     function ordered(items) {

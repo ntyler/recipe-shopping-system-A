@@ -54,7 +54,7 @@ const {screens}=JSON.parse(fs.readFileSync(0,"utf8"));
         assert.equal(await root.locator('.fr-head [data-field=independent],.fr-row [data-inline=independent]').count(),0);
         await root.locator('[data-fr=columns]').click();
         const columnPicker=root.locator("#frColumnPicker");
-        await columnPicker.getByLabel("Owner",{exact:true}).check();
+        await columnPicker.getByLabel("Owner",{exact:true}).uncheck();
         assert.equal(await columnPicker.getByLabel("Profile behavior").count(),0);
         assert.ok(await root.locator(".fr-row .fr-owner").first().isHidden());
         await columnPicker.getByRole("button",{name:"Show all"}).click();
