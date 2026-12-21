@@ -78,7 +78,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
                 ${pending?"disabled":""}>${typeOptions(r.key)}</select>
             <button type="button" class="fr-owner" data-assign aria-expanded="false" aria-controls="fdProfileChoices"
                 aria-label="Dietary profiles for ${name}" aria-describedby="fr-profiles-${r.id}">
-                <span id="fr-profiles-${r.id}">${esc(profiles || "Unassigned")}</span>${arrow}</button>`;
+                <span id="fr-profiles-${r.id}">${esc(profiles || "Unassigned")}</span></button>`;
     }
     function markup(r) {
         const hint=needsIndependent(r)?"Choosing Active will run this rule independently because its profiles are disabled.":

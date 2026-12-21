@@ -154,11 +154,15 @@
         line-height: 1.4;
         scroll-margin-block: calc(var(--fd-draft-height,0px) + 12px) 60px;
     }
-    & .fr-row select[data-inline] { display: block; cursor: pointer; font-size: 13px; }
+    & .fr-row select[data-inline] {
+        display: block;
+        appearance: none;
+        background-image: none;
+        cursor: pointer;
+        font-size: 13px;
+    }
     & .fr-row select.fr-when:has([value=active]:checked) { color: var(--fr-accent); }
     & .fr-row select option { background: var(--app-surface); color: var(--app-text); }
-    & .fr-row button.fr-owner { justify-content: space-between; }
-    & .fr-owner svg { flex: none; transform: rotate(90deg); color: var(--app-muted); }
     & .fr-food textarea[data-inline] {
         display: block;
         field-sizing: content;
