@@ -114,14 +114,30 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
     // of its food recommendations. Only the current published foods carry proof.
     const sourceLabels={verified:"Verified",partial:"Partially verified",none:"Unverified",
         error:"Verification error",loading:"Checking sources…"};
+    // Match the master library's food tooltip. Foods with the same guidance
+    // can share a single explanation and source within this condition.
+    function foodTooltip(foods,status) {
+        const groups=new Map();
+        for (const rec of foods) {
+            const key=JSON.stringify([rec.type,rec.explanation,rec.url]);
+            if (!groups.has(key)) groups.set(key,{rec,foods:[],terms:new Set()});
+            const group=groups.get(key);
+            group.foods.push(rec.name);
+            for (const term of rec.terms) group.terms.add(term);
+        }
+        return [...groups.values()].map(({rec,foods,terms})=>[
+            type(rec.type)+" · "+foods.join(", "),status,[...terms].join(", "),rec.explanation,rec.url
+        ].filter(Boolean).join("\n")).join("\n\n") || status;
+    }
     function sources(r,c) {
         const linked=facts(r).related.find(item=>item.c.id===c.id);
         const row=linked?linked.row:library.get(c.master_id || c.id);
         const l=linked?.l, match=l?.match, ai=l?.source==="ai" || match?.method==="ai";
-        const references=new Map(), explanations=new Set(), covered=new Set();
+        const references=new Map(), explanations=new Set(), covered=new Set(), citedFoods=[];
         function result(state) {
             const label=ai?"AI suggestion · Unverified by sources":sourceLabels[state];
-            return {state,label,ai,references:[...references.values()],explanations:[...explanations],covered};
+            const tooltip=foodTooltip(citedFoods,state==="verified"?"Food and type verified":label);
+            return {state,label,ai,tooltip,references:[...references.values()],explanations:[...explanations],covered};
         }
         if (healthView.hidden || c.archived) return result("none");
         if (!ready) return result(catalogFailed?"error":"loading");
@@ -160,6 +176,7 @@ function createConditionInsights({draft,library,choices,titles,signal,root,healt
             let cited=false;
             for (const ref of meta.citations || []) if (collect(ref,meta.reviewed)) cited=true;
             if (!cited) continue;
+            citedFoods.push(rec);
             if (rec.explanation) explanations.add(rec.explanation);
             for (const term of matched) covered.add(term);
         }

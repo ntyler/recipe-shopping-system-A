@@ -55,7 +55,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const preview=note?`<span class="fr-reason-text">${esc(note)}</span>`:"";
         if (f.linked) return r.conditions.map(c=>{
             const info=insights.sources(r,c);
-            const name=`<span class="fr-linked">${esc(c.name)}${c.archived?" (archived)":""}</span>`;
+            const name=`<span class="fr-linked" title="${attr(info.tooltip)}">${esc(c.name)}${c.archived?" (archived)":""}</span>`;
             return `<div class="fr-source-pair">${edit(name+(r.conditions.length===1?preview:""))}${book(c,info,false)}
                 <small data-source-label>${esc(info.label)}</small></div>`;
         }).join("")+(note && r.conditions.length>1?edit(preview):"")+
@@ -166,11 +166,12 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         if (!busy) close();
     },{signal});
     const option=(id,text,on)=>`<option value="${attr(id)}" ${on?"selected":""}>${esc(text)}</option>`;
-    const pill=(key,label)=>`<button type="button" data-reason-choice="${attr(key)}">${esc(label)}</button>`;
+    const pill=(key,label,tip)=>`<button type="button" data-reason-choice="${attr(key)}"${tip?` title="${attr(tip)}"`:""}>${esc(label)}</button>`;
     function conditionPill(id) {
-        const c=editor.targets.get(id), choice=pill(id,c.name);
-        if (!editor.r || people?.combined) return choice;
-        return `<span class="fr-source-pair">${choice}${book(c,insights.sources(editor.r,c),true)}</span>`;
+        const c=editor.targets.get(id);
+        if (!editor.r || people?.combined) return pill(id,c.name);
+        const info=insights.sources(editor.r,c);
+        return `<span class="fr-source-pair">${pill(id,c.name,editor.popup && info.tooltip)}${book(c,info,true)}</span>`;
     }
     function reasons(r) {
         const state=draft.state(), picks=r?suggestions(r):[];
@@ -342,6 +343,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             b.dataset.sourceState=info.state;
             b.title=bookLabel(c,info);
             b.setAttribute("aria-label",b.title);
+            const name=b.parentElement.querySelector(".fr-linked,[data-reason-choice][title]");
+            if (name) name.title=info.tooltip;
             const label=b.parentElement.querySelector("[data-source-label]");
             if (label) label.textContent=info.label;
         }
