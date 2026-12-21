@@ -32,6 +32,32 @@ const base = process.argv[2];
     const more = nav.getByRole("button", {name: "More"});
     const picker = nav.getByRole("combobox", {name: "Master data library"});
     const active = nav.locator("a[aria-current=page]");
+    const returnToSettings = async (link, hash, section) => {
+        // Inspect the first render even when the main bundle would normally be cached.
+        let resume;
+        const paused = new Promise(resolve => { resume = resolve; });
+        await page.route(/\/static\/js\/app\.js(?:\?|$)/, async route => {
+            await paused;
+            await route.continue();
+        }, {times: 1});
+        try {
+            await link.click({noWaitAfter: true});
+            await page.waitForURL(base + "/#" + hash, {waitUntil: "commit"});
+            await page.locator('script[src*="/static/js/app.js"]').waitFor({state: "attached"});
+            await shot("return-" + section);
+            assert.ok(await page.locator("[data-app-home-header]").isHidden());
+            assert.ok(await page.locator("[data-app-home-dashboard]").isHidden());
+            assert.equal(await page.locator('[data-app-sidebar] [aria-current="page"]').getAttribute("aria-label"), "Settings");
+            assert.ok(await page.locator(`[data-settings-panel="${section}"]`).isVisible());
+            assert.equal(await page.locator('[data-settings-nav-button][aria-current="page"]').getAttribute("data-settings-section"), section);
+        } finally {
+            resume();
+        }
+        await page.waitForLoadState();
+        await page.locator(`[data-settings-panel="${section}"]`).waitFor();
+        assert.ok(await page.locator("[data-app-home-dashboard]").isHidden());
+        assert.equal(await page.title(), "Shopping List");
+    };
     const testPage = async (path, title) => {
         await page.waitForURL(base + "/admin/master-data/" + path);
         await page.waitForFunction(value => document.title === value &&
@@ -78,8 +104,7 @@ const base = process.argv[2];
         await page.goForward();
         await testPage("equipment", "Equipment");
         assert.ok(await page.evaluate(() => window.originalSidebar === document.querySelector(".settings-workspace-nav")));
-        await page.locator("[data-master-return]").click();
-        await page.waitForURL(base + "/#rulesCard");
+        await returnToSettings(page.locator("[data-master-return]"), "rulesCard", "rules-automation");
         await page.locator('[data-settings-section="rules-automation"][aria-current=page]').waitFor();
         assert.equal(await entry.getAttribute("href"), "/admin/master-data/equipment");
         await entry.click();
@@ -191,6 +216,16 @@ const base = process.argv[2];
             await picker.selectOption({label: next});
         }
         await testPage("units","Units");
+        await menu.click();
+        await returnToSettings(page.locator('[data-settings-section="security"]'), "settingsSecurityPanel", "security");
+        await resize(1920);
+        await entry.click();
+        await testPage("units", "Units");
+        await returnToSettings(page.locator('[data-settings-section="display"]'), "settingsDisplayPanel", "display");
+        await page.locator('[data-app-sidebar] [data-app-nav-action="home"]').click();
+        await page.locator("[data-app-home-dashboard]").waitFor();
+        assert.ok(await page.locator("[data-settings-workspace]").isHidden());
+        await resize(360);
         await page.goto(base + "/admin/master-data/ingredients?search=Tomato");
         await testPage("ingredients?search=Tomato","Ingredient");
         await page.reload();

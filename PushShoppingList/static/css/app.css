@@ -32733,6 +32733,8 @@ img[data-deferred-src] {
     margin-bottom: 24px;
 }
 
+.resolving-workspace [data-app-home-header],
+.resolving-workspace [data-app-home-dashboard],
 .app-home-dashboard[hidden] {
     display: none !important;
 }

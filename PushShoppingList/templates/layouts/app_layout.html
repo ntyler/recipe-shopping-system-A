@@ -53,6 +53,9 @@
 
 {% block app_overlays %}{% endblock %}
 {% include "includes/app_mobile_navigation.html" %}
+{% if app_shell_mode == "spa" %}
+{% include "includes/settings_initial_view.html" %}
+{% endif %}
 {% endif %}
 
 {% if not (app_public_auth|default(false)) %}

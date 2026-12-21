@@ -8,8 +8,8 @@
     <a class="{{ classes }}" data-settings-section="{{ key }}" href="{{ url_for('main_bp.index', _anchor=target) }}">
     {% else %}
     <button type="button" class="{{ classes }}" data-settings-nav-button data-settings-section="{{ key }}"
-            aria-controls="{{ panel }}" {% if active %}aria-current="page"{% endif %}
-            onclick="return openSettingsSection('{{ key }}', { targetId: '{{ target }}' });">
+            data-settings-target="{{ target }}" aria-controls="{{ panel }}" {% if active %}aria-current="page"{% endif %}
+            onclick="return openSettingsSection(this.dataset.settingsSection, { targetId: this.dataset.settingsTarget });">
     {% endif %}
         {{ shell.svg_icon(icon) }}
         <span>{{ label }}</span>
