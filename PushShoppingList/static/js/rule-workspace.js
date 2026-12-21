@@ -90,7 +90,6 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         return `<div class="fr-food">
                 <button ${toggle} aria-label="Edit details for ${name}">${arrow}</button>
                 <div>${text("label","Food restriction")}${text("terms","Matching terms")}
-                    ${pending?'<small>Open details to edit and recheck evidence.</small>':""}
                     <small class="fd-warn" ${message?"":"hidden"}>${message}</small></div>
             </div>
             <select class="fr-type fr-tag" data-inline="key" data-category="${r.key}" aria-label="Rule type for ${name}"
