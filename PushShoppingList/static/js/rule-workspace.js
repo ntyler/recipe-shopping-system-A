@@ -8,7 +8,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     const storedKey="pantry.ruleLayout";
     const arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
     const plural=(n,label)=>n+" "+label+(n===1?"":"s");
-    let compact=true, tab="all", editor, busy=false;
+    let compact=true, tab="all", editor, sourceView, busy=false;
     try {compact=!!people?.combined || sessionStorage.getItem(storedKey)!=="table";} catch {}
     function layout(value) {
         close();
@@ -38,17 +38,32 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             a.label.localeCompare(b.label));
     }
     function reset() {tab="all";}
+    const bookIcon=`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14"/></svg>`;
+    const bookLabel=(c,info)=>"Show supporting evidence for "+c.name+" · "+info.label;
+    function book(c,info,inline) {
+        const label=attr(bookLabel(c,info));
+        return `<button type="button" class="fr-book" data-fr="source" data-condition="${attr(c.id)}"
+            data-source-state="${info.state}" title="${label}" aria-label="${label}"
+            ${inline?'aria-expanded="false"':'aria-haspopup="dialog"'}>${bookIcon}</button>`;
+    }
     function why(r) {
-        if (people?.combined) return "View sources";
+        const edit=content=>`<button type="button" data-fr="reason" class="fr-reason"
+            aria-describedby="fr-name-${r.id}" aria-haspopup="dialog">${content}</button>`;
+        if (people?.combined) return edit("View sources");
         const f=insights.facts(r), n=suggestions(r).length;
         const note=draft.state().notes[r.id];
         const preview=note?`<span class="fr-reason-text">${esc(note)}</span>`:"";
-        if (f.linked) return `<span class="fr-linked">${esc(r.conditions.map(c=>c.name+(c.archived?" (archived)":"")).join(", "))}</span>
-            ${preview}<small>${esc(insights.status(r))}</small>`;
-        if (f.preference) return "Personal preference"+preview;
-        if (note) return preview+(n?`<small class="fr-match">${plural(n,"suggestion")}</small>`:"");
-        if (f.action) return "No reason";
-        return n?`<span class="fr-match">${plural(n,"suggestion")}</span>`:"＋ Add reason";
+        if (f.linked) return r.conditions.map(c=>{
+            const info=insights.sources(r,c);
+            const name=`<span class="fr-linked">${esc(c.name)}${c.archived?" (archived)":""}</span>`;
+            return `<div class="fr-source-pair">${edit(name+(r.conditions.length===1?preview:""))}${book(c,info,false)}
+                <small data-source-label>${esc(info.label)}</small></div>`;
+        }).join("")+(note && r.conditions.length>1?edit(preview):"")+
+            (r.conflict.length || f.updates || f.attachable?`<small>${esc(insights.status(r))}</small>`:"");
+        if (f.preference) return edit("Personal preference"+preview);
+        if (note) return edit(preview+(n?`<small class="fr-match">${plural(n,"suggestion")}</small>`:""));
+        if (f.action) return edit("No reason");
+        return edit(n?`<span class="fr-match">${plural(n,"suggestion")}</span>`:"＋ Add reason");
     }
     const warning=r=>r.conflict.length?"Potential conflict":r.duplicate.length?"Possible duplicate":"";
     const needsIndependent=r=>!r.independent && !r.owners.some(p=>p.enabled);
@@ -91,7 +106,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             <div class="fr-cols fr-row${model().changes.has(r.id)?" fr-changed":""}">
                 ${ruleFields(r)}
                 ${people?.cell(r.id) || ""}
-                ${health.hidden?"":`<button type="button" data-fr="reason" class="fr-reason" aria-describedby="fr-name-${r.id}" aria-haspopup="dialog">${why(r)}</button>`}
+                ${health.hidden?"":`<div class="fr-reason-cell">${why(r)}</div>`}
                 ${people?.combined?'<span class="fr-when">Active</span>':`<select class="fr-when" data-inline="activation"
                     aria-label="Activation for ${attr(r.label || "New rule")}" title="${hint}" aria-description="${hint}">
                     ${option("active","Active",r.active)}${option("inactive","Inactive",!r.active)}</select>`}
@@ -99,6 +114,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         </section>`;
     }
     function draw(items) {
+        closeSources();
         close();
         const {rules,profiles}=model();
         if (health.hidden) tab="all";
@@ -123,6 +139,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         list.innerHTML=`<div class="fr-cols fr-head"><span>Food restriction</span><span>Rule type</span><span>${people?.combined?"Owner":"Dietary profile"}</span>
             ${people?"<span>Applies to</span>":""}${health.hidden?"":"<span>Reason</span>"}<span>Activation</span></div>`+
             (items.map(markup).join("") || `<div class="fd-empty">${empty}</div>`);
+        if (list.querySelector(".fr-book")) insights.loadDetails();
         find(".fr-range").textContent=items.length===rules.length
             ? plural(rules.length,"rule") : items.length+" of "+plural(rules.length,"rule");
     }
@@ -151,6 +168,11 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     },{signal});
     const option=(id,text,on)=>`<option value="${attr(id)}" ${on?"selected":""}>${esc(text)}</option>`;
     const pill=(key,label)=>`<button type="button" data-reason-choice="${attr(key)}">${esc(label)}</button>`;
+    function conditionPill(id) {
+        const c=editor.targets.get(id), choice=pill(id,c.name);
+        if (!editor.r || people?.combined) return choice;
+        return `<span class="fr-source-pair">${choice}${book(c,insights.sources(editor.r,c),true)}</span>`;
+    }
     function reasons(r) {
         const state=draft.state(), picks=r?suggestions(r):[];
         const saved=state.conditions.filter(c=>!c.archived || r?.conditions.some(linked=>linked.id===c.id));
@@ -165,7 +187,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         editor.action=action;
         return `<div class="fr-reasons"><strong>${picks.length?plural(picks.length,"possible link")+" for "+esc(r.terms.join(", ")):editor.popup?"Link a condition or choose a preference":"Reason for this rule"}</strong>
             ${picks.length?"<p>Choose only the conditions that apply to you.</p>":editor.popup?"":"<p>Optional. A reason explains this rule without changing which products match.</p>"}
-            <div class="fr-pills">${[...selected].map(id=>pill(id,editor.targets.get(id).name)).join("")}
+            <div class="fr-pills">${[...selected].map(conditionPill).join("")}
                 ${pill("preference","Personal preference")}${pill("dismiss","No reason")}</div>
             <label>Health condition<select data-fr-select>
                 <option value="">${all.length?"Choose a condition…":"No conditions available"}</option>
@@ -183,7 +205,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             ids.size?plural(ids.size,"condition")+" selected. Select a name again to unlink.":"";
     }
     function choose(id) {
-        const {form,ids,targets}=editor;
+        const {form,ids}=editor;
         if (!id) return;
         if (id==="preference" || id==="dismiss") {
             ids.clear();
@@ -194,7 +216,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             else {
                 ids.add(id);
                 if (![...form.querySelectorAll("[data-reason-choice]")].some(b=>b.dataset.reasonChoice===id))
-                    form.querySelector(".fr-pills").insertAdjacentHTML("afterbegin",pill(id,targets.get(id).name));
+                    form.querySelector(".fr-reasons .fr-pills").insertAdjacentHTML("afterbegin",conditionPill(id));
             }
         }
         updateReasons();
@@ -227,15 +249,104 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         editor.dirty=true;
         lock(true);
         for (const el of editor.form.querySelectorAll("[data-hc],[data-fr=library],[data-fr=delete]")) el.disabled=true;
+        lockSearch();
         editor.form.querySelector("[role=alert]").textContent="";
     }
+    function lockSearch() {
+        const search=editor.form.querySelector("[data-fr=find-source]");
+        if (search) {
+            search.disabled=true;
+            search.title="Apply your changes to the draft before searching for more evidence.";
+        }
+    }
+    function closeSources() {
+        if (!sourceView) return;
+        const {dialog,trigger}=sourceView;
+        sourceView=null;
+        dialog.close();
+        dialog.remove();
+        if (trigger.isConnected) trigger.focus({preventScroll:true});
+    }
+    signal.addEventListener("abort",closeSources,{once:true});
+    function showSources(trigger,r) {
+        if (health.hidden || people?.combined) return;
+        const id=trigger.dataset.condition;
+        if (editor?.form.contains(trigger)) {
+            const panel=editor.form.querySelector("[data-fr-proof]");
+            editor.book=trigger;
+            evidence();
+            panel.parentElement.open=true;
+            panel.querySelector("[data-fr=close-inline]").focus({preventScroll:true});
+            panel.parentElement.scrollIntoView({block:"nearest"});
+            return;
+        }
+        const c=r?.conditions.find(c=>c.id===id);
+        if (!c) return;
+        const dialog=document.createElement("dialog");
+        dialog.className="fr-source-dialog";
+        dialog.setAttribute("aria-labelledby","frSourceTitle");
+        dialog.innerHTML=`<header><div><h3 id="frSourceTitle">Supporting evidence</h3>
+            <p>${esc(r.label)}</p></div>
+            <button type="button" data-fr="close-source" aria-label="Close supporting evidence">×</button></header>
+            <div class="fr-source-body"></div>
+            <footer><button type="button" data-fr="close-source">Close</button></footer>`;
+        dialog.addEventListener("cancel",e=>{e.preventDefault();closeSources();});
+        sourceView={dialog,trigger,r,c};
+        root.append(dialog);
+        evidence();
+        dialog.showModal();
+        insights.loadDetails();
+    }
+    function closeInline(focus=true) {
+        const trigger=editor.book;
+        editor.book=null;
+        trigger.setAttribute("aria-expanded","false");
+        editor.form.querySelector("[data-fr-proof]").parentElement.open=false;
+        evidence();
+        if (focus) trigger.focus();
+    }
     function evidence() {
+        if (sourceView && !health.hidden) {
+            const {dialog,r,c}=sourceView;
+            dialog.querySelector(".fr-source-body").innerHTML=insights.sourceContent(c,insights.sources(r,c));
+        }
         if (!editor?.r || health.hidden) return;
         const panel=editor.form.querySelector("[data-fr-proof]");
-        if (panel) {
-            panel.innerHTML=insights.content(editor.r);
-            if (editor.dirty) for (const b of panel.querySelectorAll("button")) b.disabled=true;
+        if (!panel) return;
+        const {r,form,book:trigger,targets}=editor;
+        const summary=panel.parentElement.querySelector("summary");
+        const current=insights.facts(r);
+        for (const b of form.querySelectorAll(".fr-book")) b.setAttribute("aria-expanded",String(b===trigger));
+        panel.parentElement.hidden=!trigger && !current.related.length && !current.possible.length;
+        summary.textContent=trigger || current.linked?"Supporting evidence":"Why these matches?";
+        if (trigger) {
+            const c=targets.get(trigger.dataset.condition);
+            if (!panel.querySelector(".fr-source-body")) {
+                panel.innerHTML=`<button type="button" data-fr="close-inline" aria-label="Close supporting evidence">×</button>
+                    <div class="fr-source-body"></div>`;
+            }
+            panel.querySelector(".fr-source-body").innerHTML=insights.sourceContent(c,insights.sources(r,c));
+        } else panel.innerHTML=panel.parentElement.hidden?"":insights.content(r);
+        if (editor.dirty) {
+            for (const b of panel.querySelectorAll("[data-hc]")) b.disabled=true;
+            lockSearch();
         }
+    }
+    function refreshSources() {
+        if (health.hidden || !compact || people?.combined) return;
+        for (const b of root.querySelectorAll(".fr-book")) {
+            const inline=editor?.form.contains(b);
+            const r=inline?editor.r:model().byId.get(b.closest("[data-fr-id]").dataset.frId);
+            const c=inline?editor.targets.get(b.dataset.condition):r?.conditions.find(item=>item.id===b.dataset.condition);
+            if (!c) continue;
+            const info=insights.sources(r,c);
+            b.dataset.sourceState=info.state;
+            b.title=bookLabel(c,info);
+            b.setAttribute("aria-label",b.title);
+            const label=b.parentElement.querySelector("[data-source-label]");
+            if (label) label.textContent=info.label;
+        }
+        evidence();
     }
     function open(r,trigger) {
         const previous=editor;
@@ -263,8 +374,9 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             ${health.hidden?"":'<button type="button" data-fr="library" aria-haspopup="dialog">From a condition</button>'}</div>`:""}
             ${adding?fields(r):""}
             ${health.hidden?"":reasons(r)}
-            ${info && (info.related.length || info.possible.length)?`<details><summary>${info.linked?"Supporting evidence":"Why these matches?"}</summary>
-            <div data-fr-proof></div></details>`:""}
+            ${info?`<details><summary>Supporting evidence</summary>
+            <div data-fr-proof></div></details>
+            <p class="fr-recheck-note" role="status">Apply the edits to your draft to recheck sources.</p>`:""}
             ${adding||popup?"":`<details ${health.hidden||needsInput?"open":""} data-fr-fields>
                 <summary>Edit rule &amp; matching terms</summary>${fields(r)}</details>`}
             <p role="alert"></p>
@@ -282,14 +394,33 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             trigger.setAttribute("aria-expanded","true");
         }
         if (!health.hidden) {updateReasons(); evidence(); if (info) insights.loadDetails();}
+        const proof=form.querySelector("[data-fr-proof]")?.parentElement;
+        if (proof) proof.ontoggle=()=>{
+            if (!proof.open && editor?.form===form && editor.book) closeInline(false);
+        };
         if (!popup) impact();
-        form.oninput=()=>{dirty();if (!popup) impact();};
+        form.oninput=()=>{
+            dirty();
+            if (popup) return;
+            impact();
+            // The full editor can change the rule while an old passage is visible.
+            if (proof) {
+                const before=editor.state.entries[r.id];
+                const changed=["label","terms","key"].some(k=>form.elements[k].value.trim()!==before[k]);
+                if (changed && editor.book) closeInline(false);
+                form.classList.toggle("fr-recheck",changed);
+            }
+        };
         form.onchange=e=>{
             if (e.target.matches("[data-fr-select]")) {choose(e.target.value);e.target.value="";}
         };
         form.onsubmit=e=>{e.preventDefault();apply();};
         form.onkeydown=e=>{
-            if (e.key==="Escape" && !busy) {e.preventDefault();close();trigger.focus();}
+            if (e.key==="Escape" && !busy) {
+                e.preventDefault();
+                if (editor.book) return closeInline();
+                close();trigger.focus();
+            }
         };
         if (popup) return form.elements.note.focus({preventScroll:true});
         if (adding || health.hidden || needsInput) form.elements.label.focus();
@@ -429,7 +560,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             labelFor(".fr-owner","Dietary profiles");
             labelFor(".fr-when","Activation");
         }
-        const reason=record.querySelector(".fr-reason");
+        const reason=record.querySelector(".fr-reason-cell");
         if (reason) reason.innerHTML=why(r);
         for (const flag of list.querySelectorAll(".fr-food .fd-warn")) {
             const message=warning(byId.get(flag.closest("[data-fr-id]").dataset.frId));
@@ -441,16 +572,22 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     },{signal});
     root.addEventListener("rule-catalog-ready",()=>{
         if (!compact || !model().rules) return;
+        if (sourceView || editor?.book || editor?.dirty) {
+            refreshSources();
+            insights.loadDetails();
+            return;
+        }
         if (!editor && (find(".fd-assign:popover-open") || list.contains(document.activeElement) && document.activeElement.matches("[data-inline]"))) {
-            for (const button of list.querySelectorAll(".fr-reason"))
+            for (const button of list.querySelectorAll(".fr-reason-cell"))
                 button.innerHTML=why(model().byId.get(button.closest("[data-fr-id]").dataset.frId));
+            if (list.querySelector(".fr-book")) insights.loadDetails();
         } else if (!editor) render();
         else if (!editor.dirty && !health.hidden) {
             const r=editor.r, trigger=editor.trigger;
             close();open(r,trigger);
         }
     },{signal});
-    root.addEventListener("rule-evidence-ready",evidence,{signal});
+    root.addEventListener("rule-evidence-ready",refreshSources,{signal});
     root.addEventListener("click",event=>{
         const b=event.target.closest("button");
         if (!b || busy) return;
@@ -459,6 +596,16 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const id=b.closest("[data-fr-id]")?.dataset.frId;
         const r=model().byId.get(id);
         if (!action) return;
+        if (action==="source") return showSources(b,r);
+        if (action==="close-source") return closeSources();
+        if (action==="close-inline") return closeInline();
+        if (action==="find-source" && !health.hidden && !people?.combined) {
+            const target=sourceView?.r || editor?.r;
+            if (!target || editor?.dirty) return;
+            closeSources();
+            close();
+            return health.autoLink(target.id,null,"find-evidence");
+        }
         if (people?.combined && ["open","reason"].includes(action)) return people.inspect(id);
         if (action==="open" || action==="reason" || action==="new") return open(r,b);
         if (action==="cancel" || action==="close-reason") {const target=editor.trigger;close();return target.focus({preventScroll:true});}

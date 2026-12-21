@@ -177,6 +177,42 @@ def test_compact_rule_workspace(client, rules_app, recommendations, fake):
     assert not fake
 
 
+def test_rule_evidence_books(client, rules_app, recommendations, fake, monkeypatch):
+    # The same food has different excerpts for two conditions. The first also
+    # has a separate guidance article. No general condition reference qualifies.
+    rec = recommendations["hc009"][1]
+    other = dict(rec, url="https://medlineplus.gov/second.html")
+    recommendations["hc002"].append(other)
+    def proof(url, pid, text):
+        return dict(url=url, publisher="Fixture", title="Sample " + pid,
+                    citations=[dict(pid=pid, text=text)])
+    first = proof(rec["url"], "P001", "First article excerpt.")
+    first["guidance"] = proof("https://medlineplus.gov/guidance.html", "P002", "Separate guidance.")
+    second = proof(other["url"], "P003", "Second condition only.")
+    monkeypatch.setattr(research.foods, "catalog", lambda *args: dict(links={
+        cid: [dict(id=rec["food_id"], status=research.foods.VERIFIED, last_reviewed="2026-01-02", proof=item)]
+        for cid, item in [("hc009", first), ("hc002", second)]
+    }))
+    body = draft(client)
+    citric, nitrate, nitrite = [row["id"] for row in body["dietary"]["rows"]["avoid"]]
+    def condition(cid, name, item):
+        return dict(id=cid[-1]*32, master_id=cid, kind="Medical condition", name=name, archived=False,
+                    links=[dict(rule_id=citric, source="guidance", confirmed=True, library=item)])
+    a = condition("hc009", "First condition", rec)
+    b = condition("hc002", "Second condition", other)
+    a["links"].extend([dict(rule_id=nitrate, source="ai", confirmed=True),
+                       dict(rule_id=nitrite, source="manual", confirmed=True)])
+    body["dietary"]["conditions"] = [a, b]
+    body["approvals"] = dict(conditions=[a["id"], b["id"]])
+    assert save(client, body).status_code == 200
+    before = draft(client)
+    script = Path(__file__).with_name("browser") / "rule_evidence.cjs"
+    assert run_browser(rules_app, script.read_text(encoding="utf8"), {}) == {"errors": []}
+    assert draft(client) == before and not fake
+    sign_in(client, "user-b")
+    assert not draft(client)["dietary"].get("conditions")
+
+
 def test_rule_completion_browser(client, rules_app, recommendations, fake):
     script = Path(__file__).with_name("browser") / "condition_completion.cjs"
     result = run_browser(rules_app, script.read_text(encoding="utf8"), {"screens": os.getenv("RULES_QA")})
