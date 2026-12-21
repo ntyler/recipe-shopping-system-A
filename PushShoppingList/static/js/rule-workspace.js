@@ -130,12 +130,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     const needsIndependent=r=>!r.independent && !r.owners.some(p=>p.enabled);
     const pendingEvidence=(state,id)=>state.conditions.some(c=>c.links.some(l=>l.rule_id===id && l.ticket));
     const typeOptions=key=>Object.entries(titles).map(([id,name])=>option(id,name,id===key)).join("");
-    const termLimit=2, expandedTerms=new Set();
-    let termSearch="";
     function termTags(r,readonly) {
-        const expanded=expandedTerms.has(r.id);
-        const shown=expanded?r.terms:r.terms.slice(0,termLimit);
-        const tags=shown.map((term,i)=>{
+        const tags=r.terms.map((term,i)=>{
             const text=esc(term), name=attr(term);
             return `<span class="fr-term" title="${titles[r.key]} · ${name}">
                 ${readonly?`<span class="fr-term-name">${text}</span>`:`
@@ -144,10 +140,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
                     <button type="button" data-fr="term-remove" data-index="${i}" aria-label="Remove matching term ${name}"
                         title="Remove matching term">×</button>`}</span>`;
         }).join("");
-        const extra=r.terms.length-termLimit;
         return `<div class="fr-term-list" data-type="${r.key}">${tags}
-            ${extra>0?`<button type="button" data-fr="term-more" aria-expanded="${expanded}"
-                title="${attr(r.terms.join(", "))}">${expanded?"Less":"+"+extra+" more"}</button>`:""}
             ${readonly?"":`<button type="button" data-fr="term-add" aria-label="Add matching term" title="Add matching term"
                 aria-haspopup="dialog">+${tags?"":" Add term"}</button>`}</div>`;
     }
@@ -198,15 +191,6 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         closeSources();
         close();
         const {rules,profiles}=model();
-        const query=filters.search.trim().toLowerCase().replaceAll("’","'");
-        if (termSearch!==query) {
-            termSearch=query;
-            expandedTerms.clear();
-            if (query) for (const r of rules) {
-                if (r.terms.slice(termLimit).some(t=>t.toLowerCase().replaceAll("’","'").includes(query)))
-                    expandedTerms.add(r.id);
-            }
-        }
         if (health.hidden) tab="all";
         if (health.hidden && sortField==="reason") sortField="";
         const active=rules.filter(r=>r.active).length, profileCount=plural(profiles.length,"dietary profile");
@@ -630,23 +614,12 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         }
     }
     function changeTerm(button,r) {
-        if (editor?.dirty) return;
+        if (editor?.dirty || people?.combined || pendingEvidence(draft.state(),r.id)) return;
         const cell=button.closest(".fr-match-terms"), action=button.dataset.fr;
-        const readonly=people?.combined || pendingEvidence(draft.state(),r.id);
-        if (action==="term-more") {
-            if (expandedTerms.has(r.id)) expandedTerms.delete(r.id);
-            else expandedTerms.add(r.id);
-            cell.innerHTML=termTags(r,readonly);
-            cell.querySelector("[data-fr=term-more]").focus({preventScroll:true});
-            return;
-        }
-        if (readonly) return;
         close();
         const adding=action==="term-add", index=adding?r.terms.length:Number(button.dataset.index);
         function commit(terms) {
             draft.edit(r.id,{terms:terms.join(", ")});
-            if (terms.length<=termLimit) expandedTerms.delete(r.id);
-            else if (action!=="term-remove") expandedTerms.add(r.id);
             const current=refreshInline(cell.closest("[data-fr-id]"));
             cell.innerHTML=termTags(current,false);
             const next=cell.querySelector(`[data-fr="term-edit"][data-index="${index}"]`);

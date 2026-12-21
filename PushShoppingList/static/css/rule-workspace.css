@@ -286,7 +286,6 @@
         font-size: 1rem;
     }
     & .fr-row .fr-term-list [data-fr=term-remove]:hover { color: var(--app-danger); }
-    & .fr-row .fr-term-list [data-fr=term-more] { color: var(--fr-accent); padding-inline: 3px; }
     & .fr-row .fr-term-list [data-fr=term-add]:only-child { color: var(--app-danger); font-size: inherit; }
     & .fr-term-editor label { display: grid; gap: 8px; font-size: var(--fr-text); font-weight: 600; }
     & .fr-term-editor textarea {
