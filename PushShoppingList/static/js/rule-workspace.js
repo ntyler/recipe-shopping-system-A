@@ -3,10 +3,11 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     const find=q=>root.querySelector(q), esc=escapeHtml, attr=escapeAttribute;
     const {library,choices,insights}=health;
     const tabs=find(".fr-tabs"), add=find("#frNew");
-    const reasonDialog=find(".fr-reason-dialog");
+    const ruleDialog=find(".fr-reason-dialog");
     const input=find("[data-filter=search]");
     const storedKey="pantry.ruleLayout";
-    const arrow='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+    const ruleIcon=people?.combined?'<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>':
+        '<path d="m15 5 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z"/>';
     const plural=(n,label)=>n+" "+label+(n===1?"":"s");
     let compact=true, tab="all", editor, sourceView, busy=false;
     try {compact=!!people?.combined || sessionStorage.getItem(storedKey)!=="table";} catch {}
@@ -89,10 +90,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             }
             find("[data-fr=show-all]").disabled=!count;
         }
-        // Keep the disclosure button accessible even when the rule name is hidden.
-        const tracks=fields.map(k=>`var(--fr-col-${k})`);
-        if (hiddenColumns.has("label")) tracks.unshift("20px");
-        list.style.setProperty("--fr-columns",tracks.join(" "));
+        list.style.setProperty("--fr-columns",fields.map(k=>`var(--fr-col-${k})`).join(" "));
         return fields;
     }
     function saveColumns() {
@@ -135,7 +133,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         }).join("");
         const options=fields.map(k=>option(k,columns[k][0]+" ↑",sortField===k && ascending)+
             option("-"+k,columns[k][0]+" ↓",sortField===k && !ascending)).join("");
-        return `<div class="fr-cols fr-head" role="group" aria-label="Sort rules by">${hiddenColumns.has("label")?'<span aria-hidden="true"></span>':""}${buttons}</div>
+        return `<div class="fr-cols fr-head" role="group" aria-label="Sort rules by">${buttons}</div>
             <select class="fr-sort-menu" aria-label="Sort rules by"><option value="">Sort by · Default order</option>${options}</select>`;
     }
     function sortBy(field,asc,control) {
@@ -201,15 +199,13 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     const hiddenField=key=>hiddenColumns.has(key)?"hidden":"";
     function ruleFields(r) {
         const label=r.label || "New rule", name=attr(label), message=warning(r);
-        const toggle=`type="button" class="fr-name" id="fr-name-${r.id}" data-fr="open" aria-expanded="false"
-            ${hiddenColumns.has("label")?`title="${name}"`:""}`;
         // Unsaved evidence must go through the detail form's revalidation step.
         const pending=people?.combined || pendingEvidence(draft.state(),r.id);
         const terms=`<div class="fr-match-terms" ${hiddenField("terms")} id="fr-terms-${r.id}" role="group" aria-label="Matching terms for ${name}">
             ${termTags(r,pending)}</div>`;
         if (people?.combined) {
-            return `<button ${toggle} aria-label="${name}" ${hiddenColumns.has("terms")?"":`aria-describedby="fr-terms-${r.id}"`}>${arrow}<span ${hiddenField("label")}>${esc(label)}
-                ${message?`<small class="fd-warn">${message}</small>`:""}</span></button>
+            return `<button type="button" class="fr-food" data-fr="inspect" ${hiddenField("label")} aria-haspopup="dialog">
+                ${esc(label)}${message?`<small class="fd-warn">${message}</small>`:""}</button>
                 ${terms}
                 <div class="fr-type" ${hiddenField("key")}><span class="fr-tag" data-category="${r.key}">${titles[r.key]}</span></div>
                 <span class="fr-owner" ${hiddenField("profile")}>${esc(people.owners(r.id))}</span>`;
@@ -217,12 +213,11 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const entry=draft.state().entries[r.id];
         const behaviorHint=!r.owners.length?"Assign a dietary profile first to use With profile.":
             "Independent ignores dietary profile status. With profile requires at least one enabled dietary profile.";
-        return `<div class="fr-food">
-                <button ${toggle} aria-label="Edit details for ${name}">${arrow}</button>
-                <div ${hiddenField("label")}><textarea rows="1" required autocomplete="off" data-inline="label"
+        return `<div class="fr-food" ${hiddenField("label")}>
+                <textarea rows="1" required autocomplete="off" data-inline="label"
                     aria-label="Food restriction for ${name}" placeholder="Food restriction" ${pending?"readonly":""}
                     aria-invalid="${!r.label.trim()}">${esc(entry.label)}</textarea>
-                    <small class="fd-warn" ${message?"":"hidden"}>${message}</small></div>
+                <small class="fd-warn" ${message?"":"hidden"}>${message}</small>
             </div>
             ${terms}
             <select class="fr-type fr-tag" ${hiddenField("key")} data-inline="key" data-category="${r.key}" aria-label="Rule type for ${name}"
@@ -236,6 +231,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
                 <span id="fr-profiles-${r.id}">${esc(profileText(r))}</span></button>`;
     }
     function markup(r) {
+        const action=people?.combined?"View rule":"Edit rule";
         const hint=needsIndependent(r)?"Choosing Active will run this rule independently because its profiles are disabled.":
             "Inactive pauses this rule without removing its assignments.";
         return `<section class="fr-record" data-fr-id="${r.id}">
@@ -246,6 +242,10 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
                 ${hiddenColumns.has("activation")?"":people?.combined?'<span class="fr-when">Active</span>':`<select class="fr-when" data-inline="activation"
                     aria-label="Activation for ${attr(r.label || "New rule")}" title="${hint}" aria-description="${hint}">
                     ${option("active","Active",r.active)}${option("inactive","Inactive",!r.active)}</select>`}
+                <button type="button" data-fr="edit-rule" id="fr-name-${r.id}" aria-haspopup="dialog"
+                    aria-label="${action} ${attr(r.label || "New rule")}" title="${action}">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">${ruleIcon}</svg>
+                </button>
             </div>
         </section>`;
     }
@@ -278,7 +278,6 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             {possible:"No suggestions to review.",linked:"No conditions linked. Choose Add reason on a rule to link one.",
             preference:"No personal preferences selected. Choose Add reason to set one.",all:"Choose Add rule to get started."}[tab];
         const fields=visibleColumns();
-        list.classList.toggle("fr-no-label",hiddenColumns.has("label"));
         list.innerHTML=sortHeader(fields)+(ordered(items).map(markup).join("") || `<div class="fd-empty">${empty}</div>`);
         if (list.querySelector(".fr-book")) insights.loadDetails();
         find(".fr-range").textContent=items.length===rules.length
@@ -286,7 +285,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     }
     function reveal(id,key) {
         const record=list.querySelector(`[data-fr-id="${id}"]`);
-        const row=(!hiddenColumns.has(key) && record?.querySelector(key==="profile"?"[data-assign]":`[data-inline="${key}"]`)) || record?.querySelector(".fr-name");
+        const row=(!hiddenColumns.has(key) && record?.querySelector(key==="profile"?"[data-assign]":`[data-inline="${key}"]`)) || record?.querySelector("[data-fr=edit-rule]");
         row?.focus({preventScroll:true});
         row?.scrollIntoView({block:"nearest"});
     }
@@ -297,13 +296,13 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     function close() {
         if (!editor) return;
         lock(false);
-        if (editor.popup) reasonDialog.close();
+        if (ruleDialog.open) ruleDialog.close();
         editor.form.remove();
         add.hidden=true;
         for (const b of root.querySelectorAll("[data-fr][aria-expanded=true]")) b.setAttribute("aria-expanded","false");
         editor=null;
     }
-    reasonDialog.addEventListener("cancel",event=>{
+    ruleDialog.addEventListener("cancel",event=>{
         event.preventDefault();
         if (!busy) close();
     },{signal});
@@ -313,7 +312,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         const c=editor.targets.get(id);
         if (!editor.r || people?.combined) return pill(id,c.name);
         const info=insights.sources(editor.r,c);
-        return `<span class="fr-source-pair">${pill(id,c.name,editor.popup && info.tooltip)}${book(c,info,true)}</span>`;
+        return `<span class="fr-source-pair">${pill(id,c.name,editor.reasonOnly && info.tooltip)}${book(c,info,true)}</span>`;
     }
     function reasons(r) {
         const state=draft.state(), picks=r?suggestions(r):[];
@@ -327,13 +326,13 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         editor.targets=new Map(all.map(c=>[c.id,c]));
         editor.ids=ids;
         editor.action=action;
-        return `<div class="fr-reasons"><strong>${picks.length?plural(picks.length,"possible link")+" for "+esc(r.terms.join(", ")):editor.popup?"Link a condition or choose a preference":"Reason for this rule"}</strong>
-            ${picks.length?"<p>Choose only the conditions that apply to you.</p>":editor.popup?"":"<p>Optional. A reason explains this rule without changing which products match.</p>"}
+        return `<div class="fr-reasons"><strong>${picks.length?plural(picks.length,"possible link")+" for "+esc(r.terms.join(", ")):editor.reasonOnly?"Link a condition or choose a preference":"Reason for this rule"}</strong>
+            ${picks.length?"<p>Choose only the conditions that apply to you.</p>":editor.reasonOnly?"":"<p>Optional. A reason explains this rule without changing which products match.</p>"}
             <div class="fr-pills">${[...selected].map(conditionPill).join("")}
                 ${pill("preference","Personal preference")}${pill("dismiss","No reason")}</div>
             <div class="fr-condition-heading">
                 <label for="frReasonCondition">Health condition</label>
-                ${editor.popup && health.canManageConditions ? `<a href="/admin/master-data/health-conditions"
+                ${editor.reasonOnly && health.canManageConditions ? `<a href="/admin/master-data/health-conditions"
                     target="_blank" rel="noopener noreferrer" title="Open the Health Conditions Master Library in a new tab">
                     Manage profile <span aria-hidden="true">↗</span></a>` : ""}
             </div>
@@ -506,52 +505,48 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         form.className="fr-edit";
         form.autocomplete="off";
         form.noValidate=true;
-        const popup=trigger.dataset.fr==="reason";
-        editor={r,trigger,form,state:draft.state(),dirty:false,popup};
+        const reasonOnly=trigger.dataset.fr==="reason";
+        editor={r,trigger,form,state:draft.state(),dirty:false,reasonOnly};
         const adding=!r;
         const info=!adding && !health.hidden?insights.facts(r):null;
-        const needsInput=r && (!r.label.trim() || !r.terms.length);
-        form.innerHTML=`${popup?`<header class="fr-actions">
-                <h3 id="frReasonTitle"><small>Rule reason</small>${esc(r.label || "New rule")}</h3>
-                <button type="button" data-fr="close-reason" aria-label="Close reason editor">×</button>
-            </header>
-            <label class="fr-note-field">Private reason (optional)
+        form.innerHTML=`${adding?`<div class="fr-pills"><strong>Add a rule</strong>
+                ${health.hidden?"":'<button type="button" data-fr="library" aria-haspopup="dialog">From a condition</button>'}</div>`:
+            `<header class="fr-actions">
+                <h3 id="frReasonTitle">${reasonOnly?`<small>Rule reason</small>${esc(r.label || "New rule")}`:"Edit rule"}</h3>
+                <button type="button" data-fr="close-reason" aria-label="Close ${reasonOnly?"reason":"rule"} editor">×</button>
+            </header>`}
+            ${reasonOnly?`<label class="fr-note-field">Private reason (optional)
                 <textarea name="note" rows="2" maxlength="240" placeholder="Why do you use this rule?"
                     aria-describedby="frReasonHelp">${esc(editor.state.notes[r.id] || "")}</textarea>
             </label>
-            <p id="frReasonHelp">This note stays private and doesn’t affect product matching.</p>`:""}
-            ${adding?`<div class="fr-pills"><strong>Add a rule</strong>
-            ${health.hidden?"":'<button type="button" data-fr="library" aria-haspopup="dialog">From a condition</button>'}</div>`:""}
-            ${adding?fields(r):""}
+            <p id="frReasonHelp">This note stays private and doesn’t affect product matching.</p>`:fields(r)}
             ${health.hidden?"":reasons(r)}
             ${info?`<details><summary>Supporting evidence</summary>
             <div data-fr-proof></div></details>
             <p class="fr-recheck-note" role="status">Apply the edits to your draft to recheck sources.</p>`:""}
-            ${adding||popup?"":`<details ${health.hidden||needsInput?"open":""} data-fr-fields>
-                <summary>Edit rule &amp; matching terms</summary>${fields(r)}</details>`}
             <p role="alert"></p>
             <div class="fr-actions">
-                ${adding||popup?"":'<button type="button" data-fr="delete">Remove rule</button>'}
+                ${adding||reasonOnly?"":'<button type="button" data-fr="delete">Remove rule</button>'}
                 <button type="button" data-fr="cancel">Cancel</button>
                 <button type="submit" class="fr-primary">${adding?"Add to draft":"Apply to draft"}</button>
             </div>`;
-        if (popup) {
-            reasonDialog.append(form);
-            reasonDialog.showModal();
-        } else {
-            if (adding) {add.hidden=false;add.append(form);}
-            else trigger.closest(".fr-record").append(form);
+        if (adding) {
+            add.hidden=false;
+            add.append(form);
             trigger.setAttribute("aria-expanded","true");
+        } else {
+            ruleDialog.append(form);
+            ruleDialog.showModal();
         }
         if (!health.hidden) {updateReasons(); evidence(); if (info) insights.loadDetails();}
         const proof=form.querySelector("[data-fr-proof]")?.parentElement;
         if (proof) proof.ontoggle=()=>{
             if (!proof.open && editor?.form===form && editor.book) closeInline(false);
         };
-        if (!popup) impact();
+        if (!reasonOnly) impact();
         form.oninput=()=>{
             dirty();
-            if (popup) return;
+            if (reasonOnly) return;
             impact();
             // The full editor can change the rule while an old passage is visible.
             if (proof) {
@@ -572,10 +567,8 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
                 close();trigger.focus();
             }
         };
-        if (popup) return form.elements.note.focus({preventScroll:true});
-        if (adding || health.hidden || needsInput) form.elements.label.focus();
-        else form.querySelector("[data-reason-choice]")?.focus({preventScroll:true});
-        form.scrollIntoView({block:"nearest"});
+        (reasonOnly?form.elements.note:form.elements.label).focus({preventScroll:true});
+        if (adding) form.scrollIntoView({block:"nearest"});
     }
     function changeLinks(row,scan,changed) {
         const {state,ids,targets}=editor;
@@ -610,18 +603,17 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     async function apply() {
         if (!editor || busy) return;
         const active=editor;
-        const {form,r,state,action,popup}=active;
+        const {form,r,state,action,reasonOnly}=active;
         const data=new FormData(form), selected=data.getAll("profiles");
         const before=r && state.entries[r.id];
-        const row=popup?before:{...(before || {origin:"manual",id:insights.uid()}),label:data.get("label").trim(),
+        const row=reasonOnly?before:{...(before || {origin:"manual",id:insights.uid()}),label:data.get("label").trim(),
             key:data.get("key"),terms:data.get("terms").trim(),independent:data.get("when")==="always"};
         const terms=splitFoodRestrictionTerms(row.terms);
         const error=text=>form.querySelector("[role=alert]").textContent=text;
-        const note=popup?data.get("note").trim().replace(/\s+/g," "):"";
-        if (popup && /https?:\/\/|@|www\./i.test(note)) return error("Leave out contact details and links.");
-        if (popup && (!row.label.trim() || !terms.length)) return error("Enter a restriction name and matching terms in the table first.");
-        if (!popup && (!row.label || !terms.length || (!selected.length && !row.independent))) {
-            if (r) form.querySelector("[data-fr-fields]").open=true;
+        const note=reasonOnly?data.get("note").trim().replace(/\s+/g," "):"";
+        if (reasonOnly && /https?:\/\/|@|www\./i.test(note)) return error("Leave out contact details and links.");
+        if (reasonOnly && (!row.label.trim() || !terms.length)) return error("Enter a restriction name and matching terms in the table first.");
+        if (!reasonOnly && (!row.label || !terms.length || (!selected.length && !row.independent))) {
             return error(!row.label || !terms.length?"Enter a food restriction and at least one matching term.":"Select a profile or choose Independent.");
         }
         if (!before && Object.values(state.entries).some(e=>e.key===row.key &&
@@ -655,7 +647,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
                 conditions=changeLinks(row,scan,changed);
             }
             if (draft.state()!==state) throw new Error("Your draft changed. Cancel and reopen the rule.");
-            if (popup) {
+            if (reasonOnly) {
                 draft.applyReason(row.id,note,conditions,decisions);
                 close();
                 render();
@@ -758,7 +750,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         if (key==="label") {
             const name=r.label || "New rule";
             const labelFor=(selector,title)=>record.querySelector(selector)?.setAttribute("aria-label",title+" for "+name);
-            labelFor(".fr-name","Edit details");
+            labelFor("[data-fr=edit-rule]","Edit rule");
             labelFor("[data-inline=label]","Food restriction");
             labelFor(".fr-match-terms","Matching terms");
             labelFor(".fr-type","Rule type");
@@ -829,11 +821,15 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             close();
             return health.autoLink(target.id,null,"find-evidence");
         }
-        if (people?.combined && ["open","reason"].includes(action)) return people.inspect(id);
-        if (action==="open" || action==="reason" || action==="new") return open(r,b);
+        if (people?.combined && ["inspect","edit-rule","reason"].includes(action)) return people.inspect(id);
+        if (action==="edit-rule" || action==="reason" || action==="new") return open(r,b);
         if (action==="cancel" || action==="close-reason") {const target=editor.trigger;close();return target.focus({preventScroll:true});}
         if (action==="library") {close();return health.choices.open();}
-        if (action==="delete") return tool(b,"remove-rule",r.id);
+        if (action==="delete") {
+            const {trigger,r}=editor;
+            close();
+            return tool(trigger,"remove-rule",r.id);
+        }
         if (action==="review") return health.autoLink(null,null,"complete");
         if (action==="profiles") {
             const url=find(".fd-assign").dataset.profileLibrary;

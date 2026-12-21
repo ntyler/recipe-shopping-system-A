@@ -145,7 +145,7 @@ function createHealthConditions({root,draft,data,signal,healthView,render,onPriv
         const compact=root.classList.contains("fr-compact");
         const target=compact && (additions?.[0]?.id || rid);
         render(target || null,!!additions?.length);
-        const trigger=compact ? root.querySelector(`[data-fr-id="${target}"] .fr-name`) :
+        const trigger=compact ? root.querySelector(`[data-fr-id="${target}"] [data-fr=edit-rule]`) :
             rid && root.querySelector(`tr[data-rid="${rid}"] [data-hc=link]`);
         (trigger || (compact?root.querySelector("[data-fr=conditions]"):manager)).focus({preventScroll:true});
         if (compact && additions?.length) trigger?.scrollIntoView({block:"nearest"});
