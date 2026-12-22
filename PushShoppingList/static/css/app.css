@@ -38583,7 +38583,8 @@ body.public-auth-page {
         var(--app-bg);
 }
 
-.public-auth-page :where(h1, h2, h3, p) {
+.public-auth-page :where(h1, h2, h3, p),
+.public-legal-article :where(h1, h2, h3, p) {
     text-align: left;
 }
 
@@ -39754,7 +39755,8 @@ html[data-public-auth-theme="dark"] .public-auth-privacy-art {
     font-weight: 780;
 }
 
-.public-legal-page-frame {
+.public-legal-page-frame,
+#settingsWorkspaceSection:has(.settings-reading:not([hidden])) {
     min-width: 0;
     background:
         radial-gradient(circle at 50% 5%, color-mix(in srgb, var(--app-primary-soft) 42%, transparent), transparent 34rem),
@@ -39771,6 +39773,10 @@ html[data-public-auth-theme="dark"] .public-auth-privacy-art {
 
 .public-legal-article {
     min-width: 0;
+    color: var(--app-text);
+    font: 16px var(--app-font-family);
+    letter-spacing: normal;
+    overflow-wrap: anywhere;
 }
 
 .public-legal-title-block {
@@ -39786,6 +39792,7 @@ html[data-public-auth-theme="dark"] .public-auth-privacy-art {
     font-weight: 760;
     letter-spacing: -0.045em;
     line-height: 1.04;
+    text-wrap: balance;
 }
 
 .public-legal-dates {
@@ -39847,7 +39854,7 @@ html[data-public-auth-theme="dark"] .public-auth-privacy-art {
     box-shadow: var(--app-shadow-sm);
 }
 
-.public-legal-toc h2 {
+.public-legal-article .public-legal-toc h2 {
     margin: 0 0 18px;
     color: var(--app-text-strong);
     font-size: 19px;
@@ -39903,7 +39910,7 @@ html[data-public-auth-theme="dark"] .public-auth-privacy-art {
     scroll-margin-top: 104px;
 }
 
-.public-legal-section h2 {
+.public-legal-article .public-legal-section h2 {
     margin: 0 0 18px;
     color: var(--app-text-strong);
     font-size: 24px;
@@ -40198,11 +40205,16 @@ html[data-public-auth-theme="dark"] .public-auth-privacy-art {
         gap: 8px;
     }
 
+    .public-legal-toc a {
+        display: flex;
+        align-items: center;
+    }
+
     .public-legal-section {
         padding: 28px 0;
     }
 
-    .public-legal-section h2 {
+    .public-legal-article .public-legal-section h2 {
         font-size: 21px;
     }
 

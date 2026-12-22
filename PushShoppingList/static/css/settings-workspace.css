@@ -149,31 +149,27 @@
     box-shadow: none;
 }
 #settingsWorkspaceSection .settings-danger-list { border-color: var(--app-danger); }
-.settings-reading .public-legal-article {
-    max-width: 75ch;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
-    color: var(--app-text);
+
+/* The published article owns its typography. Settings supplies the reader controls. */
+.settings-reading:not([hidden]) {
+    display: block;
+    max-width: 960px;
+    margin-inline: auto;
+    padding: 0;
 }
-.settings-reading a { color: var(--app-primary-hover); }
-.settings-reading .settings-panel-header a { display: inline-flex; align-items: center; gap: 6px; }
-.settings-reading .public-legal-toc {
-    background: var(--app-surface);
-    border: 1px solid var(--app-border);
-    border-radius: var(--app-radius-md);
-    padding: 16px;
+.settings-document-link {
+    display: flex;
+    width: fit-content;
+    margin: 0 0 8px auto;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    font-weight: 600;
+    color: var(--app-primary-hover);
+    text-underline-offset: 3px;
 }
-.settings-reading .public-legal-dates > div { display: flex; flex-wrap: wrap; gap: 6px; }
-.settings-reading dd { margin: 0; }
-.settings-reading dt { font-weight: 700; }
-.settings-reading .public-legal-article h2 {
-    font-size: 18px;
-    margin: 20px 0 8px;
-    text-align: left;
-    scroll-margin-top: 20px;
-}
-.settings-reading .public-legal-toc h2 { margin-top: 0; }
-.settings-reading :is(ol,ul) { padding-left: 22px; }
+.settings-document-link:focus-visible { outline: 2px solid var(--app-focus); }
+.settings-reading .public-legal-section h2 { scroll-margin-top: 20px; }
 
 @media (min-width: 901px) {
     #settingsWorkspaceSection .settings-workspace-layout {
@@ -286,6 +282,10 @@
         font-weight: 650;
     }
     [data-settings-back] svg { transform: rotate(180deg); }
+    .settings-workspace-panels:has(> .settings-reading:not([hidden])) [data-settings-back] {
+        float: left;
+        width: fit-content;
+    }
     #settingsWorkspaceSection .settings-panel-header { gap: 12px; }
     #settingsWorkspaceSection .settings-panel-header h3 { font-size: 24px; }
     #settingsWorkspaceSection .settings-panel-header p { font-size: 15px; }

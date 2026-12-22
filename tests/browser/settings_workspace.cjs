@@ -15,12 +15,13 @@ const base = process.argv[2];
         page.on("pageerror", error => errors.push(error.message));
         page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
         await page.context().addCookies([{...cookie, url: base}]);
-        await page.route("**/*", route => {
+        await page.context().route("**/*", route => {
             const {origin, pathname} = new URL(route.request().url());
             if (origin !== base || pathname === "/static/js/firebase-auth.js")
                 return route.fulfill({contentType: "text/javascript", body: ""});
             if (pathname === "/api/device-status") return route.fulfill({json: {ok: true}});
-            if (["/terms", "/privacy"].includes(pathname)) documents.push(pathname);
+            if (route.request().resourceType() === "fetch" && ["/terms", "/privacy"].includes(pathname))
+                documents.push(pathname);
             return route.continue();
         });
         const workspace = page.locator("#settingsWorkspaceSection");
@@ -98,13 +99,52 @@ const base = process.argv[2];
         await returnToMenu();
         assert.ok(Math.abs(await region.evaluate(e => e.scrollTop) - position) <= 1);
         assert.deepEqual(documents, []);
-        for (const key of ["terms", "privacy-policy", "terms"]) {
+        const legal = [["terms", "/terms"], ["privacy-policy", "/privacy"]];
+        const documentStyles = article => article.evaluate(el => {
+            const style = selector => getComputedStyle(el.querySelector(selector));
+            return {
+                title: style("h1").fontSize,
+                dates: style(".public-legal-dates > div").display,
+                contents: style(".public-legal-toc").padding,
+                links: style(".public-legal-toc a").color,
+                heading: style(".public-legal-section h2").fontSize,
+                paragraph: style(".public-legal-section p").lineHeight,
+            };
+        });
+        for (const [key, path] of legal) {
             await open(key);
-            const toc = panel(key).locator(".public-legal-toc a").first();
-            await toc.click();
-            assert.ok(await page.evaluate(() => document.activeElement.matches(".public-legal-article [id]")));
+            const reader = panel(key);
+            const article = reader.locator("article.public-legal-article");
+            await article.waitFor();
+            const href = page.url();
+            assert.equal(new URL(href).hash, "#" + await reader.getAttribute("id"));
+            const [published] = await Promise.all([
+                page.context().waitForEvent("page"),
+                reader.getByRole("link", {name:"Open in new tab"}).click(),
+            ]);
+            await published.waitForLoadState();
+            assert.equal(new URL(published.url()).pathname, path);
+            const original = published.locator("article.public-legal-article");
+            assert.equal(await article.textContent(), await original.textContent());
+            assert.deepEqual(await documentStyles(article), await documentStyles(original));
+            assert.equal(await reader.locator("h1").count(), 1);
+            assert.equal(await reader.locator("[data-public-auth-header],.settings-panel-header").count(), 0);
+            await published.close();
+            const links = article.locator(".public-legal-toc a");
+            for (const link of [links.first(), links.last()]) {
+                await link.click();
+                await frames();
+                assert.equal(page.url(), href);
+                const target = reader.locator(".public-legal-section h2:focus");
+                assert.equal(await target.textContent(), await link.textContent());
+                const heading = await target.boundingBox();
+                assert.ok(heading.y >= (await region.boundingBox()).y);
+                assert.ok(heading.y + heading.height <= (await page.locator(".app-mobile-bottom-nav").boundingBox()).y);
+            }
             await returnToMenu();
         }
+        await open("terms");
+        await returnToMenu();
         assert.deepEqual(documents, ["/terms", "/privacy"]);
         await open("family-members");
         assert.equal(new URL(page.url()).pathname, "/settings/family-members");
@@ -124,6 +164,22 @@ const base = process.argv[2];
                 else assert.ok((await menu.boundingBox()).x < (await panel("sessions").boundingBox()).x);
             }
         }
+        await page.goto(base + "/#settingsTermsPanel");
+        for (const [key] of legal) {
+            if (key === "terms") await expectSection(key);
+            else await open(key);
+            const article = panel(key).locator("article.public-legal-article");
+            await article.waitFor();
+            const frame = await workspace.locator(".settings-workspace-panels").boundingBox();
+            const rect = await article.boundingBox();
+            assert.equal(rect.width, 960);
+            assert.ok(Math.abs(rect.x + rect.width / 2 - frame.x - frame.width / 2) < 1);
+            assert.equal(await article.locator("h1").evaluate(el => getComputedStyle(el).fontSize), "58px");
+        }
+        await page.goBack();
+        await expectSection("terms");
+        await page.goForward();
+        await expectSection("privacy-policy");
         await page.goto(base + "/?account_panel=two_factor#accountTwoFactorPanel");
         await expectSection("security");
         await open("communications");

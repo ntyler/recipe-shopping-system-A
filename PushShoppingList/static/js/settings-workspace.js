@@ -39,8 +39,9 @@
             if (!response.ok || response.redirected) throw new Error();
             const doc = new DOMParser().parseFromString(await response.text(), "text/html");
             const article = doc.querySelector("article.public-legal-article");
-            if (!article) throw new Error();
-            article.querySelector("h1")?.remove();
+            const title = article?.querySelector("h1");
+            if (!title) throw new Error();
+            title.tabIndex = -1;
             const prefix = panel.id + "-";
             for (const element of article.querySelectorAll("[id]")) element.id = prefix + element.id;
             for (const element of article.querySelectorAll("[aria-labelledby]")) {
@@ -61,6 +62,7 @@
             }
             content.replaceChildren(article);
             panel.dataset.documentState = "loaded";
+            if (document.activeElement === panel) title.focus({preventScroll: true});
         } catch {
             delete panel.dataset.documentState;
             const retry = document.createElement("button");
@@ -149,7 +151,7 @@
             const focus = showMenu ? (lastButton || nav.querySelector("h2")) :
                 target === support?.id ? feedbackSupportFocusTarget(support) :
                 target === profile?.id ? profile.querySelector("input") :
-                    panel.querySelector("h3,h2") || panel;
+                    panel.querySelector("h1,h2,h3") || panel;
             if (focus) {
                 if (!focus.matches("button,a,input")) focus.tabIndex = -1;
                 focus.focus({preventScroll:true});
