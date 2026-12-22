@@ -34,6 +34,16 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         if (screens) await page.screenshot({path:screens + "/health-" + name + ".png",animations:"disabled"});
     };
     const theme = name => page.evaluate(choice => window.aiPantryTheme.setPreference(choice),name);
+    const checkColumns = async () => {
+        for (const selector of [".rp-actions > :first-child", ".rp-context", ".rp-trash-action", ".rp-more"]) {
+            const bounds = await cards.locator(selector).evaluateAll(controls => controls.map(control => {
+                const {left,width,height} = control.getBoundingClientRect();
+                return [left,width,height];
+            }));
+            assert.ok(bounds.length >= 2,selector);
+            for (const rect of bounds) assert.deepEqual(rect,bounds[0],selector + " at " + page.viewportSize().width);
+        }
+    };
     try {
         await page.goto(base + "/#recipesPage");
         await theme("dark");
@@ -72,6 +82,11 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         assert.equal(await orzo.getByRole("link",{name:"Open PDF"}).count(),0);
         await root.locator("[data-dismiss]").click();
         await page.mouse.move(0,0);
+        const repair = orzo.getByRole("button",{name:"Repair PDF",exact:true});
+        assert.ok(await repair.locator("svg").isVisible());
+        assert.equal(await repair.evaluate(el => getComputedStyle(el).color),
+            await orzo.locator(".rp-reason").evaluate(el => getComputedStyle(el).color));
+        await checkColumns();
         await shot("desktop");
         await action("Select",root);
         assert.ok(await bulk.isVisible());
@@ -101,10 +116,12 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         assert.equal(repairs,0);
         await theme("light");
         await shot("light");
+        await root.locator("[data-state=shared]").click();
         for (const width of [1440,1250,1100,768,390,320]) {
             await page.setViewportSize({width,height:900});
             await orzo.waitFor();
             assert.ok(await root.evaluate(el => el.scrollWidth <= el.clientWidth+1),"overflow at " + width);
+            await checkColumns();
             if (width === 390) {
                 await theme("dark");
                 await orzo.evaluate(el => el.scrollIntoView({block:"center"}));
@@ -112,6 +129,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
             }
         }
         await page.setViewportSize({width:1550,height:1060});
+        await root.locator("[data-state=attention]").click();
         await root.locator("[data-select-all]").check();
         await action("Repair Selected (1)",root);
         await action("Confirm Repairs");
@@ -132,6 +150,22 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await root.locator("[data-doc-type]").selectOption("generated_recipe");
         assert.equal(await cards.count(),1);
         await orzo.waitFor();
+        // Only the local copy is damaged. Keep the cloud copy accessible alongside Repair.
+        await page.route(url => url.pathname === "/sections/shared-recipe-pdfs",async route => {
+            const response = await route.fetch();
+            const json = await response.json();
+            const row = json.pdfs.find(pdf => pdf.title === "Lemon Parmesan Orzo");
+            row.health.status = row.health.checks.local.status = "invalid";
+            row.health.steps = ["restore"];
+            await route.fulfill({response,json});
+        });
+        await page.reload();
+        await repair.waitFor();
+        const cloud = orzo.getByRole("link",{name:"Open Cloud PDF"});
+        assert.match(await cloud.getAttribute("href"),/^https:\/\/public\.example\.com\//);
+        assert.ok(await cloud.locator("svg").isVisible());
+        assert.equal(await orzo.locator(".rp-share").count(),0);
+        await checkColumns();
         process.stdout.write(JSON.stringify({errors}));
     } catch (err) {
         console.error(err,errors,await root.innerText({timeout:1000}).catch(() => ""));

@@ -82,7 +82,11 @@
     }
 
     function iconButton(label, click, glyph, cls) {
-        const control = button("",click,glyph,"rp-icon " + cls);
+        return iconControl(button("",click,glyph),label,cls);
+    }
+
+    function iconControl(control, label, cls) {
+        control.classList.add("rp-icon",cls);
         control.setAttribute("aria-label",label);
         const reveal = () => {
             if (control.disabled || dialog.open || !control.isConnected) return;
@@ -239,10 +243,8 @@
             graphic.classList.add("rp-select");
         }
         const actions = node("div","","rp-actions");
-        const secondary = node("div","","rp-secondary");
-        if (row.recipe) actions.append(recipeLink(row));
-        else if (state === "unlinked") actions.append(button("PDF Details",() => details(row),"document"));
         if (row.removed) {
+            if (row.recipe) actions.append(recipeLink(row));
             main.replaceChildren(node("h3",row.title),node("p",[docLabel(row),row.site,size(row.size),
                 row.local && "Local",row.cloud && "Cloudflare",row.cloud_deleted && "Cloud copy deleted",
                 row.sharing && "Shared at removal"].filter(Boolean).join(" · ")),
@@ -254,20 +256,28 @@
             row.trigger = restore;
             return item;
         }
-        const target = row.storage === "cloud" ? "public" : "local";
-        if (row.view && !blocked(row,target)) actions.prepend(link("Open PDF",row.view,"external-link"));
-        else if (row.public_url && row.health?.checks?.public?.status === "healthy") {
-            actions.prepend(link("Open Cloud PDF",row.public_url,"external-link"));
-        }
+        actions.classList.add("rp-document-actions");
+        const secondary = node("div","","rp-secondary");
+        const url = accessible(row);
+        const openLabel = url === row.view ? "Open PDF" : "Open Cloud PDF";
         if (attention(row)) {
-            const repair = button(canRepair(row) ? "Repair PDF" : "Review",
-                () => canRepair(row) ? preview([row]) : healthDetails(row),null,"rp-accent");
-            repair.disabled = running && canRepair(row);
+            const repairable = canRepair(row);
+            const repair = button(repairable ? "Repair PDF" : "Review",
+                () => repairable ? preview([row]) : healthDetails(row),repairable ? "wrench" : "eye","rp-repair");
+            repair.disabled = running && repairable;
             actions.append(repair);
-        } else if (row.view) {
-            secondary.append(status(row) === "Shared"
+            // A failed check can affect only one copy. Keep the usable one in the vacant share slot.
+            if (url) secondary.append(iconControl(link("",url,"external-link"),openLabel,"rp-open"));
+        } else {
+            if (url) actions.append(link(openLabel,url,"external-link"));
+            if (row.view) secondary.append(status(row) === "Shared"
                 ? iconButton("Copy Link", () => copy(row), "link","rp-share")
                 : iconButton("Create Share Link", () => manage(row), "link-plus","rp-share"));
+        }
+        if (row.recipe || state === "unlinked") {
+            const context = row.recipe ? recipeLink(row) : button("PDF Details",() => details(row),"document");
+            context.classList.add("rp-context");
+            actions.append(context);
         }
         const states = node("div","","rp-states");
         const statusKey = checking === row.id ? "checking" : health(row);

@@ -98,11 +98,13 @@
     & .rp-results { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
     & :is(.rp-results,.rp-group) { container-type: inline-size; }
     & .rp-card {
+        --rp-inset: 16px;
         display: grid; align-items: center;
         grid-template-columns: 46px minmax(0,1fr) 232px 398px;
-        gap: 12px; padding: 15px 16px; border: var(--line);
+        gap: 12px; padding: 15px var(--rp-inset); border: var(--line);
         border-radius: 14px; background: var(--surface);
     }
+    & .rp-card:is(.rp-problem,.rp-unlinked) { padding-left: calc(var(--rp-inset) - 2px); }
     & .rp-file {
         display: grid; place-items: center; gap: 3px; background: var(--soft); color: var(--quiet);
         padding: 8px 0; border: var(--line); border-radius: 10px; font-size: 10px; font-weight: 750;
@@ -125,7 +127,15 @@
     & .rp-actions { gap: 6px; justify-content: end; }
     & .rp-actions > :is(a,button) { padding-inline: 10px; gap: 6px; }
     & .rp-actions > :is(a,button) svg { width: 16px; height: 16px; }
-    & .rp-secondary { display: flex; align-items: center; }
+    /* Reserve the same space for the file, recipe and icons even when an action is unavailable. */
+    & .rp-document-actions { display: grid; grid-template-columns: 124px 128px 132px; }
+    & .rp-context { grid-column: 2; }
+    & .rp-secondary { grid-column: 3; display: flex; justify-content: end; align-items: center; }
+    & .rp-repair {
+        color: var(--app-warning); background: var(--app-warning-soft);
+        border-color: color-mix(in srgb, currentColor 65%, var(--app-border));
+    }
+    & .rp-repair:is(:hover,:focus-visible) { color: var(--app-warning); border-color: currentColor; }
     & .rp-accent { color: var(--accent); border-color: var(--app-primary); }
     & .rp-icon {
         width: 44px; padding: 0; border-color: transparent;
@@ -237,23 +247,24 @@
     & .rp-result ul { padding-left: 20px; font-size: 14px; }
     & .rp-body summary { cursor: pointer; font-size: 14px; font-weight: 600; }
     @container (max-width: 960px) {
-        & .rp-card { grid-template-columns: 46px minmax(0,1fr) 232px; gap: 8px 12px; padding: 14px; }
+        & .rp-card { grid-template-columns: 46px minmax(0,1fr) 232px; gap: 8px 12px; --rp-inset: 14px; padding-block: 14px; }
         & .rp-actions { grid-column: 2/-1; }
     }
     @container (max-width: 570px) {
-        & .rp-card { grid-template-columns: 44px minmax(0,1fr); gap: 5px 10px; padding: 12px; }
+        & .rp-card { grid-template-columns: 44px minmax(0,1fr); gap: 5px 10px; --rp-inset: 12px; padding-block: 12px; }
         & .rp-states, & .rp-card > .rp-reason { grid-column: 1/-1; }
         & .rp-states { grid-template-columns: minmax(0,1fr) auto; }
         & .rp-condition { justify-self: start; padding-inline: 0; }
         & .rp-actions { grid-column: 1/-1; justify-content: start; border-top: var(--line); padding-top: 8px; gap: 4px; }
-        & .rp-actions > :is(a,button) { font-size: 13px; padding-inline: 6px; }
+        & .rp-document-actions { grid-template-columns: repeat(2,minmax(0,1fr)) 132px; }
+        & .rp-actions > :is(a,button) { font-size: 13px; padding-inline: 3px; text-align: center; }
         & .rp-actions > :is(a,button) svg { display: none; }
-        & .rp-secondary { margin-left: auto; }
         & .rp-text h3 { white-space: normal; }
     }
     @container (max-width:330px) {
-        & .rp-card { padding-inline: 9px; }
-        & .rp-actions > :is(a,button) { padding-inline: 4px; }
+        & .rp-card { --rp-inset: 9px; }
+        & .rp-document-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+        & .rp-secondary { grid-column: 1/-1; }
     }
     @media (max-width:640px) {
         & .rp-choices [data-last-scan] { flex-basis: 100%; padding-block: 6px; }
