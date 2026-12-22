@@ -37,6 +37,11 @@ def auth_app(monkeypatch, tmp_path):
     })
 
     def verify(token):
+        if token == "second-profile":
+            return {"ok": True, "firebase_user": {
+                "email": "second@example.com", "uid": "second-cook", "email_verified": True,
+                "auth_time": int(time.time()), "firebase": {"sign_in_provider": "google.com"},
+            }}
         if token not in {"remembered", "fresh"}:
             return {"ok": False, "errors": ["Invalid credentials."]}
         return {"ok": True, "firebase_user": {
@@ -226,17 +231,26 @@ const sdk = `
         sessionStorage.testPersistence = mode;
         if (window.holdStorage) await new Promise(resolve => window.finishStorage = resolve);
     };
-    export class GoogleAuthProvider {}
+    export class GoogleAuthProvider {
+        setCustomParameters(parameters) {
+            this.parameters = parameters;
+            return this;
+        }
+    }
     export const createUserWithEmailAndPassword = () => {}, sendEmailVerification = () => {};
     export const sendPasswordResetEmail = () => {};
     export const signInWithPopup = async (auth, provider) => {
         if (!(provider instanceof GoogleAuthProvider)) throw Error('Expected Google provider');
+        if (provider.parameters?.prompt !== 'select_account' || provider.parameters.login_hint) {
+            throw Error('Google account selection was not requested');
+        }
         window.popupStarted = true;
         if (window.popupError) throw {code: window.popupError};
         const popup = window.open('about:blank', '_blank', 'width=380,height=550');
         if (!popup) throw {code: 'auth/popup-blocked'};
         popup.close();
-        localStorage.testCredential = window.invalidCredential ? 'bad' : 'fresh';
+        localStorage.testCredential = window.invalidCredential ? 'bad' : (window.selectedAccount || 'fresh');
+        user.email = window.selectedAccount === 'second-profile' ? 'second@example.com' : 'cook@example.com';
         user.providerData = [{providerId: 'google.com'}];
         auth.currentUser = user;
         auth.listener(user);
@@ -422,7 +436,8 @@ const mode = legacy ? 'legacy' : mobile ? 'phone' : 'desktop';
                 window.invalidCredential = !value;
             }, code);
             await press();
-            await status.filter({hasText: message}).waitFor();
+            await status.waitFor();
+            assert.ok((await status.innerText()).includes(message), await status.innerText());
             assert.equal(await button.isEnabled(), true);
             assert.equal(await page.evaluate(() => localStorage.testCredential), undefined);
             assert.equal(await page.evaluate(() => localStorage['shopping-device-sign-out']), 'signed-out');
@@ -464,15 +479,20 @@ const mode = legacy ? 'legacy' : mobile ? 'phone' : 'desktop';
         await page.waitForFunction(() => window.observerFinished);
         const state = await (await page.request.get(base + '/auth/session')).json();
         assert.ok(state.authenticated && !state.signed_out);
+        assert.equal(state.user.email, 'cook@example.com');
         assert.deepEqual(exchanges, [[true, 'google.com'], [true, 'google.com']]);
         await capture(page, mode + '-home');
         await signOut(page);
         await signedOut(page);
         if (!twoFactor) {
+            await page.evaluate(() => { window.selectedAccount = 'second-profile'; });
             await press();
             await profile.waitFor();
             await page.waitForFunction(() => window.observerFinished);
             assert.equal(exchanges.length, 3);
+            const switched = await (await page.request.get(base + '/auth/session')).json();
+            assert.equal(switched.user.email, 'second@example.com');
+            assert.notEqual(switched.user.user_id, state.user.user_id);
             await signOut(page);
             await signedOut(page);
         }

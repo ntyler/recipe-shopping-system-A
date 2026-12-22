@@ -1207,6 +1207,8 @@ function bindSignInForm() {
             let signedInUser;
             try {
                 requestCollapseAllBeforeAuthReload();
+                // Signing out of AI Pantry can leave a Google account signed in.
+                googleProvider.setCustomParameters({ prompt: "select_account" });
                 // Start the popup in the tap handler. Firebase queues the
                 // persistence change, so no storage round trip precedes opening.
                 const [persistence, popup] = await Promise.allSettled([
