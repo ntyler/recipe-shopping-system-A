@@ -1,0 +1,214 @@
+/* Keep the preference panels within the shared Settings card and theme. */
+#settingsWorkspaceSection .pref-panel {
+    container-type: inline-size;
+    color: var(--app-text);
+    font-size: 14px;
+}
+#settingsWorkspaceSection .pref-panel [hidden],
+.app-global-search-shortcut[hidden] { display: none; }
+.pref-panel .settings-panel-header h3:focus { outline: none; }
+.pref-panel .settings-panel-header h3:focus-visible {
+    text-decoration: underline;
+    text-decoration-color: var(--app-primary);
+    text-underline-offset: 4px;
+}
+.pref-panel h4, .pref-panel p, .pref-panel dl, .pref-panel dd {
+    margin: 0;
+    padding: 0;
+    text-align: left;
+}
+.pref-panel h4 { font-size: 15px; color: var(--app-text-strong); }
+.pref-panel .pref-note, .pref-panel .pref-guest {
+    color: var(--app-muted);
+    font-size: 13px;
+    line-height: 1.5;
+    font-weight: 500;
+}
+.pref-panel .pref-guest { margin-top: 8px; }
+#settingsWorkspaceSection .pref-panel button {
+    width: auto;
+    min-width: 0;
+    margin: 0;
+    min-height: 36px;
+    padding: 7px 14px;
+    font: inherit;
+    line-height: 1.25;
+    font-weight: 650;
+    font-size: 13px;
+    background: var(--app-surface-soft);
+    border: 1px solid var(--app-border-strong);
+    border-radius: var(--app-radius-sm, 8px);
+    color: var(--app-text-strong);
+    box-shadow: none;
+    cursor: pointer;
+}
+#settingsWorkspaceSection .pref-panel button.pref-primary {
+    background: var(--account-button);
+    border-color: var(--account-button);
+    color: var(--account-on-button);
+}
+#settingsWorkspaceSection .pref-panel button:is(.pref-link, #removeShortcut) {
+    color: var(--app-muted);
+    background: transparent;
+    border-color: transparent;
+    padding-inline: 5px;
+}
+#settingsWorkspaceSection .pref-panel button:enabled:hover {
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+    border-color: var(--app-primary);
+}
+#settingsWorkspaceSection .pref-panel button:disabled { opacity: .55; cursor: default; }
+.pref-panel :is(input, button, select):focus-visible {
+    outline: 2px solid var(--app-focus);
+    outline-offset: 2px;
+}
+.pref-panel .pref-actions, .pref-panel .pref-toolbar, .pref-panel .pref-switch,
+.pref-panel .pref-row, .pref-panel .pref-keys, #shortcutPreview {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.pref-panel .pref-actions { justify-content: flex-end; }
+.pref-panel .pref-toolbar { justify-content: space-between; }
+#settingsWorkspaceSection .pref-panel label {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 650;
+    color: var(--app-text-strong);
+    text-transform: none;
+    letter-spacing: normal;
+}
+.pref-panel .pref-switch { cursor: pointer; flex-wrap: nowrap; min-height: 44px; }
+#settingsWorkspaceSection #shortcutsEnabled {
+    appearance: none;
+    display: block;
+    padding: 3px;
+    margin: 0;
+    background: var(--app-muted);
+    border-radius: 15px;
+    border: 0;
+    width: 40px;
+    height: 24px;
+    min-height: 24px;
+    flex: none;
+    cursor: pointer;
+}
+#settingsWorkspaceSection #shortcutsEnabled:checked { background: var(--app-primary); }
+#shortcutsEnabled::before {
+    content: "";
+    display: block;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: white;
+}
+#shortcutsEnabled:checked::before { transform: translateX(16px); }
+@media (forced-colors: active) {
+    #settingsWorkspaceSection #shortcutsEnabled { appearance: auto; }
+    #shortcutsEnabled::before { display: none; }
+}
+.pref-search { position: relative; display: block; }
+.pref-search svg {
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    left: 14px;
+    top: calc(50% - 9px);
+    color: var(--app-muted);
+    pointer-events: none;
+}
+#filterShortcuts, #languagePreferences select {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    background-color: var(--app-surface-soft);
+    border: 1px solid var(--app-border-strong);
+    color: var(--app-text);
+    border-radius: var(--app-radius-sm, 8px);
+    min-height: 44px;
+    margin: 0;
+    padding: 10px 12px;
+    font-size: 14px;
+    font-weight: 500;
+}
+#filterShortcuts { padding-left: 42px; }
+#shortcutGroups, #languagePreferences { display: grid; gap: 22px; margin: 0; }
+#shortcutGroups section { margin: 0; min-width: 0; }
+#shortcutGroups h4 { padding-bottom: 10px; }
+.pref-panel .pref-row {
+    min-height: 50px;
+    padding: 7px 0;
+    border-top: 1px solid var(--app-border);
+    font-weight: 600;
+}
+.pref-row > :first-child { margin-right: auto; }
+.pref-panel .pref-keys, #shortcutPreview { gap: 5px; color: var(--app-muted); font-size: 13px; }
+.pref-panel kbd {
+    border: 1px solid var(--app-border-strong);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    background: var(--app-surface-soft);
+    min-width: 26px;
+    text-align: center;
+    padding: 4px 7px;
+    font: inherit;
+    color: var(--app-text-strong);
+    font-weight: 650;
+}
+.pref-panel .pref-status { color: var(--app-primary-hover); font-size: 13px; font-weight: 600; }
+.pref-panel .pref-status.pref-error { color: var(--app-danger); }
+.pref-panel .pref-status:empty, #shortcutGroups:not(:has(.pref-row:not([hidden]))) { display: none; }
+#shortcutDialog {
+    margin: auto;
+    padding: 24px;
+    width: min(430px, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    border: 1px solid var(--app-border-strong);
+    border-radius: var(--app-radius-md);
+    background: var(--app-surface);
+    color: var(--app-text);
+    box-shadow: 0 16px 56px rgba(0,0,0,.22);
+}
+#shortcutDialog::backdrop { background: rgba(5,12,20,.6); }
+#shortcutDialog h3 { text-align: left; margin: 0 0 10px; }
+#shortcutHint { color: var(--app-muted); line-height: 1.5; }
+#shortcutPreview {
+    margin: 18px 0;
+    padding: 18px;
+    background: var(--app-surface-soft);
+    border-radius: 10px;
+    justify-content: center;
+    font-size: 16px;
+}
+#shortcutDialog .pref-actions { margin-top: 18px; }
+#settingsWorkspaceSection :is(#removeShortcut, #restoreLanguage) { margin-right: auto; }
+.pref-fields, .pref-sample dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 20px;
+}
+.pref-fields label { display: grid; gap: 8px; }
+.pref-fields small { grid-column: 1 / -1; margin-top: -6px; }
+.pref-sample {
+    background: var(--app-surface-soft);
+    padding: 18px;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-md);
+}
+.pref-sample dl { grid-template-columns: repeat(3, minmax(0,1fr)); margin-top: 16px; }
+.pref-sample dt { color: var(--app-muted); font-size: 13px; }
+.pref-sample dd { margin-top: 4px; font-weight: 650; font-variant-numeric: tabular-nums; }
+@container (max-width: 560px) {
+    .pref-fields, .pref-sample dl { grid-template-columns: 1fr; }
+    .pref-fields small { grid-row: 2; }
+    .pref-sample dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; }
+    .pref-sample dd { margin: 0; }
+    .pref-panel .pref-row { gap: 8px; padding: 12px 0; }
+    .pref-row > :first-child { flex: 1 0 100%; }
+    .pref-panel .pref-keys { margin-right: auto; }
+    #settingsWorkspaceSection .pref-panel button { min-height: 42px; padding: 8px 12px; }
+    .pref-panel .pref-actions .pref-status { order: -1; width: 100%; }
+    #filterShortcuts, #languagePreferences select { font-size: 16px; }
+}

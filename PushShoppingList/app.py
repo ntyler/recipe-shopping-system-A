@@ -43,6 +43,7 @@ from PushShoppingList.services.sms_service import password_reset_sms_configured
 from PushShoppingList.services.static_asset_service import accepts_gzip, public_asset_response, version_asset_url
 from PushShoppingList.services.user_account_service import current_public_user
 from PushShoppingList.services.user_account_service import current_user
+from PushShoppingList.services import interface_preferences_service as preferences
 from PushShoppingList.services.user_account_service import is_admin_user
 from PushShoppingList.services.user_account_service import pending_two_factor_setup
 from PushShoppingList.services.recipe_extract_service import log_openai_startup_diagnostics
@@ -420,6 +421,7 @@ def create_app(config=None):
         g.authenticated_guest_session_id = str(
             session.get("guest_session_id") or ""
         ) if guest_active else ""
+        g.interface_preferences = (user or {}).get("interface_preferences")
         g.session_identity_validated = True
 
         # Guest restrictions must run before the public-endpoint exit because
@@ -455,6 +457,10 @@ def create_app(config=None):
         workspace = master_data_navigation.navigation(viewer, guest)
         return {
             "current_user": viewer,
+            "interface_preferences": preferences.bootstrap,
+            "interface_languages": preferences.LANGUAGES,
+            "interface_js_version": static_asset_version("js/interface-preferences.js"),
+            "interface_css_version": static_asset_version("css/interface-preferences.css"),
             "master_navigation": workspace,
             "master_shortcuts": master_data_navigation.search_shortcuts(workspace),
             "master_navigation_js_version": static_asset_version("js/master-data-navigation.js"),

@@ -29,8 +29,11 @@
         if (status.key === "untracked") return "No date available";
         if (status.key === "frozen") return "Frozen";
         if (isExpired(item)) return Math.abs(status.days_until) + (status.days_until === -1 ? " day" : " days") + " past use-by";
-        if (status.days_until > 3) return status.target_label + " " +
-            new Date(status.target_date + "T12:00").toLocaleDateString(undefined, {month:"short", day:"numeric"});
+        if (status.days_until > 3) {
+            const day = new Date(status.target_date + "T12:00");
+            return status.target_label + " " + (window.interfaceFormats?.date(day) ??
+                day.toLocaleDateString(undefined, {month:"short", day:"numeric"}));
+        }
         return status.detail;
     };
     function node(tag, value, cls) {
@@ -423,7 +426,10 @@
             const counts = {all: all.length, soon: all.filter(isSoon).length, expired: all.filter(isExpired).length};
             find("[data-total]").textContent = counts.all;
             const homeCount = document.querySelector("[data-home-pantry-total]");
-            if (homeCount) homeCount.textContent = counts.all;
+            if (homeCount) {
+                homeCount.dataset.count = counts.all;
+                homeCount.textContent = window.interfaceFormats?.number(counts.all) ?? counts.all;
+            }
             for (const el of root.querySelectorAll("[data-tab]")) {
                 const key = el.dataset.tab;
                 el.setAttribute("aria-pressed", String(key === tab));

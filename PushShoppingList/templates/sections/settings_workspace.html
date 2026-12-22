@@ -223,15 +223,8 @@
                 <div class="settings-panel-header">
                     <div>
                         <h3>Display &amp; Accessibility</h3>
-                        <p>Choose how AI Pantry looks and manage display controls.</p>
+                        <p>Choose how AI Pantry looks on this device.</p>
                     </div>
-                    {% if current_user and current_user.is_admin %}
-                        <button type="button"
-                                class="settings-panel-action"
-                                onclick="return toggleScreenSettingsPanel()">
-                            Open Display Settings
-                        </button>
-                    {% endif %}
                 </div>
                 <fieldset class="settings-appearance" aria-describedby="settingsAppearanceHelp">
                     <legend>Appearance</legend>
@@ -276,6 +269,8 @@
                     </div>
                 </fieldset>
             </section>
+
+            {% include "sections/interface_preferences.html" %}
 
             {% if chatgpt_models_dashboard and chatgpt_models_dashboard.is_admin and not is_guest_demo %}
                 <link rel="stylesheet" href="{{ url_for('static', filename='css/model-health.css', v=model_panel_css_version) }}">

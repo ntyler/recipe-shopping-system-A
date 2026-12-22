@@ -36,7 +36,7 @@
     }
     const format = new Intl.DateTimeFormat(undefined, {dateStyle:"medium", timeStyle:"short"});
     function date(value, fallback = "Not recorded") {
-        return Number.isFinite(Date.parse(value)) ? format.format(new Date(value)) : fallback;
+        return Number.isFinite(Date.parse(value)) ? window.interfaceFormats?.dateTime(new Date(value)) ?? format.format(new Date(value)) : fallback;
     }
     function day(value) {
         const date = new Date(value);

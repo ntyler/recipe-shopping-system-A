@@ -62,7 +62,7 @@
             const date = new Date(entry.saved_at);
             stamp.title = entry.saved_at_display;
             text(stamp, entry.saved_at ? "Saved " + (Number.isNaN(date.getTime()) ? entry.saved_at_display :
-                date.toLocaleDateString(undefined, {month:"short", day:"numeric", year:"numeric"})) : "");
+                window.interfaceFormats?.date(date) ?? date.toLocaleDateString(undefined, {month:"short", day:"numeric", year:"numeric"})) : "");
             row.querySelector(".address-active").hidden = !isActive(entry);
             row.querySelector('[data-address-action="use"]').hidden = isActive(entry);
             row.querySelector('[data-address-action="menu"]').setAttribute("aria-label", "Actions for " + name);

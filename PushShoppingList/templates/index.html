@@ -52,7 +52,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 {% endblock %}
 
 {% block app_overlays %}
-    {% if current_user and current_user.is_admin %}
+    {% if current_user and current_user.is_admin and current_user.account_status == "active" and not is_guest_demo %}
         {% include "sections/screen_settings.html" %}
     {% endif %}
     {% include "sections/extraction_overlay.html" %}

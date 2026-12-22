@@ -189,6 +189,7 @@ _OBJECT_FIELDS = {
     "browser_push_subscription",
     "notification_preferences",
     "recipe_pdf_preferences",
+    "interface_preferences",
     "password_reset",
     "phone_verification",
     "two_factor",
@@ -214,6 +215,7 @@ PROFILE_FIELDS = frozenset({
     "notification_devices",
     "notification_preferences",
     "recipe_pdf_preferences",
+    "interface_preferences",
     "notification_topic_created_at",
     "notifications_enabled",
     "ntfy_topic_created_at",
@@ -542,6 +544,10 @@ def _validate_account_record(record: object) -> Mapping[str, object]:
         _validate_notification_devices(record["notification_devices"])
     if "notification_preferences" in record:
         _validate_notification_preferences(record["notification_preferences"])
+    if "interface_preferences" in record:
+        from PushShoppingList.services.interface_preferences_service import valid_record
+        if not valid_record(record["interface_preferences"]):
+            raise _AccountShapeError("invalid_interface_preferences")
     if "recipe_pdf_preferences" in record:
         settings = record["recipe_pdf_preferences"]
         keys = user_account_service.DEFAULT_RECIPE_PDF_PREFERENCES.keys()

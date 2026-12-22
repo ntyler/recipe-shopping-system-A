@@ -76,6 +76,7 @@
         tab.classList.toggle("has-unread", !!list.querySelector(".desk-unread:not([hidden])"));
     }
     for (const list of lists) {
+        window.interfaceFormats?.localizeTimes(list);
         updateTimes(list);
         filter(list);
         const toggle = list.querySelector("[data-filter-toggle]");
@@ -239,6 +240,7 @@
             lastRow = row;
             if (sent) keepDrafts();
             thread.innerHTML = result.html;
+            window.interfaceFormats?.localizeTimes(thread);
             const article = thread.querySelector(".desk-ticket");
             if (newestFirst) reverseConversation(article);
             const details = article.querySelector(".desk-details");

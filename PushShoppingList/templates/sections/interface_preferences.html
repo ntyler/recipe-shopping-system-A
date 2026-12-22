@@ -1,0 +1,101 @@
+{% macro preference_heading(title, description) %}
+<div class="settings-panel-header">
+    <div>
+        <h3 tabindex="-1">{{ title }}</h3>
+        <p>{{ description }}</p>
+        {% if is_guest_demo %}<p class="pref-guest">Changes last only for this guest session.</p>{% endif %}
+    </div>
+</div>
+{% endmacro %}
+
+<section id="settingsKeyboardShortcutsPanel" class="settings-panel pref-panel"
+         data-settings-panel="keyboard-shortcuts" hidden>
+    {{ preference_heading("Keyboard Shortcuts", "Choose which keys open search, navigate AI Pantry, and start common tasks.") }}
+    <div class="pref-toolbar">
+        <label class="pref-switch">
+            <input type="checkbox" role="switch" id="shortcutsEnabled" checked>
+            Enable keyboard shortcuts
+        </label>
+        <button type="button" id="restoreShortcuts">Restore defaults</button>
+    </div>
+    <label class="pref-search">
+        {{ shell.svg_icon("search") }}
+        <input type="search" id="filterShortcuts" placeholder="Search shortcuts" aria-label="Search shortcuts" autocomplete="off">
+    </label>
+    <p role="status" class="pref-status"></p>
+    <div id="shortcutGroups"></div>
+    <p id="noShortcuts" role="status" hidden>No shortcuts match your search.</p>
+    <p class="pref-note">Shortcuts pause while you type or use a dialog. Esc still closes open menus and dialogs.</p>
+    <dialog id="shortcutDialog" aria-labelledby="shortcutDialogTitle" aria-describedby="shortcutHint">
+        <h3 id="shortcutDialogTitle"></h3>
+        <p id="shortcutHint"></p>
+        <output id="shortcutPreview" aria-live="polite"></output>
+        <p class="pref-status" role="alert"></p>
+        <div class="pref-actions">
+            <button type="button" id="removeShortcut">Remove shortcut</button>
+            <button type="button" id="cancelShortcut">Cancel</button>
+            <button type="button" id="saveShortcut" class="pref-primary">Save</button>
+        </div>
+    </dialog>
+</section>
+
+<section id="settingsLanguagePanel" class="settings-panel pref-panel" data-settings-panel="language" hidden>
+    {{ preference_heading("Language", "Choose the interface language and how dates, times, and numbers appear.") }}
+    <form id="languagePreferences">
+        <div class="pref-fields">
+            <label>Interface language
+                <select name="language" aria-describedby="languageHint">
+                    <option value="system">System Default</option>
+                    {% for code, name in interface_languages.items() %}
+                    <option value="{{ code }}">{{ name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>Number format
+                <select name="numbers">
+                    <option value="system">System Default</option>
+                    <option value="language">Match interface language</option>
+                </select>
+            </label>
+            <small id="languageHint" class="pref-note">System Default follows your browser language when available. Otherwise, AI Pantry uses English (United States).</small>
+            <label>Date format
+                <select name="date">
+                    <option value="system">System Default</option>
+                    <option>MM/DD/YYYY</option>
+                    <option>DD/MM/YYYY</option>
+                    <option>YYYY-MM-DD</option>
+                </select>
+            </label>
+            <label>Time format
+                <select name="time">
+                    <option value="system">System Default</option>
+                    <option value="12">12-hour</option>
+                    <option value="24">24-hour</option>
+                </select>
+            </label>
+        </div>
+        <section class="pref-sample" aria-label="Format preview">
+            <h4>Preview</h4>
+            <dl>
+                <div><dt>Date</dt><dd data-sample="date"></dd></div>
+                <div><dt>Time</dt><dd data-sample="time"></dd></div>
+                <div><dt>Number</dt><dd data-sample="number"></dd></div>
+            </dl>
+        </section>
+        <div class="pref-actions">
+            <button type="button" id="restoreLanguage">Restore defaults</button>
+            <p class="pref-status" role="status"></p>
+            <button type="submit" class="pref-primary" disabled>Save changes</button>
+        </div>
+    </form>
+</section>
+
+{% if current_user and current_user.is_admin and current_user.account_status == "active" and not is_guest_demo %}
+<section id="settingsScreenPreviewPanel" class="settings-panel pref-panel" data-settings-panel="screen-preview" hidden>
+    {{ preference_heading("Screen Preview Tools", "Preview AI Pantry on different screen sizes and orientations.") }}
+    <div>
+        <button type="button" id="openScreenPreview" aria-controls="screenSettingsCard"
+                onclick="return toggleScreenSettingsPanel()">Open screen preview</button>
+    </div>
+</section>
+{% endif %}

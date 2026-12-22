@@ -36,6 +36,7 @@ from PushShoppingList.services.sms_service import send_phone_verification_sms
 from PushShoppingList.services.admin_support_service import open_admin_support_record
 from PushShoppingList.services.admin_support_service import active_admin
 from PushShoppingList.services import user_management_service as management
+from PushShoppingList.services import interface_preferences_service as preferences
 from PushShoppingList.services.user_account_service import can_manage_admin_access
 from PushShoppingList.services.admin_support_service import delete_expired_guest_demo_sessions_for_admin
 from PushShoppingList.services.admin_support_service import update_account_admin_access
@@ -672,6 +673,17 @@ def sign_out_route():
 
 def management_response(status=200, **fields):
     response = jsonify(**fields)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response, status
+
+
+@account_bp.route("/account/preferences", methods=["GET", "POST"])
+def interface_preferences():
+    if request.method == "POST":
+        result, status = preferences.save(request.get_json(silent=True), request.headers.get("X-CSRF-Token", ""))
+    else:
+        result, status = preferences.bootstrap(), 200
+    response = jsonify(result)
     response.headers["Cache-Control"] = "private, no-store"
     return response, status
 

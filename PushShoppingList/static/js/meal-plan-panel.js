@@ -10,7 +10,11 @@
         const glyph = {0.25:'¼', 0.5:'½', 0.75:'¾'}[fraction];
         return glyph ? `${whole || ''}${glyph}` : String(Math.round(n * 1000000) / 1000000);
     };
-    const dateLabel = date => root.MealPlanSchedule.parseDate(date)?.toLocaleDateString(undefined, {weekday:'short', month:'short', day:'numeric', year:'numeric'}) || date;
+    const dateLabel = date => {
+        const day = root.MealPlanSchedule.parseDate(date);
+        if (!day) return date;
+        return root.interfaceFormats?.date(day) ?? day.toLocaleDateString(undefined, {weekday:'short', month:'short', day:'numeric', year:'numeric'});
+    };
 
     class MealPlanPanel {
         constructor(form, options) {

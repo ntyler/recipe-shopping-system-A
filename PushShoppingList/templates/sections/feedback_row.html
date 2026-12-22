@@ -31,7 +31,7 @@
             <p>{{ feedback.preview }}</p>
             <dl>
                 <div><dt>Submitted by</dt><dd>{{ feedback.requester }}</dd></div>
-                <div><dt>Created</dt><dd>{{ feedback.display_created_at }}</dd></div>
+                <div><dt>Created</dt><dd data-local-time="{{ feedback.created_at }}">{{ feedback.display_created_at }}</dd></div>
                 <div><dt>Assigned to</dt><dd>{{ feedback.assigned_name or 'Unassigned' }}</dd></div>
                 <div><dt>Attachments</dt><dd>{{ feedback.file_count }}</dd></div>
             </dl>

@@ -398,6 +398,7 @@ def ticket_summary(item, current_user, include_user=False):
         "requester": owner.get("display_name") or owner.get("username") or owner["email"],
         "assigned_to": item["assigned_to"] if staff else "",
         "assigned_name": item["assigned_name"],
+        "created_at": item["created_at"],
         "display_created_at": format_display_datetime(item["created_at"]),
         "display_updated_at": format_display_datetime(updated),
         "sort_updated_at": updated,

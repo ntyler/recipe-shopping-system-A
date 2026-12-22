@@ -32,10 +32,14 @@
         {{ item("family-members", "Family Members", "user-plus", "settingsFamilyMembersPanel") }}
         {{ item("display", "Display & Accessibility", "sun", "settingsDisplayPanel") }}
 
+        {{ item("keyboard-shortcuts", "Keyboard Shortcuts", "keyboard", "settingsKeyboardShortcutsPanel") }}
+        {{ item("language", "Language", "globe", "settingsLanguagePanel") }}
+
         {% if current_user and current_user.is_admin and not is_guest_demo %}
         {% if current_user.account_status == "active" %}
         <div class="settings-category-group-label">Administration</div>
         {{ item("user-management", "User Management", "users", "settingsUserManagementPanel") }}
+        {{ item("screen-preview", "Screen Preview Tools", "monitor", "settingsScreenPreviewPanel") }}
         {% endif %}
         <div class="settings-category-group-label">Artificial Intelligence</div>
         <a class="settings-category-button"

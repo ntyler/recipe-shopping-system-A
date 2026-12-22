@@ -664,19 +664,19 @@
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
             </a>
             <a class="app-profile-menu-item"
-               href="{{ '#settingsDisplayPanel' if in_shell else home_href ~ '#settingsDisplayPanel' }}"
+               href="{{ '#settingsKeyboardShortcutsPanel' if in_shell else home_href ~ '#settingsKeyboardShortcutsPanel' }}"
                role="menuitem"
                tabindex="-1"
-               {% if in_shell %}data-app-nav-link data-app-nav-action="settings-section" data-settings-section-target="display" data-app-nav-target="settingsDisplayPanel"{% endif %}>
+               {% if in_shell %}data-app-nav-link data-app-nav-action="settings-section" data-settings-section-target="keyboard-shortcuts" data-app-nav-target="settingsKeyboardShortcutsPanel"{% endif %}>
                 <span class="app-profile-menu-item-icon" aria-hidden="true">{{ svg_icon("keyboard") }}</span>
                 <span class="app-profile-menu-item-label">Keyboard Shortcuts</span>
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
             </a>
             <a class="app-profile-menu-item"
-               href="{{ '#settingsDisplayPanel' if in_shell else home_href ~ '#settingsDisplayPanel' }}"
+               href="{{ '#settingsLanguagePanel' if in_shell else home_href ~ '#settingsLanguagePanel' }}"
                role="menuitem"
                tabindex="-1"
-               {% if in_shell %}data-app-nav-link data-app-nav-action="settings-section" data-settings-section-target="display" data-app-nav-target="settingsDisplayPanel"{% endif %}>
+               {% if in_shell %}data-app-nav-link data-app-nav-action="settings-section" data-settings-section-target="language" data-app-nav-target="settingsLanguagePanel"{% endif %}>
                 <span class="app-profile-menu-item-icon" aria-hidden="true">{{ svg_icon("globe") }}</span>
                 <span class="app-profile-menu-item-label">Language</span>
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>

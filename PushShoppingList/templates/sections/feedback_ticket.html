@@ -47,8 +47,8 @@
                 <dt>Status</dt><dd>{{ feedback.status }}</dd>
                 <dt>Priority</dt><dd>{{ feedback.priority }}</dd>
                 {% endif %}
-                <dt>Created</dt><dd>{{ feedback.display_created_at }}</dd>
-                <dt>Updated</dt><dd>{{ feedback.display_updated_at }}</dd>
+                <dt>Created</dt><dd data-local-time="{{ feedback.created_at }}">{{ feedback.display_created_at }}</dd>
+                <dt>Updated</dt><dd data-local-time="{{ feedback.sort_updated_at }}">{{ feedback.display_updated_at }}</dd>
             </dl>
             {% if staff %}{% include "sections/feedback_admin_ticket.html" %}{% endif %}
             <details class="desk-fold">
@@ -97,7 +97,7 @@
                             <span class="desk-avatar" aria-hidden="true">{{ msg.initials }}</span>
                             <strong>{{ msg.name }}</strong>
                             <span class="desk-role">{{ 'Support Team' if msg.role == 'support' else 'Customer' }}</span>
-                            <time datetime="{{ msg.when }}">{{ msg.date }}</time>
+                            <time data-local-time datetime="{{ msg.when }}">{{ msg.date }}</time>
                         </div>
                         <div class="desk-bubble">
                             {% if msg.id == 'initial' %}<small class="desk-opened">Ticket opened</small>{% endif %}

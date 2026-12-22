@@ -215,7 +215,10 @@ const SETTINGS_SECTION_TARGETS = {
     feedbackSupportSection: "feedback-support",
     settingsSessionsPanel: "sessions",
     settingsFamilyMembersPanel: "family-members",
-    screenSettingsCard: "display",
+    screenSettingsCard: "screen-preview",
+    settingsScreenPreviewPanel: "screen-preview",
+    settingsLanguagePanel: "language",
+    settingsKeyboardShortcutsPanel: "keyboard-shortcuts",
     settingsDisplayPanel: "display",
     rulesCard: "rules-automation",
     settingsRulesAutomationPanel: "rules-automation",
@@ -907,7 +910,8 @@ function settingsSectionFromHash(hash = window.location.hash) {
 
 let contactSettingsTitle = "";
 function updateSettingsPageTitle(panel) {
-    if (panel?.classList.contains("settings-contact") || panel?.dataset.settingsPanel === "user-management") {
+    if (panel?.classList.contains("settings-contact") ||
+        ["user-management", "keyboard-shortcuts", "language", "screen-preview"].includes(panel?.dataset.settingsPanel)) {
         contactSettingsTitle = panel.querySelector("h3").textContent + " · AI Pantry";
         document.title = contactSettingsTitle;
     } else if (contactSettingsTitle) {
@@ -979,6 +983,7 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     });
 
     if (activeSection === "feedback-support") window.feedbackTickets?.route(targetId);
+    if (activeSection === "language") activePanel.dispatchEvent(new Event("preferences:show"));
     if (activeSection === "user-management") activePanel.dispatchEvent(new Event("management:show"));
     if (modelSection) {
         const region = appMainScrollRegion();
@@ -1454,29 +1459,6 @@ function initAppShellNavigation() {
                 return;
             }
             closeHomeRecipeMenus({ restoreFocus: true });
-            return;
-        }
-
-        if (!event || event.defaultPrevented || event.altKey || event.shiftKey) {
-            return;
-        }
-
-        const isSearchShortcut = (event.ctrlKey || event.metaKey)
-            && String(event.key || "").toLowerCase() === "k";
-
-        if (!isSearchShortcut) {
-            return;
-        }
-
-        const input = document.querySelector("[data-app-global-search]");
-        if (!input || typeof input.focus !== "function") {
-            return;
-        }
-
-        event.preventDefault();
-        input.focus();
-        if (typeof input.select === "function") {
-            input.select();
         }
     });
 }
@@ -2802,7 +2784,7 @@ function syncMealPlannerSharedDistribution(dialog, state, busy) {
             const days = new Map(MealPlanSchedule.summary(result.draft).days.map(day => [day.date, day]));
             result.allocations.forEach(meal => {
                 const item = document.createElement('li');
-                const date = MealPlanSchedule.parseDate(meal.date).toLocaleDateString(undefined, {month:'short', day:'numeric', year:'numeric'});
+                const date = window.interfaceFormats?.date(MealPlanSchedule.parseDate(meal.date)) ?? MealPlanSchedule.parseDate(meal.date).toLocaleDateString(undefined, {month:'short', day:'numeric', year:'numeric'});
                 item.textContent = `Recipe ${state.entries.indexOf(entry) + 1}: ${entry.title} · ${date} · ${meal.meal_type} · ${formatMealPlannerServingNumber(meal.planned_servings)} servings`;
                 const parts = days.get(meal.date)?.meals.find(slot => slot.meal_type === meal.meal_type)?.member_portions || [];
                 if (parts.length) item.textContent += ' · ' + parts.map(part => {
@@ -2885,7 +2867,7 @@ function syncMealPlannerDistribution(entry, summary, state, busy, summaries) {
         const proposed = MealPlanSchedule.summary(preview.draft);
         preview.allocations.forEach(meal => {
             const item = document.createElement('li');
-            const date = MealPlanSchedule.parseDate(meal.date).toLocaleDateString(undefined, {month:'short', day:'numeric', year:'numeric'});
+            const date = window.interfaceFormats?.date(MealPlanSchedule.parseDate(meal.date)) ?? MealPlanSchedule.parseDate(meal.date).toLocaleDateString(undefined, {month:'short', day:'numeric', year:'numeric'});
             item.textContent = `${date} · ${meal.meal_type} · ${servingsText(meal.planned_servings)}`;
             if (mode === 'people' || combined && mode === 'upcoming') {
                 const parts = proposed.days.find(day => day.date === meal.date)?.meals.find(slot => slot.meal_type === meal.meal_type)?.member_portions || [];
@@ -3951,7 +3933,7 @@ function restoreEntireMealPlan(dialog, data) {
     state.entries.forEach(entry => entry.panel?.render());
     state.planEdit.revision = data.plan.revision;
     state.planEdit.ready = true;
-    dialog.querySelector('[data-meal-schedule-description]').textContent = `Saved ${new Date(data.plan.created_at).toLocaleString()}. Changes apply to all recipes in this plan, including other weeks.`;
+    dialog.querySelector('[data-meal-schedule-description]').textContent = `Saved ${window.interfaceFormats?.dateTime(new Date(data.plan.created_at)) ?? new Date(data.plan.created_at).toLocaleString()}. Changes apply to all recipes in this plan, including other weeks.`;
 }
 
 async function loadEntireMealPlan() {
@@ -4097,7 +4079,7 @@ function mealPlannerDeleteEndpoint(state) {
 
 function mealPlannerDeleteDate(value) {
     const day = new Date(`${value}T12:00:00`);
-    return Number.isNaN(day.getTime()) ? String(value || "Unknown date") : day.toLocaleDateString(undefined, {month:"short",day:"numeric",year:"numeric"});
+    return Number.isNaN(day.getTime()) ? String(value || "Unknown date") : window.interfaceFormats?.date(day) ?? day.toLocaleDateString(undefined, {month:"short",day:"numeric",year:"numeric"});
 }
 
 async function loadMealPlannerDeleteDetails() {
@@ -6468,7 +6450,7 @@ function formatJobActivityDateTime(value) {
     if (millis === null) {
         return "";
     }
-    return new Date(millis).toLocaleString([], {
+    return window.interfaceFormats?.dateTime(new Date(millis)) ?? new Date(millis).toLocaleString([], {
         month: "short",
         day: "numeric",
         year: "numeric",
@@ -8581,7 +8563,8 @@ function formatOpenAiUsageNumber(value) {
         return "0";
     }
 
-    return Math.max(0, Math.trunc(number)).toLocaleString();
+    const count = Math.max(0, Math.trunc(number));
+    return window.interfaceFormats?.number(count) ?? count.toLocaleString();
 }
 
 function openAiUsageMetricText(dashboard, metric) {
@@ -9600,6 +9583,11 @@ function closeScreenSettingsPanel() {
 
     document.body.classList.remove("screen-settings-open");
 
+    const previewButton = document.getElementById("openScreenPreview");
+    if (previewButton?.getClientRects().length) {
+        previewButton.focus();
+        return false;
+    }
     if (typeof scrollToUserAccountTop === "function") {
         scrollToUserAccountTop("auto");
     }
@@ -21818,7 +21806,7 @@ function pantryReviewDateDisplayLabel(value) {
         return "";
     }
 
-    return value.toLocaleDateString(undefined, {
+    return window.interfaceFormats?.date(value) ?? value.toLocaleDateString(undefined, {
         month: "short",
         day: "numeric",
         year: "numeric",
@@ -44139,7 +44127,7 @@ function recipeRestaurantDuplicateReviewPanel() {
 
 function recipeRestaurantDuplicateDate(value) {
     const date = new Date(value || "");
-    return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+    return Number.isNaN(date.getTime()) ? "" : window.interfaceFormats?.date(date) ?? date.toLocaleDateString();
 }
 
 function setRecipeRestaurantDuplicateError(message = "") {
@@ -62160,7 +62148,7 @@ function formatRecipeReflectionTimestamp(value) {
         return "";
     }
 
-    return parsed.toLocaleString(undefined, {
+    return window.interfaceFormats?.dateTime(parsed) ?? parsed.toLocaleString(undefined, {
         year: "numeric",
         month: "short",
         day: "numeric",

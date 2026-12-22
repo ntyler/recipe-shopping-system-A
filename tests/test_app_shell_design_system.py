@@ -801,7 +801,10 @@ def test_app_shell_navigation_reuses_existing_lazy_and_account_panel_functions()
     assert 'action === "workspace-panel"' in script
     assert 'SETTINGS_SECTION_LAZY_SECTIONS[activeSection]' in script
     assert "await loadLazySection(lazySection" in script
-    assert 'String(event.key || "").toLowerCase() === "k"' in script
-    assert 'document.querySelector("[data-app-global-search]")' in script
+    from PushShoppingList.services.interface_preferences_service import BINDINGS
+    shortcuts = read_text("PushShoppingList/static/js/interface-preferences.js")
+    assert BINDINGS["search"] == "Mod+K"
+    assert 'document.querySelectorAll("[data-app-global-search]")' in shortcuts
+    assert "isSearchShortcut" not in script
     assert '["initAppShellNavigation", initAppShellNavigation]' in script
     assert '["initSettingsWorkspace", () => initSettingsWorkspace({ scroll: false })]' in script

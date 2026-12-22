@@ -57,7 +57,8 @@ const base = process.argv[2];
         await page.waitForLoadState();
         await page.locator(`[data-settings-panel="${section}"]`).waitFor();
         assert.ok(await page.locator("[data-app-home-dashboard]").isHidden());
-        assert.equal(await page.title(), section === "family-members" ? "Family Members · AI Pantry" : "Shopping List");
+        const titles = {"family-members":"Family Members", "keyboard-shortcuts":"Keyboard Shortcuts", language:"Language"};
+        assert.equal(await page.title(), titles[section] ? titles[section] + " · AI Pantry" : "Shopping List");
     };
     const testPage = async (path, title) => {
         await page.waitForURL(base + "/admin/master-data/" + path);
@@ -263,6 +264,12 @@ const base = process.argv[2];
         await entry.click();
         await testPage("units", "Units");
         await returnToSettings(page.locator('[data-settings-section="display"]'), "settingsDisplayPanel", "display");
+        for (const [key, id] of [["keyboard-shortcuts","settingsKeyboardShortcutsPanel"],["language","settingsLanguagePanel"]]) {
+            await entry.click();
+            await testPage("units", "Units");
+            assert.equal(await page.locator('[data-profile-menu-panel] [href$="#'+id+'"]').first().getAttribute("href"), "/#"+id);
+            await returnToSettings(page.locator('[data-settings-section="'+key+'"]'), id, key);
+        }
         await page.locator('[data-app-sidebar] [data-app-nav-action="home"]').click();
         await page.locator("[data-app-home-dashboard]").waitFor();
         assert.ok(await page.locator("[data-settings-workspace]").isHidden());
