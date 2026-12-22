@@ -1086,7 +1086,7 @@ def infer_actor_type(actor_email, event):
 
 
 def is_feedback_admin(user):
-    return is_admin_user(user)
+    return is_admin_user(user) and accounts.account_status(user) == "active"
 
 
 def secure_feedback_id(feedback_id):

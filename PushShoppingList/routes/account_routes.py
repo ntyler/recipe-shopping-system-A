@@ -33,6 +33,9 @@ from PushShoppingList.services.sms_service import password_reset_sms_configured
 from PushShoppingList.services.sms_service import send_password_reset_sms
 from PushShoppingList.services.sms_service import send_phone_verification_sms
 from PushShoppingList.services.admin_support_service import open_admin_support_record
+from PushShoppingList.services.admin_support_service import active_admin
+from PushShoppingList.services import user_management_service as management
+from PushShoppingList.services.user_account_service import can_manage_admin_access
 from PushShoppingList.services.admin_support_service import delete_expired_guest_demo_sessions_for_admin
 from PushShoppingList.services.admin_support_service import update_account_admin_access
 from PushShoppingList.services.user_account_service import authenticate_user
@@ -645,15 +648,58 @@ def sign_out_route():
     return sign_out_current_device()
 
 
+def management_response(status=200, **fields):
+    response = jsonify(**fields)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response, status
+
+
+@account_bp.route("/account/user-management", methods=["GET", "POST"])
+def user_management():
+    actor = current_public_user()
+    if not active_admin(actor):
+        return management_response(403, error="Administrator access is required.")
+    if request.method == "GET":
+        return management_response(csrf=management.csrf_token(), **management.directory(actor))
+    if not management.valid_token(request.headers.get("X-CSRF-Token")):
+        return management_response(403, error="Refresh User Management before trying again.")
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or body.get("action") not in ("review", "grant", "revoke"):
+        return management_response(400, error="Choose a valid account action.")
+    action = body["action"]
+    if action != "review" and not can_manage_admin_access(actor):
+        return management_response(403, error="Only the main admin can change admin access.")
+    uid, reason = body.get("id"), body.get("reason")
+    if not isinstance(uid, str) or not isinstance(reason, str) or not reason.strip() or len(reason) > 300:
+        return management_response(400, error="Choose an account and enter a reason of up to 300 characters.")
+    if action == "review":
+        result = open_admin_support_record(actor, uid, reason)
+    else:
+        result = update_account_admin_access(actor, uid, action == "grant", reason)
+    if not result["ok"]:
+        return management_response(400, error=result["errors"][0])
+    if action != "review":
+        session.pop("admin_support_selected_user", None)
+        return management_response(message=result["message"])
+    notice = result.get("email_notice") or {}
+    return management_response(
+        provider=result["selected_user"]["provider_label"],
+        notice_failed=bool(notice.get("configured") and not notice.get("ok")),
+        history=management.activity(can_manage_admin_access(actor), target=uid),
+    )
+
+
 @account_bp.route("/account/admin-support", methods=["POST"])
 def open_admin_support_record_route():
     admin_user = current_public_user()
 
-    if not is_admin_user(admin_user):
+    if not active_admin(admin_user):
         clear_admin_support_session()
         flash("Admin access is required.", "error")
         return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
 
+    if not management.valid_token(request.form.get("csrf_token")):
+        return management_response(403, error="Refresh Admin Support before trying again.")
     reason = request.form.get("support_reason", "")
     result = open_admin_support_record(
         admin_user,
@@ -686,11 +732,13 @@ def open_admin_support_record_route():
 def update_admin_access_route():
     admin_user = current_public_user()
 
-    if not is_admin_user(admin_user):
+    if not active_admin(admin_user):
         clear_admin_support_session()
         flash("Admin access is required.", "error")
         return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
 
+    if not can_manage_admin_access(admin_user) or not management.valid_token(request.form.get("csrf_token")):
+        return management_response(403, error="Refresh User Management and check your permissions.")
     action = str(request.form.get("admin_access_action") or "").strip().lower()
     if action not in {"grant", "revoke"}:
         session["admin_support_errors"] = ["Choose whether to grant or revoke admin access."]
@@ -700,6 +748,7 @@ def update_admin_access_route():
         admin_user,
         request.form.get("target_user_id", ""),
         action == "grant",
+        request.form.get("reason", ""),
     )
 
     if result.get("ok"):

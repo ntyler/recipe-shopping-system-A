@@ -1,0 +1,82 @@
+{% from "includes/app_shell_macros.html" import svg_icon %}
+<section id="settingsUserManagementPanel" class="settings-panel" data-settings-panel="user-management"
+         aria-labelledby="managementTitle" data-endpoint="{{ url_for('account_bp.user_management') }}" hidden>
+    <div class="settings-panel-header">
+        <div>
+            <h3 id="managementTitle">User Management</h3>
+            <p>Manage user accounts, review administrator access, and monitor administrative activity.</p>
+        </div>
+        <button type="button" data-refresh aria-label="Refresh" title="Refresh">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 15-3l2 4M3 14l2 4a8.5 8.5 0 0 0 15-3"/></svg>
+            <span>Refresh</span>
+        </button>
+    </div>
+    <div role="status" data-message>Loading accounts…</div>
+    <div data-directory hidden>
+        <div class="um-summary">
+            {% for key, title in [('all','Total Users'), ('admins','Administrators'), ('active','Active Accounts'), ('inactive','Inactive Accounts')] %}
+            <button type="button" data-summary="{{ key }}" aria-pressed="false">
+                {% if key == 'all' %}{{ svg_icon("users") }}
+                {% elif key == 'admins' %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 6 5 4 5-7 5 7 5-4-3 11H5ZM6 21h12"/></svg>
+                {% else %}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="{{ 'm8 12 3 3 5-6' if key == 'active' else 'M6 18 18 6' }}"/></svg>{% endif %}
+                <span>{{ title }}</span><strong></strong>
+            </button>
+            {% endfor %}
+        </div>
+        <div class="um-tabs" role="group" aria-label="Directory views">
+            <button type="button" data-view="all">All Users <span></span></button>
+            <button type="button" data-view="admins">Administrators <span></span></button>
+            <button type="button" data-view="events">Activity Log</button>
+        </div>
+        <div class="um-toolbar">
+            <label class="um-search">{{ svg_icon("search") }}<input type="search" aria-label="Search name or email" placeholder="Search name or email" data-search></label>
+            <button type="button" data-refine aria-expanded="false" aria-controls="managementFilters">{{ svg_icon("filter") }} Filters <span></span></button>
+            <select data-sort aria-label="Sort users">
+                <option value="login">Last sign-in ↓</option><option value="name">Name A–Z</option>
+                <option value="sources">Access level</option><option value="status">Status</option><option value="created">Newest accounts</option>
+            </select>
+        </div>
+        <div id="managementFilters" hidden>
+            <div class="um-filters" data-users>
+                <label>Access level<select data-key="sources"><option value="">All roles</option>
+                    {% for role in ['Main Admin', 'Configured Admin', 'Granted Admin', 'User'] %}<option value="{{ role }}">{{ role }}</option>{% endfor %}
+                </select></label>
+                <label>Status<select data-key="active"><option value="">All statuses</option><option value="true">Active</option><option value="false">Inactive</option></select></label>
+                <label>Email verification<select data-key="verified"><option value="">Any</option><option value="true">Verified</option><option value="false">Unverified</option></select></label>
+                <label>Two-factor authentication<select data-key="mfa"><option value="">Any</option><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
+            </div>
+            <div class="um-filters" data-events hidden>
+                <label>Administrator<select data-key="actor"><option value="">All administrators</option></select></label>
+                <label>Action<select data-key="action"><option value="">All actions</option></select></label>
+                <label>From<input type="date" data-key="from"></label><label>Through<input type="date" data-key="through"></label>
+            </div>
+        </div>
+        <div class="um-between"><span data-count role="status"></span><button type="button" data-clear hidden>Clear filters</button></div>
+        <div data-results></div>
+        <div class="um-pages" hidden>
+            <button type="button" data-page="-1">‹ Previous</button><span></span><button type="button" data-page="1">Next ›</button>
+        </div>
+        <details class="um-key">
+            <summary>How administrator access works</summary>
+            <p><b>Main Admin</b> accounts have built-in access and can grant or revoke admin access.</p>
+            <p><b>Configured Admin</b> access comes from server settings. Only a configuration change can remove it.</p>
+            <p><b>Granted Admin</b> access was given by a main admin. Removing the grant leaves other access sources intact.</p>
+            <p><b>User</b> accounts have no administrator access. Only active administrators can receive ticket assignments.</p>
+        </details>
+    </div>
+    <div id="managementActions" popover aria-label="User actions"></div>
+    <dialog data-confirm aria-labelledby="confirmTitle">
+        <form>
+            <div class="um-between"><h4 id="confirmTitle"></h4><button type="button" data-close aria-label="Close">×</button></div>
+            <div data-person></div>
+            <p data-warning></p>
+            <label>Reason <textarea required maxlength="300" autofocus rows="3"></textarea></label>
+            <p data-error role="alert"></p>
+            <div class="um-end"><button type="button" data-close>Cancel</button><button type="submit" class="um-primary"></button></div>
+        </form>
+    </dialog>
+    <dialog data-drawer aria-labelledby="recordTitle">
+        <div class="um-between"><h4 id="recordTitle">Account details</h4><button type="button" data-close aria-label="Close">×</button></div>
+        <div data-record></div>
+    </dialog>
+</section>

@@ -107,6 +107,7 @@
                     </label>
                     {% endif %}
                 </div>
+                {% if view == "admin" %}<div data-account-filter hidden></div>{% endif %}
                 <div class="desk-counts"><span data-result-count role="status"></span><button type="button" data-reset hidden>Clear filters</button></div>
                 <div class="desk-rows">
                     {% for feedback in rows %}{% include "sections/feedback_row.html" %}{% endfor %}

@@ -2,6 +2,7 @@
 {% set complete = feedback.status in ('Closed', 'Resolved') %}
 <article class="desk-row" data-feedback-ticket data-group="{{ 'closed' if complete else 'open' }}"
          data-ticket="{{ feedback.feedback_id }}" data-status="{{ feedback.status }}"
+         {% if feedback.staff %}data-requester="{{ feedback.user.user_id }}"{% endif %}
          data-priority="{{ feedback.priority }}" data-category="{{ feedback.feedback_type }}"
          data-agent="{{ feedback.assigned_to or 'none' }}" data-updated="{{ feedback.sort_updated_at }}">
     <div class="desk-ticket-meta">

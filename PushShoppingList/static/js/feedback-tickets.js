@@ -45,7 +45,8 @@
         const totals = {all:0, open:0, closed:0};
         const search = query.search.toLowerCase();
         for (const row of rows) {
-            const match = ["status", "priority", "category", "agent"].every(key =>
+            const match = (!list.dataset.account || row.dataset[list.dataset.by] === list.dataset.account) &&
+                ["status", "priority", "category", "agent"].every(key =>
                 !query[key] || query[key] === row.dataset[key]) &&
                 (!search || Array.from(row.querySelectorAll(".desk-reference, .desk-badge, .desk-row-main, .desk-preview p, .desk-preview dd"))
                     .some(field => field.textContent.toLowerCase().includes(search)));
@@ -69,7 +70,7 @@
         list.querySelector("[data-result-count]").textContent = rows.length
             ? (count === rows.length ? count : count + " of " + rows.length) +
                 (rows.length === 1 ? " ticket" : " tickets") + (unread ? " · " + unread + " unread" : "") : "";
-        list.querySelector("[data-reset]").hidden = scope === "all" && controls.every(el => el.value === (el.dataset.filter === "sort" ? "desc" : ""));
+        list.querySelector("[data-reset]").hidden = !list.dataset.account && scope === "all" && controls.every(el => el.value === (el.dataset.filter === "sort" ? "desc" : ""));
         const tab = tabs.find(el => el.dataset.deskTab === list.dataset.deskList);
         tab.querySelector("span").textContent = rows.length;
         tab.classList.toggle("has-unread", !!list.querySelector(".desk-unread:not([hidden])"));
@@ -94,6 +95,9 @@
             filter(list);
         });
         list.querySelector("[data-reset]").onclick = () => {
+            delete list.dataset.account;
+            const label = list.querySelector("[data-account-filter]");
+            if (label) label.hidden = true;
             setScope(list, "all");
             list.querySelectorAll("[data-filter]").forEach(el => { el.value = el.dataset.filter === "sort" ? "desc" : ""; });
             filter(list);
@@ -274,7 +278,44 @@
         if (article && lastRow) markRead(article, lastRow, lastRow.closest("[data-desk-list]"));
     }
     document.addEventListener("visibilitychange", resume);
-    window.feedbackTickets = {route, newTicket: () => switchView("new")};
+    const queue = desk.querySelector('[data-desk-list="admin"]');
+    function showFor(user, kind) {
+        if (!queue) return;
+        openSettingsSection("feedback-support", {targetId:"settingsFeedbackPanel"});
+        switchView("admin", false);
+        queue.querySelector("[data-reset]").click();
+        const label = queue.querySelector("[data-account-filter]");
+        const assigned = kind === "assigned";
+        queue.dataset.account = user.id;
+        queue.dataset.by = assigned ? "agent" : "requester";
+        label.textContent = (assigned ? "Assigned to " : "Submitted by ") + (user.email || user.name);
+        label.hidden = false;
+        setScope(queue, kind === "submitted" ? "all" : "open");
+        filter(queue);
+    }
+    function updateAgents(users) {
+        if (!queue) return;
+        const select = queue.querySelector('[data-filter="agent"]');
+        const selected = select.value;
+        const assignee = thread.querySelector('select[name="assigned_to"]');
+        const uid = assignee?.value;
+        if (assignee) assignee.length = 1;
+        select.length = 2;
+        for (const user of users) {
+            if (user.active && user.admin) {
+                select.add(new Option(user.name, user.id));
+                assignee?.add(new Option(user.name, user.id));
+            }
+        }
+        if (assignee && uid) {
+            assignee.value = uid;
+            if (assignee.selectedIndex < 0) assignee.add(new Option("Inactive representative", uid, true, true));
+        }
+        select.value = selected;
+        if (select.selectedIndex < 0) select.value = "";
+        filter(queue);
+    }
+    window.feedbackTickets = {route, newTicket: () => switchView("new"), showFor, updateAgents};
     desk.addEventListener("click", event => {
         const button = event.target.closest("button");
         if (!button || button.type === "submit") return;

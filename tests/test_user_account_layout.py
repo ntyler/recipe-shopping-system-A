@@ -778,9 +778,9 @@ def test_admin_support_view_is_admin_only_reasoned_and_audited():
     assert "Admin Access" in support_template
     assert "update_admin_access_route" in route
     assert "update_account_admin_access" in route
-    assert "admin_access_action" in support_template
-    assert "Grant Admin" in support_template
-    assert "Revoke Admin" in support_template
+    assert 'name="admin_access_action"' not in support_template
+    assert "settingsUserManagementPanel" in support_template
+    assert 'name="csrf_token"' in support_template
     assert "Recent Admin Access Changes" in support_template
     assert 'name="support_reason"' in support_template
     assert "required" in support_template

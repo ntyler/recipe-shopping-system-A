@@ -162,7 +162,7 @@ def test_owner_admin_can_grant_and_revoke_delegated_admin_access(monkeypatch, tm
     configure_admin_support(monkeypatch, tmp_path)
     accounts.save_users({"users": [admin_user(), target_user()]})
 
-    grant = support.update_account_admin_access(admin_user(), "customer", True)
+    grant = support.update_account_admin_access(admin_user(), "customer", True, "Cover support")
 
     assert grant["ok"]
     assert grant["changed"] is True
@@ -172,7 +172,7 @@ def test_owner_admin_can_grant_and_revoke_delegated_admin_access(monkeypatch, tm
     assert accounts.find_user_by_id("customer")["admin_access_enabled"] is True
     assert accounts.is_admin_user(accounts.find_user_by_id("customer")) is True
 
-    revoke = support.update_account_admin_access(admin_user(), "customer", False)
+    revoke = support.update_account_admin_access(admin_user(), "customer", False, "Coverage ended")
 
     assert revoke["ok"]
     assert revoke["changed"] is True
@@ -1007,10 +1007,12 @@ def test_admin_support_route_stores_only_sanitized_record(monkeypatch, tmp_path)
     with app.test_client() as client:
         with client.session_transaction() as session:
             session["user_id"] = "admin"
+            session["admin_csrf"] = "test-token"
 
         response = client.post(
             "/account/admin-support",
             data={
+                "csrf_token": "test-token",
                 "target_user_id": "customer",
                 "support_reason": "checking verification state",
             },
@@ -1037,12 +1039,15 @@ def test_admin_access_route_updates_account_and_keeps_selected_user(monkeypatch,
     with app.test_client() as client:
         with client.session_transaction() as session:
             session["user_id"] = "admin"
+            session["admin_csrf"] = "test-token"
 
         response = client.post(
             "/account/admin-access",
             data={
+                "csrf_token": "test-token",
                 "target_user_id": "customer",
                 "admin_access_action": "grant",
+                "reason": "Cover support",
             },
         )
 
@@ -1066,6 +1071,7 @@ def test_admin_support_route_notice_renders_for_target_user(monkeypatch, tmp_pat
     with app.test_client() as client:
         with client.session_transaction() as session:
             session["user_id"] = "admin"
+            session["admin_csrf"] = "test-token"
 
         for reason in (
             "first support check",
@@ -1076,6 +1082,7 @@ def test_admin_support_route_notice_renders_for_target_user(monkeypatch, tmp_pat
             response = client.post(
                 "/account/admin-support",
                 data={
+                    "csrf_token": "test-token",
                     "target_user_id": "customer",
                     "support_reason": reason,
                 },
@@ -1112,10 +1119,12 @@ def test_admin_support_internal_audit_can_show_private_actor_email(monkeypatch, 
     with app.test_client() as client:
         with client.session_transaction() as session:
             session["user_id"] = "admin"
+            session["admin_csrf"] = "test-token"
 
         response = client.post(
             "/account/admin-support",
             data={
+                "csrf_token": "test-token",
                 "target_user_id": "customer",
                 "support_reason": "checking verification state",
             },
@@ -1146,10 +1155,12 @@ def test_admin_support_route_reports_configured_email_failure(monkeypatch, tmp_p
     with app.test_client() as client:
         with client.session_transaction() as session:
             session["user_id"] = "admin"
+            session["admin_csrf"] = "test-token"
 
         response = client.post(
             "/account/admin-support",
             data={
+                "csrf_token": "test-token",
                 "target_user_id": "customer",
                 "support_reason": "checking verification state",
             },

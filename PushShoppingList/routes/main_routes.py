@@ -242,6 +242,7 @@ from PushShoppingList.services.user_account_service import load_users
 from PushShoppingList.services.user_account_service import public_two_factor_recovery_user
 from PushShoppingList.services.user_account_service import user_display_name
 from PushShoppingList.services.admin_support_service import admin_support_dashboard_for_user
+from PushShoppingList.services.user_management_service import csrf_token as admin_csrf_token
 from PushShoppingList.services.admin_support_service import support_access_notices_for_user
 from PushShoppingList.services.device_status_service import device_status_summary
 from PushShoppingList.services.device_status_service import device_status_account_type_filter_options
@@ -1067,6 +1068,8 @@ def shell_context(active_public_user=None):
         "settings_css_version": static_asset_version("css/settings-workspace.css"),
         "settings_js_version": static_asset_version("js/settings-workspace.js"),
         "tickets_js_version": static_asset_version("js/feedback-tickets.js"),
+        "management_js_version": static_asset_version("js/user-management.js"),
+        "management_css_version": static_asset_version("css/user-management.css"),
         "intake_js_version": static_asset_version("js/feedback-intake.js"),
         "intake_css_version": static_asset_version("css/feedback-intake.css"),
         "tickets_css_version": static_asset_version("css/feedback-tickets.css"),
@@ -1124,6 +1127,7 @@ def admin_support_context(active_public_user=None):
         reason=session.get("admin_support_reason", ""),
     )
     if dashboard.get("is_admin"):
+        dashboard["csrf_token"] = admin_csrf_token()
         dashboard["device_status_events"] = device_status_summary()
         dashboard["device_status_filter_options"] = device_status_filter_options(
             dashboard["device_status_events"]

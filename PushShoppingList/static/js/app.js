@@ -211,6 +211,7 @@ const SETTINGS_SECTION_TARGETS = {
     settingsCommunicationsPanel: "notifications",
     accountPushNotificationsPanel: "notifications",
     settingsFeedbackPanel: "feedback-support",
+    settingsUserManagementPanel: "user-management",
     feedbackSupportSection: "feedback-support",
     settingsSessionsPanel: "sessions",
     settingsFamilyMembersPanel: "family-members",
@@ -906,7 +907,7 @@ function settingsSectionFromHash(hash = window.location.hash) {
 
 let contactSettingsTitle = "";
 function updateSettingsPageTitle(panel) {
-    if (panel?.classList.contains("settings-contact")) {
+    if (panel?.classList.contains("settings-contact") || panel?.dataset.settingsPanel === "user-management") {
         contactSettingsTitle = panel.querySelector("h3").textContent + " · AI Pantry";
         document.title = contactSettingsTitle;
     } else if (contactSettingsTitle) {
@@ -978,6 +979,7 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     });
 
     if (activeSection === "feedback-support") window.feedbackTickets?.route(targetId);
+    if (activeSection === "user-management") activePanel.dispatchEvent(new Event("management:show"));
     if (modelSection) {
         const region = appMainScrollRegion();
         if (region) region.scrollTop = 0;

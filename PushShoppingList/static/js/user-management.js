@@ -1,0 +1,372 @@
+(() => {
+    "use strict";
+    const root = document.getElementById("settingsUserManagementPanel");
+    if (!root) return;
+    const find = selector => root.querySelector(selector);
+    const all = selector => [...root.querySelectorAll(selector)];
+    const directory = find("[data-directory]");
+    const results = find("[data-results]");
+    const message = find("[data-message]");
+    const search = find("[data-search]");
+    const sort = find("[data-sort]");
+    const refine = find("[data-refine]");
+    const filters = find("#managementFilters");
+    const actions = find("#managementActions");
+    const confirm = find("[data-confirm]");
+    const drawer = find("[data-drawer]");
+    const form = confirm.querySelector("form");
+    const reason = form.querySelector("textarea");
+    const submit = form.querySelector("[type=submit]");
+    const error = find("[data-error]");
+    const size = 10;
+    let data, selected, action, loading, saving;
+    let view = "all", page = 0;
+
+    function element(tag, text, className) {
+        const node = document.createElement(tag);
+        if (text !== undefined) node.textContent = text;
+        if (className) node.className = className;
+        return node;
+    }
+    function button(label, onClick, className) {
+        const node = element("button", label, className);
+        node.type = "button";
+        node.onclick = onClick;
+        return node;
+    }
+    const format = new Intl.DateTimeFormat(undefined, {dateStyle:"medium", timeStyle:"short"});
+    function date(value, fallback = "Not recorded") {
+        return Number.isFinite(Date.parse(value)) ? format.format(new Date(value)) : fallback;
+    }
+    function day(value) {
+        const date = new Date(value);
+        if (Number.isNaN(date.valueOf())) return "";
+        return new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    }
+    function person(user) {
+        const box = element("div", undefined, "um-person");
+        const initials = user.name.split("@")[0].trim().split(/\s+/).slice(0,2).map(s => s[0]).join("");
+        const avatar = element("span", initials.toUpperCase() || "?", "um-avatar");
+        if (user.avatar) {
+            const image = element("img");
+            image.alt = "";
+            image.onerror = () => image.remove();
+            image.src = "/static/" + user.avatar;
+            avatar.append(image);
+        }
+        const info = element("div");
+        const name = element("strong", user.name);
+        if (user.me) name.append(element("span", "You", "um-you"));
+        info.append(name, element("small", user.email || "No email"));
+        box.append(avatar, info);
+        return box;
+    }
+    function roles(user) {
+        const box = element("div", undefined, "um-roles");
+        for (const role of user.sources) {
+            const badge = element("span", role, "um-badge");
+            badge.dataset.role = role;
+            box.append(badge);
+        }
+        if (data.owner && view === "admins" && user.sources.includes("Granted Admin")) {
+            const info = [date(user.granted, ""), user.grantor].filter(Boolean).join(" · ");
+            box.append(element("small", info || "Grant details unavailable"));
+        }
+        return box;
+    }
+    function eventList(events) {
+        const list = element("div", undefined, "um-events");
+        for (const event of events) {
+            const item = element("details");
+            const header = element("summary");
+            header.append(element("strong", event.action), element("span", event.target),
+                element("small", date(event.at)));
+            item.append(header, element("small", "By " + (event.actor || "Unknown administrator")));
+            if (event.action.startsWith("Admin ")) {
+                item.append(element("p", (event.before.join(" + ") || "Not recorded") +
+                    " → " + (event.after.join(" + ") || "Not recorded")));
+            }
+            item.append(element("p", event.reason || "No reason recorded"));
+            list.append(item);
+        }
+        return list;
+    }
+    function tickets(user, kind) {
+        if (drawer.open) drawer.close();
+        if (actions.matches(":popover-open")) actions.hidePopover();
+        window.feedbackTickets.showFor(user, kind);
+    }
+    function showRecord(user, detail) {
+        const body = find("[data-record]");
+        body.replaceChildren(person(user), roles(user));
+        if (detail.notice_failed) body.append(element("p", "The account notice email could not be sent.", "um-warning"));
+        const list = element("dl");
+        const fields = [
+            ["User ID", user.id], ["Sign-in provider", detail.provider || "Unknown"],
+            ["Account status", user.status.replaceAll("_"," ")], ["Email verified", user.verified ? "Yes" : "No"],
+            ["2FA", user.mfa ? "Enabled" : "Disabled"], ["Created", date(user.created)],
+            ["Last sign-in", date(user.login, "Never recorded")]
+        ];
+        if (data.owner && user.sources.includes("Granted Admin")) {
+            fields.push(["Granted by", user.grantor || "Unknown"], ["Granted on", date(user.granted)]);
+        }
+        for (const [key, value] of fields) list.append(element("dt", key), element("dd", value));
+        body.append(list, element("h5", "Support tickets"));
+        if (user.submitted === null) {
+            body.append(element("p", "Ticket counts are unavailable."));
+        } else {
+            for (const [key, label] of [["submitted","Submitted"], ["pending","Open submitted"], ["assigned","Open assigned"]]) {
+                const link = button(label, () => tickets(user, key), "um-ticket");
+                link.append(element("span", user[key] + " ›"));
+                body.append(link);
+            }
+        }
+        body.append(element("h5", data.owner ? "Access history" : "Account reviews"), eventList(detail.history));
+        drawer.showModal();
+    }
+    const titles = {review:"View details", grant:"Grant admin access", revoke:"Revoke admin access"};
+    function promptFor(user, kind) {
+        if (actions.matches(":popover-open")) actions.hidePopover();
+        selected = user;
+        action = kind;
+        form.reset();
+        error.textContent = "";
+        find("#confirmTitle").textContent = titles[kind];
+        find("[data-person]").replaceChildren(person(user), roles(user));
+        const warning = find("[data-warning]");
+        if (kind === "review") {
+            warning.textContent = "This review and your reason will be recorded and visible to the account holder. An email notice is sent when configured.";
+        } else {
+            warning.textContent = (kind === "grant"
+                ? "This person will have administrator access to accounts and the support queue."
+                : user.sources.includes("Configured Admin")
+                    ? "Only the grant will be removed. Configured admin access will remain."
+                    : "This account will lose administrator access on the next request.") +
+                (user.assigned === null ? " Open ticket count unavailable." : " Open tickets assigned to this account: " + user.assigned + ".") +
+                " Assignments will stay unchanged.";
+        }
+        submit.textContent = kind === "review" ? "Open record" : titles[kind];
+        submit.classList.toggle("um-revoke", kind === "revoke");
+        submit.disabled = true;
+        confirm.showModal();
+        reason.focus();
+    }
+    function menu(user, anchor) {
+        if (actions.matches(":popover-open")) actions.hidePopover();
+        actions.replaceChildren(button(titles.review, () => promptFor(user,"review")));
+        if (user.submitted !== null) actions.append(
+            button("Submitted tickets (" + user.submitted + ")", () => tickets(user,"submitted")),
+            button("Open assignments (" + user.assigned + ")", () => tickets(user,"assigned"))
+        );
+        if (user.action) actions.append(button(titles[user.action], () => promptFor(user,user.action),
+            user.action === "revoke" ? "um-danger" : ""));
+        actions.showPopover({source:anchor});
+        const rect = anchor.getBoundingClientRect();
+        const height = actions.offsetHeight;
+        actions.style.left = Math.max(8, rect.right - actions.offsetWidth) + "px";
+        actions.style.top = Math.max(8, rect.bottom + height + 8 > innerHeight ?
+            rect.top - height - 4 : rect.bottom + 4) + "px";
+        actions.firstChild.focus({preventScroll:true});
+    }
+    function userTable(users) {
+        const table = element("table");
+        const columns = ["User", "Access level", "Status", "Email verified", "2FA", "Last sign-in"];
+        if (view === "admins") columns.push("Open tickets");
+        columns.push("Actions");
+        const header = table.createTHead().insertRow();
+        for (const label of columns) header.append(element("th", label));
+        const body = table.createTBody();
+        for (const user of users) {
+            const row = body.insertRow();
+            function cell(child) {
+                const td = row.insertCell();
+                td.dataset.label = columns[td.cellIndex];
+                td.append(child);
+                return td;
+            }
+            cell(person(user));
+            cell(roles(user));
+            const state = element("span", user.active ? "Active" : "Inactive", "um-state");
+            state.classList.toggle("um-ok", user.active);
+            const status = cell(state);
+            if (!user.active && user.status !== "inactive") status.append(element("small", user.status.replaceAll("_"," ")));
+            cell(element("span", user.verified ? "✓ Yes" : "No", user.verified ? "um-ok" : ""));
+            const warn = user.admin && user.active && !user.mfa;
+            const security = element("span", user.mfa ? "Enabled" : warn ? "⚠ Disabled" : "Disabled",
+                user.mfa ? "um-ok" : warn ? "um-warning" : "");
+            if (warn) security.title = "Active administrator without two-factor authentication";
+            cell(security);
+            cell(date(user.login, "Never recorded"));
+            if (view === "admins" && user.assigned === null) {
+                cell("Unavailable");
+            } else if (view === "admins") {
+                const link = button(user.assigned + " ›", () => tickets(user,"assigned"), "um-link");
+                link.setAttribute("aria-label", user.assigned + " open tickets assigned to " + user.name);
+                cell(link);
+            }
+            const trigger = button("•••", () => menu(user, trigger), "um-more");
+            trigger.setAttribute("aria-label", "Actions for " + user.name);
+            trigger.setAttribute("aria-controls", actions.id);
+            cell(trigger);
+        }
+        return table;
+    }
+
+    function showFilters(open) {
+        filters.hidden = !open;
+        refine.setAttribute("aria-expanded", String(open));
+    }
+    function reset() {
+        page = 0;
+        search.value = "";
+        sort.value = "login";
+        all("[data-key]").forEach(el => { el.value = ""; });
+        showFilters(false);
+    }
+    function choose(key) {
+        message.textContent = "";
+        reset();
+        view = ["active","inactive"].includes(key) ? "all" : key;
+        if (key !== view) find('[data-key="active"]').value = String(key === "active");
+        find('[data-key="sources"] option[value="User"]').disabled = view === "admins";
+        sort.hidden = find("[data-users]").hidden = find(".um-key").hidden = view === "events";
+        find("[data-events]").hidden = view !== "events";
+        search.placeholder = view === "events" ? "Search activity" : "Search name or email";
+        search.setAttribute("aria-label", search.placeholder);
+        render();
+    }
+    function compare(a,b) {
+        const key = sort.value;
+        if (key === "login" || key === "created") {
+            const diff = (Date.parse(b[key]) || 0) - (Date.parse(a[key]) || 0);
+            if (diff) return diff;
+        } else {
+            const diff = String(a[key]).localeCompare(String(b[key]));
+            if (diff) return diff;
+        }
+        return a.name.localeCompare(b.name);
+    }
+    function render() {
+        if (!data) return;
+        const query = search.value.trim().toLowerCase();
+        const keys = all("[data-key]").filter(el => el.value);
+        const rules = Object.fromEntries(keys.map(el => [el.dataset.key, el.value]));
+        const counts = {
+            all:data.users.length, admins:data.users.filter(u => u.admin).length,
+            active:data.users.filter(u => u.active).length
+        };
+        counts.inactive = counts.all - counts.active;
+        const summary = rules.active && view === "all" ? rules.active === "true" ? "active" : "inactive" : view;
+        for (const btn of all("[data-summary]")) {
+            btn.querySelector("strong").textContent = counts[btn.dataset.summary];
+            btn.setAttribute("aria-pressed", String(btn.dataset.summary === summary));
+        }
+        for (const btn of all("[data-view]")) {
+            btn.setAttribute("aria-pressed", String(btn.dataset.view === view));
+            if (btn.firstElementChild) btn.firstElementChild.textContent = counts[btn.dataset.view];
+        }
+        refine.querySelector("span").textContent = keys.length || "";
+        find("[data-clear]").hidden = !query && !keys.length;
+        const events = view === "events";
+        const rows = events ? data.events.filter(e =>
+            (!rules.actor || rules.actor === e.actor) && (!rules.action || rules.action === e.action) &&
+            (!rules.from || day(e.at) >= rules.from) && (!rules.through || day(e.at) <= rules.through) &&
+            [e.actor,e.target,e.action,e.reason].join(" ").toLowerCase().includes(query)
+        ) : data.users.filter(u =>
+            (view !== "admins" || u.admin) && (u.name + " " + u.email).toLowerCase().includes(query) &&
+            keys.every(el => el.dataset.key === "sources" ? u.sources.includes(el.value) :
+                String(u[el.dataset.key]) === el.value)
+        ).sort(compare);
+        page = Math.min(page, Math.max(0, Math.ceil(rows.length / size) - 1));
+        const start = page * size;
+        const slice = rows.slice(start, start + size);
+        find("[data-count]").textContent = "Showing " + (rows.length ? (start+1) + "–" + (start + slice.length) : "0") +
+            " of " + rows.length + (events ? " event" : " user") + (rows.length === 1 ? "" : "s");
+        results.replaceChildren(!slice.length ? element("p", events ? "No matching activity." : "No matching users.") :
+            events ? eventList(slice) : userTable(slice));
+        const pages = find(".um-pages");
+        pages.hidden = rows.length <= size;
+        pages.firstElementChild.disabled = !page;
+        pages.lastElementChild.disabled = start + size >= rows.length;
+        pages.querySelector("span").textContent = (page+1) + " / " + Math.ceil(rows.length / size);
+    }
+
+    async function request(options = {}) {
+        const response = await fetch(root.dataset.endpoint, {cache:"no-store", ...options,
+            headers:{Accept:"application/json", ...options.headers}});
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "Refresh and try again.");
+        return payload;
+    }
+    async function refresh(note = "") {
+        if (loading) return;
+        loading = true;
+        find("[data-refresh]").disabled = true;
+        directory.inert = true;
+        message.textContent = "Loading accounts…";
+        try {
+            data = await request();
+            for (const key of ["action","actor"]) {
+                const select = find('[data-key="' + key + '"]');
+                const value = select.value;
+                select.length = 1;
+                for (const option of [...new Set(data.events.map(e => e[key]))].filter(Boolean).sort()) {
+                    select.add(new Option(option,option));
+                }
+                select.value = value;
+                if (select.selectedIndex < 0) select.value = "";
+            }
+            window.feedbackTickets?.updateAgents(data.users);
+            render();
+            directory.hidden = false;
+            message.textContent = note;
+        } catch {
+            directory.hidden = true;
+            data = null;
+            results.replaceChildren();
+            message.textContent = (note ? note + " " : "") + "Unable to load accounts. Check your access and refresh.";
+        } finally {
+            directory.inert = false;
+            loading = false;
+            find("[data-refresh]").disabled = false;
+        }
+    }
+    reason.oninput = () => { submit.disabled = !reason.value.trim() || saving; };
+    confirm.oncancel = event => { if (saving) event.preventDefault(); };
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (saving || !reason.value.trim()) return;
+        saving = true;
+        error.textContent = "";
+        form.querySelectorAll("button,textarea").forEach(el => el.disabled = true);
+        try {
+            const result = await request({
+                method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":data.csrf},
+                body:JSON.stringify({action, id:selected.id, reason:reason.value.trim()})
+            });
+            confirm.close();
+            await refresh(result.message);
+            if (action === "review" && data) {
+                const latest = data.users.find(user => user.id === selected.id);
+                if (latest && !root.hidden && root.getClientRects().length) showRecord(latest, result);
+            }
+        } catch (err) {
+            error.textContent = err instanceof SyntaxError ? "Check the activity log before retrying." : err.message;
+        } finally {
+            saving = false;
+            form.querySelectorAll("button,textarea").forEach(el => el.disabled = false);
+        }
+    };
+    all("[data-close]").forEach(btn => btn.onclick = () => btn.closest("dialog").close());
+    all("[data-summary],[data-view]").forEach(btn => btn.onclick = () => choose(btn.dataset.summary || btn.dataset.view));
+    refine.onclick = () => showFilters(filters.hidden);
+    find("[data-clear]").onclick = () => choose(view);
+    search.oninput = sort.onchange = filters.onchange = () => { page = 0; render(); };
+    all("[data-page]").forEach(btn => btn.onclick = () => {
+        page += Number(btn.dataset.page);
+        render();
+        search.scrollIntoView({block:"center", behavior:"instant"});
+    });
+    find("[data-refresh]").onclick = () => refresh();
+    root.addEventListener("management:show", () => refresh());
+})();

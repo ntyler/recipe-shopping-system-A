@@ -126,6 +126,7 @@ PROTECTED_BLUEPRINTS = {
 }
 
 ADMIN_ENDPOINTS = {
+    "account_bp.user_management",
     "pdf_bp.pdfs_route",
     "pdf_bp.view_pdf_route",
     "pdf_bp.create_pdf_share_route",

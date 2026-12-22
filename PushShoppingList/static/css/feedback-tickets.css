@@ -1,4 +1,11 @@
 /* Ticket lists, conversation and staff tools share the Settings theme. */
+#settingsFeedbackPanel [data-account-filter] {
+    margin-top: 12px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--app-primary-soft);
+    overflow-wrap: anywhere;
+}
 #settingsWorkspaceSection #settingsFeedbackPanel {
     width: 100%;
     max-width: 1520px;

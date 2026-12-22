@@ -33,6 +33,10 @@
         {{ item("display", "Display & Accessibility", "sun", "settingsDisplayPanel") }}
 
         {% if current_user and current_user.is_admin and not is_guest_demo %}
+        {% if current_user.account_status == "active" %}
+        <div class="settings-category-group-label">Administration</div>
+        {{ item("user-management", "User Management", "users", "settingsUserManagementPanel") }}
+        {% endif %}
         <div class="settings-category-group-label">Artificial Intelligence</div>
         <a class="settings-category-button"
            href="{{ url_for('main_bp.index', account_panel='chatgpt_models', _anchor='chatGptModelsSection') }}"

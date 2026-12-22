@@ -7,6 +7,7 @@ from pathlib import Path
 from PushShoppingList.services.email_service import send_admin_support_access_email
 from PushShoppingList.services.guest_session_service import expired_guest_session_count
 from PushShoppingList.services import guest_session_service
+from PushShoppingList.services import user_account_service as accounts
 from PushShoppingList.services import guest_purge_service
 from PushShoppingList.services.storage_service import USER_DATA_DIR
 from PushShoppingList.services.storage_service import safe_user_id
@@ -34,13 +35,17 @@ def now_iso():
     return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
 
 
-def load_audit_entries():
+def load_audit_entries(*, strict=False):
     def legacy_loader():
-        if not ADMIN_SUPPORT_AUDIT_FILE.exists():
-            return []
         try:
             return json.loads(ADMIN_SUPPORT_AUDIT_FILE.read_text(encoding="utf-8"))
-        except Exception:
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError):
+            # Keep account notices from breaking unrelated pages, but never
+            # overwrite unreadable history on an administrative action.
+            if strict:
+                raise
             return []
 
     payload = durable_runtime.load_json_document(
@@ -54,7 +59,11 @@ def load_audit_entries():
         subject_id=durable_runtime.GLOBAL_SUBJECT_ID,
     )
 
-    entries = payload.get("entries", []) if isinstance(payload, dict) else payload
+    entries = payload.get("entries") if isinstance(payload, dict) else payload
+    if not isinstance(entries, list):
+        if strict:
+            raise ValueError("Invalid administrator audit history.")
+        return []
 
     return [
         entry
@@ -77,6 +86,16 @@ def save_audit_entries(entries):
         workspace_type=durable_runtime.GLOBAL_WORKSPACE_TYPE,
         subject_id=durable_runtime.GLOBAL_SUBJECT_ID,
     )
+
+
+def append_audit_entry(entry):
+    # Serialize the entire read/append/write with permission changes, including
+    # support reviews and cleanup events from other requests.
+    with accounts._users_registry_write_lock():
+        entries = load_audit_entries(strict=True)
+        entries.append(entry)
+        save_audit_entries(entries[-500:])
+    return entry
 
 
 def recent_support_audit_entries(limit=20):
@@ -177,10 +196,23 @@ def admin_access_audit_entry_for_render(entry):
     return rendered
 
 
+def registered_account(user):
+    return bool(
+        user and user.get("user_id") and not user.get("is_guest")
+        and not user.get("is_guest_demo")
+        and user.get("auth_provider") not in {"guest", "guest_demo"}
+    )
+
+
+def active_admin(user):
+    return registered_account(user) and accounts.account_status(user) == "active" and is_admin_user(user)
+
+
 def support_users():
     rows = [
         safe_account_summary(user)
         for user in load_users().get("users", [])
+        if registered_account(user)
     ]
     rows = [row for row in rows if row.get("user_id")]
     return sorted(
@@ -199,7 +231,7 @@ def find_support_target(target_user_id):
         return None
 
     for user in load_users().get("users", []):
-        if str(user.get("user_id") or "").strip() == target_user_id:
+        if registered_account(user) and str(user.get("user_id") or "").strip() == target_user_id:
             return user
 
     return None
@@ -302,13 +334,21 @@ def record_support_access(admin_user, target_user, reason):
         "targetUserEmail": target_user_email,
         "reason": normalize_reason(reason),
     }
-    entries = load_audit_entries()
-    entries.append(entry)
-    save_audit_entries(entries[-500:])
-    return entry
+    return append_audit_entry(entry)
 
 
-def record_admin_access_change(admin_user, target_user, enabled):
+def access_sources(user):
+    sources = []
+    if is_owner_admin_user(user):
+        sources.append("Main Admin")
+    if accounts.is_support_admin_email(user.get("email")):
+        sources.append("Configured Admin")
+    if accounts.admin_access_enabled(user):
+        sources.append("Granted Admin")
+    return sources or ["User"]
+
+
+def record_admin_access_change(admin_user, target_user, enabled, reason, previous):
     actor_private_email = str((admin_user or {}).get("email") or "")
     created_at = now_iso()
     target_user_email = str((target_user or {}).get("email") or "")
@@ -326,12 +366,11 @@ def record_admin_access_change(admin_user, target_user, enabled):
         "target_email": target_user_email,
         "targetUserEmail": target_user_email,
         "admin_access_enabled": bool(enabled),
-        "reason": "Granted admin access" if enabled else "Revoked admin access",
+        "reason": reason,
+        "previous_access": previous,
+        "current_access": access_sources(target_user),
     }
-    entries = load_audit_entries()
-    entries.append(entry)
-    save_audit_entries(entries[-500:])
-    return entry
+    return append_audit_entry(entry)
 
 
 def record_expired_guest_demo_cleanup(admin_user, cleanup_result):
@@ -360,10 +399,7 @@ def record_expired_guest_demo_cleanup(admin_user, cleanup_result):
         "guest_session_ids": guest_session_ids,
         "reason": f"Deleted {deleted_count} expired guest demo session{'s' if deleted_count != 1 else ''}.",
     }
-    entries = load_audit_entries()
-    entries.append(entry)
-    save_audit_entries(entries[-500:])
-    return entry
+    return append_audit_entry(entry)
 
 
 def normalize_reason(reason):
@@ -371,7 +407,7 @@ def normalize_reason(reason):
 
 
 def open_admin_support_record(admin_user, target_user_id, reason):
-    if not is_admin_user(admin_user):
+    if not active_admin(admin_user):
         return {
             "ok": False,
             "errors": ["Admin access is required."],
@@ -406,13 +442,18 @@ def open_admin_support_record(admin_user, target_user_id, reason):
     }
 
 
-def update_account_admin_access(admin_user, target_user_id, enabled):
-    if not can_manage_admin_access(admin_user):
+def update_account_admin_access(admin_user, target_user_id, enabled, reason=""):
+    if not active_admin(admin_user) or not can_manage_admin_access(admin_user):
         return {
             "ok": False,
             "errors": ["Only the main admin can manage admin access."],
         }
 
+    with accounts._users_registry_write_lock():
+        return _change_grant(admin_user, target_user_id, enabled, normalize_reason(reason))
+
+
+def _change_grant(admin_user, target_user_id, enabled, reason):
     target_user_id = str(target_user_id or "").strip()
     if not target_user_id:
         return {
@@ -429,7 +470,7 @@ def update_account_admin_access(admin_user, target_user_id, enabled):
         ),
         None,
     )
-    if not target_user:
+    if not registered_account(target_user):
         return {
             "ok": False,
             "errors": ["Choose a valid user account before changing admin access."],
@@ -442,21 +483,44 @@ def update_account_admin_access(admin_user, target_user_id, enabled):
             "selected_user": safe_account_detail(target_user),
         }
 
-    previous_enabled = bool(target_user.get("admin_access_enabled"))
+    if target_user_id == admin_user["user_id"]:
+        return {"ok": False, "errors": ["You cannot change your own admin access."]}
+    if not reason:
+        return {"ok": False, "errors": ["Enter a reason for this access change."]}
+    if enabled and accounts.account_status(target_user) != "active":
+        return {"ok": False, "errors": ["Only active accounts can be granted admin access."]}
+    if enabled and accounts.is_support_admin_email(target_user.get("email")):
+        return {"ok": False, "errors": ["This account already has configured admin access."]}
+    if accounts.admin_access_enabled(target_user) == enabled:
+        return {"ok": False, "errors": ["No change to granted access. Refresh and check the account."]}
+
+    previous = target_user.copy()
     target_user["admin_access_enabled"] = bool(enabled)
     target_user["admin_access_updated_at"] = now_iso()
     target_user["admin_access_updated_by"] = str((admin_user or {}).get("user_id") or "")
     target_user["admin_access_updated_by_email"] = str((admin_user or {}).get("email") or "")
     save_users(payload)
 
-    audit_entry = record_admin_access_change(admin_user, target_user, enabled)
+    try:
+        audit_entry = record_admin_access_change(admin_user, target_user, enabled, reason, access_sources(previous))
+    except Exception:
+        # The registry and audit are separate durable documents. Compensate
+        # only if the record still matches the change we just wrote.
+        latest = load_users()
+        stored = next(u for u in latest["users"] if u["user_id"] == target_user_id)
+        if stored == target_user:
+            stored.clear()
+            stored.update(previous)
+            save_users(latest)
+        raise
     action = "granted" if enabled else "revoked"
+    remains = " Configured admin access remains." if not enabled and is_admin_user(target_user) else ""
     return {
         "ok": True,
-        "changed": previous_enabled != bool(enabled),
+        "changed": True,
         "selected_user": safe_account_detail(target_user),
         "audit_entry": admin_access_audit_entry_for_render(audit_entry),
-        "message": f"Admin access {action} for {target_user.get('email') or 'that account'}.",
+        "message": f"Admin access {action} for {target_user.get('email') or 'that account'}.{remains}",
     }
 
 
@@ -582,8 +646,8 @@ def expired_guest_purge_candidate_count_for_admin():
 
 
 def admin_support_dashboard_for_user(admin_user, selected_user=None, errors=None, reason=""):
-    is_admin = is_admin_user(admin_user)
-    can_manage_access = can_manage_admin_access(admin_user)
+    is_admin = active_admin(admin_user)
+    can_manage_access = is_admin and can_manage_admin_access(admin_user)
     return {
         "is_admin": is_admin,
         "can_manage_admin_access": can_manage_access,
