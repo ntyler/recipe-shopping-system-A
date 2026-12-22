@@ -1,4 +1,22 @@
 {% import "includes/app_shell_macros.html" as shell %}
+{% macro close_button() -%}
+<button type="button" class="fm-icon" data-fm-close aria-label="Close">{{ shell.svg_icon('x') }}</button>
+{%- endmacro %}
+{% macro group_picker() %}
+<fieldset class="fm-picker">
+    <legend>Group memberships</legend>
+    <div data-family-choices></div>
+    <button type="button" class="fm-link" data-family-manage-groups>{{ shell.svg_icon('folder') }} Manage Groups</button>
+</fieldset>
+{% endmacro %}
+{% macro profile_fields() %}
+<div class="fm-fields">
+    <label>Display name<input name="name" type="text" maxlength="100" required autocomplete="off"></label>
+    <label>First name (optional)<input name="first_name" type="text" maxlength="100" autocomplete="off"></label>
+    <label>Last name (optional)<input name="last_name" type="text" maxlength="100" autocomplete="off"></label>
+    <label>Default portions<input name="default_portion" type="number" min="0" step="any" value="1" inputmode="decimal" required aria-describedby="familyPortionHelp"></label>
+</div>
+{% endmacro %}
 <section id="settingsFamilyMembersPanel" class="settings-panel family-members-page"
          data-settings-panel="family-members" aria-labelledby="familyMembersTitle" hidden
          data-family-members-page data-api-url="{{ url_for('main_bp.meal_plan_members_route') }}"
@@ -8,94 +26,141 @@
     <script id="familyGroupsData" type="application/json">{{ family_members.groups | tojson }}</script>
     {% endif %}
     <header class="settings-panel-header">
-        <div>
-            <h3 id="familyMembersTitle">Family Members</h3>
-            <p>Manage the people available when planning meals for your household.</p>
-            <div class="family-members-summary" aria-label="Family member summary">
-                <span><strong data-family-total>–</strong> total</span>
-                <span><strong data-family-active>–</strong> active</span>
-                <span><strong data-family-archived>–</strong> archived</span>
-                <span><strong data-family-used>–</strong> in use</span>
-            </div>
-        </div>
-        <div class="family-members-header-actions">
-            {% if current_user and not is_guest_demo|default(false) %}
-            <button type="button" data-person="manage">Personal profiles</button>
-            {% endif %}
-            <a href="{{ url_for('main_bp.index', _anchor='mealPlannerPage') }}" data-app-nav-link data-app-nav-action="app-page" data-app-nav-target="mealPlannerPage" class="family-members-link">Meal Planner</a>
-            <button type="button" data-family-add-bulk aria-controls="familyMemberBulk" aria-expanded="false">Add multiple people</button>
-            <button type="button" class="family-members-primary" data-family-add
-                    aria-controls="familyMemberCreate" aria-expanded="false">{{ shell.svg_icon('plus') }} Add member</button>
-        </div>
+        <h3 id="familyMembersTitle">Family Members</h3>
+        <p>Manage your household members and their meal planning preferences.</p>
+        <button type="button" class="fm-primary" data-family-add aria-haspopup="dialog">{{ shell.svg_icon('plus') }} Add Member</button>
     </header>
 
-    <div class="family-members-status" role="status" aria-live="polite" data-family-status hidden></div>
-    <section class="family-members-panel" aria-labelledby="familyMemberRegistryTitle">
-        <h2 id="familyMemberRegistryTitle" class="sr-only">Saved family members</h2>
-        <div class="family-members-toolbar">
-            <strong data-family-visible-count aria-live="polite"></strong>
-            <button type="button" data-family-refresh>Refresh</button>
-        </div>
-        <div class="family-members-filters">
-            <label>Search<input type="search" placeholder="Member name" autocomplete="off" data-family-search></label>
-            <label>Status<select data-family-filter><option value="active">Active</option><option value="all">All</option><option value="archived">Archived</option></select></label>
-            <label>Group<select data-family-group-filter><option value="all">All groups</option><option value="ungrouped">Ungrouped</option></select></label>
-        </div>
-        <form id="familyMemberCreate" class="family-members-create" data-family-create hidden>
-            <h3>Add family member</h3>
-            <div class="family-members-profile-fields">
-                <label for="familyMemberNewName">Display name
-                    <input id="familyMemberNewName" type="text" name="name" maxlength="100" required autocomplete="off" placeholder="Name shown in meal plans" aria-describedby="familyMemberCreateError">
-                </label>
-                <label>First name (optional)<input type="text" name="first_name" maxlength="100" autocomplete="off"></label>
-                <label>Last name (optional)<input type="text" name="last_name" maxlength="100" autocomplete="off"></label>
-                <label>Default portion<input type="number" name="default_portion" value="1" min="0" step="any" required></label>
+    <div class="fm-directory">
+        <div class="fm-toolbar">
+            <div role="group" aria-label="Filter members by status" class="fm-tabs">
+                {% for key, title in [('all', 'All Members'), ('active', 'Active'), ('archived', 'Archived')] %}
+                <button type="button" data-family-filter="{{ key }}" aria-pressed="false">
+                    <span>{{ title }}</span><span class="fm-count" data-family-{{ 'total' if key == 'all' else key }}>0</span>
+                </button>
+                {% endfor %}
             </div>
-            <fieldset class="family-members-group-picker"><legend>Groups (optional)</legend><div data-family-create-groups></div></fieldset>
-            <div class="family-members-row-actions"><button type="submit" class="family-members-primary">Add member</button><button type="button" data-family-cancel-create>Cancel</button></div>
-            <p id="familyMemberCreateError" class="family-members-error" role="alert" data-family-create-error hidden></p>
-        </form>
-        <form id="familyMemberBulk" class="family-members-create family-members-bulk" data-family-bulk hidden>
-            <h3>Add multiple people</h3>
-            <p class="family-members-help">Enter a display name for each person. First and last names are optional. Each person gets their own saved record.</p>
-            <div class="family-members-bulk-rows" data-family-bulk-rows></div>
-            <button type="button" data-family-bulk-add-row>Add another person</button>
-            <fieldset class="family-members-group-picker"><legend>Groups for everyone in this list (optional)</legend><div data-family-bulk-groups></div></fieldset>
-            <p class="family-members-error" role="alert" data-family-bulk-error hidden></p>
-            <div class="family-members-row-actions"><button type="submit" class="family-members-primary" data-family-bulk-submit>Add people</button><button type="button" data-family-cancel-bulk>Cancel</button></div>
-        </form>
-        <details class="family-members-groups-section" data-family-groups-section>
-            <summary>Manage groups (<span data-family-group-count>–</span>)</summary>
-            <p class="family-members-help">A person can belong to several groups. Archiving a group keeps its existing members and meal history.</p>
-            <form class="family-members-group-create" data-family-group-create>
-                <label>New group<input type="text" name="name" placeholder="Group name" maxlength="100" required autocomplete="off" aria-describedby="familyGroupCreateError"></label>
-                <button type="submit">Add group</button>
-                <p id="familyGroupCreateError" class="family-members-error" role="alert" data-family-group-create-error hidden></p>
-            </form>
-            <div data-family-groups></div>
-        </details>
-        <div class="master-data-table-wrap family-members-table-wrap">
-            <table class="master-data-table family-members-table">
-                <caption class="sr-only">Saved family members with editable display name, first name, last name, groups, default portion, status, scheduled meal usage, and actions</caption>
-                <thead><tr><th scope="col">Display name</th><th scope="col">First name</th><th scope="col">Last name</th><th scope="col">Groups</th><th scope="col">Default portion</th><th scope="col">Status</th><th scope="col">Used in meal plans</th><th scope="col">Actions</th></tr></thead>
-                <tbody data-family-rows></tbody>
-            </table>
+            <button type="button" class="fm-more" data-fm-menu="familyMore" aria-haspopup="menu" aria-expanded="false" aria-controls="familyMore" aria-label="More">
+                {{ shell.svg_icon('more') }} <span>More</span>
+            </button>
         </div>
-        <p class="family-members-empty" data-family-empty hidden></p>
-        <p class="family-members-help">Default portions apply when starting a new meal plan. Existing scheduled portions stay unchanged.</p>
-        <p class="family-members-help">Usage counts include scheduled meals assigned to each member. Archived members stay in existing meal plans. Restore them to include them in new meals.</p>
+        <div id="familyMore" class="fm-menu" popover role="menu" aria-label="More family options">
+            <button type="button" role="menuitem" data-family-add-bulk>Add multiple people</button>
+            {% if current_user and not is_guest_demo|default(false) %}
+            <button type="button" role="menuitem" data-person="manage">Personal profiles</button>
+            {% endif %}
+            <a role="menuitem" href="{{ url_for('main_bp.index', _anchor='mealPlannerPage') }}" data-app-nav-link
+               data-app-nav-action="app-page" data-app-nav-target="mealPlannerPage">Meal Planner</a>
+            <button type="button" role="menuitem" data-family-refresh>Refresh</button>
+        </div>
+
+        <div class="fm-filters">
+            <label class="fm-search">{{ shell.svg_icon('search') }}
+                <input type="search" placeholder="Search members…" aria-label="Search members" autocomplete="off" data-family-search>
+            </label>
+            <select data-family-group-filter aria-label="Filter by group"></select>
+            <button type="button" class="fm-link" data-family-clear hidden>Clear filters</button>
+        </div>
+        <button type="button" class="fm-manage" data-family-manage-groups aria-haspopup="dialog">
+            {{ shell.svg_icon('folder') }} Manage Groups <span class="fm-count" data-family-group-count>0</span>
+            {{ shell.svg_icon('chevron-right') }}
+        </button>
+        <p role="status" data-family-status hidden></p>
+        <ul data-family-rows aria-label="Family members"></ul>
+        <div class="fm-empty" data-family-empty hidden>
+            {{ shell.svg_icon('user-plus') }}
+            <p></p>
+            <button type="button" class="fm-primary" data-family-empty-action></button>
+        </div>
         <noscript><p>Enable JavaScript to manage family members.</p></noscript>
-    </section>
-    <div id="familyMemberGroupEditor" class="family-members-group-popover" data-family-group-editor
-         role="dialog" popover="manual" tabindex="-1" aria-labelledby="familyMemberGroupEditorTitle" hidden>
-        <header>
-            <h2 id="familyMemberGroupEditorTitle" data-family-group-editor-title>Groups</h2>
-            <p class="family-members-help">Use the row’s Save or Cancel to keep or discard group changes.</p>
-        </header>
-        <div data-family-group-editor-choices></div>
-        <footer>
-            <button type="button" data-family-manage-groups>Manage groups</button>
-            <button type="button" data-family-close-groups>Close groups</button>
-        </footer>
     </div>
+
+    <template id="familyMemberCard">
+        <li class="fm-card">
+            <span class="fm-avatar" aria-hidden="true"></span>
+            <button type="button" data-family-name aria-haspopup="dialog"></button>
+            <span class="fm-badge"></span>
+            <button type="button" class="fm-icon fm-actions" data-fm-menu="familyActions" aria-haspopup="menu"
+                    aria-controls="familyActions" aria-expanded="false">{{ shell.svg_icon('more') }}</button>
+            <span class="fm-full-name"></span>
+            <div class="fm-chips"></div>
+            <div class="fm-meta">
+                <span>{{ shell.svg_icon('utensils') }} <span data-portion></span></span>
+                <span>{{ shell.svg_icon('meal') }} <span data-meals></span></span>
+                <button type="button" class="fm-icon" data-fm-hint aria-label="About portions and scheduled meals"
+                        aria-describedby="familyMealHelp">{{ shell.svg_icon('help') }}</button>
+            </div>
+        </li>
+    </template>
+    <div id="familyMealHelp" class="fm-hint" popover="manual" role="tooltip">
+        <p id="familyPortionHelp">Default portions apply when creating new meal plans. Existing scheduled portions remain unchanged.</p>
+        <p>Scheduled meals count the meals assigned to this member.</p>
+        <p>Archived members remain in existing meal plans and can be restored for future meals.</p>
+    </div>
+    <div id="familyActions" class="fm-menu" popover role="menu" aria-label="Member actions">
+        <button type="button" role="menuitem" data-edit="name">Edit Member</button>
+        <button type="button" role="menuitem" data-edit="groups">Manage Groups</button>
+        <button type="button" role="menuitem" data-edit="default_portion">Adjust Default Portions</button>
+        <button type="button" role="menuitem" data-family-archive></button>
+    </div>
+
+    <dialog class="fm-dialog" aria-labelledby="familyEditorTitle" id="familyEditor">
+        <header><h2 id="familyEditorTitle"></h2>{{ close_button() }}</header>
+        <form id="familyMemberForm" class="fm-body" novalidate>
+            {{ profile_fields() }}
+            {{ group_picker() }}
+            <p class="fm-error" role="alert" hidden></p>
+        </form>
+        <footer>
+            <button type="button" data-fm-close>Cancel</button>
+            <button class="fm-primary" type="submit" form="familyMemberForm" data-family-save disabled>Save Changes</button>
+        </footer>
+    </dialog>
+
+    <dialog class="fm-dialog" id="familyBulk" aria-labelledby="familyBulkTitle">
+        <header><h2 id="familyBulkTitle">Add multiple people</h2>{{ close_button() }}</header>
+        <form id="familyMemberBulk" class="fm-body" novalidate>
+            <div data-family-bulk-rows></div>
+            <template id="familyBulkRow">
+                <section class="fm-person">
+                    <div class="fm-line">
+                        <strong></strong>
+                        <button type="button" class="fm-link" data-family-bulk-remove>Remove</button>
+                    </div>
+                    {{ profile_fields() }}
+                </section>
+            </template>
+            <button type="button" data-family-bulk-add-row>{{ shell.svg_icon('plus') }} Add another person</button>
+            <p>Selected groups apply to everyone in this list.</p>
+            {{ group_picker() }}
+            <p class="fm-error" role="alert" hidden></p>
+        </form>
+        <footer>
+            <button type="button" data-fm-close>Cancel</button>
+            <button class="fm-primary" type="submit" form="familyMemberBulk" data-family-bulk-submit>Add people</button>
+        </footer>
+    </dialog>
+
+    <dialog class="fm-dialog" aria-labelledby="familyGroupsTitle" id="familyGroups">
+        <header><h2 id="familyGroupsTitle">Manage Groups</h2>{{ close_button() }}</header>
+        <div class="fm-body">
+            <form data-family-group-create class="fm-line">
+                <input aria-label="New group name" type="text" name="name" placeholder="New group name" maxlength="100" required autocomplete="off">
+                <button type="submit" class="fm-primary">Create Group</button>
+            </form>
+            <p class="fm-error" role="alert" hidden></p>
+            <p role="status" hidden></p>
+            <div data-family-groups></div>
+            <template id="familyGroupRow">
+                <form class="fm-group">
+                    <input type="text" maxlength="100" name="name" required data-family-group-name autocomplete="off">
+                    <span class="fm-badge"></span>
+                    <button type="submit" data-family-group-save disabled>Save</button>
+                    <button type="button" data-family-group-archive></button>
+                    <p class="fm-error" role="alert" hidden></p>
+                </form>
+            </template>
+        </div>
+        <footer><button type="button" data-fm-close>Done</button></footer>
+    </dialog>
 </section>

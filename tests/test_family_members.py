@@ -315,8 +315,8 @@ def test_family_members_page_renders_shared_shell_and_safe_member_bootstrap(rule
     assert 'familyMembersData' not in scoped_client.get("/").get_data(as_text=True)
     assert 'data-api-url="/api/meal-plan/members"' in html
     assert 'css/family-members.css' in html and 'js/family-members.js' in html
-    assert 'Used in meal plans</th>' in html
-    assert 'Archived members stay in existing meal plans.' in html
+    assert 'id="familyMemberCard"' in html and 'data-meals' in html
+    assert 'Archived members remain in existing meal plans' in html
     data = html.split('<script id="familyMembersData" type="application/json">', 1)[1].split('</script>', 1)[0]
     assert '<Nate' not in data
     assert json.loads(data) == [{**member, "archived": True}]
