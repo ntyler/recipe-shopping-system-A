@@ -117,7 +117,9 @@ from PushShoppingList.services.pantry_service import pantry_recipe_matches_for_v
 from PushShoppingList.services.pantry_service import pantry_storage_location_options_for_view
 from PushShoppingList.services.pantry_service import pantry_store_sections_for_view
 from PushShoppingList.services.pantry_service import pantry_use_soon_items_for_view
-from PushShoppingList.services.pantry_service import hydrate_receipt_review_dates
+from PushShoppingList.services import pantry_receipts
+from PushShoppingList.services.pantry_service import receipt_review
+from PushShoppingList.services.pantry_service import receipt_summary
 from PushShoppingList.services.pantry_service import receipt_history_for_view
 from PushShoppingList.services.pdf_share_service import list_available_pdfs
 from PushShoppingList.services.purchase_mapping_service import purchase_mapping_for_item
@@ -807,9 +809,7 @@ def pantry_context():
         text = " ".join(str(item.get(k) or "") for k in ("ingredient_name", "product_name", "ingredients"))
         item["restriction_marker"] = shopping_item_food_rule_status(text, recipe_context["food_rules"])["marker"]
     pantry_storage_locations = pantry_storage_location_options_for_view()
-    pantry_receipt_review = hydrate_receipt_review_dates(session.get("pantry_receipt_review", {}))
-    if pantry_receipt_review.get("candidates"):
-        session["pantry_receipt_review"] = pantry_receipt_review
+    pantry_receipt_review = receipt_review(session.get("pantry_receipt_review", {}))
 
     return {
         **recipe_context,
@@ -1067,6 +1067,8 @@ def shell_context(active_public_user=None):
         "mobile_cookbooks_js_version": static_asset_version("js/mobile-cookbooks.js"),
         "pantry_css_version": static_asset_version("css/pantry-workspace.css"),
         "pantry_js_version": static_asset_version("js/pantry-workspace.js"),
+        "receipts_js_version": static_asset_version("js/pantry-receipts.js"),
+        "receipts_css_version": static_asset_version("css/pantry-receipts.css"),
         "settings_css_version": static_asset_version("css/settings-workspace.css"),
         "settings_js_version": static_asset_version("js/settings-workspace.js"),
         "tickets_js_version": static_asset_version("js/feedback-tickets.js"),
@@ -7123,7 +7125,7 @@ def pantry_workspace_data():
     items = pantry_items_for_view(today, include_receipts=False)
     fields = (
         "id", "ingredient_name", "product_name", "quantity", "unit", "store_section", "category",
-        "storage_location", "storage_location_label", "source", "source_receipt_id", "purchased_date",
+        "storage_location", "storage_location_label", "source", "source_receipt_id", "purchased_date", "store",
         "expiration_date", "freeze_by_date", "frozen_best_by_date_label", "status", "confidence_label", "image_display_url",
         "image_srcset", "name_suggestion", "lifecycle_status",
     )
@@ -7153,13 +7155,22 @@ def pantry_workspace_tool(view):
         return jsonify(item={**item, "source_receipt": pantry_item_source_receipt(item)})
     if view == "receipts":
         locations = pantry_storage_location_options_for_view()
-        review = hydrate_receipt_review_dates(session.get("pantry_receipt_review", {}))
-        if review.get("candidates"):
-            session["pantry_receipt_review"] = review
+        reference = session.get("pantry_receipt_review", {})
+        requested = request.args.get("id")
+        if requested and requested != reference.get("receipt_id"):
+            reference = {"receipt_id": requested}
+        review = receipt_review(reference)
+        if requested and not review:
+            return jsonify(error="This review is no longer available."), 404
+        catalog = pantry_receipts.stores()
+        history = [receipt_summary(record, catalog) for record in receipt_history_for_view(limit=None)]
         return render_template(
             "sections/ai_pantry.html", pantry_tool=view,
             pantry_storage_locations=locations, pantry_storage_location_values=[loc["value"] for loc in locations],
-            pantry_receipt_review=review, pantry_receipt_history=receipt_history_for_view(limit=None),
+            pantry_receipt_review=review, pantry_receipt_history=history,
+            receipt_stores=catalog, receipt_currencies=pantry_receipts.CURRENCIES,
+            receipt_extensions=pantry_receipts.EXTENSIONS, receipt_limit=pantry_receipts.FILE_LIMIT,
+            receipt_text_limit=pantry_receipts.TEXT_LIMIT,
         )
     if view == "feeling":
         titles = [row["name"] for row in recipe_url_rows() if row.get("name")][:12]

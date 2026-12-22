@@ -31,7 +31,8 @@
                 .replace("DD", String(value.getDate()).padStart(2, "0"));
         }
         const time = value => timeFormat.format(value);
-        return {language, date, time, localizeTimes, dateTime: value => date(value) + ", " + time(value),
+        return {language, date, time, localizeTimes, numberLocale: numbers.resolvedOptions().locale,
+            dateTime: value => date(value) + ", " + time(value),
             number: value => numbers.format(value)};
     }
 

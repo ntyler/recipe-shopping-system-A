@@ -18,7 +18,8 @@ from PushShoppingList.services.pantry_service import delete_pantry_item
 from PushShoppingList.services.pantry_service import delete_pantry_items
 from PushShoppingList.services.pantry_service import move_pantry_items
 from PushShoppingList.services.pantry_service import generate_pantry_item_image
-from PushShoppingList.services.pantry_service import hydrate_receipt_review_dates
+from PushShoppingList.services import pantry_receipts
+from PushShoppingList.services.pantry_service import receipt_review, receipt_history_record, receipt_candidate_lifecycle_dates
 from PushShoppingList.services.pantry_service import pantry_name_suggestion
 from PushShoppingList.services.pantry_service import pantry_receipt_upload_file_path
 from PushShoppingList.services.pantry_service import receipt_candidate_display_storage_location
@@ -305,22 +306,31 @@ def move_bought_items_to_pantry_route():
     })
 
 
+def receipt_error(message):
+    if request.headers.get("X-Pantry-Workspace") == "1":
+        return jsonify(ok=False, error=message), 400
+    pantry_message("error", message)
+    return redirect(url_for("main_bp.index", _anchor="aiPantryUploadReceipt"))
+
+
 @pantry_bp.route("/pantry/receipt/upload", methods=["POST"])
 def upload_receipt_route():
-    result = save_receipt_upload(
-        request.files.get("receipt_file"),
-        request.form.get("receipt_text", ""),
-    )
-    session["pantry_receipt_review"] = {
-        "receipt_id": result["receipt_id"],
-        "candidates": result["candidates"],
-    }
-
-    if result["candidates"]:
-        pantry_message("success", f"Detected {len(result['candidates'])} possible purchase item(s).")
-    else:
-        pantry_message("error", "Receipt saved. No purchases were detected. Try pasting the receipt text.")
-
+    if (request.content_length or 0) > pantry_receipts.FILE_LIMIT + 512 * 1024:
+        return receipt_error("Choose a receipt up to 10 MB.")
+    if len(request.files.getlist("receipt_file")) > 1:
+        return receipt_error("Process one receipt at a time.")
+    try:
+        result = save_receipt_upload(request.files.get("receipt_file"), request.form.get("receipt_text", ""))
+    except ValueError as exc:
+        return receipt_error(str(exc))
+    if not result["candidates"]:
+        return receipt_error("No purchases detected. Paste the receipt text or try a clearer image.")
+    # Keep large reviews in the scoped receipt document rather than the session cookie.
+    session["pantry_receipt_review"] = {"receipt_id": result["receipt_id"]}
+    message = "Review the detected purchases before adding them to your pantry."
+    if request.headers.get("X-Pantry-Workspace") == "1":
+        return jsonify(ok=True, receipt_id=result["receipt_id"], message=message)
+    pantry_message("success", message)
     return redirect(url_for("main_bp.index", _anchor="aiPantryReceiptReview"))
 
 
@@ -329,21 +339,35 @@ def view_pantry_receipt_file_route(receipt_id):
     receipt_path = pantry_receipt_upload_file_path(receipt_id)
 
     if not receipt_path:
+        text = receipt_history_record(receipt_id).get("pasted_text")
+        if text:
+            return text, {"Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff"}
         abort(404)
 
     return send_file(
         receipt_path,
         mimetype=mimetypes.guess_type(receipt_path.name)[0] or "application/octet-stream",
         as_attachment=False,
-        download_name=receipt_path.name,
+        download_name=receipt_path.name.removeprefix(receipt_id + "_"),
         max_age=0,
     )
 
 
 @pantry_bp.route("/pantry/receipt/add", methods=["POST"])
 def add_receipt_candidates_route():
-    review = session.get("pantry_receipt_review") if isinstance(session.get("pantry_receipt_review"), dict) else {}
-    review = hydrate_receipt_review_dates(review)
+    # Check pending status and insert lots once even on simultaneous submissions.
+    with pantry_receipts.HISTORY_LOCK:
+        return commit_receipt()
+
+
+def commit_receipt():
+    reference = session.get("pantry_receipt_review", {})
+    requested = request.form.get("receipt_id")
+    if requested and requested != reference.get("receipt_id"):
+        reference = {"receipt_id": requested}
+    review = receipt_review(reference)
+    if not review:
+        return receipt_error("This review is no longer available. Check your receipt history.")
     candidates = review.get("candidates") if isinstance(review.get("candidates"), list) else []
     action = request.form.get("action", "selected")
 
@@ -362,6 +386,13 @@ def add_receipt_candidates_route():
             if str(value).isdigit()
         }
 
+    if not selected_indexes.intersection(range(len(candidates))):
+        return receipt_error("Select at least one receipt item.")
+    try:
+        metadata = pantry_receipts.corrections(request.form) if "store_name" in request.form else {}
+    except ValueError as exc:
+        return receipt_error(str(exc))
+
     added = []
     for index, candidate in enumerate(candidates):
         if index not in selected_indexes:
@@ -374,6 +405,16 @@ def add_receipt_candidates_route():
             "freeze_by_date": request.form.get(f"candidate_{index}_freeze_by_date") or candidate.get("freeze_by_date", ""),
             "frozen_date": request.form.get(f"candidate_{index}_frozen_date") or candidate.get("frozen_date", ""),
         }
+        if metadata and metadata["purchase_date"] != review.get("purchased_date", ""):
+            # Keep manual item overrides when the receipt-wide date changes.
+            original = candidate.get("purchased_date", "")
+            if lifecycle_dates["purchased_date"] in (original, metadata["purchase_date"]):
+                lifecycle_dates["purchased_date"] = metadata["purchase_date"]
+                suggested = receipt_candidate_lifecycle_dates(
+                    candidate.get("product_name"), candidate.get("normalized_name"), metadata["purchase_date"])
+                for field in ("expiration_date", "freeze_by_date"):
+                    if lifecycle_dates[field] == candidate.get(field, ""):
+                        lifecycle_dates[field] = suggested.get(field, "")
         storage_field = f"candidate_{index}_storage_location"
         if storage_field in request.form:
             storage_location = selected_storage_location(
@@ -430,6 +471,7 @@ def add_receipt_candidates_route():
             "product_name": product_name,
             "quantity": candidate.get("quantity") or 1,
             "source": "receipt",
+            "store": (metadata or review["metadata"]).get("store_name") or "",
             "confidence": candidate.get("confidence", DEFAULT_CONFIDENCE_BY_SOURCE["receipt"]),
             "notes": receipt_note,
             "storage_location": storage_location,
@@ -439,9 +481,10 @@ def add_receipt_candidates_route():
         }, reference_date=pantry_local_day(), merge_existing=False)
         added.append(result["item"].get("ingredient_name") or candidate.get("product_name", "Item"))
 
-    update_receipt_history_status(review.get("receipt_id", ""), "added", len(added))
+    update_receipt_history_status(review["receipt_id"], "added", len(added), metadata)
     session.pop("pantry_receipt_review", None)
-    pantry_message("success" if added else "error", f"Added {len(added)} receipt item(s) to pantry." if added else "No receipt items were selected.")
+    noun = "item" if len(added) == 1 else "items"
+    pantry_message("success", f"Added {len(added)} {noun} to pantry.")
     return redirect(url_for("main_bp.index", _anchor="aiPantryInventory"))
 
 

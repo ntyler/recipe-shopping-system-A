@@ -72,6 +72,8 @@ const base = process.argv[2];
         await root.waitFor();
         await page.waitForFunction(y => document.querySelector("[data-app-content]").scrollTop === y, y);
         await command("receipts");
+        assert(!await panel.locator("[name=receipt_text]").isVisible());
+        await panel.locator(".pr-paste summary").tap();
         await panel.locator("[name=receipt_text]").waitFor();
         await command("close");
         await tap("[data-tab=ai]");

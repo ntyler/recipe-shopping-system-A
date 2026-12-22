@@ -778,6 +778,9 @@
 
 {% endif %}
 {% if not pantry_tool or pantry_tool == "receipts" %}
+        {% if pantry_tool == "receipts" %}
+            {% include "sections/pantry_receipts.html" %}
+        {% else %}
         <section id="aiPantryUploadReceipt" class="ai-pantry-section">
             <div class="ai-pantry-section-header">
                 <h3>Upload Receipt</h3>
@@ -805,7 +808,8 @@
                             {% if pantry_tool and receipt.stored_path and receipt.receipt_id %}
                             <a target="_blank" rel="noopener" href="{{ url_for('pantry_bp.view_pantry_receipt_file_route', receipt_id=receipt.receipt_id) }}">View receipt</a>
                             {% endif %}
-                            <span>{{ receipt.created_at }}</span>
+                            <span data-local-time="{{ receipt.created_at }}">Upload date unavailable</span>
+                            <span>{{ receipt.store_name or "Unknown Store" }}</span>
                             <span>{{ receipt.status }}</span>
                             <span>{{ receipt.candidate_count or 0 }} purchase line(s)</span>
                             {% if receipt.total_item_count is defined %}
@@ -820,6 +824,7 @@
             {% endif %}
         </section>
 
+        {% endif %}
         {% set receipt_candidates = pantry_receipt_review.candidates if pantry_receipt_review and pantry_receipt_review.candidates else [] %}
         {% if receipt_candidates %}
             <section id="aiPantryReceiptReview" class="ai-pantry-section ai-pantry-review-section">
@@ -832,10 +837,29 @@
                                    checked>
                             <span>Show confidence</span>
                         </label>
-                        <p>{{ receipt_candidates|length }} purchase line(s), {{ receipt_candidates|sum(attribute="quantity") }} total item(s)</p>
+                        {% set quantity = receipt_candidates|sum(attribute="quantity") %}
+                        <p>{{ receipt_candidates|length }} product{{ 's' if receipt_candidates|length != 1 }} · {{ quantity }} item{{ 's' if quantity != 1 }}</p>
                     </div>
                 </div>
                 <form method="POST" action="{{ url_for('pantry_bp.add_receipt_candidates_route') }}">
+                    <input type="hidden" name="receipt_id" value="{{ pantry_receipt_review.receipt_id }}">
+                    {% if pantry_tool == "receipts" %}
+                    {% set info = pantry_receipt_review.metadata %}
+                    <div class="pr-metadata">
+                        <p>Check the detected details. You can correct them or leave unknown values blank.</p>
+                        <label>Store
+                            <input name="store_name" list="pr-stores" maxlength="100" autocomplete="off"
+                                   value="{{ info.store_name or '' }}" placeholder="Unknown Store">
+                            <datalist id="pr-stores">{% for label in receipt_stores.values() %}<option value="{{ label }}"></option>{% endfor %}</datalist>
+                        </label>
+                        <label>Purchase date<input type="date" name="purchase_date" value="{{ info.purchase_date or pantry_receipt_review.purchased_date or '' }}"></label>
+                        <label>Receipt total<input type="number" name="receipt_total" step="0.01" min="0" max="999999999.99" placeholder="Unknown" value="{{ info.receipt_total or '' }}"></label>
+                        <label>Currency<select name="currency_code">
+                            <option value="">Unknown</option>
+                            {% for code in receipt_currencies %}<option {% if code == info.currency_code %}selected{% endif %}>{{ code }}</option>{% endfor %}
+                        </select></label>
+                    </div>
+                    {% endif %}
                     <div class="ai-pantry-review-list">
                         {% for candidate in receipt_candidates %}
                             {% set review_status = candidate.review_status if candidate.review_status else {} %}
@@ -963,7 +987,7 @@
                     <div class="ai-pantry-review-actions">
                         <button type="submit" name="action" value="selected">Add Selected to Pantry</button>
                         <button type="submit" name="action" value="all">Add All to Pantry</button>
-                        <button type="submit" name="action" value="cancel" class="secondary">Cancel</button>
+                        <button type="submit" name="action" value="cancel" formnovalidate class="secondary">Cancel</button>
                     </div>
                 </form>
             </section>

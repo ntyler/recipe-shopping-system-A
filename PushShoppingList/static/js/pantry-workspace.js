@@ -92,6 +92,7 @@
         const collapsed = new Set();
         let modalVersion = 0, loadVersion = 0, cookVersion = 0, dirty = false, saving = false;
         const cards = new Map();
+        let disposeReceipts;
 
         async function get(view, id) {
             const url = new URL(root.dataset.url, location.origin);
@@ -136,11 +137,15 @@
         function close() {
             if (saving || (dirty && !confirm("Discard unsaved changes?"))) return;
             dialog.close();
+            disposeReceipts?.();
+            disposeReceipts = null;
             body.replaceChildren();
             dirty = false;
             ++modalVersion;
         }
         function panel(title, wide = false) {
+            disposeReceipts?.();
+            disposeReceipts = null;
             ++modalVersion;
             dirty = false;
             warning.hidden = true;
@@ -186,7 +191,7 @@
                     await refresh();
                 }
                 toast(result.message);
-                if (then) then();
+                if (then) then(result);
             } catch (err) {
                 error(err.message);
             } finally {
@@ -204,6 +209,7 @@
             const f = filters;
             if (f.category && f.category !== section(item) || f.source && f.source !== item.source) return false;
             if (f.receipt && item.source_receipt_id !== f.receipt) return false;
+            if (f.item && item.id !== f.item) return false;
             if (f.purchase && item.purchased_date !== f.purchase || f.use && item.expiration_date !== f.use) return false;
             if (f.status === "soon" ? !isSoon(item) :
                 f.status && f.status !== life(item).urgency && f.status !== item.status) return false;
@@ -415,7 +421,7 @@
             chips.replaceChildren();
             for (const [key,value] of Object.entries(filters)) {
                 const title = ({purchase:"Purchased ",use:"Use by ",receipt:"Receipt ",status:"Status "})[key] || "";
-                const label = key === "receipt" ? "Selected receipt" : title + nice(value);
+                const label = key === "receipt" ? "Selected receipt" : key === "item" ? "Selected item" : title + nice(value);
                 chips.append(btn(label + " ×", () => { delete filters[key]; renderItems(); }));
             }
             if (filtered) chips.append(btn("Clear all", reset));
@@ -758,56 +764,31 @@
             body.append(form);
         }
 
-        async function receipts(history = false) {
-            const version = panel(history ? "Receipts & Images" : "Upload Receipt", true);
-            body.append(node("p","Loading receipts…"));
+        async function receipts(start = "upload", id = "") {
+            const version = panel("Receipts & Images", true);
+            body.append(node("p", "Loading receipts…"));
             try {
-                const html = await get("receipts");
+                const html = await get("receipts", id);
                 if (version !== modalVersion) return;
                 body.innerHTML = html;
-                const review = find("#aiPantryReceiptReview");
-                if (review) body.prepend(review);
-                const prior = body.querySelector(".ai-pantry-history");
-                const details = node("details");
-                details.open = history;
-                details.append(node("summary","Receipt history & images"));
-                const filter = values => {
-                    if (dirty && !confirm("Discard changes to the review?")) return;
-                    dirty = false;
-                    close(); clear(); filters = values; navigate("all");
-                };
-                details.append(btn("Receipt items", () => filter({source:"receipt"})),
-                    btn("Item images", () => filter({extra:"images"})));
-                if (prior) {
-                    for (const row of prior.querySelectorAll("[data-receipt-id]")) {
-                        const receipt = row.dataset.receiptId;
-                        if (receipt && data.items.some(item => item.source_receipt_id === receipt)) {
-                            row.append(btn("Show items", () => filter({receipt})));
-                        }
-                    }
-                    details.append(prior);
-                }
-                if (history) body.prepend(details);
-                else body.append(details);
-                bindPantryReceiptConfidenceToggle(body);
-                bindPantryReceiptDateWarnings(body);
-                for (const form of body.querySelectorAll("form")) {
-                    form.onsubmit = event => {
-                        event.preventDefault();
-                        const values = new FormData(form, event.submitter);
-                        const upload = form.enctype === "multipart/form-data";
-                        if (upload && !form.receipt_file.files.length && !form.receipt_text.value.trim()) {
-                            return error("Choose a receipt or paste its text.");
-                        }
-                        if (!upload && event.submitter.value === "selected" && !values.has("candidate_index")) {
-                            return error("Select at least one receipt item.");
-                        }
-                        submit(form.getAttribute("action"), values, upload ? () => receipts() : null);
-                    };
-                }
+                const leave = () => !saving && (!dirty || confirm("Discard unsaved changes?"));
+                disposeReceipts = window.mountPantryReceipts({
+                    dialog, body, warning, start, items: data.items, get, submit, error, showImage,
+                    node, btn, link, name, text, collator,
+                    markDirty: value => { dirty = value; },
+                    resume: receiptId => { if (leave()) receipts("review", receiptId); },
+                    processed: result => receipts("review", result.receipt_id),
+                    filter(values) {
+                        if (!leave()) return;
+                        dirty = false;
+                        close(); clear(); filters = values; navigate("all");
+                    },
+                });
             } catch (err) {
-                body.replaceChildren(btn("Try again",() => receipts(history)));
-                error(err.message);
+                if (version !== modalVersion) return;
+                body.replaceChildren(btn("Try again", () => receipts(start, id)),
+                    btn("Receipt History", () => receipts("history")));
+                error("Couldn’t load receipts. Try again or check your history.");
             }
         }
 
@@ -848,11 +829,11 @@
         }
         function more() {
             panel("Pantry tools");
-            body.append(btn("Manage Locations", locations),btn("Receipts & Images", () => receipts(true)),
+            body.append(btn("Manage Locations", locations),btn("Receipts & Images", () => receipts("history")),
                 btn("Move Bought Items to Pantry",bought),btn("Cook with AI",() => { close(); navigate("ai"); }));
         }
         const commands = {
-            add: () => edit(), receipts: () => receipts(), history: () => receipts(true), locations, bought,
+            add: () => edit(), receipts: () => receipts(), history: () => receipts("history"), locations, bought,
             more, filter:options, sort, close,
             view: () => { list = !list; remember("view",list ? "list" : "grid"); cards.clear(); renderItems({keepAnchor:true}); },
             select: () => {
@@ -886,7 +867,8 @@
             navigate(key,false);
             if (target === "aiPantryAddItems") edit();
             if (target === "aiPantryLocations") locations();
-            if (["aiPantryUploadReceipt","aiPantryReceiptReview"].includes(target)) receipts();
+            if (target === "aiPantryUploadReceipt") receipts();
+            if (target === "aiPantryReceiptReview") receipts("review");
             if (target.startsWith("pantryItem-")) {
                 const found = data.items.find(i => "pantryItem-" + i.id === target);
                 if (found) edit(found);

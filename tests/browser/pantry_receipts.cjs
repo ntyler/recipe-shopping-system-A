@@ -1,0 +1,162 @@
+const {chromium} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const {cookie, text} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const base = process.argv[2];
+const screens = process.env.PANTRY_RECEIPT_QA;
+
+(async () => {
+    const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const page = await browser.newPage({viewport:{width:1440, height:960}, reducedMotion:"reduce",
+        timezoneId:"America/Indiana/Indianapolis", locale:"en-US"});
+    const errors = [];
+    page.setDefaultTimeout(6500);
+    page.on("pageerror", err => errors.push(err.message));
+    await page.context().addCookies([{...cookie, url:base}]);
+    await page.route("**/*", route => {
+        const {origin, pathname} = new URL(route.request().url());
+        if (origin !== base || pathname === "/static/js/firebase-auth.js")
+            return route.fulfill({contentType:"text/javascript", body:""});
+        if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
+        if (pathname.endsWith("/test-lime.png")) return route.fulfill({contentType:"image/svg+xml",
+            body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="green"/></svg>'});
+        return route.continue();
+    });
+    const root = page.locator("#aiPantrySection.pw");
+    const dialog = root.locator("#pwDialog");
+    const find = selector => dialog.locator(selector);
+    const snap = async label => {
+        if (screens) await dialog.screenshot({path:screens + "/" + label + ".png", animations:"disabled"});
+    };
+    const tab = key => find("#pr-" + key + "-tab").click();
+    const open = async () => {
+        await root.locator(".pw-upload").click();
+        await find("#pr-upload").waitFor();
+    };
+    async function layout(key, width) {
+        await tab(key);
+        const issues = await dialog.evaluate(d => {
+            const rect = d.getBoundingClientRect();
+            const problems = [];
+            if (rect.bottom > innerHeight + 1 || rect.right > innerWidth + 1) problems.push("dialog");
+            for (const e of [d, ...d.querySelectorAll(".pw-body,[role=tabpanel],.pr-drop,.pr-card,.pr-tabs,.pr-metadata")]) {
+                if (e.scrollWidth > e.clientWidth + 1) problems.push(e.id || e.className);
+            }
+            return problems;
+        });
+        assert.deepEqual(issues, [], width + " " + key + " overflowed " + issues.join(","));
+    }
+    try {
+        await page.goto(base + "/#aiPantrySection");
+        await root.locator(".pw-card").first().waitFor();
+        await open();
+        await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
+        const submit = find("#aiPantryUploadReceipt [type=submit]");
+        assert(await submit.isDisabled());
+        await page.keyboard.press("ArrowRight");
+        await find("#pr-history").waitFor();
+        const legacy = find('[data-receipt-id="legacy"]');
+        assert.match(await legacy.innerText(), /Unknown Store/);
+        assert.match(await legacy.innerText(), /Jul 4, 2026/);
+        assert.match(await legacy.innerText(), /10:35 PM/);
+        assert(!/T02:|11Z/.test(await legacy.innerText()));
+        const cards = find(".pr-card");
+        const first = () => cards.first().getAttribute("data-receipt-id");
+        assert.equal(await first(), "legacy");
+        await find("[data-order]").selectOption("old");
+        assert.equal(await first(), "older");
+        await find("[data-order]").selectOption("high");
+        assert.equal(await first(), "older");
+        await find("[data-order]").selectOption("new");
+        await find("[data-store]").selectOption("ALDI");
+        assert.equal(await cards.count(), 1);
+        await find("[data-status]").selectOption("cancelled");
+        assert.equal(await cards.count(), 0);
+        await find("[data-clear]").click();
+        await find("[data-dates]").click();
+        await find("[data-from]").fill("2026-06-27");
+        await find("[data-to]").fill("2026-06-27");
+        assert.equal(await cards.count(), 1);
+        await find("[data-clear]").click();
+        await find("[data-dates]").click();
+        await tab("images");
+        await find(".pr-photo").filter({hasText:"Limes"}).click();
+        await find(".pr-image-detail img").waitFor();
+        await find(".pr-image-detail").getByText("Back to images").click();
+        await find("[data-image-store]").selectOption("ALDI");
+        assert.equal(await find(".pr-photo").count(),1);
+        for (const width of [1920,1440,1024,768,430,390,375,320]) {
+            await page.setViewportSize({width, height: width > 768 ? 960 : 740});
+            for (const key of ["upload","history","images"]) {
+                await layout(key,width);
+                if ([1440,390].includes(width) && key !== "images") await snap(key + "-" + width);
+            }
+        }
+        await page.setViewportSize({width:1440,height:960});
+        await tab("upload");
+        await find(".pr-drop").evaluate(el => {
+            const dataTransfer = new DataTransfer();
+            dataTransfer.items.add(new File(["bad"], "bad.exe"));
+            el.dispatchEvent(new DragEvent("drop", {dataTransfer}));
+        });
+        await find("[role=alert]").waitFor();
+        assert(await submit.isDisabled());
+        await dialog.evaluate(async el => {
+            const clipboardData = new DataTransfer();
+            const canvas = document.createElement("canvas");
+            const picture = await new Promise(resolve => canvas.toBlob(resolve));
+            clipboardData.items.add(new File([picture], "pasted.png", {type:"image/png"}));
+            el.dispatchEvent(new ClipboardEvent("paste", {clipboardData}));
+        });
+        await find(".pr-thumbnail").waitFor();
+        await find("[data-remove]").click();
+        await find("[name=receipt_file]").setInputFiles({name:"receipt.txt", mimeType:"text/plain", buffer:Buffer.from(text)});
+        assert(await submit.isEnabled());
+        await find("[data-remove]").click();
+        assert(await submit.isDisabled());
+        await find(".pr-paste summary").click();
+        await find("[name=receipt_text]").fill(text);
+        await submit.click();
+        const store = find("input[name=store_name]");
+        await store.waitFor();
+        assert.equal(await store.inputValue(),"Meijer");
+        await snap("review");
+        await page.setViewportSize({width:375,height:740});
+        await layout("upload",375);
+        await snap("review-mobile");
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({state:"hidden"});
+        await open();
+        await tab("history");
+        await find(".pr-card").getByText("Resume Review").click();
+        await store.waitFor();
+        await store.fill("Corner Market");
+        await find("[name=currency_code]").selectOption("USD");
+        await find("[name=purchase_date]").fill("2026-07-08");
+        assert.equal(await find("[name=candidate_0_expiration_date]").inputValue(),"2026-07-15");
+        await find("[name=candidate_0_expiration_date]").fill("2026-07-12");
+        await find("[name=purchase_date]").fill("2026-07-09");
+        assert.equal(await find("[name=candidate_0_expiration_date]").inputValue(),"2026-07-12");
+        await find("button[value=selected]").click();
+        await dialog.waitFor({state:"hidden"});
+        await root.locator(".pw-card").nth(3).waitFor();
+        await page.setViewportSize({width:1440,height:960});
+        await root.locator("[data-pw=history]").click();
+        await find("#pr-history").waitFor();
+        assert.match(await cards.first().innerText(),/Jul 9, 2026 · Corner Market/);
+        await snap("history");
+        await page.evaluate(() => window.aiPantryTheme.setPreference("light"));
+        await snap("history-light");
+        await find("#pr-history input[type=search]").fill("corner");
+        assert.equal(await cards.count(),1);
+        await cards.getByText("Show Items").click();
+        await dialog.waitFor({state:"hidden"});
+        assert.equal(await root.locator(".pw-card").count(),1);
+        process.stdout.write(JSON.stringify({errors}));
+    } catch (err) {
+        console.error(err, errors, await dialog.innerText({timeout:1000}).catch(()=>""));
+        if (screens) await page.screenshot({path:screens + "/failed.png"});
+        process.exitCode = 1;
+    } finally {
+        await browser.close();
+    }
+})();

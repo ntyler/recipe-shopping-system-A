@@ -1,0 +1,75 @@
+{% from "includes/app_shell_macros.html" import svg_icon %}
+<script type="application/json" data-receipt-records>{{ pantry_receipt_history|tojson }}</script>
+<div class="pr-tabs" role="tablist" aria-label="Receipt tools">
+    {% for key, label, icon in [("upload","Upload Receipt","cloud-upload"),("history","Receipt History","clock"),("images","Item Images","image")] %}
+    <button type="button" role="tab" id="pr-{{ key }}-tab" aria-controls="pr-{{ key }}"
+            aria-selected="false" tabindex="-1">{{ svg_icon(icon) }}<span>{{ label }}</span></button>
+    {% endfor %}
+</div>
+<section id="pr-upload" role="tabpanel" aria-labelledby="pr-upload-tab" hidden>
+    <form id="aiPantryUploadReceipt" method="post" enctype="multipart/form-data"
+          action="{{ url_for('pantry_bp.upload_receipt_route') }}" data-limit="{{ receipt_limit }}">
+        <input type="file" name="receipt_file" accept="{{ receipt_extensions|join(',') }}" hidden>
+        <input type="file" data-camera accept="image/*" capture="environment" hidden>
+        <div class="pr-drop">
+            <span class="pr-upload-icon">{{ svg_icon("cloud-upload") }}</span>
+            <span class="pr-upload-icon" data-doc hidden>{{ svg_icon("document") }}</span>
+            <img class="pr-thumbnail" alt="Selected receipt" hidden>
+            <strong class="pr-file-name">Drag and drop your receipt here</strong>
+            <p class="pr-file-info">You can also paste a receipt image.</p>
+            <div class="pr-buttons">
+                <button type="button" data-browse class="pw-primary">{{ svg_icon("folder") }}<span>Browse Files</span></button>
+                <button type="button" data-capture>{{ svg_icon("camera") }}Take Photo</button>
+                <button type="button" data-remove hidden>{{ svg_icon("trash") }}Remove</button>
+            </div>
+            <p class="pr-limits">One image, PDF, TXT or CSV file &middot; Up to {{ receipt_limit // 1048576 }} MB</p>
+        </div>
+        <details class="pr-paste">
+            <summary>{{ svg_icon("document") }}Paste receipt text instead {{ svg_icon("chevron-down") }}</summary>
+            <label>Receipt text
+                <textarea name="receipt_text" rows="5" maxlength="{{ receipt_text_limit }}" placeholder="Paste the store, date, purchases and total"></textarea>
+            </label>
+            <p>If you include both, we’ll read the text and keep the file with your receipt.</p>
+        </details>
+        <footer>
+            <span role="status" data-upload-status></span>
+            <button type="button" data-pw="close">Cancel</button>
+            <button type="submit" disabled>Process Receipt {{ svg_icon("chevron-right") }}</button>
+        </footer>
+    </form>
+</section>
+<section id="pr-history" role="tabpanel" aria-labelledby="pr-history-tab" hidden>
+    <div class="pr-filters">
+        <label class="pr-search">{{ svg_icon("search") }}<input type="search" aria-label="Search receipts" placeholder="Search store, receipt ID or filename"></label>
+        <select aria-label="Store" data-store><option value="">All stores</option></select>
+        <select aria-label="Status" data-status>
+            <option value="">All statuses</option>
+            <option value="added">Added</option><option value="pending">Pending</option>
+            <option value="cancelled">Cancelled</option><option value="failed">Failed</option>
+        </select>
+        <button type="button" data-dates aria-expanded="false" aria-controls="pr-dates">{{ svg_icon("meal") }}Date range {{ svg_icon("chevron-down") }}</button>
+    </div>
+    <div id="pr-dates" hidden>
+        <label>Purchased from<input type="date" data-from></label><label>Purchased through<input type="date" data-to></label>
+    </div>
+    <div class="pr-sort">
+        <span role="status" data-count></span>
+        <button type="button" class="pr-link" data-receipt-items>Receipt items {{ svg_icon("chevron-right") }}</button>
+        <button type="button" class="pr-link" data-clear hidden>Clear filters</button>
+        <select aria-label="Sort receipts" data-order>
+            <option value="new">Newest first</option><option value="old">Oldest first</option>
+            <option value="az">Store A–Z</option><option value="za">Store Z–A</option>
+            <option value="high">Highest total</option><option value="low">Lowest total</option>
+        </select>
+    </div>
+    <div class="pr-cards"></div>
+</section>
+<section id="pr-images" role="tabpanel" aria-labelledby="pr-images-tab" hidden>
+    <div class="pr-gallery-controls">
+        <label class="pr-search">{{ svg_icon("search") }}<input type="search" aria-label="Search item images" placeholder="Search by item name"></label>
+        <select aria-label="Image store" data-image-store><option value="">All stores</option></select>
+        <button type="button" data-inventory>View in Pantry {{ svg_icon("chevron-right") }}</button>
+    </div>
+    <div class="pr-gallery"></div>
+    <div class="pr-image-detail" hidden></div>
+</section>

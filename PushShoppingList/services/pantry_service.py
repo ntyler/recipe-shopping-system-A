@@ -11,7 +11,7 @@ from pathlib import Path
 
 from werkzeug.utils import secure_filename
 
-from PushShoppingList.services import storage_service
+from PushShoppingList.services import pantry_receipts, storage_service
 from PushShoppingList.services import durable_document_runtime_service as durable_runtime
 from PushShoppingList.services.image_variant_service import ensure_webp_variants
 from PushShoppingList.services.image_variant_service import local_static_image_variants
@@ -2117,7 +2117,7 @@ def receipt_purchase_date(lines):
         if "since" in lowered or "savings" in lowered:
             continue
 
-        match = re.search(r"\b(?P<date>\d{1,2}/\d{1,2}/\d{2,4})\b", str(line or ""))
+        match = re.search(r"\b(?P<date>\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{2}-\d{2})\b", str(line or ""))
         if match:
             normalized = normalize_date_value(match.group("date"))
             if normalized:
@@ -2220,6 +2220,8 @@ def receipt_purchase_date_from_history(receipt_id):
         if receipt.get("receipt_id") != receipt_id:
             continue
 
+        if receipt.get("purchase_date"):
+            return normalize_date_value(receipt["purchase_date"])
         text_candidates = [
             receipt.get("text_excerpt", ""),
             receipt.get("pasted_text", ""),
@@ -2501,41 +2503,75 @@ def should_skip_receipt_line(line):
     return False
 
 
+def receipt_summary(record, catalog=None):
+    """Derive missing legacy fields for display without changing the saved receipt."""
+    if "store_name" not in record or "purchase_date" not in record:
+        text = str(record.get("pasted_text") or record.get("text_excerpt") or "")
+        if text:
+            purchased = receipt_purchase_date(text.splitlines())
+            detected = pantry_receipts.metadata(text, purchased, catalog)
+            record = {**detected, **record}
+    return pantry_receipts.summary(record)
+
+
+def receipt_review(reference):
+    """Resolve the pending review inside the current workspace, including older sessions."""
+    if not isinstance(reference, dict) or not reference.get("receipt_id"):
+        return {}
+    record = receipt_history_record(reference["receipt_id"])
+    if record.get("status") not in (None, "pending"):
+        return {}
+    candidates = record.get("pending_candidates") or reference.get("candidates")
+    if not candidates:
+        return {}
+    return hydrate_receipt_review_dates({
+        **reference, "candidates": candidates,
+        "purchased_date": record.get("purchase_date") or reference.get("purchased_date", ""),
+        "metadata": receipt_summary(record) if record else {},
+    })
+
+
 def save_receipt_upload(upload=None, pasted_text=""):
     receipt_id = uuid.uuid4().hex
     timestamp = now_iso()
-    stored_path = ""
+    filename = ""
+    path = None
     receipt_text = str(pasted_text or "").strip()
-
-    if upload and getattr(upload, "filename", ""):
+    if not receipt_text and not (upload and upload.filename):
+        raise ValueError("Choose a receipt or paste its text.")
+    if len(receipt_text) > pantry_receipts.TEXT_LIMIT:
+        raise ValueError("Receipt text exceeds 100,000 characters.")
+    if upload and upload.filename:
+        filename, data = pantry_receipts.clean_upload(upload)
         PANTRY_RECEIPT_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-        filename = secure_filename(upload.filename or "")
-        stored_name = f"{receipt_id}_{filename}"
-        upload.save(PANTRY_RECEIPT_UPLOAD_DIR / stored_name)
-        stored_path = f"pantry_receipts/{stored_name}"
-
-        if not receipt_text:
-            receipt_text = extract_receipt_text_from_file(PANTRY_RECEIPT_UPLOAD_DIR / stored_name)
-
-    candidates = parse_receipt_text(receipt_text)
-    total_item_count = sum(parse_quantity(candidate.get("quantity"), default=1) for candidate in candidates)
-    record = {
-        "receipt_id": receipt_id,
-        "created_at": timestamp,
-        "stored_path": stored_path,
-        "pasted_text": receipt_text if not stored_path else "",
-        "text_excerpt": receipt_text[:500],
-        "candidate_count": len(candidates),
-        "total_item_count": total_item_count,
-        "status": "pending",
-    }
-    append_receipt_history(record)
-    return {
-        "receipt_id": receipt_id,
-        "receipt_text": receipt_text,
-        "candidates": candidates,
-        "record": record,
-    }
+        path = PANTRY_RECEIPT_UPLOAD_DIR / f"{receipt_id}_{filename}"
+        path.write_bytes(data)
+    try:
+        if path and not receipt_text:
+            receipt_text = extract_receipt_text_from_file(path)
+        if len(receipt_text) > pantry_receipts.TEXT_LIMIT:
+            raise ValueError("Receipt text exceeds 100,000 characters.")
+        lines = [line.strip() for line in receipt_text.splitlines() if line.strip()]
+        candidates = parse_receipt_text(receipt_text)
+        record = {
+            "receipt_id": receipt_id,
+            "created_at": timestamp,
+            "stored_path": f"pantry_receipts/{path.name}" if path else "",
+            "original_filename": Path(upload.filename).name[:200] if path else "",
+            "pasted_text": receipt_text if not path else "",
+            "text_excerpt": receipt_text[:500],
+            "candidate_count": len(candidates),
+            "total_item_count": sum(parse_quantity(candidate.get("quantity"), default=1) for candidate in candidates),
+            "status": "pending" if candidates else "failed",
+            "pending_candidates": candidates,
+            **pantry_receipts.metadata(receipt_text, receipt_purchase_date(lines)),
+        }
+        append_receipt_history(record)
+    except Exception:
+        if path:
+            path.unlink(missing_ok=True)
+        raise
+    return {"receipt_id": receipt_id, "receipt_text": receipt_text, "candidates": candidates, "record": record}
 
 
 def extract_receipt_text_from_file(path):
@@ -2547,6 +2583,8 @@ def extract_receipt_text_from_file(path):
 
     if extension == ".pdf":
         return extract_pdf_text(path)
+    if extension in pantry_receipts.IMAGE_FORMATS:
+        return pantry_receipts.image_text(path)
 
     return ""
 
@@ -2596,13 +2634,14 @@ def load_receipt_history():
 
 
 def append_receipt_history(record):
-    payload = load_receipt_history()
-    payload["receipts"].append(record)
-    save_receipt_history(payload)
+    with pantry_receipts.HISTORY_LOCK:
+        payload = load_receipt_history()
+        payload["receipts"].append(record)
+        save_receipt_history(payload)
     return record
 
 
-def update_receipt_history_status(receipt_id, status, added_count=0):
+def update_receipt_history_status(receipt_id, status, added_count=0, metadata=None):
     payload = load_receipt_history()
 
     for receipt in payload["receipts"]:
@@ -2610,6 +2649,9 @@ def update_receipt_history_status(receipt_id, status, added_count=0):
             receipt["status"] = status
             receipt["added_count"] = added_count
             receipt["last_updated"] = now_iso()
+            receipt.pop("pending_candidates", None)
+            if metadata:
+                receipt.update(metadata)
             break
 
     save_receipt_history(payload)
@@ -2631,7 +2673,7 @@ def save_receipt_history(payload):
 
 def receipt_history_for_view(limit=8):
     receipts = load_receipt_history()["receipts"]
-    return sorted(receipts, key=lambda receipt: receipt.get("created_at", ""), reverse=True)[:limit]
+    return sorted(receipts, key=lambda receipt: str(receipt.get("created_at") or ""), reverse=True)[:limit]
 
 
 def match_recipe_to_pantry(recipe, pantry_items):

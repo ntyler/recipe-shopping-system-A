@@ -1,0 +1,148 @@
+#pantryPage #aiPantrySection.pw #pwDialog.pw-receipts {
+    display: grid;
+    grid-template-rows: auto minmax(0,1fr) auto;
+    width: min(880px, 96vw);
+    padding: 18px 24px;
+    overflow: hidden;
+    & .pw-head { margin-bottom: 6px; }
+    & .pw-head .pw-icon { border-color: transparent; color: var(--muted); }
+    & .pw-body { grid-template-rows: auto minmax(0,1fr); min-height: 0; gap: 0; }
+    & .pr-tabs { display: flex; border-bottom: var(--line); gap: 12px; }
+    & [role=tab] {
+        background: transparent;
+        border: 0;
+        border-bottom: 3px solid transparent;
+        border-radius: 0;
+        padding: 10px 12px;
+        color: var(--muted);
+    }
+    & [role=tab]:hover, & [role=tab][aria-selected=true] {
+        color: var(--accent); border-bottom-color: currentColor;
+    }
+    & [role=tabpanel] { overflow: auto; overscroll-behavior: contain; padding: 18px 2px 0; }
+    & :is(.pr-buttons, .pr-sort, #pr-dates, .pr-image-detail) {
+        display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    }
+    & :is(.pr-paste, .pr-metadata, #pr-dates, .ai-pantry-review-dates) label {
+        display: grid; align-content: start; gap: 5px;
+        font-size: 14px; color: var(--muted); font-weight: 600;
+    }
+    & #aiPantryUploadReceipt { margin: 0; }
+    & .pr-drop {
+        display: grid; justify-items: center; gap: 6px;
+        border: 2px dashed var(--app-border-strong);
+        padding: 30px 12px 24px; border-radius: 14px;
+        background: var(--soft); cursor: pointer;
+    }
+    & .pr-drop:is(:hover,.dragging) { border-color: var(--app-primary); }
+    & .pr-drop.dragging { background: var(--app-primary-soft); }
+    & .pr-drop :is(p,strong) { text-align: center; }
+    & .pr-upload-icon {
+        background: var(--app-primary-soft); color: var(--accent); border-radius: 50%;
+        width: 56px; height: 56px; display: grid; place-items: center; margin-bottom: 6px;
+    }
+    & .pr-upload-icon svg { width: 28px; height: 28px; }
+    & .pr-thumbnail { max-width: 100%; max-height: 20dvh; border-radius: 6px; }
+    & .pr-file-name { font-size: 18px; line-height: 1.3; }
+    & .pr-drop .pr-buttons { margin-block: 12px 6px; justify-content: center; }
+    & .pr-limits { font-size: 13px; }
+    & .pr-paste { margin-block: 10px; }
+    & .pr-paste summary { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+    & .pr-paste summary svg:last-child { margin-left: auto; }
+    & .pr-paste[open] summary svg:last-child, & [data-dates][aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+    & .pr-paste p { margin-block: 6px 14px; }
+    & .pw-body footer { padding-top: 16px; }
+    & [data-upload-status] { margin-right: auto; font-size: 14px; color: var(--muted); }
+    & [data-upload-status]:empty { display: none; }
+    & :is(.pr-filters,.pr-gallery-controls,.pr-metadata) {
+        display: grid; gap: 10px; align-items: end;
+        grid-template-columns: minmax(220px,1fr) minmax(0,155px) minmax(0,150px) auto;
+    }
+    & .pr-gallery-controls { grid-template-columns: 1fr minmax(0,175px) auto; }
+    & .pr-search { position: relative; }
+    & .pr-search svg { position: absolute; top: 13px; left: 12px; color: var(--muted); }
+    & .pr-search input[type=search] { padding-left: 38px; }
+    & select { font-size: 14px; }
+    & #pr-dates { margin-top: 12px; }
+    & #pr-dates label { flex: 1 1 145px; }
+    & .pr-sort { margin: 8px 0; color: var(--muted); font-size: 14px; }
+    & .pr-sort select { width: auto; margin-left: auto; background-color: transparent; border-color: transparent; }
+    & .pr-sort option { background: var(--panel); }
+    & .pr-link { border: 0; color: var(--accent); padding: 0 4px; }
+    & :is(.pr-cards,.ai-pantry-review-list) { display: grid; gap: 12px; }
+    & .pr-card {
+        display: grid; align-items: center; gap: 8px 12px;
+        grid-template-columns: auto 1fr auto;
+        background: var(--soft); border: var(--line); border-radius: 14px; padding: 16px;
+    }
+    & .pr-card .store-logo { width: 42px; height: 42px; margin: 0; }
+    & .store-logo-other { background: var(--panel); color: var(--muted); border: var(--line); }
+    & .pr-heading h4 { font-size: 16px; }
+    & .pr-heading time, & .pr-facts { color: var(--muted); font-size: 14px; }
+    & .pr-badge {
+        border-radius: 16px; padding: 4px 10px; font-size: 13px;
+        font-weight: 650; background: var(--panel); color: var(--muted);
+    }
+    & .pr-badge[data-state=added] { color: var(--accent); background: var(--app-primary-soft); }
+    & .pr-badge[data-state=pending] { color: var(--app-warning); background: var(--app-warning-soft); }
+    & .pr-badge[data-state=failed] { color: var(--app-danger); background: var(--app-danger-soft); }
+    & .pr-facts { grid-column: 2/-1; display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
+    & .pr-facts strong { color: var(--text); }
+    & .pr-card .pr-buttons { grid-column: 2 / 3; }
+    & .pr-card details { grid-column: 3; justify-self: end; font-size: 14px; }
+    & .pr-card details[open] { grid-column: 2/-1; justify-self: stretch; }
+    & .pr-empty { grid-column: 1/-1; text-align: center; padding: 48px 10px; }
+    & .pr-metadata { grid-template-columns: 1.6fr 1.3fr 1fr 1fr; margin-bottom: 18px; }
+    & .pr-metadata p { grid-column: 1 / -1; }
+    & .ai-pantry-review-dates { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+    & :is(.ai-pantry-review-select,.ai-pantry-confidence-toggle,.ai-pantry-review-meta,
+            .ai-pantry-review-purchase-meta,.ai-pantry-review-badges) {
+        display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap;
+    }
+    & .ai-pantry-review-actions {
+        position: sticky; bottom: 0; padding-block: 12px 2px;
+        background: var(--panel); border-top: var(--line); margin-top: 12px;
+    }
+    & .pr-gallery {
+        display: grid; gap: 12px; margin-top: 16px;
+        grid-template-columns: repeat(auto-fill,minmax(min(100%,166px),1fr));
+    }
+    & .pr-photo { display: flex; flex-direction: column; align-items: stretch; text-align: left; padding: 0 0 12px; overflow: hidden; }
+    & .pr-photo img { width: 100%; aspect-ratio: 4/3; object-fit: cover; }
+    & .pr-photo :is(strong,small) { padding: 0 10px; }
+    & .pr-photo small { font-weight: 500; color: var(--muted); }
+    & [data-pantry-image-panel] { width: 100%; }
+    & [data-pantry-image-panel] :is(a,button) { margin-bottom: 6px; }
+    @media (max-width: 790px) {
+        padding: 12px 16px;
+        & :is(.pr-filters,.pr-gallery-controls,.pr-metadata,.ai-pantry-review-dates) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+        & .pr-search, & [data-dates] { grid-column: 1/-1; }
+        & .pr-tabs { gap: 0; }
+        & [role=tab] { flex: 1; padding: 8px 3px; }
+        & .pr-facts, & .pr-card .pr-buttons, & .pr-card details[open] { grid-column: 1/-1; }
+        & .pr-card details { grid-column: 1/-1; justify-self: stretch; }
+        & .pr-card summary { padding: 6px 0; }
+        & .pr-gallery { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    }
+    @media (max-width: 550px) {
+        width: 100%; max-height: 94dvh; margin: auto 0 0; border-radius: 16px 16px 0 0; padding: 12px;
+        & [role=tab] svg { display: none; }
+        & [role=tabpanel] { padding-top: 12px; }
+        & .pr-drop { padding: 18px 8px; }
+        & .pr-drop .pr-buttons { gap: 6px; }
+        & .pr-card { padding: 12px; gap: 8px; }
+        & .pr-card .store-logo { width: 34px; height: 34px; font-size: 11px; }
+        & .pr-sort { gap: 4px; }
+        & .pr-sort select { padding-inline: 4px; }
+        & [data-upload-status] { width: 100%; }
+        & .ai-pantry-review-actions { position: static; }
+        & .ai-pantry-review-actions button { flex: 1 1 100%; }
+        & .pr-buttons :is(a,button) { padding-inline: 9px; }
+        & .pr-file-name { font-size: 16px; }
+    }
+    @media (max-width: 390px) {
+        & :is(.pr-metadata,.ai-pantry-review-dates) { grid-template-columns: 1fr; }
+        & .pr-card .store-logo { display: none; }
+        & .pr-heading { grid-column: 1/3; }
+    }
+}
