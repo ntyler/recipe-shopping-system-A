@@ -534,125 +534,14 @@
          class="app-page-workspace app-page-workspace-pantry"
          data-app-page-workspace
          hidden>
-    <div class="app-page-heading-row">
-        <div>
-            <h2>Pantry</h2>
-            <p>Track what you have, reduce waste, and cook from inventory.</p>
-        </div>
-        <div class="app-page-actions">
-            <a class="app-page-primary-action" href="#aiPantryAddItems" data-app-nav-link data-app-nav-action="ai-pantry" data-app-page-target="pantryPage" data-app-nav-target="aiPantryAddItems" data-app-nav-lazy-section="pantry">
-                {{ shell.svg_icon("plus") }}
-                <span>Add Item</span>
-            </a>
-        </div>
-    </div>
-
-    <div class="app-page-summary-cards app-pantry-summary-cards" aria-label="Pantry status">
-        <article class="is-active" role="button" tabindex="0" onclick="return setPantryPageStatusFilter('', this)" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setPantryPageStatusFilter('', this); }">
-            {{ shell.app_icon("pantry") }}
-            <span>All Items</span>
-            <strong>{{ pantry_summary.total | default(0) }}</strong>
-        </article>
-        <article role="button" tabindex="0" onclick="return setPantryPageStatusFilter('running low', this)" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setPantryPageStatusFilter('running low', this); }">
-            {{ shell.app_icon("import") }}
-            <span>Running Low</span>
-            <strong>{{ pantry_summary.running_low | default(0) }}</strong>
-        </article>
-        <article role="button" tabindex="0" onclick="return setPantryPageStatusFilter('expiring soon', this)" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setPantryPageStatusFilter('expiring soon', this); }">
-            {{ shell.app_icon("document") }}
-            <span>Expiring Soon</span>
-            <strong>{{ pantry_summary.expiring_soon | default(0) }}</strong>
-        </article>
-        <article role="button" tabindex="0" onclick="return setPantryPageStatusFilter('out of stock', this)" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setPantryPageStatusFilter('out of stock', this); }">
-            {{ shell.app_icon("menus") }}
-            <span>Out of Stock</span>
-            <strong>{{ pantry_summary.out_of_stock | default(0) }}</strong>
-        </article>
-    </div>
-
-    <div class="app-page-chip-row" aria-label="Pantry categories">
-        <button type="button" class="is-active" aria-pressed="true" onclick="return setPantryPageCategory('', this)">All Categories</button>
-        <button type="button" aria-pressed="false" onclick="return setPantryPageCategory('baking', this)">Baking</button>
-        <button type="button" aria-pressed="false" onclick="return setPantryPageCategory('beverages', this)">Beverages</button>
-        <button type="button" aria-pressed="false" onclick="return setPantryPageCategory('canned goods', this)">Canned Goods</button>
-        <button type="button" aria-pressed="false" onclick="return setPantryPageCategory('dairy', this)">Dairy &amp; Eggs</button>
-        <button type="button" aria-pressed="false" onclick="return setPantryPageCategory('produce', this)">Produce</button>
-    </div>
-
-    <div class="app-page-layout">
-        <div class="app-page-main-column">
-            <section class="app-page-filter-card app-pantry-filter-card" aria-label="Pantry filters">
-                <label>
-                    <span class="sr-only">Search pantry items</span>
-                    {{ shell.svg_icon("search") }}
-                    <input type="search" placeholder="Search pantry items..." data-pantry-page-search oninput="return applyPantryPageFilters()">
-                </label>
-                <button type="button" onclick="return openAiPantryPanel({ targetId: 'aiPantryLocations', pageId: 'pantryPage' })">{{ shell.svg_icon("settings") }} <span>Locations</span></button>
-                <button type="button" onclick="return clearPantryPageFilters()">{{ shell.svg_icon("filter") }} <span>Clear Filters</span></button>
-            </section>
-            <section id="aiPantrySection"
-                     class="ai-pantry-card user-ai-pantry-panel lazy-section-placeholder"
-                     data-ai-pantry-panel
-                     data-lazy-section="pantry"
-                     data-lazy-url="{{ url_for('main_bp.pantry_section') }}"
-                     aria-busy="false"
-                     hidden>
-                <div class="user-push-panel-header user-ai-pantry-header">
-                    <button type="button"
-                            class="card-collapse-toggle ai-pantry-toggle"
-                            onclick="loadLazySection('pantry', { focus: true }); return false;">
-                        <span>AI Pantry</span>
-                    </button>
-                    <button type="button"
-                            class="secondary user-push-panel-close user-ai-pantry-close"
-                            data-ai-pantry-close
-                            onclick="return closeAiPantryPanel()">
-                        Close
-                    </button>
-                </div>
-                <div class="lazy-section-status" data-lazy-section-status aria-live="polite"></div>
-            </section>
-        </div>
-        <aside class="app-page-rail" aria-label="Pantry summary">
-            <article class="app-page-rail-card app-page-metric-card">
-                <span class="app-page-rail-icon">{{ shell.app_icon("pantry") }}</span>
-                <h3>Pantry Overview</h3>
-                <strong>{{ pantry_summary.total | default(0) }}</strong>
-                <span>Total Items</span>
-            </article>
-            <article class="app-page-rail-card">
-                <h3>Use Soon</h3>
-                <ul class="app-page-media-list">
-                    {% for item in pantry_use_soon_items %}
-                        <li>
-                            <span class="app-page-thumb-icon">{{ shell.app_icon("shopping") }}</span>
-                            <span>{{ item.ingredient_name or item.product_name or "Pantry item" }}<small>{{ item.lifecycle_status.detail }}</small></span>
-                        </li>
-                    {% else %}
-                        <li>No pantry items need attention.</li>
-                    {% endfor %}
-                </ul>
-            </article>
-            <article class="app-page-rail-card">
-                <h3>Pantry Actions</h3>
-                <ul class="app-page-link-list">
-                    <li><a href="#aiPantryInventory" data-app-nav-link data-app-nav-action="ai-pantry" data-app-page-target="pantryPage" data-app-nav-target="aiPantryInventory" data-app-nav-lazy-section="pantry">Inventory <span>Open</span></a></li>
-                    <li><a href="#aiPantryUseSoon" data-app-nav-link data-app-nav-action="ai-pantry" data-app-page-target="pantryPage" data-app-nav-target="aiPantryUseSoon" data-app-nav-lazy-section="pantry">Expiring Soon <span>Review</span></a></li>
-                    <li><a href="#aiPantryUploadReceipt" data-app-nav-link data-app-nav-action="ai-pantry" data-app-page-target="pantryPage" data-app-nav-target="aiPantryUploadReceipt" data-app-nav-lazy-section="pantry">Upload Receipt <span>Scan</span></a></li>
-                </ul>
-            </article>
-            <article class="app-page-rail-card app-page-soft-card">
-                <h3>Reduce Waste</h3>
-                <p>Use pantry dates and recipe matches to prioritize ingredients.</p>
-                <a href="#aiPantryCookWithWhatIHave"
-                   data-app-nav-link
-                   data-app-nav-action="ai-pantry"
-                   data-app-page-target="pantryPage"
-                   data-app-nav-target="aiPantryCookWithWhatIHave"
-                   data-app-nav-lazy-section="pantry">Get Suggestions</a>
-            </article>
-        </aside>
-    </div>
+    <section id="aiPantrySection" data-ai-pantry-panel hidden
+             data-lazy-section="pantry" data-lazy-url="{{ url_for('main_bp.pantry_section', view='workspace') }}"
+             aria-busy="false" class="pw-loading">
+        <h2>Pantry</h2>
+        <div class="pw-skeleton" aria-hidden="true">{% for i in range(6) %}<span></span>{% endfor %}</div>
+        <button type="button" data-lazy-section-status aria-live="polite"
+                onclick="loadLazySection('pantry', {userInitiated: true})"></button>
+    </section>
 </section>
 
 {% endif %}

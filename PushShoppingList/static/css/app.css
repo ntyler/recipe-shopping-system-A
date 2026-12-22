@@ -47041,14 +47041,14 @@ html[data-app-resolved-theme="light"] :is(#userAccountSection.user-account-card,
     .app-page-workspace-pantry #aiPantrySection .ai-pantry-source-filter-group,
     .app-page-workspace-pantry #aiPantrySection .ai-pantry-image-panel {
         border-color: var(--app-border);
-        background: #ffffff;
+        background: var(--app-surface);
         color: var(--app-text);
         box-shadow: none;
     }
 
     .app-page-workspace-pantry #aiPantrySection :where(input, select, textarea) {
         border-color: var(--app-border);
-        background: #ffffff;
+        background: var(--app-surface);
         color: var(--app-text);
     }
 

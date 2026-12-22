@@ -30,6 +30,7 @@
 {% block app_styles %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-recipes.css', v=mobile_recipes_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-cookbooks.css', v=mobile_cookbooks_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/pantry-workspace.css', v=pantry_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/family-members.css', v=family_members_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/menu_builder.css', v=menu_builder_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/extraction_overlay_old.css') }}">
@@ -163,7 +164,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
                data-app-nav-lazy-section="pantry">
                 <span class="app-home-summary-icon">{{ shell.dashboard_summary_icon("pantry") }}</span>
                 <span>Pantry Items</span>
-                <strong>{{ pantry_summary.total | default(0) }}</strong>
+                <strong data-home-pantry-total>{{ pantry_summary.total | default(0) }}</strong>
                 <small>{% if pantry_summary.running_low | default(0) %}{{ pantry_summary.running_low }} running low{% else %}inventory ready{% endif %}</small>
             </a>
         </div>
@@ -366,6 +367,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 {% block app_scripts %}
 <script src="{{ url_for('static', filename='js/mobile-recipes.js', v=mobile_recipes_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/mobile-cookbooks.js', v=mobile_cookbooks_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/pantry-workspace.js', v=pantry_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/master-data-alias-editor.js', v=alias_js) }}" defer></script>
 <script src="{{ url_for('static', filename='js/family-members.js', v=family_members_js_version) }}" defer></script>
 <script src="{{ url_for('static', filename='js/edit-history.js', v=edit_history_js_version) }}"></script>

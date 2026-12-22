@@ -252,6 +252,10 @@ const APP_PAGE_TARGETS = {
     aiPantrySection: "pantryPage",
     aiPantryInventory: "pantryPage",
     aiPantryUseSoon: "pantryPage",
+    aiPantryExpired: "pantryPage",
+    aiPantryLocations: "pantryPage",
+    aiPantryReceiptReview: "pantryPage",
+    aiPantrySuggestions: "pantryPage",
     aiPantryAddItems: "pantryPage",
     aiPantryUploadReceipt: "pantryPage",
     aiPantryCookWithWhatIHave: "pantryPage",
@@ -391,6 +395,9 @@ function lazySectionFromTargetId(targetId) {
         aiPantryMissingIngredients: "pantry",
         aiPantryUploadReceipt: "pantry",
         aiPantryUseSoon: "pantry",
+        aiPantryExpired: "pantry",
+        aiPantryReceiptReview: "pantry",
+        aiPantrySuggestions: "pantry",
         aiPantrySection: "pantry",
         currentRecipeUrlLogCard: "current-recipes",
         cookbooksCard: "cookbooks",
@@ -604,6 +611,7 @@ function appShellScrollToTarget(targetId, options = {}) {
 }
 
 function appPageFromTargetId(targetId) {
+    if (String(targetId || "").startsWith("pantryItem-")) return "pantryPage";
     return APP_PAGE_TARGETS[String(targetId || "")] || "";
 }
 
@@ -723,7 +731,10 @@ function hideAppPageWorkspaces(exceptPage = null) {
         if (page !== exceptPage) {
             // A late inventory response restores the remembered panel after inserting its markup.
             if (page.dataset.importMode && !page.hidden) window.importWorkspace?.leave(page);
-            if (page.id === "pantryPage" && !page.hidden) clearRememberedAccountPanelOpen("aiPantry");
+            if (page.id === "pantryPage" && !page.hidden) {
+                window.pantryWorkspace?.leave();
+                clearRememberedAccountPanelOpen("aiPantry");
+            }
             page.hidden = true;
         }
     });
@@ -8255,6 +8266,9 @@ async function loadLazySection(sectionName, options = {}) {
             nextElement.dataset.lazyUrl = placeholder.dataset.lazyUrl || requestUrl.pathname;
             nextElement.dataset.lazyLoaded = "1";
             placeholder.replaceWith(nextElement);
+            if (sectionName === "pantry" && nextElement.matches(".pw")) {
+                window.pantryWorkspace.mount(nextElement);
+            }
             if (sectionName === "rules") document.dispatchEvent(new Event("rules-loaded"));
             if (userRequestedLoad && options.persistExpanded !== false) {
                 setLazySectionSavedState(sectionName, true);
@@ -8300,6 +8314,9 @@ async function loadLazySection(sectionName, options = {}) {
 }
 
 async function refreshLazySection(sectionName, options = {}) {
+    if (sectionName === "pantry" && window.pantryWorkspace?.active()) {
+        return window.pantryWorkspace.refresh();
+    }
     if (sectionName === "cookbooks") window.mobileCookbooks?.invalidate();
     if (sectionName === "current-recipes") window.mobileRecipeBrowser?.invalidate();
     const target = lazySectionElement(sectionName);
@@ -8885,7 +8902,8 @@ function restoreRememberedAccountPanelOpenWithOptions(options = {}) {
         refreshJobActivityPanel({ force: true });
     }
 
-    if (panelKey === "aiPantry") {
+    // Loading shopping rows for the purchase review must not reopen the inventory.
+    if (panelKey === "aiPantry" && !(panel.matches(".pw") && !panel.closest("[hidden]"))) {
         openAiPantryPanel({ targetId: "aiPantrySection", scroll: false, updateHash: false });
     }
 
@@ -9979,6 +9997,12 @@ async function openAiPantryPanel(options = {}) {
     activePanel.hidden = false;
     rememberAccountPanelElement(activePanel, true);
     hideRememberedAccountPanels(activePanel);
+    if (activePanel.matches(".pw")) {
+        const target = options.targetId || "aiPantrySection";
+        if (options.updateHash !== false) appShellUpdateHash(target);
+        window.pantryWorkspace.open(target);
+        return false;
+    }
     expandAiPantryContent();
 
     window.requestAnimationFrame(() => {
@@ -22167,6 +22191,7 @@ function bindPantryReceiptDateWarnings(root = document) {
 }
 
 function pantryInventoryForFeelingPrompt() {
+    if (window.pantryWorkspace?.active()) return window.pantryWorkspace.promptItems();
     return Array.from(document.querySelectorAll("[data-pantry-item]"))
         .map(item => {
             const ingredient = String(item.dataset.pantryIngredient || "").trim();
@@ -22192,6 +22217,8 @@ function pantryInventoryForFeelingPrompt() {
 }
 
 function pantryRecipeTitlesForFeelingPrompt() {
+    const saved = document.querySelector("#aiPantryCookWhatImFeeling [data-pantry-titles]");
+    if (saved) return JSON.parse(saved.textContent);
     return Array.from(document.querySelectorAll("#aiPantryCookWithWhatIHave .ai-pantry-recipe-card h4"))
         .map(title => title.textContent.trim())
         .filter(Boolean)
@@ -23319,6 +23346,7 @@ function setPantryImagePanelComplete(panel, data, message = "Pantry image update
     }
 
     if (imageUrl) {
+        if (panel.closest(".pw")) window.pantryWorkspace.refresh();
         const row = panel.closest("[data-pantry-item]");
         if (row) {
             row.dataset.pantryImageSource = "1";

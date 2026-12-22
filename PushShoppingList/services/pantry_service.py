@@ -915,10 +915,26 @@ def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, refe
     if merge_existing:
         for existing in payload["items"]:
             if existing.get("normalized_name") == incoming["normalized_name"]:
+                # New purchases must not inherit an old batch's expired or used status.
+                if (existing.get("status") == "used"
+                        or pantry_item_lifecycle_status(existing, reference_date)["urgency"] == "expired"):
+                    continue
+                location = clean_storage_location(item.get("storage_location"))
+                if location and existing.get("storage_location") not in ("", location):
+                    continue
+                if incoming["unit"] and existing["unit"] and incoming["unit"].lower() != existing["unit"].lower():
+                    continue
                 existing["quantity"] = parse_quantity(existing.get("quantity"), default=0) + parse_quantity(
                     incoming.get("quantity"),
                     default=1,
                 )
+                if incoming["source"] == "shopping_list":
+                    if not existing.get("source_receipt_id"):
+                        existing["source"] = "shopping_list"
+                    existing["last_updated"] = timestamp
+                    existing["storage_location"] = existing["storage_location"] or incoming["storage_location"]
+                    save_pantry_inventory(payload, user_id=user_id, guest_session_id=guest_session_id)
+                    return {"item": existing, "created": False}
                 if incoming.get("product_name"):
                     existing["product_name"] = incoming["product_name"]
                 if incoming.get("store"):
@@ -929,7 +945,8 @@ def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, refe
                     existing["category"] = incoming["category"]
                 if incoming.get("store_section"):
                     existing["store_section"] = incoming["store_section"]
-                existing["source"] = incoming["source"]
+                if not existing.get("source_receipt_id"):
+                    existing["source"] = incoming["source"]
                 existing["confidence"] = max(existing.get("confidence", 0.0), incoming["confidence"])
                 existing["last_updated"] = timestamp
                 existing["notes"] = incoming.get("notes") or existing.get("notes", "")
@@ -1028,6 +1045,9 @@ def update_pantry_item_lifecycle_action(item_id, action, user_id=None, guest_ses
     action = str(action or "").strip().lower()
     today = normalize_date_value(reference_date) or today_iso()
 
+    if action == "mark_used":
+        return update_pantry_item(item_id, {"status": "used"}, user_id=user_id, guest_session_id=guest_session_id)
+
     if action == "mark_opened":
         return update_pantry_item(
             item_id,
@@ -1062,6 +1082,24 @@ def update_pantry_item_lifecycle_action(item_id, action, user_id=None, guest_ses
         )
 
     return {"ok": False, "error": "Unsupported pantry action."}
+
+
+def move_pantry_items(item_ids, location):
+    """Validate the whole selection before persisting one location change."""
+    selected = set(item_ids)
+    location = clean_storage_location(location)
+    if not selected or location not in pantry_storage_locations():
+        return {"ok": False, "error": "Select items and a valid location."}
+    payload = load_pantry_inventory()
+    moving = [item for item in payload["items"] if item["id"] in selected]
+    if len(moving) != len(selected):
+        return {"ok": False, "error": "The inventory changed. Refresh your selection."}
+    if location != "freezer" and any(item["status"] == "frozen" for item in moving):
+        return {"ok": False, "error": "Update frozen items individually before moving them out of the freezer."}
+    for item in moving:
+        item.update(storage_location=location, last_updated=now_iso())
+    save_pantry_inventory(payload)
+    return {"ok": True, "count": len(moving)}
 
 
 def delete_pantry_items(item_ids, user_id=None, guest_session_id=None):
@@ -1596,13 +1634,24 @@ def pantry_item_lifecycle_status(item, reference_date=None):
             "sort_key": (80, ""),
         }
 
+    # A missed freeze-by date is a reminder, not a use-by deadline.
+    # Once it passes, prioritize the actual use-by date if one exists.
     target = targets[0]
+    if target["action"] == "freeze" and parse_date_value(target["date"]) <= today:
+        use = next((entry for entry in targets if entry["action"] == "use"), None)
+        if use and (parse_date_value(target["date"]) < today or parse_date_value(use["date"]) <= today):
+            target = use
     target_date = parse_date_value(target.get("date"))
     days_until = (target_date - today).days if target_date else 9999
     action_text = "freeze" if target.get("action") == "freeze" else "use"
 
-    if days_until < 0:
-        label = "Expired?"
+    if days_until < 0 and action_text == "freeze":
+        label = "Review freeze-by"
+        detail = f"Freeze by was {abs(days_until)} day{'s' if abs(days_until) != 1 else ''} ago"
+        urgency = "soon"
+        rank = 4
+    elif days_until < 0:
+        label = "Past use-by"
         detail = f"{target['label']} was {abs(days_until)} day{'s' if abs(days_until) != 1 else ''} ago"
         urgency = "expired"
         rank = 0
@@ -1622,7 +1671,7 @@ def pantry_item_lifecycle_status(item, reference_date=None):
         urgency = "soon"
         rank = 3
     else:
-        label = "Fresh"
+        label = "Upcoming"
         detail = f"{target['label']} in {days_until} days"
         urgency = "fresh"
         rank = 50
@@ -1806,7 +1855,7 @@ def receipt_candidate_review_status(candidate, reference_date=None):
     }
 
 
-def pantry_items_for_view():
+def pantry_items_for_view(reference_date=None, *, include_receipts=True):
     items = sorted(
         load_pantry_inventory()["items"],
         key=pantry_store_section_sort_key,
@@ -1826,24 +1875,25 @@ def pantry_items_for_view():
         item["frozen_date_label"] = date_label(item.get("frozen_date"))
         item["frozen_best_by_date"] = frozen_best_by_date(item)
         item["frozen_best_by_date_label"] = date_label(item["frozen_best_by_date"])
-        item["lifecycle_status"] = pantry_item_lifecycle_status(item)
+        item["lifecycle_status"] = pantry_item_lifecycle_status(item, reference_date)
         if not item.get("image_url"):
             item["image_url"] = recovered_pantry_item_image_url(item)
         image_variants = local_static_image_variants(item.get("image_url")) if item.get("image_url") else {}
         item["image_display_url"] = image_variants.get("display_url") or item.get("image_url", "")
         item["image_srcset"] = image_variants.get("srcset", "")
         item["image_full_url"] = image_variants.get("full_url") or item.get("image_url", "")
-        item["source_receipt"] = pantry_item_source_receipt(item)
+        if include_receipts:
+            item["source_receipt"] = pantry_item_source_receipt(item)
         attach_pantry_name_suggestion(item)
 
     return items
 
 
-def pantry_use_soon_items_for_view(limit=12):
+def pantry_use_soon_items_for_view(limit=12, items=None):
     urgent_items = []
-    for item in pantry_items_for_view():
+    for item in items if items is not None else pantry_items_for_view():
         lifecycle = item.get("lifecycle_status") or {}
-        if lifecycle.get("urgency") not in {"expired", "urgent", "soon"}:
+        if lifecycle.get("urgency") not in {"urgent", "soon"}:
             continue
         urgent_items.append(item)
 
@@ -2634,9 +2684,14 @@ def match_recipe_to_pantry(recipe, pantry_items):
 
 def recipe_ingredients_for_matching(recipe):
     ingredients = []
-
-    for section in recipe.get("sections", []) or []:
-        for item in section.get("items", []) if isinstance(section, dict) else []:
+    sections = recipe.get("sections") or []
+    # Recipe views key ingredient lists by store section. Older saved previews
+    # use a list of section records instead.
+    groups = sections.values() if isinstance(sections, dict) else (
+        section.get("items", []) for section in sections if isinstance(section, dict)
+    )
+    for group in groups:
+        for item in group or []:
             if not isinstance(item, dict):
                 continue
             name = str(item.get("name") or item.get("display_name") or "").strip()

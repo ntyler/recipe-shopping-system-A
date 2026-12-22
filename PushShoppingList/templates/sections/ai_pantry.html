@@ -3,6 +3,7 @@
 {% set pantry_storage_locations = pantry_storage_locations|default([]) %}
 {% set pantry_has_removable_storage_locations = pantry_has_removable_storage_locations|default(false) %}
 {% set pantry_storage_location_values = pantry_storage_location_values|default([]) %}
+{% if not pantry_tool %}
 <section id="aiPantrySection"
          class="{% if not ai_pantry_account_panel %}app-card {% endif %}ai-pantry-card{% if ai_pantry_account_panel %} user-ai-pantry-panel{% endif %}"
          {% if ai_pantry_account_panel %}data-ai-pantry-panel hidden{% endif %}>
@@ -775,6 +776,8 @@
             </form>
         </section>
 
+{% endif %}
+{% if not pantry_tool or pantry_tool == "receipts" %}
         <section id="aiPantryUploadReceipt" class="ai-pantry-section">
             <div class="ai-pantry-section-header">
                 <h3>Upload Receipt</h3>
@@ -798,7 +801,10 @@
                 <div class="ai-pantry-history">
                     <h4>Receipt Verification History</h4>
                     {% for receipt in pantry_receipt_history %}
-                        <div class="ai-pantry-history-row">
+                        <div class="ai-pantry-history-row"{% if pantry_tool %} data-receipt-id="{{ receipt.receipt_id }}"{% endif %}>
+                            {% if pantry_tool and receipt.stored_path and receipt.receipt_id %}
+                            <a target="_blank" rel="noopener" href="{{ url_for('pantry_bp.view_pantry_receipt_file_route', receipt_id=receipt.receipt_id) }}">View receipt</a>
+                            {% endif %}
                             <span>{{ receipt.created_at }}</span>
                             <span>{{ receipt.status }}</span>
                             <span>{{ receipt.candidate_count or 0 }} purchase line(s)</span>
@@ -963,9 +969,11 @@
             </section>
         {% endif %}
 
+{% endif %}
+{% if not pantry_tool or pantry_tool in ("cook", "soon") %}
         <section id="aiPantryCookWithWhatIHave" class="ai-pantry-section">
             <div class="ai-pantry-section-header">
-                <h3>Cook With What I Have</h3>
+                <h3>{{ "Use Soon Suggestions" if pantry_tool == "soon" else "Cook With What I Have" }}</h3>
             </div>
             {% if pantry_recipe_matches %}
                 <div class="ai-pantry-recipe-list">
@@ -1021,11 +1029,14 @@
                     {% endfor %}
                 </div>
             {% else %}
-                <div class="ai-pantry-empty">Save recipes and pantry items to see recipe suggestions.</div>
+                <div class="ai-pantry-empty">{% if pantry_tool == "soon" %}No saved recipes match the items you need to use soon.{% else %}Save recipes and pantry items to see recipe suggestions.{% endif %}</div>
             {% endif %}
         </section>
 
+{% endif %}
+{% if not pantry_tool or pantry_tool == "feeling" %}
         <section id="aiPantryCookWhatImFeeling" class="ai-pantry-section">
+            {% if pantry_tool %}<script type="application/json" data-pantry-titles>{{ pantry_titles|tojson }}</script>{% endif %}
             <div class="ai-pantry-section-header">
                 <h3>Cook What I'm Feeling</h3>
             </div>
@@ -1070,6 +1081,8 @@
             </form>
         </section>
 
+{% endif %}
+{% if not pantry_tool or pantry_tool == "missing" %}
         <section id="aiPantryMissingIngredients" class="ai-pantry-section">
             <div class="ai-pantry-section-header">
                 <h3>Missing Ingredients</h3>
@@ -1096,5 +1109,8 @@
                 <div class="ai-pantry-empty">No missing ingredient suggestions yet.</div>
             {% endif %}
         </section>
+{% endif %}
+{% if not pantry_tool %}
     </div>
 </section>
+{% endif %}

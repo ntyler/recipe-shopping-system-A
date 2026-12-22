@@ -16,6 +16,7 @@ from PushShoppingList.services.pantry_service import apply_pantry_item_name_sugg
 from PushShoppingList.services.pantry_service import clean_storage_location
 from PushShoppingList.services.pantry_service import delete_pantry_item
 from PushShoppingList.services.pantry_service import delete_pantry_items
+from PushShoppingList.services.pantry_service import move_pantry_items
 from PushShoppingList.services.pantry_service import generate_pantry_item_image
 from PushShoppingList.services.pantry_service import hydrate_receipt_review_dates
 from PushShoppingList.services.pantry_service import pantry_name_suggestion
@@ -39,6 +40,21 @@ pantry_bp = Blueprint("pantry_bp", __name__)
 
 def pantry_message(category, text):
     session["pantry_messages"] = [{"category": category, "text": text}]
+
+
+@pantry_bp.after_request
+def pantry_workspace_result(response):
+    """Keep standard form redirects, but let the workspace update in place."""
+    if (request.method == "POST" and request.headers.get("X-Pantry-Workspace") == "1"
+            and response.status_code == 302 and session.get("pantry_messages")):
+        message = session.pop("pantry_messages")[-1]
+        return jsonify(ok=message["category"] != "error", message=message["text"])
+    return response
+
+
+def pantry_local_day():
+    from PushShoppingList.routes.main_routes import request_local_calendar_date
+    return request_local_calendar_date()
 
 
 def with_openai_usage_dashboard(result):
@@ -69,6 +85,7 @@ def add_pantry_item_route():
         "ingredient_name": ingredient_name,
         "product_name": request.form.get("product_name", ""),
         "store": request.form.get("store", ""),
+        "category": request.form.get("category", ""),
         "quantity": request.form.get("quantity") or 1,
         "unit": request.form.get("unit", ""),
         "store_section": request.form.get("store_section", ""),
@@ -82,7 +99,7 @@ def add_pantry_item_route():
         "frozen_date": request.form.get("frozen_date", ""),
         "storage_location": request.form.get("storage_location", ""),
         "status": request.form.get("status", ""),
-    })
+    }, reference_date=pantry_local_day())
     action = "added" if result.get("created") else "updated"
     pantry_message("success", f"{ingredient_name} {action} in pantry.")
     return redirect(url_for("main_bp.index", _anchor="aiPantryInventory"))
@@ -103,7 +120,7 @@ def update_pantry_item_route(item_id):
         "storage_location": request.form.get("storage_location"),
         "status": request.form.get("status"),
     }
-    for field in ("ingredient_name", "product_name"):
+    for field in ("ingredient_name", "product_name", "category"):
         if field in request.form:
             updates[field] = request.form.get(field)
 
@@ -164,12 +181,19 @@ def update_pantry_item_lifecycle_route(item_id):
     result = update_pantry_item_lifecycle_action(
         item_id,
         request.form.get("action", ""),
+        reference_date=pantry_local_day(),
     )
     pantry_message(
         "success" if result.get("ok") else "error",
         "Pantry item updated." if result.get("ok") else result.get("error", "Unable to update pantry item."),
     )
     return redirect(url_for("main_bp.index", _anchor="aiPantryUseSoon"))
+
+
+@pantry_bp.route("/pantry/items/move_selected", methods=["POST"])
+def move_selected_pantry_items_route():
+    result = move_pantry_items(request.form.getlist("pantry_item_id"), request.form.get("storage_location"))
+    return jsonify(**result, message="Pantry location updated." if result["ok"] else result["error"])
 
 
 @pantry_bp.route("/pantry/items/delete_selected", methods=["POST"])
@@ -245,9 +269,11 @@ def move_bought_items_to_pantry_route():
         if isinstance(item, dict):
             item_name = str(item.get("name") or item.get("ingredient_name") or "").strip()
             quantity = item.get("quantity") or 1
+            location = item.get("storage_location", "")
         else:
             item_name = str(item or "").strip()
             quantity = 1
+            location = ""
 
         if not item_name:
             continue
@@ -258,7 +284,8 @@ def move_bought_items_to_pantry_route():
             "source": "shopping_list",
             "confidence": DEFAULT_CONFIDENCE_BY_SOURCE["shopping_list"],
             "purchased_date": data.get("purchased_date", ""),
-        })
+            "storage_location": location,
+        }, reference_date=pantry_local_day())
         added.append(result["item"].get("ingredient_name") or item_name)
 
     if not added:
@@ -292,7 +319,7 @@ def upload_receipt_route():
     if result["candidates"]:
         pantry_message("success", f"Detected {len(result['candidates'])} possible purchase item(s).")
     else:
-        pantry_message("error", "Receipt saved, but no purchase items were detected. Paste receipt text for this MVP if the file has no extractable text.")
+        pantry_message("error", "Receipt saved. No purchases were detected. Try pasting the receipt text.")
 
     return redirect(url_for("main_bp.index", _anchor="aiPantryReceiptReview"))
 
@@ -409,7 +436,7 @@ def add_receipt_candidates_route():
             "source_receipt_id": review.get("receipt_id", ""),
             "source_receipt_line": candidate.get("raw_line", ""),
             **lifecycle_dates,
-        }, merge_existing=False)
+        }, reference_date=pantry_local_day(), merge_existing=False)
         added.append(result["item"].get("ingredient_name") or candidate.get("product_name", "Item"))
 
     update_receipt_history_status(review.get("receipt_id", ""), "added", len(added))

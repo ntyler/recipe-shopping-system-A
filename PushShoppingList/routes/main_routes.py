@@ -107,6 +107,8 @@ from PushShoppingList.services.item_state_service import load_item_state
 from PushShoppingList.services.item_state_service import save_item_manual_qty
 from PushShoppingList.services.item_state_service import save_item_purchase_mapping
 from PushShoppingList.services.pantry_service import pantry_items_for_view
+from PushShoppingList.services.pantry_service import find_pantry_item, load_pantry_inventory
+from PushShoppingList.services.pantry_service import pantry_item_source_receipt, match_recipe_to_pantry
 from PushShoppingList.services.pantry_service import pantry_recipe_matches_for_view
 from PushShoppingList.services.pantry_service import pantry_storage_location_options_for_view
 from PushShoppingList.services.pantry_service import pantry_store_sections_for_view
@@ -793,7 +795,7 @@ def pantry_context():
         image_variants=("thumb",),
         include_detail_images=False,
     )
-    pantry_items = pantry_items_for_view()
+    pantry_items = pantry_items_for_view(request_local_calendar_date())
     for item in pantry_items:
         text = " ".join(str(item.get(k) or "") for k in ("ingredient_name", "product_name", "ingredients"))
         item["restriction_marker"] = shopping_item_food_rule_status(text, recipe_context["food_rules"])["marker"]
@@ -813,10 +815,10 @@ def pantry_context():
             option["value"] for option in pantry_storage_locations
         ],
         "pantry_store_sections": pantry_store_sections_for_view(),
-        "pantry_use_soon_items": pantry_use_soon_items_for_view(),
+        "pantry_use_soon_items": pantry_use_soon_items_for_view(items=pantry_items),
         "pantry_recipe_matches": pantry_recipe_matches_for_view(
             recipe_context["recipe_view_rows"],
-            pantry_items,
+            [item for item in pantry_items if item["lifecycle_status"]["urgency"] != "expired" and item["status"] != "used"],
         ),
         "pantry_receipt_review": pantry_receipt_review,
         "pantry_receipt_history": receipt_history_for_view(),
@@ -999,7 +1001,7 @@ def shell_context(active_public_user=None):
         for book in recipe_cookbook_index["cookbooks"]
     ]}
     store_settings = load_store_settings()
-    pantry_items = pantry_items_for_view()
+    pantry_items = pantry_items_for_view(request_local_calendar_date(), include_receipts=False)
     requested_meal_week = str(request.args.get("meal_week") or "").strip()
     meal_context = meal_workspace_context(
         request_local_calendar_date(), requested_meal_week, include_planner=bool(requested_meal_week),
@@ -1056,6 +1058,8 @@ def shell_context(active_public_user=None):
         "mobile_recipes_js_version": static_asset_version("js/mobile-recipes.js"),
         "mobile_cookbooks_css_version": static_asset_version("css/mobile-cookbooks.css"),
         "mobile_cookbooks_js_version": static_asset_version("js/mobile-cookbooks.js"),
+        "pantry_css_version": static_asset_version("css/pantry-workspace.css"),
+        "pantry_js_version": static_asset_version("js/pantry-workspace.js"),
         "home_recent_imports": home_recent_imports,
         "recipe_collection_breakdown": recipe_collection_breakdown(
             recipe_urls,
@@ -7070,6 +7074,68 @@ def rules_section():
     )
 
 
+def pantry_workspace_data():
+    today = request_local_calendar_date()
+    rules = load_food_rules()
+    items = pantry_items_for_view(today, include_receipts=False)
+    fields = (
+        "id", "ingredient_name", "product_name", "quantity", "unit", "store_section", "category",
+        "storage_location", "storage_location_label", "source", "source_receipt_id", "purchased_date",
+        "expiration_date", "freeze_by_date", "frozen_best_by_date_label", "status", "confidence_label", "image_display_url",
+        "image_srcset", "name_suggestion", "lifecycle_status",
+    )
+    cards = []
+    for item in items:
+        text = " ".join((item["ingredient_name"], item["product_name"]))
+        card = {key: item.get(key) for key in fields}
+        card["restriction"] = shopping_item_food_rule_status(text, rules)["marker"]
+        cards.append(card)
+    return {
+        "items": cards, "locations": pantry_storage_location_options_for_view(),
+        "sections": pantry_store_sections_for_view(), "today": today.isoformat(),
+        "messages": session.pop("pantry_messages", []),
+    }
+
+
+def pantry_workspace_tool(view):
+    if view in ("workspace", "items"):
+        data = pantry_workspace_data()
+        if view == "items":
+            return jsonify(data)
+        return render_template("sections/pantry_workspace.html", inventory=data)
+    if view == "item":
+        _, item = find_pantry_item(load_pantry_inventory(), request.args.get("id", ""))
+        if not item:
+            return jsonify(error="Item no longer available."), 404
+        return jsonify(item={**item, "source_receipt": pantry_item_source_receipt(item)})
+    if view == "receipts":
+        locations = pantry_storage_location_options_for_view()
+        review = hydrate_receipt_review_dates(session.get("pantry_receipt_review", {}))
+        if review.get("candidates"):
+            session["pantry_receipt_review"] = review
+        return render_template(
+            "sections/ai_pantry.html", pantry_tool=view,
+            pantry_storage_locations=locations, pantry_storage_location_values=[loc["value"] for loc in locations],
+            pantry_receipt_review=review, pantry_receipt_history=receipt_history_for_view(limit=None),
+        )
+    if view == "feeling":
+        titles = [row["name"] for row in recipe_url_rows() if row.get("name")][:12]
+        return render_template("sections/ai_pantry.html", pantry_tool=view, pantry_titles=titles)
+    if view in ("cook", "soon", "missing"):
+        items = pantry_items_for_view(request_local_calendar_date(), include_receipts=False)
+        available = [item for item in items if item["status"] != "used"
+                     and item["lifecycle_status"]["urgency"] != "expired" and item["quantity"] > 0]
+        recipes = recipe_view_rows(recipe_url_rows(), food_rules=load_food_rules(),
+                                   image_variants=("thumb",), include_detail_images=False)
+        matches = [match for match in pantry_recipe_matches_for_view(recipes, available)
+                   if match["total_count"] > 0]
+        if view == "soon":
+            soon = pantry_use_soon_items_for_view(len(available), available)
+            matches = [m for m in matches if match_recipe_to_pantry(m["recipe"], soon)["matched_count"]]
+        return render_template("sections/ai_pantry.html", pantry_tool=view, pantry_recipe_matches=matches)
+    return jsonify(error="Unknown pantry view."), 404
+
+
 @main_bp.route("/sections/pantry")
 def pantry_section():
     if is_guest_session():
@@ -7078,6 +7144,10 @@ def pantry_section():
             ai_pantry_account_panel=True,
         )
 
+    if request.args.get("view"):
+        response = current_app.make_response(pantry_workspace_tool(request.args["view"]))
+        response.cache_control.no_store = True
+        return response
     return render_template(
         "sections/ai_pantry.html",
         **pantry_context(),

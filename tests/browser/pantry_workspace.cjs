@@ -1,0 +1,78 @@
+const {chromium} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const base = process.argv[2];
+
+(async () => {
+    const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const page = await browser.newPage({
+        viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true, reducedMotion: "reduce"
+    });
+    const errors = [];
+    page.setDefaultTimeout(12000);
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => {
+        if (["error", "warning"].includes(message.type())) errors.push(message.text());
+    });
+    await page.context().addCookies([{...cookie, url: base}]);
+    await page.route("**/*", route => {
+        const {origin, pathname} = new URL(route.request().url());
+        if (origin !== base || pathname === "/static/js/firebase-auth.js")
+            return route.fulfill({contentType: "text/javascript", body: ""});
+        if (pathname === "/api/device-status") return route.fulfill({json: {ok: true}});
+        return route.continue();
+    });
+
+    const root = page.locator("#aiPantrySection.pw");
+    const cards = root.locator(".pw-card");
+    const panel = root.locator("dialog");
+    const nav = page.locator(".app-mobile-bottom-nav");
+    const tap = selector => root.locator(selector).first().tap();
+    const command = key => tap("[data-pw=" + key + "]");
+    try {
+        await page.goto(base + "/#aiPantrySection");
+        await cards.first().waitFor();
+        for (const width of [320, 390, 768, 1440, 390]) {
+            await page.setViewportSize({width, height: 700});
+            assert.ok(await root.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        }
+        assert.equal(await cards.count(), 3);
+        await tap("[data-tab=expired]");
+        assert.equal(await cards.count(), 1);
+        assert.match(await cards.first().innerText(), /Milk/);
+        await tap("[data-tab=all]");
+        await command("select");
+        await root.locator("[data-visible]").check();
+        const search = root.locator(".pw-search input");
+        await search.fill("Lime");
+        assert.equal(await root.locator(".pw-bulk strong").innerText(), "1 selected");
+        await search.fill("");
+        assert.equal(await root.locator(".pw-bulk strong").innerText(), "1 selected");
+        await tap(".pw-bulk [data-pw=select]");
+        await cards.filter({hasText:"Limes"}).locator(".pw-open").tap();
+        await panel.locator("[name=quantity]").fill("5");
+        await panel.getByRole("button", {name:"Save changes"}).tap();
+        await cards.filter({hasText:"5 pcs"}).waitFor();
+        await command("more");
+        await panel.getByRole("button", {name:"Move Bought Items to Pantry"}).tap();
+        await panel.getByText(/Check off bought items/).waitFor();
+        await command("close");
+        await page.setViewportSize({width: 390, height: 550});
+        const region = page.locator("[data-app-content]");
+        const y = await region.evaluate(el => { el.scrollTop = 135; return el.scrollTop; });
+        assert.ok(y > 0);
+        await nav.getByText("Recipes", {exact:true}).tap();
+        await root.waitFor({state:"hidden"});
+        await nav.getByText("Pantry", {exact:true}).tap();
+        await root.waitFor();
+        await page.waitForFunction(y => document.querySelector("[data-app-content]").scrollTop === y, y);
+        await command("receipts");
+        await panel.locator("[name=receipt_text]").waitFor();
+        await command("close");
+        await tap("[data-tab=ai]");
+        await root.locator("#aiPantryCookWithWhatIHave").waitFor();
+        console.log(JSON.stringify({errors}));
+    } finally {
+        await browser.close();
+    }
+})().catch(error => {console.error(error); process.exitCode = 1;});

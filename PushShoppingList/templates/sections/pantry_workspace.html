@@ -1,0 +1,135 @@
+{% import "includes/app_shell_macros.html" as shell %}
+{% macro action(key, icon, label, style='') -%}
+<button type="button" data-pw="{{ key }}" class="{{ style }}" aria-label="{{ label }}" title="{{ label }}">
+    {{ shell.svg_icon(icon) }}<span>{{ label }}</span>
+</button>
+{%- endmacro %}
+<section id="aiPantrySection" class="pw" data-ai-pantry-panel aria-label="Pantry"
+         data-url="{{ url_for('main_bp.pantry_section') }}">
+    <script type="application/json" data-inventory>{{ inventory|tojson }}</script>
+    <div class="pw-head">
+        <h2>Pantry <span class="pw-number" data-total></span></h2>
+        {{ action('receipts', 'cloud-upload', 'Upload Receipt', 'pw-upload') }}
+        {{ action('add', 'plus', 'Add Item', 'pw-primary') }}
+    </div>
+    <div class="pw-layout">
+        <div class="pw-main">
+            <nav class="pw-tabs" aria-label="Pantry views">
+                {% for key, name in [('all','Inventory'), ('soon','Use Soon'), ('expired','Expired'), ('ai','Cook with AI')] %}
+                <button type="button" data-tab="{{ key }}">{{ name }}{% if key != 'ai' %}<span class="pw-number"></span>{% endif %}</button>
+                {% endfor %}
+            </nav>
+            <div class="pw-error" role="alert" hidden></div>
+            <div class="pw-inventory">
+                <div class="pw-tools">
+                    <label class="pw-search">{{ shell.svg_icon('search') }}
+                        <input type="search" autocomplete="off" aria-label="Search pantry items" placeholder="Search pantry items">
+                    </label>
+                    {{ action('filter','filter','Filter') }}
+                    {{ action('sort','sort','Sort') }}
+                    {{ action('view','list','List view','pw-icon') }}
+                    {{ action('select','check','Select') }}
+                    {{ action('more','more','Pantry tools','pw-icon') }}
+                </div>
+                <div class="pw-locations" role="group" aria-label="Storage locations"></div>
+                <div class="pw-filters"></div>
+                <div class="pw-bulk" hidden>
+                    <label><input type="checkbox" data-visible> Select visible</label>
+                    <strong aria-live="polite"></strong>
+                    <button type="button" data-pw="move">Move</button>
+                    <button type="button" data-pw="delete" class="pw-danger">Remove</button>
+                    <button type="button" data-pw="select">Cancel</button>
+                </div>
+                <span class="sr-only" role="status" data-results></span>
+                <div class="pw-items"></div>
+                <div class="pw-empty" hidden>
+                    {{ shell.svg_icon('pantry') }}<h3></h3><p></p><div></div>
+                </div>
+            </div>
+            <div class="pw-ai" hidden>
+                <div class="pw-choices">
+                    {{ action('cook','cooking-pot','Cook With What I Have') }}
+                    {{ action('feeling','sparkles',"Cook What I'm Feeling") }}
+                    {{ action('missing','shopping','Missing Ingredients') }}
+                    {{ action('suggestions','clock','Use Soon Suggestions') }}
+                </div>
+                <div class="pw-output" aria-live="polite"></div>
+            </div>
+        </div>
+        <aside aria-label="Pantry summary">
+            <button type="button" class="pw-insights" aria-expanded="false" aria-controls="pantryInsights">Pantry Insights {{ shell.svg_icon('chevron-down') }}</button>
+            <div id="pantryInsights">
+                <section><h3>Pantry Overview</h3><div class="pw-metrics"></div></section>
+                <section><h3>Needs Attention</h3><div class="pw-attention"></div></section>
+                <section><h3>Quick Actions</h3>
+                    {{ action('add','plus','Add Item') }}
+                    {{ action('receipts','cloud-upload','Upload Receipt') }}
+                    {{ action('bought','shopping','Move Bought Items to Pantry') }}
+                    {{ action('locations','settings','Manage Locations') }}
+                    {{ action('history','image','Receipts & Images') }}
+                </section>
+                <section class="pw-cook"><h3>{{ shell.svg_icon('sparkles') }} Cook with AI</h3>
+                    <p>Find recipes that use what you have and reduce waste.</p>
+                    {{ action('cook','cooking-pot','Get Recipe Suggestions') }}
+                </section>
+            </div>
+        </aside>
+    </div>
+    <template id="pwCard">
+        <article class="pw-card">
+            <button type="button" class="pw-open">
+                <span class="pw-photo">{{ shell.svg_icon("pantry") }}</span>
+                <span class="pw-info">
+                    <strong></strong><span class="pw-amount"></span><span class="pw-category"></span>
+                    <span class="pw-warning" hidden></span>
+                </span>
+                <span class="pw-date">{{ shell.svg_icon("clock") }}<span></span></span>
+            </button>
+            <button type="button" class="pw-actions" aria-haspopup="dialog">{{ shell.svg_icon('more') }}</button>
+        </article>
+    </template>
+    <template id="pwEditor">
+        <form class="pw-form">
+            <label class="wide">Ingredient name<input name="ingredient_name" required autocomplete="off"></label>
+            <label class="wide">Product name<input name="product_name" autocomplete="off"></label>
+            <label>Quantity<input name="quantity" type="number" min="0" step="any" value="1" required></label>
+            <label>Unit<input name="unit" placeholder="e.g. oz"></label>
+            <label>Storage location<select name="storage_location"><option value="">Unset</option></select></label>
+            <label>Status<select name="status">
+                <option value="available">Available</option><option value="opened">Opened</option>
+                <option value="frozen">Frozen</option><option value="used">Used</option>
+            </select></label>
+            <label>Store section<select name="store_section"><option value="">Auto</option></select></label>
+            <label>Category<input name="category"></label>
+            <label>Purchased<input type="date" name="purchased_date"></label>
+            <label>Use by<input type="date" name="expiration_date"></label>
+            <label>Freeze by<input type="date" name="freeze_by_date"></label>
+            <label>Frozen on<input type="date" name="frozen_date"></label>
+            <details class="wide"><summary>More details</summary>
+                <label>Opened<input name="opened_date" type="date"></label>
+                <label>Notes<textarea name="notes" rows="2"></textarea></label>
+                <div class="pw-source"></div>
+            </details>
+            <footer class="wide"><button type="button" data-pw="close">Cancel</button>
+                <button type="submit" class="pw-primary">Save item</button></footer>
+        </form>
+    </template>
+    <template id="pwImage">
+        <div data-pantry-image-panel>
+            <img class="ai-pantry-image" hidden alt="">
+            <p data-pantry-image-status aria-live="polite"></p>
+            <button type="button" data-pantry-image-generate onclick="return generatePantryItemImage(this)">Generate Image</button>
+            <button type="button" data-pantry-image-upload-button onclick="return openPantryItemImageUpload(this)">Upload</button>
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif"
+                   data-pantry-image-upload hidden onchange="return uploadPantryItemImage(this)">
+            <a data-pantry-image-download download hidden>Download</a>
+        </div>
+    </template>
+    <template id="pwGrid">{{ shell.svg_icon('grid') }}</template>
+    <template id="pwList">{{ shell.svg_icon('list') }}</template>
+    <dialog id="pwDialog" aria-labelledby="pwTitle">
+        <div class="pw-head"><h3 id="pwTitle"></h3>{{ action('close','x','Close','pw-icon') }}</div>
+        <div class="pw-body"></div>
+        <p role="alert" hidden></p>
+    </dialog>
+</section>
