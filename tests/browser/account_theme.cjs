@@ -36,7 +36,7 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
         const showBadge = () => profile.locator("[data-firebase-connected-indicator]").evaluate(el => { el.hidden = false; });
         await showBadge();
         const set = theme => page.evaluate(value => window.aiPantryTheme.setPreference(value),theme);
-        // Check rendered colors, including both ends of the privacy banner gradient.
+        // Check the rendered foreground and background colors.
         const check = async selector => {
             const root = page.locator(selector).first();
             await root.waitFor();
@@ -53,8 +53,6 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
                 function backgrounds(el) {
                     for (let node = el; node; node = node.parentElement) {
                         const style = getComputedStyle(node);
-                        if (node.classList.contains("app-profile-privacy-note"))
-                            return ["--app-primary-soft", "--app-surface"].map(k => style.getPropertyValue(k).trim());
                         if (style.backgroundColor !== "rgba(0, 0, 0, 0)") return [style.backgroundColor];
                     }
                     return ["white"];
@@ -97,15 +95,15 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
         const shares = await profile.locator(".app-profile-usage-list > div").evaluateAll(rows =>
             rows.map(row => parseFloat(getComputedStyle(row).getPropertyValue("--share"))));
         assert.deepEqual(shares, [50, 25, 25, 0]);
-        for (const [width, height, cols, name] of [[1600,1000,4,"desktop"], [820,1024,2,"tablet"],
-                                                 [390,844,1,"mobile"], [320,700,1,"small"]]) {
+        for (const [width, height, name] of [[1600,1000,"desktop"], [820,1024,"tablet"],
+                                             [390,844,"mobile"], [320,700,"small"]]) {
             await page.setViewportSize({width,height});
             for (const mode of ["dark","light"]) {
                 await set(mode);
                 assert.equal(await resolved(), mode);
                 await check("#userAccountSection");
-                const grid = profile.locator(".app-profile-action-grid");
-                assert.equal(await grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length), cols);
+                assert.equal(await profile.locator(".app-profile-action-grid").count(), 0);
+                assert.ok(await profile.locator(".profile-settings-link").isVisible());
                 assert.ok(await profile.evaluate(el => el.scrollWidth <= el.clientWidth + 1), name + " overflow");
                 if (options.screens) {
                     if (width < 1000) await page.setViewportSize({width, height:width < 540 ? 1980 : 1440});
@@ -133,12 +131,12 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
             await page.waitForFunction(mode => document.documentElement.dataset.appResolvedTheme === mode, colorScheme);
             await check(overview);
         }
-        const security = profile.locator(overview + " [data-two-factor-open]");
+        const settings = profile.locator(overview + " .profile-settings-link");
         await profile.locator(".app-profile-cost-card button").focus();
         await page.keyboard.press("Tab");
-        assert.ok(await security.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle !== "none"));
+        assert.ok(await settings.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle !== "none"));
         await inspect(overview);
-        await profile.locator(overview + " .danger").hover();
+        await settings.hover();
         await inspect(overview);
         await click(".user-firebase-info-btn");
         await inspect("#firebaseAuthInfoPopover");
@@ -149,14 +147,16 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
         await inspect(".user-account-menu-panel");
         await click(".user-account-menu-panel button");
         await inspect("#userProfileEditForm");
-        for (const [button, panel] of [
-            [".app-profile-cost-card button", "#accountUsageDashboardPanel"],
-            ["[data-two-factor-open]", "#accountTwoFactorPanel"],
-            ["[data-push-notifications-open]", "#accountPushNotificationsPanel"],
-            ["button.danger", "#accountDeletePanel"],
-            [".app-profile-action-grid button:nth-child(3)", "#settingsSessionsPanel"],
+        await page.goBack();
+        await click(overview + " .app-profile-cost-card button");
+        await inspect("#accountUsageDashboardPanel");
+        for (const [key, panel] of [
+            ["security", "#accountTwoFactorPanel"],
+            ["communications", "#accountPushNotificationsPanel"],
+            ["danger-zone", "#accountDeletePanel"],
+            ["sessions", "#settingsSessionsPanel"],
         ]) {
-            await click(overview + " " + button);
+            await click('#settingsWorkspaceSection [data-settings-section="' + key + '"]');
             await inspect(panel);
         }
         await page.goto(base + "/#settingsDisplayPanel");

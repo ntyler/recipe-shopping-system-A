@@ -226,6 +226,8 @@ const SETTINGS_SECTION_TARGETS = {
     settingsStoresShoppingPanel: "stores-shopping",
     "store-options": "stores-shopping",
     settingsPrivacyPanel: "privacy",
+    settingsTermsPanel: "terms",
+    settingsPrivacyPolicyPanel: "privacy-policy",
     accountDeletePanel: "danger-zone",
     settingsDangerZonePanel: "danger-zone",
 };
@@ -560,6 +562,9 @@ function appShellSetSearchStatus(message) {
 function appShellUpdateHash(targetId, replace = false) {
     if (!targetId || !window.history?.pushState) return;
     const url = new URL(window.location.href);
+    if (url.searchParams.get("account_panel") === "two_factor" && targetId !== "accountTwoFactorPanel") {
+        url.searchParams.delete("account_panel");
+    }
     if (targetId === "chatGptModelsSection") {
         url.searchParams.set("account_panel", "chatgpt_models");
     } else if (url.searchParams.get("account_panel") === "chatgpt_models") {
@@ -934,6 +939,9 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     const activeSection = activePanel ? normalizedSection : "profile";
 
     activePanel = activePanel || fallbackPanel;
+    const targetId = options.targetId || activePanel.id;
+    if (options.updateHash !== false) appShellUpdateHash(targetId);
+    window.settingsWorkspace?.activate(activePanel, targetId, options);
     const modelSection = activeSection === "chatgpt_models";
     setModelNavigationActive(modelSection);
     const settingsLink = appShellPrimaryNavigationLinks()
@@ -957,7 +965,6 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     });
 
     if (modelSection) {
-        if (options.updateHash !== false) appShellUpdateHash(activePanel.id);
         const region = appMainScrollRegion();
         if (region) region.scrollTop = 0;
         if (options.scroll !== false) activePanel.querySelector("h3")?.focus({preventScroll: true});
@@ -983,24 +990,6 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     restoreActiveStoreIconMode();
     restoreStoreOptionsListSort();
     initStoreLocationMaps();
-
-    const targetId = options.targetId || "";
-    const target = targetId ? document.getElementById(targetId) : null;
-    const scrollTarget = target || activePanel || workspace;
-
-    if (options.updateHash !== false) {
-        appShellUpdateHash(targetId || (activePanel ? activePanel.id : "settingsWorkspaceSection"));
-    }
-
-    if (options.scroll !== false && scrollTarget) {
-        window.requestAnimationFrame(() => {
-            scrollToLazySectionTarget(targetId, scrollTarget, {
-                focusTarget: Boolean(targetId && target),
-            }) || appShellScrollToTarget(scrollTarget.id || "settingsWorkspaceSection", {
-                focusTarget: false,
-            });
-        });
-    }
 
     return false;
 }
@@ -1052,6 +1041,9 @@ function openWorkspacePanel(panelId, options = {}) {
 async function openHashTargetWorkspace(hash = window.location.hash, options = {}) {
     let targetId = targetIdFromHash(hash);
     if (document.body.dataset.appShellMode === "spa") {
+        if (!targetId && new URLSearchParams(location.search).get("account_panel") === "two_factor") {
+            targetId = "accountTwoFactorPanel";
+        }
         const modelQuery = new URLSearchParams(window.location.search).get("account_panel") === "chatgpt_models";
         if (!targetId && modelQuery) targetId = "chatGptModelsSection";
         if (targetId === "chatGptModelsSection" && !document.getElementById(targetId)) {
@@ -1090,7 +1082,8 @@ async function openHashTargetWorkspace(hash = window.location.hash, options = {}
     }
 
     const accountPanelKey = USER_ACCOUNT_PANEL_HASH_KEYS[`#${targetId}`] || "";
-    if (targetId === "userAccountSection" || (accountPanelKey && accountPanelKey !== "feedbackSupport")) {
+    if (targetId === "userAccountSection" || (accountPanelKey && accountPanelKey !== "feedbackSupport" &&
+        !document.getElementById(targetId)?.closest("[data-settings-host]"))) {
         openUserAccountWorkspace({
             targetId,
             updateHash: false,
@@ -1129,7 +1122,7 @@ function initSettingsWorkspace(options = {}) {
 }
 
 function initAppShellInitialWorkspace() {
-    if (targetIdFromHash(window.location.hash)) {
+    if (targetIdFromHash(window.location.hash) || new URLSearchParams(location.search).get("account_panel") === "two_factor") {
         return;
     }
 
@@ -1227,6 +1220,7 @@ async function activateAppShellNavLink(link, options = {}) {
     }
 
     if (action === "usage-dashboard" && typeof toggleUsageDashboardPanel === "function") {
+        if (window.settingsWorkspace) return toggleUsageDashboardPanel(true);
         appShellUpdateHash(targetId || "accountUsageDashboardPanel");
         openUserAccountWorkspace({
             targetId: "userAccountSection",
@@ -1411,7 +1405,9 @@ function initAppShellNavigation() {
     window.addEventListener("popstate", () => {
         restoredLocation = "";
         if (document.body.dataset.appShellMode !== "spa") return;
-        if (targetIdFromHash() === "settingsFamilyMembersPanel" ||
+        if (settingsSectionFromTargetId(targetIdFromHash()) ||
+                document.querySelector("[data-settings-workspace]:not([hidden])") ||
+                targetIdFromHash() === "settingsFamilyMembersPanel" ||
             document.querySelector("#settingsFamilyMembersPanel:not([hidden])") ||
             targetIdFromHash() === "chatGptModelsSection" ||
             document.querySelector("[data-chatgpt-models-panel]:not([hidden])")) {
@@ -8839,13 +8835,14 @@ function rememberAccountPanelElement(panel, open) {
 
 function hideRememberedAccountPanels(exceptPanel = null) {
     document.querySelectorAll(USER_ACCOUNT_PANEL_HIDE_SELECTOR).forEach(panel => {
-        if (panel !== exceptPanel) {
+        if (panel !== exceptPanel && !panel.closest("[data-settings-panel]")) {
             panel.hidden = true;
         }
     });
 }
 
 function shouldRestoreAccountPanelOpen(panelKey) {
+    if (accountPanelElement(panelKey)?.closest("[data-settings-panel]")) return false;
     if (!USER_ACCOUNT_REMEMBERED_PANEL_SELECTORS[panelKey]) {
         return false;
     }
@@ -9413,6 +9410,7 @@ function initPhoneCountryInputs() {
 }
 
 function toggleUserProfileEditor(open = null) {
+    if (window.settingsWorkspace) return window.settingsWorkspace.toggle("userProfileEditForm", open);
     const form = document.getElementById("userProfileEditForm");
 
     if (!form) {
@@ -9876,6 +9874,7 @@ function closeAccountMenuDropdown(menu, options = {}) {
 }
 
 function toggleUsageDashboardPanel(open = null) {
+    if (window.settingsWorkspace) return window.settingsWorkspace.toggle("accountUsageDashboardPanel", open);
     const panel = document.querySelector("[data-usage-dashboard-panel]");
 
     if (!panel) {
@@ -69134,6 +69133,9 @@ function openFeedbackSupportSection() {
         menu.open = false;
     }
 
+    if (section.closest("[data-settings-host]")) {
+        return openSettingsSection("communications", {targetId: section.id});
+    }
     if (section.matches("[data-feedback-support-panel]")) {
         section.hidden = false;
         hideAccountPanelsForFeedback(section);
@@ -69157,6 +69159,9 @@ function closeFeedbackSupportSection() {
     const section = document.getElementById("feedbackSupportSection");
     const content = document.querySelector('[data-collapse-content="feedback-support"]');
 
+    if (section?.closest("[data-settings-host]")) {
+        return openSettingsSection("communications");
+    }
     if (section && section.matches("[data-feedback-support-panel]")) {
         section.hidden = true;
     } else if (content && !content.classList.contains("collapsed")) {
@@ -69182,7 +69187,9 @@ function openStoreRequestFeedback(button) {
         return false;
     }
 
-    if (section.matches("[data-feedback-support-panel]")) {
+    if (section.closest("[data-settings-host]")) {
+        openSettingsSection("communications", {targetId: section.id});
+    } else if (section.matches("[data-feedback-support-panel]")) {
         section.hidden = false;
         hideAccountPanelsForFeedback(section);
     } else if (content && content.classList.contains("collapsed")) {

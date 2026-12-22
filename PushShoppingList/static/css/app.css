@@ -46664,9 +46664,7 @@ html[data-app-resolved-theme="light"] :is(#userAccountSection.user-account-card,
 }
 
 .app-profile-usage-card,
-.app-profile-cost-card,
-.app-profile-action-grid > button,
-.app-profile-privacy-note {
+.app-profile-cost-card {
     min-width: 0;
     border: 1px solid var(--app-border);
     border-radius: 12px;
@@ -46747,8 +46745,7 @@ html[data-app-resolved-theme="light"] :is(#userAccountSection.user-account-card,
 
 .app-profile-cost-card > span,
 .app-profile-usage-card small,
-.app-profile-cost-card dt,
-.app-profile-privacy-note span {
+.app-profile-cost-card dt {
     color: var(--app-muted);
     font-size: 13px;
 }
@@ -46772,50 +46769,6 @@ html[data-app-resolved-theme="light"] :is(#userAccountSection.user-account-card,
     margin: 0;
     font-size: 17px;
     font-weight: 680;
-}
-
-.app-profile-action-grid {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 14px;
-}
-
-.app-profile-action-grid > button {
-    display: grid;
-    align-content: start;
-    gap: 12px;
-    min-height: 140px;
-    margin: 0;
-    padding: 17px;
-    border-color: var(--account-edge);
-    text-align: left;
-}
-
-.app-profile-action-grid > button span {
-    font-size: 15px;
-    font-weight: 680;
-}
-
-.app-profile-action-grid > button strong {
-    color: var(--app-muted);
-    font-size: 13px;
-    font-weight: 430;
-    line-height: 1.5;
-}
-
-.app-profile-action-grid > button:enabled:is(:hover, :focus-visible) strong {
-    color: var(--app-text);
-}
-
-.app-profile-privacy-note {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 6px 18px;
-    padding: 17px 20px;
-    background: linear-gradient(90deg, var(--app-primary-soft), var(--app-surface));
 }
 
 /* Limit form controls to account actions. Model routing and support have their own button states. */
@@ -46844,14 +46797,14 @@ html[data-app-resolved-theme="light"] :is(#userAccountSection.user-account-card,
     color: var(--app-primary-hover);
 }
 
-#userAccountSection.user-account-card :is(.app-profile-action-grid, .user-account-form) button.danger,
+#userAccountSection.user-account-card .user-account-form button.danger,
 #settingsWorkspaceSection :is(.settings-danger-list button, .settings-danger-action) {
     border-color: var(--account-danger-edge);
     background: var(--app-danger-soft);
     color: var(--app-danger);
 }
 
-#userAccountSection.user-account-card :is(.app-profile-action-grid, .user-account-form) button.danger:enabled:is(:hover, :focus-visible),
+#userAccountSection.user-account-card .user-account-form button.danger:enabled:is(:hover, :focus-visible),
 #settingsWorkspaceSection :is(.settings-action-list.settings-danger-list button, button.settings-danger-action):enabled:is(:hover, :focus-visible) {
     border-color: var(--app-danger);
     background: var(--account-danger-hover);
@@ -46898,23 +46851,12 @@ html[data-app-resolved-theme="light"] :is(#userAccountSection.user-account-card,
     }
 }
 
-@media (max-width: 1099px) {
-    .app-profile-action-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .app-profile-action-grid > button {
-        min-height: 110px;
-    }
-}
-
 @media (max-width: 760px) {
-    .app-profile-overview,
-    .app-profile-privacy-note {
+    .app-profile-overview {
         grid-template-columns: minmax(0, 1fr);
     }
     .app-profile-usage-card,
-    .app-profile-cost-card,
-    .app-profile-privacy-note {
+    .app-profile-cost-card {
         padding: 16px;
     }
     .app-profile-card-header button,
@@ -46924,13 +46866,6 @@ html[data-app-resolved-theme="light"] :is(#userAccountSection.user-account-card,
 }
 
 @media (max-width: 540px) {
-    .app-profile-action-grid {
-        grid-template-columns: minmax(0, 1fr);
-    }
-    .app-profile-action-grid > button {
-        gap: 6px;
-        min-height: 0;
-    }
     .app-profile-card-header button {
         width: 100%;
     }

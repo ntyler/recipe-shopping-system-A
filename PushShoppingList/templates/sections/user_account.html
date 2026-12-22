@@ -57,7 +57,7 @@
 
     {% set local_two_factor_recovery_link = session.get("two_factor_recovery_link") %}
     {% if local_two_factor_recovery_link %}
-        <div class="user-account-reset-panel" aria-live="polite">
+        <div class="user-account-reset-panel" aria-live="polite" data-two-factor-recovery-link>
             <strong>Local two-factor disable verification link</strong>
             <span>Email is not configured, so use this one-time local link to verify disabling two-factor authentication.</span>
             <a href="{{ local_two_factor_recovery_link }}">Verify Disable Two-Factor</a>
@@ -580,24 +580,8 @@
                 </dl>
                 <button type="button" onclick="return toggleUsageDashboardPanel(true)">View billing details</button>
             </section>
-            <div class="app-profile-action-grid">
-                <button type="button" data-two-factor-open aria-controls="accountTwoFactorPanel">
-                    <span>Security</span><strong>Change password and configure two-factor authentication.</strong>
-                </button>
-                <button type="button" data-push-notifications-open aria-controls="accountPushNotificationsPanel">
-                    <span>Communications</span><strong>Control push notifications and support options.</strong>
-                </button>
-                <button type="button" onclick="return openSettingsSection('sessions', { targetId: 'settingsSessionsPanel' })">
-                    <span>Session</span><strong>Review the current signed-in session and display settings.</strong>
-                </button>
-                <button type="button" class="danger" data-delete-account-open aria-controls="accountDeletePanel">
-                    <span>Danger Zone</span><strong>Open the protected account-deletion flow.</strong>
-                </button>
-            </div>
-            <div class="app-profile-privacy-note">
-                <strong>Your Privacy Matters</strong>
-                <span>Your recipes, lists, and preferences remain scoped to your account.</span>
-            </div>
+            <a class="profile-settings-link" href="#settingsWorkspaceSection" data-app-nav-link
+               data-app-nav-action="settings-section" data-app-nav-target="settingsWorkspaceSection">Settings {{ shell.svg_icon("chevron-right") }}</a>
         </div>
 
         {% if has_account_notices %}

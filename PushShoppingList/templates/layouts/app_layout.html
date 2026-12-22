@@ -24,6 +24,9 @@
     {% if master_navigation and (app_shell_mode == "spa" or master_navigation.current) %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/master-data-navigation.css', v=master_navigation_css_version) }}">
     {% endif %}
+    {% if app_shell_mode == "spa" or (master_navigation and master_navigation.current) %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/settings-workspace.css', v=settings_css_version|default(app_css_version)) }}">
+    {% endif %}
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/ai-pantry-logo.svg') }}">
 </head>
 <body class="app-shell-body{% if app_body_class|default("") %} {{ app_body_class }}{% endif %}"

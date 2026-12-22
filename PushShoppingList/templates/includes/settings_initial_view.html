@@ -2,13 +2,23 @@
     // Use the rendered navigation so only panels available to this user can be shown.
     // The main app still handles loading, focus, and subsequent navigation.
     (function showInitialSettings() {
-        if (document.body.hasAttribute("data-initial-home")) return;
         const workspace = document.querySelector("[data-settings-workspace]");
-        const target = location.hash.slice(1) || document.body.dataset.familyEntry;
+        if (!workspace || document.body.classList.contains("account-action-token")) return;
+        // Use the existing account controls, including their provider-specific forms and IDs.
+        for (const host of workspace.querySelectorAll("[data-settings-host]")) {
+            const form = document.getElementById(host.dataset.settingsHost);
+            if (!form) continue;
+            host.append(form);
+            if (host.closest(".settings-account-block")) form.hidden = false;
+        }
+        const target = location.hash.slice(1) || document.body.dataset.familyEntry ||
+            (new URLSearchParams(location.search).get("account_panel") === "two_factor" ? "accountTwoFactorPanel" : "");
+        if (!target) return;
+        const owner = document.getElementById(target)?.closest("[data-settings-panel]");
         const buttons = [...workspace.querySelectorAll("[data-settings-nav-button]")];
         const button = buttons.find(item => target === workspace.id
             ? item.dataset.settingsSection === "profile"
-            : item.dataset.settingsTarget === target || item.getAttribute("aria-controls") === target);
+            : item.dataset.settingsTarget === target || item.getAttribute("aria-controls") === (owner?.id || target));
         if (!button) return;
 
         const panel = document.getElementById(button.getAttribute("aria-controls"));
@@ -24,6 +34,7 @@
             if (status) status.textContent = "Loading...";
         }
         workspace.hidden = false;
+        workspace.dataset.settingsView = target === workspace.id ? "menu" : "detail";
         const links = document.querySelectorAll('[data-app-nav-action="home"], [data-app-nav-target="settingsWorkspaceSection"]');
         [...buttons, ...links].forEach(link => {
             const active = link === button || link.dataset.appNavTarget === workspace.id;

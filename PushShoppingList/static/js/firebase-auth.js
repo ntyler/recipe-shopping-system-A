@@ -425,7 +425,8 @@ function firebaseEmailActionSettings() {
 }
 
 function setAccountMenuStatus(message, type = "success") {
-    const status = document.querySelector("[data-account-menu-status]");
+    const status = document.querySelector("#settingsWorkspaceSection:not([hidden])[data-settings-view=detail] #settingsSecurityPanel:not([hidden]) [data-settings-auth-status]")
+        || document.querySelector("[data-account-menu-status]");
 
     if (!status) {
         return;
@@ -508,7 +509,7 @@ function updatePushNotificationControls(panel, enabled) {
 
     if (enableButton) {
         enableButton.disabled = false;
-        enableButton.textContent = normalizedEnabled ? "Notifications Enabled" : "Enable Notifications";
+        enableButton.textContent = normalizedEnabled ? "Enable on This Browser" : "Enable Notifications";
     }
 
     if (disableButton) {
@@ -813,6 +814,10 @@ function bindPushNotificationsPanel() {
 
     document.querySelectorAll("[data-push-notifications-open]").forEach((button) => {
         button.addEventListener("click", () => {
+            if (panel.closest("[data-settings-panel]")) {
+                window.openSettingsSection("communications", {targetId: "settingsCommunicationsPanel"});
+                return;
+            }
             if (typeof window.openUserAccountWorkspace === "function") {
                 window.openUserAccountWorkspace({
                     targetId: "accountPushNotificationsPanel",
@@ -916,7 +921,7 @@ function hideAccountMenuPanels(exceptPanel = null) {
     document.querySelectorAll(
         "#userProfileEditForm, [data-account-notices-panel], [data-usage-dashboard-panel], [data-ai-pantry-panel], [data-admin-support-panel], [data-chatgpt-models-panel], [data-job-activity-panel], [data-shared-recipe-pdfs-panel], [data-push-notifications-panel], [data-feedback-support-panel], [data-two-factor-panel], [data-delete-account-panel]"
     ).forEach((panel) => {
-        if (panel !== exceptPanel) {
+        if (panel !== exceptPanel && !panel.closest("[data-settings-panel]")) {
             panel.hidden = true;
         }
     });
@@ -993,6 +998,10 @@ function bindTwoFactorPanel() {
 
     document.querySelectorAll("[data-two-factor-open]").forEach((button) => {
         button.addEventListener("click", () => {
+            if (panel.closest("[data-settings-panel]")) {
+                window.openSettingsSection("security", {targetId: "settingsSecurityPanel"});
+                return;
+            }
             panel.hidden = false;
             hideAccountMenuPanels(panel);
 
@@ -1019,7 +1028,7 @@ function bindTwoFactorPanel() {
 
     if (shouldReturnToPanel && !panel.hidden) {
         window.sessionStorage.removeItem(TWO_FACTOR_PANEL_RETURN_KEY);
-        scrollToPanel("auto");
+        if (!panel.closest("[data-settings-panel]")) scrollToPanel("auto");
     }
 
     const closeButton = panel.querySelector("[data-two-factor-close]");
@@ -1045,6 +1054,10 @@ function bindDeleteAccountPanel() {
 
     document.querySelectorAll("[data-delete-account-open]").forEach((button) => {
         button.addEventListener("click", () => {
+            if (panel.closest("[data-settings-panel]")) {
+                window.openSettingsSection("danger-zone", {targetId: "settingsDangerZonePanel"});
+                return;
+            }
             panel.hidden = false;
             hideAccountMenuPanels(panel);
 
@@ -1290,10 +1303,7 @@ function bindTwoFactorCancelButton() {
 }
 
 function bindAccountMenuActions() {
-    const changePasswordButton = document.querySelector("[data-firebase-change-password]");
-    const verifyEmailButton = document.querySelector("[data-firebase-verify-email]");
-
-    if (changePasswordButton) {
+    for (const changePasswordButton of document.querySelectorAll("[data-firebase-change-password]")) {
         changePasswordButton.addEventListener("click", async () => {
             const email = String(changePasswordButton.dataset.userEmail || (auth.currentUser || {}).email || "").trim();
 
@@ -1316,7 +1326,7 @@ function bindAccountMenuActions() {
         });
     }
 
-    if (verifyEmailButton) {
+    for (const verifyEmailButton of document.querySelectorAll("[data-firebase-verify-email]")) {
         verifyEmailButton.addEventListener("click", async () => {
             const firebaseUser = auth.currentUser;
 

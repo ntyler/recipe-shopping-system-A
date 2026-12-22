@@ -560,9 +560,11 @@ def test_settings_workspace_groups_moved_sections_without_renaming_behaviors():
     assert 'data-lazy-section="store-options"' in template
     assert 'data-firebase-change-password' in template
     assert 'data-firebase-sign-out-form' in template
-    assert 'data-two-factor-open' in template
-    assert 'data-push-notifications-open' in template
-    assert 'data-delete-account-open' in template
+    for panel in ("accountTwoFactorPanel", "accountPushNotificationsPanel", "accountDeletePanel",
+                  "userProfileEditForm", "accountUsageDashboardPanel"):
+        assert f'data-settings-host="{panel}"' in template
+    assert "data-settings-back" in template
+    assert "app-profile-action-grid" not in read_text("PushShoppingList/templates/sections/user_account.html")
 
 
 def test_app_shell_context_provides_recipe_preview_rows():

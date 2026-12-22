@@ -18,19 +18,18 @@
 <aside class="settings-workspace-nav" {% if in_library %}id="masterSettingsNav"{% endif %} aria-label="Settings categories">
     <div class="settings-workspace-heading">
         <h2>Settings</h2>
-        <p>Manage account, automation, location, stores, data, and privacy.</p>
     </div>
     <nav class="settings-category-list" aria-label="Settings sections">
         <div class="settings-category-group-label">Account</div>
         {{ item("profile", "Profile", "user", "settingsProfilePanel") }}
         {{ item("usage-billing", "Usage & Billing", "billing", "settingsUsageBillingPanel") }}
-        {{ item("security", "Security", "help", "settingsSecurityPanel") }}
+        {{ item("security", "Security", "shield-check", "settingsSecurityPanel") }}
         {{ item("communications", "Communications", "bell", "settingsCommunicationsPanel") }}
-        {{ item("sessions", "Sessions", "settings", "settingsSessionsPanel") }}
+        {{ item("sessions", "Sessions", "monitor", "settingsSessionsPanel") }}
 
         <div class="settings-category-group-label">Preferences</div>
-        {{ item("family-members", "Family Members", "user", "settingsFamilyMembersPanel") }}
-        {{ item("display", "Display & Accessibility", "settings", "settingsDisplayPanel") }}
+        {{ item("family-members", "Family Members", "user-plus", "settingsFamilyMembersPanel") }}
+        {{ item("display", "Display & Accessibility", "sun", "settingsDisplayPanel") }}
 
         {% if current_user and current_user.is_admin and not is_guest_demo %}
         <div class="settings-category-group-label">Artificial Intelligence</div>
@@ -68,15 +67,17 @@
         {{ item("rules-automation", "Rules & Automation", "recipes", "settingsRulesAutomationPanel", "rulesCard") }}
 
         <div class="settings-category-group-label">Location</div>
-        {{ item("location", "Home Address", "stores", "settingsLocationPanel", "home-address-section") }}
+        {{ item("location", "Home Address", "map-pin", "settingsLocationPanel", "home-address-section") }}
 
-        <div class="settings-category-group-label">Stores</div>
+        <div class="settings-category-group-label">Shopping</div>
         {{ item("stores-shopping", "Stores & Shopping", "stores", "settingsStoresShoppingPanel", "storeOptionsSection") }}
 
-        <div class="settings-category-group-label">Data</div>
-        {{ item("privacy", "Privacy", "help", "settingsPrivacyPanel") }}
+        <div class="settings-category-group-label">Data &amp; Privacy</div>
+        {{ item("privacy", "Privacy", "lock", "settingsPrivacyPanel") }}
+        {{ item("terms", "Terms of Service", "document", "settingsTermsPanel") }}
+        {{ item("privacy-policy", "Privacy Policy", "shield-check", "settingsPrivacyPolicyPanel") }}
 
         <div class="settings-category-group-label settings-category-danger-label">Danger Zone</div>
-        {{ item("danger-zone", "Delete Account", "more", "settingsDangerZonePanel") }}
+        {{ item("danger-zone", "Delete Account", "trash", "settingsDangerZonePanel") }}
     </nav>
 </aside>

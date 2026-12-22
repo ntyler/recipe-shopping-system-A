@@ -99,6 +99,12 @@
         <circle cx="12" cy="12" r="2.8"></circle>
     {% elif name == "check" %}
         <path d="m5 12 4.2 4.2L19 6.5"></path>
+    {% elif name == "monitor" %}
+        <rect x="2.5" y="4" width="19" height="13" rx="2"></rect>
+        <path d="M12 17v4M8 21h8"></path>
+    {% elif name == "map-pin" %}
+        <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"></path>
+        <circle cx="12" cy="10" r="2.6"></circle>
     {% elif name == "shield-check" %}
         <path d="M12 3 19 6v5.2c0 4.4-2.7 7.7-7 9.8-4.3-2.1-7-5.4-7-9.8V6Z"></path>
         <path d="m8.6 12 2.1 2.1 4.7-4.8"></path>
@@ -599,10 +605,10 @@
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
             </a>
             <a class="app-profile-menu-item"
-               href="{{ '#userAccountSection' if in_shell else home_href ~ '#userAccountSection' }}"
+               href="{{ '#settingsWorkspaceSection' if in_shell else home_href ~ '#settingsWorkspaceSection' }}"
                role="menuitem"
                tabindex="-1"
-               {% if in_shell %}data-app-nav-link data-app-nav-action="account-settings" data-app-nav-target="userAccountSection"{% endif %}>
+               {% if in_shell %}data-app-nav-link data-app-nav-action="settings-section" data-app-nav-target="settingsWorkspaceSection"{% endif %}>
                 <span class="app-profile-menu-item-icon" aria-hidden="true">{{ svg_icon("settings") }}</span>
                 <span class="app-profile-menu-item-label">Account Settings</span>
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>

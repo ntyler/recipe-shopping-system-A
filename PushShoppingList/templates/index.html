@@ -10,7 +10,7 @@
 {% block app_body_start %}
     <script>
         // Only paint the default dashboard immediately for a direct visit to Home.
-        if ((!location.hash && !document.body.dataset.familyEntry) || location.hash === "#appPageHeader") {
+        if ((!location.hash && !document.body.dataset.familyEntry && !new URLSearchParams(location.search).has("account_panel")) || location.hash === "#appPageHeader") {
             document.body.dataset.initialHome = "";
         }
         window.syncAppLocalCalendarDate = function () {
@@ -365,6 +365,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 {% endblock %}
 
 {% block app_scripts %}
+<script src="{{ url_for('static', filename='js/settings-workspace.js', v=settings_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/mobile-recipes.js', v=mobile_recipes_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/mobile-cookbooks.js', v=mobile_cookbooks_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/pantry-workspace.js', v=pantry_js_version) }}"></script>

@@ -1060,6 +1060,8 @@ def shell_context(active_public_user=None):
         "mobile_cookbooks_js_version": static_asset_version("js/mobile-cookbooks.js"),
         "pantry_css_version": static_asset_version("css/pantry-workspace.css"),
         "pantry_js_version": static_asset_version("js/pantry-workspace.js"),
+        "settings_css_version": static_asset_version("css/settings-workspace.css"),
+        "settings_js_version": static_asset_version("js/settings-workspace.js"),
         "home_recent_imports": home_recent_imports,
         "recipe_collection_breakdown": recipe_collection_breakdown(
             recipe_urls,

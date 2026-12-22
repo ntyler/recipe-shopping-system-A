@@ -135,6 +135,8 @@ const familyUrl = base + "/settings/family-members";
         assert.equal(reads, beforeReturn + 1);
         await panel.locator("[data-family-filter]").selectOption("active");
         assert.equal(await portion.inputValue(), "1.5");
+        assert.ok(await nav("profile").isHidden());
+        await page.locator("[data-settings-back]").click();
         await nav("profile").click();
         await page.locator("#settingsProfilePanel").waitFor();
         assert.equal(await page.title(), "Shopping List");
