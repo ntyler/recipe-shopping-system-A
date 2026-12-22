@@ -72,6 +72,10 @@
         return anchor;
     }
 
+    function recipeLink(row) {
+        return link("View Recipe",recipeEditPageUrl(row.recipe),"recipes");
+    }
+
     function localDate(value) {
         if (!value) return null;
         const date = new Date(value);
@@ -144,7 +148,7 @@
         return (["new","large"].includes(mode) ? -1 : 1) * (left - right) || collator.compare(a.title,b.title);
     }
 
-    function card(row) {
+    function card(row, showRecipe = true) {
         const item = node("article", "", "rp-card");
         const graphic = node("div","","rp-file");
         graphic.setAttribute("aria-hidden","true");
@@ -200,6 +204,7 @@
         else if (row.public_url && row.health?.checks?.public?.status === "healthy") {
             actions.append(link("Open Cloud PDF",row.public_url,"external-link"));
         }
+        if (showRecipe && row.recipe) actions.append(recipeLink(row));
         if (attention(row)) {
             const repair = button(canRepair(row) ? "Repair PDF" : "Review",
                 () => canRepair(row) ? preview([row]) : healthDetails(row),null,"rp-accent");
@@ -247,7 +252,7 @@
 
     function render() {
         description.textContent = state === "recipes" ? "Browse the original and generated PDFs for each saved recipe." :
-            state === "duplicates" ? "The scan compares originals with originals and generated PDFs with generated PDFs across your library." :
+            state === "duplicates" ? "Originals and generated PDFs are checked separately. Possible matches use the saved recipe, or the filename for unlinked PDFs. Exact matches have identical file contents." :
             libraryDescription;
         const query = text(search.value);
         const selected = filterFields.filter(field => field.value).length;
@@ -294,7 +299,7 @@
         find("[data-empty-trash]").disabled = !recycle.length || !!query || running;
         if (state === "duplicates") renderGroups(visible);
         else if (state === "recipes") renderRecipes(visible);
-        else results.replaceChildren(...visible.map(card));
+        else results.replaceChildren(...visible.map(row => card(row)));
         if (trashMode && !recycle.length) empty("Your Trash is empty. Removed PDFs will appear here for 30 days.");
         else if (state === "duplicates" && !visible.length && !query && !selected) {
             empty(duplicateData.last ? "No duplicate groups need review." : "Scan your PDFs to find exact and possible duplicates.",
@@ -353,7 +358,7 @@
             download.download = row.filename;
             actions.append(download);
         }
-        if (row.recipe) actions.append(link("View Recipe",recipeEditPageUrl(row.recipe),"recipes"));
+        if (row.recipe) actions.append(recipeLink(row));
         if (row.site) actions.append(link("View Original Source",row.recipe,"external-link"));
         actions.append(button("PDF Details", () => details(row),"document"),
             button("Rename PDF", () => rename(row),"document"),node("strong","Health & maintenance"),
@@ -600,13 +605,14 @@
             const tools = node("div","","rp-group-tools");
             const sites = [...new Set(items.map(row => row.site).filter(Boolean))];
             tools.append(node("p",key ? sites.join(" · ") : "These PDFs have no saved recipe link."));
-            if (key && first.recipe) tools.append(link("View Recipe",recipeEditPageUrl(first.recipe),"recipes"));
+            const sharedRecipe = first.recipe && items.every(row => row.recipe === first.recipe);
+            if (sharedRecipe) tools.append(recipeLink(first));
             if (key && items.length > 1) {
                 tools.append(button("Compare PDFs",() => compareFiles(items),"image-copy","rp-accent"));
             }
             tools.append(button(items.length === 1 ? "Check PDF Health" : "Check group health",
                 () => checkRows(items),"shield-check"));
-            panel.append(heading,tools,...items.map(card));
+            panel.append(heading,tools,...items.map(row => card(row,!sharedRecipe)));
             results.append(panel);
         }
     }
@@ -686,7 +692,7 @@
                 "Match":group && groupNames[group.type],
             }));
             if (row.site) actions.append(link(row.recipe,row.recipe,"external-link"));
-            if (row.recipe) actions.append(link("View Recipe",recipeEditPageUrl(row.recipe),"recipes"));
+            if (row.recipe) actions.append(recipeLink(row));
             if (url) actions.append(button("Download",() => download([row]),"download"));
             actions.append(button("Check PDF Health",() => checkRows([row]),"shield-check"));
             if (canRepair(row)) actions.append(button("Repair PDF",() => preview([row]),"check"));
@@ -896,7 +902,7 @@
             const advice = canRepair(row) ? repairNames[report.steps[0]] + ". Review the changes before confirming." :
                 "Automatic repair is unavailable. Review the source document, storage permissions or link settings.";
             body.append(node("strong","Recommended action"),node("p",advice));
-            if (row.recipe) body.append(link("View Recipe",recipeEditPageUrl(row.recipe),"recipes"));
+            if (row.recipe) body.append(recipeLink(row));
         }
         if (row.public_url || active(row)) body.append(button("Manage Sharing",() => manage(row),"link"));
         if (report.checked || report.history?.length) {

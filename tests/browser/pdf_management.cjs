@@ -14,7 +14,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         if (["error","warning"].includes(msg.type())) errors.push(msg.text());
     });
     await page.context().addCookies([{...cookie,url:base}]);
-    await page.route("**/*", route => {
+    await page.context().route("**/*", route => {
         const {origin,pathname} = new URL(route.request().url());
         if (origin !== base || pathname === "/static/js/firebase-auth.js")
             return route.fulfill({contentType:"text/javascript",body:""});
@@ -24,6 +24,16 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
     const root = page.locator("#recipePdfs");
     const dialog = root.locator("dialog");
     const card = name => root.locator(".rp-card").filter({hasText:name}).first();
+    const recipeLink = within => within.getByRole("link",{name:"View Recipe",exact:true});
+    const checkRecipe = async (within,source) => {
+        const link = recipeLink(within);
+        assert.ok(await link.isVisible());
+        const url = new URL(await link.getAttribute("href"),base);
+        assert.equal(url.origin,base);
+        assert.equal(url.pathname,"/recipe/edit");
+        assert.equal(url.searchParams.get("url"),source);
+        assert.equal(await link.getAttribute("target"),"_blank");
+    };
     const action = (name,within=dialog) => within.getByRole("button",{name,exact:true}).click();
     const shot = async name => {
         if (screens) await page.screenshot({path:screens + "/management-" + name + ".png",animations:"disabled"});
@@ -46,10 +56,13 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         assert.match(page.url(),/#recipePdfs/);
         assert.ok(await page.title());
         const initialCount = await root.locator(".rp-card").count();
+        await checkRecipe(card("Lemon Parmesan Orzo"),"https://kitchen.example.com/recipes/0");
+        assert.equal(await recipeLink(card("Garden Salad Copy")).count(),0);
         await tab("recipes");
         const bread = root.locator(".rp-recipe").filter({hasText:"Corn Spoon Bread"});
         assert.equal(await root.locator(".rp-card").count(),initialCount);
-        assert.equal(await root.locator("[data-state=recipes] span").textContent(),"4");
+        assert.equal(await root.locator("[data-state=recipes] span").textContent(),"5");
+        await checkRecipe(bread,"https://kitchen.example.com/corn");
         assert.equal(await bread.locator(".rp-card").count(),2);
         assert.deepEqual((await bread.locator("h3").allTextContents()).sort(),["Generated recipe","Original"]);
         assert.match(await bread.innerText(), /Related documents/);
@@ -84,10 +97,27 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await action("Find Duplicates",root);
         await root.locator(".rp-group").first().waitFor();
         assert.match(await root.innerText(), /1 exact group/);
-        assert.equal(await root.locator("[data-state=duplicates] span").textContent(),"4");
+        assert.equal(await root.locator("[data-state=duplicates] span").textContent(),"8");
         assert.doesNotMatch(await root.locator(".rp-results").innerText(),/Corn Spoon Bread|Related documents/);
+        for (const host of ["one.example","two.example"]) {
+            const copies = root.locator(".rp-card").filter({hasText:host});
+            assert.equal(await copies.count(),2);
+            for (const copy of await copies.all()) await checkRecipe(copy,"https://" + host + "/menu?item=stew");
+        }
         await checkWidths();
+        await card("Garden Stew").evaluate(el => el.scrollIntoView({block:"center",behavior:"instant"}));
         await shot("duplicates");
+        await page.setViewportSize({width:390,height:910});
+        await card("Garden Stew").evaluate(el => el.scrollIntoView({block:"center",behavior:"instant"}));
+        await shot("duplicates-mobile");
+        const [recipe] = await Promise.all([
+            page.waitForEvent("popup"),
+            recipeLink(card("two.example")).click(),
+        ]);
+        await recipe.waitForSelector("body[data-recipe-edit-page]",{timeout:8000});
+        assert.equal(await recipe.locator("body").getAttribute("data-recipe-edit-url"),"https://two.example/menu?item=stew");
+        await recipe.close();
+        await page.setViewportSize({width:1440,height:990});
         const group = root.locator(".rp-group").filter({hasText:"Exact duplicate"}).first();
         await action("Compare PDFs",group);
         assert.equal(await dialog.locator(".rp-comparison section").count(),2);

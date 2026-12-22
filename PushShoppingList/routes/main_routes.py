@@ -4075,13 +4075,7 @@ def recipe_pdf_rows(user, history, items, state):
         local = pdf["local_available"]
         filename = pdf["pdf_filename"]
         storage = pdf["storage"]
-        # Group from saved recipe metadata even before a scan, independently of PDF renames.
-        recipe_id = pdf["info"].get("recipe_id")
-        recipe_group = None
-        if recipe_id:
-            recipe_group = pdf_health.digest("recipe", recipe_id)
-        elif pdf["recipe_url"]:
-            recipe_group = pdf_health.digest("source", pdf["recipe_url"])
+        recipe_group = pdf_health.recipe_group(pdf)
         view = url_for("pdf_bp.view_pdf_route", pdf_filename=filename, storage=storage) if local else cloud
         rows.append({
             "id": key, "kind": pdf_health.kind(pdf),

@@ -105,10 +105,11 @@ def test_related_original_and_error_pages(twins, library, rules_app):
     assert dup.normalized("PAPAS_a_la_huancaína") == dup.normalized("Papas a la Huancaina")
 
 
-def save_pair(url, title, recipe_id, ingredient):
+def save_pair(url, title, recipe_id, ingredient, **metadata):
     original = Path(edit.recipe_pdf_path(url, health.SOURCE))
     generated = Path(edit.generated_recipe_pdf_path(url))
     edit.save_recipe_output(url, {
+        **metadata,
         "source_url": url, "recipe_title": title, "recipe_id": recipe_id,
         "source_pdf_path": str(original), "generated_pdf_path": str(generated),
         "ingredients": [ingredient], "instructions": ["Stir together"],
@@ -117,20 +118,51 @@ def save_pair(url, title, recipe_id, ingredient):
     generated.write_bytes(one_page_text_pdf(f"{title}. Ingredients: {ingredient}. Stir together."))
 
 
-def test_same_title_across_recipes_only_compares_like_kinds(library, rules_app):
+def test_reused_menu_position_does_not_group_distinct_dishes(library, rules_app):
+    dishes = ["Papas a la Huancaina", "AI-Inferred Churrasco a lo Pobre", "AI-Inferred Jalea Real"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        for title in dishes:
+            url = "https://restaurant.example/Menu.html?menu_item=menu-item-1-" + title.replace(" ", "_")
+            save_pair(url, title, "", "red onions", restaurant_name="Pisco Mar", menu_item_id="section-001-item-001")
+    events(post(library, "duplicates"))
+    data = library.get(LIBRARY).json
+    rows = [row for row in data["pdfs"] if row["title"] in dishes]
+    assert len(rows) == 6 and len({row["recipe_group"] for row in rows}) == 3
+    assert not data["duplicates"]["groups"]
+
+    # Reproduce an existing scan where all three recipes had the same menu key.
+    state = trash.load(USER)
+    for row in rows:
+        profile = state["profiles"][row["id"]]
+        assert not profile["invalid"]
+        profile["menu"] = health.digest("pisco mar", "section-001-item-001")
+    trash.record(USER, state, "test", rows[0]["id"])
+    cached = library.get(LIBRARY).json["duplicates"]
+    assert {row["id"] for row in rows}.issubset(cached["checked"])
+    assert not cached["groups"]
+
+
+@pytest.mark.parametrize("second_id,ingredient,expected", [
+    ("second", "yellow onions", []),
+    ("second", "red onions", ["exact"]),
+    ("first", "yellow onions", ["possible", "possible"]),
+])
+def test_same_title_needs_same_recipe_or_identical_bytes(library, rules_app, second_id, ingredient, expected):
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         save_pair("https://one.example/lomo", "Lomo Saltado", "first", "red onions")
-        save_pair("https://two.example/lomo", "Lomo Saltado", "second", "yellow onions")
+        save_pair("https://two.example/lomo", "Lomo Saltado", second_id, ingredient)
     rows = {row["id"]: row for row in library.get(LIBRARY).json["pdfs"] if row["title"] == "Lomo Saltado"}
-    assert len(rows) == 4 and len({r["recipe_group"] for r in rows.values()}) == 2
+    assert len(rows) == 4 and len({r["recipe_group"] for r in rows.values()}) == len({"first", second_id})
     events(post(library, "duplicates"))
     groups = library.get(LIBRARY).json["duplicates"]["groups"]
-    assert len(groups) == 2
+    assert [group["type"] for group in groups] == expected
     for group in groups:
-        assert group["type"] == "possible" and not group["eligible"] and not group["keep"]
         assert len({rows[key]["kind"] for key in group["ids"]}) == 1
-        assert len({rows[key]["recipe_group"] for key in group["ids"]}) == 2
+        if group["type"] == "possible":
+            assert not group["eligible"] and not group["keep"]
+            assert "Same saved recipe" in group["why"]
 
 
 def test_rename_trash_recover_and_permanent_delete(damaged, library, rules_app):
@@ -334,6 +366,8 @@ def test_management_browser(twins, library, rules_app):
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         save_pair("https://kitchen.example.com/corn", "Corn Spoon Bread", "bread", "fresh corn")
+        save_pair("https://one.example/menu?item=stew", "Garden Stew", "stew", "green peas")
+        save_pair("https://two.example/menu?item=stew", "Garden Stew", "stew", "sweet peas")
     cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "pdf_management.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {

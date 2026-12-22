@@ -41,6 +41,17 @@ def identity(user, pdf):
     return digest(user["user_id"], scope(pdf), pdf["recipe_url"], kind(pdf), pdf["pdf_filename"])
 
 
+def recipe_group(pdf):
+    """Identify a saved recipe independently of PDF names and menu positions."""
+    recipe_id = pdf["info"].get("recipe_id")
+    if recipe_id:
+        return digest("recipe", recipe_id)
+    # The full URL can identify a dish through its query or fragment.
+    if pdf["recipe_url"]:
+        return digest("source", pdf["recipe_url"])
+    return None
+
+
 def version(pdf):
     info = pdf["info"]
     link = pdf.get("active_share") or pdf.get("last_link") or {}

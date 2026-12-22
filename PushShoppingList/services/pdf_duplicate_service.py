@@ -2,7 +2,6 @@
 import re
 import unicodedata
 from collections import defaultdict
-from urllib.parse import parse_qsl, urlsplit
 
 from PushShoppingList.services import pdf_health_service as health
 
@@ -16,14 +15,6 @@ def profile(pdf, report):
     recipe = health.recipe(pdf)
     title = normalized(pdf["title"])
     base_title = re.sub(r"\s+(?:copy(?: \d+)?|v\d+|version \d+)$", "", title)
-    url = urlsplit(pdf["recipe_url"])
-    # Preserve menu-item parameters and fragments, discard only tracking parameters.
-    source = (url.hostname, url.path.rstrip("/"), sorted(
-        (k, v) for k, v in parse_qsl(url.query) if not k.startswith("utm_")
-    ), url.fragment)
-    restaurant = normalized(recipe.get("restaurant_name"))
-    item = str(recipe.get("menu_item_id") or "")
-    rid = recipe.get("recipe_uuid") or recipe.get("recipe_id")
     evidence = health.extract._recipe_pdf_expected_evidence(recipe)
     contents = sorted(set(normalized(v) for v in evidence["content"]))
     checks = report.get("checks", {})
@@ -34,9 +25,6 @@ def profile(pdf, report):
     readable = copy.get("status") in ("healthy", "unverified")
     return {
         "version": health.version(pdf), "title": base_title, "invalid": invalid, "suffix": title != base_title,
-        "source": health.digest(source) if url.hostname else "",
-        "recipe": health.digest(rid) if rid else "",
-        "menu": health.digest(restaurant, item) if restaurant and item else "",
         "content": health.digest(contents) if len(contents) >= 3 else "",
         "hash": copy.get("sha256") if readable else "",
         "size": copy.get("size", 0), "status": report.get("status"),
@@ -69,23 +57,25 @@ def best(members, profiles):
     return chosen, reasons
 
 
-def groups(profiles, reviews, keepers):
-    """Compare like kinds across the library, including when reusing saved scans."""
+def groups(profiles, documents, reviews, keepers):
+    """Compare identical files library-wide and possible copies within each recipe."""
     buckets = defaultdict(list)
     for key, info in profiles.items():
         if info["invalid"]:
             continue
-        for field in ("hash", "recipe", "source", "menu", "content", "title"):
-            value = info[field]
-            if not value or (field == "title" and (len(value) < 4 or value == "untitled recipe pdf")):
-                continue
-            # An original and its generated recipe are complementary, even if
-            # they have the same title, recipe ID or file contents.
-            buckets[field, info["kind"], value].append(key)
+        kind = info["kind"]
+        if info["hash"]:
+            buckets["hash", kind, info["hash"]].append(key)
+        # Use the current By Recipe identity even for cached scans. A menu item
+        # ID can be a position reused by unrelated dishes at the same restaurant.
+        recipe_group = health.recipe_group(documents[key])
+        if recipe_group:
+            buckets["recipe", kind, recipe_group].append(key)
+        elif len(info["title"]) >= 4 and info["title"] != "untitled recipe pdf":
+            buckets["title", kind, info["title"]].append(key)
 
-    labels = {"hash": "Identical file contents (SHA-256)", "source": "Same source URL",
-              "recipe": "Same recipe ID", "menu": "Same restaurant and menu item",
-              "content": "Matching saved recipe details", "title": "Matching normalized recipe titles"}
+    labels = {"hash": "Identical file contents (SHA-256)", "recipe": "Same saved recipe",
+              "content": "Matching saved recipe details", "title": "Similar filenames on unlinked PDFs"}
     combined = {}
     for (field, _, _), members in buckets.items():
         if len(members) > 1:
@@ -93,6 +83,10 @@ def groups(profiles, reviews, keepers):
 
     results = []
     for members, fields in combined.items():
+        if "recipe" in fields:
+            details = {profiles[k]["content"] for k in members}
+            if len(details) == 1 and all(details):
+                fields.append("content")
         category = "exact" if "hash" in fields else "possible"
         stamp = health.digest([(k, profiles[k]["version"], profiles[k]["hash"]) for k in members], category)
         chosen = keepers.get(stamp)
@@ -136,7 +130,7 @@ def snapshot(user, documents, state, history):
         if info["status"] != last.get("status") or info["hash"] and info["hash"] != copy.get("sha256"):
             continue
         profiles[key] = info
-    groups_found = groups(profiles, state.get("reviews", {}), state.get("keepers", {}))
+    groups_found = groups(profiles, documents, state.get("reviews", {}), state.get("keepers", {}))
     active = [group for group in groups_found if not group["review"]]
     return {"groups": groups_found, "checked": list(profiles), "last": state.get("scanned"),
             "unchecked": len(documents) - len(profiles),
