@@ -39755,8 +39755,7 @@ html[data-public-auth-theme="dark"] .public-auth-privacy-art {
     font-weight: 780;
 }
 
-.public-legal-page-frame,
-#settingsWorkspaceSection:has(.settings-reading:not([hidden])) {
+.public-legal-page-frame {
     min-width: 0;
     background:
         radial-gradient(circle at 50% 5%, color-mix(in srgb, var(--app-primary-soft) 42%, transparent), transparent 34rem),

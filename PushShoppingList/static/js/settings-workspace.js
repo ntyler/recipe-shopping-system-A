@@ -41,7 +41,8 @@
             const article = doc.querySelector("article.public-legal-article");
             const title = article?.querySelector("h1");
             if (!title) throw new Error();
-            title.tabIndex = -1;
+            // The panel's short title stays mounted and owns focus while the article loads.
+            title.remove();
             const prefix = panel.id + "-";
             for (const element of article.querySelectorAll("[id]")) element.id = prefix + element.id;
             for (const element of article.querySelectorAll("[aria-labelledby]")) {
@@ -62,7 +63,6 @@
             }
             content.replaceChildren(article);
             panel.dataset.documentState = "loaded";
-            if (document.activeElement === panel) title.focus({preventScroll: true});
         } catch {
             delete panel.dataset.documentState;
             const retry = document.createElement("button");

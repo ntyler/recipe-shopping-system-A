@@ -377,15 +377,19 @@
 
             {% for endpoint, document in settings_legal_documents %}
             {% set terms = document.slug == 'terms' %}
-            <section id="{{ 'settingsTermsPanel' if terms else 'settingsPrivacyPolicyPanel' }}"
-                     class="settings-panel settings-panel-flush settings-reading"
+            {% set panel_id = 'settingsTermsPanel' if terms else 'settingsPrivacyPolicyPanel' %}
+            <section id="{{ panel_id }}"
+                     class="settings-panel settings-reading"
                      data-settings-panel="{{ 'terms' if terms else 'privacy-policy' }}"
-                     aria-label="{{ document.title }}"
+                     aria-labelledby="{{ panel_id }}Title"
                      data-legal-url="{{ url_for(endpoint) }}" hidden>
-                <a class="settings-document-link" href="{{ url_for(endpoint) }}" target="_blank"
-                   rel="noopener noreferrer" title="Open {{ document.title }} in a new tab">
-                    Open in new tab {{ shell.svg_icon("external-link") }}
-                </a>
+                <header class="settings-panel-header">
+                    <h1 id="{{ panel_id }}Title">{{ document.short_title }}</h1>
+                    <a class="settings-document-link" href="{{ url_for(endpoint) }}" target="_blank"
+                       rel="noopener noreferrer" title="Open {{ document.title }} in a new tab">
+                        Open in new tab {{ shell.svg_icon("external-link") }}
+                    </a>
+                </header>
                 <div data-legal-content><p role="status">Loading document…</p></div>
             </section>
             {% endfor %}

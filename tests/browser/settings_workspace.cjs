@@ -100,22 +100,39 @@ const base = process.argv[2];
         assert.ok(Math.abs(await region.evaluate(e => e.scrollTop) - position) <= 1);
         assert.deepEqual(documents, []);
         const legal = [["terms", "/terms"], ["privacy-policy", "/privacy"]];
-        const documentStyles = article => article.evaluate(el => {
+        const documentBody = article => article.evaluate(el => {
+            const copy = el.cloneNode(true);
+            copy.querySelector("h1")?.remove();
+            return copy.textContent;
+        });
+        const sharedStyles = article => article.evaluate(el => {
             const style = selector => getComputedStyle(el.querySelector(selector));
             return {
-                title: style("h1").fontSize,
                 dates: style(".public-legal-dates > div").display,
-                contents: style(".public-legal-toc").padding,
                 links: style(".public-legal-toc a").color,
-                heading: style(".public-legal-section h2").fontSize,
                 paragraph: style(".public-legal-section p").lineHeight,
             };
         });
+        const panelLayout = reader => reader.evaluate(el => {
+            const {x, y, width} = el.getBoundingClientRect();
+            const {padding, border, borderRadius, backgroundColor, boxShadow} = getComputedStyle(el);
+            return {x, y, width, padding, border, borderRadius, backgroundColor, boxShadow};
+        });
+        await open("privacy");
+        const mobileLayout = await panelLayout(panel("privacy"));
+        await returnToMenu();
         for (const [key, path] of legal) {
             await open(key);
             const reader = panel(key);
             const article = reader.locator("article.public-legal-article");
             await article.waitFor();
+            assert.deepEqual(await panelLayout(reader), mobileLayout);
+            const title = reader.locator("h1");
+            assert.equal(await title.count(), 1);
+            assert.equal(await title.innerText(), (await entry(key).textContent()).trim());
+            assert.equal(await title.evaluate(el => getComputedStyle(el).fontSize), "22px");
+            assert.equal(await title.evaluate(el => getComputedStyle(el).outlineStyle), "none");
+            assert.equal(await reader.locator("[data-public-auth-header]").count(), 0);
             const href = page.url();
             assert.equal(new URL(href).hash, "#" + await reader.getAttribute("id"));
             const [published] = await Promise.all([
@@ -125,10 +142,9 @@ const base = process.argv[2];
             await published.waitForLoadState();
             assert.equal(new URL(published.url()).pathname, path);
             const original = published.locator("article.public-legal-article");
-            assert.equal(await article.textContent(), await original.textContent());
-            assert.deepEqual(await documentStyles(article), await documentStyles(original));
-            assert.equal(await reader.locator("h1").count(), 1);
-            assert.equal(await reader.locator("[data-public-auth-header],.settings-panel-header").count(), 0);
+            assert.equal(await original.locator("h1").innerText(), "AI Pantry " + await title.innerText());
+            assert.equal(await documentBody(article), await documentBody(original));
+            assert.deepEqual(await sharedStyles(article), await sharedStyles(original));
             await published.close();
             const links = article.locator(".public-legal-toc a");
             for (const link of [links.first(), links.last()]) {
@@ -165,21 +181,32 @@ const base = process.argv[2];
             }
         }
         await page.goto(base + "/#settingsTermsPanel");
+        await expectSection("terms");
+        await open("privacy");
+        const desktopLayout = await panelLayout(panel("privacy"));
         for (const [key] of legal) {
-            if (key === "terms") await expectSection(key);
-            else await open(key);
-            const article = panel(key).locator("article.public-legal-article");
-            await article.waitFor();
-            const frame = await workspace.locator(".settings-workspace-panels").boundingBox();
-            const rect = await article.boundingBox();
-            assert.equal(rect.width, 960);
-            assert.ok(Math.abs(rect.x + rect.width / 2 - frame.x - frame.width / 2) < 1);
-            assert.equal(await article.locator("h1").evaluate(el => getComputedStyle(el).fontSize), "58px");
+            await open(key);
+            const reader = panel(key);
+            await reader.locator("article.public-legal-article").waitFor();
+            assert.deepEqual(await panelLayout(reader), desktopLayout);
+            const title = reader.locator("h1");
+            assert.equal(await title.evaluate(el => getComputedStyle(el).fontSize), "28px");
+            assert.equal(await title.evaluate(el => getComputedStyle(el).outlineStyle), "none");
+            const heading = await title.boundingBox();
+            const action = await reader.getByRole("link", {name:"Open in new tab"}).boundingBox();
+            assert.ok(heading.x + heading.width < action.x);
+            assert.ok(Math.abs(heading.y + heading.height / 2 - action.y - action.height / 2) < 1);
         }
         await page.goBack();
         await expectSection("terms");
         await page.goForward();
         await expectSection("privacy-policy");
+        await entry("terms").press("Enter");
+        await expectSection("terms");
+        assert.ok(await panel("terms").locator("h1").evaluate(el =>
+            el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none"));
+        await page.keyboard.press("Tab");
+        assert.ok(await panel("terms").locator(".settings-document-link:focus-visible").isVisible());
         await page.goto(base + "/?account_panel=two_factor#accountTwoFactorPanel");
         await expectSection("security");
         await open("communications");
