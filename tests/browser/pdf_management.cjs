@@ -1,0 +1,115 @@
+const {chromium} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
+
+(async () => {
+    const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const page = await browser.newPage({viewport:{width:1440,height:990}, reducedMotion:"reduce",
+        timezoneId:"America/Indiana/Indianapolis", locale:"en-US"});
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on("pageerror", err => errors.push(err.message));
+    page.on("console", msg => {
+        if (["error","warning"].includes(msg.type())) errors.push(msg.text());
+    });
+    await page.context().addCookies([{...cookie,url:base}]);
+    await page.route("**/*", route => {
+        const {origin,pathname} = new URL(route.request().url());
+        if (origin !== base || pathname === "/static/js/firebase-auth.js")
+            return route.fulfill({contentType:"text/javascript",body:""});
+        if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
+        return route.continue();
+    });
+    const root = page.locator("#recipePdfs");
+    const dialog = root.locator("dialog");
+    const card = name => root.locator(".rp-card").filter({hasText:name}).first();
+    const action = (name,within=dialog) => within.getByRole("button",{name,exact:true}).click();
+    const shot = async name => {
+        if (screens) await page.screenshot({path:screens + "/management-" + name + ".png",animations:"disabled"});
+    };
+    const tab = name => root.locator("[data-state="+name+"]").click();
+    const widths = [320,390,768,1024,1366,1440,1920];
+    const checkWidths = async () => {
+        for (const width of widths) {
+            await page.setViewportSize({width,height:990});
+            const overflow = await root.evaluate(el => [el,...el.querySelectorAll(".rp-card,.rp-tools,.rp-comparison,.rp-actions,.rp-group,dialog[open]")]
+                .filter(e => e.scrollWidth > e.clientWidth + 2).map(e => [e.className,e.scrollWidth,e.clientWidth]));
+            assert.deepEqual(overflow,[],String(width) + "px " + JSON.stringify(overflow));
+        }
+        await page.setViewportSize({width:1440,height:990});
+    };
+    try {
+        await page.goto(base + "/#recipePdfs");
+        await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
+        await card("Garden Salad Copy").waitFor();
+        assert.match(page.url(),/#recipePdfs/);
+        assert.ok(await page.title());
+        await action("Find Duplicates",root);
+        await root.locator(".rp-group").first().waitFor();
+        assert.match(await root.innerText(), /1 exact group/);
+        await checkWidths();
+        await shot("duplicates");
+        const group = root.locator(".rp-group").filter({hasText:"Exact duplicate"}).first();
+        await action("Compare PDFs",group);
+        assert.equal(await dialog.locator(".rp-comparison section").count(),2);
+        await checkWidths();
+        await shot("comparison");
+        await action("Done");
+        await root.locator("[data-dismiss]").click();
+        await page.setViewportSize({width:390,height:910});
+        await shot("mobile");
+        await group.locator(".rp-card").first().evaluate(el => el.scrollIntoView({block:"center",behavior:"instant"}));
+        await shot("mobile-group");
+        await page.setViewportSize({width:1440,height:990});
+        await action("Compare PDFs",group);
+        await action("Keep This PDF",dialog.locator(".rp-comparison section").last());
+        await group.getByText("Kept by you").waitFor();
+        assert.equal(await root.locator("[data-state=trash] span").textContent(),"0");
+        await action("Compare PDFs",group);
+        await action("Undo keep");
+        await group.getByText("Recommended to keep").waitFor();
+        await tab("all");
+        await action("Select",root);
+        await root.locator("[data-pick]").selectOption("exact");
+        await root.getByText(/1 selected/).waitFor();
+        await root.locator("input[type=search]").fill("Orzo");
+        assert.equal(await root.locator("[data-selected]").textContent(),"");
+        await root.locator("[data-clear]").click();
+        await action("Done selecting",root);
+        await card("Lemon Parmesan Orzo").locator(".rp-more").click();
+        await action("Rename PDF");
+        await dialog.locator("input").fill("Lemon Orzo");
+        await action("Save Changes");
+        await card("Lemon Orzo").waitFor();
+        await card("Lemon Orzo").locator(".rp-more").click();
+        await action("Move to Trash");
+        await dialog.getByText(/30 days/).waitFor();
+        await shot("preview");
+        await action("Cancel");
+        await card("Lemon Orzo").locator(".rp-more").click();
+        await action("Move to Trash");
+        await action("Move to Trash");
+        await dialog.getByText(/1 completed/).waitFor();
+        await action("Done");
+        await page.reload();
+        await tab("trash");
+        await card("Lemon Orzo").waitFor();
+        await page.evaluate(() => window.aiPantryTheme.setPreference("light"));
+        await checkWidths();
+        await shot("trash");
+        await action("Restore",card("Lemon Orzo"));
+        await action("Restore");
+        await dialog.getByText(/1 completed/).waitFor();
+        await action("Done");
+        await tab("all");
+        await card("Lemon Orzo").waitFor();
+        process.stdout.write(JSON.stringify({errors}));
+    } catch (err) {
+        console.error(err,errors,await root.innerText({timeout:1000}).catch(() => ""));
+        await shot("failed");
+        process.exitCode = 1;
+    } finally {
+        await browser.close();
+    }
+})();

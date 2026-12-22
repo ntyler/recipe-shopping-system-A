@@ -261,16 +261,24 @@ def safely(operation):
         return verdict("temporary", "This destination could not be checked. Try again later.")
 
 
-def check(user, pdf, previous=None):
+def check(user, pdf, previous=None, *, reuse=False):
     saved = recipe(pdf)
     checks = {}
     cached = (previous or {}).get("checks", {})
     if pdf["local_available"] or pdf.get("local_expected"):
-        checks["local"] = safely(lambda: inspect_file(local_path(user, pdf), pdf, saved))
+        local = cached.get("local", {})
+        checks["local"] = local if reuse and local.get("sha256") else safely(
+            lambda: inspect_file(local_path(user, pdf), pdf, saved))
     if pdf["r2_object_key"] or pdf["r2_public_url"]:
         checks["cloud"] = safely(lambda: cloud_check(pdf, saved, checks, cached.get("cloud", {})))
     if pdf["r2_public_url"]:
-        checks["public"] = safely(lambda: public_check(pdf, saved, checks))
+        marker = cached.get("cloud", {}).get("etag")
+        public = cached.get("public", {})
+        if (reuse and marker and marker == checks["cloud"].get("etag") and public.get("status") == "healthy"
+                and public.get("sha256") == checks["cloud"].get("sha256")):
+            checks["public"] = public
+        else:
+            checks["public"] = safely(lambda: public_check(pdf, saved, checks))
     link = pdf.get("active_share") or pdf.get("last_link")
     if link:
         if link.get("revoked") or shares.is_share_expired(link):

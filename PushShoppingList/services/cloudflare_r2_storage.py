@@ -817,11 +817,17 @@ def delete_pdf(object_key):
         }
 
 
-def delete_pdf_object(object_key):
+def delete_pdf_object(object_key, *, expected_etag=None):
     try:
         key = validate_pdf_object_key(object_key)
         values = config_values()
-        r2_client().delete_object(Bucket=values["bucket_name"], Key=key)
+        args = {"Bucket": values["bucket_name"], "Key": key}
+        if expected_etag is not None:
+            if not expected_etag:
+                raise CloudflareR2StorageError("A verified object version is required.")
+            # Unsupported conditional deletes must fail closed.
+            args["IfMatch"] = '"' + expected_etag.strip('"') + '"'
+        r2_client().delete_object(**args)
 
         return {
             "ok": True,

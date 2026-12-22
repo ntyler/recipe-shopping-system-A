@@ -121,8 +121,9 @@ from PushShoppingList.services import pantry_receipts
 from PushShoppingList.services.pantry_service import receipt_review
 from PushShoppingList.services.pantry_service import receipt_summary
 from PushShoppingList.services.pantry_service import receipt_history_for_view
-from PushShoppingList.services.pdf_share_service import list_available_pdfs
 from PushShoppingList.services import pdf_health_service as pdf_health
+from PushShoppingList.services import pdf_management_service as pdf_management
+from PushShoppingList.services import pdf_trash_service as pdf_trash
 from PushShoppingList.services.purchase_mapping_service import purchase_mapping_for_item
 from PushShoppingList.services.purchase_mapping_service import purchase_mapping_for_recipe_ingredient
 from PushShoppingList.services.purchase_mapping_service import purchase_mapping_lookup_for_items
@@ -4065,10 +4066,10 @@ def update_chatgpt_models_route():
     return redirect(url_for("main_bp.index", account_panel="chatgpt_models", _anchor="chatGptModelsSection"))
 
 
-def recipe_pdf_rows(user, history):
+def recipe_pdf_rows(user, history, items, state):
     """Send only display metadata and authorized destinations to the browser."""
     rows = []
-    for pdf in list_available_pdfs(user):
+    for key, pdf in items.items():
         link = pdf.get("active_share")
         cloud = pdf["r2_public_url"]
         local = pdf["local_available"]
@@ -4076,10 +4077,11 @@ def recipe_pdf_rows(user, history):
         storage = pdf["storage"]
         view = url_for("pdf_bp.view_pdf_route", pdf_filename=filename, storage=storage) if local else cloud
         rows.append({
-            "id": pdf_health.identity(user, pdf), "kind": pdf_health.kind(pdf),
+            "id": key, "kind": pdf_health.kind(pdf),
+            "local": local, "cloud": bool(cloud or pdf["r2_object_key"]),
             "health": pdf_health.saved_result(history, user, pdf),
-            "filename": filename, "title": pdf["title"], "storage": storage,
-            "size": pdf["size"] or None, "modified": pdf["modified_at"],
+            "filename": filename, "title": pdf_trash.title(state, key, pdf), "storage": storage,
+            "size": pdf["size"] or None, "modified": pdf["modified_at"], "created": pdf.get("created_at"),
             "uploaded": pdf["r2_uploaded_at"], "recipe": pdf["recipe_url"],
             "can_publish": local and bool(pdf["recipe_url"]),
             "view": view, "public_url": cloud, "expired": bool(pdf.get("expired")),
@@ -7009,7 +7011,10 @@ def shared_recipe_pdfs_section():
     if request.args.get("view") != "library":
         return redirect(url_for("main_bp.index", _anchor="recipePdfs"))
     history = pdf_health.history(active_public_user)
-    response = jsonify(pdfs=recipe_pdf_rows(active_public_user, history), csrf=admin_csrf_token(),
+    state = pdf_trash.load(active_public_user)
+    items = pdf_management.documents(active_public_user, state)
+    response = jsonify(pdfs=recipe_pdf_rows(active_public_user, history, items, state),
+                       **pdf_management.listing(active_public_user, state, items, history), csrf=admin_csrf_token(),
                        last_scan=history.get("last_scan"))
     response.cache_control.no_store = True
     response.cache_control.private = True

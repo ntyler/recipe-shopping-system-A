@@ -427,6 +427,8 @@ def list_available_pdfs(current_user=None):
                 "r2_uploaded_at": info.get("uploaded_at", ""),
             }
             if current_user:
+                created = getattr(stat, "st_birthtime", stat.st_ctime if os.name == "nt" else None)
+                row["created_at"] = iso_from_datetime(datetime.utcfromtimestamp(created)) if created else None
                 row.update(storage=storage, title=pdf_title(path.name, info), info=info,
                            mtime=stat.st_mtime_ns, last_link=links[-1] if links else None,
                            expired=bool(links and not links[-1]["revoked"] and is_share_expired(links[-1])))

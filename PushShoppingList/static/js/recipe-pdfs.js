@@ -11,7 +11,14 @@
     const from = find("[data-from]"), to = find("[data-to]");
     const site = find("[data-site]"), storage = find("[data-storage]"), kind = find("[data-kind]");
     const condition = find("[data-health-filter]"), docType = find("[data-doc-type]"), checked = find("[data-checked]");
-    const filterFields = [from, to, site, storage, kind, condition, docType, checked];
+    const match = find("[data-match]"), mode = find("[data-mode]"), detect = find("[data-duplicates]");
+    const filterFields = [from, to, site, storage, kind, condition, docType, checked, match];
+    let recycle = [], groups = [], reviewedIds = new Set(), selecting = false, duplicateData = {};
+    const groupNames = {exact:"Exact duplicate", possible:"Possible duplicate", related:"Related document"};
+    const keepLabel = group => group.protected ? "Kept by you" : "Recommended to keep";
+    const matches = row => groups.filter(group => group.ids.includes(row.id));
+    const picked = () => candidates.filter(row => selection.has(row.id));
+    const inventory = () => state === "trash" ? recycle : rows;
     const progress = find(".rp-progress"), stop = find("[data-stop]"), scan = find("[data-scan]");
     const bulk = find("[data-bulk]"), selectAll = find("[data-select-all]");
     const labels = Object.fromEntries([...condition.options].map(opt => [opt.value, opt.text]));
@@ -147,15 +154,26 @@
             item.classList.add("rp-problem");
             main.append(node("p",row.health.message,"rp-reason"));
         }
-        if (canRepair(row)) {
+        const group = matches(row).find(g => !g.review);
+        if (group && state !== "duplicates") {
+            const tag = button(group.keep === row.id ? keepLabel(group) : groupNames[group.type],
+                () => compareGroup(group), null, "rp-tag");
+            tag.dataset.matchKind = group.keep === row.id ? "keep" : group.type;
+            main.append(tag);
+        }
+        if (selecting || canRepair(row)) {
             const box = node("input");
             box.type = "checkbox";
-            box.setAttribute("aria-label","Select " + row.title + " (" + docLabel(row) + ") for repair");
+            box.setAttribute("aria-label","Select " + row.title + " (" + docLabel(row) + ")");
+            box.dataset.pickId = row.id;
             box.checked = selection.has(row.id);
             box.disabled = running;
             box.onchange = () => {
                 if (box.checked) selection.add(row.id);
                 else selection.delete(row.id);
+                for (const other of results.querySelectorAll("[data-pick-id]")) {
+                    if (other.dataset.pickId === row.id) other.checked = box.checked;
+                }
                 selectionBar();
             };
             graphic.replaceChildren(box);
@@ -163,6 +181,17 @@
             graphic.classList.add("rp-select");
         }
         const actions = node("div","","rp-actions");
+        if (row.removed) {
+            main.replaceChildren(node("h3",row.title),node("p",[docLabel(row),row.site,size(row.size),
+                row.local && "Local",row.cloud && "Cloudflare",row.sharing && "Shared at removal"].filter(Boolean).join(" · ")),
+                node("p","Removed " + stamp(row.removed) + " · Expires " + stamp(row.expires)));
+            const restore = button("Restore",() => confirmFiles("restore",[row]),null,"rp-accent");
+            actions.append(restore,button("Delete Permanently",() => confirmFiles("delete",[row]),"trash","rp-danger"));
+            item.append(graphic, main, node("strong",row.days ? row.days + (row.days === 1 ? " day left" : " days left") :
+                "Review overdue","rp-reason"),actions);
+            row.trigger = restore;
+            return item;
+        }
         const target = row.storage === "cloud" ? "public" : "local";
         if (row.view && !blocked(row,target)) actions.append(link("Open PDF",row.view,"external-link"));
         else if (row.public_url && row.health?.checks?.public?.status === "healthy") {
@@ -216,7 +245,9 @@
         const matching = rows.filter(row => {
             if (query && !row.search.includes(query)) return false;
             if (site.value && site.value !== row.site) return false;
-            if (storage.value === "local" && row.storage === "cloud" || storage.value === "cloud" && !row.public_url) return false;
+            const location = row.local && row.cloud ? "both" : row.local ? "local" : row.cloud ? "cloud" : "missing";
+            if (storage.value && location !== storage.value && !(storage.value === "missing" && health(row) === "missing")) return false;
+            if (match.value && !hasMatch(row,match.value)) return false;
             if (kind.value === "link" && !active(row) || kind.value === "public" && !row.public_url ||
                     kind.value === "expired" && status(row) !== "Expired") return false;
             if (condition.value && condition.value !== health(row)) return false;
@@ -225,20 +256,32 @@
             const day = dayKey(row.date);
             return (!from.value || day && day >= from.value) && (!to.value || day && day <= to.value);
         });
-        const inState = (row,key) => key === "attention" ? attention(row) : key === "all" || status(row).toLowerCase() === key;
+        const trashMode = state === "trash";
+        const inState = (row,key) => key === "attention" ? attention(row) : key === "duplicates" ?
+            matches(row).some(groupVisible) : key === "all" || status(row).toLowerCase() === key;
+        const removed = recycle.filter(r => !query || r.search.includes(query));
         for (const tab of root.querySelectorAll("[data-state]")) {
             tab.setAttribute("aria-pressed", String(tab.dataset.state === state));
-            tab.querySelector("span").textContent = matching.filter(row => inState(row,tab.dataset.state)).length;
+            tab.querySelector("span").textContent = tab.dataset.state === "trash" ? removed.length :
+                matching.filter(row => inState(row,tab.dataset.state)).length;
         }
-        const visible = matching.filter(row => inState(row,state)).sort(compare);
-        candidates = visible.filter(canRepair);
+        const visible = (trashMode ? removed : matching.filter(row => inState(row,state))).sort(compare);
+        candidates = selecting ? visible : visible.filter(canRepair);
         const ids = new Set(candidates.map(row => row.id));
         for (const id of selection) if (!ids.has(id)) selection.delete(id);
         selectionBar();
-        find("[data-last-scan]").textContent = lastScan ? "Last full check · " + stamp(lastScan) : "";
-        scan.disabled = running || !rows.length;
-        results.replaceChildren(...visible.map(card));
-        if (!rows.length) empty("No recipe PDFs yet","Browse Recipes",() => back("all"));
+        summary();
+        scan.disabled = detect.disabled = running || !rows.length;
+        scan.hidden = detect.hidden = find("[data-filters]").hidden = trashMode;
+        find(".rp-trash-info").hidden = !trashMode;
+        find("[data-empty-trash]").disabled = !recycle.length || !!query || running;
+        if (state === "duplicates") renderGroups(visible);
+        else results.replaceChildren(...visible.map(card));
+        if (trashMode && !recycle.length) empty("Your Trash is empty. Removed PDFs will appear here for 30 days.");
+        else if (state === "duplicates" && !visible.length && !query && !selected) {
+            empty(duplicateData.last ? "No duplicate groups need review." : "Find duplicate recipes and related documents.",
+                "Scan PDFs",() => detect.click());
+        } else if (!inventory().length) empty("No recipe PDFs yet","Browse Recipes",() => back("all"));
         else if (!visible.length) empty(from.value && to.value && from.value > to.value ?
             "Choose an end date on or after the start date." : "No matching PDFs found.","Clear Filters",clear);
         clearTimeout(expiryTimer);
@@ -248,6 +291,7 @@
 
     function clear() {
         for (const field of [search,...filterFields]) field.value = "";
+        selection.clear();
         state = "all";
         render();
         search.focus();
@@ -255,6 +299,7 @@
 
     function show(title,row) {
         focusRow = row;
+        dialog.classList.remove("rp-wide");
         find("#rpDialogTitle").textContent = title;
         error.hidden = true;
         body.replaceChildren(node("h4",row.title));
@@ -280,14 +325,11 @@
     function options(row) {
         show("PDF actions", row);
         const actions = node("div","","rp-menu");
+        actions.append(node("strong","Document"));
+        if (accessible(row)) actions.append(link("Open PDF",accessible(row),"external-link"),
+            button("Preview PDF", () => compareFiles([row]), "eye"));
         const verify = button("Check PDF Health", () => run({action:"scan",ids:[row.id]}),"shield-check");
         verify.disabled = running;
-        actions.append(verify,button("View Validation Details", () => healthDetails(row),"document"));
-        if (canRepair(row)) {
-            const repair = button(repairNames[row.health.steps[0]] || "Repair PDF", () => preview([row]),"check");
-            repair.disabled = running;
-            actions.append(repair);
-        }
         if (row.storage !== "cloud" && row.view && !blocked(row,"local")) {
             const download = link("Download PDF",row.view + "&download=1","download");
             download.download = row.filename;
@@ -296,11 +338,21 @@
         if (row.recipe) actions.append(link("View Recipe",recipeEditPageUrl(row.recipe),"recipes"));
         if (row.site) actions.append(link("View Original Source",row.recipe,"external-link"));
         actions.append(button("PDF Details", () => details(row),"document"),
-            button("Manage Sharing", () => manage(row),"link"));
+            button("Rename PDF", () => rename(row),"document"),node("strong","Health & maintenance"),
+            verify,button("View Validation Details", () => healthDetails(row),"shield-check"));
+        if (canRepair(row)) actions.append(button("Repair PDF",() => preview([row]),"check"));
+        const group = matches(row)[0];
+        if (group) actions.append(button("Compare Duplicates",() => compareGroup(group),"image-copy"));
+        actions.append(node("strong","Sharing"),button("Manage Sharing", () => manage(row),"link"));
         if (!row.public_url && row.can_publish && !blocked(row,"local")) {
             actions.append(button("Create Public Link", () => publish(row),"cloud-upload"));
         }
         if (active(row)) actions.append(button("Revoke Share Link", () => revoke(row),"lock","rp-danger"));
+        actions.append(node("strong","File management"));
+        if (row.local && row.cloud) actions.append(
+            button("Remove Local Copy",() => confirmFiles("remove_local",[row]),"document"),
+            button("Remove Cloudflare Copy",() => confirmFiles("remove_cloud",[row]),"cloud-upload"));
+        actions.append(button("Move to Trash",() => confirmFiles("trash",[row]),"trash","rp-danger"));
         body.append(actions);
     }
 
@@ -455,13 +507,302 @@
         }
     }
 
+    const fileNames = {trash:"Move to Trash", restore:"Restore", delete:"Delete Permanently",
+        remove_local:"Remove Local Copy",remove_cloud:"Remove Cloudflare Copy"};
+    const messages = {
+        trash:"You can restore these PDFs for 30 days. The files stay in place and existing links can still work.",
+        restore:"Restore the library entries and any missing local files from verified recovery copies. Expired or revoked links stay disabled.",
+        delete:"This cannot be undone. The selected files and their Trash backups will be deleted. Active app links will be revoked and deleted Cloudflare URLs will stop working.",
+        remove_local:"The local file will be removed. The verified Cloudflare copy and its public URL will remain available.",
+        remove_cloud:"The public Cloudflare URL will stop working. The local copy and its AI Pantry links will remain available.",
+    };
+    function summary() {
+        const shared = rows.filter(row => status(row) === "Shared").length;
+        const pending = rows.filter(row => !attention(row) && health(row) !== "healthy").length;
+        const groupCount = groups.filter(g => !g.review).length;
+        find("[data-stats]").textContent = [rows.length + " PDFs",rows.length - pending - rows.filter(attention).length + " healthy",
+            rows.filter(attention).length + " need attention",pending + " unverified or unchecked",
+            shared + " shared",rows.filter(row => status(row) === "Private").length + " private",
+            groupCount + (groupCount === 1 ? " group" : " groups"),(size(duplicateData.savings) || "0 B") +
+            " potentially recoverable",recycle.length + " in Trash"].join(" · ");
+        find("[data-scan-date]").textContent = duplicateData.last ? "Last duplicate scan · " + stamp(duplicateData.last) +
+            (duplicateData.unchecked ? " · " + duplicateData.unchecked + " pending" : "") : "No duplicate scan yet.";
+    }
+
+    function hasMatch(row,value) {
+        const all = matches(row);
+        if (value === "unchecked") return !reviewedIds.has(row.id);
+        if (value === "unique") return reviewedIds.has(row.id) && !all.length && health(row) === "healthy";
+        if (value === "reviewed") return all.some(g => g.review);
+        return all.some(g => !g.review && g.type === value);
+    }
+
+    function groupVisible(g) {
+        return match.value === "reviewed" ? !!g.review : !g.review && (!match.value || match.value === g.type);
+    }
+
+    const checkRows = items => run({action:"scan",ids:items.map(r => r.id)});
+    const members = g => rows.filter(r => g.ids.includes(r.id));
+    const compareGroup = g => compareFiles(members(g),g);
+    const accessible = row => row.view && !blocked(row,row.local ? "local" : "public") ?
+        row.view : row.health?.checks?.public?.status === "healthy" ? row.public_url : "";
+
+    function renderGroups(visible) {
+        results.replaceChildren();
+        const seen = new Set();
+        for (const row of visible) {
+            for (const group of matches(row).filter(groupVisible)) {
+                if (seen.has(group.id)) continue;
+                seen.add(group.id);
+                const members = visible.filter(r => group.ids.includes(r.id));
+                const panel = node("details","","rp-group");
+                panel.open = true;
+                const count = members.length === group.ids.length ? members.length : members.length + " of " + group.ids.length;
+                const heading = node("summary",row.title + " · " + count + " documents");
+                const tag = node("span",group.review ? "Reviewed" : groupNames[group.type],"rp-tag");
+                tag.dataset.matchKind = group.type;
+                heading.append(tag);
+                const tools = node("div","","rp-group-tools");
+                tools.append(node("p",group.why.join(" · ")),button("Compare PDFs",() => compareGroup(group),"image-copy","rp-accent"),
+                    button("Check group health",() => checkRows(members),"shield-check"));
+                panel.append(heading,tools);
+                for (const item of members) {
+                    const documentCard = card(item);
+                    if (group.keep === item.id) documentCard.querySelector(".rp-text").append(node("strong",keepLabel(group),"rp-keep"));
+                    panel.append(documentCard);
+                }
+                results.append(panel);
+            }
+        }
+    }
+
+    function compareFiles(items,group) {
+        show(items.length === 1 ? "Preview PDF" : "Compare Recipe PDFs",items[0]);
+        dialog.classList.add("rp-wide");
+        body.replaceChildren();
+        if (group) body.append(node("p",group.why.join(" · ")));
+        if (!group?.keep && items.length > 1) body.append(node("strong","Manual review recommended","rp-reason"));
+        const grid = node("div","","rp-comparison");
+        for (const row of items) {
+            const col = node("section","","rp-result");
+            const heading = node("div"), view = node("div","","rp-compare-tools");
+            const actions = node("div","","rp-compare-tools");
+            heading.append(node("h4",row.title),node("p",docLabel(row)));
+            if (group?.keep === row.id) {
+                const recommendation = node("p");
+                recommendation.append(node("strong",keepLabel(group),"rp-keep")," · " + group.reasons.join(" · "));
+                heading.append(recommendation);
+            }
+            col.append(heading,view);
+            const url = accessible(row);
+            if (url) {
+                const previewButton = button("Preview PDF",() => {
+                    const frame = node("iframe");
+                    frame.title = row.title + " preview";
+                    frame.loading = "lazy";
+                    frame.referrerPolicy = "no-referrer";
+                    frame.src = url;
+                    previewButton.replaceWith(frame);
+                },"eye");
+                view.append(previewButton,link("Open PDF",url,"external-link"));
+                if (items.length === 1) previewButton.click();
+            } else view.append(node("p",row.health?.message || "Preview unavailable.","rp-reason"));
+            const checks = row.health?.checks || {};
+            const condition = (dest,fallback) => labels[checks[dest]?.status] || fallback;
+            col.append(facts({
+                "Filename":row.filename,"Website":row.site,"Created":stamp(row.created),
+                "Modified":stamp(row.modified),"Uploaded":stamp(row.uploaded),
+                "Size":size(row.size),"Pages":checks.local?.pages || checks.cloud?.pages,
+                "Health":labels[health(row)],"Checked":stamp(row.health?.checked),
+                "Storage":row.local && row.cloud ? "Local and Cloudflare" : row.local ? "Local" : row.cloud ? "Cloudflare" : "Missing",
+                "Local":condition("local",row.local ? "Available" : "Missing"),
+                "Cloudflare":condition("cloud",row.cloud ? "Not checked" : "None"),
+                "Public URL":condition("public",row.public_url ? "Not checked" : "None"),
+                "AI Pantry link":active(row) ? condition("app","Active") : row.expired ? "Expired" : "None",
+                "Match":group && groupNames[group.type],
+            }));
+            if (row.site) actions.append(link(row.recipe,row.recipe,"external-link"));
+            if (row.recipe) actions.append(link("View Recipe",recipeEditPageUrl(row.recipe),"recipes"));
+            if (url) actions.append(button("Download",() => download([row]),"download"));
+            actions.append(button("Check PDF Health",() => checkRows([row]),"shield-check"));
+            if (canRepair(row)) actions.append(button("Repair PDF",() => preview([row]),"check"));
+            if (active(row) || row.public_url) actions.append(button("Manage Sharing",() => manage(row),"link"));
+            const kept = group?.protected && group.keep === row.id;
+            if (group) actions.append(button(kept ? "Undo keep" : "Keep This PDF",() => change({
+                action:"review",group:group.id,choice:kept ? "unprotect" : "protect",id:row.id
+            },kept ? "Keep choice removed." : "Keep choice saved. No files were removed."),"check"));
+            if (!kept) actions.append(button("Move to Trash",() => confirmFiles("trash",[row]),"trash","rp-danger"));
+            col.append(actions);
+            grid.append(col);
+        }
+        body.append(grid);
+        if (group) {
+            const review = choice => change({action:"review",group:group.id,choice},"Review saved.");
+            const tools = node("div","","rp-compare-tools");
+            if (group.review) tools.append(button("Undo review",() => review("undo")));
+            else tools.append(button("Mark as reviewed",() => review("reviewed")),
+                button(items.length === 2 ? "Keep both" : "Keep all",() => review("keep")),
+                button("Dismiss match",() => review("dismiss")));
+            tools.append(button("Done",() => dialog.close(),null,"rp-primary"));
+            body.append(tools);
+        } else footer();
+    }
+
+    async function requestFiles(payload) {
+        const response = await fetch("/pdfs/management", {method:"POST",cache:"no-store",
+            headers:{...headers,"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify(payload)});
+        if (!response.ok || response.redirected) {
+            const failure = await response.json().catch(() => ({}));
+            throw new Error(failure.error || "Refresh Recipe PDFs and try again.");
+        }
+        return response;
+    }
+
+    async function guard(action) {
+        if (busy || running) return;
+        busy = true;
+        body.inert = true;
+        find("[data-close]").disabled = true;
+        error.hidden = true;
+        try { await action(); }
+        catch (err) {
+            if (dialog.open) {
+                error.textContent = err.message;
+                error.hidden = false;
+            } else notify(err.message);
+        } finally {
+            busy = body.inert = find("[data-close]").disabled = false;
+            if (dialog.open) find("[data-close]").focus({preventScroll:true});
+        }
+    }
+
+    async function change(payload,message) {
+        await guard(async () => {
+            await requestFiles(payload);
+            dialog.close();
+            selection.clear();
+            await load();
+            notify(message);
+        });
+    }
+
+    function rename(row) {
+        show("Rename PDF",row);
+        const label = node("label","Display title"), input = node("input");
+        input.value = row.title;
+        input.maxLength = 150;
+        label.append(input);
+        body.append(node("p",row.filename),label,node("p","The recipe title, filename and sharing links will stay the same."));
+        const save = () => change({action:"rename",ids:[row.id],title:input.value},"PDF renamed.");
+        input.onkeydown = event => { if (event.key === "Enter") save(); };
+        footer(button("Save Changes",save,"check","rp-primary"));
+        input.select();
+    }
+
+    async function download(items) {
+        await guard(async () => {
+            const response = await requestFiles({action:"download",ids:items.map(r => r.id)});
+            const href = URL.createObjectURL(await response.blob());
+            const anchor = node("a");
+            anchor.href = href;
+            anchor.download = "recipe-pdfs.zip";
+            anchor.click();
+            setTimeout(() => URL.revokeObjectURL(href),60000);
+        });
+    }
+
+    function showFailures(results) {
+        for (const item of results) if (item.message) {
+            body.append(node("p",item.title + " — " + item.message,"rp-reason"));
+        }
+    }
+
+    async function confirmFiles(operation,items) {
+        if (busy || running || !items.length) return;
+        show(fileNames[operation],items[0]);
+        body.replaceChildren(node("p","Checking files, links and dependencies…"));
+        await guard(async () => {
+            const response = await requestFiles({action:"preview",operation,ids:items.map(r => r.id)});
+            const {plans,results:skips} = await response.json();
+            body.replaceChildren();
+            showFailures(skips);
+            if (!plans.length) {footer();return;}
+            const total = plans.reduce((n,p) => n + p.size,0);
+            body.append(node("strong",plans.length + (plans.length === 1 ? " PDF" : " PDFs") + " · " + (size(total) || "Size unknown")),
+                node("p",messages[operation], operation === "delete" ? "rp-reason" : ""));
+            body.append(facts({"Local copies":String(plans.filter(p => p.local).length),
+                "Cloud copies":String(plans.filter(p => p.cloud).length),
+                "Public URLs":String(plans.filter(p => p.public).length),
+                "Active app links":String(plans.reduce((n,p) => n + p.links,0))}));
+            for (const plan of plans) {
+                const box = node("div","","rp-result");
+                box.append(node("strong",plan.title),node("p",[docLabel(plan),size(plan.size),
+                    plan.local && "Local",plan.cloud && "Cloudflare",plan.public && "Public URL",
+                    plan.links && "App link",plan.unknown && "Cloud copy unverified"].filter(Boolean).join(" · ")));
+                if (plan.restore_cloud) box.append(node("p",
+                    "This will restore the missing Cloudflare PDF and make its public URL available again.","rp-reason"));
+                body.append(box);
+            }
+            body.append(node("p","Your saved recipes will remain unchanged."));
+            footer(button(fileNames[operation],() => guard(async () => {
+                const title = node("strong","Applying changes…");
+                title.setAttribute("role","status");
+                const meter = node("progress");
+                meter.max = plans.length;
+                body.replaceChildren(title,meter);
+                const outcomes = [...skips];
+                for (let start=0; start<plans.length; start+=10) {
+                    const batch = plans.slice(start,start+10);
+                    const request = await requestFiles({action:"apply",operation,confirm:true,ids:batch.map(p => p.id),
+                        approvals:Object.fromEntries(batch.map(p => [p.id,p.approval]))});
+                    outcomes.push(...(await request.json()).results);
+                    meter.value = outcomes.length - skips.length;
+                    title.textContent = meter.value + " of " + plans.length + " processed";
+                }
+                const counts = ["completed","skipped","failed"].map(key =>
+                    outcomes.filter(o => o.status === key).length + " " + key).join(" · ");
+                selection.clear();
+                selecting = false;
+                progress.hidden = true;
+                await load();
+                find("#rpDialogTitle").textContent = "Operation summary";
+                body.replaceChildren(node("strong",items.length + " selected"),node("p",counts));
+                showFailures(outcomes);
+                if (operation === "restore") body.append(node("p","Recreate expired or revoked links in Manage Sharing."));
+                footer();
+            }),operation === "restore" ? "check" : "trash",operation === "restore" ? "rp-primary" : "rp-danger"));
+        });
+    }
+
     function selectionBar() {
-        find(".rp-selection").hidden = !candidates.length;
-        selectAll.disabled = running;
+        mode.setAttribute("aria-pressed",String(selecting));
+        mode.textContent = selecting ? "Done selecting" : "Select";
+        mode.disabled = running;
+        const trashMode = state === "trash";
+        const chosen = picked(), repairable = chosen.filter(canRepair);
+        find(".rp-selection").hidden = !selecting && !candidates.length;
+        find("[data-select-label]").textContent = selecting ? "Select visible PDFs" : "Select repairable PDFs";
+        selectAll.disabled = running || !candidates.length;
         selectAll.checked = selection.size > 0 && selection.size === candidates.length;
         selectAll.indeterminate = selection.size > 0 && !selectAll.checked;
-        bulk.disabled = running || !selection.size;
-        bulk.textContent = "Repair Selected" + (selection.size ? " (" + selection.size + ")" : "");
+        bulk.hidden = trashMode || (selecting && !repairable.length);
+        bulk.disabled = running || !repairable.length;
+        bulk.textContent = "Repair Selected" + (repairable.length ? " (" + repairable.length + ")" : "");
+        find("[data-pick]").hidden = !selecting || trashMode;
+        const commands = find("[data-commands]");
+        commands.replaceChildren();
+        commands.hidden = !chosen.length;
+        find("[data-selected]").textContent = chosen.length ? chosen.length + " selected · " +
+            (size(chosen.reduce((n,row) => n + (row.size || 0),0)) || "Size unknown") : "";
+        if (!chosen.length) return;
+        if (!trashMode) {
+            commands.append(button("Check Health",() => checkRows(chosen),"shield-check"),
+                button("Download ZIP",() => download(chosen),"download"));
+            if (chosen.length > 1) commands.append(button("Compare",() => compareFiles(chosen),"image-copy"));
+        } else commands.append(button("Restore Selected",() => confirmFiles("restore",chosen),"check"));
+        const op = trashMode ? "delete" : "trash";
+        commands.append(button(fileNames[op],() => confirmFiles(op,chosen),"trash","rp-danger"),
+            button("Clear Selection",() => {selection.clear();render();}));
     }
 
     function healthDetails(row) {
@@ -571,7 +912,7 @@
         if (dialog.open) dialog.close();
         running = true;
         jobId = "";
-        const repairing = payload.action === "repair";
+        const repairing = payload.action === "repair", finding = payload.action === "duplicates";
         const title = find("[data-progress-title]"), info = find("[data-progress-info]");
         const meter = find("progress"), dismiss = find("[data-dismiss]");
         progress.hidden = false;
@@ -605,7 +946,7 @@
                         meter.max = update.total || 1;
                     } else if (update.event === "checking") {
                         checking = update.id;
-                        title.textContent = (repairing ? "Repairing PDFs" : "Checking PDFs") +
+                        title.textContent = (repairing ? "Repairing PDFs" : finding ? "Finding duplicates" : "Checking PDFs") +
                             " · " + (completed.length + 1) + " of " + meter.max;
                         info.textContent = row?.title || "";
                         if (row?.indicator) {
@@ -626,7 +967,13 @@
                         const other = completed.length - healthy - failed;
                         title.textContent = update.cancelled ? "Check cancelled" :
                             repairing ? "Repairs complete" : "PDF health check complete";
-                        if (repairing) {
+                        if (finding && !update.cancelled) {
+                            title.textContent = "Duplicate scan complete";
+                            info.textContent = completed.length + " PDFs scanned";
+                            state = "duplicates";
+                            selecting = false;
+                            for (const field of [search,...filterFields]) field.value = "";
+                        } else if (repairing) {
                             const success = completed.filter(h => h.repair?.outcome === "successful").length;
                             const partial = completed.filter(h => h.repair?.outcome === "partial").length;
                             info.textContent = success + " successful · " + partial + " partial · " +
@@ -649,8 +996,15 @@
             dismiss.hidden = false;
             stop.hidden = true;
             meter.hidden = true;
-            if (repairing && !root.hidden) await load();
-            else render();
+            if ((repairing || finding || groups.length) && !root.hidden) {
+                await load();
+                if (finding && title.textContent === "Duplicate scan complete" && duplicateData.counts) {
+                    const c = duplicateData.counts;
+                    info.textContent += " · " + c.exact + (c.exact === 1 ? " exact group · " : " exact groups · ") + c.possible + " possible · " + c.related +
+                        " related · " + new Set(groups.filter(g => !g.review).flatMap(g => g.ids)).size +
+                        " documents to review · " + (size(duplicateData.savings) || "0 B") + " potentially recoverable";
+                }
+            } else render();
         }
     }
 
@@ -660,7 +1014,21 @@
         if (selectAll.checked) for (const row of candidates) selection.add(row.id);
         render();
     };
-    bulk.onclick = () => preview(candidates.filter(row => selection.has(row.id)));
+    bulk.onclick = () => preview(picked().filter(canRepair));
+    detect.onclick = () => run({action:"duplicates"});
+    mode.onclick = () => { selecting = !selecting; selection.clear(); render(); };
+    find("[data-empty-trash]").onclick = () => confirmFiles("delete",recycle);
+    find("[data-pick]").onchange = event => {
+        const which = event.target.value;
+        const eligible = new Set(groups.filter(g => !g.review).flatMap(g => g.eligible));
+        selection.clear();
+        for (const row of candidates) {
+            if (which === "exact" && eligible.has(row.id) || which === "invalid" && ["corrupted","invalid"].includes(health(row))
+                || which === "repair" && canRepair(row)) selection.add(row.id);
+        }
+        event.target.value = "";
+        render();
+    };
     find("[data-dismiss]").onclick = () => { progress.hidden = true; };
     stop.onclick = async () => {
         stop.disabled = true;
@@ -686,6 +1054,10 @@
             csrf = data.csrf || "";
             lastScan = data.last_scan || "";
             rows = data.pdfs.map(prepare);
+            recycle = (data.trash || []).map(r => prepare({...r,modified:r.removed}));
+            duplicateData = data.duplicates || {};
+            groups = duplicateData.groups || [];
+            reviewedIds = new Set(duplicateData.checked || []);
             const selected = site.value;
             site.options.length = 1;
             for (const name of [...new Set(rows.map(row => row.site).filter(Boolean))].sort(collator.compare)) {
@@ -742,7 +1114,16 @@
 
     for (const field of [search,order,...filterFields]) field.oninput = render;
     for (const tab of root.querySelectorAll("[data-state]")) {
-        tab.onclick = () => { state = tab.dataset.state; render(); };
+        tab.onclick = () => {
+            if (state === "trash" || tab.dataset.state === "trash") {
+                for (const field of [search,...filterFields]) field.value = "";
+                find("#rpFilters").hidden = true;
+                find("[data-filters]").setAttribute("aria-expanded","false");
+            }
+            selection.clear();
+            state = tab.dataset.state;
+            render();
+        };
     }
     for (const tab of root.querySelectorAll("[data-back]")) tab.onclick = () => back(tab.dataset.back);
     find("[data-current]").onclick = () => search.focus();
@@ -755,6 +1136,7 @@
     find("[data-close]").onclick = () => dialog.close();
     dialog.oncancel = event => { if (busy) event.preventDefault(); };
     dialog.onclose = () => {
+        for (const frame of body.querySelectorAll("iframe")) frame.remove();
         if (!root.hidden && !page.hidden) (focusRow?.trigger?.isConnected ? focusRow.trigger : search).focus({preventScroll:true});
     };
     window.recipePdfs = {open,leave};

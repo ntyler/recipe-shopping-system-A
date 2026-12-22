@@ -2,7 +2,11 @@ import json
 import secrets
 from threading import Event, Lock, RLock
 
-from flask import g, stream_with_context
+import click
+from flask import current_app, g, session, stream_with_context
+from PushShoppingList.services import pdf_duplicate_service as duplicates
+from PushShoppingList.services import pdf_management_service as library
+from PushShoppingList.services import pdf_trash_service as trash
 from PushShoppingList.services import pdf_health_service as health
 from PushShoppingList.services import pdf_repair_service as repairs
 from PushShoppingList.services import pdf_share_service as shares
@@ -85,10 +89,10 @@ _job_lock = Lock()
 
 
 def health_documents(user):
-    return {health.identity(user, pdf): pdf for pdf in shares.list_available_pdfs(user)}
+    return library.documents(user, trash.load(user))
 
 
-def process_document(user, pdf, history, approval, single):
+def process_document(user, pdf, history, approval, single, scanning=False):
     previous = health.saved_result(history, user, pdf)
     repair = None
     if approval is not None:
@@ -106,7 +110,7 @@ def process_document(user, pdf, history, approval, single):
         g.pop("_recipe_edit_output_index", None)
         pdf = health_documents(user).get(health.identity(user, pdf), pdf)
     try:
-        result = health.check(user, pdf, previous if not single and not repair else None)
+        result = health.check(user, pdf, previous if not single and not repair else None, reuse=scanning)
         result["steps"] = repairs.operations(pdf, result)
     except Exception:
         result = dict(health.verdict("temporary", "Unable to complete this check. Try again."), checks={})
@@ -121,6 +125,8 @@ def job_stream(user, documents, history, approvals, all_files, job):
 
     yield line(event="start", job=job[0], total=len(documents))
     done = 0
+    scanning = job[2] == "duplicates"
+    profiles = {}
     for key, pdf in documents.items():
         if job[1].is_set():
             break
@@ -128,14 +134,23 @@ def job_stream(user, documents, history, approvals, all_files, job):
         if job[1].is_set():
             break
         try:
-            result = process_document(user, pdf, history, approvals.get(key), not all_files)
+            result = health.saved_result(history, user, pdf) if scanning else {}
+            if not result.get("checks") or pdf["r2_object_key"] or pdf["r2_public_url"]:
+                result = process_document(user, pdf, history, approvals.get(key), not all_files, scanning)
+            if scanning:
+                profiles[key] = duplicates.profile(pdf, result)
         except Exception:
             result = dict(health.verdict("temporary", "Could not save this check. Check the document again."),
                           checks={})
         done += 1
         yield line(event="result", id=key, health=result, done=done)
     completed = done == len(documents)
-    if completed and all_files:
+    if scanning:
+        state = trash.load(user)
+        if completed:
+            state.update(scanned=shares.now_iso(), profiles=profiles)
+        trash.record(user, state, "duplicates", "", "completed" if completed else "cancelled", str(done))
+    if completed and all_files and not scanning:
         history["last_scan"] = shares.now_iso()
         health.atomic_write_json(health.cache_path(user), history)
     yield line(event="finish", cancelled=not completed, last_scan=history.get("last_scan"))
@@ -158,13 +173,13 @@ def pdf_health_route():
     if action == "cancel":
         with _job_lock:
             job = _jobs.get(owner)
-            if job and job[0] == payload.get("job") and job[2] == "scan":
+            if job and job[0] == payload.get("job") and job[2] in ("scan", "duplicates"):
                 job[1].set()
         return jsonify(ok=True)
-    if action not in ("scan", "preview", "repair"):
+    if action not in ("scan", "preview", "repair", "duplicates"):
         return jsonify(error="Unknown PDF action."), 400
 
-    all_files = action == "scan" and "ids" not in payload
+    all_files = action == "duplicates" or action == "scan" and "ids" not in payload
     ids = payload.get("ids")
     if not all_files and (not isinstance(ids, list) or not ids or not all(isinstance(k, str) for k in ids)):
         return jsonify(error="Select at least one document."), 400
@@ -208,6 +223,140 @@ def pdf_health_route():
     response.call_on_close(release)
     return response
 
+
+def _library_action(user, payload):
+    state = trash.load(user)
+    action, operation = payload.get("action"), payload.get("operation")
+    if not isinstance(operation, str) and operation is not None:
+        raise trash.Conflict("Unknown action.")
+    items = library.documents(user, state, trashed=operation in ("restore", "delete"))
+    if action == "review":
+        groups = duplicates.snapshot(user, items, state, health.history(user))["groups"]
+        group = next((g for g in groups if g["id"] == payload.get("group")), None)
+        choice = payload.get("choice")
+        if not group or choice not in ("keep", "dismiss", "reviewed", "undo", "protect", "unprotect"):
+            raise trash.Conflict("The comparison changed. Scan again.")
+        if choice == "protect":
+            if payload.get("id") not in group["ids"]:
+                raise trash.Conflict("Choose a PDF in this comparison.")
+            state.setdefault("keepers", {})[group["id"]] = payload["id"]
+        elif choice == "unprotect":
+            state.get("keepers", {}).pop(group["id"], None)
+        elif choice == "undo":
+            state["reviews"].pop(group["id"], None)
+        else:
+            state["reviews"][group["id"]] = choice
+        trash.record(user, state, "review", group["id"], detail=choice)
+        return jsonify(ok=True)
+
+    ids = payload.get("ids")
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= 200 or
+            not all(isinstance(k, str) for k in ids) or len(set(ids)) != len(ids)):
+        raise trash.Conflict("Select 1–200 distinct PDFs.")
+    if not set(ids).issubset(items):
+        return jsonify(error="A selected PDF is no longer available. Reload the library."), 404
+    if action == "rename" and len(ids) == 1 and operation is None:
+        trash.rename(user, state, ids[0], payload.get("title"))
+        return jsonify(ok=True)
+    if action == "download" and operation is None:
+        stream = library.download(user, [items[k] for k in ids])
+        response = send_file(stream, as_attachment=True, download_name="recipe-pdfs.zip", mimetype="application/zip")
+        response.cache_control.no_store = True
+        response.call_on_close(stream.close)
+        return response
+
+    if operation not in library.ACTIONS or action not in ("preview", "apply"):
+        raise trash.Conflict("Unknown PDF action.")
+    approvals = payload.get("approvals")
+    if action == "apply" and (payload.get("confirm") is not True or not isinstance(approvals, dict)
+                              or any(not isinstance(approvals.get(k), str) for k in ids)):
+        raise trash.Conflict("Preview and confirm every selected document first.")
+
+    protected = set()
+    if operation == "trash":
+        for group in duplicates.snapshot(user, items, state, health.history(user))["groups"]:
+            if group["keep"] and (group["protected"] or len(ids) > 1):
+                protected.add(group["keep"])
+            if set(group["ids"]).issubset(ids):
+                protected.add(group["keep"] or group["ids"][0])
+    plans, results = [], []
+    for key in ids:
+        pdf = items[key]
+        outcome = {"id": key, "title": trash.title(state, key, pdf)}
+        try:
+            if key in protected:
+                raise trash.Conflict("This copy is protected. Review your choice in Compare PDFs.")
+            if action == "preview":
+                plans.append(library.preview(user, state, operation, key, pdf))
+                continue
+            library.apply(user, state, operation, key, pdf, approvals[key])
+            outcome.update(status="completed")
+        except (trash.Conflict, repairs.RepairStopped) as exc:
+            outcome.update(status="skipped" if action == "preview" else "failed", message=str(exc))
+        except Exception:
+            outcome.update(status="failed", message="Could not verify or complete this operation. Check storage and retry.")
+        if action == "apply" and outcome["status"] != "completed":
+            trash.record(user, state, operation, key, outcome["status"], outcome["message"])
+        results.append(outcome)
+    return jsonify(plans=plans, results=results)
+
+
+@pdf_bp.post("/pdfs/management")
+def manage_pdfs():
+    from PushShoppingList.routes.account_routes import same_origin
+
+    user = require_pdf_admin()
+    if not isinstance(user, dict):
+        return user
+    if not same_origin() or not management.valid_token(request.headers.get("X-CSRF-Token")):
+        return jsonify(error="Reopen Recipe PDFs to refresh your session."), 403
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="Expected a PDF management request."), 400
+    owner = user["user_id"]
+    with _job_lock:
+        if owner in _jobs:
+            return jsonify(error="A PDF operation is already running."), 409
+        _jobs[owner] = ("", Event(), "management")
+    try:
+        with _share_lock:
+            return _library_action(user, payload)
+    except (trash.Conflict, repairs.RepairStopped) as exc:
+        return jsonify(error=str(exc)), 409
+    except Exception:
+        return jsonify(error="Could not complete the request. Check storage and refresh the library."), 500
+    finally:
+        with _job_lock:
+            _jobs.pop(owner, None)
+
+
+@pdf_bp.cli.command("cleanup-trash")
+@click.option("--user-id", required=True)
+@click.option("--apply", is_flag=True, help="Permanently delete eligible expired PDFs. Default is dry run.")
+def cleanup_pdf_trash(user_id, apply):
+    """Optional maintenance command. Never runs on startup or page load."""
+    with current_app.test_request_context("/"):
+        session["user_id"] = user_id
+        user = require_pdf_admin()
+        if not isinstance(user, dict) or user["user_id"] != user_id:
+            raise click.ClickException("An existing PDF administrator is required.")
+        state = trash.load(user)
+        items = library.documents(user, state, trashed=True)
+        for key, entry in list(state["trash"].items()):
+            expired = shares.parse_iso_datetime(entry["expires"])
+            if not expired or expired > shares.utc_now():
+                continue
+            try:
+                plan = library.preview(user, state, "delete", key, items[key])
+                if plan["links"] or plan["public"] or not entry["backups"]:
+                    raise trash.Conflict("Manual review required.")
+                if apply:
+                    library.apply(user, state, "delete", key, items[key], plan["approval"])
+                click.echo(key[:12] + (" deleted" if apply else " eligible"))
+            except Exception:
+                if apply:
+                    trash.record(user, state, "cleanup", key, "skipped", "Manual review required.")
+                click.echo(key[:12] + " skipped")
 
 @pdf_bp.route("/pdfs")
 def pdfs_route():

@@ -1,7 +1,7 @@
 <section id="recipePdfs" aria-labelledby="rpTitle" data-url="{{ url_for('main_bp.shared_recipe_pdfs_section', view='library') }}" hidden>
     <div class="rp-heading">
         <h2 id="rpTitle" tabindex="-1">Recipe PDFs <span data-total></span></h2>
-        <p>Manage your generated recipe PDFs and sharing links.</p>
+        <p>Manage original documents, generated recipes and sharing links.</p>
     </div>
     <div class="rp-nav" role="group" aria-label="Browse recipes">
         <button type="button" data-back="all">All</button>
@@ -11,6 +11,7 @@
     <div class="rp-tools">
         <label class="rp-search">{{ shell.svg_icon("search") }}<input type="search" placeholder="Search recipe PDFs..." aria-label="Search recipe PDFs"></label>
         <button type="button" data-scan>{{ shell.svg_icon("shield-check") }} Check All PDFs</button>
+        <button type="button" data-duplicates>{{ shell.svg_icon("image-copy") }} Find Duplicates</button>
         <button type="button" data-filters aria-controls="rpFilters" aria-expanded="false">{{ shell.svg_icon("filter") }} Filters <span hidden></span></button>
         <label class="rp-order">{{ shell.svg_icon("sort") }}
             <select aria-label="Sort recipe PDFs">
@@ -26,11 +27,18 @@
         <label>Source website<select data-site><option value="">All sources</option></select></label>
         <label>Storage<select data-storage>
             <option value="">All locations</option>
-            <option value="local">On server</option><option value="cloud">Cloud</option>
+            <option value="local">Local only</option><option value="cloud">Cloudflare only</option>
+            <option value="both">Local and Cloudflare</option><option value="missing">Missing storage</option>
         </select></label>
         <label>Link type<select data-kind>
             <option value="">All links</option><option value="link">App link</option>
             <option value="public">Public URL</option><option value="expired">Expired</option>
+        </select></label>
+        <label>Duplicate status<select data-match>
+            <option value="">All documents</option><option value="exact">Exact duplicates</option>
+            <option value="possible">Possible duplicates</option><option value="related">Related documents</option>
+            <option value="reviewed">Reviewed duplicates</option><option value="unique">Unique documents</option>
+            <option value="unchecked">Not checked</option>
         </select></label>
         <label>PDF health<select data-health-filter>
             <option value="">All conditions</option>
@@ -47,11 +55,19 @@
         <label>Last checked<input type="date" data-checked></label>
     </div>
     <div class="rp-choices" role="group" aria-label="Filter by sharing status">
-        {% for key, label in [('all','All'),('shared','Shared'),('private','Private'),('attention','Needs Attention')] %}
+        {% for key, label in [('all','All'),('shared','Shared'),('private','Private'),('attention','Needs Attention'),('duplicates','Duplicates'),('trash','Trash')] %}
         <button type="button" data-state="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }} <span>0</span></button>
         {% endfor %}
+        <button type="button" data-mode aria-pressed="false">Select</button>
         <button type="button" data-clear hidden>Clear filters</button>
-        <span data-last-scan></span>
+    </div>
+    <details class="rp-summary">
+        <summary>Library summary <span data-last-scan></span></summary>
+        <p data-stats></p><p data-scan-date></p>
+    </details>
+    <div class="rp-trash-info" hidden>
+        <p>Removed PDFs stay here for 30 days. Existing links can still work. Shared PDFs require manual review before permanent deletion.</p>
+        <button type="button" class="rp-danger" data-empty-trash>Empty Trash</button>
     </div>
     <section class="rp-progress" hidden aria-label="PDF checks">
         <div><strong role="status" data-progress-title></strong><p data-progress-info></p></div>
@@ -60,7 +76,13 @@
         <button type="button" data-dismiss aria-label="Dismiss summary" hidden>{{ shell.svg_icon("x") }}</button>
     </section>
     <div class="rp-selection" hidden>
-        <label><input type="checkbox" data-select-all> Select repairable PDFs</label>
+        <label><input type="checkbox" data-select-all><span data-select-label>Select repairable PDFs</span></label>
+        <select aria-label="Quick selection" data-pick>
+            <option value="">Quick selection</option><option value="exact">Extra exact copies</option>
+            <option value="invalid">Invalid PDFs</option><option value="repair">Repairable PDFs</option>
+        </select>
+        <strong data-selected role="status"></strong>
+        <div data-commands></div>
         <button type="button" data-bulk disabled>Repair Selected</button>
     </div>
     <div data-notice role="status" aria-live="polite"></div>
@@ -70,7 +92,7 @@
         <div class="rp-body"></div>
         <p class="rp-error" role="alert" hidden></p>
     </dialog>
-    {% for icon in ['document','link','lock','clock','eye','download','external-link','more','cloud-upload','recipes','check','shield-check'] %}
+    {% for icon in ['document','link','lock','clock','eye','download','external-link','more','cloud-upload','recipes','check','shield-check','trash','image-copy'] %}
     <template data-icon="{{ icon }}">{{ shell.svg_icon(icon) }}</template>
     {% endfor %}
 </section>
