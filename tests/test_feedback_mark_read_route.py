@@ -153,7 +153,7 @@ def test_feedback_owner_can_reply_and_reopen_resolved_ticket(monkeypatch, tmp_pa
         assert feedback["comments"][0]["authorType"] == "user"
         assert "createdAt" in feedback["comments"][0]
         assert any(entry["event"] == "User Comment Added" for entry in feedback["timeline"])
-        assert feedback["status"] == "Investigating"
+        assert feedback["status"] == "Reopened"
         assert any(entry["event"] == "Reopened" for entry in feedback["timeline"])
 
 
@@ -177,7 +177,7 @@ def test_feedback_admin_update_saves_priority_support_comment_and_public_identit
 
         feedback = stored_feedback(feedback_file)
         assert response.status_code == 302
-        assert feedback["status"] == "Waiting on User"
+        assert feedback["status"] == "Awaiting Customer"
         assert feedback["priority"] == "Critical"
         assert feedback["comments"][0]["authorType"] == "support"
         assert feedback["comments"][0]["authorEmail"] == "admin@example.com"

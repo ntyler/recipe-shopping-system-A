@@ -1,0 +1,113 @@
+const assert = require("node:assert/strict");
+
+module.exports = async function ticketWorkflow({page, feedback, verify, snap, textFile}) {
+    const size = (width) => page.setViewportSize({width,height:width <= 430 ? 844 : 1080});
+    const mode = name => feedback.locator('[data-mode="'+name+'"]');
+    const composer = name => feedback.locator('[data-compose="'+name+'"]');
+    const tab = name => feedback.locator('[data-desk-tab="'+name+'"]');
+    const staff = feedback.locator("#admin-feedback-FB-1001");
+    const mine = feedback.locator("#feedback-FB-1001");
+    const top = () => page.locator("[data-app-content]").evaluate(el => { el.scrollTop = 0; });
+    const queue = feedback.locator("[data-desk-list=admin]");
+    const row = queue.locator('[data-ticket="FB-1001"]');
+    await size(1920);
+    await tab("admin").click();
+    await top();
+    await verify();
+    await snap("admin-queue");
+    assert.equal(await queue.locator(".desk-row:visible").count(), 2);
+    await queue.locator("[data-filter=search]").fill("cooking time");
+    assert.equal(await queue.locator(".desk-row:visible").count(), 1);
+    await queue.locator("[data-filter=status]").selectOption("Resolved");
+    await queue.getByText("No tickets match these filters.").waitFor();
+    await queue.locator("[data-reset]").click();
+    await row.click();
+    await staff.waitFor();
+    const manage = staff.locator("[data-manage]");
+    await manage.locator("[name=assigned_to]").selectOption("user-a");
+    await manage.locator("[name=priority]").selectOption("High");
+    await manage.locator("[name=status]").selectOption("In Progress");
+    await manage.locator("[type=submit]").click();
+    await staff.locator('.desk-badge[data-status="In Progress"]').waitFor();
+
+    const editor = composer("reply").locator("textarea");
+    await editor.fill("Thanks for the suggestion!");
+    await editor.press("Shift+Enter");
+    await editor.pressSequentially("Should that include prep time?");
+    await mode("note").click();
+    const note = composer("note");
+    await note.locator("textarea").fill("Check the existing time filter in the recipe library.");
+    await note.locator("input[type=file][name]").setInputFiles({...textFile,name:"team.txt"});
+    await note.getByText(/^1 of 10/).waitFor();
+    await mode("reply").click();
+    assert.ok((await editor.inputValue()).includes("\nShould that"));
+    assert.equal(await composer("reply").locator(".feedback-file").count(),0);
+    await mode("note").click();
+    await note.locator("[type=submit]").click();
+    await staff.locator("[data-kind=note] .feedback-file").waitFor();
+    await verify();
+    await top();
+    await snap("internal-note");
+    await mode("reply").click();
+    await editor.press("Enter");
+    await staff.locator('[data-status="Awaiting Customer"]').waitFor();
+    await top();
+    await verify();
+    await snap("admin-conversation");
+
+    // As the owner of this same ticket the administrator is now the customer.
+    await tab("mine").click();
+    await feedback.locator('[data-desk-list=mine] [data-ticket="FB-1001"]').click();
+    await mine.locator("[data-role=support]").waitFor();
+    assert.equal(await mine.locator("[data-kind=note],[data-mode=note]").count(),0);
+    assert.ok(!(await mine.innerText()).includes("team.txt"));
+    await editor.fill("Yes, please include both prep and cooking time.");
+    await editor.press("Enter");
+    await mine.locator('[data-status="Awaiting Support"]').waitFor();
+    assert.equal(await mine.locator('[data-role=user]').count(),2);
+    await top();
+    await verify();
+    await snap("ticket-dark");
+
+    for (const width of [1920,1440,1024,768,430,390,375,320]) {
+        await size(width);
+        for (const theme of ["light","dark"]) {
+            await page.evaluate(t=>window.aiPantryTheme.setPreference(t),theme);
+            await verify();
+            const log = mine.locator(".desk-log");
+            const geometry = await log.evaluate(el => {
+                const left = el.querySelector("[data-role=user]").getBoundingClientRect();
+                const right = el.querySelector("[data-role=support]").getBoundingClientRect();
+                return [el.scrollWidth - el.clientWidth, left.left, right.left, left.right, right.right];
+            });
+            assert.ok(geometry[0] <= 1,"thread overflow at "+width);
+            assert.ok(geometry[1] < geometry[2] && geometry[3] < geometry[4],"message alignment at "+width);
+            if (width === 1920 && theme === "light") await snap("ticket-light");
+            if (width <= 430) {
+                assert.ok(!(await mine.locator(".desk-details").evaluate(el => el.open)));
+                const send = mine.locator("[data-compose=reply] [type=submit]");
+                await send.evaluate(el => el.scrollIntoView({block:"end",behavior:"instant"}));
+                const bottom = await page.locator(".app-mobile-bottom-nav:visible").first().boundingBox();
+                const box = await send.boundingBox();
+                assert.ok(!bottom || box.y + box.height <= bottom.y + 1,"reply obscured at "+width);
+                if (width === 390) await snap("ticket-mobile-"+theme);
+            }
+        }
+    }
+    await size(1920);
+    await tab("admin").click();
+    await row.click();
+    await manage.locator("[name=status]").selectOption("Resolved");
+    await manage.locator("[name=resolution_notes]").fill("The 30-minute filter includes prep and cooking time.");
+    await manage.locator("[type=submit]").click();
+    await staff.locator("[data-kind=resolution]").waitFor();
+    await tab("mine").click();
+    await feedback.locator('[data-desk-list=mine] [data-ticket="FB-1001"]').click();
+    await mine.locator("[data-kind=resolution]").waitFor();
+    await top();
+    await verify();
+    await snap("ticket-resolved");
+    await mine.getByRole("button",{name:"Reopen Ticket"}).click();
+    await mine.locator('[data-status="Reopened"]').waitFor();
+    assert.ok(await editor.isVisible());
+};

@@ -1,0 +1,20 @@
+{% from "includes/app_shell_macros.html" import svg_icon %}
+<button type="button" class="desk-row" data-feedback-ticket
+        data-ticket="{{ feedback.feedback_id }}" data-status="{{ feedback.status }}"
+        data-priority="{{ feedback.priority }}" data-category="{{ feedback.feedback_type }}"
+        data-agent="{{ feedback.assigned_to or 'none' }}" data-updated="{{ feedback.sort_updated_at }}">
+    <span class="desk-row-icon">{{ svg_icon("message") }}</span>
+    <span class="desk-row-main">
+        <span class="desk-reference">{{ feedback.display_feedback_id }}
+            <span class="desk-unread" {% if not feedback.unread_notifications_count %}hidden{% endif %}>Unread</span>
+        </span>
+        <strong>{{ feedback.subject }}</strong>
+        <span class="desk-sub">{{ feedback.feedback_type }}{% if feedback.staff %} · {{ feedback.requester }} · {{ feedback.assigned_name or 'Unassigned' }}{% endif %}</span>
+    </span>
+    <span class="desk-row-tags">
+        <span class="desk-tags"><span class="desk-badge" data-status="{{ feedback.status }}">{{ feedback.status }}</span>
+        <span class="desk-priority" data-priority="{{ feedback.priority }}">{{ feedback.priority }} priority</span></span>
+        <time class="desk-sub" datetime="{{ feedback.sort_updated_at }}">{{ feedback.display_updated_at }}</time>
+    </span>
+    {{ svg_icon("chevron-right") }}
+</button>

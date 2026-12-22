@@ -977,14 +977,7 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
         }
     });
 
-    if (activeSection === "feedback-support") {
-        const ticket = expandFeedbackTicketFromHash();
-        if (ticket) requestAnimationFrame(() => {
-            if (workspace.hidden || activePanel.hidden) return;
-            ticket.scrollIntoView({block: "nearest"});
-            ticket.querySelector("[data-feedback-ticket-toggle]")?.focus({preventScroll: true});
-        });
-    }
+    if (activeSection === "feedback-support") window.feedbackTickets?.route(targetId);
     if (modelSection) {
         const region = appMainScrollRegion();
         if (region) region.scrollTop = 0;
@@ -8108,7 +8101,6 @@ function afterDynamicMarkupLoaded(options = {}) {
     if (document.querySelector("[data-usage-dashboard-panel]:not([hidden])")) {
         scheduleOpenAiUsageDashboardRefresh(250);
     }
-    bindFeedbackTickets();
     initPhoneCountryInputs();
     bindRecipeUrlLogDragAndDrop();
     bindRecipeViewDragAndDrop();
@@ -68592,102 +68584,6 @@ function feedbackSupportFocusTarget(section) {
         || section.querySelector(".feedback-support-title-toggle");
 }
 
-function isFeedbackMobileLayout() {
-    return window.matchMedia && window.matchMedia("(max-width: 650px)").matches;
-}
-
-function setFeedbackTicketExpanded(ticket, expanded) {
-    if (!ticket) {
-        return;
-    }
-
-    const open = Boolean(expanded);
-    const toggle = ticket.querySelector("[data-feedback-ticket-toggle]");
-    const body = ticket.querySelector("[data-feedback-ticket-body]");
-
-    ticket.classList.toggle("feedback-ticket-expanded", open);
-
-    if (toggle) {
-        toggle.setAttribute("aria-expanded", open ? "true" : "false");
-    }
-
-    if (body) {
-        body.hidden = !open;
-    }
-}
-
-function closeSiblingFeedbackTickets(ticket) {
-    if (!ticket || !isFeedbackMobileLayout()) {
-        return;
-    }
-
-    const list = ticket.closest(".feedback-ticket-list");
-    const selector = "[data-feedback-ticket].feedback-ticket-expanded";
-
-    (list || document).querySelectorAll(selector).forEach(otherTicket => {
-        if (otherTicket !== ticket) {
-            setFeedbackTicketExpanded(otherTicket, false);
-        }
-    });
-}
-
-function toggleFeedbackTicket(toggle) {
-    const ticket = toggle ? toggle.closest("[data-feedback-ticket]") : null;
-
-    if (!ticket) {
-        return false;
-    }
-
-    const shouldOpen = toggle.getAttribute("aria-expanded") !== "true";
-
-    if (shouldOpen) {
-        closeSiblingFeedbackTickets(ticket);
-    }
-
-    setFeedbackTicketExpanded(ticket, shouldOpen);
-    return false;
-}
-
-function collapseAllFeedbackTickets(button) {
-    const section = button?.closest("section") || document;
-    section.querySelectorAll("[data-feedback-ticket]").forEach(ticket => {
-        setFeedbackTicketExpanded(ticket, false);
-    });
-
-    return false;
-}
-
-function expandFeedbackTicketFromHash() {
-    const hash = window.location.hash || "";
-
-    if (!/^#(admin-)?feedback-/.test(hash)) {
-        return;
-    }
-
-    const ticket = document.getElementById(hash.slice(1)) || document.getElementById("admin-" + hash.slice(1));
-
-    if (!ticket || !ticket.matches("[data-feedback-ticket]")) {
-        return;
-    }
-
-    closeSiblingFeedbackTickets(ticket);
-    setFeedbackTicketExpanded(ticket, true);
-    return ticket;
-}
-
-function bindFeedbackTickets() {
-    document.querySelectorAll("[data-feedback-ticket]").forEach(ticket => {
-        if (ticket.dataset.feedbackTicketBound === "1") {
-            return;
-        }
-
-        ticket.dataset.feedbackTicketBound = "1";
-        setFeedbackTicketExpanded(ticket, ticket.classList.contains("feedback-ticket-expanded"));
-    });
-
-    if (!document.querySelector("[data-settings-workspace]")) expandFeedbackTicketFromHash();
-}
-
 function openFeedbackSupportSection() {
     const section = document.getElementById("feedbackSupportSection");
     const content = document.querySelector('[data-collapse-content="feedback-support"]');
@@ -68768,6 +68664,7 @@ function openStoreRequestFeedback(button) {
         const form = document.getElementById("feedbackForm");
 
         if (form) {
+            window.feedbackTickets?.newTicket();
             prefillStoreRequestFeedback(form);
         }
 
@@ -69937,7 +69834,6 @@ document.addEventListener("DOMContentLoaded", function () {
         ["initDeviceStatusFilters", initDeviceStatusFilters],
         ["initGuestCountdowns", initGuestCountdowns],
         ["bindGuestAuthChoices", bindGuestAuthChoices],
-        ["bindFeedbackTickets", bindFeedbackTickets],
         ["initPhoneCountryInputs", initPhoneCountryInputs],
         ["bindCurrentRecipeUrlSummaryToggles", bindCurrentRecipeUrlSummaryToggles],
         ["restoreCurrentRecipesAiInferredBadgeSetting", restoreCurrentRecipesAiInferredBadgeSetting],

@@ -203,6 +203,9 @@ def test_feedback_ticket_portal_renders_public_support_identity(monkeypatch, tmp
     assert "Admin Update" not in html
     assert "support@recipeshoppinglist.com" in html
     assert "admin@example.com" not in html
-    assert "Normal Priority" in html
-    assert "Reply to Support" in html
+    assert "Normal priority" in html
+    assert "We found the issue." in html
+    assert "A fix was shipped." in html
+    assert "Can you try it again?" in html
+    assert 'data-compose="reply"' not in html
     assert "Reopen Ticket" in html

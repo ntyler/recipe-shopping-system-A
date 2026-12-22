@@ -1,130 +1,28 @@
-{% import "includes/feedback_attachments.html" as attachments %}
-{% set feedback_body_id = "admin-feedback-body-" ~ feedback.feedback_id %}
-<article id="admin-feedback-{{ feedback.feedback_id }}"
-         class="feedback-ticket feedback-admin-ticket"
-         data-feedback-ticket>
-    <button type="button"
-            class="feedback-ticket-summary secondary"
-            data-feedback-ticket-toggle
-            aria-expanded="false"
-            aria-controls="{{ feedback_body_id }}"
-            onclick="return toggleFeedbackTicket(this)">
-        <span class="feedback-ticket-summary-main">
-            <span class="feedback-ticket-id">{{ feedback.display_feedback_id }}</span>
-            <span class="feedback-ticket-summary-subject">{{ feedback.subject }}</span>
-            <span class="feedback-ticket-meta">
-                <span>{{ feedback.feedback_type }}</span>
-                <span>{{ feedback.user.username or feedback.user.email or "Unknown user" }}</span>
-                {% if feedback.user.email and feedback.user.username and feedback.user.email != feedback.user.username %}
-                    <span>{{ feedback.user.email }}</span>
-                {% endif %}
-                <span>Last Updated {{ feedback.display_updated_at }}</span>
-            </span>
-        </span>
-        <span class="feedback-ticket-summary-side">
-            <span class="feedback-ticket-badges">
-                <span class="feedback-status">{{ feedback.status }}</span>
-                <span class="feedback-priority feedback-priority-{{ feedback.priority_key }}">{{ feedback.priority }} Priority</span>
-            </span>
-            <span class="feedback-ticket-chevron" aria-hidden="true"></span>
-        </span>
-    </button>
-
-    <div id="{{ feedback_body_id }}" class="feedback-ticket-body" data-feedback-ticket-body hidden>
-        <div class="feedback-admin-requester">
-            <strong>Requester</strong>
-            <span>{{ feedback.user.username or "Unknown user" }}</span>
-            <span>{{ feedback.user.email or "No email" }}</span>
-            <small>Submitted {{ feedback.display_created_at }}</small>
-        </div>
-
-        <div class="feedback-ticket-description">{{ feedback.description }}</div>
-        {{ attachments.collection(feedback.user_attachments, feedback.feedback_id) }}
-
-        {% if feedback.admin_notes %}
-            <div class="feedback-admin-update">
-                <strong>Support Update</strong>
-                <small>Internal actor remains available in audit/admin views.</small>
-                <span>{{ feedback.admin_notes }}</span>
-            </div>
-        {% endif %}
-
-        {% if feedback.resolution_notes %}
-            <div class="feedback-resolution">
-                <strong>Resolution Notes</strong>
-                <span>{{ feedback.resolution_notes }}</span>
-            </div>
-        {% endif %}
-
-        {{ attachments.collection(feedback.support_attachments, feedback.feedback_id, "Support attachments") }}
-
-        {% if feedback.comments %}
-            <section class="feedback-comments" aria-label="Ticket comments">
-                <strong>Comments</strong>
-                <ol class="feedback-comment-list">
-                    {% for comment in feedback.comments %}
-                        <li class="feedback-comment feedback-comment-{{ comment.authorType }}">
-                            <div>
-                                <strong>{{ comment.author_type_label }}</strong>
-                                <small>{{ comment.display_created_at }} by {{ comment.display_author }}</small>
-                            </div>
-                            <p>{{ comment.commentText }}</p>
-                            {{ attachments.collection(comment.attachments, feedback.feedback_id) }}
-                        </li>
-                    {% endfor %}
-                </ol>
-            </section>
-        {% endif %}
-
-        <div class="feedback-timeline-wrap">
-            <strong>Activity Timeline</strong>
-            <ol class="feedback-timeline">
-                {% for event in feedback.timeline %}
-                    <li>
-                        <strong>{{ event.event }}</strong>
-                        <small>
-                            {{ event.display_date }}
-                            {% if event.display_actor %} by {{ event.display_actor }}{% endif %}
-                        </small>
-                    </li>
-                {% endfor %}
-            </ol>
-        </div>
-
-        <form class="feedback-admin-form"
-              method="POST"
-              action="{{ url_for('feedback_bp.update_feedback_admin_route', feedback_id=feedback.feedback_id) }}"
-              enctype="multipart/form-data">
-            <label>
-                <span>Status</span>
-                <select name="status" required>
-                    {% for status in feedback_dashboard.feedback_statuses %}
-                        <option value="{{ status }}" {% if status == feedback.status %}selected{% endif %}>{{ status }}</option>
-                    {% endfor %}
-                </select>
-            </label>
-            <label>
-                <span>Priority</span>
-                <select name="priority" required>
-                    {% for priority in feedback_dashboard.feedback_priorities %}
-                        <option value="{{ priority }}" {% if priority == feedback.priority %}selected{% endif %}>{{ priority }}</option>
-                    {% endfor %}
-                </select>
-            </label>
-            <label>
-                <span>Support Update</span>
-                <textarea name="admin_notes">{{ feedback.admin_notes }}</textarea>
-            </label>
-            <label>
-                <span>Resolution Notes</span>
-                <textarea name="resolution_notes">{{ feedback.resolution_notes }}</textarea>
-            </label>
-            <label>
-                <span>Support Comment</span>
-                <textarea name="support_comment"></textarea>
-            </label>
-            {{ attachments.picker("admin_attachment") }}
-            <button type="submit" class="feedback-submit-btn">Update Feedback</button>
-        </form>
-    </div>
-</article>
+{# Loaded only by the authorized staff thread endpoint. #}
+<form class="desk-manage" method="post" data-manage action="{{ url_for('feedback_bp.update_feedback_admin_route', feedback_id=feedback.feedback_id) }}">
+    <input type="hidden" name="action" value="details">
+    <label>Status
+        <select name="status">
+            {% for value in statuses %}<option {% if value == feedback.status %}selected{% endif %}>{{ value }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>Priority
+        <select name="priority">
+            {% for value in priorities %}<option {% if value == feedback.priority %}selected{% endif %}>{{ value }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>Assigned to
+        <select name="assigned_to">
+            <option value="">Unassigned</option>
+            {% if feedback.assigned_to and feedback.assigned_to not in agents %}
+            <option value="{{ feedback.assigned_to }}" selected>Inactive representative</option>
+            {% endif %}
+            {% for uid, agent in agents.items() %}<option value="{{ uid }}" {% if feedback.assigned_to == uid %}selected{% endif %}>{{ agent }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>Resolution note <span class="desk-sub">Visible to customer</span>
+        <textarea name="resolution_notes" rows="2" placeholder="Describe the fix"></textarea>
+    </label>
+    <div class="desk-error" role="alert"></div>
+    <button type="submit" class="desk-secondary">Save changes</button>
+</form>

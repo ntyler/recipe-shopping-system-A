@@ -874,62 +874,24 @@ def test_feedback_support_follows_account_and_closes_to_profile():
     assert ".feedback-support-card .user-push-panel-close:hover" in css
 
 
-def test_feedback_support_tickets_are_compact_collapsible_portal_rows():
-    support_template = (ROOT / "PushShoppingList/templates/sections/feedback_support.html").read_text(encoding="utf-8")
-    ticket_template = (ROOT / "PushShoppingList/templates/sections/feedback_ticket.html").read_text(encoding="utf-8")
-    admin_ticket_template = (ROOT / "PushShoppingList/templates/sections/feedback_admin_ticket.html").read_text(encoding="utf-8")
-    css = (ROOT / "PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
-    script = (ROOT / "PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
-
-    attachment_template = (ROOT / "PushShoppingList/templates/includes/feedback_attachments.html").read_text(encoding="utf-8")
-    assert "feedback-form-attachments-heading" in attachment_template
-    assert "Attachments" in attachment_template
-    for template in (support_template, ticket_template, admin_ticket_template):
-        assert "attachments.picker(" in template
-    assert "Collapse All Feedback" in support_template
-    assert "adminFeedbackTitle" in support_template
-    assert "feedback-admin-count" in support_template
-    assert "collapseAllFeedbackTickets(this)" in support_template
-    assert "data-feedback-ticket" in ticket_template
-    assert "data-feedback-ticket-toggle" in ticket_template
-    assert 'aria-expanded="false"' in ticket_template
-    assert "data-feedback-ticket-body hidden" in ticket_template
-    assert "feedback-ticket-badges" in ticket_template
-    assert "Last Updated {{ feedback.display_updated_at }}" in ticket_template
-    assert "Support Team" in ticket_template
-    assert "{{ feedback.support_public_email }}" in ticket_template
-    assert "feedback.user_attachments" in ticket_template
-    assert "file.display_label" in attachment_template
-    assert "<strong>{{ event.event }}</strong>" in ticket_template
-    assert "<strong>{{ event.event }}</strong>" in admin_ticket_template
-    assert "data-feedback-ticket" in admin_ticket_template
-    assert "data-feedback-ticket-toggle" in admin_ticket_template
-    assert 'aria-expanded="false"' in admin_ticket_template
-    assert "data-feedback-ticket-body hidden" in admin_ticket_template
-    assert "feedback-ticket-summary" in admin_ticket_template
-    assert "feedback-ticket-badges" in admin_ticket_template
-    assert "Last Updated {{ feedback.display_updated_at }}" in admin_ticket_template
-    assert "feedback-admin-requester" in admin_ticket_template
-    assert "feedback.user_attachments" in admin_ticket_template
-    assert "feedback.support_attachments" in admin_ticket_template
-    assert "feedback-ticket-top" not in admin_ticket_template
-    assert ".feedback-ticket-summary" in css
-    assert ".feedback-ticket-badges" in css
-    assert ".feedback-ticket-body[hidden]" in css
-    assert ".feedback-form-attachments-heading" in css
-    assert ".feedback-section-actions" in css
-    assert ".feedback-collapse-all-btn" in css
-    assert ".feedback-attachments" in css
-    assert ".feedback-admin-requester" in css
-    assert ".feedback-timeline::before" in css
-    assert "function toggleFeedbackTicket(toggle)" in script
-    assert "function collapseAllFeedbackTickets(button)" in script
-    assert "function bindFeedbackTickets()" in script
-    assert 'window.matchMedia("(max-width: 650px)")' in script
-    assert "closeSiblingFeedbackTickets(ticket)" in script
-    assert "expandFeedbackTicketFromHash()" in script
-    assert "bindFeedbackTickets();" in script
-    assert "bindAccountMenuDropdowns();" in script
+def test_feedback_tickets_use_on_demand_role_specific_threads():
+    root = ROOT / "PushShoppingList"
+    support = (root / "templates/sections/feedback_support.html").read_text(encoding="utf-8")
+    ticket = (root / "templates/sections/feedback_ticket.html").read_text(encoding="utf-8")
+    admin = (root / "templates/sections/feedback_admin_ticket.html").read_text(encoding="utf-8")
+    row = (root / "templates/sections/feedback_row.html").read_text(encoding="utf-8")
+    script = (root / "static/js/feedback-tickets.js").read_text(encoding="utf-8")
+    for tab in ("mine", "new", "admin"):
+        assert f'data-desk-tab="{tab}"' in support
+    assert "feedback_row.html" in support and "feedback_ticket.html" not in support
+    assert "data-feedback-ticket" in row and "desk-unread" in row
+    assert "attachments.picker(" in ticket and "attachments.collection(msg.files" in ticket
+    assert "attachments.picker(" in support
+    assert "feedback.messages" in ticket and "Activity history" in ticket
+    assert "Back to Tickets" in ticket and "Ticket details" in ticket
+    assert 'data-mode="note"' in ticket and 'data-mode="reply"' in ticket
+    assert 'name="assigned_to"' in admin and 'name="resolution_notes"' in admin
+    assert "/thread?view=" in script and "location.reload" not in script
 
 
 def test_push_notifications_panel_uses_divider_without_outer_border():

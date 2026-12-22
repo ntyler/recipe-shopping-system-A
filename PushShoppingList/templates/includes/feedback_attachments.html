@@ -1,7 +1,7 @@
 {% from "includes/app_shell_macros.html" import svg_icon %}
 
-{% macro picker(field="attachment") %}
-<div class="feedback-files feedback-form-wide" data-file-picker role="group" aria-label="Attachments">
+{% macro picker(field="attachment", compact=false) %}
+<div class="feedback-files feedback-form-wide{% if compact %} desk-compact{% endif %}" data-file-picker role="group" aria-label="Attachments">
     <div class="feedback-files-heading">
         <span class="feedback-form-attachments-heading">Attachments <span>(optional)</span></span>
         <span data-count role="status" aria-live="polite"></span>
@@ -11,13 +11,13 @@
     <div class="feedback-drop" hidden>
         <button class="feedback-browse" type="button" data-browse>
             {{ svg_icon("cloud-upload") }}
-            <span><span class="feedback-desktop">Drop files here or </span><strong data-choose>Browse files</strong></span>
+            <span>{% if not compact %}<span class="feedback-desktop">Drop files here or </span>{% endif %}<strong data-choose>{{ "Attach files" if compact else "Browse files" }}</strong></span>
             <span class="feedback-desktop feedback-paste">You can also paste screenshots</span>
         </button>
         <div class="feedback-mobile">
             <input type="file" accept="image/*" multiple data-photos hidden>
             <input type="file" accept="image/*" capture="environment" data-camera hidden>
-            <button type="button" data-pick="photos">{{ svg_icon("image-copy") }} Photos</button>
+            <button type="button" data-pick="photos">{{ svg_icon("image-copy") }} {{ "Add images" if compact else "Photos" }}</button>
             <button type="button" data-pick="camera">{{ svg_icon("camera") }} Camera</button>
         </div>
     </div>
@@ -54,6 +54,9 @@
         <small>{% if file %}{{ file.size | filesizeformat(true) if file.size else file.display_label }}{% endif %}</small>
     </span>
     {% if file %}
+    {% if file.extension in ("TXT","CSV","MD","PDF") %}
+    <a href="{{ url }}?preview=document" target="_blank" rel="noopener noreferrer" aria-label="Preview {{ file.original_name }}" title="Preview in a new tab">{{ svg_icon("eye") }}</a>
+    {% endif %}
     <a href="{{ url }}" download aria-label="Download {{ file.original_name }}" title="Download {{ file.original_name }}">{{ svg_icon("download") }}</a>
     {% else %}
     <button type="button" data-remove>{{ svg_icon("x") }}</button>

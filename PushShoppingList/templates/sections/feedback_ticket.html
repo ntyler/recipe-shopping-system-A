@@ -1,119 +1,115 @@
 {% import "includes/feedback_attachments.html" as attachments %}
-{% set feedback_body_id = "feedback-body-" ~ feedback.feedback_id %}
-<article id="feedback-{{ feedback.feedback_id }}"
-         class="feedback-ticket{% if feedback.unread_notifications_count %} has-unread{% endif %}"
-         data-feedback-ticket>
-    <button type="button"
-            class="feedback-ticket-summary secondary"
-            data-feedback-ticket-toggle
-            aria-expanded="false"
-            aria-controls="{{ feedback_body_id }}"
-            onclick="return toggleFeedbackTicket(this)">
-        <span class="feedback-ticket-summary-main">
-            <span class="feedback-ticket-id">{{ feedback.display_feedback_id }}</span>
-            <span class="feedback-ticket-summary-subject">{{ feedback.subject }}</span>
-            <span class="feedback-ticket-meta">
-                <span>{{ feedback.feedback_type }}</span>
-                <span>Last Updated {{ feedback.display_updated_at }}</span>
-            </span>
+{% from "includes/app_shell_macros.html" import svg_icon %}
+{% set staff = feedback.staff %}
+{% set ticket = feedback.feedback_id %}
+{% set open = feedback.status != 'Closed' %}
+{% set can_reply = open and (staff or not feedback.can_reopen) %}
+
+{% macro composer(private=false) %}
+<form class="desk-compose" method="post" data-compose="{{ 'note' if private else 'reply' }}"
+      action="{{ url_for('feedback_bp.update_feedback_admin_route' if staff else 'feedback_bp.add_feedback_comment_route', feedback_id=ticket) }}"
+      enctype="multipart/form-data" {% if private and can_reply %}hidden{% endif %}>
+    {% if staff %}<input type="hidden" name="action" value="{{ 'note' if private else 'reply' }}">{% endif %}
+    {% if private %}<strong>{{ svg_icon("lock") }} Only administrators can see this note and its files.</strong>{% endif %}
+    <textarea rows="2" name="{{ 'support_comment' if staff else 'commentText' }}"
+              aria-label="{{ 'Internal note' if private else 'Reply to customer' if staff else 'Reply to Support' }}"
+              placeholder="{{ 'Write an internal note…' if private else 'Write a reply…' }}"></textarea>
+    <div class="desk-tools">
+        {{ attachments.picker('admin_attachment' if staff else 'attachment', compact=true) }}
+        <button class="desk-primary" type="submit">{{ "Save note" if private else "Send Reply" }}</button>
+    </div>
+</form>
+{% endmacro %}
+
+<article class="desk-ticket" id="{{ 'admin-' if staff }}feedback-{{ ticket }}" data-ticket="{{ ticket }}"
+         data-view="{{ 'admin' if staff else 'mine' }}" data-through="{{ feedback.cursor if feedback.unread_notifications_count else '' }}">
+    <header class="desk-heading">
+        <button type="button" data-back>{{ svg_icon("chevron-right") }} Back to Tickets</button>
+        <span class="desk-reference">{{ feedback.display_feedback_id }}</span>
+        <span class="desk-tags">
+            <span class="desk-badge" data-status="{{ feedback.status }}">{{ feedback.status }}</span>
+            <span class="desk-priority" data-priority="{{ feedback.priority }}">{{ feedback.priority }} priority</span>
         </span>
-        <span class="feedback-ticket-summary-side">
-            <span class="feedback-ticket-badges">
-                {% if feedback.unread_notifications_count %}
-                    <span class="feedback-unread-badge">Unread</span>
+        <h4 tabindex="-1">{{ feedback.subject }}</h4>
+        <div class="desk-sub">{{ feedback.feedback_type }} · Submitted by {{ feedback.requester }}<span class="desk-extra"> · Created {{ feedback.display_created_at }}{% if feedback.assigned_name %} · Assigned to {{ feedback.assigned_name }}{% endif %}</span> · Updated {{ feedback.display_updated_at }}</div>
+    </header>
+    <div class="desk-layout">
+        <details class="desk-details">
+            <summary>Ticket details {{ svg_icon("chevron-down") }}</summary>
+            <dl>
+                <dt>Ticket ID</dt><dd>{{ feedback.display_feedback_id }}</dd>
+                <dt>Category</dt><dd>{{ feedback.feedback_type }}</dd>
+                <dt>Submitted by</dt><dd>{{ feedback.requester }}{% if staff and feedback.user.email != feedback.requester %}<br>{{ feedback.user.email }}{% endif %}</dd>
+                {% if not staff %}
+                <dt>Status</dt><dd>{{ feedback.status }}</dd>
+                <dt>Priority</dt><dd>{{ feedback.priority }}</dd>
+                <dt>Assigned to</dt><dd>{{ feedback.assigned_name or 'Unassigned' }}</dd>
                 {% endif %}
-                <span class="feedback-status">{{ feedback.status }}</span>
-                <span class="feedback-priority feedback-priority-{{ feedback.priority_key }}">{{ feedback.priority }} Priority</span>
-            </span>
-            <span class="feedback-ticket-chevron" aria-hidden="true"></span>
-        </span>
-    </button>
-
-    <div id="{{ feedback_body_id }}" class="feedback-ticket-body" data-feedback-ticket-body hidden>
-        <div class="feedback-ticket-description">{{ feedback.description }}</div>
-        {{ attachments.collection(feedback.user_attachments, feedback.feedback_id) }}
-
-        {% if feedback.latest_notification_message %}
-            <div class="feedback-notification-update">
-                <strong>Notification</strong>
-                <span>{{ feedback.latest_notification_message }}</span>
-                {% if feedback.latest_notification_at %}
-                    <small>{{ feedback.latest_notification_at }}</small>
-                {% endif %}
-            </div>
-        {% endif %}
-
-        {% if feedback.admin_notes %}
-            <div class="feedback-admin-update">
-                <strong>Support Team</strong>
-                <small>{{ feedback.support_public_email }}</small>
-                <span>{{ feedback.admin_notes }}</span>
-            </div>
-        {% endif %}
-
-        {% if feedback.resolution_notes %}
-            <div class="feedback-resolution">
-                <strong>Resolution Notes</strong>
-                <span>{{ feedback.resolution_notes }}</span>
-            </div>
-        {% endif %}
-
-        {{ attachments.collection(feedback.support_attachments, feedback.feedback_id, "Support attachments") }}
-
-        {% if feedback.comments %}
-            <section class="feedback-comments" aria-label="Ticket comments">
-                <strong>Comments</strong>
-                <ol class="feedback-comment-list">
-                    {% for comment in feedback.comments %}
-                        <li class="feedback-comment feedback-comment-{{ comment.authorType }}">
-                            <div>
-                                <strong>{{ comment.author_type_label }}</strong>
-                                <small>{{ comment.display_created_at }} by {{ comment.display_author }}</small>
-                            </div>
-                            <p>{{ comment.commentText }}</p>
-                            {{ attachments.collection(comment.attachments, feedback.feedback_id) }}
-                        </li>
+                <dt>Created</dt><dd>{{ feedback.display_created_at }}</dd>
+                <dt>Updated</dt><dd>{{ feedback.display_updated_at }}</dd>
+            </dl>
+            {% if staff %}{% include "sections/feedback_admin_ticket.html" %}{% endif %}
+            <details class="desk-fold">
+                <summary>All attachments ({{ feedback.all_files | length }})</summary>
+                {% for msg in feedback.messages %}
+                    {% for file in msg.files %}
+                    <button type="button" data-jump="{{ msg.id }}">{{ svg_icon("image" if file.is_image else "document") }}
+                        <span>{{ file.original_name }}<small>{{ "Internal note" if msg.kind == "note" else msg.name }} · {{ msg.date }}</small></span>
+                    </button>
                     {% endfor %}
-                </ol>
-            </section>
-        {% endif %}
-
-        <div class="feedback-timeline-wrap">
-            <strong>Activity Timeline</strong>
-            <ol class="feedback-timeline">
-                {% for event in feedback.timeline %}
-                    <li>
-                        <strong>{{ event.event }}</strong>
-                        <small>
-                            {{ event.display_date }}
-                            {% if event.display_actor %} by {{ event.display_actor }}{% endif %}
-                        </small>
-                    </li>
                 {% endfor %}
-            </ol>
+            </details>
+            <details class="desk-fold">
+                <summary>Activity history</summary>
+                {% for event in feedback.timeline | reverse %}
+                <div><strong>{{ event.event }}</strong><small>{{ event.display_date }} · {{ event.display_actor }}</small></div>
+                {% endfor %}
+            </details>
+            <a class="desk-email" href="mailto:{{ feedback.support_public_email }}">{{ feedback.support_public_email }}</a>
+        </details>
+        <div class="desk-main">
+            <div class="desk-log" role="region" tabindex="0" aria-label="Conversation">
+                {% for msg in feedback.messages %}
+                    {% if msg.unread %}<div class="desk-divider desk-new" data-unread>New updates</div>{% endif %}
+                    {% if msg.kind == "status" %}
+                    <div class="desk-divider" title="{{ msg.date }}">Status changed to {{ msg.body }}</div>
+                    {% else %}
+                    <section class="desk-message" data-role="{{ msg.role }}" data-kind="{{ msg.kind }}" data-message="{{ msg.id }}" tabindex="-1">
+                        <div class="desk-author">
+                            <span class="desk-avatar">{{ svg_icon("shield-check") if msg.role == 'support' else msg.name[:1] | upper }}</span>
+                            <strong>{{ msg.name }}</strong>
+                            <span class="desk-role">{{ 'Support Team' if msg.role == 'support' else 'Customer' }}</span>
+                            <time datetime="{{ msg.when }}">{{ msg.date }}</time>
+                        </div>
+                        <div class="desk-bubble">
+                            {% if msg.kind == 'note' %}<strong>{{ svg_icon("lock") }} Internal note · Admins only</strong>{% endif %}
+                            {% if msg.kind == 'resolution' %}<strong>{{ svg_icon("check") }} Resolution</strong>{% endif %}
+                            {% if msg.body %}<div class="desk-text">{{ msg.body }}</div>{% endif %}
+                            {{ attachments.collection(msg.files, ticket) }}
+                        </div>
+                    </section>
+                    {% endif %}
+                {% endfor %}
+            </div>
+            {% if feedback.status == "Closed" or (feedback.can_reopen and not staff) %}
+            <div class="desk-ended">
+                <strong>{{ 'This ticket is resolved.' if feedback.can_reopen else 'This ticket is closed.' }}</strong>
+                {% if feedback.can_reopen %}
+                <form method="post" data-manage action="{{ url_for('feedback_bp.reopen_feedback_route', feedback_id=ticket) }}">
+                    <div class="desk-error" role="alert"></div>
+                    <button class="desk-secondary" type="submit">Reopen Ticket</button>
+                </form>
+                {% endif %}
+            </div>
+            {% endif %}
+            {% if staff and can_reply %}
+            <div class="desk-modes" aria-label="Message visibility" role="group">
+                <button data-mode="reply" aria-pressed="true" type="button">{{ svg_icon("message") }} Public reply</button>
+                <button data-mode="note" aria-pressed="false" type="button">{{ svg_icon("lock") }} Internal note</button>
+            </div>
+            {% endif %}
+            {% if can_reply %}{{ composer() }}{% endif %}
+            {% if staff %}{{ composer(true) }}{% endif %}
         </div>
-
-        <form class="feedback-comment-form" enctype="multipart/form-data"
-              method="POST"
-              action="{{ url_for('feedback_bp.add_feedback_comment_route', feedback_id=feedback.feedback_id) }}">
-            <label>
-                <span>Add Comment</span>
-                <textarea name="commentText" required></textarea>
-            </label>
-            {{ attachments.picker() }}
-            <button type="submit" class="feedback-submit-btn">Reply to Support</button>
-        </form>
-
-        {% if feedback.can_reopen %}
-            <form method="POST" action="{{ url_for('feedback_bp.reopen_feedback_route', feedback_id=feedback.feedback_id) }}">
-                <button type="submit" class="feedback-secondary-btn secondary">Reopen Ticket</button>
-            </form>
-        {% endif %}
-
-        {% if feedback.unread_notifications_count %}
-            <form method="POST" action="{{ url_for('feedback_bp.mark_feedback_read_route', feedback_id=feedback.feedback_id) }}">
-                <button type="submit" class="feedback-secondary-btn secondary">Mark updates read</button>
-            </form>
-        {% endif %}
     </div>
 </article>

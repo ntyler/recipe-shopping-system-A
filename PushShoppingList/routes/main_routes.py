@@ -366,7 +366,7 @@ def shared_page_context(active_public_user=None):
 
     return {
         "message": "",
-        "feedback_dashboard": feedback_dashboard_for_user(active_public_user),
+        "feedback_dashboard": feedback_dashboard_for_user(active_public_user, summary_only=True),
         "openai_usage_dashboard": openai_usage_dashboard,
         "chatgpt_models_dashboard": chatgpt_models_dashboard,
         "model_panel_css_version": static_asset_version("css/model-health.css"),
@@ -1066,6 +1066,8 @@ def shell_context(active_public_user=None):
         "pantry_js_version": static_asset_version("js/pantry-workspace.js"),
         "settings_css_version": static_asset_version("css/settings-workspace.css"),
         "settings_js_version": static_asset_version("js/settings-workspace.js"),
+        "tickets_js_version": static_asset_version("js/feedback-tickets.js"),
+        "tickets_css_version": static_asset_version("css/feedback-tickets.css"),
         "feedback_js_version": static_asset_version("js/feedback-attachments.js"),
         "feedback_css_version": static_asset_version("css/feedback-attachments.css"),
         "home_address_css_version": static_asset_version("css/home-address.css"),

@@ -1,4 +1,5 @@
 {% import "includes/feedback_attachments.html" as attachments %}
+{% from "includes/app_shell_macros.html" import svg_icon %}
 {% set feedback_support_account_panel = feedback_support_account_panel|default(false) %}
 {% if feedback_support_account_panel %}
 <section id="feedbackSupportSection"
@@ -57,14 +58,61 @@
         </div>
     {% endif %}
 
-    {% if current_user %}
+    {% if current_user and feedback_dashboard.unavailable %}
+        <p role="alert">Tickets are temporarily unavailable. Please try again later.</p>
+    {% elif current_user %}
         {{ attachments.viewer(feedback_dashboard.attachment_formats) }}
-        <form id="feedbackForm"
+        {% set staff = feedback_dashboard.is_admin and current_user.is_admin and not is_guest_demo %}
+        <div data-ticket-workspace>
+            <nav class="desk-nav" aria-label="Support tickets">
+                <button type="button" data-desk-tab="mine" aria-pressed="true">My Tickets <span>{{ feedback_dashboard.my_feedback | length }}</span></button>
+                {% if staff %}
+                <button type="button" data-desk-tab="admin" aria-pressed="false">Admin Ticket Queue <span>{{ feedback_dashboard.admin_feedback | length }}</span></button>
+                {% endif %}
+                <button type="button" class="desk-primary" data-desk-tab="new" aria-pressed="false">{{ svg_icon("plus") }} Submit Ticket</button>
+            </nav>
+            <div class="desk-alert" role="alert" hidden></div>
+            <div data-desk-thread hidden></div>
+            {% for view, rows in [("mine", feedback_dashboard.my_feedback), ("admin", feedback_dashboard.admin_feedback)] %}
+            {% if view == "mine" or staff %}
+            <section data-desk-list="{{ view }}" aria-label="{{ 'Admin ticket queue' if view == 'admin' else 'My tickets' }}" {% if view == "admin" %}hidden{% endif %}>
+                <div class="desk-filters">
+                    <label class="desk-search">Search
+                        <input type="search" placeholder="Search tickets" data-filter="search">
+                    </label>
+                    <button type="button" data-filter-toggle aria-expanded="false">{{ svg_icon("filter") }} Filters</button>
+                    {% for key, label, options in [("status","Status",feedback_dashboard.feedback_statuses), ("priority","Priority",feedback_dashboard.feedback_priorities), ("category","Category",feedback_dashboard.feedback_types)] %}
+                    <label>{{ label }}
+                        <select data-filter="{{ key }}"><option value="">All</option>
+                            {% for option in options %}<option>{{ option }}</option>{% endfor %}
+                        </select>
+                    </label>
+                    {% endfor %}
+                    {% if view == "admin" %}
+                    <label>Assigned to
+                        <select data-filter="agent"><option value="">Everyone</option><option value="none">Unassigned</option>
+                            {% for uid, agent in feedback_dashboard.agents.items() %}<option value="{{ uid }}">{{ agent }}</option>{% endfor %}
+                        </select>
+                    </label>
+                    {% endif %}
+                    <label>Last updated
+                        <select data-filter="sort"><option value="desc">Newest first</option><option value="asc">Oldest first</option></select>
+                    </label>
+                </div>
+                <div class="desk-counts"><span data-result-count role="status"></span><button type="button" data-reset hidden>Clear filters</button></div>
+                <div class="desk-rows">
+                    {% for feedback in rows %}{% include "sections/feedback_row.html" %}{% endfor %}
+                </div>
+                <div class="feedback-empty" {% if rows %}hidden{% endif %}>No tickets yet. Submit a ticket to start a conversation.</div>
+            </section>
+            {% endif %}
+            {% endfor %}
+        <form id="feedbackForm" hidden
               class="feedback-form"
               method="POST"
               action="{{ url_for('feedback_bp.submit_feedback_route') }}"
               enctype="multipart/form-data" aria-labelledby="feedbackFormTitle">
-            <h4 id="feedbackFormTitle">Submit Feedback</h4>
+            <h4 id="feedbackFormTitle">Submit Ticket</h4>
             <div class="feedback-form-grid">
                 <label>
                     <span>Feedback Type</span>
@@ -86,76 +134,16 @@
             </div>
             <div class="feedback-submit-row">
                 <a href="mailto:support@recipeshoppinglist.com">support@recipeshoppinglist.com</a>
-                <button type="submit" class="feedback-submit-btn">Submit Feedback</button>
+                <button type="submit" class="feedback-submit-btn">Submit Ticket</button>
             </div>
         </form>
+        </div>
     {% else %}
         <div class="feedback-sign-in-panel" tabindex="-1">
             Sign in before submitting feedback so each request, status change, and admin response stays tied to your account.
         </div>
     {% endif %}
 
-    <section class="my-feedback-section" aria-labelledby="myFeedbackTitle">
-        <div class="feedback-section-heading-row">
-            <h4 id="myFeedbackTitle">My Feedback</h4>
-            <div class="feedback-section-actions">
-                {% if feedback_dashboard.unread_count %}
-                    <span class="feedback-unread-total">
-                        {{ feedback_dashboard.unread_count }} unread update{% if feedback_dashboard.unread_count != 1 %}s{% endif %}
-                    </span>
-                {% endif %}
-                {% if current_user and feedback_dashboard.my_feedback %}
-                    <button type="button"
-                            class="feedback-collapse-all-btn secondary"
-                            onclick="return collapseAllFeedbackTickets(this)">
-                        Collapse All Feedback
-                    </button>
-                {% endif %}
-            </div>
-        </div>
-
-        {% if current_user and feedback_dashboard.my_feedback %}
-            <div class="feedback-ticket-list">
-                {% for feedback in feedback_dashboard.my_feedback %}
-                    {% include "sections/feedback_ticket.html" %}
-                {% endfor %}
-            </div>
-        {% elif current_user %}
-            <div class="feedback-empty">No requests yet. Your feedback and replies from support will appear here.</div>
-        {% else %}
-            <div class="feedback-empty">Sign in to view feedback submitted from your account.</div>
-        {% endif %}
-    </section>
-
-    {% if feedback_dashboard.is_admin and current_user and current_user.is_admin and not is_guest_demo %}
-        <section class="admin-feedback-section" aria-labelledby="adminFeedbackTitle">
-            <div class="feedback-section-heading-row">
-                <h4 id="adminFeedbackTitle">Admin Feedback Queue</h4>
-                <div class="feedback-section-actions">
-                    <span class="feedback-admin-count">
-                        {{ feedback_dashboard.admin_feedback | length }} request{% if (feedback_dashboard.admin_feedback | length) != 1 %}s{% endif %}
-                    </span>
-                    {% if feedback_dashboard.admin_feedback %}
-                        <button type="button"
-                                class="feedback-collapse-all-btn secondary"
-                                onclick="return collapseAllFeedbackTickets(this)">
-                            Collapse All Feedback
-                        </button>
-                    {% endif %}
-                </div>
-            </div>
-
-            {% if feedback_dashboard.admin_feedback %}
-                <div class="feedback-ticket-list feedback-admin-list">
-                    {% for feedback in feedback_dashboard.admin_feedback %}
-                        {% include "sections/feedback_admin_ticket.html" %}
-                    {% endfor %}
-                </div>
-            {% else %}
-                <div class="feedback-empty">No feedback has been submitted.</div>
-            {% endif %}
-        </section>
-    {% endif %}
     {% if not current_user or not feedback_support_account_panel %}
     <footer class="feedback-support-footer">
         <strong>Need additional help?</strong>

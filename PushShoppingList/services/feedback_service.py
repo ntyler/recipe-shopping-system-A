@@ -3,12 +3,13 @@ import os
 import re
 import uuid
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
 from threading import RLock
 
 from PushShoppingList.services import feedback_attachments as uploads
+from PushShoppingList.services import user_account_service as accounts
 from PushShoppingList.services.user_account_service import SUPPORT_EMAIL
 from PushShoppingList.services.user_account_service import get_public_support_identity
 from PushShoppingList.services.user_account_service import is_admin_user
@@ -28,17 +29,15 @@ FEEDBACK_TYPES = [
     "General Feedback",
 ]
 FEEDBACK_STATUSES = [
-    "Submitted",
-    "Acknowledged",
-    "Investigating",
-    "Waiting on User",
-    "Resolved",
-    "Closed",
+    "Submitted", "In Progress", "Awaiting Customer", "Awaiting Support",
+    "Resolved", "Closed", "Reopened",
 ]
 LEGACY_STATUS_MAP = {
-    "Under Review": "Acknowledged",
-    "Planned": "Investigating",
-    "In Progress": "Investigating",
+    "Under Review": "In Progress",
+    "Planned": "In Progress",
+    "Acknowledged": "In Progress",
+    "Investigating": "In Progress",
+    "Waiting on User": "Awaiting Customer",
     "Declined": "Closed",
 }
 FEEDBACK_PRIORITIES = [
@@ -48,6 +47,8 @@ FEEDBACK_PRIORITIES = [
     "Critical",
 ]
 TIMELINE_EVENTS = [
+    "Priority Changed",
+    "Assignment Changed",
     "Submitted",
     "Acknowledged",
     "Investigating",
@@ -71,17 +72,28 @@ def serialize_update(fn):
 
 
 def now_iso():
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    return datetime.utcnow().isoformat(timespec="microseconds") + "Z"
+
+
+class FeedbackUnavailable(Exception):
+    """An existing ticket file could not be read safely."""
 
 
 def load_feedback_payload():
     def legacy_loader():
-        if not FEEDBACK_FILE.exists():
-            return {"feedback": []}
+        # Windows cannot replace a JSON file while a thumbnail or thread
+        # request has it open. Share the writer lock for just the file read.
         try:
-            return json.loads(FEEDBACK_FILE.read_text(encoding="utf-8"))
-        except Exception:
+            with _write_lock:
+                raw = FEEDBACK_FILE.read_text(encoding="utf-8")
+            payload = json.loads(raw)
+        except FileNotFoundError:
             return {"feedback": []}
+        except (OSError, ValueError) as exc:
+            raise FeedbackUnavailable from exc
+        if not isinstance(payload, dict) or not isinstance(payload.get("feedback"), list):
+            raise FeedbackUnavailable
+        return payload
 
     payload = durable_runtime.load_json_document(
         legacy_loader,
@@ -129,12 +141,25 @@ def save_feedback_payload(payload):
 def normalize_feedback_record(item):
     timestamp = str(item.get("created_at") or now_iso())
     status = clean_status(item.get("status")) or "Submitted"
+    updated = str(item.get("updated_at") or timestamp)
+    timeline = normalize_timeline(item.get("timeline"), status, timestamp)
+
+    def legacy_time(field, event):
+        return str(item.get(field) or next(
+            (row["timestamp"] for row in reversed(timeline) if row["event"] == event), updated
+        ))
     priority = clean_priority(item.get("priority")) or "Normal"
     return {
         "feedback_id": str(item.get("feedback_id") or "").strip(),
         "user": normalize_feedback_user(item.get("user")),
         "created_at": timestamp,
-        "updated_at": str(item.get("updated_at") or timestamp),
+        "updated_at": updated,
+        "staff_updated_at": str(item.get("staff_updated_at") or updated),
+        "assigned_to": str(item.get("assigned_to") or ""),
+        "assigned_name": str(item.get("assigned_name") or ""),
+        "staff_read": dict(item.get("staff_read") or {}),
+        "support_at": legacy_time("support_at", "Support Update Added"),
+        "resolution_at": legacy_time("resolution_at", "Resolution Notes Added"),
         "feedback_type": clean_feedback_type(item.get("feedback_type")) or "General Feedback",
         "subject": str(item.get("subject") or "").strip(),
         "description": str(item.get("description") or "").strip(),
@@ -144,9 +169,9 @@ def normalize_feedback_record(item):
         "admin_notes": str(item.get("admin_notes") or "").strip(),
         "resolution_notes": str(item.get("resolution_notes") or "").strip(),
         "admin_attachments": normalize_attachments(item.get("admin_attachments")),
-        "timeline": normalize_timeline(item.get("timeline"), status, timestamp),
-        "notifications": normalize_notifications(item.get("notifications")),
-        "comments": normalize_comments(item.get("comments")),
+        "timeline": timeline,
+        "notifications": normalize_notifications(item.get("notifications"), item["feedback_id"], updated),
+        "comments": normalize_comments(item.get("comments"), item["feedback_id"], updated),
     }
 
 
@@ -155,6 +180,7 @@ def normalize_feedback_user(user):
     return {
         "user_id": str(user.get("user_id") or "").strip(),
         "username": str(user.get("username") or "").strip(),
+        "display_name": str(user.get("display_name") or user.get("username") or user.get("email") or "Customer").strip(),
         "email": str(user.get("email") or "").strip(),
     }
 
@@ -232,7 +258,7 @@ def normalize_timeline(timeline, status, timestamp):
     return normalized
 
 
-def normalize_comments(comments):
+def normalize_comments(comments, ticket_id="", fallback=""):
     normalized = []
 
     for comment in comments if isinstance(comments, list) else []:
@@ -240,7 +266,8 @@ def normalize_comments(comments):
             continue
 
         comment_text = str(comment.get("commentText") or comment.get("text") or "").strip()
-        if not comment_text:
+        files = normalize_attachments(comment.get("attachments"))
+        if not comment_text and not files:
             continue
 
         author_type = clean_author_type(comment.get("authorType")) or "user"
@@ -257,55 +284,68 @@ def normalize_comments(comments):
         else:
             author_public_email = author_public_email or author_email
 
+        internal = comment.get("visibility") == "internal" or comment.get("kind") == "note"
         normalized.append({
-            "commentId": str(comment.get("commentId") or comment.get("comment_id") or uuid.uuid4().hex),
+            "commentId": str(comment.get("commentId") or comment.get("comment_id") or
+                             uuid.uuid5(uuid.NAMESPACE_URL, f"{ticket_id}/comment/{len(normalized)}").hex),
+            "ticketId": ticket_id,
+            "kind": "note" if internal else "resolution" if comment.get("kind") == "resolution" else "reply",
+            "visibility": "internal" if internal else "public",
+            "authorName": str(comment.get("authorName") or ""),
             "commentText": comment_text,
-            "attachments": normalize_attachments(comment.get("attachments")),
+            "attachments": files,
             "authorUid": str(comment.get("authorUid") or comment.get("author_uid") or "").strip(),
             "authorEmail": author_email,
             "authorPrivateEmail": author_private_email,
             "authorPublicEmail": author_public_email,
             "authorType": author_type,
-            "createdAt": str(comment.get("createdAt") or comment.get("created_at") or now_iso()),
+            "createdAt": str(comment.get("createdAt") or comment.get("created_at") or fallback or now_iso()),
         })
 
-    return sorted(normalized, key=lambda item: item.get("createdAt") or "")
+    return sorted(normalized, key=lambda item: parse_iso_datetime(item.get("createdAt")) or datetime.min)
 
 
-def normalize_notifications(notifications):
+def normalize_notifications(notifications, ticket_id="", fallback=""):
     normalized = []
 
     for notification in notifications if isinstance(notifications, list) else []:
         if not isinstance(notification, dict):
             continue
         normalized.append({
-            "notification_id": str(notification.get("notification_id") or uuid.uuid4().hex),
+            "notification_id": str(notification.get("notification_id") or
+                                   uuid.uuid5(uuid.NAMESPACE_URL, f"{ticket_id}/notice/{len(normalized)}").hex),
             "user_id": str(notification.get("user_id") or "").strip(),
             "message": str(notification.get("message") or "").strip(),
-            "created_at": str(notification.get("created_at") or now_iso()),
+            "created_at": str(notification.get("created_at") or fallback or now_iso()),
             "read_at": str(notification.get("read_at") or "").strip(),
         })
 
     return normalized
 
 
-def feedback_dashboard_for_user(user):
-    payload = load_feedback_payload()
+def feedback_dashboard_for_user(user, *, summary_only=False):
+    try:
+        payload = load_feedback_payload()
+    except FeedbackUnavailable:
+        # Keep the rest of the app usable without offering a blank ticket store.
+        return {"unavailable": True, "my_feedback": [], "admin_feedback": [], "unread_count": 0}
     user = user if isinstance(user, dict) else None
     is_admin = is_feedback_admin(user)
     user_id = str((user or {}).get("user_id") or "")
+    project = ticket_summary if summary_only else feedback_view
     my_feedback = [
-        feedback_view(item, user)
+        project(item, user)
         for item in payload["feedback"]
         if user_id and item.get("user", {}).get("user_id") == user_id
     ]
     admin_feedback = [
-        feedback_view(item, user, include_user=True)
+        project(item, user, include_user=True)
         for item in payload["feedback"]
     ] if is_admin else []
 
     return {
         "is_admin": is_admin,
+        "agents": support_agents() if is_admin else {},
         "feedback_types": list(FEEDBACK_TYPES),
         "attachment_formats": uploads.MIME_TYPES,
         "feedback_statuses": list(FEEDBACK_STATUSES),
@@ -316,51 +356,145 @@ def feedback_dashboard_for_user(user):
     }
 
 
-def feedback_view(item, current_user=None, include_user=False):
-    notifications = user_notifications_for_feedback(item, current_user)
-    last_notification = notifications[-1] if notifications else {}
-    viewer_is_admin = is_feedback_admin(current_user)
-    timeline = [
-        {
-            **entry,
-            "display_date": format_display_datetime(entry.get("timestamp")),
-            "display_actor": timeline_actor_for_view(entry, include_private=include_user and viewer_is_admin),
-        }
-        for entry in item.get("timeline", [])
-    ]
-    comments = [
-        {
-            **comment,
-            "attachments": display_attachments(comment.get("attachments"), support=comment.get("authorType") == "support"),
-            "display_created_at": format_display_datetime(comment.get("createdAt")),
-            "display_author": comment_author_for_view(comment, include_private=include_user and viewer_is_admin),
-            "author_type_label": "Support Team" if comment.get("authorType") == "support" else "You",
-        }
-        for comment in item.get("comments", [])
-    ]
-    view = {
-        **item,
-        "display_feedback_id": display_feedback_id(item.get("feedback_id")),
-        "display_created_at": format_display_datetime(item.get("created_at")),
-        "display_updated_at": format_display_datetime(item.get("updated_at")),
-        "sort_updated_at": item.get("updated_at") or item.get("created_at") or "",
-        "priority": clean_priority(item.get("priority")) or "Normal",
-        "priority_key": (clean_priority(item.get("priority")) or "Normal").lower(),
-        "support_public_email": SUPPORT_EMAIL,
-        "timeline": timeline,
-        "comments": comments,
-        "user_attachments": display_attachments(item.get("attachments", []), support=False),
-        "support_attachments": display_attachments(item.get("admin_attachments", []), support=True),
-        "unread_notifications_count": len([notification for notification in notifications if not notification.get("read_at")]),
-        "latest_notification_message": display_notification_message(last_notification.get("message", ""), item),
-        "latest_notification_at": format_display_datetime(last_notification.get("created_at")),
-        "can_reopen": item.get("status") == "Resolved",
+def support_agents():
+    return {
+        user["user_id"]: accounts.user_display_name(user)
+        for user in accounts.load_users().get("users", [])
+        if user.get("user_id") and is_feedback_admin(user) and accounts.account_status(user) == "active"
     }
 
-    if not include_user:
-        view.pop("user", None)
 
+def staff_inbox(item):
+    # Only customer activity advances the staff inbox. Each agent reads independently.
+    return [item["created_at"]] + [
+        entry["timestamp"] for entry in item["timeline"]
+        if entry["actorType"] == "user" and entry["event"] in {"User Comment Added", "Reopened"}
+    ]
+
+
+def ticket_summary(item, current_user, include_user=False):
+    staff = include_user and is_feedback_admin(current_user)
+    owner = item["user"]
+    updated = item["staff_updated_at"] if staff else item["updated_at"]
+    if staff:
+        inbox = staff_inbox(item)
+        seen = item["staff_read"].get(current_user["user_id"], 0)
+        unread = inbox[seen:]
+        cursor = str(len(inbox))
+    else:
+        notifications = user_notifications_for_feedback(item, current_user)
+        unread = [n["created_at"] for n in notifications if not n["read_at"]]
+        cursor = notifications[-1]["notification_id"] if notifications else ""
+    status = clean_status(item["status"])
+    return {
+        "feedback_id": item["feedback_id"],
+        "display_feedback_id": display_feedback_id(item["feedback_id"]),
+        "subject": item["subject"],
+        "feedback_type": item["feedback_type"],
+        "priority": item["priority"],
+        "status": status,
+        "requester": owner.get("display_name") or owner.get("username") or owner["email"],
+        "assigned_to": item["assigned_to"] if staff else "",
+        "assigned_name": item["assigned_name"],
+        "display_created_at": format_display_datetime(item["created_at"]),
+        "display_updated_at": format_display_datetime(updated),
+        "sort_updated_at": updated,
+        "unread_notifications_count": len(unread),
+        "first_unread": unread[0] if unread else "",
+        "cursor": cursor,
+        "can_reopen": status == "Resolved",
+        "staff": staff,
+        **({"user": owner} if staff else {}),
+    }
+
+
+def feedback_view(item, current_user=None, include_user=False):
+    """Build a role-specific presentation without exposing storage or private note fields."""
+    view = ticket_summary(item, current_user, include_user)
+    staff = view["staff"]
+    timeline = []
+    messages = []
+    comments = []
+    initial = display_attachments(item["attachments"])
+    legacy_files = display_attachments(item["admin_attachments"], support=True)
+
+    def message(key, role, when, body, files, kind="reply", name=""):
+        messages.append({
+            "id": key, "role": role, "when": when, "body": body, "files": files, "kind": kind,
+            "name": name or ("AI Pantry Support" if role == "support" else view["requester"]),
+            "date": format_display_datetime(when),
+        })
+
+    message("initial", "user", item["created_at"], item["description"], initial)
+    automatic = {c["createdAt"] for c in item["comments"] if c["visibility"] == "public"}
+    for entry in item["timeline"]:
+        event = entry["event"]
+        timeline.append({
+            "event": event, "display_date": format_display_datetime(entry["timestamp"]),
+            "display_actor": timeline_actor_for_view(entry, True) if staff or entry["actorType"] != "support" else SUPPORT_EMAIL,
+        })
+        # A reply already shows whose turn it is. Retain automatic changes
+        # in the audit history without inserting a second line per reply.
+        if event in {"Awaiting Support", "Awaiting Customer"} and entry["timestamp"] in automatic:
+            continue
+        if event in FEEDBACK_STATUSES and event != "Submitted":
+            message("event-" + str(len(timeline)), "system", entry["timestamp"], event, [], "status")
+
+    # Old "admin_notes" were public updates. Freeze the original timestamps so
+    # later replies cannot move those updates to the end of the conversation.
+    for field, when, files, kind in [
+        ("admin_notes", "support_at", legacy_files, "reply"),
+        ("resolution_notes", "resolution_at", [], "resolution"),
+    ]:
+        text = item[field]
+        if not text and not files:
+            continue
+        matching = next((c for c in item["comments"] if c["visibility"] == "public"
+                         and c["authorType"] == "support" and c["commentText"] == text
+                         and c["createdAt"] == item[when]), None)
+        if matching and not files:
+            continue
+        message(field, "support", item.get(when) or item["updated_at"], "" if matching else text, files, kind)
+
+    for comment in item["comments"]:
+        if comment["visibility"] != "public" and not staff:
+            continue
+        support = comment["authorType"] == "support"
+        files = display_attachments(comment["attachments"], support=support)
+        author = comment_author_for_view(comment, True) if staff or not support else SUPPORT_EMAIL
+        comments.append({
+            "commentId": comment["commentId"], "commentText": comment["commentText"],
+            "display_author": author, "author_type_label": "Support Team" if support else "You",
+            "attachments": files, "display_created_at": format_display_datetime(comment["createdAt"]),
+        })
+        message(comment["commentId"], comment["authorType"], comment["createdAt"],
+                comment["commentText"], files, comment["kind"], comment["authorName"])
+
+    messages.sort(key=lambda m: parse_iso_datetime(m["when"]) or datetime.min)
+    first = parse_iso_datetime(view["first_unread"])
+    if first:
+        incoming = [m for m in messages if (parse_iso_datetime(m["when"]) or datetime.min) >= first]
+        role = "user" if staff else "support"
+        target = next((m for m in incoming if m["role"] == role), incoming[0] if incoming else messages[-1])
+        target["unread"] = True
+    view.update(
+        timeline=timeline, comments=comments, messages=messages, support_public_email=SUPPORT_EMAIL,
+        user_attachments=initial, support_attachments=legacy_files,
+        all_files=[file for row in messages for file in row["files"]],
+    )
     return view
+
+
+def ticket_for_reader(user, feedback_id, staff=False):
+    if not (user or {}).get("user_id") or (staff and not is_feedback_admin(user)):
+        return None
+    item = find_feedback_in_payload(load_feedback_payload(), feedback_id)
+    if not item or (not staff and user["user_id"] != item["user"]["user_id"]):
+        return None
+    result = feedback_view(item, user, include_user=staff)
+    if is_feedback_admin(user) and item["user"]["user_id"] == user["user_id"]:
+        result["other_row"] = ticket_summary(item, user, include_user=not staff)
+    return result
 
 
 def display_feedback_id(feedback_id):
@@ -385,7 +519,9 @@ def public_support_email_for_private(email):
 def display_attachments(attachments, support=False):
     return [
         {
-            **attachment,
+            "attachment_id": attachment["attachment_id"],
+            "original_name": attachment["original_name"],
+            "size": attachment.get("size"),
             "is_image": Path(attachment["path"]).suffix[1:].lower() in uploads.IMAGE_FORMATS,
             "extension": Path(attachment["path"]).suffix[1:].upper(),
             "display_label": attachment_display_label(attachment, index, support=support),
@@ -465,7 +601,7 @@ def user_notifications_for_feedback(item, current_user):
 
 @serialize_update
 def create_feedback(user, form, files):
-    if not user:
+    if not (user or {}).get("user_id"):
         return {"ok": False, "errors": ["Sign in before submitting feedback so updates can be tracked to your account."]}
 
     feedback_type = clean_feedback_type(form.get("feedback_type")) or ""
@@ -490,6 +626,7 @@ def create_feedback(user, form, files):
         "feedback_id": feedback_id,
         "user": {
             "user_id": user.get("user_id", ""),
+            "display_name": user.get("display_name", ""),
             "username": user.get("username", ""),
             "email": user.get("email", ""),
         },
@@ -515,6 +652,10 @@ def create_feedback(user, form, files):
             "actorPublicEmail": user.get("email") or user.get("username") or "",
             "actorType": "user",
         }],
+        "staff_read": {},
+        "staff_updated_at": timestamp,
+        "assigned_to": "",
+        "assigned_name": "",
         "notifications": [],
         "comments": [],
     }
@@ -525,97 +666,101 @@ def create_feedback(user, form, files):
     return {"ok": True, "feedback": feedback_view(record, user), "feedback_id": feedback_id}
 
 
+def has_uploads(files):
+    return bool(files and any(upload.filename for _, upload in files.items(multi=True)))
+
+
+def change_status(item, status, user, role, timestamp):
+    if item["status"] != status:
+        item["status"] = status
+        append_timeline_event(item, status, user, role, timestamp=timestamp)
+
+
+def public_notification(item, event):
+    # Never pass staff notes, files, or private identities to delivery hooks.
+    queue_support_notification({
+        key: item[key] for key in ("feedback_id", "user", "subject", "status", "updated_at")
+    }, event)
+
+
 @serialize_update
 def update_feedback_as_admin(admin_user, feedback_id, form, files):
-    if not is_feedback_admin(admin_user):
+    if not is_feedback_admin(admin_user) or not admin_user.get("user_id"):
         return {"ok": False, "errors": ["Only the feedback administrator can update feedback."]}
 
     payload = load_feedback_payload()
     item = find_feedback_in_payload(payload, feedback_id)
-
     if not item:
         return {"ok": False, "errors": ["Feedback item was not found."]}
 
-    new_status = clean_status(form.get("status"))
-    new_priority = clean_priority(form.get("priority")) or item.get("priority") or "Normal"
-    admin_notes = str(form.get("admin_notes") or "").strip()
-    resolution_notes = str(form.get("resolution_notes") or "").strip()
-    support_comment = str(form.get("support_comment") or "").strip()
-
-    if new_status not in FEEDBACK_STATUSES:
-        return {"ok": False, "errors": ["Choose a valid feedback status."]}
-
-    old_status = item.get("status") or "Submitted"
-    old_priority = item.get("priority") or "Normal"
-    status_changed = new_status != old_status
-    priority_changed = new_priority != old_priority
-    notes_changed = admin_notes != item.get("admin_notes", "")
-    resolution_changed = resolution_notes != item.get("resolution_notes", "")
-    events = []
-    item["status"] = new_status
-    item["priority"] = new_priority
-    item["admin_notes"] = admin_notes
-    item["resolution_notes"] = resolution_notes
-    destination = item["admin_attachments"]
+    action = form.get("action", "legacy")
+    if action not in {"legacy", "reply", "note", "details"}:
+        return {"ok": False, "errors": ["Choose a valid ticket action."]}
+    text = str(form.get("support_comment") or "").strip()
+    uploaded = has_uploads(files)
     timestamp = now_iso()
+    destination = []
+    event = None
+    if action in {"reply", "note"} and not (text or uploaded):
+        return {"ok": False, "errors": ["Write a message or attach a file."]}
+    if action == "details" and (uploaded or text):
+        return {"ok": False, "errors": ["Use the composer to send files or replies."]}
+    if action == "note":
+        # An internal submission cannot also change any public fields.
+        note = append_feedback_comment(item, admin_user, text, "support", timestamp, kind="note")
+        item["staff_updated_at"] = timestamp
+        result = save_with_attachments(payload, item, files, "admin", note["attachments"], timestamp)
+        return {"ok": True, "feedback_id": item["feedback_id"]} if result["ok"] else result
 
-    if status_changed:
-        append_timeline_event(item, new_status, admin_user, "support", timestamp=timestamp, status=new_status)
-        append_user_notification(
-            item,
-            f"Your ticket {display_feedback_id(item['feedback_id'])} was updated: Status changed to {new_status}.",
-            timestamp,
-        )
-        events.append("status_changed")
+    if action == "reply" and item["status"] == "Closed":
+        return {"ok": False, "errors": ["Reopen this ticket before replying."]}
+    if action in {"details", "legacy"}:
+        status = clean_status(form.get("status", item["status"]))
+        priority = clean_priority(form.get("priority", item["priority"]))
+        if not status or not priority:
+            return {"ok": False, "errors": ["Choose a valid status and priority."]}
+        if "assigned_to" in form and form["assigned_to"] != item["assigned_to"]:
+            agent_id = form["assigned_to"]
+            agents = support_agents()
+            if agent_id and agent_id not in agents:
+                return {"ok": False, "errors": ["Choose an active support representative."]}
+            item["assigned_to"] = agent_id
+            name = agents.get(agent_id, "")
+            item["assigned_name"] = ("AI Pantry Support" if "@" in name else name.split(" ")[0]) if agent_id else ""
+            append_timeline_event(item, "Assignment Changed", admin_user, "support", timestamp)
+        if priority != item["priority"]:
+            item["priority"] = priority
+            append_timeline_event(item, "Priority Changed", admin_user, "support", timestamp)
+        if status != item["status"]:
+            change_status(item, status, admin_user, "support", timestamp)
+            event = "ticket_resolved" if status == "Resolved" else "status_changed"
+    else:
+        change_status(item, "Awaiting Customer", admin_user, "support", timestamp)
 
-        if new_status == "Resolved":
-            events.append("ticket_resolved")
-
-    if notes_changed and admin_notes:
-        append_timeline_event(item, "Support Update Added", admin_user, "support", timestamp=timestamp, status=new_status)
-        append_user_notification(
-            item,
-            f"Support added an update to {display_feedback_id(item['feedback_id'])}.",
-            timestamp,
-        )
-        events.append("support_update_added")
-
-    if resolution_changed and resolution_notes:
-        append_timeline_event(item, "Resolution Notes Added", admin_user, "support", timestamp=timestamp, status=new_status)
-        append_user_notification(
-            item,
-            f"Resolution notes were added to {display_feedback_id(item['feedback_id'])}.",
-            timestamp,
-        )
-        events.append("resolution_notes_added")
-
-    if support_comment:
-        comment = append_feedback_comment(item, admin_user, support_comment, "support", timestamp=timestamp)
+    if text or uploaded:
+        comment = append_feedback_comment(item, admin_user, text, "support", timestamp)
         destination = comment["attachments"]
-        append_timeline_event(item, "Support Update Added", admin_user, "support", timestamp=timestamp, status=new_status)
-        append_user_notification(
-            item,
-            f"Support replied to {display_feedback_id(item['feedback_id'])}.",
-            timestamp,
-        )
-        events.append("support_update_added")
+        append_timeline_event(item, "Support Update Added", admin_user, "support", timestamp)
+        event = event or "support_update_added"
 
-    if (
-        notes_changed
-        or resolution_changed
-        or any(upload.filename for _, upload in files.items(multi=True))
-        or status_changed
-        or priority_changed
-        or support_comment
-    ):
-        item["updated_at"] = timestamp
+    if action in {"details", "legacy"}:
+        for field, kind, activity in [("admin_notes", "reply", "Support Update Added"),
+                                      ("resolution_notes", "resolution", "Resolution Notes Added")]:
+            body = str(form.get(field) or "").strip()
+            if body and body != item[field] and body != text:
+                append_feedback_comment(item, admin_user, body, "support", timestamp, kind=kind)
+                append_timeline_event(item, activity, admin_user, "support", timestamp)
+                event = event or ("resolution_notes_added" if kind == "resolution" else "support_update_added")
 
+    if event:
+        append_user_notification(item, f"Support updated {display_feedback_id(item['feedback_id'])}.", timestamp)
+    item["updated_at"] = item["staff_updated_at"] = timestamp
     result = save_with_attachments(payload, item, files, "admin", destination)
     if not result["ok"]:
         return result
-    for event in events:
-        queue_support_notification(item, event)
-    return {"ok": True, "feedback": feedback_view(item, admin_user, include_user=True)}
+    if event:
+        public_notification(item, event)
+    return {"ok": True, "feedback_id": item["feedback_id"], "feedback": feedback_view(item, admin_user, include_user=True)}
 
 
 def append_timeline_event(item, event, actor_user, actor_type, timestamp=None, status=None):
@@ -651,7 +796,7 @@ def append_user_notification(item, message, timestamp=None):
     })
 
 
-def append_feedback_comment(item, actor_user, comment_text, author_type, timestamp=None):
+def append_feedback_comment(item, actor_user, comment_text, author_type, timestamp=None, kind="reply"):
     author_type = clean_author_type(author_type) or "user"
     author_private_email = str((actor_user or {}).get("email") or "").strip()
     author_public_email = (
@@ -661,6 +806,11 @@ def append_feedback_comment(item, actor_user, comment_text, author_type, timesta
     )
     comment = {
         "commentId": uuid.uuid4().hex,
+        "ticketId": item["feedback_id"],
+        "kind": kind,
+        "visibility": "internal" if kind == "note" else "public",
+        "authorName": (actor_user.get("first_name") or "AI Pantry Support") if author_type == "support"
+                      else actor_user.get("display_name") or actor_user.get("username") or "Customer",
         "attachments": [],
         "commentText": str(comment_text or "").strip(),
         "authorUid": str((actor_user or {}).get("user_id") or "").strip(),
@@ -696,8 +846,8 @@ def add_feedback_comment(user, feedback_id, comment_text, files=None):
         return {"ok": False, "errors": ["Sign in before replying to support."]}
 
     comment_text = str(comment_text or "").strip()
-    if not comment_text:
-        return {"ok": False, "errors": ["Add a comment before replying to support."]}
+    if not comment_text and not has_uploads(files):
+        return {"ok": False, "errors": ["Write a message or attach a file."]}
 
     payload = load_feedback_payload()
     item = find_feedback_in_payload(payload, feedback_id)
@@ -709,11 +859,16 @@ def add_feedback_comment(user, feedback_id, comment_text, files=None):
     owner_id = str(item.get("user", {}).get("user_id") or "")
     user_is_admin = is_feedback_admin(user)
 
-    if owner_id != user_id and not user_is_admin:
+    if not user_id or (owner_id != user_id and not user_is_admin):
         return {"ok": False, "errors": ["Feedback item was not found."]}
 
     timestamp = now_iso()
     author_type = "support" if user_is_admin and owner_id != user_id else "user"
+    if item["status"] == "Closed":
+        return {"ok": False, "errors": ["This ticket is closed."]}
+    if item["status"] != "Resolved":
+        change_status(item, "Awaiting Customer" if author_type == "support" else "Awaiting Support",
+                      user, author_type, timestamp)
     comment = append_feedback_comment(item, user, comment_text, author_type, timestamp=timestamp)
     append_timeline_event(
         item,
@@ -731,13 +886,13 @@ def add_feedback_comment(user, feedback_id, comment_text, files=None):
             timestamp,
         )
 
-    item["updated_at"] = timestamp
+    item["updated_at"] = item["staff_updated_at"] = timestamp
     actor = "admin" if author_type == "support" else "user"
     result = save_with_attachments(payload, item, files, actor, comment["attachments"])
     if not result["ok"]:
         return result
     if author_type == "support":
-        queue_support_notification(item, "support_update_added")
+        public_notification(item, "support_update_added")
     return {"ok": True, "feedback": feedback_view(item, user, include_user=user_is_admin)}
 
 
@@ -750,64 +905,54 @@ def reopen_feedback_ticket(user, feedback_id):
     item = find_feedback_in_payload(payload, feedback_id)
     user_id = str(user.get("user_id") or "")
 
-    if not item or item.get("user", {}).get("user_id") != user_id:
+    if not user_id or not item or item.get("user", {}).get("user_id") != user_id:
         return {"ok": False, "errors": ["Feedback item was not found."]}
 
-    if item.get("status") not in {"Resolved", "Closed"}:
-        return {"ok": False, "errors": ["Only resolved or closed tickets can be reopened."]}
+    if item.get("status") != "Resolved":
+        return {"ok": False, "errors": ["Only resolved tickets can be reopened."]}
 
     timestamp = now_iso()
-    item["status"] = "Investigating" if has_support_activity(item) else "Submitted"
-    append_timeline_event(item, "Reopened", user, "user", timestamp=timestamp, status=item["status"])
-    item["updated_at"] = timestamp
-    queue_support_notification(item, "ticket_reopened")
+    change_status(item, "Reopened", user, "user", timestamp)
+    item["updated_at"] = item["staff_updated_at"] = timestamp
     save_feedback_payload(payload)
+    public_notification(item, "ticket_reopened")
     return {"ok": True, "feedback": feedback_view(item, user)}
 
 
-def has_support_activity(item):
-    if str(item.get("admin_notes") or "").strip() or str(item.get("resolution_notes") or "").strip():
-        return True
-
-    return any(
-        (entry or {}).get("actorType") == "support"
-        or clean_timeline_event((entry or {}).get("event") or (entry or {}).get("status")) in {
-            "Acknowledged",
-            "Investigating",
-            "Support Update Added",
-            "Resolution Notes Added",
-            "Resolved",
-        }
-        for entry in item.get("timeline", [])
-        if isinstance(entry, dict)
-    )
-
-
 @serialize_update
-def mark_feedback_notifications_read(user, feedback_id):
-    if not user:
-        return {"ok": False, "errors": ["Sign in before marking feedback updates read."]}
-
+def mark_feedback_notifications_read(user, feedback_id, *, staff=False, through=None):
+    user_id = str((user or {}).get("user_id") or "")
     payload = load_feedback_payload()
     item = find_feedback_in_payload(payload, feedback_id)
-    user_id = str(user.get("user_id") or "")
-
-    if not item or item.get("user", {}).get("user_id") != user_id:
+    authorized = is_feedback_admin(user) if staff else item and item["user"]["user_id"] == user_id
+    if not item or not user_id or not authorized:
         return {"ok": False, "errors": ["Feedback item was not found."]}
 
-    timestamp = now_iso()
-    for notification in item.get("notifications", []):
-        if notification.get("user_id") == user_id and not notification.get("read_at"):
-            notification["read_at"] = timestamp
+    # A reply received after the displayed snapshot must remain unread.
+    if staff:
+        size = len(staff_inbox(item))
+        if not str(through).isdigit() or len(str(through)) > 10 or int(through) > size:
+            return {"ok": False, "errors": ["Invalid read position."]}
+        item["staff_read"][user_id] = max(item["staff_read"].get(user_id, 0), int(through))
+    else:
+        notifications = user_notifications_for_feedback(item, user)
+        if through is not None and not any(n["notification_id"] == through for n in notifications):
+            return {"ok": False, "errors": ["Invalid read position."]}
+        timestamp = now_iso()
+        for notification in notifications:
+            if not notification.get("read_at"):
+                notification["read_at"] = timestamp
+            if notification["notification_id"] == through:
+                break
 
     save_feedback_payload(payload)
     return {"ok": True}
 
 
-def save_with_attachments(payload, ticket, files, actor, destination):
+def save_with_attachments(payload, ticket, files, actor, destination, timestamp=None):
     return uploads.save_batch(
         FEEDBACK_UPLOAD_DIR, secure_feedback_id(ticket["feedback_id"]), files, actor,
-        ticket["updated_at"], destination, lambda: save_feedback_payload(payload),
+        timestamp or ticket["updated_at"], destination, lambda: save_feedback_payload(payload),
     )
 
 
@@ -819,7 +964,8 @@ def get_feedback_attachment(user, feedback_id, attachment_id):
     if not item or (item["user"]["user_id"] != user_id and not is_feedback_admin(user)):
         return None
     groups = [item["attachments"], item["admin_attachments"]]
-    groups.extend(comment["attachments"] for comment in item["comments"])
+    groups.extend(comment["attachments"] for comment in item["comments"]
+                  if comment["visibility"] == "public" or is_feedback_admin(user))
     for group in groups:
         for attachment in group:
             if attachment["attachment_id"] == attachment_id:
@@ -933,6 +1079,7 @@ def format_display_datetime(value):
 
 def parse_iso_datetime(value):
     try:
-        return datetime.fromisoformat(str(value or "").replace("Z", ""))
+        stamp = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+        return stamp.astimezone(timezone.utc).replace(tzinfo=None) if stamp.tzinfo else stamp
     except ValueError:
         return None

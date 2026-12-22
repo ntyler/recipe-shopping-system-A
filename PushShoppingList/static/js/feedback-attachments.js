@@ -93,7 +93,10 @@
 
     function setup(box) {
         const form = box.closest("form");
+        if (pickers.has(form)) return;
         const input = box.querySelector("input[name]");
+        const compact = box.classList.contains("desk-compact");
+        const editor = form.querySelector("textarea");
         const allowed = input.accept.split(",");
         const drop = box.querySelector(".feedback-drop");
         const list = box.querySelector("[data-files]");
@@ -116,13 +119,15 @@
             const count = box.querySelector("[data-count]");
             count.textContent = files.length + " of 10 · " + formatSize(total(files));
             clear.hidden = !items.size;
-            box.querySelector("[data-choose]").textContent = items.size ? "Add more files" : "Browse files";
+            box.classList.toggle("has-files", Boolean(items.size));
+            box.querySelector("[data-choose]").textContent = items.size ? "Add more files" :
+                compact ? "Attach files" : "Browse files";
             const processing = Array.from(items).some(checking);
             const failed = Array.from(items).some(blocked);
             guide.textContent = processing ? "Checking attachments…" : failed
                 ? "Resolve or remove the highlighted files before submitting." : "";
             guide.hidden = !guide.textContent;
-            submit.disabled = busy || processing || failed;
+            submit.disabled = busy || processing || failed || (compact && !files.length && !editor.value.trim());
         }
 
         function state(item, value, message, retryable = false) {
@@ -261,6 +266,10 @@
             for (const file of Array.from(batch)) add(file, method);
         }
         pickers.set(form, enqueue);
+        if (compact) {
+            editor.addEventListener("input", sync);
+            sync();
+        }
         clear.onclick = clearAll;
         browse.onclick = () => input.click();
         box.querySelectorAll("[data-pick]").forEach(button => {
@@ -272,18 +281,10 @@
             field.onchange = () => enqueue(field.files, field.hasAttribute("data-camera") ? "camera" :
                 field.hasAttribute("data-photos") ? "photos" : "browse");
         });
-        for (const type of ["dragover", "dragleave", "drop"]) {
-            box.addEventListener(type, event => {
-                event.preventDefault();
-                drop.classList.toggle("dragging", type === "dragover");
-                if (type === "drop") enqueue(event.dataTransfer.files, "drop");
-            });
-        }
-
         // Keep the live form and its File objects until the server confirms the save.
         form.addEventListener("submit", event => {
             event.preventDefault();
-            if (busy || Array.from(items).some(item => checking(item) || blocked(item))) return;
+            if (busy || submit.disabled || Array.from(items).some(item => checking(item) || blocked(item))) return;
             const files = ready();
             busy = true;
             form.setAttribute("aria-busy", "true");
@@ -304,8 +305,9 @@
             progress.hidden = false;
             meter.removeAttribute("value");
             status.textContent = files.length ? "Uploading…" : "Submitting…";
-            request.open("POST", form.action);
+            request.open("POST", form.getAttribute("action"));
             request.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+            request.setRequestHeader("X-Feedback-Workspace", "tickets");
             request.responseType = "json";
             request.upload.onprogress = event => {
                 if (!event.lengthComputable || !files.length) return;
@@ -314,17 +316,16 @@
             };
             request.onloadend = () => {
                 const response = request.response;
-                if (request.status === 200 && response?.ok && response.redirect) {
-                    form.reset();
-                    clearAll();
-                    history.replaceState(null, "", response.redirect);
-                    location.reload();
-                    return;
-                }
                 busy = false;
                 controls.forEach(control => { control.disabled = false; });
                 form.removeAttribute("aria-busy");
                 progress.hidden = true;
+                if (request.status === 200 && response?.ok) {
+                    form.reset();
+                    clearAll();
+                    form.dispatchEvent(new CustomEvent("ticket-saved", {bubbles: true, detail: response}));
+                    return;
+                }
                 const issues = response?.file_errors || {};
                 const rejected = Object.keys(issues).length > 0;
                 files.forEach((item, index) => {
@@ -348,11 +349,26 @@
         });
     }
     support.querySelectorAll("[data-file-picker]").forEach(setup);
+    support.addEventListener("ticket-mounted", event => {
+        event.target.querySelectorAll("[data-file-picker]").forEach(setup);
+    });
+    for (const type of ["dragover", "dragleave", "drop"]) {
+        support.addEventListener(type, event => {
+            const form = event.target.closest(".desk-ticket")?.querySelector("[data-compose]:not([hidden])")
+                || event.target.closest("[data-file-picker]")?.closest("form");
+            const enqueue = pickers.get(form);
+            if (!enqueue) return;
+            event.preventDefault();
+            form.querySelector(".feedback-drop").classList.toggle("dragging", type === "dragover");
+            if (type === "drop") enqueue(event.dataTransfer.files, "drop");
+        });
+    }
     document.addEventListener("paste", event => {
         if (event.defaultPrevented || viewer.open || !support.getClientRects().length) return;
         const form = event.target.closest?.("form")
-            || event.target.closest?.("[data-feedback-ticket]")?.querySelector("form:has([data-file-picker])")
-            || (event.target === document.body || support.contains(event.target) ? support.querySelector("#feedbackForm") : null);
+            || (event.target === document.body || support.contains(event.target)
+                ? support.querySelector('[data-compose]:not([hidden])') || support.querySelector("#feedbackForm:not([hidden])")
+                : null);
         const enqueue = pickers.get(form);
         const images = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith("image/"));
         if (!enqueue || !images.length) return;
