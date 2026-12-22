@@ -251,6 +251,128 @@ def test_conditional_cloud_removal_and_reference_checks(damaged, library, rules_
     assert damaged.read_bytes() == GOOD and cloud["data"] is None
 
 
+@pytest.fixture
+def removable_cloud(damaged, library, rules_app, monkeypatch):
+    damaged.write_bytes(GOOD)
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, GOOD)
+    key = row_for(library)["id"]
+    cloud["deletes"] = 0
+
+    def conditional(object_key, *, expected_etag):
+        assert object_key.endswith(damaged.name) and expected_etag == cloud["etag"]
+        assert trash.backup_path(USER, key, "cloud").read_bytes() == cloud["data"]
+        assert key not in trash.load(USER)["trash"]
+        cloud["deletes"] += 1
+        cloud["data"] = None
+        return {"ok": True}
+
+    monkeypatch.setattr(r2, "delete_pdf_object", conditional)
+    return cloud
+
+
+@pytest.mark.parametrize("cloud_only", [False, True])
+def test_cloud_trash_restores_privately(removable_cloud, damaged, library, rules_app, cloud_only):
+    key = row_for(library)["id"]
+    if cloud_only:
+        change(library, "remove_local", key)
+    prepared = plans(library, "trash_cloud", key)
+    assert prepared["plans"] and not removable_cloud["deletes"]
+    assert confirm(library, "trash_cloud", prepared)[0]["status"] == "completed"
+    data = library.get(LIBRARY).json
+    assert key not in {p["id"] for p in data["pdfs"]}
+    entry, = data["trash"]
+    assert entry["cloud_deleted"] and not entry["cloud"] and entry["id"] == key
+    assert removable_cloud["data"] is None and damaged.exists() != cloud_only
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(URL)
+        assert saved["ingredients"] == ["fresh lemons"]
+        assert not edit.normalize_recipe_pdf_storage_metadata(saved, health.GENERATED)["public_url"]
+    change(library, "restore", key)
+    restored = row_for(library)
+    assert restored["id"] == key and not restored["public_url"] and damaged.read_bytes() == GOOD
+    assert removable_cloud["deletes"] == 1 and not removable_cloud["uploads"]
+    assert not plans(library, "trash_cloud", key)["plans"]
+
+
+def test_cloud_trash_requires_unchanged_exclusive_object(removable_cloud, library):
+    row = row_for(library)
+    prepared = plans(library, "trash_cloud", row["id"])
+    removable_cloud["etag"] = "changed"
+    assert confirm(library, "trash_cloud", prepared)[0]["status"] == "failed"
+    other = shares.workspace_pdf_dir("user-b").parent / "menus" / "menu.json"
+    other.parent.mkdir(exist_ok=True, parents=True)
+    other.write_text(json.dumps({"pdf":row["public_url"]}))
+    assert not plans(library, "trash_cloud", row["id"])["plans"]
+    assert not removable_cloud["deletes"] and not library.get(LIBRARY).json["trash"]
+
+
+def test_cloud_trash_preserves_other_pdf_and_app_share(removable_cloud, library, damaged, rules_app):
+    key = row_for(library)["id"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        source = Path(edit.recipe_pdf_path(URL, health.SOURCE))
+        source.write_bytes(GOOD)
+        remote_key = edit.stable_recipe_pdf_r2_object_key(URL, health.SOURCE)
+        meta = {"object_key": remote_key, "public_url": "https://public.example.com/" + remote_key}
+        assert edit.save_recipe_pdf_storage_metadata(URL, meta, source, health.SOURCE)["ok"]
+    token = library.post("/pdfs/share", json={"storage":"workspace","pdf_filename":damaged.name}).json["token"]
+    prepared = plans(library, "trash_cloud", key)
+    assert prepared["plans"][0]["links"] == 1
+    assert confirm(library, "trash_cloud", prepared)[0]["status"] == "completed"
+    other, = [row for row in library.get(LIBRARY).json["pdfs"] if row["recipe"] == URL]
+    assert other["kind"] == health.SOURCE and other["public_url"] == meta["public_url"]
+    assert source.read_bytes() == GOOD and rules_app.test_client().get("/share/pdf/" + token).data == GOOD
+
+
+@pytest.mark.parametrize("reported_success", [True, False])
+def test_cloud_trash_requires_verified_deletion(removable_cloud, library, damaged, monkeypatch, reported_success):
+    row = row_for(library)
+    prepared = plans(library, "trash_cloud", row["id"])
+    monkeypatch.setattr(r2, "delete_pdf_object", lambda *a, **kw: {"ok": reported_success})
+    assert confirm(library, "trash_cloud", prepared)[0]["status"] == "failed"
+    assert not library.get(LIBRARY).json["trash"] and row_for(library)["public_url"] == row["public_url"]
+    assert damaged.read_bytes() == removable_cloud["data"] == GOOD
+
+
+def test_cloud_trash_permanent_delete_does_not_delete_again(removable_cloud, library, damaged):
+    key = row_for(library)["id"]
+    change(library, "trash_cloud", key)
+    change(library, "delete", key)
+    assert removable_cloud["deletes"] == 1 and not damaged.exists()
+
+
+def test_cloud_trash_resume_after_lost_verification(removable_cloud, library, damaged, monkeypatch):
+    key = row_for(library)["id"]
+    change(library, "remove_local", key)
+    prepared = plans(library, "trash_cloud", key)
+    head = r2.head_pdf_object
+    with monkeypatch.context() as patch:
+        patch.setattr(r2, "head_pdf_object", lambda k: head(k) if removable_cloud["data"] else {"ok": False})
+        assert confirm(library, "trash_cloud", prepared)[0]["status"] == "failed"
+    assert not library.get(LIBRARY).json["trash"] and removable_cloud["data"] is None
+    assert not plans(library, "trash", key)["plans"]
+    retry = plans(library, "trash_cloud", key)
+    assert retry["plans"][0]["resume_cloud_trash"]
+    assert confirm(library, "trash_cloud", retry)[0]["status"] == "completed"
+    change(library, "restore", key)
+    assert damaged.read_bytes() == GOOD and not row_for(library)["public_url"]
+    assert removable_cloud["deletes"] == 1 and not removable_cloud["uploads"]
+
+
+def test_cloud_trash_retry_after_cloud_replacement(removable_cloud, library, monkeypatch):
+    key = row_for(library)["id"]
+    prepared = plans(library, "trash_cloud", key)
+    with monkeypatch.context() as patch:
+        patch.setattr(r2, "delete_pdf_object", lambda *a, **kw: {"ok": False})
+        assert confirm(library, "trash_cloud", prepared)[0]["status"] == "failed"
+    removable_cloud.update(data=one_page_text_pdf("Updated recipe"), etag="updated")
+    assert confirm(library, "trash_cloud", prepared)[0]["status"] == "failed"
+    change(library, "trash_cloud", key)
+    assert removable_cloud["deletes"] == 1
+    assert next((trash.root(USER) / "recovery" / key).glob("*-cloud.pdf")).read_bytes() == GOOD
+
+
 def test_download_and_retention(twins, library, rules_app):
     ids = [p["id"] for p in library.get(LIBRARY).json["pdfs"] if p["filename"].startswith("garden")]
     response = request(library, "download", ids)
@@ -362,7 +484,7 @@ def test_workspace_and_legacy_references_prevent_delete(twins, library):
     assert (twins / row["filename"]).exists()
 
 
-def test_management_browser(twins, library, rules_app):
+def test_management_browser(twins, library, rules_app, removable_cloud):
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         save_pair("https://kitchen.example.com/corn", "Corn Spoon Bread", "bread", "fresh corn")
@@ -374,3 +496,4 @@ def test_management_browser(twins, library, rules_app):
         "name":cookie.key, "value":cookie.value,
     })
     assert result["errors"] == []
+    assert removable_cloud["deletes"] == 1 and not removable_cloud["uploads"]

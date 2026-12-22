@@ -108,6 +108,12 @@
     }
     & .rp-accent { color: var(--accent); border-color: var(--app-primary); }
     & .rp-more { padding: 0; border-color: transparent; color: var(--quiet); }
+    & .rp-trash-action { border-color: transparent; }
+    & .rp-trash-action:hover { color: var(--app-danger); border-color: currentColor; }
+    @media (max-width:1699px) {
+        & .rp-actions .rp-trash-action { padding: 0; width: 44px; }
+        & .rp-trash-action span { display: none; }
+    }
     & .rp-empty { padding: 65px 12px; text-align: center; border-radius: 14px; border: var(--line); background: var(--surface); }
     & .rp-empty :is(h3,p) { text-align: center; margin-block: 8px; }
     & .rp-empty svg { color: var(--accent); width: 40px; height: 40px; }
@@ -157,7 +163,7 @@
         & #rpFilters { grid-template-columns: repeat(2,minmax(0,1fr)); }
     }
     @media (max-width:420px) {
-        & .rp-actions svg:not(.rp-more svg), & .rp-nav svg, & .rp-badge svg { display: none; }
+        & .rp-actions svg:not(.rp-more svg,.rp-trash-action svg), & .rp-nav svg, & .rp-badge svg { display: none; }
         & .rp-nav button, & .rp-choices button { font-size: 13px; }
         & .rp-card { gap: 8px; padding: 12px; }
         & .rp-file { display: none; }

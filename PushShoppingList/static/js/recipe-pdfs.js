@@ -77,6 +77,20 @@
         return link("View Recipe",recipeEditPageUrl(row.recipe),"recipes");
     }
 
+    function trashButton(row, compact = false) {
+        const operation = row.cloud ? "trash_cloud" : "trash";
+        const label = fileNames[operation];
+        const control = button("",() => confirmFiles(operation,[row]),"trash","rp-danger");
+        control.append(node("span",label));
+        if (compact) {
+            control.classList.add("rp-trash-action");
+            control.title = label;
+            control.setAttribute("aria-label",label);
+        }
+        control.disabled = running;
+        return control;
+    }
+
     function localDate(value) {
         if (!value) return null;
         const date = new Date(value);
@@ -206,7 +220,8 @@
         else if (state === "unlinked") actions.append(button("PDF Details",() => details(row),"document"));
         if (row.removed) {
             main.replaceChildren(node("h3",row.title),node("p",[docLabel(row),row.site,size(row.size),
-                row.local && "Local",row.cloud && "Cloudflare",row.sharing && "Shared at removal"].filter(Boolean).join(" · ")),
+                row.local && "Local",row.cloud && "Cloudflare",row.cloud_deleted && "Cloud copy deleted",
+                row.sharing && "Shared at removal"].filter(Boolean).join(" · ")),
                 node("p","Removed " + stamp(row.removed) + " · Expires " + stamp(row.expires)));
             const restore = button("Restore",() => confirmFiles("restore",[row]),null,"rp-accent");
             actions.append(restore,button("Delete Permanently",() => confirmFiles("delete",[row]),"trash","rp-danger"));
@@ -243,7 +258,7 @@
         const more = button("", () => options(row),"more","rp-more");
         more.setAttribute("aria-label","Actions for " + row.title);
         more.setAttribute("aria-haspopup","dialog");
-        actions.append(more);
+        actions.append(trashButton(row,true),more);
         item.append(graphic,main,states,actions);
         row.trigger = more;
         row.indicator = indicator;
@@ -402,6 +417,7 @@
         if (row.local && row.cloud) actions.append(
             button("Remove Local Copy",() => confirmFiles("remove_local",[row]),"document"),
             button("Remove Cloudflare Copy",() => confirmFiles("remove_cloud",[row]),"cloud-upload"));
+        if (row.cloud) actions.append(trashButton(row));
         actions.append(button("Move to Trash",() => confirmFiles("trash",[row]),"trash","rp-danger"));
         body.append(actions);
     }
@@ -558,9 +574,11 @@
     }
 
     const fileNames = {trash:"Move to Trash", restore:"Restore", delete:"Delete Permanently",
+        trash_cloud:"Delete Cloud Copy & Move to Trash",
         remove_local:"Remove Local Copy",remove_cloud:"Remove Cloudflare Copy"};
     const messages = {
         trash:"You can restore these PDFs for 30 days. The files stay in place and existing links can still work.",
+        trash_cloud:"Delete the Cloudflare copy and move the PDF to Trash for 30 days. The public Cloudflare URL will stop working. Restore brings the PDF back locally without republishing it.",
         restore:"Restore the library entries and any missing local files from verified recovery copies. Expired or revoked links stay disabled.",
         delete:"This cannot be undone. The selected files and their Trash backups will be deleted. Active app links will be revoked and deleted Cloudflare URLs will stop working.",
         remove_local:"The local file will be removed. The verified Cloudflare copy and its public URL will remain available.",
@@ -825,7 +843,7 @@
             if (!plans.length) {footer();return;}
             const total = plans.reduce((n,p) => n + p.size,0);
             body.append(node("strong",plans.length + (plans.length === 1 ? " PDF" : " PDFs") + " · " + (size(total) || "Size unknown")),
-                node("p",messages[operation], operation === "delete" ? "rp-reason" : ""));
+                node("p",messages[operation], ["delete","trash_cloud"].includes(operation) ? "rp-reason" : ""));
             body.append(facts({"Local copies":String(plans.filter(p => p.local).length),
                 "Cloud copies":String(plans.filter(p => p.cloud).length),
                 "Public URLs":String(plans.filter(p => p.public).length),
@@ -837,9 +855,15 @@
                     plan.links && "App link",plan.unknown && "Cloud copy unverified"].filter(Boolean).join(" · ")));
                 if (plan.restore_cloud) box.append(node("p",
                     "This will restore the missing Cloudflare PDF and make its public URL available again.","rp-reason"));
+                if (plan.resume_cloud_trash) box.append(node("p",
+                    "The cloud copy is already gone. Finish moving the verified backup to Trash."));
+                if (operation === "trash_cloud" && plan.links) box.append(node("p",
+                    "Existing AI Pantry links are separate and may still work. Revoke them in Manage Sharing to stop access.","rp-reason"));
+                if (operation === "restore" && plan.cloud_deleted) box.append(node("p",
+                    "This PDF will be restored locally. The Cloudflare copy will stay deleted."));
                 body.append(box);
             }
-            body.append(node("p","Your saved recipes will remain unchanged."));
+            body.append(node("p","Your saved recipes will be kept."));
             footer(button(fileNames[operation],() => guard(async () => {
                 const title = node("strong","Applying changes…");
                 title.setAttribute("role","status");
@@ -864,6 +888,9 @@
                 find("#rpDialogTitle").textContent = "Operation summary";
                 body.replaceChildren(node("strong",items.length + " selected"),node("p",counts));
                 showFailures(outcomes);
+                if (operation === "trash_cloud" && outcomes.every(o => o.status === "completed")) {
+                    body.append(node("p","Cloud copy deleted. You can restore the PDF from Trash for 30 days."));
+                }
                 if (operation === "restore") body.append(node("p","Recreate expired or revoked links in Manage Sharing."));
                 footer();
             }),operation === "restore" ? "check" : "trash",operation === "restore" ? "rp-primary" : "rp-danger"));

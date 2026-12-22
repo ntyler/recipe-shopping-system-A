@@ -22,7 +22,7 @@ from PushShoppingList.services import recipe_edit_service as edit
 from PushShoppingList.services import storage_service as storage
 from PushShoppingList.services.pdf_trash_service import Conflict
 
-ACTIONS = {"trash", "restore", "delete", "remove_local", "remove_cloud"}
+ACTIONS = {"trash", "trash_cloud", "restore", "delete", "remove_local", "remove_cloud"}
 
 
 def documents(user, state, *, trashed=False):
@@ -200,21 +200,36 @@ def ensure_independent(user, pdf, *, cloud, local):
                 check(data, same, current)
 
 
-def facts_for(user, pdf, action, entry):
+def facts_for(user, pdf, action, entry, pending=None):
     path = local_path(user, pdf)
     local = local_facts(path)
     remote = remote_facts(pdf, optional=action in ("trash", "restore"))
     links = links_for(user, pdf)
     facts = {"local": local, "cloud": remote, "revision": pdf["info"].get("revision"),
              "links": sorted(health.digest(r["token"], r["expires_at"]) for r in links)}
+    if pending and action in ("trash", "trash_cloud") and not (remote and remote.get("exists")):
+        # The delete may have succeeded even if the connection dropped before
+        # the final HEAD. Require fresh confirmation and the original backup.
+        if action != "trash_cloud" or not remote or remote["target"] != pending["target"]:
+            raise Conflict("A cloud deletion is pending. Retry Delete Cloud Copy & Move to Trash first.")
+        trash.verified_backup(user, health.identity(user, pdf), pending, "cloud")
+        facts["resume_cloud_trash"] = pending["backups"]["cloud"]
     if entry:
         old = entry["facts"]
         # A failed cloud upload may leave an already restored local file with a
         # new mtime. Allow retry only when its bytes match the recovery copy.
-        restored = action == "restore" and local and local["hash"] == entry["backups"].get("local")
+        recovery = entry["backups"].get("local")
+        if entry.get("cloud_deleted") and not recovery:
+            recovery = entry["backups"]["cloud"]
+        restored = action == "restore" and local and local["hash"] == recovery
         if not restored and local != old["local"] and (local or "local" not in entry["backups"]):
             raise Conflict("A newer or changed local file was found. No file will be overwritten.")
-        if remote != old["cloud"]:
+        if entry.get("cloud_deleted"):
+            # A metadata write can fail after a successful R2 deletion. Only
+            # allow clearing the original, confirmed-missing target on retry.
+            if remote and (remote.get("exists") is not False or remote["target"] != old["cloud"]["target"]):
+                raise Conflict("The cloud destination changed after deletion. Review the new copy first.")
+        elif remote != old["cloud"]:
             # Only restore a missing object at its original approved destination.
             # A replacement or unverified object must never be overwritten.
             if not (remote and remote.get("exists") is False and "cloud" in entry["backups"]
@@ -230,7 +245,12 @@ def facts_for(user, pdf, action, entry):
                 facts["restore_cloud"] = True
         for location in entry["backups"]:
             trash.verified_backup(user, health.identity(user, pdf), entry, location)
-    if action in ("remove_cloud", "remove_local", "delete"):
+    if action in ("remove_cloud", "remove_local", "delete", "trash_cloud"):
+        if action == "trash_cloud":
+            if not remote or not (remote.get("exists") or facts.get("resume_cloud_trash")):
+                raise Conflict("No Cloudflare copy was found. Use Move to Trash instead.")
+            if not health.recipe(pdf):
+                raise Conflict("The recipe for this Cloudflare copy could not be verified.")
         if action == "remove_local":
             if links:
                 raise Conflict("Revoke active AI Pantry links before removing their local copy.")
@@ -248,7 +268,7 @@ def facts_for(user, pdf, action, entry):
         if remote and remote.get("exists") and remote["bytes"] > health.MAX_BYTES:
             raise Conflict("The Cloudflare object exceeds the 50 MB recovery limit.")
         ensure_independent(user, pdf, cloud=bool(remote and action != "remove_local"),
-                            local=action != "remove_cloud")
+                            local=action != "remove_cloud" and (action != "trash_cloud" or not local))
     return facts
 
 
@@ -262,12 +282,14 @@ def approval(user, action, key, facts, entry):
 
 def preview(user, state, action, key, pdf):
     entry = state["trash"].get(key)
-    facts = facts_for(user, pdf, action, entry)
+    facts = facts_for(user, pdf, action, entry, state.get("pending_cloud_trash", {}).get(key))
     return {"id": key, "title": trash.title(state, key, pdf), "kind": health.kind(pdf),
             "local": bool(facts["local"]), "cloud": bool((facts["cloud"] or {}).get("exists")),
             "public": bool(pdf["r2_public_url"]), "links": len(facts["links"]),
             "unknown": bool((facts["cloud"] or {}).get("unknown")),
             "restore_cloud": facts.get("restore_cloud", False),
+            "cloud_deleted": bool(entry and entry.get("cloud_deleted")),
+            "resume_cloud_trash": bool(facts.get("resume_cloud_trash")),
             "size": (facts["local"] or facts["cloud"] or {}).get("bytes", 0),
             "approval": signer().dumps(approval(user, action, key, facts, entry))}
 
@@ -282,9 +304,27 @@ def remove_cloud(pdf, remote):
         raise Conflict("The cloud deletion could not be verified. The recovery copy is retained.")
 
 
+def save_after_cloud_deletion(pdf, path, *, local):
+    """Detach just this PDF's public destination, preserving the other PDF kind."""
+    saved = health.recipe(pdf)
+    if not saved:
+        raise Conflict("Recipe metadata could not be verified.")
+    kind = health.kind(pdf)
+    current = edit.normalize_recipe_pdf_storage_metadata(saved, kind)
+    if (current["object_key"], current["public_url"]) != (pdf["r2_object_key"], pdf["r2_public_url"]):
+        raise Conflict("The recipe's Cloudflare destination changed.")
+    updated = without_asset(saved, kind, remove_local=not local, remove_cloud=True)
+    if local:
+        short = "generated" if kind == health.GENERATED else "source"
+        updated[short + "_pdf_path"] = str(path)
+        updated[short + "_pdf_local_available"] = True
+        updated[edit.pdf_metadata_field_prefix(kind) + "_local_available"] = True
+    edit.save_recipe_output(pdf["recipe_url"], updated)
+
+
 def apply(user, state, action, key, pdf, token):
     entry = state["trash"].get(key)
-    facts = facts_for(user, pdf, action, entry)
+    facts = facts_for(user, pdf, action, entry, state.get("pending_cloud_trash", {}).get(key))
     try:
         if signer().loads(token, max_age=600) != approval(user, action, key, facts, entry):
             raise BadSignature("Changed")
@@ -293,7 +333,7 @@ def apply(user, state, action, key, pdf, token):
     local, remote = facts["local"], facts["cloud"]
     path = local_path(user, pdf)
 
-    if action == "trash":
+    if action in ("trash", "trash_cloud"):
         copies = {}
         if local:
             copies["local"] = path.read_bytes()
@@ -303,16 +343,43 @@ def apply(user, state, action, key, pdf, token):
             copies["cloud"] = cloud_bytes(pdf, remote)
         if not copies and remote and remote.get("unknown"):
             raise Conflict("No recovery copy could be verified. Check Cloudflare first.")
-        trash.move(user, state, key, pdf, facts, copies)
+        staged = trash.prepare(user, state, key, pdf, facts, copies)
+        if action == "trash_cloud":
+            if not facts.get("resume_cloud_trash"):
+                state.setdefault("pending_cloud_trash", {})[key] = {
+                    "target": remote["target"], "backups": staged["backups"],
+                }
+                trash.record(user, state, action, key, "pending")
+            if local_facts(path) != local:
+                raise Conflict("The local file changed. Preview again.")
+            if remote_facts(pdf) != remote:
+                raise Conflict("The Cloudflare copy changed. Preview again.")
+            if facts.get("resume_cloud_trash"):
+                staged["backups"]["cloud"] = facts["resume_cloud_trash"]
+            else:
+                remove_cloud(pdf, remote)
+            staged.update(cloud=False, cloud_deleted=True)
+        state.get("pending_cloud_trash", {}).pop(key, None)
+        state["trash"][key] = staged
+        trash.record(user, state, action, key)
+        if action == "trash_cloud":
+            try:
+                save_after_cloud_deletion(pdf, path, local=bool(local))
+            except Exception as exc:
+                raise Conflict("Cloud copy deleted and PDF moved to Trash, but the saved cloud link could not be cleared. "
+                               "Review the recipe before restoring.") from exc
         return
     if action == "restore":
-        if not local and "local" in entry["backups"]:
-            source = trash.verified_backup(user, key, entry, "local")
+        recovery = "cloud" if entry.get("cloud_deleted") and "local" not in entry["backups"] else "local"
+        if not local and recovery in entry["backups"]:
+            source = trash.verified_backup(user, key, entry, recovery)
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as out:
                 out.write(source.read_bytes())
-            if r2.pdf_file_sha256(path) != entry["backups"]["local"]:
+            if r2.pdf_file_sha256(path) != entry["backups"][recovery]:
                 raise Conflict("Restored PDF validation failed. The recovery copy is retained.")
+        if entry.get("cloud_deleted") and (recovery == "cloud" or remote):
+            save_after_cloud_deletion(pdf, path, local=True)
         if facts.get("restore_cloud"):
             source = trash.verified_backup(user, key, entry, "cloud")
             repairs.upload(user, pdf, {"status": "missing"}, source, health.recipe(pdf), path)

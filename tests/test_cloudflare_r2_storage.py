@@ -452,6 +452,33 @@ def test_delete_pdf_uses_configured_bucket(monkeypatch):
     }]
 
 
+def test_conditional_delete_signs_expected_version_offline(monkeypatch):
+    from botocore.awsrequest import AWSResponse
+
+    set_r2_env(monkeypatch)
+    client = cloudflare_r2_storage.r2_client()
+    sent = []
+
+    class EmptyBody:
+        def stream(self):
+            return iter(())
+
+    def capture(request):
+        sent.append(request)
+        return AWSResponse(request.url, 204, {}, EmptyBody())
+
+    monkeypatch.setattr(client._endpoint.http_session, "send", capture)
+    monkeypatch.setattr(cloudflare_r2_storage, "r2_client", lambda: client)
+    key = "recipe-pdfs/orzo.pdf"
+    assert not cloudflare_r2_storage.delete_pdf_object(key, expected_etag="*")["ok"]
+    result = cloudflare_r2_storage.delete_pdf_object(key, expected_etag="version-1")
+    assert result["ok"], result
+    request, = sent
+    assert request.method == "DELETE" and request.url.endswith("/" + key)
+    assert request.headers["If-Match"] == b'"version-1"'
+    assert b"if-match" in request.headers["Authorization"]
+
+
 def test_delete_pdf_object_allows_bucket_listed_pdf_paths(monkeypatch):
     set_r2_env(monkeypatch)
     fake_client = FakeR2Client()

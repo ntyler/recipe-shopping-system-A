@@ -273,7 +273,7 @@ def _library_action(user, payload):
         raise trash.Conflict("Preview and confirm every selected document first.")
 
     protected = set()
-    if operation == "trash":
+    if operation in ("trash", "trash_cloud"):
         for group in duplicates.snapshot(user, items, state, health.history(user))["groups"]:
             if group["keep"] and (group["protected"] or len(ids) > 1):
                 protected.add(group["keep"])

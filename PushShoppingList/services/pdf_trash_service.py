@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 from datetime import timedelta
+from uuid import uuid4
 
 from PushShoppingList.services import pdf_health_service as health
 from PushShoppingList.services import pdf_share_service as shares
@@ -51,7 +52,7 @@ def rename(user, state, key, value):
 def rows(state):
     now = shares.utc_now()
     return [{**{field: entry.get(field) for field in (
-        "title", "filename", "kind", "recipe", "size", "removed", "expires", "local", "cloud", "sharing",
+        "title", "filename", "kind", "recipe", "size", "removed", "expires", "local", "cloud", "sharing", "cloud_deleted",
     )}, "id": key, "days": max(0, (shares.parse_iso_datetime(entry["expires"]) - now + timedelta(days=1, seconds=-1)).days)}
         for key, entry in state["trash"].items()]
 
@@ -85,19 +86,28 @@ def verified_backup(user, key, entry, location):
     return path
 
 
-def move(user, state, key, pdf, facts, copies):
+def prepare(user, state, key, pdf, facts, copies):
+    """Verify private recovery copies before any destructive storage operation."""
     now = shares.utc_now()
     backups = {}
+    pending = state.get("pending_cloud_trash", {}).get(key)
     for location, content in copies.items():
+        # A failed conditional delete may be followed by a new version. Keep
+        # the earlier snapshot in recovery rather than blocking the new one.
+        if pending and location in pending["backups"] and (
+                pending["backups"][location] != hashlib.sha256(content).hexdigest()):
+            prior = verified_backup(user, key, pending, location)
+            recovery = root(user) / "recovery" / key
+            recovery.mkdir(parents=True, exist_ok=True)
+            prior.rename(recovery / (uuid4().hex + "-" + location + ".pdf"))
         backups[location] = backup(user, key, location, content)
-    state["trash"][key] = {
+    return {
         "title": title(state, key, pdf), "filename": pdf["pdf_filename"], "kind": health.kind(pdf),
         "recipe": pdf["recipe_url"], "size": pdf["size"], "removed": shares.iso_from_datetime(now),
         "expires": shares.iso_from_datetime(now + RETENTION), "storage": health.scope(pdf),
         "local": pdf["local_available"], "cloud": bool(pdf["r2_object_key"] or pdf["r2_public_url"]),
         "sharing": bool(facts["links"] or pdf["r2_public_url"]), "facts": facts, "backups": backups,
     }
-    record(user, state, "trash", key)
 
 
 def finish(user, state, key, action):

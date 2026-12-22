@@ -822,12 +822,23 @@ def delete_pdf_object(object_key, *, expected_etag=None):
         key = validate_pdf_object_key(object_key)
         values = config_values()
         args = {"Bucket": values["bucket_name"], "Key": key}
+        client = r2_client()
         if expected_etag is not None:
-            if not expected_etag:
+            etag = expected_etag.strip().strip('"')
+            if not etag or etag == "*":
                 raise CloudflareR2StorageError("A verified object version is required.")
-            # Unsupported conditional deletes must fail closed.
-            args["IfMatch"] = '"' + expected_etag.strip('"') + '"'
-        r2_client().delete_object(**args)
+            condition = '"' + etag + '"'
+            model = getattr(getattr(client, "meta", None), "service_model", None)
+            if model is None or "IfMatch" in model.operation_model("DeleteObject").input_shape.members:
+                args["IfMatch"] = condition
+            else:
+                # Older botocore models reject IfMatch on DeleteObject. Attach
+                # the same header before signing on this request's own client.
+                def add_condition(request, **kwargs):
+                    request.headers["If-Match"] = condition
+
+                client.meta.events.register("before-sign.s3.DeleteObject", add_condition)
+        client.delete_object(**args)
 
         return {
             "ok": True,
