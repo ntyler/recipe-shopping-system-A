@@ -208,7 +208,7 @@ def delete_selected_pantry_items_route():
         item_label = "item" if deleted_count == 1 else "items"
         pantry_message("success", f"Deleted {deleted_count} pantry {item_label}.")
     else:
-        pantry_message("error", "No matching pantry items were found.")
+        pantry_message("error", result.get("error") or "No matching pantry items were found.")
 
     return redirect(url_for("main_bp.index", _anchor="aiPantryInventory"))
 

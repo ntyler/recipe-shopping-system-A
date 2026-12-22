@@ -1084,6 +1084,14 @@ def update_pantry_item_lifecycle_action(item_id, action, user_id=None, guest_ses
     return {"ok": False, "error": "Unsupported pantry action."}
 
 
+def _selected_pantry_items(items, selected_ids):
+    """Each requested ID must match exactly one current inventory item."""
+    matches = [item for item in items if item["id"] in selected_ids]
+    if len(matches) != len(selected_ids) or {item["id"] for item in matches} != selected_ids:
+        return []
+    return matches
+
+
 def move_pantry_items(item_ids, location):
     """Validate the whole selection before persisting one location change."""
     selected = set(item_ids)
@@ -1091,8 +1099,8 @@ def move_pantry_items(item_ids, location):
     if not selected or location not in pantry_storage_locations():
         return {"ok": False, "error": "Select items and a valid location."}
     payload = load_pantry_inventory()
-    moving = [item for item in payload["items"] if item["id"] in selected]
-    if len(moving) != len(selected):
+    moving = _selected_pantry_items(payload["items"], selected)
+    if not moving:
         return {"ok": False, "error": "The inventory changed. Refresh your selection."}
     if location != "freezer" and any(item["status"] == "frozen" for item in moving):
         return {"ok": False, "error": "Update frozen items individually before moving them out of the freezer."}
@@ -1103,13 +1111,8 @@ def move_pantry_items(item_ids, location):
 
 
 def delete_pantry_items(item_ids, user_id=None, guest_session_id=None):
-    selected_ids = []
-    seen_ids = set()
-    for item_id in item_ids or []:
-        item_id = str(item_id or "").strip()
-        if item_id and item_id not in seen_ids:
-            selected_ids.append(item_id)
-            seen_ids.add(item_id)
+    selected_ids = {str(item_id or "").strip() for item_id in item_ids or []}
+    selected_ids.discard("")
 
     if not selected_ids:
         return {
@@ -1120,26 +1123,16 @@ def delete_pantry_items(item_ids, user_id=None, guest_session_id=None):
         }
 
     payload = load_pantry_inventory(user_id=user_id, guest_session_id=guest_session_id)
-    before_count = len(payload["items"])
-    selected_id_set = set(selected_ids)
-    payload["items"] = [
-        item for item in payload["items"]
-        if item.get("id") not in selected_id_set
-    ]
-    deleted_count = before_count - len(payload["items"])
-
-    if deleted_count:
-        save_pantry_inventory(
-            payload,
-            user_id=user_id,
-            guest_session_id=guest_session_id,
-        )
-
-    return {
-        "ok": deleted_count > 0,
-        "deleted_count": deleted_count,
-        "requested_count": len(selected_ids),
-    }
+    if not _selected_pantry_items(payload["items"], selected_ids):
+        return {
+            "ok": False,
+            "deleted_count": 0,
+            "requested_count": len(selected_ids),
+            "error": "The inventory changed. Refresh your selection.",
+        }
+    payload["items"] = [item for item in payload["items"] if item["id"] not in selected_ids]
+    save_pantry_inventory(payload, user_id=user_id, guest_session_id=guest_session_id)
+    return {"ok": True, "deleted_count": len(selected_ids), "requested_count": len(selected_ids)}
 
 
 def delete_pantry_item(item_id, user_id=None, guest_session_id=None):

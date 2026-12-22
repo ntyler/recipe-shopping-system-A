@@ -1,6 +1,6 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
-const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {cookie, scenario} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
 
 (async () => {
@@ -32,6 +32,11 @@ const base = process.argv[2];
     try {
         await page.goto(base + "/#aiPantrySection");
         await cards.first().waitFor();
+        if (scenario === "selection") {
+            await require("./pantry_selection.cjs")({page, root, panel});
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         for (const width of [320, 390, 768, 1440, 390]) {
             await page.setViewportSize({width, height: 700});
             assert.ok(await root.evaluate(el => el.scrollWidth <= el.clientWidth + 1));

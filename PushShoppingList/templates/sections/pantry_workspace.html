@@ -33,12 +33,21 @@
                 </div>
                 <div class="pw-locations" role="group" aria-label="Storage locations"></div>
                 <div class="pw-filters"></div>
-                <div class="pw-bulk" hidden>
-                    <label><input type="checkbox" data-visible> Select visible</label>
-                    <strong aria-live="polite"></strong>
-                    <button type="button" data-pw="move">Move</button>
-                    <button type="button" data-pw="delete" class="pw-danger">Remove</button>
-                    <button type="button" data-pw="select">Cancel</button>
+                <div class="pw-bulk" role="group" aria-label="Pantry selection" hidden>
+                    <div class="pw-selection">
+                        <label title="Select all matching items in expanded groups">
+                            <input type="checkbox" data-visible aria-keyshortcuts="Control+A Meta+A">
+                            <span>Select all (<span data-selectable-count></span>)</span>
+                        </label>
+                        <strong aria-live="polite" aria-atomic="true"></strong>
+                        <button type="button" data-pw="clear" title="Deselect items and keep selecting">Clear selection</button>
+                    </div>
+                    <span class="pw-range-hint">Shift-click to select a range.</span>
+                    <div class="pw-bulk-actions">
+                        <button type="button" data-pw="move" title="Move selected items to a storage location">Move</button>
+                        <button type="button" data-pw="delete" title="Review selected items before removing them" class="pw-danger">Remove</button>
+                        <button type="button" data-pw="select" title="Exit selection mode (Esc)" aria-keyshortcuts="Escape">Cancel</button>
+                    </div>
                 </div>
                 <span class="sr-only" role="status" data-results></span>
                 <div class="pw-items"></div>

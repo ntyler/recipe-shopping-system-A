@@ -70,6 +70,8 @@
         const search = find(".pw-search input");
         const items = find(".pw-items");
         const bulk = find(".pw-bulk");
+        const selectButton = find(".pw-tools [data-pw=select]");
+        const checkAll = find("[data-visible]");
         const output = find(".pw-output");
         const prefix = scope();
         const setting = key => safeStorageGet(localStorage, prefix + key);
@@ -82,6 +84,8 @@
         let grouping = setting("group") || "";
         let confidence = setting("confidence") === "true";
         const selected = new Set();
+        let anchorId = null;
+        let press = null, heldButton = null;
         const collapsed = new Set();
         let modalVersion = 0, loadVersion = 0, cookVersion = 0, dirty = false, saving = false;
         const cards = new Map();
@@ -171,7 +175,7 @@
                 if (!response.ok || !result.ok) throw new Error(result.error || result.message || "Update failed.");
                 dirty = false;
                 saving = false;
-                selecting = false;
+                if (selecting) setSelecting(false);
                 close();
                 if (url === "/pantry/add_missing") {
                     await refreshLazySection("recipe-view", {cacheBust:true});
@@ -226,7 +230,15 @@
             const el = clone("pwCard");
             const get = s => el.querySelector(s);
             const main = get(".pw-open");
-            main.onclick = () => selecting ? toggle(item.id) : edit(item);
+            main.onclick = event => {
+                // A touch release can synthesize a click after a long press.
+                if (heldButton === main && event.detail) {
+                    heldButton = null;
+                    return;
+                }
+                if (selecting) toggle(item.id, event.shiftKey);
+                else edit(item);
+            };
             get("strong").textContent = name(item);
             get(".pw-amount").textContent = [amount(item), item.storage_location_label || "Unset"].join(" · ");
             const category = get(".pw-category");
@@ -257,39 +269,106 @@
             return el;
         }
 
-        function toggle(id) {
-            if (selected.has(id)) selected.delete(id);
-            else selected.add(id);
+        function setSelecting(active) {
+            selecting = active;
+            selectAll(false);
+        }
+        function selectAll(checked) {
+            anchorId = null;
+            selected.clear();
+            if (checked) visible.forEach(item => selected.add(item.id));
+            updateBulk();
+        }
+        function toggle(id, range) {
+            const start = range && anchorId !== null ? visible.findIndex(item => item.id === anchorId) : -1;
+            if (start !== -1) {
+                const end = visible.findIndex(item => item.id === id);
+                if (end < 0) return;
+                for (let i = Math.min(start, end); i <= Math.max(start, end); ++i) selected.add(visible[i].id);
+            } else if (selected.has(id)) {
+                selected.delete(id);
+                anchorId = null;
+            } else {
+                selected.add(id);
+                anchorId = id;
+            }
             updateBulk();
         }
         function updateBulk() {
             bulk.hidden = !selecting;
+            selectButton.setAttribute("aria-pressed", String(selecting));
+            selectButton.title = selecting ? "Exit selection mode (Esc)" : "Select pantry items to move or remove";
             items.classList.toggle("pw-selecting", selecting);
             for (const item of visible) {
                 const main = card(item).querySelector(".pw-open");
                 if (selecting) main.setAttribute("aria-pressed", String(selected.has(item.id)));
                 else main.removeAttribute("aria-pressed");
             }
-            const check = find("[data-visible]");
-            check.checked = !!visible.length && selected.size === visible.length;
-            check.indeterminate = !!selected.size && !check.checked;
+            checkAll.disabled = !visible.length;
+            checkAll.checked = !!visible.length && selected.size === visible.length;
+            checkAll.indeterminate = !!selected.size && !checkAll.checked;
+            bulk.querySelector("[data-selectable-count]").textContent = visible.length;
             bulk.querySelector("strong").textContent = selected.size + " selected";
             bulk.querySelectorAll("button:not([data-pw=select])").forEach(el => el.disabled = !selected.size);
         }
-        find("[data-visible]").onchange = event => {
-            selected.clear();
-            if (event.target.checked) visible.forEach(item => selected.add(item.id));
-            updateBulk();
+        checkAll.onchange = () => selectAll(checkAll.checked);
+
+        function selectionKey(event) {
+            if (!selecting || saving || event.defaultPrevented || event.isComposing) return;
+            const escape = event.key === "Escape";
+            const all = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a";
+            // Space on the native item button already dispatches a click.
+            if (!escape && !all) return;
+            const target = event.target;
+            if (target !== document.body && target !== scroller && !root.contains(target)) return;
+            if (target.isContentEditable || target.closest('input:not([type=checkbox]),textarea,select,[role=textbox],[role=dialog]')) return;
+            if (!bulk.getClientRects().length || document.querySelector("dialog[open], :is(:popover-open, .is-fallback-open)")) return;
+            event.preventDefault();
+            if (escape) commands.select();
+            else selectAll(true);
+        }
+
+        function cancelPress() {
+            if (press) clearTimeout(press.timer);
+            press = null;
+        }
+        items.onpointerdown = event => {
+            cancelPress();
+            heldButton = null;
+            const button = event.target.closest(".pw-open");
+            if (!button || selecting || event.pointerType !== "touch" || !event.isPrimary || event.button !== 0) return;
+            press = {id: event.pointerId, x: event.clientX, y: event.clientY};
+            press.timer = setTimeout(() => {
+                press = null;
+                if (saving || dialog.open || !button.isConnected || root.closest("[hidden]")) return;
+                const item = visible.find(row => cards.get(row.id).contains(button));
+                if (!item) return;
+                heldButton = button;
+                const top = button.getBoundingClientRect().top;
+                selecting = true;
+                toggle(item.id, false);
+                // Keep the pressed card under the finger when the toolbar appears.
+                scroller.scrollTop += button.getBoundingClientRect().top - top;
+            }, 500);
+        };
+        items.onpointermove = event => {
+            if (press && event.pointerId === press.id &&
+                Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelPress();
+        };
+        items.onpointerup = items.onpointercancel = items.onlostpointercapture = cancelPress;
+        items.oncontextmenu = event => {
+            if ((press || heldButton) && event.target.closest(".pw-open")) event.preventDefault();
         };
 
-        function renderItems() {
+        function renderItems({keepAnchor = false} = {}) {
+            cancelPress();
+            if (!keepAnchor) anchorId = null;
             items.classList.toggle("pw-list", list);
             const view = find("[data-pw=view]");
             view.replaceChildren(clone(list ? "pwGrid" : "pwList"));
             view.title = list ? "Grid view" : "List view";
             view.setAttribute("aria-label", view.title);
             find("[data-pw=sort]").title = "Sort by " + sorts[order];
-            find("[data-pw=select]").setAttribute("aria-pressed", String(selecting));
             const groupMap = new Map();
             const results = data.items.filter(matches).sort(compare);
             for (const item of results) {
@@ -563,25 +642,37 @@
             body.append(btn("Remove item", () => remove([item.id]), "pw-danger"));
         }
 
-        function idsForm(ids) {
+        function submitItems(action, ids, location) {
+            // A refresh while the dialog is open can invalidate the selection.
+            if (ids.some(id => selecting ? !selected.has(id) : !data.items.some(item => item.id === id))) {
+                error("The inventory changed. Close this dialog and review your selection.");
+                return;
+            }
             const values = new FormData();
             for (const id of ids) values.append("pantry_item_id", id);
-            return values;
+            if (location) values.set("storage_location", location);
+            submit("/pantry/items/" + action, values);
         }
         function remove(ids) {
             if (!ids.length) return;
-            const label = ids.length === 1 ? name(data.items.find(i => i.id === ids[0])) : ids.length + " selected items";
-            if (confirm("Permanently remove " + label + " from your pantry?")) {
-                submit("/pantry/items/delete_selected", idsForm(ids));
-            }
+            const single = ids.length === 1;
+            const item = single && data.items.find(i => i.id === ids[0]);
+            if (single && !item) return error("This item is no longer in your pantry.");
+            const count = ids.length + (single ? " item" : " items");
+            panel("Remove " + ids.length + (single ? " pantry item?" : " pantry items?"));
+            const message = (single ? name(item) : "These items") + " will be permanently removed from your pantry.";
+            const footer = node("footer");
+            const cancel = btn("Cancel", close);
+            footer.append(cancel, btn("Remove " + count, () => submitItems("delete_selected", ids), "pw-danger"));
+            body.append(node("p", message), footer);
+            cancel.focus({preventScroll:true});
         }
         function move(ids) {
-            panel("Move to location");
-            for (const location of data.locations) body.append(btn(location.label, () => {
-                const values = idsForm(ids);
-                values.set("storage_location", location.value);
-                submit("/pantry/items/move_selected", values);
-            }));
+            if (!ids.length) return;
+            panel(ids.length === 1 ? "Move to location" : "Move " + ids.length + " items to location");
+            for (const location of data.locations) {
+                body.append(btn(location.label, () => submitItems("move_selected", ids, location.value)));
+            }
         }
         function locations() {
             panel("Manage Locations");
@@ -757,8 +848,13 @@
         const commands = {
             add: () => edit(), receipts: () => receipts(), history: () => receipts(true), locations, bought,
             more, filter:options, sort, close,
-            view: () => { list = !list; remember("view",list ? "list" : "grid"); cards.clear(); renderItems(); },
-            select: () => { selecting = !selecting; selected.clear(); renderItems(); },
+            view: () => { list = !list; remember("view",list ? "list" : "grid"); cards.clear(); renderItems({keepAnchor:true}); },
+            select: () => {
+                const restoreFocus = bulk.contains(document.activeElement);
+                setSelecting(!selecting);
+                if (restoreFocus) selectButton.focus();
+            },
+            clear: () => selectAll(false),
             delete: () => remove([...selected]), move: () => move([...selected]),
         };
         root.addEventListener("click", event => {
@@ -790,12 +886,13 @@
                 if (found) edit(found);
             }
         }
-        workspace = {root, open, refresh, leave: () => { returnPosition = scroller.scrollTop; },
+        workspace = {root, open, refresh, selectionKey, leave: () => { cancelPress(); returnPosition = scroller.scrollTop; },
             promptItems: () => data.items.filter(eligible).slice(0,40)
             .map(i => name(i) + " (" + [amount(i),i.product_name,section(i)].filter(Boolean).join(", ") + ")")};
         render();
         for (const message of data.messages) toast(message.text);
     }
+    document.addEventListener("keydown", event => workspace?.selectionKey(event));
     window.pantryWorkspace = {
         mount, active: () => workspace?.root.isConnected,
         leave: () => workspace?.leave(),

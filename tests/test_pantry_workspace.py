@@ -109,13 +109,41 @@ def test_bulk_move_prevents_partial_changes(inventory):
     assert {i["id"] for i in items if i["storage_location"] == "counter"} == {"lime", "oil"}
 
 
-def test_pantry_navigation_and_editing(rules_app, inventory):
+def test_bulk_remove_rejects_stale_selection(inventory):
+    result = inventory.post("/pantry/items/delete_selected", data={
+        "pantry_item_id": ["milk", "unknown"],
+    }, headers={"X-Pantry-Workspace": "1"}).get_json()
+    assert not result["ok"]
+    assert "inventory changed" in result["message"]
+    assert {i["id"] for i in inventory.get(VIEW + "items").get_json()["items"]} == {"lime", "milk", "oil"}
+
+
+def run_pantry_browser(rules_app, inventory, scenario):
     cookie = inventory.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "pantry_workspace.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
-        "name": cookie.key, "value": cookie.value,
+        "cookie": {"name": cookie.key, "value": cookie.value}, "scenario": scenario,
     })
     assert result["errors"] == []
+
+
+def test_pantry_bulk_selection(rules_app, inventory):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        pantry.save_pantry_inventory({"items": [
+            dict(id=str(i), ingredient_name=f"Item {i:02}", quantity=1,
+                 storage_location="fridge" if i % 2 else "pantry",
+                 expiration_date=(date.today() + timedelta(days=[1, -1, 20][i % 3])).isoformat())
+            for i in range(1, 13)
+        ]})
+    run_pantry_browser(rules_app, inventory, "selection")
+    items = inventory.get(VIEW + "items").get_json()["items"]
+    assert {i["id"] for i in items} == {str(i) for i in range(1, 13)} - {"1", "2"}
+    assert {i["id"] for i in items if i["storage_location"] == "counter"} == {"3", "4"}
+
+
+def test_pantry_navigation_and_editing(rules_app, inventory):
+    run_pantry_browser(rules_app, inventory, "navigation")
     lime = inventory.get(VIEW + "item&id=lime").get_json()["item"]
     assert lime["quantity"] == 5
     assert lime["notes"] == "private note"
