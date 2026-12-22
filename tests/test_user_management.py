@@ -85,10 +85,11 @@ def test_permissions_and_history(rules_app, directory):
     assert guest.get(URL, headers={"Accept": "application/json"}).status_code == 401
     guest.get("/guest/start")
     assert guest.get(URL, headers={"Accept": "application/json"}).status_code == 403
-    for uid in ("blocked", "user-b", "inactive"):
+    # An inactive account loses its authenticated session on the first request.
+    for uid, expected in (("blocked", 401), ("user-b", 403), ("inactive", 403)):
         client = signed_in(rules_app, uid)
-        assert client.get(URL).status_code == 403
-        assert post(client, token, "review", "ella").status_code == 403
+        assert client.get(URL).status_code == expected
+        assert post(client, token, "review", "ella").status_code == expected
     assert owner.post("/account/admin-access", data={"target_user_id": "user-b", "admin_access_action": "grant"}).status_code == 403
     assert owner.post("/account/admin-support", data={"target_user_id": "user-b", "support_reason": "review"}).status_code == 403
     assert post(owner, "", "grant", "user-b").status_code == 403

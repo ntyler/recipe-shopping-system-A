@@ -13,7 +13,6 @@
 
     {% for local_link in (
         (session.get("password_reset_link"), "Local password reset link", "Reset Password"),
-        (session.get("account_verification_link"), "Local account verification link", "Verify Account"),
         (session.get("two_factor_recovery_link"), "Local two-factor disable verification link", "Verify Disable Two-Factor"),
         (session.get("account_delete_link"), "Local account deletion verification link", "Verify Account Deletion")
     ) %}

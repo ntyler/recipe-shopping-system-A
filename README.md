@@ -109,7 +109,7 @@ Optional ntfy topic for phone/computer extraction notifications:
 $env:NTFY_TOPIC="your-private-shopping-list-topic"
 ```
 
-Optional SMTP settings for account verification, password reset, signed-in two-factor disable verification, and account deletion verification emails:
+SMTP settings for local account verification, administrator resends, password reset, two-factor recovery, and account deletion emails
 
 ```powershell
 $env:SHOPPING_APP_SMTP_HOST="smtp.gmail.com"
@@ -244,7 +244,7 @@ Notes:
 - Leave `SHOPPING_APP_PORT` unset when running `C:\Python39\python.exe app.py` directly and you want the default port `5000`. The included `start_app.bat` currently sets `SHOPPING_APP_PORT=5083`.
 - `C:\Python39\python.exe app.py` serves through Waitress by default. Set `SHOPPING_APP_SERVER=flask-dev` only if you intentionally need Flask's development server for local debugging.
 - Set `SHOPPING_APP_PASSWORD_RESET_BASE_URL` to the address users should open from password reset emails and signed-in two-factor disable verification emails, such as your LAN, Tailscale, or public HTTPS URL. If unset, reset emails use the current request host.
-- Set `SHOPPING_APP_ACCOUNT_LINK_BASE_URL` to the address users should open from account verification and account deletion emails. If unset, account links fall back to `SHOPPING_APP_PASSWORD_RESET_BASE_URL` or the current request host.
+- Set `SHOPPING_APP_ACCOUNT_LINK_BASE_URL` to the trusted public HTTPS origin for local account verification and deletion links. Local verification can also use `SHOPPING_APP_PASSWORD_RESET_BASE_URL` or the development server on port 5083 at localhost or 127.0.0.1.
 - Product lookup uses `OPENAI_API_KEY` for fully loaded product-page analysis and final best-product selection. If no key is set, the app still parses product candidates but skips ChatGPT product analysis.
 - Social/video recipe imports, including YouTube Shorts, use public title, caption, description, transcript text, and local parsing first. If text-only extraction cannot find ingredients and `OPENAI_API_KEY` is set, the app can fall back to audio transcription plus video thumbnail images to ask OpenAI for a recipe. YouTube audio downloads default to yt-dlp's Android player client because the standard web client can return HTTP 403 for Shorts; override with `YTDLP_YOUTUBE_PLAYER_CLIENTS` such as `android,web`, or set it to `off` if you want the raw yt-dlp default. The fallback is tracked as `social-video-audio-image-extraction` in AI Usage & Billing.
 - Product image embedding is enabled by default. Set `DISABLE_PRODUCT_IMAGE_EMBEDDING=1` to skip downloading images into `embedded_image_base64`.
@@ -387,6 +387,10 @@ The User Account section uses Firebase Authentication on the frontend and Flask 
 - Firebase Web SDK is loaded with `<script type="module">` imports from `gstatic`; do not use npm or Firebase Hosting for this Flask app.
 - Supported Firebase providers are Email/Password and Google sign-in.
 - Backend session verification uses `/auth/firebase-login`, `/auth/logout`, and `/auth/session`.
+- Registration creates a pending identity. A new workspace opens after the server verifies the email and any required two-factor challenge succeeds. Existing accounts keep their data. A Firebase record with an unconfirmed address needs verification even if an older version recorded a verification date.
+- Configure the [Firebase verification email template](https://firebase.google.com/docs/auth/custom-email-handler) and allow the server to use [Firebase email actions](https://docs.cloud.google.com/identity-platform/docs/reference/rest/v1/accounts/sendOobCode) with the project's web API key. Standard Firebase signup and corrections use Firebase delivery. Local signups and administrative resends require SMTP.
+- From **Check your email**, follow the inbox link, then return or select **I’ve verified my email**. Resends and address corrections share a 60-second cooldown per account. After correcting an address, Firebase may require a fresh sign-in with that address.
+- **Settings → User Management → Pending Verification** lists pending registrations separately. Administrators can request another email when delivery is configured. The action requires a reason and records an audit entry. Administrators cannot mark an address verified.
 - The UI shows `Connected via Firebase Authentication` only after backend verification succeeds.
 - Browser refreshes should keep the Firebase session and Flask account state in sync.
 - `admin@example.com` and `ntylerbert@gmail.com` are treated as `Admin`; other signed-in users are `User` unless code or stored user data changes.
@@ -395,13 +399,13 @@ The User Account section uses Firebase Authentication on the frontend and Flask 
 Account Menu groups and items:
 
 - `Profile`
-  - `Account Settings`: edit first name, last name, username, email, and uploaded logo/avatar.
+  - `Account Settings` lets users edit first name, last name, username, and avatar. The verified sign-in email is read-only.
   - `Account Notices`: opens recent and historical admin-support account access notices when the account has them.
 - `Usage & Billing`
   - `AI Usage & Billing`: opens OpenAI API usage and billing totals for this app, including plan, billing type, monthly API budget, API requests, input/output/total tokens, raw estimated API cost, billable AI cost, activity counters, budget status, lifetime tokens, and last API request. The dashboard records usage from this app's OpenAI API responses in per-user `openai_usage.json`; it does not expose ChatGPT app, ChatGPT website, ChatGPT Plus/Pro subscription, or OpenAI API usage from other apps. App activity counters such as `Recipe Imports` count successful app actions even when the recipe was imported from structured recipe data without an OpenAI API request.
 - `Security`
   - `Change Password`: sends the Firebase password reset/change flow for Firebase users.
-  - `Verify Email` or `Email Verified`: verified accounts show a disabled `Email Verified` item instead of an action button.
+  - `Email Verified` shows the verification status.
   - `Two-Factor Authentication`: opens the authenticator app and backup-code panel.
 - `Communications`
   - `Push Notifications`: opens notification status, devices, and preferences.
@@ -737,7 +741,7 @@ Notifications are best treated as convenience alerts. The actual UI sync comes f
 15. Confirm `Connected via Firebase Authentication` appears only after backend session verification succeeds.
 16. Confirm email verification status is shown. If the email is already verified, the Account Menu item should read `Email Verified` and be disabled.
 17. Confirm Account Menu contains Profile, Usage & Billing, Security, Communications, Session, and Danger Zone groups. Confirm rows are left-aligned with a consistent icon column.
-18. Confirm Account Menu contains Account Settings, Account Notices when notices exist, AI Usage & Billing, Change Password, Verify Email or Email Verified, Two-Factor Authentication, Push Notifications, Feedback & Support, Sign Out, and Delete Account.
+18. Confirm Account Menu contains Account Settings, Account Notices when notices exist, AI Usage & Billing, Change Password, Email Verified, Two-Factor Authentication, Push Notifications, Feedback & Support, Sign Out, and Delete Account.
 19. Confirm Account Settings can remove an uploaded logo/avatar and falls back to the Firebase/Google profile photo when available.
 20. Confirm Account Settings, Account Notices, AI Usage & Billing, Two-Factor Authentication, Push Notifications, and Delete Account stay open after a page refresh and clear that remembered state after Close.
 21. Confirm normal two-factor disable requires an authenticator code or backup code.

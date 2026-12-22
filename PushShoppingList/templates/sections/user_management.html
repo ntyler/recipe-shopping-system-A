@@ -14,9 +14,10 @@
     <div role="status" data-message>Loading accounts…</div>
     <div data-directory hidden>
         <div class="um-summary">
-            {% for key, title in [('all','Total Users'), ('admins','Administrators'), ('active','Active Accounts'), ('inactive','Inactive Accounts')] %}
+            {% for key, title in [('all','Total Users'), ('admins','Administrators'), ('active','Active Accounts'), ('pending','Pending Verification'), ('inactive','Inactive Accounts')] %}
             <button type="button" data-summary="{{ key }}" aria-pressed="false">
                 {% if key == 'all' %}{{ svg_icon("users") }}
+                {% elif key == 'pending' %}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
                 {% elif key == 'admins' %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 6 5 4 5-7 5 7 5-4-3 11H5ZM6 21h12"/></svg>
                 {% else %}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="{{ 'm8 12 3 3 5-6' if key == 'active' else 'M6 18 18 6' }}"/></svg>{% endif %}
                 <span>{{ title }}</span><strong></strong>
@@ -41,7 +42,7 @@
                 <label>Access level<select data-key="sources"><option value="">All roles</option>
                     {% for role in ['Main Admin', 'Configured Admin', 'Granted Admin', 'User'] %}<option value="{{ role }}">{{ role }}</option>{% endfor %}
                 </select></label>
-                <label>Status<select data-key="active"><option value="">All statuses</option><option value="true">Active</option><option value="false">Inactive</option></select></label>
+                <label>Status<select data-key="state"><option value="">All statuses</option><option value="active">Active</option><option value="pending">Pending verification</option><option value="inactive">Inactive</option></select></label>
                 <label>Email verification<select data-key="verified"><option value="">Any</option><option value="true">Verified</option><option value="false">Unverified</option></select></label>
                 <label>Two-factor authentication<select data-key="mfa"><option value="">Any</option><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
             </div>

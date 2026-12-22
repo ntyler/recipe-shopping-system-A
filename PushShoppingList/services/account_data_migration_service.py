@@ -142,6 +142,9 @@ class _PreparedAccount:
 
 
 _STRING_FIELDS = {
+    "verification_requested_at",
+    "verification_change_email",
+    "verification_guest_id",
     "account_status",
     "auth_provider",
     "avatar_path",
@@ -175,6 +178,7 @@ _STRING_FIELDS = {
     "username",
 }
 _BOOLEAN_FIELDS = {
+    "verification_new_workspace",
     "admin_access_enabled",
     "firebase_email_verified",
     "notifications_enabled",
@@ -219,6 +223,10 @@ PROFILE_FIELDS = frozenset({
 })
 
 AUTH_METADATA_FIELDS = frozenset({
+    "verification_requested_at",
+    "verification_change_email",
+    "verification_guest_id",
+    "verification_new_workspace",
     "account_delete",
     "account_verification",
     "admin_access_enabled",

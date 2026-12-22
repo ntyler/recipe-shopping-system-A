@@ -104,6 +104,8 @@
         const fields = [
             ["User ID", user.id], ["Sign-in provider", detail.provider || "Unknown"],
             ["Account status", user.status.replaceAll("_"," ")], ["Email verified", user.verified ? "Yes" : "No"],
+            ["Verified on", date(user.verified_at, "Not recorded")],
+            ["Verification requested", date(user.requested_at, "Not recorded")],
             ["2FA", user.mfa ? "Enabled" : "Disabled"], ["Created", date(user.created)],
             ["Last sign-in", date(user.login, "Never recorded")]
         ];
@@ -124,7 +126,7 @@
         body.append(element("h5", data.owner ? "Access history" : "Account reviews"), eventList(detail.history));
         drawer.showModal();
     }
-    const titles = {review:"View details", grant:"Grant admin access", revoke:"Revoke admin access"};
+    const titles = {review:"View details", grant:"Grant admin access", revoke:"Revoke admin access", resend:"Resend verification email"};
     function promptFor(user, kind) {
         if (actions.matches(":popover-open")) actions.hidePopover();
         selected = user;
@@ -134,7 +136,9 @@
         find("#confirmTitle").textContent = titles[kind];
         find("[data-person]").replaceChildren(person(user), roles(user));
         const warning = find("[data-warning]");
-        if (kind === "review") {
+        if (kind === "resend") {
+            warning.textContent = "Send a new verification link to this account? Your reason will be recorded. Only the recipient can verify the address.";
+        } else if (kind === "review") {
             warning.textContent = "This review and your reason will be recorded and visible to the account holder. An email notice is sent when configured.";
         } else {
             warning.textContent = (kind === "grant"
@@ -154,6 +158,7 @@
     function menu(user, anchor) {
         if (actions.matches(":popover-open")) actions.hidePopover();
         actions.replaceChildren(button(titles.review, () => promptFor(user,"review")));
+        if (user.can_resend) actions.append(button(titles.resend, () => promptFor(user,"resend")));
         if (user.submitted !== null) actions.append(
             button("Submitted tickets (" + user.submitted + ")", () => tickets(user,"submitted")),
             button("Open assignments (" + user.assigned + ")", () => tickets(user,"assigned"))
@@ -186,10 +191,11 @@
             }
             cell(person(user));
             cell(roles(user));
-            const state = element("span", user.active ? "Active" : "Inactive", "um-state");
+            const state = element("span", {active:"Active",pending:"Pending verification",inactive:"Inactive"}[user.state], "um-state");
             state.classList.toggle("um-ok", user.active);
+            state.classList.toggle("um-warning", user.state === "pending");
             const status = cell(state);
-            if (!user.active && user.status !== "inactive") status.append(element("small", user.status.replaceAll("_"," ")));
+            if (user.state === "inactive" && user.status !== "inactive") status.append(element("small", user.status.replaceAll("_"," ")));
             cell(element("span", user.verified ? "✓ Yes" : "No", user.verified ? "um-ok" : ""));
             const warn = user.admin && user.active && !user.mfa;
             const security = element("span", user.mfa ? "Enabled" : warn ? "⚠ Disabled" : "Disabled",
@@ -226,8 +232,8 @@
     function choose(key) {
         message.textContent = "";
         reset();
-        view = ["active","inactive"].includes(key) ? "all" : key;
-        if (key !== view) find('[data-key="active"]').value = String(key === "active");
+        view = ["active","inactive","pending"].includes(key) ? "all" : key;
+        if (key !== view) find('[data-key="state"]').value = key;
         find('[data-key="sources"] option[value="User"]').disabled = view === "admins";
         sort.hidden = find("[data-users]").hidden = find(".um-key").hidden = view === "events";
         find("[data-events]").hidden = view !== "events";
@@ -255,8 +261,9 @@
             all:data.users.length, admins:data.users.filter(u => u.admin).length,
             active:data.users.filter(u => u.active).length
         };
-        counts.inactive = counts.all - counts.active;
-        const summary = rules.active && view === "all" ? rules.active === "true" ? "active" : "inactive" : view;
+        counts.pending = data.users.filter(u => u.state === "pending").length;
+        counts.inactive = counts.all - counts.active - counts.pending;
+        const summary = rules.state && view === "all" ? rules.state : view;
         for (const btn of all("[data-summary]")) {
             btn.querySelector("strong").textContent = counts[btn.dataset.summary];
             btn.setAttribute("aria-pressed", String(btn.dataset.summary === summary));

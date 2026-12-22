@@ -442,6 +442,8 @@ def public_auth_page_context():
         "app_css_version": static_asset_version("css/app.css"),
         "app_js_version": static_asset_version("js/app.js"),
         "public_auth_js_version": static_asset_version("js/public-auth.js"),
+        "verification_css_version": static_asset_version("css/verify-email.css"),
+        "verification_js_version": static_asset_version("js/verify-email.js"),
         "firebase_auth_js_version": static_asset_version("js/firebase-auth.js"),
         "firebase_web_config": firebase_web_config(),
         "support_email": SUPPORT_EMAIL,
@@ -6122,7 +6124,29 @@ def index():
     active_public_user = current_public_user()
 
     if not active_public_user and not is_guest_session():
-        response = make_response(render_template("public_auth.html", **public_auth_page_context()))
+        context = public_auth_page_context()
+        template = "public_auth.html"
+        if session.get("verification_user_id") and not any(
+            context.get(key) for key in ("password_reset_token", "two_factor_recovery_token", "account_delete_token")
+        ):
+            from PushShoppingList.services import email_verification_service as verification
+            from PushShoppingList.services import user_account_service as accounts
+
+            user = accounts.pending_verification_user()
+            if user and accounts.account_status(user) in (accounts.PENDING_EMAIL, "active"):
+                template = "verify_email.html"
+                context.update(
+                    address=user.get("verification_change_email") or user["email"],
+                    correcting=bool(user.get("verification_change_email")),
+                    requested=bool(user.get("verification_requested_at")),
+                    firebase=user.get("auth_provider") == "firebase",
+                    retry_after=verification.retry_after(user),
+                    notice=session.pop("verification_notice", ""),
+                    csrf=session.get("verification_csrf"),
+                )
+            else:
+                session.clear()
+        response = make_response(render_template(template, **context))
     else:
         response = make_response(render_template("index.html", **shell_context(active_public_user)))
 

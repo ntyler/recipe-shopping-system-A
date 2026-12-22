@@ -14,6 +14,38 @@ from PushShoppingList.services.storage_service import LEGACY_EXTRACTOR_DIR
 from PushShoppingList.services.storage_service import extractor_root
 
 
+def import_guest_workspace(guest_id, user_id):
+    """Copy supported data files once. Keep the original under normal guest expiry."""
+    from PushShoppingList.services import guest_session_service as guests, storage_service as storage
+
+    if not guest_id or storage.safe_user_id(guest_id) != guest_id or not guests.guest_session_can_accept_writes(guest_id):
+        return
+    root = storage.GUEST_DATA_DIR / guest_id
+    if not root.is_dir() or root.is_symlink():
+        return
+    destination = storage.user_data_root(user_id)
+    patterns = (
+        "shopping_list.txt", "shopping_list_recipe_selections.json", "cookbooks.json",
+        "pantry_inventory.json", "meal_plan.json", "meal_plan_shopping.json",
+        "recipe-extractor/data/food_rules.json", "recipe-extractor/data/rules_display.json",
+        "recipe-extractor/data/output/*.json",
+    )
+    for pattern in patterns:
+        for source in root.glob(pattern):
+            relative = source.relative_to(root)
+            target = destination / relative
+            if (target.exists() or not source.is_file() or source.is_symlink()
+                    or source.resolve() != root.resolve() / relative
+                    or target.resolve() != destination.resolve() / relative):
+                continue
+            data = source.read_bytes()
+            if source.suffix == ".json":
+                json.loads(data)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as handle:
+                handle.write(data)
+
+
 def seed_new_user_rule_workspace(user_id):
     """Copy base rule/config defaults into a new user's isolated workspace."""
     try:

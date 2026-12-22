@@ -47,15 +47,6 @@
         </div>
     {% endif %}
 
-    {% set local_account_verification_link = session.get("account_verification_link") %}
-    {% if local_account_verification_link %}
-        <div class="user-account-reset-panel" aria-live="polite">
-            <strong>Local account verification link</strong>
-            <span>Email is not configured, so use this one-time local link to activate your new account.</span>
-            <a href="{{ local_account_verification_link }}">Verify Account</a>
-        </div>
-    {% endif %}
-
     {% set local_two_factor_recovery_link = session.get("two_factor_recovery_link") %}
     {% if local_two_factor_recovery_link %}
         <div class="user-account-reset-panel" aria-live="polite" data-two-factor-recovery-link>
@@ -435,14 +426,6 @@
                                             aria-disabled="true">
                                         <span class="user-account-menu-item-icon" aria-hidden="true">✅</span>
                                         <span class="user-account-menu-item-label">Email Verified</span>
-                                    </button>
-                                {% else %}
-                                    <button type="button"
-                                            class="user-account-menu-item"
-                                            role="menuitem"
-                                            data-firebase-verify-email>
-                                        <span class="user-account-menu-item-icon" aria-hidden="true">✅</span>
-                                        <span class="user-account-menu-item-label">Verify Email</span>
                                     </button>
                                 {% endif %}
                             {% else %}
@@ -842,7 +825,7 @@
             </label>
             <label>
                 <span>Email</span>
-                <input type="email" name="email" value="{{ current_user.email }}" required autocomplete="email">
+                <input type="email" name="email" value="{{ current_user.email }}" readonly autocomplete="email">
             </label>
             {% if current_user.auth_provider != "firebase" %}
                 <label>

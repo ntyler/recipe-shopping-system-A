@@ -315,13 +315,13 @@ def safe_account_detail(user):
     return detail
 
 
-def record_support_access(admin_user, target_user, reason):
+def record_support_access(admin_user, target_user, reason, *, action=AUDIT_ACTION):
     actor_private_email = str((admin_user or {}).get("email") or "")
     created_at = now_iso()
     target_user_email = str((target_user or {}).get("email") or "")
     entry = {
         "audit_id": uuid.uuid4().hex,
-        "action": AUDIT_ACTION,
+        "action": action,
         "timestamp": created_at,
         "createdAt": created_at,
         "actorUid": str((admin_user or {}).get("user_id") or ""),

@@ -644,7 +644,7 @@ def public_user(user):
     two_factor = user.get("two_factor") if isinstance(user.get("two_factor"), dict) else {}
     ntfy_topic = notification_topic(user)
     is_firebase = str(user.get("auth_provider") or "").strip().lower() == "firebase"
-    email_verified = bool(user.get("firebase_email_verified")) if is_firebase else account_email_verified(user)
+    email_verified = account_email_verified(user)
     last_sign_in_at = user.get("firebase_last_login_at") or user.get("last_login_at") or ""
     notification_preferences = normalize_notification_preferences(user.get("notification_preferences"))
     admin_user = is_admin_user(user)
@@ -662,7 +662,7 @@ def public_user(user):
         "provider_label": provider_label(user),
         "firebase_uid": user.get("firebase_uid", ""),
         "picture": user.get("picture", ""),
-        "email_verified_at": user.get("email_verified_at", ""),
+        "email_verified_at": user.get("email_verified_at", "") if email_verified else "",
         "email_verified": email_verified,
         "email_verified_label": "Email verified" if email_verified else "Email not verified",
         "account_status": account_status(user),
@@ -751,7 +751,9 @@ def admin_access_enabled(user):
 
 
 def is_admin_user(user):
-    return is_admin_email((user or {}).get("email")) or admin_access_enabled(user)
+    return account_can_sign_in(user) and (
+        is_admin_email(user.get("email")) or admin_access_enabled(user)
+    )
 
 
 def is_owner_admin_user(user):
@@ -759,7 +761,7 @@ def is_owner_admin_user(user):
 
 
 def can_manage_admin_access(user):
-    return is_owner_admin_user(user)
+    return account_can_sign_in(user) and is_owner_admin_user(user)
 
 
 def provider_label(user):
@@ -801,12 +803,41 @@ def user_display_name(user):
     return full_name or str((user or {}).get("username") or (user or {}).get("email") or "").strip()
 
 
+PENDING_EMAIL = "pending_email_verification"
+
+
 def account_status(user):
-    return str((user or {}).get("account_status") or "active").strip() or "active"
+    status = str((user or {}).get("account_status") or "active").strip() or "active"
+    if status == "active" and user and user.get("auth_provider") == "firebase" and not account_email_verified(user):
+        return PENDING_EMAIL
+    return status
 
 
 def account_email_verified(user):
-    return account_status(user) != "pending_email_verification"
+    if not user:
+        return False
+    if user.get("auth_provider") == "firebase":
+        # Public projections expose email_verified. The historical timestamp
+        # predates verification enforcement and is not evidence of ownership.
+        return user.get("firebase_email_verified", user.get("email_verified")) is True
+    return user.get("account_status") != PENDING_EMAIL
+
+
+def account_can_sign_in(user):
+    return bool(user and account_status(user) == "active" and account_email_verified(user))
+
+
+def begin_email_verification(user):
+    # Keep the limited challenge separate from workspace and MFA sessions.
+    session.clear()
+    session["verification_user_id"] = user["user_id"]
+    session["verification_csrf"] = secrets.token_urlsafe(32)
+    return {"ok": True, "requires_verification": True}
+
+
+def pending_verification_user():
+    uid = session.get("verification_user_id")
+    return find_user_by_id(uid) if uid else None
 
 
 def current_user():
@@ -823,6 +854,11 @@ def current_user():
         return None
 
     user = find_user_by_id(user_id)
+    if not account_can_sign_in(user):
+        if user and account_status(user) == PENDING_EMAIL:
+            begin_email_verification(user)
+        g.authenticated_user_id = ""
+        return None
     g.authenticated_user_id = str((user or {}).get("user_id") or "")
 
     topic = notification_topic(user or {})
@@ -928,6 +964,11 @@ def name_parts_from_display_name(display_name):
 
 
 def set_signed_in_session(user):
+    if not account_can_sign_in(user):
+        raise ValueError("Account is not active.")
+    session.pop("verification_user_id", None)
+    session.pop("verification_csrf", None)
+    session.pop("verification_notice", None)
     session.permanent = True
     session["user_id"] = user["user_id"]
     session.pop("is_guest", None)
@@ -946,17 +987,42 @@ def set_signed_in_session(user):
     session.pop("pending_2fa_context", None)
 
 
-def sign_in_firebase_user(firebase_user, profile=None, trusted_device_token=""):
+def initialize_verified_workspace(user):
+    """Only first activation may bring forward temporary, user-authored data."""
+    from PushShoppingList.services.user_workspace_seed_service import import_guest_workspace
+
+    guest_id = user.get("verification_guest_id")
+    if guest_id:
+        try:
+            import_guest_workspace(guest_id, user["user_id"])
+        except (OSError, ValueError):
+            return {"ok": False, "errors": ["Could not finish importing your demo. Please try again."]}
+    if not seed_new_user_rule_workspace(user["user_id"]).get("ok"):
+        return {"ok": False, "errors": ["Could not initialize your workspace. Please try again."]}
+    return {"ok": True}
+
+
+def save_verified_account(payload, user):
+    guest_id = user.pop("verification_guest_id", None)
+    user.pop("verification_new_workspace", None)
+    save_users(payload)
+    if guest_id:
+        # End access only after the new account and copied data are durable.
+        from PushShoppingList.services.guest_session_service import deactivate_guest_session
+        deactivate_guest_session(guest_id, delete_data=False)
+
+
+@_users_registry_write_lock()
+def sign_in_firebase_user(firebase_user, profile=None, trusted_device_token="", *, interactive=False):
     profile = profile if isinstance(profile, dict) else {}
     firebase_claims = firebase_user.get("firebase") if isinstance(firebase_user.get("firebase"), dict) else {}
     sign_in_provider = str(
         firebase_claims.get("sign_in_provider")
-        or profile.get("provider")
-        or profile.get("provider_id")
         or ""
     ).strip()
     firebase_uid = str(firebase_user.get("uid") or firebase_user.get("localId") or "").strip()
-    email = str(firebase_user.get("email") or profile.get("email") or "").strip()
+    email = str(firebase_user.get("email") or "").strip()
+    verified = firebase_user.get("email_verified") is True
     display_name = str(
         firebase_user.get("name")
         or firebase_user.get("displayName")
@@ -975,8 +1041,8 @@ def sign_in_firebase_user(firebase_user, profile=None, trusted_device_token=""):
     last_name = str(profile.get("last_name") or "").strip()
     username = str(profile.get("username") or email or display_name or firebase_uid).strip()
 
-    if not firebase_uid:
-        return {"ok": False, "errors": ["Firebase user id is missing."]}
+    if not firebase_uid or not email:
+        return {"ok": False, "errors": ["Sign in with a provider that supplies an email address."]}
 
     if not first_name and not last_name:
         first_name, last_name = name_parts_from_display_name(display_name)
@@ -984,8 +1050,20 @@ def sign_in_firebase_user(firebase_user, profile=None, trusted_device_token=""):
     payload = load_users()
     user = find_user_by_firebase_uid_in_payload(payload, firebase_uid)
 
-    if not user and email:
-        user = find_user_by_identity_in_payload(payload, email)
+    # Never link a new Firebase identity to a pre-existing account by email.
+    mismatch = {"ok": False, "errors": ["Sign in again with the original account or contact support."]}
+    if any(normalize_email_key(row.get("email")) == normalize_email_key(email)
+           and row is not user for row in payload["users"]):
+        return mismatch
+    if user:
+        if user.get("auth_provider") != "firebase" or account_status(user) not in ("active", PENDING_EMAIL):
+            return mismatch
+        if normalize_email_key(user.get("email")) != normalize_email_key(email):
+            if (not verified or account_status(user) != PENDING_EMAIL
+                    or normalize_email_key(user.get("verification_change_email")) != normalize_email_key(email)):
+                return mismatch
+        if not verified and account_email_verified(user):
+            return {"ok": False, "errors": ["Refresh your sign-in to confirm your email."]}
 
     timestamp = now_iso()
     created = False
@@ -1001,8 +1079,9 @@ def sign_in_firebase_user(firebase_user, profile=None, trusted_device_token=""):
             "auth_provider": "firebase",
             "firebase_uid": firebase_uid,
             "picture": picture,
-            "account_status": "active",
-            "email_verified_at": timestamp,
+            "account_status": PENDING_EMAIL,
+            "email_verified_at": "",
+            "verification_new_workspace": True,
             "phone": "",
             "notification_topic": generate_ntfy_topic(),
             "ntfy_topic": "",
@@ -1022,9 +1101,10 @@ def sign_in_firebase_user(firebase_user, profile=None, trusted_device_token=""):
         }
         user["ntfy_topic"] = user["notification_topic"]
         user["notification_topic_created_at"] = timestamp
-        seed_result = seed_new_user_rule_workspace(user_id)
-        if not seed_result.get("ok"):
-            return {"ok": False, "errors": seed_result.get("errors", ["Unable to initialize account rules."])}
+        if interactive and session.get("is_guest") and session.get("guest_session_id") and not any(
+            row.get("verification_guest_id") == session["guest_session_id"] for row in payload["users"]
+        ):
+            user["verification_guest_id"] = session["guest_session_id"]
         payload["users"].append(user)
         created = True
     else:
@@ -1034,27 +1114,42 @@ def sign_in_firebase_user(firebase_user, profile=None, trusted_device_token=""):
             user["last_name"] = last_name
         if email:
             user["email"] = email
-        if username:
+        if profile.get("username") and username:
             user["username"] = username
         user["auth_provider"] = "firebase"
         user["firebase_uid"] = firebase_uid
         if picture:
             user["picture"] = picture
-        user["account_status"] = "active"
-        user["email_verified_at"] = user.get("email_verified_at") or timestamp
-        user.pop("account_verification", None)
 
     provider_ids = firebase_provider_ids(firebase_user, sign_in_provider)
     user["firebase_provider_ids"] = provider_ids
     user["firebase_sign_in_provider"] = sign_in_provider
-    user["firebase_email_verified"] = bool(firebase_user.get("email_verified") or firebase_user.get("emailVerified"))
-    if user["firebase_email_verified"]:
-        user["email_verified_at"] = user.get("email_verified_at") or timestamp
+    previously_verified = user.get("firebase_email_verified") is True
+    user["firebase_email_verified"] = verified
+    if not verified:
+        user["account_status"] = PENDING_EMAIL
+        user["email_verified_at"] = ""
+        save_users(payload)
+        if session.get("verification_user_id") == user["user_id"]:
+            return {"ok": True, "requires_verification": True}
+        return {**begin_email_verification(user), "created": created}
+
+    if user.get("verification_new_workspace"):
+        seed_result = initialize_verified_workspace(user)
+        if not seed_result.get("ok"):
+            return seed_result
+    if not previously_verified or not user.get("email_verified_at"):
+        user["email_verified_at"] = timestamp
+    user["account_status"] = "active"
+    user.pop("verification_change_email", None)
+    user.pop("account_verification", None)
     user["firebase_last_login_at"] = timestamp
     user["updated_at"] = timestamp
-    save_users(payload)
+    save_verified_account(payload, user)
 
-    session.pop("account_verification_link", None)
+    session.pop("verification_notice", None)
+    session.pop("verification_user_id", None)
+    session.pop("verification_csrf", None)
 
     if signed_in_as_same_firebase_user(user, firebase_uid):
         set_signed_in_session(user)
@@ -1178,6 +1273,7 @@ def validate_account_fields(username, email, password=None, confirm_password=Non
     return errors
 
 
+@_users_registry_write_lock()
 def create_user(
     username,
     email,
@@ -1197,14 +1293,11 @@ def create_user(
     phone_keys = phone_lookup_candidates(phone)
     payload = load_users()
 
-    if username and any(normalize_identity(user.get("username")) == normalize_identity(username) for user in payload["users"]):
-        errors.append("That username is already in use.")
-
-    if email and any(normalize_identity(user.get("email")) == normalize_identity(email) for user in payload["users"]):
-        errors.append("That email is already in use.")
-
-    if phone_keys and any(phone_lookup_candidates(user.get("phone")) & phone_keys for user in payload["users"]):
-        errors.append("That phone number is already in use.")
+    if any((username and normalize_identity(user.get("username")) == normalize_identity(username))
+           or (email and normalize_identity(user.get("email")) == normalize_identity(email))
+           or (phone_keys and phone_lookup_candidates(user.get("phone")) & phone_keys)
+           for user in payload["users"]):
+        errors.append("Try different registration details or sign in.")
 
     if errors:
         return {"ok": False, "errors": errors}
@@ -1219,6 +1312,7 @@ def create_user(
         "username": username,
         "email": email,
         "account_status": "pending_email_verification",
+        "email_verified_at": "",
         "account_verification": {
             "token_hash": generate_password_hash(verification_token),
             "created_at": timestamp,
@@ -1252,6 +1346,10 @@ def create_user(
         return {"ok": False, "errors": avatar_result.get("errors", ["Avatar upload failed."])}
 
     user["avatar_path"] = avatar_result.get("avatar_path", "")
+    if has_request_context() and session.get("is_guest") and session.get("guest_session_id") and not any(
+        row.get("verification_guest_id") == session["guest_session_id"] for row in payload["users"]
+    ):
+        user["verification_guest_id"] = session["guest_session_id"]
     payload["users"].append(user)
     save_users(payload)
     return {"ok": True, "token": verification_token, "user": public_user(user)}
@@ -1268,17 +1366,19 @@ def authenticate_user(identity, password, trusted_device_token=""):
     if not user or not check_password_hash(str(user.get("password_hash") or ""), password):
         return {"ok": False, "errors": ["We could not sign you in with those details."]}
 
-    if not account_email_verified(user):
-        return {"ok": False, "errors": ["Check your email and verify this account before signing in."]}
+    if user.get("auth_provider") == "firebase":
+        return {"ok": False, "errors": ["Use your original sign-in provider."]}
+    if account_status(user) == PENDING_EMAIL:
+        return begin_email_verification(user)
+    if not account_can_sign_in(user):
+        return {"ok": False, "errors": ["This account is unavailable."]}
 
+    sign_out_user()
     if two_factor_enabled(user):
         if verify_trusted_two_factor_device(user, trusted_device_token):
             user["last_login_at"] = now_iso()
             save_current_user_record(user)
-            session.permanent = True
-            session["user_id"] = user["user_id"]
-            session.pop("pending_2fa_user_id", None)
-            session.pop("pending_2fa_context", None)
+            set_signed_in_session(user)
             return {"ok": True, "user": public_user(user)}
 
         session.pop("user_id", None)
@@ -1291,9 +1391,7 @@ def authenticate_user(identity, password, trusted_device_token=""):
 
     user["last_login_at"] = now_iso()
     save_current_user_record(user)
-    session.permanent = True
-    session["user_id"] = user["user_id"]
-    session.pop("pending_2fa_user_id", None)
+    set_signed_in_session(user)
     return {"ok": True, "user": public_user(user)}
 
 
@@ -1324,7 +1422,7 @@ def request_password_reset(identity, delivery_method="email"):
     if not user:
         return {"ok": True, "sent": False}
 
-    if not account_email_verified(user):
+    if not account_can_sign_in(user):
         return {"ok": True, "sent": False}
 
     if delivery_method == "phone" and not user.get("phone_verified_at"):
@@ -1381,6 +1479,7 @@ def reset_password_with_token(token, password, confirm_password):
     return {"ok": True, "user": public_user(user)}
 
 
+@_users_registry_write_lock()
 def verify_account_creation(token):
     token = str(token or "").strip()
 
@@ -1390,13 +1489,18 @@ def verify_account_creation(token):
     payload = load_users()
     user = find_user_by_account_verification_token(payload, token)
 
-    if not user:
+    if not user or user.get("auth_provider") == "firebase" or account_status(user) != PENDING_EMAIL:
         return {
             "ok": False,
-            "errors": ["That account verification link is invalid or expired. Create the account again."],
+            "errors": ["That verification link is invalid or expired. Sign in to request another email."],
         }
 
-    seed_result = seed_new_user_rule_workspace(user.get("user_id"))
+    address = user.pop("verification_change_email", "") or user["email"]
+    if any(row is not user and normalize_email_key(row.get("email")) == normalize_email_key(address)
+           for row in payload["users"]):
+        return {"ok": False, "errors": ["Sign in to request another verification email."]}
+    user["email"] = address
+    seed_result = initialize_verified_workspace(user)
     if not seed_result.get("ok"):
         return {"ok": False, "errors": seed_result.get("errors", ["Unable to initialize account rules."])}
 
@@ -1405,46 +1509,13 @@ def verify_account_creation(token):
     user["email_verified_at"] = timestamp
     user.pop("account_verification", None)
     user["updated_at"] = timestamp
-    save_users(payload)
-    session.permanent = True
-    session["user_id"] = user["user_id"]
-    session.pop("pending_2fa_user_id", None)
+    save_verified_account(payload, user)
+    session.clear()
+    if two_factor_enabled(user):
+        session["pending_2fa_user_id"] = user["user_id"]
+        return {"ok": True, "requires_2fa": True}
+    set_signed_in_session(user)
     return {"ok": True, "user": public_user(user)}
-
-
-def discard_pending_account(user_id):
-    user_id = str(user_id or "").strip()
-
-    if not user_id:
-        return {"ok": False}
-
-    payload = load_users()
-    kept_users = []
-    discarded_user = None
-
-    for user in payload.get("users", []):
-        if str(user.get("user_id") or "") == user_id and account_status(user) == "pending_email_verification":
-            discarded_user = user
-            continue
-        kept_users.append(user)
-
-    if not discarded_user:
-        return {"ok": False}
-
-    payload["users"] = kept_users
-    save_users(payload)
-
-    avatar_path = str(discarded_user.get("avatar_path") or "").strip()
-    if avatar_path:
-        try:
-            avatar_file = (PACKAGE_DIR / "static" / avatar_path).resolve()
-            avatar_root = AVATAR_UPLOAD_DIR.resolve()
-            if avatar_file.is_file() and avatar_root in avatar_file.parents:
-                avatar_file.unlink()
-        except Exception:
-            pass
-
-    return {"ok": True}
 
 
 def phone_verification_code():
@@ -1931,7 +2002,7 @@ def complete_two_factor_sign_in(code, remember_device=False):
     payload = load_users()
     user = find_user_by_id_in_payload(payload, user_id)
 
-    if not user or not two_factor_enabled(user):
+    if not account_can_sign_in(user) or not two_factor_enabled(user):
         session.pop("pending_2fa_user_id", None)
         session.pop("pending_2fa_context", None)
         return {"ok": False, "errors": ["Two-factor verification is no longer available. Sign in again."]}
@@ -2098,6 +2169,9 @@ def find_user_by_id_in_payload(payload, user_id):
 
 
 def sign_out_user():
+    session.pop("verification_user_id", None)
+    session.pop("verification_csrf", None)
+    session.pop("verification_notice", None)
     session.pop("user_id", None)
     session.pop("is_guest", None)
     session.pop("guest_session_id", None)
@@ -2162,6 +2236,8 @@ def update_user_profile(
     if errors:
         return {"ok": False, "errors": errors}
 
+    if normalize_email_key(user.get("email")) != normalize_email_key(email):
+        return {"ok": False, "errors": ["Your verified sign-in address cannot be changed in Profile."]}
     previous_phone = str(user.get("phone") or "")
     avatar_result = save_avatar_upload(avatar_file, user_id)
     if not avatar_result.get("ok"):

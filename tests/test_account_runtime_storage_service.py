@@ -88,6 +88,25 @@ def test_recipe_pdf_preferences_round_trip_through_encrypted_account_profile(mon
     assert users_path.read_bytes() == before
 
 
+def test_pending_verification_metadata_survives_database_round_trip(monkeypatch, tmp_path):
+    original = dict(account_record(), account_status=accounts.PENDING_EMAIL,
+                    verification_requested_at="2026-01-02T00:00:00.300000Z",
+                    verification_change_email="corrected@example.test",
+                    verification_guest_id="temp-guest", verification_new_workspace=True)
+    users_path, _ = migrate_accounts(monkeypatch, tmp_path, [original])
+    before = users_path.read_bytes()
+    monkeypatch.setenv(runtime.ACCOUNT_BACKEND_ENV, "db_only")
+    payload = accounts.load_users()
+    row = payload["users"][0]
+    for key, value in original.items():
+        assert row.get(key) == value
+    assert not accounts.account_can_sign_in(row)
+    row.pop("verification_change_email")
+    accounts.save_users(payload)
+    assert not accounts.load_users()["users"][0].get("verification_change_email")
+    assert users_path.read_bytes() == before
+
+
 def test_db_preferred_preserves_uuid_and_secrets_then_stops_writing_json(
     monkeypatch, tmp_path
 ):

@@ -281,6 +281,8 @@ def test_index_topbar_uses_current_user_profile_image(monkeypatch, tmp_path):
                 "username": "nathaniel",
                 "email": "nathaniel@example.com",
                 "auth_provider": "firebase",
+                "firebase_email_verified": True,
+                "firebase_uid": "avatar-user",
                 "picture": "https://example.com/avatar.jpg",
                 "account_status": "active",
             }

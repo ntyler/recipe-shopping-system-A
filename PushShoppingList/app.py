@@ -62,8 +62,8 @@ PUBLIC_ENDPOINTS = {
     "main_bp.api_device_status_route",
     "static",
     "account_bp.firebase_session_route",
-    "account_bp.firebase_account_exists_route",
     "account_bp.firebase_login_route",
+    "account_bp.verification_action",
     "account_bp.firebase_logout_route",
     "account_bp.guest_start_route",
     "account_bp.guest_expired_route",
@@ -249,6 +249,7 @@ def wants_json_response():
         request.path.startswith("/api/")
         or request.path.startswith("/auth/")
         or request.path.startswith("/sections/")
+        or request.path == "/account/user-management"
         or request.path == "/recipe_pdf_link"
         or request.headers.get("X-Requested-With") == "fetch"
         or request.accept_mimetypes.best == "application/json"
@@ -399,7 +400,8 @@ def create_app(config=None):
                 clear_invalid_registered_session_identity()
                 stale_registered_identity = True
 
-        if not user and not session.get("is_guest") and not stale_registered_identity:
+        if (not user and not session.get("is_guest") and not stale_registered_identity
+                and not session.get("verification_user_id") and not session.get("pending_2fa_user_id")):
             remembered_status = remembered_guest_cookie_status(request.cookies.get(GUEST_COOKIE_NAME, ""))
             if remembered_status == "valid":
                 restore_guest_session_from_cookie(request.cookies.get(GUEST_COOKIE_NAME, ""))
@@ -427,6 +429,10 @@ def create_app(config=None):
         if guest_active and (endpoint in GUEST_BLOCKED_ENDPOINTS or endpoint in ADMIN_ENDPOINTS):
             return guest_restricted_response()
 
+        if session.get("verification_user_id") and (endpoint not in PUBLIC_ENDPOINTS or endpoint == "feedback_bp.submit_feedback_route"):
+            if wants_json_response() or request.is_json or endpoint in ADMIN_ENDPOINTS:
+                return jsonify(success=False, requires_verification=True, error="Verify your email to continue."), 403
+            return redirect(url_for("main_bp.index"))
         if endpoint in PUBLIC_ENDPOINTS:
             return None
 

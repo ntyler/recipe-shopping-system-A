@@ -31,6 +31,8 @@ def seeded_app(monkeypatch, tmp_path):
             "username": "legal-reader",
             "email": "reader@example.com",
             "auth_provider": "firebase",
+            "firebase_email_verified": True,
+            "firebase_uid": "legal-reader",
             "account_status": "active",
         }]
     })

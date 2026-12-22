@@ -1,5 +1,6 @@
 import os
 import time
+import secrets
 from datetime import datetime
 from datetime import timedelta
 
@@ -22,11 +23,11 @@ from PushShoppingList.services.guest_session_service import clear_guest_cookie
 from PushShoppingList.services.guest_session_service import delete_current_guest_session
 from PushShoppingList.services.guest_session_service import set_guest_cookie
 from PushShoppingList.services.guest_session_service import start_or_restore_guest_session
-from PushShoppingList.services.firebase_auth_service import firebase_account_exists_by_email
+from PushShoppingList.services import email_verification_service as verification
+from PushShoppingList.services import user_account_service as accounts
 from PushShoppingList.services.firebase_auth_service import firebase_user_from_id_token
 from PushShoppingList.services.email_service import password_reset_email_configured
 from PushShoppingList.services.email_service import send_account_delete_email
-from PushShoppingList.services.email_service import send_account_verification_email
 from PushShoppingList.services.email_service import send_password_reset_email
 from PushShoppingList.services.email_service import send_two_factor_recovery_email
 from PushShoppingList.services.sms_service import password_reset_sms_configured
@@ -45,7 +46,6 @@ from PushShoppingList.services.user_account_service import complete_two_factor_s
 from PushShoppingList.services.user_account_service import create_user
 from PushShoppingList.services.user_account_service import current_public_user
 from PushShoppingList.services.user_account_service import delete_account_with_token
-from PushShoppingList.services.user_account_service import discard_pending_account
 from PushShoppingList.services.user_account_service import disable_two_factor
 from PushShoppingList.services.user_account_service import enable_two_factor
 from PushShoppingList.services.user_account_service import regenerate_two_factor_backup_codes
@@ -191,24 +191,53 @@ def account_delete_link(token):
     )
 
 
-def account_verification_link(token):
-    path = url_for(
-        "account_bp.verify_account_creation_route",
-        token=token,
-    )
-    base_url = (
-        str(os.getenv("SHOPPING_APP_ACCOUNT_LINK_BASE_URL") or "").strip().rstrip("/")
-        or str(os.getenv("SHOPPING_APP_PASSWORD_RESET_BASE_URL") or "").strip().rstrip("/")
-    )
+def same_origin():
+    origin = request.headers.get("Origin")
+    return (request.headers.get("Sec-Fetch-Site") != "cross-site"
+            and (not origin or origin == request.host_url.rstrip("/")
+                 or (request_is_secure() and origin == f"https://{request.host}")))
 
-    if base_url:
-        return f"{base_url}{path}"
 
-    return url_for(
-        "account_bp.verify_account_creation_route",
-        token=token,
-        _external=True,
-    )
+def valid_challenge():
+    supplied = request.headers.get("X-CSRF-Token", "")
+    expected = session.get("verification_csrf")
+    return bool(expected and supplied.isascii() and secrets.compare_digest(expected, supplied))
+
+
+def matches_pending(user, claims):
+    if not user or user.get("auth_provider") != "firebase" or not claims.get("uid"):
+        return False
+    email = accounts.normalize_email_key(claims.get("email"))
+    return bool(email and claims["uid"] == user.get("firebase_uid") and email in {
+        accounts.normalize_email_key(user.get("email")),
+        accounts.normalize_email_key(user.get("verification_change_email")),
+    })
+
+
+@account_bp.post("/auth/verification")
+def verification_action():
+    body = request.get_json(silent=True)
+    if not same_origin() or not valid_challenge() or not isinstance(body, dict):
+        return jsonify(success=False, error="Refresh the page to continue."), 403
+    user = accounts.pending_verification_user()
+    if not user or body.get("action") not in ("change", "resend"):
+        return jsonify(success=False, error="Please sign in again."), 400
+    token = body.get("idToken")
+    if user.get("auth_provider") == "firebase":
+        claims = firebase_user_from_id_token(token)
+        identity = claims.get("firebase_user") or {}
+        if not claims.get("ok") or not matches_pending(user, identity) or identity.get("email_verified") is True:
+            return jsonify(success=False, error="Check your verification or sign in again."), 403
+    change = ""
+    if body.get("action") == "change":
+        change = str(body.get("email") or "").strip()
+        if not change:
+            return jsonify(success=False, error="Enter an email address."), 400
+    result = verification.request_email(user["user_id"], token=token, change=change)
+    if not result["ok"]:
+        delay = result.get("retry_after", 0)
+        return jsonify(success=False, error=result["errors"][0], retry_after=delay), result.get("status", 400)
+    return json_account_result(result)
 
 
 @account_bp.route("/auth/session", methods=["GET"])
@@ -218,30 +247,11 @@ def firebase_session_route():
         "success": True,
         "authenticated": bool(user),
         "signed_out": signed_out_on_device(),
+        "requires_verification": bool(session.get("verification_user_id")),
         "pending_2fa": bool(session.get("pending_2fa_user_id")),
         "pending_2fa_provider": session.get("pending_2fa_provider", ""),
         "user": user,
     })
-
-
-@account_bp.route("/auth/account-exists", methods=["GET"])
-def firebase_account_exists_route():
-    result = firebase_account_exists_by_email(request.args.get("email"))
-
-    if result.get("ok"):
-        return jsonify({
-            "success": True,
-            "exists": bool(result.get("exists")),
-        })
-
-    status = 503 if result.get("code") in {
-        "firebase_admin_credentials_missing",
-        "firebase_admin_credentials_invalid",
-        "firebase_admin_initialization_failed",
-        "firebase_admin_sdk_missing",
-        "firebase_account_lookup_failed",
-    } else 400
-    return json_account_result(result, error_status=status)
 
 
 def finish_explicit_login(response):
@@ -260,7 +270,7 @@ def finish_explicit_login(response):
 @account_bp.route("/auth/firebase-login", methods=["POST"])
 def firebase_login_route():
     payload = request.get_json(silent=True) or {}
-    if not isinstance(payload, dict):
+    if not same_origin() or not request.is_json or not isinstance(payload, dict):
         return jsonify(success=False, error="Invalid sign-in request."), 400
     interactive = payload.get("interactive") is True
     if signed_out_on_device() and not interactive:
@@ -277,6 +287,10 @@ def firebase_login_route():
         return json_account_result(token_result, error_status=status)
 
     firebase_user = token_result.get("firebase_user") or {}
+    if session.get("verification_user_id") and (
+        not valid_challenge() or not matches_pending(accounts.pending_verification_user(), firebase_user)
+    ):
+        return jsonify(success=False, error="Please sign in again to verify this account."), 403
     if SIGNED_OUT_COOKIE in request.cookies:
         # Token refresh changes iat, but only reauthentication changes auth_time.
         try:
@@ -288,9 +302,17 @@ def firebase_login_route():
 
     result = sign_in_firebase_user(
         firebase_user,
+        interactive=interactive,
         profile=payload.get("profile") if isinstance(payload.get("profile"), dict) else {},
         trusted_device_token=request.cookies.get(TWO_FACTOR_TRUST_COOKIE, ""),
     )
+    if result.get("requires_verification"):
+        if interactive and payload.get("registration") is True and result.get("created"):
+            delivery = verification.request_email(session["verification_user_id"], token=payload["idToken"])
+            session["verification_notice"] = delivery.get("message") or verification.UNAVAILABLE
+        return jsonify(success=True, requires_verification=True)
+    if result.get("requires_2fa"):
+        result.pop("user", None)
     response = make_response(json_account_result(result, success_status=200, error_status=400))
     if result.get("ok"):
         clear_guest_cookie(response)
@@ -327,6 +349,8 @@ def firebase_logout_route():
 
 @account_bp.route("/guest/start", methods=["GET"])
 def guest_start_route():
+    if session.get("verification_user_id"):
+        session.clear()
     clear_admin_support_session()
     record = start_or_restore_guest_session(request.cookies.get(GUEST_COOKIE_NAME, ""))
     flash("Demo workspace started. Nothing is saved permanently.", "success")
@@ -363,6 +387,8 @@ def logout_route():
 
 @account_bp.route("/account/create", methods=["POST"])
 def create_account_route():
+    if not same_origin():
+        return "Invalid origin", 403
     result = create_user(
         request.form.get("username"),
         request.form.get("email"),
@@ -375,43 +401,35 @@ def create_account_route():
     )
 
     if result.get("ok"):
-        session.pop("account_verification_link", None)
-        verify_link = account_verification_link(result["token"])
-
-        if password_reset_email_configured():
-            email_result = send_account_verification_email(result.get("user"), verify_link)
-
-            if not email_result.get("ok"):
-                discard_pending_account((result.get("user") or {}).get("user_id"))
-                flash(
-                    email_result.get("error")
-                    or "Account verification email could not be sent. Check SMTP settings.",
-                    "error",
-                )
-                return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
-        else:
-            session["account_verification_link"] = verify_link
-            flash(
-                "Email is not configured yet, so a local account verification link is available below.",
-                "success",
-            )
-            return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
-
-        flash("Account created. Check your email to verify it before signing in.", "success")
-    else:
-        flash_account_result(result, "")
-
+        user = result["user"]
+        accounts.begin_email_verification(user)
+        delivery = verification.request_email(user["user_id"], local_token=result["token"])
+        session["verification_notice"] = delivery.get("message") or verification.UNAVAILABLE
+        return redirect(url_for("main_bp.index"))
+    flash_account_result(result, "")
     return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
 
 
+@account_bp.route("/account/verify", methods=["GET", "POST"], defaults={"token": None})
 @account_bp.route("/account/verify/<token>")
 def verify_account_creation_route(token):
+    if token is None:
+        if request.method == "GET":
+            from PushShoppingList.routes.main_routes import public_auth_page_context
+            return render_template("verify_email.html", confirm_link=True, **public_auth_page_context())
+        if not same_origin():
+            return "Invalid origin", 403
+        token = request.form.get("token")
     result = verify_account_creation(token)
 
     if result.get("ok"):
         session.pop("account_verification_link", None)
+        if result.get("requires_2fa"):
+            return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
         flash("Account verified. You are signed in.", "success")
-        return finish_explicit_login(redirect(url_for("main_bp.index")))
+        response = finish_explicit_login(redirect(url_for("main_bp.index")))
+        clear_guest_cookie(response)
+        return response
     else:
         flash_account_result(result, "")
 
@@ -420,12 +438,16 @@ def verify_account_creation_route(token):
 
 @account_bp.route("/account/sign-in", methods=["POST"])
 def sign_in_route():
+    if not same_origin():
+        return "Invalid origin", 403
     result = authenticate_user(
         request.form.get("identity"),
         request.form.get("password"),
         request.cookies.get(TWO_FACTOR_TRUST_COOKIE, ""),
     )
 
+    if result.get("requires_verification"):
+        return redirect(url_for("main_bp.index"))
     if result.get("ok") and result.get("requires_2fa"):
         flash("Enter your authenticator code to finish signing in.", "success")
         return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
@@ -664,16 +686,18 @@ def user_management():
     if not management.valid_token(request.headers.get("X-CSRF-Token")):
         return management_response(403, error="Refresh User Management before trying again.")
     body = request.get_json(silent=True)
-    if not isinstance(body, dict) or body.get("action") not in ("review", "grant", "revoke"):
+    if not isinstance(body, dict) or body.get("action") not in ("review", "grant", "revoke", "resend"):
         return management_response(400, error="Choose a valid account action.")
     action = body["action"]
-    if action != "review" and not can_manage_admin_access(actor):
+    if action in ("grant", "revoke") and not can_manage_admin_access(actor):
         return management_response(403, error="Only the main admin can change admin access.")
     uid, reason = body.get("id"), body.get("reason")
     if not isinstance(uid, str) or not isinstance(reason, str) or not reason.strip() or len(reason) > 300:
         return management_response(400, error="Choose an account and enter a reason of up to 300 characters.")
     if action == "review":
         result = open_admin_support_record(actor, uid, reason)
+    elif action == "resend":
+        result = verification.request_email(uid, actor=actor, reason=reason)
     else:
         result = update_account_admin_access(actor, uid, action == "grant", reason)
     if not result["ok"]:

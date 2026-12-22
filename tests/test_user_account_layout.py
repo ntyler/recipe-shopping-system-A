@@ -130,8 +130,8 @@ def test_verified_email_menu_action_is_disabled():
 
     assert "{% if current_user.email_verified %}" in template
     assert "Email Verified" in template
-    assert "Verify Email" in template
-    assert 'data-firebase-verify-email' in template
+    assert 'data-firebase-verify-email' not in template
+    assert 'name="email" value="{{ current_user.email }}" readonly' in template
     assert ".user-account-menu-panel button:disabled" in css
     assert ".user-account-menu-disabled" in css
 

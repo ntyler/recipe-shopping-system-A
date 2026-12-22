@@ -12,6 +12,7 @@ def firebase_user(user_id, email, firebase_uid):
         "email": email,
         "auth_provider": "firebase",
         "firebase_uid": firebase_uid,
+        "firebase_email_verified": True,
         "first_name": email.split("@", 1)[0],
         "last_name": "",
         "ntfy_topic": f"topic-{user_id}",

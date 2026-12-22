@@ -30,9 +30,11 @@ def active_user_id():
 
     # Imported lazily to avoid the user-account module's storage constants
     # creating an import cycle during module initialization.
-    from PushShoppingList.services.user_account_service import find_user_by_id
+    from PushShoppingList.services.user_account_service import account_can_sign_in, find_user_by_id
 
     user = find_user_by_id(session_user_id)
+    if not account_can_sign_in(user):
+        return ""
     return str((user or {}).get("user_id") or "").strip()
 
 

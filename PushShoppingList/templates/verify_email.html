@@ -1,0 +1,55 @@
+{% extends "layouts/app_layout.html" %}
+{% set app_page_title = "Verify your email | AI Pantry" %}
+{% set app_body_class = "public-auth-page verification-page" %}
+
+{% block app_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/verify-email.css', v=verification_css_version) }}">
+{% endblock %}
+
+{% block public_auth_content %}
+<main class="verification-frame">
+    <div class="verification-brand"><img src="{{ url_for('static', filename='images/ai-pantry-logo.svg') }}" width="34" height="38" alt="">AI Pantry</div>
+    <section aria-labelledby="verification-title" data-verify-email data-csrf="{{ csrf|default('') }}"
+             data-retry="{{ retry_after|default(0) }}" data-provider="{{ 'firebase' if firebase else 'local' }}">
+        <svg class="verification-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 17 24 4l19 13v21a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4z"/>
+            <path d="m5 17 19 13 19-13M6 40l13-13m23 13L29 27"/>
+        </svg>
+        {% if confirm_link %}
+        <h1 id="verification-title">Verify your email</h1>
+        <p>Confirm this email address to finish setting up AI Pantry.</p>
+        <form method="post" id="verify-link">
+            <input type="hidden" name="token">
+            <button type="submit" class="verification-primary" disabled>Verify email</button>
+        </form>
+        {% else %}
+        <h1 id="verification-title">Check your email</h1>
+        <p>Verify your email to finish signing in.<br><strong id="verification-address">{{ address }}</strong></p>
+        <p>{% if not requested %}Request an email below. {% endif %}Open the link in your inbox, then return here. If you don’t see the email, check your spam folder.</p>
+        {% if correcting and firebase %}
+        <p>After confirming the change, you may need to sign in again with the new address.</p>
+        {% endif %}
+        <button class="verification-primary" id="verify-check" type="button">I’ve verified my email</button>
+        <button id="verify-resend" type="button">Resend verification email</button>
+        <button type="button" class="verification-link" id="verify-change" aria-expanded="false" aria-controls="verify-edit">Change email address</button>
+        <form id="verify-edit" hidden>
+            <label for="verify-new-email">New email address</label>
+            <input id="verify-new-email" type="email" autocomplete="email" required maxlength="254">
+            <button type="submit">Send verification email</button>
+        </form>
+        {% endif %}
+        <div id="verification-notice" role="status" aria-live="polite">{{ notice|default('') }}{% for message in get_flashed_messages() %} {{ message }}{% endfor %}</div>
+        <form method="post" action="{{ url_for('account_bp.logout_route') }}" id="verify-back">
+            <button type="submit" class="verification-link">← Back to sign in</button>
+        </form>
+    </section>
+</main>
+{% endblock %}
+
+{% block app_scripts %}
+{% if firebase %}
+<script id="firebaseWebConfig" type="application/json">{{ firebase_web_config|tojson }}</script>
+<script type="module" src="{{ url_for('static', filename='js/firebase-auth.js', v=firebase_auth_js_version) }}"></script>
+{% endif %}
+<script src="{{ url_for('static', filename='js/verify-email.js', v=verification_js_version) }}"></script>
+{% endblock %}

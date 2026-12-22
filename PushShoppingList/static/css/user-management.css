@@ -57,7 +57,7 @@
         gap: 10px;
     }
     & [data-message]:not(:empty) { padding-block: 0 14px; }
-    & .um-summary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; }
+    & .um-summary { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 14px; }
     & .um-summary button {
         display: grid;
         grid-template-columns: auto minmax(0,1fr);
@@ -71,7 +71,7 @@
     }
     & .um-summary button[aria-pressed=true] { border-color: var(--app-primary); background: var(--app-primary-soft); }
     & .um-summary svg { align-self: start; grid-row: span 2; width: 25px; height: 25px; color: var(--green); }
-    & [data-summary="admins"] svg { color: var(--gold); }
+    & [data-summary="admins"] svg, & [data-summary="pending"] svg, & [data-summary="pending"] strong { color: var(--gold); }
     & [data-summary="inactive"] svg { color: var(--red); }
     & .um-summary strong { color: var(--app-text-strong); font-size: 30px; line-height: 1.15; }
     & .um-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0; border-bottom: var(--line); }
@@ -185,7 +185,8 @@
     #settingsWorkspaceSection #settingsUserManagementPanel {
         & .um-summary { gap: 8px; }
         & .um-summary button { padding: 12px 10px; gap: 5px 8px; font-size: 13px; }
-        & .um-summary svg { width: 19px; height: 19px; }
+        & .um-summary svg { width: 19px; height: 19px; grid-row: auto; }
+        & .um-summary strong { grid-column: 1/-1; }
         & :is(th,td) { padding: 11px 5px; font-size: 13px; }
         & th:first-child { width: 25%; }
         & :is(th,td):first-child { padding-left: 10px; }
@@ -229,6 +230,7 @@
         & [data-refresh] span { display: none; }
         & .settings-panel-header p { margin-top: 10px; font-size: 14px; }
         & .um-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+        & [data-summary="inactive"] { grid-column: 1/-1; }
         & .um-summary strong { font-size: 24px; }
         & .um-summary svg { width: 20px; height: 20px; }
         & .um-tabs { gap: 0; margin-block: 12px; }

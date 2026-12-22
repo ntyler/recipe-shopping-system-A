@@ -7,6 +7,7 @@ from flask import session
 
 from PushShoppingList.services import admin_support_service as support
 from PushShoppingList.services import feedback_service as feedback
+from PushShoppingList.services import email_verification_service as verification
 from PushShoppingList.services import user_account_service as accounts
 
 
@@ -40,6 +41,8 @@ def activity(owner, target=None):
             label = "Admin granted" if entry.get("admin_access_enabled") else "Admin revoked"
         elif action == support.AUDIT_ACTION:
             label = "Account reviewed"
+        elif action == verification.AUDIT_ACTION:
+            label = "Verification requested"
         elif action == support.GUEST_DEMO_CLEANUP_AUDIT_ACTION:
             label = "Guest cleanup"
         else:
@@ -72,6 +75,9 @@ def directory(actor):
         sources = support.access_sources(user)
         me = uid == actor["user_id"]
         active = info["account_status"] == "active"
+        pending = info["account_status"] == accounts.PENDING_EMAIL
+        if pending:
+            sources = ["User"]
         action = ""
         if owner and not me and not info["admin_access_locked"]:
             if info["admin_access_enabled"]:
@@ -83,7 +89,12 @@ def directory(actor):
             "id": uid, "name": info["display_name"] or info["username"] or info["email"],
             "email": info["email"], "me": me, "sources": sources, "action": action,
             "avatar": avatar if re.fullmatch(r"uploads/avatars/[\w-]+\.(?:jpg|jpeg|webp|png)", avatar, re.I) else "",
-            "active": active, "status": info["account_status"], "admin": info["is_admin"],
+            # Show inactive grants so owners can still find and revoke them.
+            "active": active, "status": info["account_status"], "admin": sources != ["User"],
+            "state": "pending" if pending else "active" if active else "inactive",
+            "verified_at": user.get("email_verified_at", "") if info["email_verified"] else "",
+            "requested_at": user.get("verification_requested_at", ""),
+            "can_resend": pending and verification.admin_resend_available(user),
             "verified": info["email_verified"], "mfa": info["two_factor_enabled"],
             "created": info["created_at"], "login": info["last_sign_in_at"],
             "submitted": counts[0][uid] if counts else None,

@@ -45,7 +45,7 @@ class DeviceSessionInterface(SecureCookieSessionInterface):
 
     def open_session(self, app, request):
         state = super().open_session(app, request)
-        if not state or not (state.get("user_id") or state.get("pending_2fa_user_id")):
+        if not state or not (state.get("user_id") or state.get("pending_2fa_user_id") or state.get("verification_user_id")):
             return state
         if "_login_id" not in state:
             # A pre-upgrade cookie must resolve to the same ID on replay.
@@ -61,7 +61,7 @@ class DeviceSessionInterface(SecureCookieSessionInterface):
         # Never renew or attach a user's cookie to a shared public asset.
         if request.endpoint == "static" and getattr(g, "serving_public_asset", False):
             return
-        if (session.get("user_id") or session.get("pending_2fa_user_id")) and "_login_id" not in session:
+        if (session.get("user_id") or session.get("pending_2fa_user_id") or session.get("verification_user_id")) and "_login_id" not in session:
             session["_login_id"] = secrets.token_urlsafe(24)
         super().save_session(app, session, response)
 

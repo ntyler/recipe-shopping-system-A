@@ -9,7 +9,6 @@ import {
     signInWithEmailAndPassword,
     createUserWithEmailAndPassword,
     sendPasswordResetEmail,
-    sendEmailVerification,
     signInWithPopup,
     GoogleAuthProvider,
     signOut
@@ -130,7 +129,7 @@ function firebaseErrorMessage(error) {
     const code = String(error && error.code || "");
 
     if (code === "auth/email-already-in-use") {
-        return "That email is already registered. Sign in instead.";
+        return "Try another email address or sign in to continue.";
     }
 
     if (code === "auth/invalid-email") {
@@ -161,7 +160,7 @@ function firebaseErrorMessage(error) {
         return "Firebase rejected this sign-in method. Confirm Email/Password and Google providers are enabled.";
     }
 
-    return String(error && error.message || "Firebase authentication failed.");
+    return code ? "Could not complete sign-in. Please try again." : String(error?.message || "Please try again.");
 }
 
 function statusForForm(form) {
@@ -222,11 +221,11 @@ function setBusy(form, busy) {
 async function backendJson(url, options = {}) {
     const response = await fetch(url, {
         credentials: "same-origin",
+        ...options,
         headers: {
             "Content-Type": "application/json",
             ...(options.headers || {})
-        },
-        ...options
+        }
     });
     const payload = await response.json().catch(() => ({}));
 
@@ -246,15 +245,15 @@ async function loadBackendSession() {
     return backendSession;
 }
 
-async function syncFirebaseUser(firebaseUser, profile, interactive = false) {
-    const idToken = await firebaseUser.getIdToken();
+async function syncFirebaseUser(firebaseUser, profile, interactive = false, registration = false) {
+    const idToken = await firebaseUser.getIdToken(true);
     if (deviceSignOut.signal.aborted || (!interactive && (explicitAuthInProgress || deviceSignOut.blocked()))) {
         throw new Error("Authentication was interrupted.");
     }
     return backendJson("/auth/firebase-login", {
         method: "POST",
         signal: deviceSignOut.signal,
-        body: JSON.stringify({ idToken, profile, interactive })
+        body: JSON.stringify({ idToken, profile, interactive, registration })
     });
 }
 
@@ -357,11 +356,6 @@ function navigateToCanonicalHomeAfterAuthentication(options = {}) {
     window.location.replace(canonicalHomeUrl.href);
 }
 
-async function accountExistsForPasswordReset(email) {
-    const query = new URLSearchParams({ email });
-    return backendJson(`/auth/account-exists?${query.toString()}`, { method: "GET" });
-}
-
 function reloadAccountSection(options = {}) {
     if (options.collapseAllBeforeReload) {
         requestCollapseAllBeforeAuthReload();
@@ -405,6 +399,11 @@ async function finishPostTwoFactorDisableSignOut() {
 
 function handleFirebaseBackendLogin(result, form, successMessage) {
     if (deviceSignOut.signal.aborted) return false;
+    if (result?.requires_verification) {
+        cancelCollapseAllBeforeAuthReload();
+        window.location.replace("/");
+        return true;
+    }
     if (result && result.requires_2fa) {
         setStatus(form, "Enter your authenticator code to finish signing in.", "success");
         reloadAccountSection();
@@ -1156,8 +1155,8 @@ function bindCreateAccountForm() {
                 last_name: formValue(form, "last_name"),
                 username: formValue(form, "username"),
                 email
-            }), true);
-            handleFirebaseBackendLogin(result, form, "Account created. Signing you in...");
+            }), true, true);
+            handleFirebaseBackendLogin(result, form, "Opening your account...");
         } catch (error) {
             cancelCollapseAllBeforeAuthReload();
             setStatus(form, firebaseErrorMessage(error), "error");
@@ -1253,18 +1252,14 @@ function bindForgotPasswordForm() {
 
         try {
             const email = formValue(form, "identity");
-            const accountCheck = await accountExistsForPasswordReset(email);
-
-            if (!accountCheck.exists) {
-                setStatus(form, "No account was found for that email. Create an account first.", "error");
-                return;
-            }
-
-            setStatus(form, "Account found. Sending password reset email...", "success");
             await sendPasswordResetEmail(auth, email, firebaseEmailActionSettings());
-            setStatus(form, "Firebase sent a password reset email.", "success");
+            setStatus(form, "If this account exists, check your email for a reset link.", "success");
         } catch (error) {
-            setStatus(form, firebaseErrorMessage(error), "error");
+            if (error?.code === "auth/user-not-found") {
+                setStatus(form, "If this account exists, check your email for a reset link.", "success");
+            } else {
+                setStatus(form, firebaseErrorMessage(error), "error");
+            }
         } finally {
             setBusy(form, false);
         }
@@ -1322,34 +1317,6 @@ function bindAccountMenuActions() {
             }
         });
     }
-
-    for (const verifyEmailButton of document.querySelectorAll("[data-firebase-verify-email]")) {
-        verifyEmailButton.addEventListener("click", async () => {
-            const firebaseUser = auth.currentUser;
-
-            if (!firebaseUser) {
-                setAccountMenuStatus("Refresh the page, then try verifying email again.", "error");
-                return;
-            }
-
-            if (firebaseUser.emailVerified) {
-                setAccountMenuStatus("Email is already verified.", "success");
-                return;
-            }
-
-            verifyEmailButton.disabled = true;
-            setAccountMenuStatus("", "success");
-
-            try {
-                await sendEmailVerification(firebaseUser, firebaseEmailActionSettings());
-                setAccountMenuStatus("Verification email sent.", "success");
-            } catch (error) {
-                setAccountMenuStatus(firebaseErrorMessage(error), "error");
-            } finally {
-                verifyEmailButton.disabled = false;
-            }
-        });
-    }
 }
 
 function bindAccountDeleteConfirmForm() {
@@ -1392,6 +1359,7 @@ function bindFirebaseForms() {
 }
 
 async function initializeFirebasePage() {
+    if (document.querySelector("[data-verify-email]")) return;
     bindPushNotificationsPanel();
     bindTwoFactorPanel();
     bindDeleteAccountPanel();
@@ -1421,7 +1389,7 @@ if (document.readyState === "loading") {
     initializeFirebasePage();
 }
 
-if (auth && deviceSignOut) {
+if (auth && deviceSignOut && !document.querySelector("[data-verify-email]")) {
     let firstAuthState = true;
     onAuthStateChanged(auth, async (firebaseUser) => {
         const initial = firstAuthState;
@@ -1459,6 +1427,11 @@ if (auth && deviceSignOut) {
                 requestCollapseAllBeforeAuthReload();
                 const result = await syncFirebaseUser(firebaseUser, firebaseUserProfile(firebaseUser));
                 if (explicitAuthInProgress || deviceSignOut.blocked()) return;
+                if (result?.requires_verification) {
+                    cancelCollapseAllBeforeAuthReload();
+                    window.location.replace("/");
+                    return;
+                }
                 if (result && result.requires_2fa) {
                     reloadAccountSection();
                     return;
@@ -1471,7 +1444,7 @@ if (auth && deviceSignOut) {
                 await deviceSignOut.start();
             }
         } catch (error) {
-            console.warn("Firebase auth state sync failed.", error);
+            console.warn("Firebase auth state sync failed.");
         }
     });
 }

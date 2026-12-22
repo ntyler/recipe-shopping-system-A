@@ -31,6 +31,8 @@ def seeded_app(monkeypatch, tmp_path):
             "username": "pantry-cook",
             "email": "cook@example.com",
             "auth_provider": "firebase",
+            "firebase_uid": "test-cook",
+            "firebase_email_verified": True,
             "account_status": "active",
         }]
     })

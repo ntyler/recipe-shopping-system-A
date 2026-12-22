@@ -122,11 +122,6 @@
                                 data-user-email="{{ current_user.email }}">
                             Change Password
                         </button>
-                        {% if not current_user.email_verified %}
-                            <button type="button" data-firebase-verify-email>
-                                Verify Email
-                            </button>
-                        {% endif %}
                     {% else %}
                         <button type="button" data-settings-password>
                             Change Password

@@ -229,17 +229,17 @@ def send_account_verification_email(user, verification_url):
         }
 
     message = EmailMessage()
-    message["Subject"] = "Verify your Recipe Shopping System account"
+    message["Subject"] = "Verify your AI Pantry email"
     message["From"] = formataddr((config["from_name"], config["from_email"]))
     message["To"] = recipient
     message.set_content(
         "\n".join([
             f"Hi {username},",
             "",
-            "Use this one-time link to verify and activate your Recipe Shopping System account:",
+            "Follow this link to verify your email and return to AI Pantry.",
             verification_url,
             "",
-            "This link expires in 24 hours. If you did not create this account, you can ignore this email.",
+            "If you did not request this email, you can ignore it.",
         ])
     )
 
