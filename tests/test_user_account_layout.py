@@ -886,7 +886,8 @@ def test_feedback_tickets_use_on_demand_role_specific_threads():
     assert "feedback_row.html" in support and "feedback_ticket.html" not in support
     assert "data-feedback-ticket" in row and "desk-unread" in row
     assert "attachments.picker(" in ticket and "attachments.collection(msg.files" in ticket
-    assert "attachments.picker(" in support
+    intake = (root / "templates/sections/feedback_intake.html").read_text(encoding="utf-8")
+    assert "feedback_intake.html" in support and "attachments.picker(" in intake
     assert "feedback.messages" in ticket and "Activity history" in ticket
     assert "Back to Tickets" in ticket and "Ticket details" in ticket
     assert 'data-mode="note"' in ticket and 'data-mode="reply"' in ticket

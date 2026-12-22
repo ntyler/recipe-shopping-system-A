@@ -19,7 +19,6 @@
     width: 18px;
     flex: none;
 }
-#settingsFeedbackPanel #feedbackForm { max-width: 950px; }
 #settingsFeedbackPanel :is(.desk-nav, .desk-modes, .desk-heading, .desk-tags, .desk-counts, .desk-ended, .desk-author, .desk-tools) {
     display: flex;
     align-items: center;

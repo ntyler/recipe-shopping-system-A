@@ -115,36 +115,7 @@
             </section>
             {% endif %}
             {% endfor %}
-        <form id="feedbackForm" hidden
-              class="feedback-form"
-              method="POST"
-              action="{{ url_for('feedback_bp.submit_feedback_route') }}"
-              enctype="multipart/form-data" aria-labelledby="feedbackFormTitle">
-            <h4 id="feedbackFormTitle">Submit Ticket</h4>
-            <div class="feedback-form-grid">
-                <label>
-                    <span>Feedback Type</span>
-                    <select id="feedbackTypeInput" name="feedback_type" required>
-                        {% for feedback_type in feedback_dashboard.feedback_types %}
-                            <option value="{{ feedback_type }}">{{ feedback_type }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-                <label>
-                    <span>Subject</span>
-                    <input id="feedbackSubjectInput" type="text" name="subject" required autocomplete="off">
-                </label>
-                <label class="feedback-form-wide">
-                    <span>Description</span>
-                    <textarea id="feedbackDescriptionInput" name="description" required></textarea>
-                </label>
-                {{ attachments.picker() }}
-            </div>
-            <div class="feedback-submit-row">
-                <a href="mailto:support@recipeshoppinglist.com">support@recipeshoppinglist.com</a>
-                <button type="submit" class="feedback-submit-btn">Submit Ticket</button>
-            </div>
-        </form>
+            {% include "sections/feedback_intake.html" %}
         </div>
     {% else %}
         <div class="feedback-sign-in-panel" tabindex="-1">

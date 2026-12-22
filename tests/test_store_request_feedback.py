@@ -40,7 +40,7 @@ def test_store_request_button_starts_feedback_workflow():
         encoding="utf-8",
     ).read()
     feedback_template = open(
-        "PushShoppingList/templates/sections/feedback_support.html",
+        "PushShoppingList/templates/sections/feedback_intake.html",
         encoding="utf-8",
     ).read()
     script = open("PushShoppingList/static/js/app.js", encoding="utf-8").read()

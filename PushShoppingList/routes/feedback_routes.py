@@ -112,6 +112,15 @@ def submit_feedback_route():
         request.form,
         request.files,
     )
+    if result.get("ok") and request.headers.get("X-Feedback-Workspace") == "tickets":
+        ticket = result["feedback"]
+        return jsonify(
+            ok=True, feedback_id=result["feedback_id"], display_id=ticket["display_feedback_id"],
+            status=ticket["status"],
+            row=render_template("sections/feedback_row.html", feedback=ticket),
+            admin_row=render_template("sections/feedback_row.html", feedback=result["admin_row"])
+            if result.get("admin_row") else None,
+        )
     message = (
         f"Feedback {display_feedback_id(result.get('feedback_id'))} submitted."
         if result.get("feedback_id")

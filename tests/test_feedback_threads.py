@@ -36,6 +36,72 @@ def latest():
     return tickets.load_feedback_payload()["feedback"][0]
 
 
+def submit_guided(client, **fields):
+    return client.post("/feedback/submit", headers=HEADERS, data={
+        "intake_version": "1", "feedback_type": "Bug Report", "subject": "List refresh",
+        "description": "The list is blank.", "scope": "Just me",
+        "effect": "I cannot complete a specific task", **fields,
+    })
+
+
+def test_guided_ticket_staff_details_and_priority(desk):
+    client, _ = desk
+    result = submit_guided(
+        client, steps="Open <b>List</b>", expected="Milk", actual="Blank page",
+        priority="Critical", suggested_priority="Critical", user_id="admin-1",
+        include_diagnostics="yes", browser="Firefox", platform="Linux", device="Computer",
+        page="Shopping Lists", captured_at="2026-12-22T10:31:22.123Z", cookie="secret",
+    ).json
+    assert result["ok"] and result["display_id"] == "RSL-" + result["feedback_id"]
+    assert result["admin_row"] is None and "Firefox" not in result["row"]
+    record = tickets.load_feedback_payload()["feedback"][-1]
+    intake = record["intake"]
+    assert record["user"]["user_id"] == "user-1"
+    assert record["priority"] == "Normal" and intake["suggested_priority"] == "High"
+    assert intake["technical"]["browser"] == "Firefox" and "cookie" not in intake["technical"]
+    path = "/feedback/" + result["feedback_id"]
+    assert "Firefox" not in client.get(path + "/thread").json["html"]
+    assert client.get(path + "/thread?view=admin").status_code == 404
+    sign_in(client, "admin-1")
+    html = client.get(path + "/thread?view=admin").json["html"]
+    assert "Firefox" in html and "Suggested Priority" in html
+    assert "Open &lt;b&gt;List&lt;/b&gt;" in html
+    assert "Expected Behavior" in html and "Actual Behavior" in html
+    assert client.post(path + "/admin", headers=HEADERS, data={"action":"details", "priority":"Low"}).json["ok"]
+    changed = tickets.load_feedback_payload()["feedback"][-1]
+    assert changed["priority"] == "Low" and changed["intake"] == intake
+    assert changed["timeline"][-1]["event"] == "Priority Changed"
+
+
+@pytest.mark.parametrize("fields", [
+    {"scope":""}, {"effect":"urgent"}, {"frequency":"rare"}, {"feature":"x" * 161},
+    {"feedback_type":"Recipe Issue", "source_url":"javascript:alert(1)"},
+    {"include_diagnostics":"yes", "platform":"full user agent"},
+    {"subject":" "}, {"description":" "}, {"intake_version":"unknown"},
+])
+def test_invalid_guided_fields_do_not_save(desk, fields):
+    client, _ = desk
+    original = tickets.FEEDBACK_FILE.read_bytes()
+    response = submit_guided(client, **fields)
+    assert response.status_code == 422 and response.json["errors"]
+    assert tickets.FEEDBACK_FILE.read_bytes() == original
+
+
+@pytest.mark.parametrize("kind", tickets.FEEDBACK_TYPES)
+def test_guided_categories_ignore_irrelevant_fields_and_opted_out_diagnostics(desk, kind):
+    client, _ = desk
+    result = submit_guided(client, feedback_type=kind, browser="Chrome", item="Milk",
+                           effect="This is a minor inconvenience").json
+    assert result["ok"]
+    record = tickets.load_feedback_payload()["feedback"][-1]
+    assert record["feedback_type"] == kind
+    intake = record["intake"]
+    assert not intake["technical"]
+    assert ("item" in intake["details"]) == (kind == "Pantry Issue")
+    assert bool(intake["impact"]) == (kind not in {"Feature Request", "General Feedback", "Store Request"})
+    assert intake["suggested_priority"] == ("Normal" if kind in {"General Feedback", "Store Request"} else "Low")
+
+
 def test_private_note_is_invisible_to_owner_and_other_users(desk):
     client, notifications = desk
     sign_in(client, "admin-1")

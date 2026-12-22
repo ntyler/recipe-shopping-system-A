@@ -1067,6 +1067,8 @@ def shell_context(active_public_user=None):
         "settings_css_version": static_asset_version("css/settings-workspace.css"),
         "settings_js_version": static_asset_version("js/settings-workspace.js"),
         "tickets_js_version": static_asset_version("js/feedback-tickets.js"),
+        "intake_js_version": static_asset_version("js/feedback-intake.js"),
+        "intake_css_version": static_asset_version("css/feedback-intake.css"),
         "tickets_css_version": static_asset_version("css/feedback-tickets.css"),
         "feedback_js_version": static_asset_version("js/feedback-attachments.js"),
         "feedback_css_version": static_asset_version("css/feedback-attachments.css"),

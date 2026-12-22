@@ -71,8 +71,8 @@ module.exports = async function checkReads({page, form, image, textFile, verify,
     assert.equal(await state("unreadable").count(),1);
     assert.equal(requests.length,1);
     assert.equal(await form.locator("[name=subject]").inputValue(),"Shopping list quantities");
-    assert.match(await form.locator("textarea").inputValue(), /quantities changed/);
-    assert.equal(await form.locator("select").inputValue(),"Bug Report");
+    assert.match(await form.locator("[name=description]").inputValue(), /quantities changed/);
+    assert.equal(await form.locator("[name=feedback_type]").inputValue(),"Shopping List Issue");
     for (const width of [1440,390,320]) {
         await page.setViewportSize({width,height:width === 1440 ? 1080 : 844});
         for (const theme of ["light","dark"]) {

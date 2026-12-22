@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import RLock
 
 from PushShoppingList.services import feedback_attachments as uploads
+from PushShoppingList.services import feedback_intake as intake
 from PushShoppingList.services import user_account_service as accounts
 from PushShoppingList.services.user_account_service import SUPPORT_EMAIL
 from PushShoppingList.services.user_account_service import get_public_support_identity
@@ -19,15 +20,7 @@ from PushShoppingList.services import durable_document_runtime_service as durabl
 PACKAGE_DIR = Path(__file__).resolve().parent.parent
 FEEDBACK_FILE = Path(os.getenv("SHOPPING_APP_FEEDBACK_FILE", PACKAGE_DIR / "feedback.json"))
 FEEDBACK_UPLOAD_DIR = Path(os.getenv("SHOPPING_APP_FEEDBACK_UPLOAD_DIR", uploads.DEFAULT_ROOT))
-FEEDBACK_TYPES = [
-    "Bug Report",
-    "Feature Request",
-    "Product Match Issue",
-    "Store Request",
-    "Store Issue",
-    "Recipe Issue",
-    "General Feedback",
-]
+FEEDBACK_TYPES = list(intake.BY_TYPE)
 FEEDBACK_STATUSES = [
     "Submitted", "In Progress", "Awaiting Customer", "Awaiting Support",
     "Resolved", "Closed", "Reopened",
@@ -161,6 +154,7 @@ def normalize_feedback_record(item):
         "support_at": legacy_time("support_at", "Support Update Added"),
         "resolution_at": legacy_time("resolution_at", "Resolution Notes Added"),
         "feedback_type": clean_feedback_type(item.get("feedback_type")) or "General Feedback",
+        "intake": item["intake"] if isinstance(item.get("intake"), dict) else {},
         "subject": str(item.get("subject") or "").strip(),
         "description": str(item.get("description") or "").strip(),
         "attachments": normalize_attachments(item.get("attachments")),
@@ -347,6 +341,7 @@ def feedback_dashboard_for_user(user, *, summary_only=False):
         "is_admin": is_admin,
         "agents": support_agents() if is_admin else {},
         "feedback_types": list(FEEDBACK_TYPES),
+        "intake": intake.FORM,
         "attachment_formats": uploads.MIME_TYPES,
         "feedback_statuses": list(FEEDBACK_STATUSES),
         "feedback_priorities": list(FEEDBACK_PRIORITIES),
@@ -427,6 +422,9 @@ def feedback_view(item, current_user=None, include_user=False):
     """Build a role-specific presentation without exposing storage or private note fields."""
     view = ticket_summary(item, current_user, include_user)
     staff = view["staff"]
+    if staff and item.get("intake"):
+        view["intake_sections"] = intake.staff_sections(item["intake"])
+        view["suggested_priority"] = clean_priority(item["intake"].get("suggested_priority"))
     timeline = []
     workflow = [{"status": "Submitted", "date": view["display_created_at"]}]
     messages = []
@@ -637,6 +635,10 @@ def create_feedback(user, form, files):
         errors.append("Subject is required.")
     if not description:
         errors.append("Description is required.")
+    if len(subject) > 200 or len(description) > 10000:
+        errors.append("Use up to 200 characters for the subject and 10,000 for the description.")
+    details, intake_errors = intake.validate_intake(feedback_type, form)
+    errors.extend(intake_errors)
 
     if errors:
         return {"ok": False, "errors": errors}
@@ -655,6 +657,7 @@ def create_feedback(user, form, files):
         "created_at": timestamp,
         "updated_at": timestamp,
         "feedback_type": feedback_type,
+        "intake": details,
         "subject": subject,
         "description": description,
         "attachments": [],
@@ -685,7 +688,10 @@ def create_feedback(user, form, files):
     result = save_with_attachments(payload, record, files, "user", record["attachments"])
     if not result["ok"]:
         return result
-    return {"ok": True, "feedback": feedback_view(record, user), "feedback_id": feedback_id}
+    result = {"ok": True, "feedback": feedback_view(record, user), "feedback_id": feedback_id}
+    if is_feedback_admin(user):
+        result["admin_row"] = ticket_summary(record, user, include_user=True)
+    return result
 
 
 def has_uploads(files):

@@ -68699,6 +68699,7 @@ function prefillStoreRequestFeedback(form) {
     if (descriptionInput && !descriptionInput.value.trim()) {
         descriptionInput.value = STORE_REQUEST_FEEDBACK_DESCRIPTION;
     }
+    typeInput?.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 let addStoreReturnFocus = null;

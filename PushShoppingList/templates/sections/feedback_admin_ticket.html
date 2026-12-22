@@ -1,4 +1,19 @@
 {# Loaded only by the authorized staff thread endpoint. #}
+{% if feedback.suggested_priority %}
+<details class="desk-fold" open>
+    <summary>Suggested Priority</summary>
+    <strong>{{ feedback.suggested_priority }}</strong> · Based on the customer’s report
+</details>
+{% endif %}
+{% for title, entries in (feedback.intake_sections or {}).items() %}
+<details class="desk-fold">
+    <summary>{{ title }}</summary>
+    {% for label, value in entries.items() %}
+    {% if label %}<small>{{ label }}</small>{% endif %}
+    <div class="desk-text">{{ value }}</div>
+    {% endfor %}
+</details>
+{% endfor %}
 <form class="desk-manage" method="post" data-manage action="{{ url_for('feedback_bp.update_feedback_admin_route', feedback_id=feedback.feedback_id) }}">
     <input type="hidden" name="action" value="details">
     <label>Status

@@ -30,6 +30,7 @@
 {% block app_styles %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/feedback-tickets.css', v=tickets_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/feedback-attachments.css', v=feedback_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/feedback-intake.css', v=intake_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-recipes.css', v=mobile_recipes_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-cookbooks.css', v=mobile_cookbooks_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/pantry-workspace.css', v=pantry_css_version) }}">
@@ -372,6 +373,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 {% block app_scripts %}
 <script src="{{ url_for('static', filename='js/feedback-attachments.js', v=feedback_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/feedback-tickets.js', v=tickets_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/feedback-intake.js', v=intake_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/settings-workspace.js', v=settings_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/home-address.js', v=home_address_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/mobile-recipes.js', v=mobile_recipes_js_version) }}"></script>

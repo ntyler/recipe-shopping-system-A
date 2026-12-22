@@ -5,6 +5,7 @@
     const thread = desk.querySelector("[data-desk-thread]");
     const alert = desk.querySelector(".desk-alert");
     const create = desk.querySelector("#feedbackForm");
+    const intake = desk.querySelector("[data-intake]");
     const lists = [...desk.querySelectorAll("[data-desk-list]")];
     const tabs = [...desk.querySelectorAll("[data-desk-tab]")];
     const headers = {"X-Requested-With":"XMLHttpRequest", "X-Feedback-Workspace":"tickets"};
@@ -114,7 +115,7 @@
         current = view;
         for (const tab of tabs) tab.setAttribute("aria-pressed", String(tab.dataset.deskTab === view));
         for (const list of lists) list.hidden = detail || list.dataset.deskList !== view;
-        create.hidden = detail || view !== "new";
+        intake.hidden = detail || view !== "new";
         thread.hidden = !detail;
         if (!detail) updateTimes(desk);
         alert.hidden = true;
@@ -126,6 +127,7 @@
         thread.replaceChildren();
         thread.removeAttribute("aria-busy");
         show(view);
+        if (view === "new") intake.dispatchEvent(new Event("intake-open"));
         if (update) appShellUpdateHash("settingsFeedbackPanel", true);
     }
     function report(message) {
@@ -277,6 +279,15 @@
         const button = event.target.closest("button");
         if (!button || button.type === "submit") return;
         if (button.dataset.deskTab) switchView(button.dataset.deskTab);
+        if (button.hasAttribute("data-return")) {
+            switchView("mine");
+            tabs[0].focus();
+        }
+        if (button.hasAttribute("data-open-saved")) {
+            const id = button.dataset.openSaved;
+            appShellUpdateHash("feedback-" + id);
+            openTicket(id, "mine");
+        }
         if (button.hasAttribute("data-order")) {
             newestFirst = !newestFirst;
             reverseConversation(button.closest(".desk-ticket"));
@@ -339,9 +350,12 @@
     });
     desk.addEventListener("ticket-saved", event => {
         if (event.target === create) {
-            const id = event.detail.feedback_id;
-            appShellUpdateHash("feedback-" + id);
-            openTicket(id, "mine");
+            const {feedback_id, row, admin_row} = event.detail;
+            for (const list of lists) {
+                const html = list.dataset.deskList === "mine" ? row : admin_row;
+                if (html) updateRow(list, feedback_id, html);
+            }
+            updateTimes(desk);
         } else {
             const article = event.target.closest(".desk-ticket");
             openTicket(article.dataset.ticket, article.dataset.view, true);

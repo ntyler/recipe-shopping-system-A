@@ -1,0 +1,155 @@
+{% set intake = feedback_dashboard.intake %}
+<section data-intake hidden aria-label="Submit Ticket">
+    <div data-catalog>
+        <div class="intake-heading">
+            <h4 tabindex="-1">How can we help you?</h4>
+            <button type="button" class="intake-link" data-return>{{ svg_icon("chevron-right") }} Back to Tickets</button>
+        </div>
+        <p>Select a category so we can better understand your request.</p>
+        <div class="intake-cards">
+            {% for card in intake.categories %}
+            <button type="button" data-category-card="{{ card.types[0] }}" aria-pressed="false">
+                {{ svg_icon(card.icon) }}
+                <span><strong>{{ card.title }}</strong><small>{{ card.hint }}</small></span>
+                {{ svg_icon("chevron-right") }}
+            </button>
+            {% endfor %}
+        </div>
+    </div>
+
+    <form id="feedbackForm" hidden method="POST" action="{{ url_for('feedback_bp.submit_feedback_route') }}"
+          enctype="multipart/form-data" aria-labelledby="feedbackFormTitle">
+        <input type="hidden" name="intake_version" value="1">
+        <select id="feedbackTypeInput" name="feedback_type" aria-label="Feedback type" hidden>
+            {% for card in intake.categories %}
+                {% for kind in card.types %}
+                <option value="{{ kind }}" data-card="{{ card.types[0] }}" data-title="{{ card.title }}"
+                        data-prompt="{{ card.prompt }}" {% if kind not in intake.no_impact %}data-impact{% endif %}>{{ kind }}</option>
+                {% endfor %}
+            {% endfor %}
+        </select>
+        <nav class="intake-crumbs" aria-label="Ticket creation">
+            <button type="button" class="intake-link" data-return>Feedback &amp; Support</button>
+            {{ svg_icon("chevron-right") }}
+            <button type="button" class="intake-link" data-change>Submit Ticket</button>
+            {{ svg_icon("chevron-right") }}
+            <strong data-title></strong>
+        </nav>
+
+        <div class="intake-layout">
+            <div class="intake-main">
+                <div class="intake-heading">
+                    <h4 id="feedbackFormTitle" tabindex="-1" data-title></h4>
+                    <button type="button" class="intake-link" data-change>Change category</button>
+                </div>
+                <div class="intake-contact">
+                    {{ svg_icon("user") }}
+                    {% set contact = current_user.display_name or current_user.username or current_user.email %}
+                    <strong>{{ contact }}</strong>
+                    {% if current_user.email and contact != current_user.email %}<span>{{ current_user.email }}</span>{% endif %}
+                </div>
+                <div class="feedback-form-grid intake-grid">
+                    <label class="intake-field intake-wide" data-store hidden>
+                        <span>Request type</span>
+                        <select><option>Store Issue</option><option>Store Request</option></select>
+                    </label>
+                    <label class="intake-field intake-wide">
+                        <span>Subject *</span>
+                        <input id="feedbackSubjectInput" type="text" name="subject" maxlength="200" required
+                               autocomplete="off" placeholder="Summarize your request in one line">
+                    </label>
+                    <label class="intake-field intake-wide">
+                        <span>Description *</span>
+                        <textarea id="feedbackDescriptionInput" name="description" required maxlength="10000" rows="4"></textarea>
+                    </label>
+                    {% for card in intake.categories if card.fields %}
+                    <fieldset class="intake-grid intake-wide" data-extras="{{ card.types[0] }}" hidden disabled aria-label="Additional details">
+                        {% for key in card.fields %}
+                        {% set long = key in intake.long_fields %}
+                        <label class="intake-field {% if key in ['source_url', 'steps', 'feature', 'ai_feature'] or (key == 'store' and card.types[0] == 'Product Match Issue') %}intake-wide{% endif %}">
+                            <span>{{ intake.fields[key] }}</span>
+                            {% if long %}
+                            <textarea name="{{ key }}" maxlength="2000" rows="2"></textarea>
+                            {% elif key == 'source_url' %}
+                            <input type="url" name="{{ key }}" placeholder="https://" maxlength="2000">
+                            {% else %}
+                            <input type="text" name="{{ key }}" maxlength="160" autocomplete="off">
+                            {% endif %}
+                        </label>
+                        {% endfor %}
+                    </fieldset>
+                    {% endfor %}
+                </div>
+
+                <fieldset data-assessment class="intake-grid" hidden disabled>
+                    <legend>Impact &amp; Severity</legend>
+                    {% for key, choice in intake.impact.items() %}
+                    <label class="intake-field">
+                        <span>{{ choice[0] }}{% if key != 'frequency' %} *{% endif %}</span>
+                        <select name="{{ key }}" {% if key != 'frequency' %}required{% endif %}>
+                            <option value="">Select an option</option>
+                            {% for value in choice[1] %}<option>{{ value }}</option>{% endfor %}
+                        </select>
+                    </label>
+                    {% endfor %}
+                </fieldset>
+
+                {{ attachments.picker() }}
+                <p class="intake-reminder">Remove personal information, passwords and payment details from files before sharing.</p>
+                <details data-technical hidden>
+                    <summary>Technical Information <small>(optional)</small></summary>
+                    <label class="intake-consent">
+                        <input type="checkbox" name="include_diagnostics" value="yes">
+                        Include technical information to help us investigate this issue.
+                    </label>
+                    <fieldset class="intake-grid" data-diagnostics hidden disabled>
+                        {% for key, choice in intake.diagnostics.items() %}
+                        <label class="intake-field">
+                            <span>{{ choice[0] }}</span>
+                            <select name="{{ key }}">
+                                {% if key == 'page' %}<option value="">Select a page (optional)</option>{% endif %}
+                                {% for value in choice[1] %}<option>{{ value }}</option>{% endfor %}
+                            </select>
+                        </label>
+                        {% endfor %}
+                        <label class="intake-field intake-wide">
+                            <span>Captured at (UTC)</span>
+                            <input name="captured_at" readonly>
+                        </label>
+                    </fieldset>
+                </details>
+            </div>
+
+            <aside class="intake-summary" aria-label="Ticket summary">
+                <h5>Ticket summary</h5>
+                <dl>
+                    <dt>{{ svg_icon("folder") }} Category</dt><dd data-category-name></dd>
+                    <dt data-impact-row>{{ svg_icon("user") }} Impact</dt><dd data-impact-row data-report></dd>
+                    <dt>{{ svg_icon("paperclip") }} Attachments</dt><dd data-attachment-summary>0 files · 0 B</dd>
+                </dl>
+                <h5>Required fields</h5>
+                <ul>
+                    {% for key, label in [('subject','Subject'),('description','Description'),('scope','Who is affected'),('effect','Impact')] %}
+                    <li data-required="{{ key }}">{{ svg_icon("check") }} {{ label }}</li>
+                    {% endfor %}
+                </ul>
+                <div class="intake-completion" role="status"><strong>Progress</strong><span data-percent></span></div>
+                <progress value="0" max="100" aria-label="Required fields completed"></progress>
+                <button type="submit" class="desk-primary feedback-submit-btn">Submit Ticket</button>
+                <button type="button" class="desk-secondary" data-cancel>Cancel</button>
+            </aside>
+        </div>
+    </form>
+
+    <div data-confirmation hidden>
+        <h4 tabindex="-1">{{ svg_icon("check") }} Ticket submitted successfully</h4>
+        <dl>
+            <dt>Ticket ID</dt><dd data-saved-id></dd>
+            <dt>Status</dt><dd data-saved-status></dd>
+            <dt>Category</dt><dd data-saved-category></dd>
+        </dl>
+        <button type="button" class="desk-primary" data-open-saved>View Ticket {{ svg_icon("chevron-right") }}</button>
+        <button type="button" class="desk-secondary" data-return>Back to My Tickets</button>
+    </div>
+    <a class="desk-email" href="mailto:support@recipeshoppinglist.com">support@recipeshoppinglist.com</a>
+</section>

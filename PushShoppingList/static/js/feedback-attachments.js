@@ -118,6 +118,8 @@
             const files = ready();
             const count = box.querySelector("[data-count]");
             count.textContent = files.length + " of 10 · " + formatSize(total(files));
+            const summary = form.querySelector("[data-attachment-summary]");
+            if (summary) summary.textContent = files.length + (files.length === 1 ? " file" : " files") + " · " + formatSize(total(files));
             clear.hidden = !items.size;
             box.classList.toggle("has-files", Boolean(items.size));
             box.querySelector("[data-choose]").textContent = items.size ? "Add more files" :
@@ -287,6 +289,8 @@
             if (busy || submit.disabled || Array.from(items).some(item => checking(item) || blocked(item))) return;
             const files = ready();
             busy = true;
+            const submitLabel = submit.textContent;
+            if (!compact) submit.textContent = "Submitting…";
             form.setAttribute("aria-busy", "true");
             submit.disabled = true;
             const data = new FormData(form);
@@ -317,6 +321,7 @@
             request.onloadend = () => {
                 const response = request.response;
                 busy = false;
+                if (!compact) submit.textContent = submitLabel;
                 controls.forEach(control => { control.disabled = false; });
                 form.removeAttribute("aria-busy");
                 progress.hidden = true;
@@ -371,7 +376,7 @@
                 : null);
         const enqueue = pickers.get(form);
         const images = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith("image/"));
-        if (!enqueue || !images.length) return;
+        if (!enqueue || !images.length || !form.getClientRects().length) return;
         event.preventDefault();
         enqueue(images, "paste");
     });
