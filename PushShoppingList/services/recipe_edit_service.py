@@ -5602,6 +5602,10 @@ def save_recipe_pdf_storage_metadata(
     recipe_data[f"{prefix}_uploaded_at"] = uploaded_at
     if pdf_kind == PDF_KIND_GENERATED_RECIPE:
         recipe_data["generated_pdf_path"] = local_path
+        recipe_data["generated_pdf_local_available"] = Path(local_path).is_file()
+        if isinstance(recipe_data.get("pdf_generation"), dict):
+            recipe_data["pdf_generation"] = {**recipe_data["pdf_generation"], "generated_pdf_path": local_path,
+                                             "generated_cloudflare_pdf_path": public_url}
         recipe_data["generated_cloudflare_pdf_url"] = public_url
         recipe_data["generated_cloudflare_pdf_path"] = public_url
     else:
@@ -5761,7 +5765,9 @@ def list_recipe_pdf_storage_metadata(*, include_local=False):
                 "source_url": source_url,
                 "pdf_kind": pdf_kind,
                 "pdf_filename": filename,
-                **({"revision": revision, "recipe_id": recipe_id, "local_expected": recipe_data.get(
+                **({"revision": revision, "recipe_id": recipe_id,
+                    "private": pdf_kind == PDF_KIND_GENERATED_RECIPE and bool(recipe_data.get("generated_pdf_private")),
+                    "local_expected": recipe_data.get(
                     "generated_pdf_local_available" if pdf_kind == PDF_KIND_GENERATED_RECIPE
                     else "source_pdf_local_available"
                 )} if include_local else {}),
@@ -6765,6 +6771,9 @@ def upload_recipe_pdf_to_cloudflare(
             "error": "Recipe URL is required.",
         }
 
+    if active_user_id() and pdf_kind == PDF_KIND_GENERATED_RECIPE:
+        from PushShoppingList.services.pdf_publication_service import background
+        return background(url)
     pdf_path = recipe_pdf_path(url, pdf_kind)
     recipe_data = load_recipe_output(url) or {}
     is_source = pdf_kind == PDF_KIND_WEBPAGE_BACKUP
@@ -6845,6 +6854,8 @@ def upload_all_recipe_pdfs_to_cloudflare(url):
 def maybe_upload_generated_recipe_pdf_to_cloudflare(url, pdf_path):
     if not cloudflare_r2_storage.has_any_r2_config():
         return None
+    if active_user_id():
+        return upload_recipe_pdf_to_cloudflare(url, PDF_KIND_GENERATED_RECIPE)
 
     return upload_local_pdf_path_to_cloudflare(pdf_path, url=url, pdf_kind=PDF_KIND_GENERATED_RECIPE)
 
@@ -6977,6 +6988,9 @@ def generate_editable_recipe_pdf_file(url, pdf_kind=PDF_KIND_GENERATED_RECIPE):
     if not url:
         return {"ok": False, "error": "Recipe URL is required."}
 
+    if active_user_id() and pdf_kind == PDF_KIND_GENERATED_RECIPE:
+        from PushShoppingList.services.pdf_publication_service import background
+        return background(url, local_only=True)
     recipe_data = load_recipe_output(url, equipment_consumer="pdf_export")
 
     if not recipe_data:
@@ -7098,6 +7112,7 @@ def ensure_recipe_pdf_cloudflare_link(
     pdf_kind=PDF_KIND_WEBPAGE_BACKUP,
     force_regenerate=False,
     overwrite_r2=False,
+    publish_generated=True,
 ):
     url = str(url or "").strip()
     pdf_kind = normalize_pdf_kind(pdf_kind)
@@ -7111,6 +7126,21 @@ def ensure_recipe_pdf_cloudflare_link(
             "error": "Recipe URL is required.",
             "timings": timings,
         }
+
+    if pdf_kind == PDF_KIND_GENERATED_RECIPE and not publish_generated:
+        from PushShoppingList.services.pdf_publication_service import existing_link
+        result = existing_link({"user_id": active_user_id()}, url) if active_user_id() else {"success": False}
+        if not result["success"] and allow_local_fallback:
+            path = recipe_pdf_path(url, pdf_kind)
+            if path.exists():
+                validation = validate_recipe_pdf_for_cloudflare_upload(path, url=url, pdf_kind=pdf_kind)
+                if path.is_symlink() or not validation.get("ok"):
+                    return {"success": False, "code": "invalid_pdf",
+                            "error": validation.get("error") or "The local PDF could not be verified."}
+        return result
+    if active_user_id() and pdf_kind == PDF_KIND_GENERATED_RECIPE:
+        from PushShoppingList.services.pdf_publication_service import background
+        return background(url, force=overwrite_r2)
 
     # A detached document must not be restored by probing the legacy URL-based
     # object key. A replacement has its own local file and cloud identity.

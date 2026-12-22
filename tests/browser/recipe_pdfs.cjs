@@ -15,19 +15,34 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
     await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
         value:{writeText:async url => { window.lastCopied = url; }},
     }));
-    let uploads = 0, loads = 0, empty = false;
-    await page.route("**/*", route => {
+    let uploads = 0, loads = 0, empty = false, planned = 0;
+    await page.route("**/*", async route => {
         const {origin,pathname} = new URL(route.request().url());
         if (origin !== base || pathname === "/static/js/firebase-auth.js")
             return route.fulfill({contentType:"text/javascript",body:""});
         if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
-        if (pathname === "/pdfs/cloudflare_upload") {
+        if (pathname === "/pdfs/publication") {
+            const payload = route.request().postDataJSON();
+            if (payload.plan === "missing") {
+                ++planned;
+                return route.fulfill({json:{items:[{id:"local",title:"Lemon Parmesan Orzo",new_public:true,approval:"reviewed"}],
+                    counts:{missing:1,outdated:0,invalid:0,private:0,review:1,new_public:1}}});
+            }
+            assert.ok(payload.id);
+            if (!payload.approval) return route.fulfill({json:{confirmation:{approval:"reviewed"}}});
+            assert.equal(payload.approval,"reviewed");
             ++uploads;
-            return route.fulfill({json:{ok:true,pdf_public_url:"https://example.com/public.pdf"}});
+            return route.fulfill({json:{ok:true,public_url:"https://example.com/public.pdf"}});
         }
         if (pathname === "/sections/shared-recipe-pdfs") {
             ++loads;
             if (empty) return route.fulfill({json:{pdfs:[]}});
+            if (uploads) {
+                const response = await route.fetch();
+                const json = await response.json();
+                json.pdfs.find(row => row.title === "Lemon Parmesan Orzo").public_url = "https://example.com/public.pdf";
+                return route.fulfill({response,json});
+            }
         }
         return route.continue();
     });
@@ -135,6 +150,14 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await checkWarnings();
         await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
         await root.locator("[data-filters]").click();
+        await action("Library Tools",root);
+        await action("Sync Missing PDFs",root);
+        await dialog.getByText("1 eligible generated PDF",{exact:true}).waitFor();
+        assert.match(await dialog.innerText(),/New public link/);
+        await shot("sync-desktop");
+        await action("Cancel");
+        assert.equal(planned,1);
+        assert.equal(uploads,0);
         await root.locator(".rp-order select").selectOption("new");
         for (const width of [1920,1440,1366,1100,1024,768,320,390]) {
             await page.setViewportSize({width,height:900});
@@ -172,6 +195,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         assert.match(await dialog.innerText(),/\.pdf/);
         await action("Done");
         await action("Create Share Link",orzo);
+        await shot("sharing-mobile");
         await dialog.locator("select").selectOption("7");
         await dialog.locator("input[type=checkbox]").uncheck();
         await shot("share");
@@ -194,7 +218,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await root.locator("[data-back=favorites]").click();
         await page.locator('[data-mr-tab="favorites"][aria-pressed="true"]:visible').waitFor();
         await open();
-        assert.match(await orzo.innerText(),/Private/);
+        assert.match(await orzo.innerText(),/Shared/);
         await page.setViewportSize({width:1440,height:940});
         await root.locator("[data-back=all]").click();
         await page.locator('[data-recipe-tab="all"]:visible').waitFor();

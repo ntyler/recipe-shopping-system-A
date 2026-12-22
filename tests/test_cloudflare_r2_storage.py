@@ -56,6 +56,7 @@ class FakeR2Client:
         Key,
         ContentType="",
         ContentLength=None,
+        CacheControl=None,
         Metadata=None,
         IfNoneMatch=None,
         IfMatch=None,
@@ -76,6 +77,7 @@ class FakeR2Client:
             {
                 "ContentType": ContentType,
                 "ContentLength": ContentLength,
+                "CacheControl": CacheControl,
                 "Metadata": Metadata or {},
                 "IfNoneMatch": IfNoneMatch,
                 "IfMatch": IfMatch,

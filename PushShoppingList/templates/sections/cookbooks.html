@@ -868,6 +868,7 @@
                                         {% set recipe_pdf_url = recipe_public_pdf_url or (recipe_archive_pdf_url(recipe.url, kind='generated_recipe') if recipe.archive_pdf_available else "") %}
                                          {% if recipe_pdf_url %}
                                              <a class="recipe-edit-menu-link cookbook-recipe-menu-pdf"
+                                                data-publish-recipe="{{ recipe.url }}"
                                                 href="{{ recipe_pdf_url }}"
                                                 target="_blank"
                                                 rel="noopener noreferrer"

@@ -993,7 +993,7 @@ def test_pdf_popup_keeps_quick_edit_and_releases_the_viewer(monkeypatch, tmp_pat
         const requests = [], downloads = [], tabs = [];
         page.on('download', d => downloads.push(d));
         page.on('popup', tab => tabs.push(tab));
-        const button = preview.getByRole('button', {name:'Open PDF', exact:true});
+        const button = preview.getByRole('button', {name:'Preview PDF', exact:true});
         const status = preview.locator('.recipe-pdf-status');
         const content = page.locator('#appContent');
         const blocked = Promise.withResolvers();
@@ -1059,7 +1059,7 @@ def test_pdf_popup_blocked_download_and_retry(monkeypatch, tmp_path):
         page.on('download', d => downloads.push(d));
         page.on('popup', tab => tabs.push(tab));
         const sheet = page.getByRole('dialog', {name:'Recipe PDF'});
-        const button = preview.locator('[data-preview-action=pdf]');
+        const button = preview.locator('[data-preview-action=preview-pdf]');
         const notice = preview.locator('.recipe-pdf-status');
         let requests = 0;
         await page.route(base + '/api/recipe_preview/pdf', route => {
@@ -1115,7 +1115,7 @@ def test_pdf_popup_cancellation_and_viewer_unavailable(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         page.setDefaultTimeout(8000);
         await render('Cancel', preview.locator('.recipe-preview-heading'));
-        const button = preview.locator('[data-preview-action=pdf]');
+        const button = preview.locator('[data-preview-action=preview-pdf]');
         const tabs = [], downloads = [];
         page.on('popup', p => tabs.push(p));
         page.on('download', d => downloads.push(d));
@@ -1346,8 +1346,11 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                 const inOptions = width <= 440;
                 assert.deepEqual(actions.map(a => a.name), ['AI Tools', 'Undo','Redo', 'Back to Editor',
                     ...(editing ? ['Cancel', 'Save Changes'] : ['Quick Edit']),
-                    ...(mobile ? ['Preview Options'] : []), ...(inOptions ? [] : ['Open PDF', 'Print'])]);
-                const titles = {'Open PDF':'Open recipe PDF in a new tab', Undo:editing ? 'Nothing to undo' : 'Undo Change to 24 servings', Redo:'Nothing to redo'};
+                    ...(mobile ? ['Preview Options'] : []), ...(width >= 1366 ? ['Preview PDF'] : []),
+                    ...(inOptions ? [] : ['Open PDF', 'Print'])]);
+                const titles = {'Open PDF':'Open recipe PDF in a new tab',
+                    'Preview PDF':'Temporary PDF with your current edits and print options. Nothing is published.',
+                    Undo:editing ? 'Nothing to undo' : 'Undo Change to 24 servings', Redo:'Nothing to redo'};
                 assert(actions.every(a => a.title === (titles[a.name] || a.name)
                     && a.label === (!mobile && (width >= 1366 || !['Undo','Redo'].includes(a.name)))), 'Labels at ' + width);
                 if (inOptions) {
@@ -3472,7 +3475,7 @@ const assert = require('node:assert/strict');
         };
         const snapshot = () => page.evaluate(() => recipeEditorCurrentSaveSnapshot());
         const openPdf = async (source = page) => {
-            const button = source.locator('[data-preview-action=pdf]');
+            const button = source.locator('[data-preview-action=preview-pdf]');
             if (!await button.isVisible()) await source.locator('[data-preview-action=options]').click();
             const [tab] = await Promise.all([source.waitForEvent('popup', {timeout:6000}), button.click()]);
             await tab.waitForURL(/^blob:/, {waitUntil:'commit', timeout:8000});

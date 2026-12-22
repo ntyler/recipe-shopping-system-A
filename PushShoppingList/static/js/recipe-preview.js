@@ -146,8 +146,16 @@ function bindRecipePreviewOptions(content, page) {
     const close = panel.querySelector('[data-preview-action="collapse-options"]');
     const bottomNav = document.querySelector('.app-mobile-bottom-nav');
     const mobile = window.matchMedia('(max-width: 700px)');
+    const wide = window.matchMedia('(min-width: 1366px)');
+    const temporary = toolbar.querySelector('[data-preview-action="preview-pdf"]');
+    const placeTemporary = () => {
+        if (wide.matches) toolbar.querySelector('[data-preview-action="pdf"]').before(temporary);
+        else panel.querySelector('.recipe-preview-visibility').prepend(temporary);
+    };
     const controller = new AbortController();
     const {signal} = controller;
+    wide.addEventListener('change', placeTemporary, {signal});
+    placeTemporary();
     const isOpen = () => toggle.getAttribute('aria-expanded') === 'true';
 
     // Leave room for both rows of bottom navigation on small phones and for the keyboard.
@@ -367,6 +375,7 @@ async function openIntegratedRecipePreview({history = true} = {}) {
                     <button type="button" data-preview-action="collapse-options" aria-label="Collapse preview options" title="Collapse preview options">${recipePreviewIcon('chevronUp')}</button>
                 </div>
                 <div class="recipe-preview-visibility">
+                    <button type="button" data-preview-action="preview-pdf" hidden aria-label="Preview PDF" title="Temporary PDF with your current edits and print options. Nothing is published."><span class="recipe-preview-action-label">Preview PDF</span></button>
                     <label><input type="checkbox" data-preview-option="show_image" checked>Recipe image</label>
                     <label><input type="checkbox" data-preview-option="show_nutrition" checked>Nutrition</label>
                     <label><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label>
@@ -416,7 +425,7 @@ async function openIntegratedRecipePreview({history = true} = {}) {
     page.addEventListener('click', handleRecipePreviewClick);
     page.addEventListener('click',event => {
         if (!state.historyBusy && !globalThis.recipeEditHistory?.busy) return;
-        if (event.target.closest('[data-preview-action="pdf"]') && !globalThis.recipeEditHistory?.busy) return;
+        if (event.target.closest('[data-preview-action="pdf"], [data-preview-action="preview-pdf"]') && !globalThis.recipeEditHistory?.busy) return;
         event.preventDefault();
         event.stopImmediatePropagation();
     },true);
@@ -531,6 +540,9 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         // reader may have kept scrolling during a save or preview request.
         restoreReading = state.beginQuickRender?.() || state.captureReading?.();
         state.model = data.recipe;
+        state.publication = data.pdf_publication;
+        const temporary = state.page.querySelector('[data-preview-action="preview-pdf"]');
+        if (temporary) temporary.hidden = !state.publication;
         state.selections = data.ingredient_option_selections;
         state.projectionReady = true;
         const nutritionFocus = document.activeElement?.dataset.previewNutritionMode;
@@ -1150,7 +1162,9 @@ async function handleRecipePreviewClick(event) {
             state.page.querySelector('.recipe-print-help').hidden = true;
             state.page.querySelector('[data-preview-action="print"]').focus({preventScroll:true});
             break;
-        case 'pdf': return openRecipePreviewPdf(state, button);
+        case 'preview-pdf': return openRecipePreviewPdf(state, button);
+        case 'pdf': return state.publication && window.recipePublication
+            ? openSavedRecipePdf(state, button) : openRecipePreviewPdf(state, button);
         case 'shopping': return addRecipePreviewToShoppingList(state, button);
     }
 }
@@ -1197,7 +1211,8 @@ function showRecipePdfDialog(state, fallback) {
     const open = box.querySelector('a');
     const share = box.querySelector('[data-share]');
     const retry = box.querySelector('[data-retry]');
-    const trigger = page.querySelector(fallback ? '[data-preview-action="pdf"]' : '[data-preview-action="print"]');
+    const trigger = page.querySelector(fallback ? (state.publication ? '[data-preview-action="preview-pdf"]' :
+        '[data-preview-action="pdf"]') : '[data-preview-action="print"]');
     const controller = new AbortController();
     const {signal} = controller;
     let file;
@@ -1360,6 +1375,30 @@ async function navigateRecipePdfTab(tab, pdf) {
     } catch { /* Offer the prepared file if the browser refused navigation. */ }
     URL.revokeObjectURL(url);
     return false;
+}
+
+async function openSavedRecipePdf(state, button) {
+    if (!state.projectionReady || state.pdfBusy || state.disposePrint) return;
+    const notice = state.page.querySelector('.recipe-pdf-status');
+    clearTimeout(state.pdfNoticeTimer);
+    if (state.accountChanged) {
+        notice.textContent = 'Account changed. Reload this recipe before opening a PDF.';
+        return;
+    }
+    state.pdfBusy = button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    const controller = state.pdfAbort = new AbortController();
+    try {
+        await window.recipePublication.open({url:state.url}, state.publication.csrf, message => {
+            notice.textContent = message;
+        }, {signal:controller.signal});
+    } finally {
+        state.pdfNoticeTimer = setTimeout(() => { notice.textContent = ''; }, 8000);
+        delete state.pdfAbort;
+        state.pdfBusy = false;
+        button.removeAttribute('aria-busy');
+        button.disabled = !state.projectionReady;
+    }
 }
 
 async function openRecipePreviewPdf(state, button) {

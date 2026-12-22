@@ -6,6 +6,8 @@ import click
 from flask import current_app, g, session, stream_with_context
 from PushShoppingList.services import pdf_duplicate_service as duplicates
 from PushShoppingList.services import pdf_management_service as library
+from PushShoppingList.services import pdf_publication_service as publication
+from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services import pdf_trash_service as trash
 from PushShoppingList.services import pdf_health_service as health
 from PushShoppingList.services import pdf_repair_service as repairs
@@ -98,7 +100,8 @@ def process_document(user, pdf, history, approval, single, scanning=False):
     if approval is not None:
         repair = {"at": shares.now_iso(), "outcome": "failed"}
         try:
-            repairs.apply(user, pdf, previous, approval)
+            with workspace_write_lock("pdf-publication", timeout_seconds=2):
+                repairs.apply(user, pdf, previous, approval)
             repair.update(outcome="successful", message="Replacement verified.")
         except repairs.PartialRepair as exc:
             repair.update(outcome="partial", message=str(exc))
@@ -143,7 +146,8 @@ def job_stream(user, documents, history, approvals, all_files, job):
             result = dict(health.verdict("temporary", "Could not save this check. Check the document again."),
                           checks={})
         done += 1
-        yield line(event="result", id=key, health=result, done=done)
+        yield line(event="result", id=key, health=result, done=done,
+                   cloud_state=publication.cloud_state(user, pdf, result))
     completed = done == len(documents)
     if scanning:
         state = trash.load(user)
@@ -319,12 +323,65 @@ def manage_pdfs():
             return jsonify(error="A PDF operation is already running."), 409
         _jobs[owner] = ("", Event(), "management")
     try:
-        with _share_lock:
+        with _share_lock, workspace_write_lock("pdf-publication", timeout_seconds=2):
             return _library_action(user, payload)
     except (trash.Conflict, repairs.RepairStopped) as exc:
         return jsonify(error=str(exc)), 409
     except Exception:
         return jsonify(error="Could not complete the request. Check storage and refresh the library."), 500
+    finally:
+        with _job_lock:
+            _jobs.pop(owner, None)
+
+
+@pdf_bp.get("/pdfs/publication/session")
+def publication_session():
+    user = require_pdf_account(wants_json=True)
+    if not isinstance(user, dict):
+        return user
+    return jsonify(csrf=management.csrf_token()), 200, {"Cache-Control": "private, no-store"}
+
+
+@pdf_bp.post("/pdfs/publication")
+def publish_pdf():
+    from PushShoppingList.routes.account_routes import same_origin
+
+    user = require_pdf_account(wants_json=True)
+    if not isinstance(user, dict):
+        return user
+    if not same_origin() or not management.valid_token(request.headers.get("X-CSRF-Token")):
+        return jsonify(error="Refresh your recipe to continue."), 403
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) - {"url", "id", "approval", "plan", "preference"} or not all(
+            isinstance(value, str) for value in payload.values()):
+        return jsonify(error="Use a saved recipe or a library document."), 400
+    if "plan" in payload and (not is_admin_user(user) or payload["plan"] not in ("missing", "outdated")):
+        return jsonify(error="This library operation is unavailable."), 403
+    owner = user["user_id"]
+    with _job_lock:
+        if owner in _jobs:
+            return jsonify(error="A PDF operation is already running. Please retry shortly."), 409
+        _jobs[owner] = ("", Event(), "publication")
+    try:
+        if "plan" in payload:
+            return jsonify(publication.plan(user, payload["plan"]))
+        if "preference" in payload:
+            if payload["preference"] not in ("private", "manual"):
+                return jsonify(error="Unknown publication setting."), 400
+            publication.preference(user, payload.get("id"), payload["preference"] == "private")
+            return jsonify(ok=True)
+        result = publication.execute(user, url=payload.get("url", ""), key=payload.get("id", ""),
+                                     approval=payload.get("approval", ""), interactive=True)
+        if "confirmation" in result:
+            return jsonify(result)
+        return jsonify(ok=True, cached=result["cached"], public_url=result["public_url"])
+    except (trash.Conflict, repairs.RepairStopped) as exc:
+        return jsonify(error=str(exc)), 409
+    except TimeoutError:
+        return jsonify(error="Another PDF is being saved. Please retry shortly."), 409
+    except Exception:
+        current_app.logger.exception("Generated recipe publication failed")
+        return jsonify(error="Could not verify publication. Check Recipe PDFs and retry."), 500
     finally:
         with _job_lock:
             _jobs.pop(owner, None)
@@ -472,6 +529,8 @@ def upload_pdf_to_cloudflare_route():
 
     recipe_url = recipe_url_for_pdf_filename(pdf_path.name)
     pdf_kind = recipe_pdf_kind_for_filename(pdf_path.name)
+    if pdf_kind == health.GENERATED:
+        return jsonify(ok=False, error="Use Manage Sharing to publish the saved generated recipe."), 409
     # App links and the library's Download action still depend on the local file.
     result = upload_local_pdf_path_to_cloudflare(pdf_path, url=recipe_url, pdf_kind=pdf_kind, keep_local=True)
     if result.get("remote_uploaded") and not result.get("ok"):

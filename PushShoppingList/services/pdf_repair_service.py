@@ -44,12 +44,19 @@ def archive(pdf):
         return path
 
 
+def publication_key(user, pdf):
+    return r2.PDF_OBJECT_PREFIX + health.identity(user, pdf) + "/" + pdf["pdf_filename"]
+
+
 def canonical_key(pdf):
     key = health.object_key(pdf)
     # Never infer permission to overwrite from a public URL alone.
     if key and key == pdf["r2_object_key"] and pdf["recipe_url"]:
         expected = edit.stable_recipe_pdf_r2_object_key(pdf["recipe_url"], health.kind(pdf))
         if key == expected:
+            return key
+        owner = storage.active_user_id()
+        if owner and health.kind(pdf) == health.GENERATED and key == publication_key({"user_id": owner}, pdf):
             return key
     return ""
 
@@ -133,10 +140,9 @@ def preview(user, pdf, result):
 
 def render(pdf, data, destination):
     if health.kind(pdf) == health.GENERATED:
-        document = extract.build_video_text_pdf_html(
-            pdf["recipe_url"], "", data.get("recipe_title") or data.get("title") or data.get("name", ""), recipe_data=data,
-        )
-        options = {"expected_recipe": data}
+        from PushShoppingList.services.recipe_preview_service import render_saved_recipe_pdf
+        with _RENDER:
+            return render_saved_recipe_pdf(pdf["recipe_url"], data, destination)
     else:
         source = archive(pdf)
         if not source:
@@ -171,10 +177,19 @@ def backup(user, pdf, name, blob):
         stream.write(blob)
 
 
-def save_remote(pdf, path, metadata):
-    result = edit.save_recipe_pdf_storage_metadata(
-        pdf["recipe_url"], metadata, path, health.kind(pdf),
-    )
+def save_remote(pdf, path, metadata, *, expected_recipe=None):
+    with edit._RECIPE_OUTPUT_WRITE_LOCK:
+        if expected_recipe is not None:
+            latest = edit.load_recipe_output_metadata(pdf["recipe_url"]) or {}
+            kind = health.kind(pdf)
+            if (edit.recipe_pdf_revision(latest) != edit.recipe_pdf_revision(expected_recipe)
+                    or latest.get("generated_pdf_detached") or latest.get("generated_pdf_private")
+                    or edit.normalize_recipe_pdf_storage_metadata(latest, kind)
+                    != edit.normalize_recipe_pdf_storage_metadata(expected_recipe, kind)):
+                raise RepairStopped("The saved recipe changed during publication. Check it before retrying.")
+        result = edit.save_recipe_pdf_storage_metadata(
+            pdf["recipe_url"], metadata, path, health.kind(pdf),
+        )
     if not result.get("ok"):
         raise RepairStopped("The cloud file was verified but its link could not be saved. Check storage.")
 
@@ -195,7 +210,22 @@ def upload(user, pdf, original, stage, data, path):
     if not result.get("ok") or not result.get("verified") or not result.get("etag"):
         raise RepairStopped("Cloudflare write or verification failed. Check the cloud copy before retrying.")
     read_cloud(key, {"etag": result["etag"], "sha256": validation["sha256"]})
-    save_remote(pdf, path, {**result, "validation": validation})
+    if health.kind(pdf) == health.GENERATED:
+        verify_public(pdf, data, validation["sha256"])
+    save_remote(pdf, path, {**result, "object_key": key, "public_url": health.public_destination(key),
+                            "sha256": validation["sha256"], "validation": validation},
+                expected_recipe=data if health.kind(pdf) == health.GENERATED else None)
+    return result
+
+
+def verify_public(pdf, saved, expected):
+    for _ in range(2):
+        check = health.safely(lambda: health.public_check(pdf, saved, {}))
+        if check["status"] == "healthy" and check.get("sha256") == expected:
+            return check
+        if check["status"] in ("denied", "broken"):
+            break
+    raise RepairStopped("The public link does not yet return the verified PDF. Try again later.")
 
 
 def apply(user, pdf, result, approval):

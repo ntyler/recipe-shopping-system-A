@@ -68,13 +68,15 @@
     & #rpToolList {
         position: absolute; top: calc(100% + 6px); right: 0; z-index: 5;
         background: var(--surface); border: var(--line); border-radius: 12px;
-        padding: 5px; width: 210px; box-shadow: 0 8px 24px #0003;
+        padding: 5px; width: min(242px, 100vw - 50px); box-shadow: 0 8px 24px #0003;
     }
     & #rpToolList button {
         width: 100%; justify-content: start; padding-inline: 12px; gap: 10px;
         border: 0; border-radius: 8px;
     }
     & #rpToolList svg { color: var(--accent); }
+    & .rp-sync-list { max-height: 24vh; overflow: auto; padding-left: 1.3rem; overflow-wrap: anywhere; }
+    & .rp-sync-list li { margin-block: 6px; }
     & #rpToolList button:is(:hover,:focus-visible) { background: var(--app-primary-soft); color: var(--accent); }
     & .rp-search { position: relative; flex: 1 1 240px; }
     & .rp-order { position: relative; }

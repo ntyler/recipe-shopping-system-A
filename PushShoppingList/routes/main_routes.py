@@ -4068,6 +4068,7 @@ def update_chatgpt_models_route():
 
 def recipe_pdf_rows(user, history, items, state):
     """Send only display metadata and authorized destinations to the browser."""
+    from PushShoppingList.services.pdf_publication_service import cloud_state
     rows = []
     for key, pdf in items.items():
         link = pdf.get("active_share")
@@ -4077,11 +4078,12 @@ def recipe_pdf_rows(user, history, items, state):
         storage = pdf["storage"]
         recipe_group = pdf_health.recipe_group(pdf)
         view = url_for("pdf_bp.view_pdf_route", pdf_filename=filename, storage=storage) if local else cloud
+        report = pdf_health.saved_result(history, user, pdf)
         rows.append({
             "id": key, "kind": pdf_health.kind(pdf),
             "recipe_group": recipe_group, "recipe_title": pdf["title"] if recipe_group else "",
             "local": local, "cloud": bool(cloud or pdf["r2_object_key"]),
-            "health": pdf_health.saved_result(history, user, pdf),
+            "health": report, "cloud_state": cloud_state(user, pdf, report),
             "filename": filename, "title": pdf_trash.title(state, key, pdf), "storage": storage,
             "size": pdf["size"] or None, "modified": pdf["modified_at"], "created": pdf.get("created_at"),
             "uploaded": pdf["r2_uploaded_at"], "recipe": pdf["recipe_url"],

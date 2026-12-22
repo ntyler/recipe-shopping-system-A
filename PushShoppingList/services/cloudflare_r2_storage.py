@@ -646,6 +646,7 @@ def upload_pdf(
             "Bucket": values["bucket_name"],
             "Key": resolved_object_key,
             "ContentType": "application/pdf",
+            "CacheControl": "no-cache",
             "ContentLength": path.stat().st_size,
             "Metadata": object_metadata,
         }

@@ -13,7 +13,10 @@
     const site = find("[data-site]"), storage = find("[data-storage]"), kind = find("[data-kind]");
     const condition = find("[data-health-filter]"), docType = find("[data-doc-type]"), checked = find("[data-checked]");
     const match = find("[data-match]"), mode = find("[data-mode]"), detect = find("[data-duplicates]");
-    const filterFields = [from, to, site, storage, kind, condition, docType, checked, match];
+    const cloudFilter = find("[data-cloud-state]");
+    const cloudLabels = Object.fromEntries([...cloudFilter.options].map(o => [o.value,o.text]));
+    const filterFields = [from, to, site, storage, kind, condition, docType, checked, match, cloudFilter];
+    const generated = row => row.kind === "generated_recipe" && row.recipe && row.storage !== "legacy";
     let recycle = [], groups = [], reviewedIds = new Set(), selecting = false, duplicateData = {};
     const groupNames = {exact:"Exact duplicate", possible:"Possible duplicate"};
     const collapsedRecipes = new Set();
@@ -79,6 +82,19 @@
 
     function recipeLink(row) {
         return link("View Recipe",recipeEditPageUrl(row.recipe),"recipes");
+    }
+
+    function openLink(row, title, url) {
+        const anchor = link(title,url,"external-link");
+        if (generated(row) && row.cloud_state !== "private") {
+            anchor.onclick = event => {
+                event.preventDefault();
+                if (running || busy) return;
+                if (dialog.open) dialog.close();
+                window.recipePublication.open({id:row.id}, csrf, notify, {local:row.local ? row.view : ""});
+            };
+        }
+        return anchor;
     }
 
     function iconButton(label, click, glyph, cls) {
@@ -202,7 +218,8 @@
         const main = node("div","","rp-text");
         const showType = state === "recipes" && row.recipe_group && row.title === row.recipe_title;
         const dateSize = [stamp(row.modified),size(row.size)].filter(Boolean).join(" · ");
-        const metadata = [!showType && docLabel(row),row.site,dateSize].filter(Boolean);
+        const cloudLabel = row.cloud_state === "unchecked" ? "" : cloudLabels[row.cloud_state];
+        const metadata = [!showType && docLabel(row),row.site,dateSize,cloudLabel].filter(Boolean);
         const meta = node("p","","rp-meta");
         for (const field of metadata) meta.append(node("span",field));
         main.append(node("h3",showType ? docLabel(row) : row.title),meta);
@@ -269,7 +286,7 @@
             // A failed check can affect only one copy. Keep the usable one in the vacant share slot.
             if (url) secondary.append(iconControl(link("",url,"external-link"),openLabel,"rp-open"));
         } else {
-            if (url) actions.append(link(openLabel,url,"external-link"));
+            if (url) actions.append(openLink(row,openLabel,url));
             if (row.view) secondary.append(status(row) === "Shared"
                 ? iconButton("Copy Link", () => copy(row), "link","rp-share")
                 : iconButton("Create Share Link", () => manage(row), "link-plus","rp-share"));
@@ -340,6 +357,7 @@
             const location = row.local && row.cloud ? "both" : row.local ? "local" : row.cloud ? "cloud" : "missing";
             if (storage.value && location !== storage.value && !(storage.value === "missing" && health(row) === "missing")) return false;
             if (match.value && !hasMatch(row,match.value)) return false;
+            if (cloudFilter.value && row.cloud_state !== cloudFilter.value) return false;
             if (kind.value === "link" && !active(row) || kind.value === "public" && !row.public_url ||
                     kind.value === "expired" && status(row) !== "Expired") return false;
             if (condition.value && condition.value !== health(row)) return false;
@@ -441,8 +459,10 @@
         show("PDF actions", row);
         const actions = node("div","","rp-menu");
         actions.append(node("strong","Document"));
-        if (accessible(row)) actions.append(link("Open PDF",accessible(row),"external-link"),
+        if (accessible(row)) actions.append(openLink(row,"Open PDF",accessible(row)),
             button("Preview PDF", () => compareFiles([row]), "eye"));
+        if (generated(row) && row.local && !blocked(row,"local") && row.cloud_state !== "private")
+            actions.append(link("Open Local PDF",row.view,"external-link"));
         const verify = button("Check PDF Health", () => run({action:"scan",ids:[row.id]}),"shield-check");
         verify.disabled = running;
         if (row.storage !== "cloud" && row.view && !blocked(row,"local")) {
@@ -459,7 +479,7 @@
         const group = matches(row)[0];
         if (group) actions.append(button("Compare Duplicates",() => compareGroup(group),"image-copy"));
         actions.append(node("strong","Sharing"),button("Manage Sharing", () => manage(row),"link"));
-        if (!row.public_url && row.can_publish && !blocked(row,"local")) {
+        if (!row.public_url && row.can_publish && row.cloud_state !== "private" && !blocked(row,"local")) {
             actions.append(button("Create Public Link", () => publish(row),"cloud-upload"));
         }
         if (active(row)) actions.append(button("Revoke Share Link", () => revoke(row),"lock","rp-danger"));
@@ -482,14 +502,16 @@
             "Original filename":row.filename, "Size":size(row.size),
             "Last modified":row.storage !== "cloud" && stamp(row.modified), "Uploaded":stamp(row.uploaded),
             "Recipe":missingRecipeLink(row) && "No linked recipe",
-            "Source":row.site, "Storage":storageLabel(row),
+            "Source":row.site, "Storage":storageLabel(row), "Cloud status":cloudLabels[row.cloud_state],
+            "Permanent link":row.public_url && "Cloudflare · No expiration",
             "Link created":stamp(row.link?.created_at), "Link expires":stamp(row.link?.expires_at)
         }));
         footer();
     }
 
-    async function copy(row, url = active(row)?.share_url || row.public_url) {
-        if (!url || blocked(row, url === row.public_url ? "public" : "app")) return manage(row);
+    async function copy(row, url = row.public_url || active(row)?.share_url) {
+        if (!url || blocked(row, url === row.public_url ? "public" : "app") ||
+            (url === row.public_url && ["pending","failed","outdated","missing"].includes(row.cloud_state))) return manage(row);
         try {
             await navigator.clipboard.writeText(url);
             if (dialog.open) dialog.close();
@@ -508,8 +530,9 @@
 
     function linkField(row, label, url) {
         const dest = url === row.public_url ? "public" : "app";
-        if (blocked(row,dest)) {
-            body.append(node("strong",label),node("p","Copy disabled. " + row.health.checks[dest].message,"rp-reason"));
+        if (blocked(row,dest) || (dest === "public" && ["pending","failed","outdated","missing"].includes(row.cloud_state))) {
+            body.append(node("strong",label),node("p","Copy disabled. " + (row.health?.checks?.[dest]?.message ||
+                "Check or update this PDF before sharing it."),"rp-reason"));
             return;
         }
         const group = node("div","","rp-link");
@@ -525,22 +548,45 @@
         show("Manage Sharing", row);
         const token = active(row);
         body.append(badge(row));
+        body.append(node("h4","Permanent Cloudflare link"));
+        if (row.public_url) {
+            linkField(row,"Public Cloudflare link",row.public_url);
+            body.append(node("p","Anyone with this URL can open the PDF. It has no expiration. Removing the cloud copy stops access at this URL."));
+            if (generated(row) && row.cloud_state !== "synced") {
+                body.append(button("Verify and update PDF", () => {
+                    dialog.close();
+                    window.recipePublication.open({id:row.id},csrf,notify,{navigate:false});
+                },"cloud-upload","rp-accent"));
+            }
+        } else if (row.cloud_state === "private") {
+            body.append(node("p","This PDF is excluded from automatic publishing."));
+        } else if (row.can_publish && !blocked(row,"local")) {
+            body.append(node("p","Publish a public copy with no expiration. Anyone with the URL can view it."),
+                button("Create Public Link", () => publish(row),"cloud-upload","rp-accent"));
+        } else {
+            body.append(node("p","Permanent sharing requires a valid PDF linked to a saved recipe."));
+        }
+        if (generated(row) && !row.cloud && row.local) {
+            const excluded = row.cloud_state === "private";
+            body.append(button(excluded ? "Allow publishing" : "Keep out of cloud sync", () => guard(async () => {
+                await window.recipePublication.request({id:row.id, preference:excluded ? "manual" : "private"},csrf);
+                window.recipePublication.changed();
+                await load();
+                const current = rows.find(item => item.id === row.id);
+                if (current) manage(current);
+                else dialog.close();
+            }),"lock"));
+        }
+        body.append(node("h4","Temporary AI Pantry link"));
+        if (row.public_url) body.append(node("p","Expiration and revocation apply only to the AI Pantry link."));
         if (token) {
             linkField(row,"AI Pantry link",token.share_url);
             body.append(facts({"Created":stamp(token.created_at),"Expires":stamp(token.expires_at),
                 "Download option":token.allow_download ? "Enabled" : "Disabled"}));
         }
-        if (row.public_url) {
-            linkField(row,"Public Cloudflare link",row.public_url);
-            body.append(node("p","Public Cloudflare links do not require an AI Pantry account. AI Pantry expiration and revocation only apply to the app link."));
-        }
-        if (token || row.public_url) {
+        if (token || !row.local || blocked(row,"local") || !row.view) {
+            if (!token) body.append(node("p","A readable local copy is needed to create an AI Pantry link."));
             if (token) body.append(button("Revoke Share Link", () => revoke(row),"lock","rp-danger"));
-            footer();
-            return;
-        }
-        if (blocked(row,"local") || !row.view) {
-            body.append(node("p","Check and repair this file before creating a link."));
             footer();
             return;
         }
@@ -561,6 +607,26 @@
     }
 
     function publish(row) {
+        if (generated(row)) {
+            return guard(async () => {
+                const data = await window.recipePublication.request({id:row.id}, csrf);
+                if (!data.confirmation) throw new Error("This link changed. Refresh the library.");
+                show("Create public link?",row);
+                body.append(node("p","Publish the saved recipe on Cloudflare? Anyone with the link can view it without signing in. The link has no expiration. Future updates use the same URL. Recipe notes and unsaved changes stay private."));
+                footer(button("Upload and publish", () => guard(async () => {
+                    const message = node("p","Publishing and verifying PDF…");
+                    message.setAttribute("role","status");
+                    body.append(message);
+                    const result = await window.recipePublication.request({id:row.id,approval:data.confirmation.approval}, csrf);
+                    if (!result.ok) throw new Error("The document changed. Please try again.");
+                    window.recipePublication.changed();
+                    await load();
+                    const refreshed = rows.find(item => item.id === row.id);
+                    if (refreshed) manage(refreshed);
+                    else dialog.close();
+                }),"cloud-upload","rp-primary"));
+            });
+        }
         show("Create public link?",row);
         body.append(node("p","This uploads the PDF to Cloudflare R2. Anyone with the public URL can open it. The public URL has no automatic expiration and cannot be revoked here."));
         footer(button("Upload and publish", () => post(row,"cloudflare_upload",{},"Uploading PDF…"),"cloud-upload","rp-primary"));
@@ -1134,7 +1200,10 @@
                     } else if (update.event === "result") {
                         checking = "";
                         completed.push(update.health);
-                        if (row) row.health = update.health;
+                        if (row) {
+                            row.health = update.health;
+                            row.cloud_state = update.cloud_state;
+                        }
                         meter.value = update.done;
                         render();
                     } else if (update.event === "finish") {
@@ -1204,8 +1273,10 @@
             closeTools();
             toolsButton.focus();
         } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            const first = event.target === toolsButton ? event.key === "ArrowDown" : event.target === detect;
-            openTools(first ? scan : detect);
+            const buttons = [...toolList.querySelectorAll("button:enabled")];
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            const index = event.target === toolsButton ? (step === 1 ? -1 : 0) : buttons.indexOf(event.target);
+            openTools(buttons[(index + step + buttons.length) % buttons.length]);
         } else return;
         event.preventDefault();
         event.stopPropagation();
@@ -1222,6 +1293,73 @@
     }
     scan.onclick = () => startLibraryCheck("scan");
     detect.onclick = () => startLibraryCheck("duplicates");
+    find("[data-cloud-check]").onclick = () => {
+        closeTools();
+        const ids = rows.filter(row => row.cloud).map(row => row.id);
+        if (!ids.length) return notify("There are no cloud copies to check.");
+        run({action:"scan", ids});
+        progress.focus({preventScroll:true});
+    };
+    let syncing = false, cancelled = false;
+    for (const tool of toolList.querySelectorAll("[data-sync]")) tool.onclick = () => {
+        closeTools();
+        toolsButton.focus();
+        guard(async () => {
+            const plan = await window.recipePublication.request({plan:tool.dataset.sync}, csrf);
+            if (root.hidden) return;
+            const c = plan.counts;
+            show(tool.textContent.trim(), {title:plan.items.length + " eligible generated PDF" + (plan.items.length === 1 ? "" : "s")});
+            body.append(facts({"Missing":String(c.missing), "Outdated":String(c.outdated),
+                "Invalid":String(c.invalid), "Needs review":String(c.review), "Kept private":String(c.private),
+                "New public links":String(c.new_public)}));
+            body.append(node("p","This checks the whole library. Originals, Trash and intentionally private copies are excluded."));
+            if (!plan.items.length) {
+                body.append(node("p","Check Cloud Storage for updated results."));
+                return footer();
+            }
+            const list = node("ul","","rp-sync-list");
+            for (const item of plan.items) list.append(node("li",item.title + (item.new_public ? " · New public link" : " · Update existing link")));
+            body.append(list, node("p","Anyone with a permanent link can view the saved recipe. Links do not expire. Updates replace the PDF at the same URL."));
+            footer(button("Publish " + plan.items.length + (plan.items.length === 1 ? " PDF" : " PDFs"),
+                () => sync(plan.items),"cloud-upload","rp-primary"));
+        });
+    };
+
+    async function sync(items) {
+        if (busy || running) return;
+        dialog.close();
+        running = syncing = true;
+        cancelled = false;
+        const meter = find("progress"), title = find("[data-progress-title]"), info = find("[data-progress-info]");
+        progress.hidden = stop.hidden = meter.hidden = stop.disabled = false;
+        find("[data-dismiss]").hidden = true;
+        meter.max = items.length;
+        meter.value = 0;
+        const failures = [];
+        render();
+        progress.focus();
+        try {
+            for (const item of items) {
+                if (cancelled) break;
+                title.textContent = "Publishing " + (meter.value + 1) + " of " + items.length;
+                info.textContent = item.title;
+                try {
+                    const result = await window.recipePublication.request({id:item.id, approval:item.approval}, csrf);
+                    if (!result.ok) throw new Error("Review the document and retry.");
+                } catch (err) { failures.push(item.title + " — " + err.message); }
+                meter.value++;
+            }
+            title.textContent = cancelled ? "Sync stopped" : "Cloud sync complete";
+            info.textContent = (meter.value - failures.length) + " synced · " + failures.length + " failed · " +
+                (items.length - meter.value) + " skipped";
+            if (failures.length) info.append(node("p",failures.join(" · ")));
+        } finally {
+            meter.hidden = stop.hidden = true;
+            find("[data-dismiss]").hidden = false;
+            running = syncing = false;
+            window.recipePublication.changed();
+        }
+    }
     selectAll.onchange = () => {
         selection.clear();
         if (selectAll.checked) for (const row of candidates) selection.add(row.id);
@@ -1244,6 +1382,11 @@
     find("[data-dismiss]").onclick = () => { progress.hidden = true; };
     stop.onclick = async () => {
         stop.disabled = true;
+        if (syncing) {
+            cancelled = true;
+            find("[data-progress-info]").textContent = "Stopping after the current PDF…";
+            return;
+        }
         try {
             await requestHealth({action:"cancel",job:jobId});
             if (running) find("[data-progress-info]").textContent = "Stopping after the current document…";
@@ -1287,6 +1430,16 @@
         }
     }
 
+    function refreshPublication() {
+        if (root.hidden || running || busy || dialog.open) return;
+        pdfScroll = scroller.scrollTop;
+        load();
+    }
+    window.addEventListener("recipe-pdf-change",refreshPublication);
+    window.addEventListener("storage", event => {
+        if (event.key === "recipe-pdf-change") refreshPublication();
+    });
+
     async function open() {
         if (page.classList.contains("rp-mode") && !root.hidden && (running || results.getAttribute("aria-busy"))) return;
         if (root.hidden) lastScroll = scroller.scrollTop;
@@ -1298,6 +1451,7 @@
     }
 
     async function leave() {
+        if (syncing) cancelled = true;
         closeTools();
         hideTooltip();
         ++requestId;

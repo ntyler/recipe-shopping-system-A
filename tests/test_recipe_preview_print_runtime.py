@@ -17,7 +17,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), vm = requ
 const elements = new Map(), listeners = {}, storage = new Map();
 function element(selector) {
     if (!elements.has(selector)) elements.set(selector, {
-        dataset:{}, hidden:false, classes:new Set(), setAttribute(){}, removeAttribute(){},
+        dataset:{}, hidden:false, classes:new Set(), setAttribute(){}, removeAttribute(){}, click(){},
         toggleAttribute(name, enabled) { this[name] = Boolean(enabled); },
         classList:{toggle(){}}
     });

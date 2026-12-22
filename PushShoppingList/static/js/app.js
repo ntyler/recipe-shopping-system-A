@@ -27569,6 +27569,7 @@ function updateRecipeEditorPdfControls(recipe, options = {}) {
             button.hidden = !generatedOpenUrl;
             button.href = generatedOpenUrl || "#";
             button.dataset.recipePdfUrl = generatedOpenUrl || "";
+            button.dataset.generatedOpen = "true";
         }
     });
 
@@ -27576,6 +27577,7 @@ function updateRecipeEditorPdfControls(recipe, options = {}) {
         pdfPanelButton.hidden = !generatedOpenUrl;
         pdfPanelButton.href = generatedOpenUrl || "#";
         pdfPanelButton.dataset.recipePdfUrl = generatedOpenUrl || "";
+        pdfPanelButton.dataset.generatedOpen = "true";
     }
 
     [sourcePdfButton, sourcePdfMobileButton, headerSourcePdfAction].forEach((button) => {
@@ -46814,6 +46816,11 @@ function openRecipeEditorPdf(link, event) {
     }
 
     const url = link && (link.dataset.recipePdfUrl || link.getAttribute("href"));
+    if (window.recipePublication?.signedIn && (link?.dataset.generatedOpen ||
+        link?.closest('[data-document-logical-kind="generated"]')) && recipeEditorCurrentUrl()) {
+        window.recipePublication.open({url:recipeEditorCurrentUrl()}, "", setRecipeEditStatus);
+        return false;
+    }
 
     if (!url || url === "#") {
         setRecipeEditStatus("Recipe PDF is not ready yet.", true);

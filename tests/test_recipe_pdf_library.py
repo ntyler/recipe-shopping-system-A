@@ -131,23 +131,16 @@ def test_expired_pdf_links_are_hidden_and_can_be_replaced(library, rules_app):
     assert new.json["created"] and new.json["token"] != original["token"]
 
 
-def test_publish_keeps_existing_share_working(library, rules_app, monkeypatch):
-    # Even when recipe generation removes local copies, library links still need them.
-    monkeypatch.setattr(edit.cloudflare_r2_storage, "delete_local_pdf_after_upload", lambda: True)
-    monkeypatch.setattr(edit.cloudflare_r2_storage, "upload_pdf", lambda path, **kwargs: {
-        "ok": True, "public_url": "https://public.example.com/orzo.pdf",
-        "object_key": "recipe-pdfs/orzo.pdf", "uploaded_at": "2026-07-06T03:00:00Z",
-    })
-    monkeypatch.setattr(edit, "validate_recipe_pdf_for_cloudflare_upload", lambda *args, **kwargs: {"ok": True})
+def test_direct_upload_cannot_bypass_saved_recipe_validation(library, rules_app):
     row = next(row for row in library.get(LIBRARY).json["pdfs"] if row["title"] == "Lemon Parmesan Orzo")
     form = {"pdf_filename": row["filename"], "storage": "workspace"}
     token = library.post("/pdfs/share", json=form).json["token"]
     uploaded = library.post("/pdfs/cloudflare_upload", json=form)
-    assert uploaded.json["ok"], uploaded.json
+    assert uploaded.status_code == 409 and not uploaded.json["ok"]
     assert "pdf_path" not in uploaded.json
     assert rules_app.test_client().get("/share/pdf/" + token).data == SAMPLE + b"local"
     row = next(row for row in library.get(LIBRARY).json["pdfs"] if row["title"] == "Lemon Parmesan Orzo")
-    assert row["public_url"] == uploaded.json["pdf_public_url"]
+    assert not row["public_url"]
     assert row["link"]["token"] == token
 
 

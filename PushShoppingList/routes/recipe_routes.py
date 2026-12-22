@@ -4824,7 +4824,11 @@ def api_recipe_preview_route():
         RecipePreviewError, build_recipe_preview,
     )
     try:
-        return jsonify(build_recipe_preview(request.get_json(silent=True) or {}))
+        result = build_recipe_preview(request.get_json(silent=True) or {})
+        if current_public_user():
+            from PushShoppingList.services.user_management_service import csrf_token
+            result["pdf_publication"] = {"csrf": csrf_token()}
+        return jsonify(result)
     except RecipePreviewError as exc:
         return jsonify({"ok": False, "error": str(exc), **exc.details}), exc.status
 
@@ -5023,7 +5027,7 @@ def recipe_pdf_link_route():
         }), 400
 
     kind = normalize_pdf_kind(request.args.get("kind") or request.args.get("pdf_kind") or "")
-    result = ensure_recipe_pdf_cloudflare_link(url, allow_local_fallback=False, pdf_kind=kind)
+    result = ensure_recipe_pdf_cloudflare_link(url, allow_local_fallback=False, pdf_kind=kind, publish_generated=False)
     public_url = str(result.get("public_url") or result.get("pdf_public_url") or "").strip()
     success = bool(result.get("success") and public_url)
     status = 200 if success else 400
@@ -5113,7 +5117,7 @@ def recipe_archive_pdf_route():
             return redirect(recipe["source_cloudflare_pdf_url"])
         abort(404)
 
-    result = ensure_recipe_pdf_cloudflare_link(url, allow_local_fallback=True, pdf_kind=kind)
+    result = ensure_recipe_pdf_cloudflare_link(url, allow_local_fallback=True, pdf_kind=kind, publish_generated=False)
     public_url = str(result.get("public_url") or result.get("pdf_public_url") or "").strip()
 
     if result.get("success") and public_url:

@@ -541,6 +541,25 @@ def prepare_recipe_preview_pdf_document(driver, view, options, renderer_source):
 
 def create_recipe_preview_pdf(payload):
     response, resolved = prepare_recipe_preview(payload)
+    return _render_pdf(text(payload.get("original_url") or payload.get("url")), response, resolved)
+
+
+def render_saved_recipe_pdf(url, saved, destination):
+    """Use the print layout at normal scale, without any private preview state."""
+    recipe = deepcopy(saved)
+    for field in ("recipe_notes", "recipe_note_sections", "source_notes", "rating", "favorite"):
+        recipe.pop(field, None)
+    recipe.setdefault("recipe_title", recipe.get("title") or recipe.get("name"))
+    recipe["display_name"] = recipe["recipe_title"]
+    options = {"print_notes": False, "show_favorites_rating": False, "scale": 1}
+    response, resolved = project_recipe_preview({"options": options}, url, recipe, recipe)
+    # Never request arbitrary remote assets during unattended publication.
+    response["recipe"]["image_url"] = ""
+    content, _ = _render_pdf(url, response, resolved)
+    destination.write_bytes(content.getvalue())
+
+
+def _render_pdf(url, response, resolved):
     view = deepcopy(response["recipe"])
     # Keep the live projection's URL preference. A saved local cover uses an
     # authenticated route there, so embed only that same file for this renderer.
@@ -556,7 +575,7 @@ def create_recipe_preview_pdf(payload):
     with TemporaryDirectory(prefix="ai-pantry-preview-") as directory:
         path = Path(directory) / "recipe-preview.pdf"
         recipe_extract_service.write_recipe_page_pdf(
-            text(payload.get("original_url") or payload.get("url")), html, None, path,
+            url, html, None, path,
             expected_recipe=resolved, expected_title=view["title"],
             prepare_document=lambda driver: prepare_recipe_preview_pdf_document(driver, view, options, renderer_source),
             preserve_source_styles=True,

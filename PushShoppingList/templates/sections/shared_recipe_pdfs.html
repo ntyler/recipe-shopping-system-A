@@ -17,6 +17,9 @@
             <div id="rpToolList" role="group" aria-label="Library tools" hidden>
                 <button type="button" data-scan>{{ shell.svg_icon("shield-check") }} Check All PDFs</button>
                 <button type="button" data-duplicates title="Check the whole library. Originals and generated recipes are compared separately.">{{ shell.svg_icon("image-copy") }} Find Duplicates</button>
+                <button type="button" data-cloud-check>{{ shell.svg_icon("shield-check") }} Check Cloud Storage</button>
+                <button type="button" data-sync="missing">{{ shell.svg_icon("cloud-upload") }} Sync Missing PDFs</button>
+                <button type="button" data-sync="outdated">{{ shell.svg_icon("cloud-upload") }} Update Outdated PDFs</button>
             </div>
         </div>
         <button type="button" data-filters aria-controls="rpFilters" aria-expanded="false">{{ shell.svg_icon("filter") }} Filters <span hidden></span></button>
@@ -36,6 +39,14 @@
             <option value="">All locations</option>
             <option value="local">Local only</option><option value="cloud">Cloudflare only</option>
             <option value="both">Local and Cloudflare</option><option value="missing">Missing storage</option>
+        </select></label>
+        <label>Cloud storage<select data-cloud-state>
+            <option value="">All cloud states</option>
+            <option value="synced">Synced</option><option value="local">Local only</option>
+            <option value="missing">Missing in cloud</option><option value="outdated">Outdated</option>
+            <option value="pending">Sync pending</option><option value="failed">Sync failed</option>
+            <option value="private">Kept private</option><option value="review">Review version</option>
+            <option value="unchecked">Not checked</option>
         </select></label>
         <label>Link type<select data-kind>
             <option value="">All links</option><option value="link">App link</option>

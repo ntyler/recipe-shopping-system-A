@@ -108,6 +108,13 @@ def cloud_bytes(pdf, remote):
 def without_asset(record, kind, *, remove_local, remove_cloud):
     result = dict(record)
     generated = kind == health.GENERATED
+    if generated and isinstance(result.get("pdf_generation"), dict):
+        generation = dict(result["pdf_generation"])
+        if remove_local:
+            generation.pop("generated_pdf_path", None)
+        if remove_cloud:
+            generation.pop("generated_cloudflare_pdf_path", None)
+        result["pdf_generation"] = generation
     prefix = edit.pdf_metadata_field_prefix(kind)
     names = [prefix + "_path", "generated_pdf_path" if generated else "source_pdf_path"]
     if not generated:
@@ -314,6 +321,8 @@ def save_after_cloud_deletion(pdf, path, *, local):
     if (current["object_key"], current["public_url"]) != (pdf["r2_object_key"], pdf["r2_public_url"]):
         raise Conflict("The recipe's Cloudflare destination changed.")
     updated = without_asset(saved, kind, remove_local=not local, remove_cloud=True)
+    if kind == health.GENERATED:
+        updated["generated_pdf_private"] = True
     if local:
         short = "generated" if kind == health.GENERATED else "source"
         updated[short + "_pdf_path"] = str(path)
@@ -411,8 +420,12 @@ def apply(user, state, action, key, pdf, token):
         latest = health.recipe(pdf)
         if not latest:
             raise Conflict("Recipe metadata changed. Check storage and retry.")
-        edit.save_recipe_output(pdf["recipe_url"], without_asset(
-            latest, health.kind(pdf), remove_local=disk, remove_cloud=cloud))
+        updated = without_asset(latest, health.kind(pdf), remove_local=disk, remove_cloud=cloud)
+        if health.kind(pdf) == health.GENERATED and cloud:
+            updated["generated_pdf_private"] = True
+            if action == "delete":
+                updated["generated_pdf_detached"] = True
+        edit.save_recipe_output(pdf["recipe_url"], updated)
     if action == "delete":
         trash.finish(user, state, key, action)
     else:
