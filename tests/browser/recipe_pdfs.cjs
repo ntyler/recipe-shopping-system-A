@@ -54,9 +54,22 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         assert.equal(await root.locator("[data-state=shared] span").textContent(),"3");
         assert.equal(await root.locator(".rp-order select").inputValue(),"new");
         const broken = root.getByRole("button",{name:/^Broken Links/});
+        const checkWarnings = async () => {
+            const warning = cards.filter({hasText:"Summer Garden Salad"});
+            const red = await root.locator("[data-empty-trash]").evaluate(el => getComputedStyle(el).color);
+            const colors = await warning.evaluate(el => [
+                getComputedStyle(el).borderLeftColor,
+                ...[".rp-file","p.rp-link-warning",".rp-condition"].map(selector => getComputedStyle(el.querySelector(selector)).color)
+            ]);
+            assert.deepEqual(colors,[red,red,red,red]);
+            assert.equal(await broken.evaluate(el => getComputedStyle(el).color),red);
+        };
         assert.equal(await broken.locator("span").textContent(),"1");
+        await checkWarnings();
+        assert.equal(await orzo.locator(".rp-link-warning").count(),0);
         await broken.click();
         assert.equal(await cards.count(),1);
+        await checkWarnings();
         assert.match(await cards.innerText(),/Legacy PDF folder · summer_garden_salad\.pdf/);
         assert.equal(await cards.getByRole("link",{name:"View Recipe"}).count(),0);
         assert.ok(await cards.getByRole("link",{name:"Open PDF"}).isVisible());
@@ -66,6 +79,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await action("Done");
         await root.locator("input[type=search]").fill("orzo");
         assert.equal(await broken.locator("span").textContent(),"0");
+        assert.equal(await broken.evaluate(el => el.classList.contains("rp-has-broken-links")),false);
         assert.equal(await cards.count(),0);
         await root.getByText("No matching PDFs found.").waitFor();
         await root.locator("input[type=search]").fill("summer_garden");
@@ -92,6 +106,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await root.locator("[data-clear]").click();
         await page.evaluate(() => window.aiPantryTheme.setPreference("light"));
         await shot("light");
+        await checkWarnings();
         await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
         for (const width of [1920,1100,1024,768,320,390]) {
             await page.setViewportSize({width,height:900});

@@ -40,6 +40,9 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await action("Check All PDFs",root);
         await root.getByText("PDF health check complete").waitFor();
         assert.equal(await root.locator("[data-state=attention] span").textContent(),"2");
+        assert.equal(await orzo.locator(".rp-link-warning").count(),0);
+        assert.equal(await orzo.evaluate(el => getComputedStyle(el).borderLeftColor),
+            await orzo.locator(".rp-reason").evaluate(el => getComputedStyle(el).color));
         assert.equal(await orzo.locator("a,button").filter({hasText:/Copy Link|Open PDF/}).count(),0);
         await shot("desktop");
         await action("Invalid content",orzo);

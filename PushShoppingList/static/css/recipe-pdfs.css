@@ -170,6 +170,10 @@
     & [data-scan] { color: var(--accent); border-color: var(--app-primary); }
     & .rp-choices [data-last-scan] { margin-left: auto; color: var(--quiet); font-weight: 450; background: transparent; }
     & .rp-choices [data-state=attention][aria-pressed=true] { color: var(--app-warning); background: var(--app-warning-soft); }
+    & .rp-choices button.rp-has-broken-links { color: var(--app-danger); }
+    & .rp-choices .rp-has-broken-links:is(:hover,[aria-pressed=true]),
+    & .rp-choices .rp-has-broken-links span { background: var(--app-danger-soft); }
+    & .rp-choices .rp-has-broken-links[aria-pressed=true] span { background: var(--surface); }
     & .rp-states, & .rp-progress, & .rp-selection, & .rp-selection label {
         display: flex; align-items: center; gap: 10px;
     }
@@ -191,6 +195,11 @@
     & :is(.rp-condition,.rp-result)[data-health=healthy] { color: var(--accent); }
     & .rp-problem { border-left: 3px solid var(--app-warning); }
     & .rp-problem .rp-condition, & .rp-reason, & .rp-result[data-health]:not([data-health=healthy]) { color: var(--app-warning); }
+    & .rp-unlinked { border-left: 3px solid var(--app-danger); }
+    & .rp-unlinked .rp-link-warning:not([data-health=checking]) { color: var(--app-danger); }
+    & .rp-unlinked .rp-file:not(.rp-select) {
+        color: var(--app-danger); border-color: currentColor; background: var(--app-danger-soft);
+    }
     & .rp-file.rp-select { display: grid; width: 51px; height: 62px; background: transparent; border: none; }
     & .rp-result, & .rp-body details {
         width: 100%; padding: 12px; background: var(--soft); border: var(--line); border-radius: 10px;

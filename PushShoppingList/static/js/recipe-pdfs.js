@@ -166,6 +166,11 @@
         const metadata = [!showType && docLabel(row), row.site, stamp(row.modified), size(row.size)].filter(Boolean);
         main.append(node("h3",showType ? docLabel(row) : row.title), node("p",metadata.join(" · ")));
         if (state === "unlinked") main.append(node("p",storageLabel(row) + " · " + row.filename));
+        const unlinked = !row.removed && missingRecipeLink(row);
+        if (unlinked) {
+            item.classList.add("rp-unlinked");
+            main.append(node("p","This PDF has no link to a saved recipe.","rp-link-warning"));
+        }
         if (attention(row)) {
             item.classList.add("rp-problem");
             main.append(node("p",row.health.message,"rp-reason"));
@@ -227,10 +232,13 @@
         }
         const states = node("div","","rp-states");
         const statusKey = checking === row.id ? "checking" : health(row);
-        const indicator = button(labels[statusKey],() => healthDetails(row),
-            statusKey === "healthy" ? "shield-check" : statusKey === "unchecked" ? "clock" : null,"rp-condition");
+        const linkWarning = unlinked && (statusKey === "healthy" || statusKey === "unchecked");
+        const healthIcon = statusKey === "healthy" ? "shield-check" : statusKey === "unchecked" ? "clock" : null;
+        const indicator = button(linkWarning ? "Broken link" : labels[statusKey],() => healthDetails(row),
+            linkWarning ? null : healthIcon,"rp-condition");
+        if (linkWarning) indicator.classList.add("rp-link-warning");
         indicator.dataset.health = statusKey;
-        indicator.title = "View validation details for " + row.title;
+        indicator.title = "View validation details for " + row.title + " · " + labels[statusKey];
         states.append(indicator,badge(row));
         const more = button("", () => options(row),"more","rp-more");
         more.setAttribute("aria-label","Actions for " + row.title);
@@ -302,8 +310,10 @@
                 tab.title = "Group PDFs by recipe · " + count + (count === 1 ? " recipe" : " recipes");
                 continue;
             }
-            tab.querySelector("span").textContent = tab.dataset.state === "trash" ? removed.length :
+            const count = tab.dataset.state === "trash" ? removed.length :
                 matching.filter(row => inState(row,tab.dataset.state)).length;
+            tab.querySelector("span").textContent = count;
+            if (tab.dataset.state === "unlinked") tab.classList.toggle("rp-has-broken-links",count > 0);
         }
         const visible = (trashMode ? removed : matching.filter(row => inState(row,state))).sort(compare);
         updateCandidates(visible);
@@ -896,6 +906,7 @@
         const report = row.health || {};
         const checks = report.checks || {};
         body.append(facts({
+            "Recipe link":missingRecipeLink(row) && "No linked recipe",
             "Document":docLabel(row), "Health":labels[health(row)], "File size":size(row.size),
             "Last checked":stamp(report.checked) || "Not checked", "Last healthy":stamp(report.last_success),
             "Last repair":report.repair && stamp(report.repair.at) + " · " + report.repair.outcome,
