@@ -77,8 +77,8 @@ module.exports = async function ticketWorkflow({page, feedback, verify, snap, te
             await verify();
             const log = mine.locator(".desk-log");
             const geometry = await log.evaluate(el => {
-                const left = el.querySelector("[data-role=user]").getBoundingClientRect();
-                const right = el.querySelector("[data-role=support]").getBoundingClientRect();
+                const left = el.querySelector("[data-role=support]").getBoundingClientRect();
+                const right = el.querySelector("[data-role=user]").getBoundingClientRect();
                 return [el.scrollWidth - el.clientWidth, left.left, right.left, left.right, right.right];
             });
             assert.ok(geometry[0] <= 1,"thread overflow at "+width);
@@ -90,8 +90,8 @@ module.exports = async function ticketWorkflow({page, feedback, verify, snap, te
                     if (rail.content === "none" || branch.content === "none") return null;
                     const box = row.getBoundingClientRect();
                     const center = box.left + parseFloat(rail.left) + parseFloat(rail.width) / 2;
-                    const length = parseFloat(branch.width);
-                    const end = row.dataset.role === "user" ? box.right + length : box.left - length;
+                    const start = box.left + parseFloat(branch.left);
+                    const end = row.dataset.role === "user" ? start : start + parseFloat(branch.width);
                     return {center, end};
                 }));
                 if (width <= 430) assert.ok(links.every(link => !link), "mobile keeps full-width conversation");

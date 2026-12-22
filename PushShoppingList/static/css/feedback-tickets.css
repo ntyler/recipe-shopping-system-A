@@ -197,12 +197,12 @@
     gap: var(--message-gap);
 }
 #settingsFeedbackPanel .desk-message { max-width: 76%; align-self: flex-start; flex: none; min-width: 0; scroll-margin: 12px; }
-#settingsFeedbackPanel .desk-message[data-role=support] { align-self: flex-end; }
+#settingsFeedbackPanel .desk-message[data-role=user] { align-self: flex-end; }
 #settingsFeedbackPanel .desk-message:focus-visible { outline: 2px solid var(--app-focus); outline-offset: 2px; }
 #settingsFeedbackPanel .desk-author { font-size: 14px; margin-bottom: 7px; }
 #settingsFeedbackPanel .desk-avatar { width: 28px; height: 28px; border-radius: 50%; font-size: 14px; font-weight: 700; }
 #settingsFeedbackPanel [data-role=user] .desk-avatar { color: var(--app-text); background: var(--app-border); }
-#settingsFeedbackPanel [data-role=support] .desk-author { justify-content: flex-end; }
+#settingsFeedbackPanel [data-role=user] .desk-author { justify-content: flex-end; }
 #settingsFeedbackPanel .desk-role { padding: 2px 7px; }
 #settingsFeedbackPanel .desk-author time { font-size: 12px; }
 #settingsFeedbackPanel .desk-bubble {
@@ -215,7 +215,8 @@
     font-size: 15px;
     line-height: 1.55;
 }
-#settingsFeedbackPanel [data-role=support] .desk-bubble { background: var(--app-primary-soft); border-radius: 14px 3px 14px 14px; }
+#settingsFeedbackPanel [data-role=user] .desk-bubble { border-radius: 14px 3px 14px 14px; }
+#settingsFeedbackPanel [data-role=support] .desk-bubble { background: var(--app-primary-soft); }
 #settingsFeedbackPanel .desk-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 #settingsFeedbackPanel .desk-bubble > strong, #settingsFeedbackPanel [data-compose=note] > strong {
     display: flex; gap: 6px; align-items: center; font-size: 14px;
@@ -231,7 +232,7 @@
 @container ticket-thread (min-width: 540px) {
     #settingsFeedbackPanel .desk-message:not(:only-child) {
         --branch: clamp(24px, 5cqi, 56px);
-        --axis: calc(100% + var(--branch));
+        --axis: calc(-1 * var(--branch));
         --pin: 25px;
         --marker: var(--app-focus);
         position: relative;
@@ -242,7 +243,7 @@
     }
     html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-role=user] { --marker: var(--app-muted); }
     #settingsFeedbackPanel .desk-message[data-role=support] {
-        --axis: calc(-1 * var(--branch));
+        --axis: calc(100% + var(--branch));
         --marker: var(--app-primary);
     }
     #settingsFeedbackPanel .desk-message[data-kind=note] { --marker: var(--desk-amber); }
@@ -281,7 +282,7 @@
         height: 2px;
         background: color-mix(in srgb, var(--marker) 55%, var(--app-border-strong));
     }
-    #settingsFeedbackPanel [data-role=support] .desk-bubble::before { left: auto; right: 100%; }
+    #settingsFeedbackPanel [data-role=user] .desk-bubble::before { left: auto; right: 100%; }
 }
 #settingsFeedbackPanel .desk-ended { justify-content: space-between; background: var(--app-surface-soft); border-radius: 8px; padding: 12px; }
 #settingsFeedbackPanel .desk-modes { padding: 6px 0; border-top: var(--desk-line); border-bottom: 0; margin-top: 10px; }
@@ -340,7 +341,7 @@
     #settingsFeedbackPanel .desk-heading .desk-tags { margin-left: 0; }
     #settingsWorkspaceSection #settingsFeedbackPanel .desk-heading h4 { font-size: 20px; }
     #settingsFeedbackPanel .desk-author time { flex-basis: 100%; }
-    #settingsFeedbackPanel [data-role=support] .desk-author time { text-align: right; }
+    #settingsFeedbackPanel [data-role=user] .desk-author time { text-align: right; }
     #settingsFeedbackPanel .desk-bubble { padding: 10px; }
     #settingsFeedbackPanel .desk-log { max-height: max(300px,44dvh); --message-gap: 16px; }
     #settingsFeedbackPanel .desk-message { max-width: 94%; }
