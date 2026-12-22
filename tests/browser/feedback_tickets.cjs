@@ -68,6 +68,7 @@ module.exports = async function ticketWorkflow({page, feedback, verify, snap, te
     await top();
     await verify();
     await snap("ticket-dark");
+    await snap("ticket-timeline", mine.locator(".desk-log"));
 
     for (const width of [1920,1440,1024,768,430,390,375,320]) {
         await size(width);
@@ -82,6 +83,23 @@ module.exports = async function ticketWorkflow({page, feedback, verify, snap, te
             });
             assert.ok(geometry[0] <= 1,"thread overflow at "+width);
             assert.ok(geometry[1] < geometry[2] && geometry[3] < geometry[4],"message alignment at "+width);
+            if (width === 1920 || width <= 430) {
+                const links = await log.locator(".desk-message").evaluateAll(messages => messages.map(row => {
+                    const rail = getComputedStyle(row, "::before");
+                    const branch = getComputedStyle(row.querySelector(".desk-bubble"), "::before");
+                    if (rail.content === "none" || branch.content === "none") return null;
+                    const box = row.getBoundingClientRect();
+                    const center = box.left + parseFloat(rail.left) + parseFloat(rail.width) / 2;
+                    const length = parseFloat(branch.width);
+                    const end = row.dataset.role === "user" ? box.right + length : box.left - length;
+                    return {center, end};
+                }));
+                if (width <= 430) assert.ok(links.every(link => !link), "mobile keeps full-width conversation");
+                else for (const link of links) {
+                    assert.ok(link && Math.abs(link.center - links[0].center) < 1, "one shared timeline");
+                    assert.ok(Math.abs(link.end - link.center) < 1, "branch reaches the timeline");
+                }
+            }
             if (width === 1920 && theme === "light") await snap("ticket-light");
             if (width <= 430) {
                 assert.ok(!(await mine.locator(".desk-details").evaluate(el => el.open)));

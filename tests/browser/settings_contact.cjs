@@ -90,10 +90,10 @@ const base = process.argv[2];
         await nav(key).click();
         await verify(key === "notifications" ? notifications : feedback);
     };
-    const snap = async name => {
+    const snap = async (name, target = page) => {
         if (!screens) return;
         await page.mouse.move(1,1);
-        await page.screenshot({path: screens+"/settings-"+name+".png", animations:"disabled"});
+        await target.screenshot({path: screens+"/settings-"+name+".png", animations:"disabled"});
     };
     try {
         await account("user-a");

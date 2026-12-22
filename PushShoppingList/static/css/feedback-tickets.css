@@ -185,6 +185,8 @@
 #settingsFeedbackPanel .desk-manage :is(select,textarea) { width: 100%; min-width: 0; font-size: 14px; }
 #settingsFeedbackPanel .desk-main { min-width: 0; }
 #settingsFeedbackPanel .desk-log {
+    container: ticket-thread / inline-size;
+    --message-gap: 22px;
     position: relative;
     max-height: clamp(320px, 49dvh, 740px);
     overflow-y: auto;
@@ -192,7 +194,7 @@
     scrollbar-width: thin;
     display: flex;
     flex-direction: column;
-    gap: 22px;
+    gap: var(--message-gap);
 }
 #settingsFeedbackPanel .desk-message { max-width: 76%; align-self: flex-start; flex: none; min-width: 0; scroll-margin: 12px; }
 #settingsFeedbackPanel .desk-message[data-role=support] { align-self: flex-end; }
@@ -225,6 +227,62 @@
 #settingsFeedbackPanel .desk-divider { display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 13px; color: var(--app-muted); text-align: center; }
 #settingsFeedbackPanel .desk-divider::before, #settingsFeedbackPanel .desk-divider::after { content:""; height: 1px; background: var(--app-border); flex: 1; }
 #settingsFeedbackPanel .desk-new { color: var(--app-primary-hover); font-weight: 650; }
+/* Size the timeline to the conversation, independent of the Settings and ticket sidebars. */
+@container ticket-thread (min-width: 540px) {
+    #settingsFeedbackPanel .desk-message:not(:only-child) {
+        --branch: clamp(24px, 5cqi, 56px);
+        --axis: calc(100% + var(--branch));
+        --pin: 25px;
+        --marker: var(--app-focus);
+        position: relative;
+        width: calc(50% - var(--branch));
+        display: grid;
+        grid-template: auto auto / minmax(0, 1fr);
+        overflow-wrap: anywhere;
+    }
+    html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-role=user] { --marker: var(--app-muted); }
+    #settingsFeedbackPanel .desk-message[data-role=support] {
+        --axis: calc(-1 * var(--branch));
+        --marker: var(--app-primary);
+    }
+    #settingsFeedbackPanel .desk-message[data-kind=note] { --marker: var(--desk-amber); }
+    #settingsFeedbackPanel .desk-message:not(:only-child)::before,
+    #settingsFeedbackPanel .desk-message:not(:only-child)::after,
+    #settingsFeedbackPanel .desk-message:not(:only-child) .desk-bubble::before {
+        content: "";
+        position: absolute;
+        pointer-events: none;
+    }
+    /* Each row covers half the gap above and below. Status labels interrupt the line. */
+    #settingsFeedbackPanel .desk-message::before {
+        left: calc(var(--axis) - 1px);
+        width: 2px;
+        inset-block: calc(var(--message-gap) / -2);
+        background: color-mix(in srgb, var(--app-border-strong) 60%, var(--app-muted));
+    }
+    /* Grid line 2 follows the author, even when the timestamp wraps. */
+    #settingsFeedbackPanel .desk-message:first-child::before { grid-row-start: 2; top: var(--pin); }
+    #settingsFeedbackPanel .desk-message:last-child::before { grid-row-end: 2; bottom: calc(-1 * var(--pin)); }
+    #settingsFeedbackPanel .desk-message::after {
+        grid-row: 2;
+        left: calc(var(--axis) - 5px);
+        top: calc(var(--pin) - 5px);
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--marker);
+        box-shadow: 0 0 0 3px var(--app-surface);
+    }
+    #settingsFeedbackPanel .desk-bubble { position: relative; }
+    #settingsFeedbackPanel .desk-bubble::before {
+        top: calc(var(--pin) - 1px);
+        left: 100%;
+        width: var(--branch);
+        height: 2px;
+        background: color-mix(in srgb, var(--marker) 55%, var(--app-border-strong));
+    }
+    #settingsFeedbackPanel [data-role=support] .desk-bubble::before { left: auto; right: 100%; }
+}
 #settingsFeedbackPanel .desk-ended { justify-content: space-between; background: var(--app-surface-soft); border-radius: 8px; padding: 12px; }
 #settingsFeedbackPanel .desk-modes { padding: 6px 0; border-top: var(--desk-line); border-bottom: 0; margin-top: 10px; }
 #settingsWorkspaceSection #settingsFeedbackPanel .desk-modes [data-mode=note][aria-pressed=true] { color: var(--desk-amber); background: var(--app-warning-soft); }
@@ -284,7 +342,7 @@
     #settingsFeedbackPanel .desk-author time { flex-basis: 100%; }
     #settingsFeedbackPanel [data-role=support] .desk-author time { text-align: right; }
     #settingsFeedbackPanel .desk-bubble { padding: 10px; }
-    #settingsFeedbackPanel .desk-log { max-height: max(300px,44dvh); gap: 16px; }
+    #settingsFeedbackPanel .desk-log { max-height: max(300px,44dvh); --message-gap: 16px; }
     #settingsFeedbackPanel .desk-message { max-width: 94%; }
     #settingsFeedbackPanel .desk-tools .desk-primary { flex-grow: 1; }
     #settingsFeedbackPanel .desk-bubble .feedback-file:has(a[target]) { gap: 3px; }
