@@ -18,10 +18,20 @@ module.exports = async function ticketWorkflow({page, feedback, verify, snap, te
     assert.equal(await queue.locator(".desk-row:visible").count(), 2);
     await queue.locator("[data-filter=search]").fill("cooking time");
     assert.equal(await queue.locator(".desk-row:visible").count(), 1);
+    await queue.locator("[data-filter-toggle]").click();
     await queue.locator("[data-filter=status]").selectOption("Resolved");
     await queue.getByText("No tickets match these filters.").waitFor();
     await queue.locator("[data-reset]").click();
-    await row.click();
+    await queue.locator("[data-filter-toggle]").click();
+    await queue.locator("[data-scope=closed]").click();
+    assert.equal(await queue.locator(".desk-row:visible").count(), 0);
+    await queue.locator("[data-scope=open]").click();
+    await row.locator(".desk-preview summary").click();
+    assert.ok(await row.getByText(/30-minute filter would help/).isVisible());
+    assert.ok(await queue.isVisible());
+    assert.equal(await queue.locator(".desk-file-count").innerText(), "8");
+    await snap("expanded-ticket");
+    await row.locator("[data-view-ticket]").click();
     await staff.waitFor();
     const manage = staff.locator("[data-manage]");
     await manage.locator("[name=assigned_to]").selectOption("user-a");
@@ -69,6 +79,13 @@ module.exports = async function ticketWorkflow({page, feedback, verify, snap, te
     await verify();
     await snap("ticket-dark");
     await snap("ticket-timeline", mine.locator(".desk-log"));
+    assert.equal(await mine.locator(".desk-workflow [aria-current=step] strong").innerText(),"Awaiting Support");
+    assert.equal(await mine.locator(".desk-avatar").first().innerText(), "UA");
+    await mine.locator("[data-order]").click();
+    assert.match(await mine.locator(".desk-message").first().innerText(),/Yes, please/);
+    await snap("newest-ticket");
+    await mine.locator("[data-order]").click();
+    assert.match(await mine.locator(".desk-message").first().innerText(),/30-minute filter/);
 
     for (const width of [1920,1440,1024,768,430,390,375,320]) {
         await size(width);
@@ -120,6 +137,7 @@ module.exports = async function ticketWorkflow({page, feedback, verify, snap, te
     await manage.locator("[type=submit]").click();
     await staff.locator("[data-kind=resolution]").waitFor();
     await tab("mine").click();
+    await feedback.locator("[data-desk-list=mine] [data-scope=closed]").click();
     await feedback.locator('[data-desk-list=mine] [data-ticket="FB-1001"]').click();
     await mine.locator("[data-kind=resolution]").waitFor();
     await top();

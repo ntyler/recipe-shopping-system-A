@@ -31,19 +31,21 @@
             <span class="desk-priority" data-priority="{{ feedback.priority }}">{{ feedback.priority }} priority</span>
         </span>
         <h4 tabindex="-1">{{ feedback.subject }}</h4>
-        <div class="desk-sub">{{ feedback.feedback_type }} · Submitted by {{ feedback.requester }}<span class="desk-extra"> · Created {{ feedback.display_created_at }}{% if feedback.assigned_name %} · Assigned to {{ feedback.assigned_name }}{% endif %}</span> · Updated {{ feedback.display_updated_at }}</div>
+        <div class="desk-sub">{{ feedback.feedback_type }} · Submitted by {{ feedback.requester }}</div>
     </header>
     <div class="desk-layout">
         <details class="desk-details">
             <summary>Ticket details {{ svg_icon("chevron-down") }}</summary>
+            <div class="desk-assignee">
+                {{ svg_icon("shield-check") }}
+                <div><small>Assigned to</small><strong>{{ feedback.assigned_name or 'Unassigned' }}</strong></div>
+            </div>
             <dl>
                 <dt>Ticket ID</dt><dd>{{ feedback.display_feedback_id }}</dd>
-                <dt>Category</dt><dd>{{ feedback.feedback_type }}</dd>
                 <dt>Submitted by</dt><dd>{{ feedback.requester }}{% if staff and feedback.user.email != feedback.requester %}<br>{{ feedback.user.email }}{% endif %}</dd>
                 {% if not staff %}
                 <dt>Status</dt><dd>{{ feedback.status }}</dd>
                 <dt>Priority</dt><dd>{{ feedback.priority }}</dd>
-                <dt>Assigned to</dt><dd>{{ feedback.assigned_name or 'Unassigned' }}</dd>
                 {% endif %}
                 <dt>Created</dt><dd>{{ feedback.display_created_at }}</dd>
                 <dt>Updated</dt><dd>{{ feedback.display_updated_at }}</dd>
@@ -59,6 +61,18 @@
                     {% endfor %}
                 {% endfor %}
             </details>
+            <details class="desk-fold desk-workflow" open>
+                <summary>Workflow</summary>
+                <ol>
+                    {% for step in feedback.workflow %}
+                    <li {% if loop.last %}aria-current="step"{% endif %}>
+                        <strong>{{ step.status }}</strong>
+                        {% if loop.last %}<span>Current</span>{% endif %}
+                        {% if step.date %}<small>{{ step.date }}</small>{% endif %}
+                    </li>
+                    {% endfor %}
+                </ol>
+            </details>
             <details class="desk-fold">
                 <summary>Activity history</summary>
                 {% for event in feedback.timeline | reverse %}
@@ -68,6 +82,10 @@
             <a class="desk-email" href="mailto:{{ feedback.support_public_email }}">{{ feedback.support_public_email }}</a>
         </details>
         <div class="desk-main">
+            <div class="desk-conversation-head">
+                <strong>Conversation</strong>
+                <button type="button" data-order aria-label="Show newest messages first">{{ svg_icon("sort") }} <span>Oldest first</span></button>
+            </div>
             <div class="desk-log" role="region" tabindex="0" aria-label="Conversation">
                 {% for msg in feedback.messages %}
                     {% if msg.unread %}<div class="desk-divider desk-new" data-unread>New updates</div>{% endif %}
@@ -76,12 +94,13 @@
                     {% else %}
                     <section class="desk-message" data-role="{{ msg.role }}" data-kind="{{ msg.kind }}" data-message="{{ msg.id }}" tabindex="-1">
                         <div class="desk-author">
-                            <span class="desk-avatar">{{ svg_icon("shield-check") if msg.role == 'support' else msg.name[:1] | upper }}</span>
+                            <span class="desk-avatar" aria-hidden="true">{{ msg.initials }}</span>
                             <strong>{{ msg.name }}</strong>
                             <span class="desk-role">{{ 'Support Team' if msg.role == 'support' else 'Customer' }}</span>
                             <time datetime="{{ msg.when }}">{{ msg.date }}</time>
                         </div>
                         <div class="desk-bubble">
+                            {% if msg.id == 'initial' %}<small class="desk-opened">Ticket opened</small>{% endif %}
                             {% if msg.kind == 'note' %}<strong>{{ svg_icon("lock") }} Internal note · Admins only</strong>{% endif %}
                             {% if msg.kind == 'resolution' %}<strong>{{ svg_icon("check") }} Resolution</strong>{% endif %}
                             {% if msg.body %}<div class="desk-text">{{ msg.body }}</div>{% endif %}

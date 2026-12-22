@@ -386,8 +386,15 @@ def ticket_summary(item, current_user, include_user=False):
         unread = [n["created_at"] for n in notifications if not n["read_at"]]
         cursor = notifications[-1]["notification_id"] if notifications else ""
     status = clean_status(item["status"])
+    file_count = len(item["attachments"]) + len(item["admin_attachments"]) + sum(
+        len(comment["attachments"]) for comment in item["comments"]
+        if staff or comment["visibility"] == "public"
+    )
+    description = item["description"]
     return {
         "feedback_id": item["feedback_id"],
+        "preview": description[:480].rstrip() + ("…" if len(description) > 480 else ""),
+        "file_count": file_count,
         "display_feedback_id": display_feedback_id(item["feedback_id"]),
         "subject": item["subject"],
         "feedback_type": item["feedback_type"],
@@ -408,20 +415,30 @@ def ticket_summary(item, current_user, include_user=False):
     }
 
 
+def message_initials(name):
+    # Use only the display name already safe for this viewer.
+    parts = re.findall(r"[^\W_]+", name.partition("@")[0], re.UNICODE)
+    if not parts:
+        return "?"
+    return (parts[0][0] + (parts[-1][0] if len(parts) > 1 else "")).upper()[:2]
+
+
 def feedback_view(item, current_user=None, include_user=False):
     """Build a role-specific presentation without exposing storage or private note fields."""
     view = ticket_summary(item, current_user, include_user)
     staff = view["staff"]
     timeline = []
+    workflow = [{"status": "Submitted", "date": view["display_created_at"]}]
     messages = []
     comments = []
     initial = display_attachments(item["attachments"])
     legacy_files = display_attachments(item["admin_attachments"], support=True)
 
     def message(key, role, when, body, files, kind="reply", name=""):
+        name = name or ("AI Pantry Support" if role == "support" else view["requester"])
         messages.append({
             "id": key, "role": role, "when": when, "body": body, "files": files, "kind": kind,
-            "name": name or ("AI Pantry Support" if role == "support" else view["requester"]),
+            "name": name, "initials": message_initials(name),
             "date": format_display_datetime(when),
         })
 
@@ -433,6 +450,8 @@ def feedback_view(item, current_user=None, include_user=False):
             "event": event, "display_date": format_display_datetime(entry["timestamp"]),
             "display_actor": timeline_actor_for_view(entry, True) if staff or entry["actorType"] != "support" else SUPPORT_EMAIL,
         })
+        if event in FEEDBACK_STATUSES and event != workflow[-1]["status"]:
+            workflow.append({"status": event, "date": timeline[-1]["display_date"]})
         # A reply already shows whose turn it is. Retain automatic changes
         # in the audit history without inserting a second line per reply.
         if event in {"Awaiting Support", "Awaiting Customer"} and entry["timestamp"] in automatic:
@@ -477,8 +496,11 @@ def feedback_view(item, current_user=None, include_user=False):
         role = "user" if staff else "support"
         target = next((m for m in incoming if m["role"] == role), incoming[0] if incoming else messages[-1])
         target["unread"] = True
+    if workflow[-1]["status"] != view["status"]:
+        # Older tickets sometimes record the current state without a change time.
+        workflow.append({"status": view["status"], "date": ""})
     view.update(
-        timeline=timeline, comments=comments, messages=messages, support_public_email=SUPPORT_EMAIL,
+        workflow=workflow, timeline=timeline, comments=comments, messages=messages, support_public_email=SUPPORT_EMAIL,
         user_attachments=initial, support_attachments=legacy_files,
         all_files=[file for row in messages for file in row["files"]],
     )

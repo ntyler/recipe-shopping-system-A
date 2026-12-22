@@ -56,6 +56,7 @@ def test_private_note_is_invisible_to_owner_and_other_users(desk):
     admin = client.get(BASE + "thread?view=admin")
     assert "Restricted private content" in admin.json["html"]
     assert "staff-only.txt" in admin.json["html"]
+    assert "<dt>Attachments</dt><dd>1</dd>" in admin.json["row"]
     assert client.get(url).data == b"restricted"
     assert client.get(url + "?preview=document").mimetype == "text/plain"
     sign_in(client, "user-1")
@@ -65,6 +66,8 @@ def test_private_note_is_invisible_to_owner_and_other_users(desk):
     assert page.status_code == 200 and "no-store" in page.headers["Cache-Control"]
     public = json.dumps(tickets.feedback_dashboard_for_user(make_user("user-1", "user1@example.com")))
     assert "Looking into it." in page.json["html"]
+    assert "<dt>Attachments</dt><dd>0</dd>" in page.json["row"]
+    assert "Looking into it." not in page.json["row"]
     for secret in ("Restricted private content", "staff-only.txt", private["attachment_id"], private["path"]):
         assert secret not in page.get_data(as_text=True) + public
     assert post(client, "admin", **{"action":"note", "support_comment":"Private"}).status_code >= 400
@@ -101,6 +104,11 @@ def test_assignment_reply_resolution_and_reopen(desk):
     assert "agent@example.com" not in html
     assert post(client, "reopen").json["ok"]
     assert latest()["status"] == "Reopened"
+    view = tickets.feedback_view(latest(), make_user("user-1", "user1@example.com"))
+    assert [step["status"] for step in view["workflow"]][-4:] == [
+        "Awaiting Customer", "Awaiting Support", "Resolved", "Reopened",
+    ]
+    assert view["file_count"] == 2
     sign_in(client, "admin-1")
     assert manage(status="Closed")
     sign_in(client, "user-1")

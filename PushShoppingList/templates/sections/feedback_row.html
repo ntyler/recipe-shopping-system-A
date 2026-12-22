@@ -1,20 +1,39 @@
 {% from "includes/app_shell_macros.html" import svg_icon %}
-<button type="button" class="desk-row" data-feedback-ticket
-        data-ticket="{{ feedback.feedback_id }}" data-status="{{ feedback.status }}"
-        data-priority="{{ feedback.priority }}" data-category="{{ feedback.feedback_type }}"
-        data-agent="{{ feedback.assigned_to or 'none' }}" data-updated="{{ feedback.sort_updated_at }}">
-    <span class="desk-row-icon">{{ svg_icon("message") }}</span>
-    <span class="desk-row-main">
-        <span class="desk-reference">{{ feedback.display_feedback_id }}
-            <span class="desk-unread" {% if not feedback.unread_notifications_count %}hidden{% endif %}>Unread</span>
+{% set complete = feedback.status in ('Closed', 'Resolved') %}
+<article class="desk-row" data-feedback-ticket data-group="{{ 'closed' if complete else 'open' }}"
+         data-ticket="{{ feedback.feedback_id }}" data-status="{{ feedback.status }}"
+         data-priority="{{ feedback.priority }}" data-category="{{ feedback.feedback_type }}"
+         data-agent="{{ feedback.assigned_to or 'none' }}" data-updated="{{ feedback.sort_updated_at }}">
+    <div class="desk-ticket-meta">
+        <span class="desk-reference">{{ feedback.display_feedback_id }}</span>
+        <span class="desk-badge" data-status="{{ feedback.status }}">{{ feedback.status }}</span>
+        <span class="desk-unread" {% if not feedback.unread_notifications_count %}hidden{% endif %}>Unread</span>
+        <time class="desk-sub" title="Updated {{ feedback.display_updated_at }}" datetime="{{ feedback.sort_updated_at }}">
+            {{ svg_icon("clock") }} <span>{{ feedback.display_updated_at }}</span>
+        </time>
+        {% if feedback.file_count %}
+        <span class="desk-file-count" title="{{ feedback.file_count }} attachments">
+            {{ svg_icon("paperclip") }} {{ feedback.file_count }}
         </span>
+        {% endif %}
+    </div>
+    <div class="desk-row-main">
         <strong>{{ feedback.subject }}</strong>
-        <span class="desk-sub">{{ feedback.feedback_type }}{% if feedback.staff %} · {{ feedback.requester }} · {{ feedback.assigned_name or 'Unassigned' }}{% endif %}</span>
-    </span>
-    <span class="desk-row-tags">
-        <span class="desk-tags"><span class="desk-badge" data-status="{{ feedback.status }}">{{ feedback.status }}</span>
-        <span class="desk-priority" data-priority="{{ feedback.priority }}">{{ feedback.priority }} priority</span></span>
-        <time class="desk-sub" datetime="{{ feedback.sort_updated_at }}">{{ feedback.display_updated_at }}</time>
-    </span>
-    {{ svg_icon("chevron-right") }}
-</button>
+        <div class="desk-sub">{{ feedback.feedback_type }} · {{ feedback.priority }} priority{% if feedback.staff %} · {{ feedback.requester }}{% endif %}</div>
+    </div>
+    <button type="button" class="desk-secondary" data-view-ticket aria-label="View ticket {{ feedback.display_feedback_id }} – {{ feedback.subject }}">
+        View ticket {{ svg_icon("chevron-right") }}
+    </button>
+    <details class="desk-preview">
+        <summary>{{ svg_icon("chevron-down") }} Request details</summary>
+        <div>
+            <p>{{ feedback.preview }}</p>
+            <dl>
+                <div><dt>Submitted by</dt><dd>{{ feedback.requester }}</dd></div>
+                <div><dt>Created</dt><dd>{{ feedback.display_created_at }}</dd></div>
+                <div><dt>Assigned to</dt><dd>{{ feedback.assigned_name or 'Unassigned' }}</dd></div>
+                <div><dt>Attachments</dt><dd>{{ feedback.file_count }}</dd></div>
+            </dl>
+        </div>
+    </details>
+</article>

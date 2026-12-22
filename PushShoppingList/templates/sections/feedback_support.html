@@ -77,10 +77,21 @@
             {% if view == "mine" or staff %}
             <section data-desk-list="{{ view }}" aria-label="{{ 'Admin ticket queue' if view == 'admin' else 'My tickets' }}" {% if view == "admin" %}hidden{% endif %}>
                 <div class="desk-filters">
-                    <label class="desk-search">Search
-                        <input type="search" placeholder="Search tickets" data-filter="search">
+                    <label class="desk-search">
+                        {{ svg_icon("search") }}
+                        <input type="search" placeholder="Search tickets" aria-label="Search tickets" data-filter="search">
                     </label>
-                    <button type="button" data-filter-toggle aria-expanded="false">{{ svg_icon("filter") }} Filters</button>
+                    <div class="desk-scopes" role="group" aria-label="Ticket state">
+                        <button type="button" data-scope="all" aria-pressed="true">All <span></span></button>
+                        <button type="button" data-scope="open" aria-pressed="false">Open <span></span></button>
+                        <button type="button" data-scope="closed" aria-pressed="false" title="Resolved and closed tickets">Closed <span></span></button>
+                    </div>
+                    <button type="button" class="desk-secondary" data-filter-toggle aria-expanded="false" aria-controls="ticketFilters-{{ view }}">{{ svg_icon("filter") }} Filters</button>
+                    <select data-filter="sort" aria-label="Sort by last update">
+                        <option value="desc">Newest first</option><option value="asc">Oldest first</option>
+                    </select>
+                </div>
+                <div class="desk-refine" id="ticketFilters-{{ view }}" hidden>
                     {% for key, label, options in [("status","Status",feedback_dashboard.feedback_statuses), ("priority","Priority",feedback_dashboard.feedback_priorities), ("category","Category",feedback_dashboard.feedback_types)] %}
                     <label>{{ label }}
                         <select data-filter="{{ key }}"><option value="">All</option>
@@ -95,9 +106,6 @@
                         </select>
                     </label>
                     {% endif %}
-                    <label>Last updated
-                        <select data-filter="sort"><option value="desc">Newest first</option><option value="asc">Oldest first</option></select>
-                    </label>
                 </div>
                 <div class="desk-counts"><span data-result-count role="status"></span><button type="button" data-reset hidden>Clear filters</button></div>
                 <div class="desk-rows">

@@ -13,6 +13,25 @@
     let version = 0;
     let pending = "";
     let lastRow;
+    let newestFirst = false;
+
+    const relativeTime = new Intl.RelativeTimeFormat("en", {numeric:"auto", style:"short"});
+    function updateTimes(container) {
+        const now = Date.now();
+        for (const time of container.querySelectorAll(".desk-ticket-meta time")) {
+            const elapsed = Math.max(0, (now - Date.parse(time.dateTime)) / 1000);
+            if (!Number.isFinite(elapsed)) continue;
+            const unit = [[31536000, "year"], [2592000, "month"], [86400, "day"], [3600, "hour"], [60, "minute"]]
+                .find(([seconds]) => elapsed >= seconds);
+            time.querySelector("span").textContent = unit
+                ? relativeTime.format(-Math.floor(elapsed / unit[0]), unit[1]) : "Just now";
+        }
+    }
+
+    function setScope(list, scope) {
+        list.querySelectorAll("[data-scope]").forEach(button =>
+            button.setAttribute("aria-pressed", String(button.dataset.scope === scope)));
+    }
 
     function filter(list) {
         const controls = [...list.querySelectorAll("[data-filter]")];
@@ -21,33 +40,60 @@
         const holder = list.querySelector(".desk-rows");
         const order = query.sort === "asc" ? 1 : -1;
         rows.sort((a,b) => order * (Date.parse(a.dataset.updated) - Date.parse(b.dataset.updated)));
-        let count = 0;
+        const scope = list.querySelector("[data-scope][aria-pressed=true]").dataset.scope;
+        const totals = {all:0, open:0, closed:0};
+        const search = query.search.toLowerCase();
         for (const row of rows) {
-            row.hidden = ["status", "priority", "category", "agent"].some(key =>
-                query[key] && query[key] !== row.dataset[key]) ||
-                Boolean(query.search && !row.textContent.toLowerCase().includes(query.search.toLowerCase()));
-            if (!row.hidden) count++;
+            const match = ["status", "priority", "category", "agent"].every(key =>
+                !query[key] || query[key] === row.dataset[key]) &&
+                (!search || Array.from(row.querySelectorAll(".desk-reference, .desk-badge, .desk-row-main, .desk-preview p, .desk-preview dd"))
+                    .some(field => field.textContent.toLowerCase().includes(search)));
+            if (match) {
+                totals.all++;
+                totals[row.dataset.group]++;
+            }
+            row.hidden = !match || (scope !== "all" && row.dataset.group !== scope);
             holder.append(row);
         }
+        const count = totals[scope];
+        list.querySelectorAll("[data-scope]").forEach(button =>
+            button.querySelector("span").textContent = totals[button.dataset.scope]);
         list.querySelector(".desk-filters").hidden = !rows.length;
+        list.querySelector("[data-filter-toggle]").classList.toggle("has-filters",
+            Boolean(query.status || query.priority || query.category || query.agent));
         const empty = list.querySelector(".feedback-empty");
         empty.hidden = count > 0;
         empty.textContent = rows.length ? "No tickets match these filters." : "No tickets yet. Submit a ticket to start a conversation.";
-        const unread = list.querySelectorAll(".desk-unread:not([hidden])").length;
+        const unread = list.querySelectorAll(".desk-row:not([hidden]) .desk-unread:not([hidden])").length;
         list.querySelector("[data-result-count]").textContent = rows.length
             ? (count === rows.length ? count : count + " of " + rows.length) +
                 (rows.length === 1 ? " ticket" : " tickets") + (unread ? " · " + unread + " unread" : "") : "";
-        list.querySelector("[data-reset]").hidden = controls.every(el => el.value === (el.dataset.filter === "sort" ? "desc" : ""));
+        list.querySelector("[data-reset]").hidden = scope === "all" && controls.every(el => el.value === (el.dataset.filter === "sort" ? "desc" : ""));
         const tab = tabs.find(el => el.dataset.deskTab === list.dataset.deskList);
         tab.querySelector("span").textContent = rows.length;
-        tab.classList.toggle("has-unread", unread > 0);
+        tab.classList.toggle("has-unread", !!list.querySelector(".desk-unread:not([hidden])"));
     }
     for (const list of lists) {
+        updateTimes(list);
         filter(list);
         const toggle = list.querySelector("[data-filter-toggle]");
-        toggle.onclick = () => toggle.setAttribute("aria-expanded", String(toggle.getAttribute("aria-expanded") !== "true"));
-        list.addEventListener("input", () => filter(list));
+        const refine = list.querySelector(".desk-refine");
+        toggle.onclick = () => {
+            refine.hidden = !refine.hidden;
+            toggle.setAttribute("aria-expanded", String(!refine.hidden));
+        };
+        list.querySelectorAll("[data-scope]").forEach(button => {
+            button.onclick = () => {
+                setScope(list, button.dataset.scope);
+                filter(list);
+            };
+        });
+        list.addEventListener("input", event => {
+            if (event.target.dataset.filter === "status" && event.target.value) setScope(list, "all");
+            filter(list);
+        });
         list.querySelector("[data-reset]").onclick = () => {
+            setScope(list, "all");
             list.querySelectorAll("[data-filter]").forEach(el => { el.value = el.dataset.filter === "sort" ? "desc" : ""; });
             filter(list);
         };
@@ -70,6 +116,7 @@
         for (const list of lists) list.hidden = detail || list.dataset.deskList !== view;
         create.hidden = detail || view !== "new";
         thread.hidden = !detail;
+        if (!detail) updateTimes(desk);
         alert.hidden = true;
     }
     function switchView(view, update = true) {
@@ -113,19 +160,36 @@
         narrow = next;
     }).observe(desk);
 
+    // Reverse the actual entries so keyboard navigation follows the displayed order.
+    function reverseConversation(article) {
+        const log = article.querySelector(".desk-log");
+        const unread = log.querySelector("[data-unread]");
+        const firstUnread = newestFirst ? unread?.nextElementSibling : unread?.previousElementSibling;
+        unread?.remove();
+        log.append(...Array.from(log.children).reverse());
+        if (firstUnread) {
+            if (newestFirst) firstUnread.after(unread);
+            else firstUnread.before(unread);
+        }
+        const button = article.querySelector("[data-order]");
+        button.querySelector("span").textContent = newestFirst ? "Newest first" : "Oldest first";
+        button.setAttribute("aria-label", newestFirst ? "Show oldest messages first" : "Show newest messages first");
+        log.scrollTop = 0;
+    }
+
     function position(article, row, list, sent) {
         if (!article.isConnected || !article.getClientRects().length) return;
         const log = article.querySelector(".desk-log");
         const unread = log.querySelector("[data-unread]");
-        if (!sent && unread) log.scrollTop = unread.offsetTop - 12;
-        else log.scrollTop = log.scrollHeight;
+        if (!newestFirst && !sent && unread) log.scrollTop = unread.offsetTop - 12;
+        else log.scrollTop = newestFirst ? 0 : log.scrollHeight;
         if (!sent) {
             article.querySelector("[data-back]").focus({preventScroll:true});
             desk.scrollIntoView({block:"start", behavior:"instant"});
         }
         if (desk.clientWidth < 690) {
-            if (unread && !sent) unread.scrollIntoView({block:"start",behavior:"instant"});
-            else article.querySelector(".desk-main").scrollIntoView({block:"end",behavior:"instant"});
+            if (!newestFirst && unread && !sent) unread.scrollIntoView({block:"start",behavior:"instant"});
+            else article.querySelector(".desk-main").scrollIntoView({block:newestFirst ? "start" : "end",behavior:"instant"});
         }
         markRead(article, row, list);
     }
@@ -136,7 +200,10 @@
         template.innerHTML = html.trim();
         const row = template.content.firstElementChild;
         const previous = [...list.querySelectorAll("[data-feedback-ticket]")].find(el => el.dataset.ticket === id);
-        if (previous) previous.replaceWith(row);
+        if (previous) {
+            row.querySelector(".desk-preview").open = previous.querySelector(".desk-preview").open;
+            previous.replaceWith(row);
+        }
         else list.querySelector(".desk-rows").prepend(row);
         filter(list);
         return row;
@@ -167,6 +234,7 @@
             if (sent) keepDrafts();
             thread.innerHTML = result.html;
             const article = thread.querySelector(".desk-ticket");
+            if (newestFirst) reverseConversation(article);
             const details = article.querySelector(".desk-details");
             details.open = desk.clientWidth >= 690;
             for (const form of article.querySelectorAll("[data-compose]")) {
@@ -209,14 +277,19 @@
         const button = event.target.closest("button");
         if (!button || button.type === "submit") return;
         if (button.dataset.deskTab) switchView(button.dataset.deskTab);
-        if (button.hasAttribute("data-feedback-ticket")) {
-            const id = button.dataset.ticket;
+        if (button.hasAttribute("data-order")) {
+            newestFirst = !newestFirst;
+            reverseConversation(button.closest(".desk-ticket"));
+        }
+        if (button.hasAttribute("data-view-ticket")) {
+            const id = button.closest("[data-feedback-ticket]").dataset.ticket;
             appShellUpdateHash((current === "admin" ? "admin-" : "") + "feedback-" + id);
             openTicket(id, current);
         }
         if (button.hasAttribute("data-back")) {
             switchView(current);
-            lastRow?.focus();
+            if (lastRow && !lastRow.hidden) lastRow.querySelector("[data-view-ticket]").focus();
+            else tabs.find(tab => tab.dataset.deskTab === current)?.focus();
         }
         if (button.dataset.mode) {
             thread.querySelectorAll("[data-mode]").forEach(el =>
