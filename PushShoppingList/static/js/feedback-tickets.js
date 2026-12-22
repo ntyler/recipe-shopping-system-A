@@ -13,7 +13,7 @@
     let version = 0;
     let pending = "";
     let lastRow;
-    let newestFirst = false;
+    let newestFirst = true;
 
     const relativeTime = new Intl.RelativeTimeFormat("en", {numeric:"auto", style:"short"});
     function updateTimes(container) {

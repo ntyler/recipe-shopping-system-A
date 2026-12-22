@@ -61,6 +61,9 @@ module.exports = async function ticketWorkflow({page, feedback, verify, snap, te
     await mode("reply").click();
     await editor.press("Enter");
     await staff.locator('[data-status="Awaiting Customer"]').waitFor();
+    assert.equal(await staff.locator("[data-order] span").innerText(), "Newest first");
+    assert.match(await staff.locator(".desk-message").first().innerText(), /Thanks for the suggestion/);
+    assert.match(await staff.locator(".desk-message").last().innerText(), /30-minute filter/);
     await top();
     await verify();
     await snap("admin-conversation");
@@ -81,11 +84,15 @@ module.exports = async function ticketWorkflow({page, feedback, verify, snap, te
     await snap("ticket-timeline", mine.locator(".desk-log"));
     assert.equal(await mine.locator(".desk-workflow [aria-current=step] strong").innerText(),"Awaiting Support");
     assert.equal(await mine.locator(".desk-avatar").first().innerText(), "UA");
-    await mine.locator("[data-order]").click();
+    assert.equal(await mine.locator("[data-order] span").innerText(), "Newest first");
+    assert.match(await mine.locator(".desk-message").last().innerText(), /30-minute filter/);
     assert.match(await mine.locator(".desk-message").first().innerText(),/Yes, please/);
     await snap("newest-ticket");
     await mine.locator("[data-order]").click();
+    assert.equal(await mine.locator("[data-order] span").innerText(), "Oldest first");
     assert.match(await mine.locator(".desk-message").first().innerText(),/30-minute filter/);
+    await mine.locator("[data-order]").click();
+    assert.match(await mine.locator(".desk-message").first().innerText(), /Yes, please/);
 
     for (const width of [1920,1440,1024,768,430,390,375,320]) {
         await size(width);
