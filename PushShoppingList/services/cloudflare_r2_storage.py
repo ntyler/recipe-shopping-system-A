@@ -61,6 +61,7 @@ def r2_client():
 
     try:
         import boto3
+        from botocore.config import Config
     except ImportError as exc:
         raise CloudflareR2StorageError("boto3 is required for Cloudflare R2 uploads.") from exc
 
@@ -71,6 +72,7 @@ def r2_client():
         aws_access_key_id=values["access_key_id"],
         aws_secret_access_key=values["secret_access_key"],
         region_name="auto",
+        config=Config(connect_timeout=4, read_timeout=15, retries={"total_max_attempts": 2}),
     )
 
 
@@ -210,6 +212,13 @@ def r2_error_is_write_precondition_failed(exc):
     }
 
 
+def _access_denied(exc):
+    response = getattr(exc, "response", {})
+    return response.get("ResponseMetadata", {}).get("HTTPStatusCode") in (401, 403) or (
+        response.get("Error", {}).get("Code") in ("AccessDenied", "403", "401")
+    )
+
+
 def head_pdf_object(object_key):
     """Fetch lightweight metadata for a PDF object without downloading its body."""
     try:
@@ -262,7 +271,7 @@ def head_pdf_object(object_key):
             "ok": False,
             "success": False,
             "exists": False,
-            "code": "head_failed",
+            "code": "access_denied" if _access_denied(exc) else "head_failed",
             "error": f"Unable to check Cloudflare R2 object: {exc}",
             "object_key": str(object_key or ""),
         }
@@ -310,6 +319,8 @@ def read_pdf_object_bytes(object_key, max_bytes=None, *, expected_etag=None):
             code = "read_precondition_failed"
         else:
             code = "not_found" if r2_error_is_not_found(exc) else "download_failed"
+            if _access_denied(exc):
+                code = "access_denied"
         return {
             "ok": False,
             "success": False,

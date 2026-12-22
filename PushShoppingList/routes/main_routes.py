@@ -122,6 +122,7 @@ from PushShoppingList.services.pantry_service import receipt_review
 from PushShoppingList.services.pantry_service import receipt_summary
 from PushShoppingList.services.pantry_service import receipt_history_for_view
 from PushShoppingList.services.pdf_share_service import list_available_pdfs
+from PushShoppingList.services import pdf_health_service as pdf_health
 from PushShoppingList.services.purchase_mapping_service import purchase_mapping_for_item
 from PushShoppingList.services.purchase_mapping_service import purchase_mapping_for_recipe_ingredient
 from PushShoppingList.services.purchase_mapping_service import purchase_mapping_lookup_for_items
@@ -4064,7 +4065,7 @@ def update_chatgpt_models_route():
     return redirect(url_for("main_bp.index", account_panel="chatgpt_models", _anchor="chatGptModelsSection"))
 
 
-def recipe_pdf_rows(user):
+def recipe_pdf_rows(user, history):
     """Send only display metadata and authorized destinations to the browser."""
     rows = []
     for pdf in list_available_pdfs(user):
@@ -4075,6 +4076,8 @@ def recipe_pdf_rows(user):
         storage = pdf["storage"]
         view = url_for("pdf_bp.view_pdf_route", pdf_filename=filename, storage=storage) if local else cloud
         rows.append({
+            "id": pdf_health.identity(user, pdf), "kind": pdf_health.kind(pdf),
+            "health": pdf_health.saved_result(history, user, pdf),
             "filename": filename, "title": pdf["title"], "storage": storage,
             "size": pdf["size"] or None, "modified": pdf["modified_at"],
             "uploaded": pdf["r2_uploaded_at"], "recipe": pdf["recipe_url"],
@@ -7005,7 +7008,9 @@ def shared_recipe_pdfs_section():
 
     if request.args.get("view") != "library":
         return redirect(url_for("main_bp.index", _anchor="recipePdfs"))
-    response = jsonify(pdfs=recipe_pdf_rows(active_public_user))
+    history = pdf_health.history(active_public_user)
+    response = jsonify(pdfs=recipe_pdf_rows(active_public_user, history), csrf=admin_csrf_token(),
+                       last_scan=history.get("last_scan"))
     response.cache_control.no_store = True
     response.cache_control.private = True
     return response

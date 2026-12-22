@@ -6396,8 +6396,13 @@ def validate_generated_recipe_pdf(
     except Exception as exc:
         result["errors"].append(f"PDF structure or text extraction failed: {exc}")
 
-    result["text_length"] = len(pdf_text)
+    result["text_length"] = len(pdf_text.strip())
     error_details = browser_error_page_details(page_source=pdf_text)
+    # Only treat short, standalone error headings as failures, never isolated
+    # words such as "access denied" in a recipe's instructions.
+    compact = re.sub(r"[^a-z0-9]", "", pdf_text.lower())
+    if len(compact) < 350 and compact.startswith(("404notfound", "error404notfound", "accessdenied", "403forbidden")):
+        error_details = {"is_error": True, "error_code": "HTTP_ERROR_PAGE"}
     if error_details.get("is_error"):
         result["browser_error"] = True
         result["browser_error_code"] = error_details.get("error_code") or ""

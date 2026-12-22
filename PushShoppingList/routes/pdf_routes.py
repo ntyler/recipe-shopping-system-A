@@ -1,4 +1,12 @@
-from threading import RLock
+import json
+import secrets
+from threading import Event, Lock, RLock
+
+from flask import g, stream_with_context
+from PushShoppingList.services import pdf_health_service as health
+from PushShoppingList.services import pdf_repair_service as repairs
+from PushShoppingList.services import pdf_share_service as shares
+from PushShoppingList.services import user_management_service as management
 
 from flask import Blueprint
 from flask import Response
@@ -70,6 +78,135 @@ def require_pdf_admin():
 
 def pdf_share_url(token):
     return url_for("pdf_bp.share_pdf_route", token=token, _external=True)
+
+
+_jobs = {}
+_job_lock = Lock()
+
+
+def health_documents(user):
+    return {health.identity(user, pdf): pdf for pdf in shares.list_available_pdfs(user)}
+
+
+def process_document(user, pdf, history, approval, single):
+    previous = health.saved_result(history, user, pdf)
+    repair = None
+    if approval is not None:
+        repair = {"at": shares.now_iso(), "outcome": "failed"}
+        try:
+            repairs.apply(user, pdf, previous, approval)
+            repair.update(outcome="successful", message="Replacement verified.")
+        except repairs.PartialRepair as exc:
+            repair.update(outcome="partial", message=str(exc))
+        except repairs.RepairStopped as exc:
+            repair["message"] = str(exc)
+        except Exception:
+            repair["message"] = "Repair stopped. Recheck the affected copies before retrying."
+        # Re-read the actual destinations, including partial failures.
+        g.pop("_recipe_edit_output_index", None)
+        pdf = health_documents(user).get(health.identity(user, pdf), pdf)
+    try:
+        result = health.check(user, pdf, previous if not single and not repair else None)
+        result["steps"] = repairs.operations(pdf, result)
+    except Exception:
+        result = dict(health.verdict("temporary", "Unable to complete this check. Try again."), checks={})
+    if repair and result["status"] != "healthy" and repair["outcome"] == "successful":
+        repair.update(outcome="partial", message="Replacement saved. Some destinations still need review.")
+    return health.remember(history, user, pdf, result, repair)
+
+
+def job_stream(user, documents, history, approvals, all_files, job):
+    def line(**fields):
+        return json.dumps(fields) + "\n"
+
+    yield line(event="start", job=job[0], total=len(documents))
+    done = 0
+    for key, pdf in documents.items():
+        if job[1].is_set():
+            break
+        yield line(event="checking", id=key)
+        if job[1].is_set():
+            break
+        try:
+            result = process_document(user, pdf, history, approvals.get(key), not all_files)
+        except Exception:
+            result = dict(health.verdict("temporary", "Could not save this check. Check the document again."),
+                          checks={})
+        done += 1
+        yield line(event="result", id=key, health=result, done=done)
+    completed = done == len(documents)
+    if completed and all_files:
+        history["last_scan"] = shares.now_iso()
+        health.atomic_write_json(health.cache_path(user), history)
+    yield line(event="finish", cancelled=not completed, last_scan=history.get("last_scan"))
+
+
+@pdf_bp.post("/pdfs/health")
+def pdf_health_route():
+    from PushShoppingList.routes.account_routes import same_origin
+
+    user = require_pdf_admin()
+    if not isinstance(user, dict):
+        return user
+    payload = request.get_json(silent=True)
+    if not same_origin() or not management.valid_token(request.headers.get("X-CSRF-Token")):
+        return jsonify(error="Reopen Recipe PDFs to refresh your session."), 403
+    if not isinstance(payload, dict):
+        return jsonify(error="Expected a PDF health request."), 400
+    action = payload.get("action")
+    owner = user["user_id"]
+    if action == "cancel":
+        with _job_lock:
+            job = _jobs.get(owner)
+            if job and job[0] == payload.get("job") and job[2] == "scan":
+                job[1].set()
+        return jsonify(ok=True)
+    if action not in ("scan", "preview", "repair"):
+        return jsonify(error="Unknown PDF action."), 400
+
+    all_files = action == "scan" and "ids" not in payload
+    ids = payload.get("ids")
+    if not all_files and (not isinstance(ids, list) or not ids or not all(isinstance(k, str) for k in ids)):
+        return jsonify(error="Select at least one document."), 400
+    approvals = payload.get("approvals", {}) if action == "repair" else {}
+    if action == "repair" and (payload.get("confirm") is not True or not isinstance(approvals, dict)
+                               or any(not isinstance(approvals.get(k), str) for k in ids)):
+        return jsonify(error="Preview and confirm each repair first."), 400
+    documents = health_documents(user)
+    if not all_files:
+        if not set(ids).issubset(documents):
+            return jsonify(error="A selected document is no longer available."), 404
+        documents = {key: documents[key] for key in ids}
+    history = health.history(user)
+    if action == "preview":
+        plans = []
+        for pdf in documents.values():
+            plan = repairs.preview(user, pdf, health.saved_result(history, user, pdf))
+            if plan:
+                plans.append(plan)
+        return jsonify(plans=plans, skipped=len(documents) - len(plans))
+
+    job = (secrets.token_urlsafe(16), Event(), action)
+    with _job_lock:
+        if owner in _jobs:
+            return jsonify(error="A PDF check or repair is already running."), 409
+        _jobs[owner] = job
+
+    def release():
+        with _job_lock:
+            if _jobs.get(owner) is job:
+                _jobs.pop(owner)
+
+    def stream():
+        try:
+            yield from job_stream(user, documents, history, approvals, all_files, job)
+        finally:
+            release()
+
+    response = Response(stream_with_context(stream()), mimetype="application/x-ndjson",
+                        headers={"X-Accel-Buffering": "no", "Cache-Control": "private, no-store"})
+    response.call_on_close(release)
+    return response
 
 
 @pdf_bp.route("/pdfs")

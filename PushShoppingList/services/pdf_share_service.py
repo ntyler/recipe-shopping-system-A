@@ -409,7 +409,7 @@ def list_available_pdfs(current_user=None):
         if root is None:
             continue
         for path in sorted(root.glob("*.pdf"), key=lambda item: item.name.lower()):
-            if not path.is_file() or path.is_symlink():
+            if not path.is_file() or path.is_symlink() or path.name.startswith("."):
                 continue
             links = by_file.get((storage, Path(path.name)), [])
             if current_user and storage == "legacy" and not legacy_allowed(current_user, links):
@@ -427,12 +427,26 @@ def list_available_pdfs(current_user=None):
                 "r2_uploaded_at": info.get("uploaded_at", ""),
             }
             if current_user:
-                row.update(storage=storage, title=pdf_title(path.name, info),
+                row.update(storage=storage, title=pdf_title(path.name, info), info=info,
+                           mtime=stat.st_mtime_ns, last_link=links[-1] if links else None,
                            expired=bool(links and not links[-1]["revoked"] and is_share_expired(links[-1])))
             rows.append(row)
 
+    if current_user:
+        # A disappeared local file can still have a public app link to revoke.
+        for (scope, path), links in by_file.items():
+            if scope == "legacy" and not legacy_allowed(current_user, links):
+                continue
+            if roots[scope] and not (roots[scope] / path).exists() and is_share_active(links[-1]):
+                if not any(r["storage"] == scope and Path(r["pdf_filename"]) == path for r in rows):
+                    metadata.setdefault(path.name, {}).setdefault("missing_scope", scope)
     for filename, info in metadata.items():
-        if not info.get("public_url"):
+        scope = info.get("missing_scope", "workspace")
+        links = by_file.get((scope, Path(filename)), [])
+        cloud = info.get("public_url", "")
+        expected = bool(info.get("missing_scope") or info.get("local_expected") or
+                        (info.get("local_path") and not cloud and info.get("local_expected") is not False))
+        if not cloud and not (current_user and (expected or info.get("object_key"))):
             continue
         uploaded_at = str(info.get("uploaded_at") or "").strip()
         size = info.get("size_bytes") or 0
@@ -441,11 +455,14 @@ def list_available_pdfs(current_user=None):
             "size_label": format_file_size(size) if size else "Cloudflare R2",
             "modified_at": uploaded_at, "modified_label": uploaded_at or "Uploaded to Cloudflare R2",
             "active_share": None, "local_available": False, "recipe_url": info.get("source_url", ""),
-            "r2_object_key": info.get("object_key", ""), "r2_public_url": info["public_url"],
+            "r2_object_key": info.get("object_key", ""), "r2_public_url": cloud,
             "r2_uploaded_at": uploaded_at,
         }
         if current_user:
-            row.update(storage="cloud", title=pdf_title(filename, info))
+            row.update(storage="cloud" if cloud else scope, title=pdf_title(filename, info), info=info,
+                       active_share=active_share_for_pdf(filename, {"links": links}),
+                       last_link=links[-1] if links else None, local_expected=expected, scope=scope,
+                       expired=bool(links and not links[-1]["revoked"] and is_share_expired(links[-1])))
         rows.append(row)
     return rows
 

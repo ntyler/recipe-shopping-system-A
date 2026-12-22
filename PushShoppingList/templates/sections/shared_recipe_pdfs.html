@@ -10,6 +10,7 @@
     </div>
     <div class="rp-tools">
         <label class="rp-search">{{ shell.svg_icon("search") }}<input type="search" placeholder="Search recipe PDFs..." aria-label="Search recipe PDFs"></label>
+        <button type="button" data-scan>{{ shell.svg_icon("shield-check") }} Check All PDFs</button>
         <button type="button" data-filters aria-controls="rpFilters" aria-expanded="false">{{ shell.svg_icon("filter") }} Filters <span hidden></span></button>
         <label class="rp-order">{{ shell.svg_icon("sort") }}
             <select aria-label="Sort recipe PDFs">
@@ -31,12 +32,36 @@
             <option value="">All links</option><option value="link">App link</option>
             <option value="public">Public URL</option><option value="expired">Expired</option>
         </select></label>
+        <label>PDF health<select data-health-filter>
+            <option value="">All conditions</option>
+            {% for value, label in [('healthy','Healthy'),('missing','Missing'),('invalid','Invalid content'),
+                ('corrupted','Corrupted'),('denied','Access denied'),('broken','Broken link'),
+                ('temporary','Temporarily unavailable'),('unverified','Unverified'),('unchecked','Not checked')] %}
+            <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+        </select></label>
+        <label>Document type<select data-doc-type>
+            <option value="">All documents</option><option value="generated_recipe">Generated recipe</option>
+            <option value="webpage_backup">Original</option>
+        </select></label>
+        <label>Last checked<input type="date" data-checked></label>
     </div>
     <div class="rp-choices" role="group" aria-label="Filter by sharing status">
-        {% for key, label in [('all','All'),('shared','Shared'),('private','Private')] %}
+        {% for key, label in [('all','All'),('shared','Shared'),('private','Private'),('attention','Needs Attention')] %}
         <button type="button" data-state="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }} <span>0</span></button>
         {% endfor %}
         <button type="button" data-clear hidden>Clear filters</button>
+        <span data-last-scan></span>
+    </div>
+    <section class="rp-progress" hidden aria-label="PDF checks">
+        <div><strong role="status" data-progress-title></strong><p data-progress-info></p></div>
+        <progress aria-label="Documents processed" value="0" max="1"></progress>
+        <button type="button" data-stop>Cancel</button>
+        <button type="button" data-dismiss aria-label="Dismiss summary" hidden>{{ shell.svg_icon("x") }}</button>
+    </section>
+    <div class="rp-selection" hidden>
+        <label><input type="checkbox" data-select-all> Select repairable PDFs</label>
+        <button type="button" data-bulk disabled>Repair Selected</button>
     </div>
     <div data-notice role="status" aria-live="polite"></div>
     <div class="rp-results" aria-label="Recipe PDF library"></div>
@@ -45,7 +70,7 @@
         <div class="rp-body"></div>
         <p class="rp-error" role="alert" hidden></p>
     </dialog>
-    {% for icon in ['document','link','lock','clock','eye','download','external-link','more','cloud-upload','recipes','check'] %}
+    {% for icon in ['document','link','lock','clock','eye','download','external-link','more','cloud-upload','recipes','check','shield-check'] %}
     <template data-icon="{{ icon }}">{{ shell.svg_icon(icon) }}</template>
     {% endfor %}
 </section>

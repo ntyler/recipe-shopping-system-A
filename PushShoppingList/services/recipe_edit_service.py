@@ -5709,19 +5709,27 @@ def recipe_pdf_storage_metadata_for_filename(pdf_filename):
     }
 
 
+def _pdf_records(include_local):
+    if include_local and durable_runtime.durable_backend_mode() not in {"json", "shadow"}:
+        for data in recipe_output_index().values():
+            yield data
+        return
+    for path in OUTPUT_FOLDER.glob("*.json"):
+        if path.name != "sorted_ingredients.json" and not path.is_symlink():
+            yield _read_recipe_output_json(path)
+
+
+def recipe_pdf_revision(data):
+    # Both PDFs for a recipe share one record. Uploading one must not
+    # invalidate the other document's checks or an approved batch.
+    fields = {k: v for k, v in data.items() if "pdf" not in k and "cloudflare" not in k}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def list_recipe_pdf_storage_metadata(*, include_local=False):
     rows = []
     names = load_recipe_url_meta() if include_local else {}
-
-    for json_path in OUTPUT_FOLDER.glob("*.json"):
-        if json_path.name == "sorted_ingredients.json":
-            continue
-
-        try:
-            recipe_data = json.loads(json_path.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-
+    for recipe_data in _pdf_records(include_local):
         if not isinstance(recipe_data, dict):
             continue
         source_url = str(recipe_data.get("source_url") or "").strip()
@@ -5729,6 +5737,7 @@ def list_recipe_pdf_storage_metadata(*, include_local=False):
         if not source_url:
             continue
 
+        revision = recipe_pdf_revision(recipe_data) if include_local else ""
         saved = names.get(normalize_recipe_url_key(source_url))
         title = saved.get("name") if isinstance(saved, dict) else ""
         for pdf_kind in (PDF_KIND_WEBPAGE_BACKUP, PDF_KIND_GENERATED_RECIPE):
@@ -5751,6 +5760,10 @@ def list_recipe_pdf_storage_metadata(*, include_local=False):
                 "source_url": source_url,
                 "pdf_kind": pdf_kind,
                 "pdf_filename": filename,
+                **({"revision": revision, "local_expected": recipe_data.get(
+                    "generated_pdf_local_available" if pdf_kind == PDF_KIND_GENERATED_RECIPE
+                    else "source_pdf_local_available"
+                )} if include_local else {}),
                 "recipe_title": title or recipe_data.get("recipe_title") or recipe_data.get("title") or recipe_data.get("name") or "",
             })
 

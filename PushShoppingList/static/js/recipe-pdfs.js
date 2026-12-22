@@ -10,7 +10,23 @@
     const order = find(".rp-order select");
     const from = find("[data-from]"), to = find("[data-to]");
     const site = find("[data-site]"), storage = find("[data-storage]"), kind = find("[data-kind]");
-    const filterFields = [from, to, site, storage, kind];
+    const condition = find("[data-health-filter]"), docType = find("[data-doc-type]"), checked = find("[data-checked]");
+    const filterFields = [from, to, site, storage, kind, condition, docType, checked];
+    const progress = find(".rp-progress"), stop = find("[data-stop]"), scan = find("[data-scan]");
+    const bulk = find("[data-bulk]"), selectAll = find("[data-select-all]");
+    const labels = Object.fromEntries([...condition.options].map(opt => [opt.value, opt.text]));
+    labels.checking = "Checking…";
+    const problems = new Set(["invalid","corrupted","missing","denied","broken"]);
+    const places = {local:"Local PDF", cloud:"Cloudflare PDF", public:"Public URL", app:"AI Pantry link"};
+    const repairNames = {restore:"Restore Local PDF", regenerate:"Regenerate PDF", recapture:"Recapture Original",
+        upload:"Repair Cloudflare Copy", relink:"Repair Public Link"};
+    const selection = new Set();
+    let running = false, checking = "", csrf = "", lastScan = "", candidates = [], jobId = "";
+    const health = row => row.health?.status || "unchecked";
+    const attention = row => problems.has(health(row));
+    const blocked = (row, dest) => problems.has(row.health?.checks?.[dest]?.status);
+    const canRepair = row => Boolean(row.health?.steps?.length);
+    const docLabel = row => row.kind === "generated_recipe" ? "Generated recipe" : "Original";
     const dialog = find("dialog"), body = find(".rp-body"), error = find(".rp-error");
     const notice = find("[data-notice]");
     const collator = new Intl.Collator(undefined, {numeric:true, sensitivity:"base"});
@@ -90,8 +106,8 @@
     }
 
     function status(row) {
-        if (!row.view) return "Unavailable";
         if (row.public_url || active(row)) return "Shared";
+        if (!row.view) return "Unavailable";
         return row.expired || row.link ? "Expired" : "Private";
     }
 
@@ -99,6 +115,7 @@
         const label = status(row);
         const mark = node("span", label, "rp-badge");
         mark.dataset.status = label;
+        if (label === "Shared") mark.title = "A sharing link exists. Check PDF health to verify access.";
         mark.prepend(icon(label === "Shared" ? "link" : label === "Expired" ? "clock" : "lock"));
         return mark;
     }
@@ -124,21 +141,57 @@
         graphic.setAttribute("aria-hidden","true");
         graphic.append(icon("document"),node("span","PDF"));
         const main = node("div","","rp-text");
-        const metadata = [row.site, stamp(row.modified), size(row.size)].filter(Boolean);
+        const metadata = [docLabel(row), row.site, stamp(row.modified), size(row.size)].filter(Boolean);
         main.append(node("h3",row.title), node("p",metadata.join(" · ")));
+        if (attention(row)) {
+            item.classList.add("rp-problem");
+            main.append(node("p",row.health.message,"rp-reason"));
+        }
+        if (canRepair(row)) {
+            const box = node("input");
+            box.type = "checkbox";
+            box.setAttribute("aria-label","Select " + row.title + " (" + docLabel(row) + ") for repair");
+            box.checked = selection.has(row.id);
+            box.disabled = running;
+            box.onchange = () => {
+                if (box.checked) selection.add(row.id);
+                else selection.delete(row.id);
+                selectionBar();
+            };
+            graphic.replaceChildren(box);
+            graphic.removeAttribute("aria-hidden");
+            graphic.classList.add("rp-select");
+        }
         const actions = node("div","","rp-actions");
-        if (row.view) {
-            actions.append(link("Open PDF",row.view,"external-link"));
+        const target = row.storage === "cloud" ? "public" : "local";
+        if (row.view && !blocked(row,target)) actions.append(link("Open PDF",row.view,"external-link"));
+        else if (row.public_url && row.health?.checks?.public?.status === "healthy") {
+            actions.append(link("Open Cloud PDF",row.public_url,"external-link"));
+        }
+        if (attention(row)) {
+            const repair = button(canRepair(row) ? "Repair PDF" : "Review",
+                () => canRepair(row) ? preview([row]) : healthDetails(row),null,"rp-accent");
+            repair.disabled = running && canRepair(row);
+            actions.append(repair);
+        } else if (row.view) {
             actions.append(status(row) === "Shared"
                 ? button("Copy Link", () => copy(row), "link","rp-accent")
                 : button("Create Share Link", () => manage(row), "link","rp-accent"));
         }
+        const states = node("div","","rp-states");
+        const statusKey = checking === row.id ? "checking" : health(row);
+        const indicator = button(labels[statusKey],() => healthDetails(row),
+            statusKey === "healthy" ? "shield-check" : statusKey === "unchecked" ? "clock" : null,"rp-condition");
+        indicator.dataset.health = statusKey;
+        indicator.title = "View validation details for " + row.title;
+        states.append(indicator,badge(row));
         const more = button("", () => options(row),"more","rp-more");
         more.setAttribute("aria-label","Actions for " + row.title);
         more.setAttribute("aria-haspopup","dialog");
         actions.append(more);
-        item.append(graphic,main,badge(row),actions);
+        item.append(graphic,main,states,actions);
         row.trigger = more;
+        row.indicator = indicator;
         return item;
     }
 
@@ -166,15 +219,24 @@
             if (storage.value === "local" && row.storage === "cloud" || storage.value === "cloud" && !row.public_url) return false;
             if (kind.value === "link" && !active(row) || kind.value === "public" && !row.public_url ||
                     kind.value === "expired" && status(row) !== "Expired") return false;
+            if (condition.value && condition.value !== health(row)) return false;
+            if (docType.value && docType.value !== row.kind) return false;
+            if (checked.value && dayKey(localDate(row.health?.checked)) !== checked.value) return false;
             const day = dayKey(row.date);
             return (!from.value || day && day >= from.value) && (!to.value || day && day <= to.value);
         });
-        const inState = (row,key) => key === "all" || status(row).toLowerCase() === key;
+        const inState = (row,key) => key === "attention" ? attention(row) : key === "all" || status(row).toLowerCase() === key;
         for (const tab of root.querySelectorAll("[data-state]")) {
             tab.setAttribute("aria-pressed", String(tab.dataset.state === state));
             tab.querySelector("span").textContent = matching.filter(row => inState(row,tab.dataset.state)).length;
         }
         const visible = matching.filter(row => inState(row,state)).sort(compare);
+        candidates = visible.filter(canRepair);
+        const ids = new Set(candidates.map(row => row.id));
+        for (const id of selection) if (!ids.has(id)) selection.delete(id);
+        selectionBar();
+        find("[data-last-scan]").textContent = lastScan ? "Last full check · " + stamp(lastScan) : "";
+        scan.disabled = running || !rows.length;
         results.replaceChildren(...visible.map(card));
         if (!rows.length) empty("No recipe PDFs yet","Browse Recipes",() => back("all"));
         else if (!visible.length) empty(from.value && to.value && from.value > to.value ?
@@ -218,7 +280,15 @@
     function options(row) {
         show("PDF actions", row);
         const actions = node("div","","rp-menu");
-        if (row.storage !== "cloud" && row.view) {
+        const verify = button("Check PDF Health", () => run({action:"scan",ids:[row.id]}),"shield-check");
+        verify.disabled = running;
+        actions.append(verify,button("View Validation Details", () => healthDetails(row),"document"));
+        if (canRepair(row)) {
+            const repair = button(repairNames[row.health.steps[0]] || "Repair PDF", () => preview([row]),"check");
+            repair.disabled = running;
+            actions.append(repair);
+        }
+        if (row.storage !== "cloud" && row.view && !blocked(row,"local")) {
             const download = link("Download PDF",row.view + "&download=1","download");
             download.download = row.filename;
             actions.append(download);
@@ -227,7 +297,7 @@
         if (row.site) actions.append(link("View Original Source",row.recipe,"external-link"));
         actions.append(button("PDF Details", () => details(row),"document"),
             button("Manage Sharing", () => manage(row),"link"));
-        if (!row.public_url && row.can_publish) {
+        if (!row.public_url && row.can_publish && !blocked(row,"local")) {
             actions.append(button("Create Public Link", () => publish(row),"cloud-upload"));
         }
         if (active(row)) actions.append(button("Revoke Share Link", () => revoke(row),"lock","rp-danger"));
@@ -247,7 +317,7 @@
     }
 
     async function copy(row, url = active(row)?.share_url || row.public_url) {
-        if (!url) return manage(row);
+        if (!url || blocked(row, url === row.public_url ? "public" : "app")) return manage(row);
         try {
             await navigator.clipboard.writeText(url);
             if (dialog.open) dialog.close();
@@ -265,6 +335,11 @@
     }
 
     function linkField(row, label, url) {
+        const dest = url === row.public_url ? "public" : "app";
+        if (blocked(row,dest)) {
+            body.append(node("strong",label),node("p","Copy disabled. " + row.health.checks[dest].message,"rp-reason"));
+            return;
+        }
         const group = node("div","","rp-link");
         const input = node("input");
         input.readOnly = true;
@@ -285,10 +360,15 @@
         }
         if (row.public_url) {
             linkField(row,"Public Cloudflare link",row.public_url);
-            body.append(node("p","Anyone with this URL can access the public copy. AI Pantry expiration and revocation only apply to the app link."));
+            body.append(node("p","Public Cloudflare links do not require an AI Pantry account. AI Pantry expiration and revocation only apply to the app link."));
         }
         if (token || row.public_url) {
             if (token) body.append(button("Revoke Share Link", () => revoke(row),"lock","rp-danger"));
+            footer();
+            return;
+        }
+        if (blocked(row,"local") || !row.view) {
+            body.append(node("p","Check and repair this file before creating a link."));
             footer();
             return;
         }
@@ -323,6 +403,11 @@
 
     async function post(row, action, fields, progress) {
         if (busy) return;
+        if (running) {
+            error.hidden = false;
+            error.textContent = "Wait for the current PDF check or repair to finish.";
+            return;
+        }
         busy = true;
         body.inert = true;
         find("[data-close]").disabled = true;
@@ -337,6 +422,12 @@
             });
             const data = await response.json();
             if (!response.ok || !data.ok) throw new Error(data.error || "Could not update sharing.");
+            if (action === "share" || action === "cloudflare_upload") row.health = {};
+            else if (row.health?.checks) {
+                delete row.health.checks.app;
+                row.health.steps = [];
+                if (row.health.status === "broken") row.health = {};
+            }
             if (action === "share") {
                 row.link = data;
                 row.expired = false;
@@ -349,7 +440,7 @@
                 row.link = null;
                 row.expired = false;
                 dialog.close();
-                notify(row.public_url ? "App link revoked. The public URL still works." : "Share link revoked.");
+                notify(row.public_url ? "App link revoked. The public URL is unchanged." : "Share link revoked.");
             }
             render();
         } catch (err) {
@@ -364,6 +455,224 @@
         }
     }
 
+    function selectionBar() {
+        find(".rp-selection").hidden = !candidates.length;
+        selectAll.disabled = running;
+        selectAll.checked = selection.size > 0 && selection.size === candidates.length;
+        selectAll.indeterminate = selection.size > 0 && !selectAll.checked;
+        bulk.disabled = running || !selection.size;
+        bulk.textContent = "Repair Selected" + (selection.size ? " (" + selection.size + ")" : "");
+    }
+
+    function healthDetails(row) {
+        show("PDF Health Details",row);
+        const report = row.health || {};
+        const checks = report.checks || {};
+        body.append(facts({
+            "Document":docLabel(row), "Health":labels[health(row)], "File size":size(row.size),
+            "Last checked":stamp(report.checked) || "Not checked", "Last healthy":stamp(report.last_success),
+            "Last repair":report.repair && stamp(report.repair.at) + " · " + report.repair.outcome,
+        }));
+        if (report.repair?.message) body.append(node("p",report.repair.message));
+        const technical = {};
+        for (const [key,check] of Object.entries(checks)) {
+            const box = node("div","","rp-result");
+            box.dataset.health = check.status;
+            const stateName = labels[check.status] || (check.status === "expired" ? "Expired" : "Revoked");
+            box.append(node("strong",places[key] + " · " + stateName),node("p",check.message));
+            const info = [size(check.size),check.pages && check.pages + (check.pages === 1 ? " page" : " pages")].filter(Boolean);
+            if (info.length) box.append(node("p",info.join(" · ")));
+            if (check.http) technical["Public response"] = "HTTP " + check.http;
+            if (check.code) technical[places[key]] = check.code;
+            body.append(box);
+        }
+        if (!report.checked) body.append(node("p","Check the available copies and links without changing any files."));
+        if (attention(row)) {
+            const advice = canRepair(row) ? repairNames[report.steps[0]] + ". Review the changes before confirming." :
+                "Automatic repair is unavailable. Review the source document, storage permissions or link settings.";
+            body.append(node("strong","Recommended action"),node("p",advice));
+            if (row.recipe) body.append(link("View Recipe",recipeEditPageUrl(row.recipe),"recipes"));
+        }
+        if (row.public_url || active(row)) body.append(button("Manage Sharing",() => manage(row),"link"));
+        if (report.checked || report.history?.length) {
+            const detail = node("details");
+            detail.append(node("summary","Technical details and history"),
+                facts({...technical,Validator:report.validation_version}));
+            for (const entry of report.history || []) {
+                detail.append(node("p",[stamp(entry.checked),labels[entry.status],entry.repair].filter(Boolean).join(" · ")));
+            }
+            body.append(detail);
+        }
+        const verify = button(report.checked ? "Check Again" : "Check PDF Health",
+            () => run({action:"scan",ids:[row.id]}));
+        verify.disabled = running;
+        const repair = button("Repair PDF",() => preview([row]),null,"rp-primary");
+        repair.disabled = running;
+        footer(verify,...(canRepair(row) ? [repair] : []));
+    }
+
+    async function requestHealth(payload) {
+        const response = await fetch("/pdfs/health", {
+            method:"POST", cache:"no-store",
+            headers:{...headers,"Content-Type":"application/json","X-CSRF-Token":csrf},
+            body:JSON.stringify(payload),
+        });
+        if (!response.ok || response.redirected) {
+            const message = await response.json().catch(() => ({}));
+            throw new Error(message.error || "Reopen Recipe PDFs and try again.");
+        }
+        return response;
+    }
+
+    async function preview(selectedRows) {
+        if (running || busy || !selectedRows.length) return;
+        const row = selectedRows[0];
+        show("Review repairs", row);
+        body.replaceChildren(node("p","Checking repair options…"));
+        busy = true;
+        find("[data-close]").disabled = true;
+        try {
+            const res = await requestHealth({action:"preview",ids:selectedRows.map(r => r.id)});
+            const {plans,skipped} = await res.json();
+            body.replaceChildren();
+            if (skipped) body.append(node("p",skipped + " skipped. These documents have changed or cannot be safely replaced."));
+            if (!plans.length) {
+                footer();
+                return;
+            }
+            find("#rpDialogTitle").textContent = "Repair " + plans.length + (plans.length === 1 ? " PDF?" : " PDFs?");
+            for (const plan of plans) {
+                const box = node("div","","rp-result");
+                box.append(node("strong",plan.title + " · " + docLabel(plan)),node("p",plan.issue));
+                const list = node("ul");
+                for (const step of plan.steps) list.append(node("li",step));
+                box.append(list);
+                if (plan.app_link) box.append(node("p","Existing AI Pantry links will serve the replacement."));
+                if (plan.public) box.append(node("p","Anyone with the public URL may access the repaired copy."));
+                body.append(box);
+            }
+            body.append(node("p","AI Pantry validates replacements and backs up existing files before replacing them. No AI calls are needed." +
+                (plans.some(plan => plan.public || plan.cloud) ? " Cloudflare requests and storage may incur fees." : "")));
+            footer(button("Confirm Repairs", () => run({action:"repair", confirm:true,
+                ids:plans.map(p => p.id), approvals:Object.fromEntries(plans.map(p => [p.id,p.approval]))}, skipped),
+                "check","rp-primary"));
+        } catch (err) {
+            body.replaceChildren(node("p",err.message));
+            footer();
+        } finally {
+            busy = false;
+            find("[data-close]").disabled = false;
+            find("[data-close]").focus();
+        }
+    }
+
+    async function run(payload, skipped=0) {
+        if (running || busy) return;
+        if (dialog.open) dialog.close();
+        running = true;
+        jobId = "";
+        const repairing = payload.action === "repair";
+        const title = find("[data-progress-title]"), info = find("[data-progress-info]");
+        const meter = find("progress"), dismiss = find("[data-dismiss]");
+        progress.hidden = false;
+        stop.hidden = repairing;
+        stop.disabled = true;
+        dismiss.hidden = true;
+        meter.hidden = false;
+        meter.value = 0;
+        selection.clear();
+        title.textContent = repairing ? "Preparing repairs…" : "Starting PDF checks…";
+        info.textContent = "";
+        const completed = [];
+        render();
+        progress.scrollIntoView({block:"nearest"});
+        try {
+            const response = await requestHealth(payload);
+            const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+            let buffer = "", finished = false;
+            for (;;) {
+                const {value,done} = await reader.read();
+                if (done) break;
+                const lines = (buffer + value).split("\n");
+                buffer = lines.pop();
+                for (const line of lines) {
+                    if (!line) continue;
+                    const update = JSON.parse(line);
+                    const row = rows.find(r => r.id === update.id);
+                    if (update.event === "start") {
+                        jobId = update.job;
+                        stop.disabled = false;
+                        meter.max = update.total || 1;
+                    } else if (update.event === "checking") {
+                        checking = update.id;
+                        title.textContent = (repairing ? "Repairing PDFs" : "Checking PDFs") +
+                            " · " + (completed.length + 1) + " of " + meter.max;
+                        info.textContent = row?.title || "";
+                        if (row?.indicator) {
+                            row.indicator.dataset.health = "checking";
+                            row.indicator.textContent = labels.checking;
+                        }
+                    } else if (update.event === "result") {
+                        checking = "";
+                        completed.push(update.health);
+                        if (row) row.health = update.health;
+                        meter.value = update.done;
+                        render();
+                    } else if (update.event === "finish") {
+                        finished = true;
+                        lastScan = update.last_scan;
+                        const healthy = completed.filter(h => h.status === "healthy").length;
+                        const failed = completed.filter(h => problems.has(h.status)).length;
+                        const other = completed.length - healthy - failed;
+                        title.textContent = update.cancelled ? "Check cancelled" :
+                            repairing ? "Repairs complete" : "PDF health check complete";
+                        if (repairing) {
+                            const success = completed.filter(h => h.repair?.outcome === "successful").length;
+                            const partial = completed.filter(h => h.repair?.outcome === "partial").length;
+                            info.textContent = success + " successful · " + partial + " partial · " +
+                                (completed.length - success - partial) + " failed · " + skipped + " skipped";
+                            if (completed.length === 1 && completed[0].repair?.message) info.textContent += " · " + completed[0].repair.message;
+                        } else {
+                            info.textContent = healthy + " healthy · " + failed + (failed === 1 ? " needs attention" : " need attention") +
+                                (other ? " · " + other + " inconclusive" : "");
+                        }
+                    }
+                }
+            }
+            if (!finished) throw new Error("Check the library again to verify the latest result.");
+        } catch (err) {
+            title.textContent = repairing ? "Repair interrupted" : "Check interrupted";
+            info.textContent = err.message;
+        } finally {
+            checking = "";
+            running = false;
+            dismiss.hidden = false;
+            stop.hidden = true;
+            meter.hidden = true;
+            if (repairing && !root.hidden) await load();
+            else render();
+        }
+    }
+
+    scan.onclick = () => run({action:"scan"});
+    selectAll.onchange = () => {
+        selection.clear();
+        if (selectAll.checked) for (const row of candidates) selection.add(row.id);
+        render();
+    };
+    bulk.onclick = () => preview(candidates.filter(row => selection.has(row.id)));
+    find("[data-dismiss]").onclick = () => { progress.hidden = true; };
+    stop.onclick = async () => {
+        stop.disabled = true;
+        try {
+            await requestHealth({action:"cancel",job:jobId});
+            if (running) find("[data-progress-info]").textContent = "Stopping after the current document…";
+        } catch {
+            stop.disabled = false;
+            notify("Could not cancel the check. Try again.");
+        }
+    };
+
     async function load() {
         const current = ++requestId;
         results.setAttribute("aria-busy","true");
@@ -374,6 +683,8 @@
             if (!response.ok || response.redirected) throw new Error();
             const data = await response.json();
             if (current !== requestId) return;
+            csrf = data.csrf || "";
+            lastScan = data.last_scan || "";
             rows = data.pdfs.map(prepare);
             const selected = site.value;
             site.options.length = 1;
@@ -393,7 +704,7 @@
     }
 
     async function open() {
-        if (page.classList.contains("rp-mode") && !root.hidden && results.getAttribute("aria-busy")) return;
+        if (page.classList.contains("rp-mode") && !root.hidden && (running || results.getAttribute("aria-busy"))) return;
         if (root.hidden) lastScroll = scroller.scrollTop;
         page.classList.add("rp-mode");
         root.hidden = false;

@@ -1,0 +1,99 @@
+const {chromium} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
+
+(async () => {
+    const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    const page = await browser.newPage({viewport:{width:1550,height:1060}, reducedMotion:"reduce",
+        timezoneId:"America/Indiana/Indianapolis", locale:"en-US"});
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on("pageerror", err => errors.push(err.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    await page.context().addCookies([{...cookie,url:base}]);
+    let repairs = 0;
+    await page.route("**/*", route => {
+        const req = route.request();
+        const {origin,pathname} = new URL(req.url());
+        if (origin !== base || pathname === "/static/js/firebase-auth.js")
+            return route.fulfill({contentType:"text/javascript",body:""});
+        if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
+        if (pathname === "/pdfs/health" && req.postDataJSON().action === "repair") ++repairs;
+        return route.continue();
+    });
+    const root = page.locator("#recipePdfs");
+    const cards = root.locator(".rp-card");
+    const orzo = cards.filter({hasText:"Lemon Parmesan Orzo"});
+    const dialog = root.locator("dialog");
+    const action = (name,within=dialog) => within.getByRole("button",{name,exact:true}).click();
+    const shot = async name => {
+        if (screens) await page.screenshot({path:screens + "/health-" + name + ".png",animations:"disabled"});
+    };
+    const theme = name => page.evaluate(choice => window.aiPantryTheme.setPreference(choice),name);
+    try {
+        await page.goto(base + "/#recipesPage");
+        await theme("dark");
+        await page.locator("[data-open-pdfs]:visible").click();
+        await orzo.waitFor();
+        assert.equal(await root.locator('[data-health=unchecked]').count(),4);
+        await action("Check All PDFs",root);
+        await root.getByText("PDF health check complete").waitFor();
+        assert.equal(await root.locator("[data-state=attention] span").textContent(),"2");
+        assert.equal(await orzo.locator("a,button").filter({hasText:/Copy Link|Open PDF/}).count(),0);
+        await shot("desktop");
+        await action("Invalid content",orzo);
+        await dialog.locator("summary").click();
+        assert.match(await dialog.innerText(),/ERR_FILE_NOT_FOUND/);
+        await shot("detail");
+        await action("Manage Sharing");
+        assert.match(await dialog.innerText(), /Copy disabled/);
+        await action("Done");
+        await root.locator("[data-state=attention]").click();
+        await action("Repair PDF",orzo);
+        await dialog.getByText("Confirm Repairs").waitFor();
+        await shot("preview");
+        await action("Cancel");
+        assert.equal(repairs,0);
+        await theme("light");
+        await shot("light");
+        for (const width of [1440,1250,1100,768,390,320]) {
+            await page.setViewportSize({width,height:900});
+            await orzo.waitFor();
+            assert.ok(await root.evaluate(el => el.scrollWidth <= el.clientWidth+1),"overflow at " + width);
+            if (width === 390) {
+                await theme("dark");
+                await orzo.evaluate(el => el.scrollIntoView({block:"center"}));
+                await shot("mobile");
+            }
+        }
+        await page.setViewportSize({width:1550,height:1060});
+        await root.locator("[data-select-all]").check();
+        await action("Repair Selected (1)",root);
+        await action("Confirm Repairs");
+        await root.getByText("Repairs complete").waitFor();
+        await orzo.waitFor({state:"detached"});
+        assert.equal(repairs,1);
+        await root.locator("[data-clear]").click();
+        await orzo.locator("[data-health=healthy]").waitFor();
+        await shot("success");
+        await page.reload();
+        await orzo.locator("[data-health=healthy]").waitFor();
+        await orzo.locator(".rp-more").click();
+        await action("Check PDF Health");
+        await root.getByText("PDF health check complete").waitFor();
+        await action("Filters",root);
+        await root.locator("[data-health-filter]").selectOption("healthy");
+        assert.equal(await cards.count(),2);
+        await root.locator("[data-doc-type]").selectOption("generated_recipe");
+        assert.equal(await cards.count(),1);
+        await orzo.waitFor();
+        process.stdout.write(JSON.stringify({errors}));
+    } catch (err) {
+        console.error(err,errors,await root.innerText({timeout:1000}).catch(() => ""));
+        await shot("failed");
+        process.exitCode = 1;
+    } finally {
+        await browser.close();
+    }
+})();
