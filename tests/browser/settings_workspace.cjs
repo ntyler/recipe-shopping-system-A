@@ -56,6 +56,8 @@ const base = process.argv[2];
 
         await page.goto(base + "/#settingsWorkspaceSection");
         await menu.waitFor();
+        assert.equal(await entry("privacy").count(), 0);
+        assert.equal(await panel("privacy").count(), 0);
         assert.equal(await entry("chatgpt_models").count(), 0);
         assert.equal(await panel("profile").isVisible(), false);
         await open("security");
@@ -118,8 +120,8 @@ const base = process.argv[2];
             const {padding, border, borderRadius, backgroundColor, boxShadow} = getComputedStyle(el);
             return {x, y, width, padding, border, borderRadius, backgroundColor, boxShadow};
         });
-        await open("privacy");
-        const mobileLayout = await panelLayout(panel("privacy"));
+        await open("profile");
+        const mobileLayout = await panelLayout(panel("profile"));
         await returnToMenu();
         for (const [key, path] of legal) {
             await open(key);
@@ -160,6 +162,15 @@ const base = process.argv[2];
             await returnToMenu();
         }
         await open("terms");
+        // Navigating to a legacy bookmark should replace that entry, leaving Terms one step back.
+        await page.evaluate(() => { location.hash = "settingsPrivacyPanel"; });
+        await expectSection("privacy-policy");
+        assert.equal(new URL(page.url()).hash, "#settingsPrivacyPolicyPanel");
+        await page.goBack();
+        await expectSection("terms");
+        await page.goForward();
+        await expectSection("privacy-policy");
+        assert.equal(new URL(page.url()).hash, "#settingsPrivacyPolicyPanel");
         await returnToMenu();
         assert.deepEqual(documents, ["/terms", "/privacy"]);
         await open("family-members");
@@ -180,10 +191,17 @@ const base = process.argv[2];
                 else assert.ok((await menu.boundingBox()).x < (await panel("sessions").boundingBox()).x);
             }
         }
-        await page.goto(base + "/#settingsTermsPanel");
+        // A different query forces a fresh document load, not just a hash change.
+        documents.length = 0;
+        await page.goto(base + "/?source=bookmark#settingsPrivacyPanel");
+        await expectSection("privacy-policy");
+        await panel("privacy-policy").locator("article.public-legal-article").waitFor();
+        assert.equal(page.url(), base + "/?source=bookmark#settingsPrivacyPolicyPanel");
+        assert.deepEqual(documents, ["/privacy"]);
+        await page.goto(base + "/?source=bookmark#settingsTermsPanel");
         await expectSection("terms");
-        await open("privacy");
-        const desktopLayout = await panelLayout(panel("privacy"));
+        await open("profile");
+        const desktopLayout = await panelLayout(panel("profile"));
         for (const [key] of legal) {
             await open(key);
             const reader = panel(key);
@@ -201,6 +219,7 @@ const base = process.argv[2];
         await expectSection("terms");
         await page.goForward();
         await expectSection("privacy-policy");
+        assert.deepEqual(documents, ["/privacy", "/terms"]);
         await entry("terms").press("Enter");
         await expectSection("terms");
         assert.ok(await panel("terms").locator("h1").evaluate(el =>

@@ -225,7 +225,6 @@ const SETTINGS_SECTION_TARGETS = {
     storeOptionsSection: "stores-shopping",
     settingsStoresShoppingPanel: "stores-shopping",
     "store-options": "stores-shopping",
-    settingsPrivacyPanel: "privacy",
     settingsTermsPanel: "terms",
     settingsPrivacyPolicyPanel: "privacy-policy",
     accountDeletePanel: "danger-zone",
@@ -1041,6 +1040,10 @@ function openWorkspacePanel(panelId, options = {}) {
 async function openHashTargetWorkspace(hash = window.location.hash, options = {}) {
     let targetId = targetIdFromHash(hash);
     if (document.body.dataset.appShellMode === "spa") {
+        if (targetId === "settingsPrivacyPanel") {
+            targetId = "settingsPrivacyPolicyPanel";
+            appShellUpdateHash(targetId, true);
+        }
         if (!targetId && new URLSearchParams(location.search).get("account_panel") === "two_factor") {
             targetId = "accountTwoFactorPanel";
         }

@@ -11,8 +11,10 @@
             host.append(form);
             if (host.closest(".settings-account-block")) form.hidden = false;
         }
-        const target = location.hash.slice(1) || document.body.dataset.familyEntry ||
+        const requested = location.hash.slice(1) || document.body.dataset.familyEntry ||
             (new URLSearchParams(location.search).get("account_panel") === "two_factor" ? "accountTwoFactorPanel" : "");
+        // Show the policy immediately while the router updates the old bookmark.
+        const target = requested === "settingsPrivacyPanel" ? "settingsPrivacyPolicyPanel" : requested;
         if (!target) return;
         const owner = document.getElementById(target)?.closest("[data-settings-panel]");
         const buttons = [...workspace.querySelectorAll("[data-settings-nav-button]")];

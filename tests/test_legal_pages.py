@@ -173,9 +173,8 @@ def test_sign_in_legal_sentence_and_footer_use_same_tab_links(monkeypatch, tmp_p
     assert "form.reset" not in script
 
 
-def test_settings_privacy_links_to_current_public_documents_in_new_tabs(monkeypatch, tmp_path):
+def test_settings_legal_group_opens_the_same_documents_as_the_login_page(monkeypatch, tmp_path):
     app = seeded_app(monkeypatch, tmp_path)
-    monkeypatch.setitem(LEGAL_DOCUMENTS["privacy"], "last_updated", "August 1, 2026")
     with app.test_client() as client:
         login = BeautifulSoup(client.get("/").data, "html.parser")
         login_links = [link["href"] for link in login.select(".public-auth-legal a")]
@@ -184,17 +183,24 @@ def test_settings_privacy_links_to_current_public_documents_in_new_tabs(monkeypa
             session["user_id"] = "legal-page-user"
         for path in ("/", "/settings/family-members"):
             html = BeautifulSoup(client.get(path).data, "html.parser")
-            section = html.select_one("#settingsPrivacyPanel .settings-legal")
-            assert section.h4.get_text(strip=True) == "Legal & Policies"
-            links = section.select("a")
-            assert [link["href"] for link in links] == login_links
-            for link in links:
-                document = LEGAL_DOCUMENTS[link["href"].lstrip("/")]
-                assert link.strong.get_text(strip=True) == document["short_title"]
-                assert link.small.get_text(strip=True) == f"Last updated {document['last_updated']}"
+            nav = html.select_one(".settings-category-list")
+            assert not html.select('#settingsPrivacyPanel, [data-settings-section="privacy"], .settings-legal')
+            assert [item.get_text(strip=True) for item in nav.find_all(recursive=False)[-5:]] == [
+                "Legal & Policies", "Terms of Service", "Privacy Policy", "Danger Zone", "Delete Account",
+            ]
+            readers = html.select(".settings-reading")
+            assert [reader["data-legal-url"] for reader in readers] == login_links
+            for reader in readers:
+                url = reader["data-legal-url"]
+                button = nav.select_one(f'[aria-controls="{reader["id"]}"]')
+                assert button["data-settings-target"] == reader["id"]
+                title = LEGAL_DOCUMENTS[url.lstrip("/")]["short_title"]
+                assert button.get_text(strip=True) == reader.h1.get_text(strip=True) == title
+                link = reader.select_one("a.settings-document-link")
+                assert link["href"] == url
                 assert link["target"] == "_blank"
                 assert "noopener" in link["rel"]
-                assert "opens in a new tab" in link.get_text()
+                assert "Open in new tab" in link.get_text()
 
 
 def test_legal_pages_reuse_light_and_dark_public_theme_and_responsive_contract(monkeypatch, tmp_path):

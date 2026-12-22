@@ -343,38 +343,6 @@
                 </div>
             </section>
 
-            <section id="settingsPrivacyPanel"
-                     class="settings-panel"
-                     data-settings-panel="privacy"
-                     hidden>
-                <div class="settings-panel-header">
-                    <div>
-                        <h3>Privacy</h3>
-                        <p>Workspace privacy and data ownership.</p>
-                    </div>
-                </div>
-                <article class="settings-privacy-card">
-                    {{ shell.svg_icon("help") }}
-                    <div>
-                        <strong>Your Privacy Matters</strong>
-                        <span>Recipes, lists, pantry records, and preferences are scoped to the active user or guest workspace.</span>
-                    </div>
-                </article>
-                <nav class="settings-legal" aria-labelledby="settingsLegalTitle">
-                    <h4 id="settingsLegalTitle">Legal &amp; Policies</h4>
-                    {% for endpoint, document in settings_legal_documents %}
-                        <a href="{{ url_for(endpoint) }}" target="_blank" rel="noopener noreferrer">
-                            <span>
-                                <strong>{{ document.short_title }}</strong>
-                                <small>Last updated {{ document.last_updated }}</small>
-                            </span>
-                            <span class="settings-legal-action" aria-hidden="true">View {{ shell.svg_icon("external-link") }}</span>
-                            <span class="sr-only">(opens in a new tab)</span>
-                        </a>
-                    {% endfor %}
-                </nav>
-            </section>
-
             {% for endpoint, document in settings_legal_documents %}
             {% set terms = document.slug == 'terms' %}
             {% set panel_id = 'settingsTermsPanel' if terms else 'settingsPrivacyPolicyPanel' %}
