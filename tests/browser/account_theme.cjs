@@ -152,7 +152,8 @@ const options = JSON.parse(fs.readFileSync(0, "utf8"));
         await inspect("#accountUsageDashboardPanel");
         for (const [key, panel] of [
             ["security", "#accountTwoFactorPanel"],
-            ["communications", "#accountPushNotificationsPanel"],
+            ["notifications", "#accountPushNotificationsPanel"],
+            ["feedback-support", "#feedbackSupportSection"],
             ["danger-zone", "#accountDeletePanel"],
             ["sessions", "#settingsSessionsPanel"],
         ]) {

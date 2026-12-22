@@ -1,7 +1,10 @@
 """Navigation between Settings categories reuses the account forms in the app shell."""
 import json
+import os
 from pathlib import Path
 
+from PushShoppingList.services import feedback_service as feedback
+from PushShoppingList.services import user_account_service as accounts
 from test_ingredient_image_lightbox import run_browser
 from test_rules_editor import rules_app
 
@@ -16,3 +19,50 @@ def test_settings_navigation(rules_app):
         "name": cookie.key, "value": cookie.value,
     })
     assert result["errors"] == []
+
+
+def test_notification_and_feedback_settings(rules_app, tmp_path, monkeypatch):
+    """Keep storage and delivery isolated while exercising the signed-in Settings shell."""
+    monkeypatch.setattr(feedback, "FEEDBACK_FILE", tmp_path / "feedback.json")
+    monkeypatch.setattr(feedback, "FEEDBACK_UPLOAD_DIR", tmp_path / "uploads")
+    monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
+    monkeypatch.setattr(accounts, "WEB_PUSH_PUBLIC_KEY", "AQID")
+    monkeypatch.setattr(accounts, "generate_ntfy_topic", lambda: "settings-test-only")
+    accounts.update_notification_settings("user-a", enabled=True)
+    cookies = {}
+    for user in ("user-a", "user-b"):
+        client = rules_app.test_client()
+        with client.session_transaction() as session:
+            session["user_id"] = user
+        cookie = client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+        cookies[user] = {"name": cookie.key, "value": cookie.value}
+        if user == "user-a":
+            client.post("/feedback/submit", data={
+                "feedback_type": "Feature Request", "subject": "Filter recipes by cooking time",
+                "description": "A 30-minute filter would help when planning weekday meals.",
+            })
+
+    # The second user cannot change a ticket in the admin queue.
+    original = feedback.FEEDBACK_FILE.read_bytes()
+    client.post("/feedback/FB-1001/admin", data={"status": "Resolved"})
+    assert feedback.FEEDBACK_FILE.read_bytes() == original
+    guest = rules_app.test_client()
+    guest.get("/guest/start")
+    response = guest.get("/")
+    assert response.status_code == 200
+    guest_page = response.get_data(as_text=True)
+    assert 'id="feedbackForm"' not in guest_page
+    assert 'id="adminFeedbackTitle"' not in guest_page
+    assert 'id="accountPushNotificationsPanel"' not in guest_page
+
+    scenario = Path(__file__).with_name("browser") / "settings_contact.cjs"
+    report = run_browser(rules_app, f"require({json.dumps(str(scenario.resolve()))})", {
+        "cookies": cookies, "screens": os.getenv("SETTINGS_CONTACT_QA"),
+    })
+    assert report["errors"] == []
+    assert report["flashes"] == 0
+    tickets = feedback.load_feedback_payload()["feedback"]
+    assert len(tickets) == 2
+    submitted = next(item for item in tickets if item["user"]["user_id"] == "user-b")
+    assert submitted["subject"] == "A saved draft"
+    assert len(submitted["attachments"]) == 2

@@ -52,7 +52,7 @@ def update_feedback_admin_route(feedback_id):
         request.files,
     )
     flash_feedback_result(result, "Feedback updated.")
-    return redirect(url_for("main_bp.index", _anchor=f"feedback-{feedback_id}"))
+    return redirect(url_for("main_bp.index", _anchor=f"admin-feedback-{feedback_id}"))
 
 
 @feedback_bp.route("/feedback/<feedback_id>/comment", methods=["POST"])

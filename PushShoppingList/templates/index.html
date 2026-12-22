@@ -337,7 +337,9 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
     {% include "sections/settings_workspace.html" %}
     {% include "sections/user_account.html" %}
     {% if not current_user %}
-        {% include "sections/feedback_support.html" %}
+        {% with feedback_support_account_panel=true %}
+            {% include "sections/feedback_support.html" %}
+        {% endwith %}
     {% endif %}
     {% if admin_support_dashboard and admin_support_dashboard.is_admin %}
         <section id="performanceDiagnosticsSection"

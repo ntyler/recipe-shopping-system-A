@@ -9,12 +9,14 @@
             const form = document.getElementById(host.dataset.settingsHost);
             if (!form) continue;
             host.append(form);
-            if (host.closest(".settings-account-block")) form.hidden = false;
+            if (host.hasAttribute("data-settings-persistent") || host.closest(".settings-account-block")) form.hidden = false;
         }
         const requested = location.hash.slice(1) || document.body.dataset.familyEntry ||
             (new URLSearchParams(location.search).get("account_panel") === "two_factor" ? "accountTwoFactorPanel" : "");
-        // Show the policy immediately while the router updates the old bookmark.
-        const target = requested === "settingsPrivacyPanel" ? "settingsPrivacyPolicyPanel" : requested;
+        // Resolve old bookmarks before first paint, including ticket links from form redirects.
+        const target = requested === "settingsPrivacyPanel" ? "settingsPrivacyPolicyPanel" :
+            requested === "settingsCommunicationsPanel" || requested === "accountPushNotificationsPanel" ? "settingsNotificationsPanel" :
+            /^(admin-)?feedback-/.test(requested) ? "settingsFeedbackPanel" : requested;
         if (!target) return;
         const owner = document.getElementById(target)?.closest("[data-settings-panel]");
         const buttons = [...workspace.querySelectorAll("[data-settings-nav-button]")];

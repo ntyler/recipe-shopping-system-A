@@ -207,9 +207,11 @@ const SETTINGS_SECTION_TARGETS = {
     accountUsageDashboardPanel: "usage-billing",
     settingsSecurityPanel: "security",
     accountTwoFactorPanel: "security",
-    settingsCommunicationsPanel: "communications",
-    accountPushNotificationsPanel: "communications",
-    feedbackSupportSection: "communications",
+    settingsNotificationsPanel: "notifications",
+    settingsCommunicationsPanel: "notifications",
+    accountPushNotificationsPanel: "notifications",
+    settingsFeedbackPanel: "feedback-support",
+    feedbackSupportSection: "feedback-support",
     settingsSessionsPanel: "sessions",
     settingsFamilyMembersPanel: "family-members",
     screenSettingsCard: "display",
@@ -894,11 +896,23 @@ async function openAppPage(pageId, options = {}) {
 }
 
 function settingsSectionFromTargetId(targetId) {
+    if (/^(admin-)?feedback-/.test(targetId)) return "feedback-support";
     return SETTINGS_SECTION_TARGETS[String(targetId || "")] || "";
 }
 
 function settingsSectionFromHash(hash = window.location.hash) {
     return settingsSectionFromTargetId(targetIdFromHash(hash));
+}
+
+let contactSettingsTitle = "";
+function updateSettingsPageTitle(panel) {
+    if (panel?.classList.contains("settings-contact")) {
+        contactSettingsTitle = panel.querySelector("h3").textContent + " · AI Pantry";
+        document.title = contactSettingsTitle;
+    } else if (contactSettingsTitle) {
+        if (document.title === contactSettingsTitle) document.title = "Shopping List";
+        contactSettingsTitle = "";
+    }
 }
 
 function setSettingsWorkspaceVisible(visible) {
@@ -907,6 +921,7 @@ function setSettingsWorkspaceVisible(visible) {
     if (workspace) {
         workspace.hidden = !visible;
         if (!visible) {
+            updateSettingsPageTitle(null);
             window.familyMembersSettings?.hide();
             const models = workspace.querySelector("[data-chatgpt-models-panel]");
             if (models) models.hidden = true;
@@ -929,7 +944,7 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     setUserAccountWorkspaceVisible(false);
     hideAppPageWorkspaces();
 
-    const normalizedSection = String(sectionKey || "profile");
+    const normalizedSection = sectionKey === "communications" ? "notifications" : String(sectionKey || "profile");
     let activePanel = [...workspace.querySelectorAll("[data-settings-panel]")]
         .find(panel => panel.dataset.settingsPanel === normalizedSection);
     const fallbackPanel = workspace.querySelector('[data-settings-panel="profile"]');
@@ -950,6 +965,7 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     });
     if (activeSection === "family-members") window.familyMembersSettings?.show();
     else window.familyMembersSettings?.hide();
+    updateSettingsPageTitle(activePanel);
 
     workspace.querySelectorAll("[data-settings-nav-button]").forEach(button => {
         const isActive = button.dataset.settingsSection === activeSection;
@@ -961,6 +977,14 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
         }
     });
 
+    if (activeSection === "feedback-support") {
+        const ticket = expandFeedbackTicketFromHash();
+        if (ticket) requestAnimationFrame(() => {
+            if (workspace.hidden || activePanel.hidden) return;
+            ticket.scrollIntoView({block: "nearest"});
+            ticket.querySelector("[data-feedback-ticket-toggle]")?.focus({preventScroll: true});
+        });
+    }
     if (modelSection) {
         const region = appMainScrollRegion();
         if (region) region.scrollTop = 0;
@@ -1037,8 +1061,14 @@ function openWorkspacePanel(panelId, options = {}) {
 async function openHashTargetWorkspace(hash = window.location.hash, options = {}) {
     let targetId = targetIdFromHash(hash);
     if (document.body.dataset.appShellMode === "spa") {
-        if (targetId === "settingsPrivacyPanel") {
-            targetId = "settingsPrivacyPolicyPanel";
+        const replacement = {
+            settingsPrivacyPanel: "settingsPrivacyPolicyPanel",
+            settingsCommunicationsPanel: "settingsNotificationsPanel",
+            accountPushNotificationsPanel: "settingsNotificationsPanel",
+            feedbackSupportSection: "settingsFeedbackPanel",
+        };
+        if (Object.hasOwn(replacement, targetId)) {
+            targetId = replacement[targetId];
             appShellUpdateHash(targetId, true);
         }
         if (!targetId && new URLSearchParams(location.search).get("account_panel") === "two_factor") {
@@ -1269,7 +1299,6 @@ async function activateAppShellNavLink(link, options = {}) {
     }
 
     if (action === "feedback-support" && typeof openFeedbackSupportSection === "function") {
-        appShellUpdateHash(targetId || "feedbackSupportSection");
         return openFeedbackSupportSection();
     }
 
@@ -68619,8 +68648,9 @@ function toggleFeedbackTicket(toggle) {
     return false;
 }
 
-function collapseAllFeedbackTickets() {
-    document.querySelectorAll("[data-feedback-ticket]").forEach(ticket => {
+function collapseAllFeedbackTickets(button) {
+    const section = button?.closest("section") || document;
+    section.querySelectorAll("[data-feedback-ticket]").forEach(ticket => {
         setFeedbackTicketExpanded(ticket, false);
     });
 
@@ -68630,11 +68660,11 @@ function collapseAllFeedbackTickets() {
 function expandFeedbackTicketFromHash() {
     const hash = window.location.hash || "";
 
-    if (!hash.startsWith("#feedback-")) {
+    if (!/^#(admin-)?feedback-/.test(hash)) {
         return;
     }
 
-    const ticket = document.getElementById(hash.slice(1));
+    const ticket = document.getElementById(hash.slice(1)) || document.getElementById("admin-" + hash.slice(1));
 
     if (!ticket || !ticket.matches("[data-feedback-ticket]")) {
         return;
@@ -68642,6 +68672,7 @@ function expandFeedbackTicketFromHash() {
 
     closeSiblingFeedbackTickets(ticket);
     setFeedbackTicketExpanded(ticket, true);
+    return ticket;
 }
 
 function bindFeedbackTickets() {
@@ -68654,12 +68685,7 @@ function bindFeedbackTickets() {
         setFeedbackTicketExpanded(ticket, ticket.classList.contains("feedback-ticket-expanded"));
     });
 
-    if (document.documentElement.dataset.feedbackTicketsGlobalBound !== "1") {
-        document.documentElement.dataset.feedbackTicketsGlobalBound = "1";
-        window.addEventListener("hashchange", expandFeedbackTicketFromHash);
-    }
-
-    expandFeedbackTicketFromHash();
+    if (!document.querySelector("[data-settings-workspace]")) expandFeedbackTicketFromHash();
 }
 
 function openFeedbackSupportSection() {
@@ -68676,7 +68702,7 @@ function openFeedbackSupportSection() {
     }
 
     if (section.closest("[data-settings-host]")) {
-        return openSettingsSection("communications", {targetId: section.id});
+        return openSettingsSection("feedback-support");
     }
     if (section.matches("[data-feedback-support-panel]")) {
         section.hidden = false;
@@ -68702,7 +68728,7 @@ function closeFeedbackSupportSection() {
     const content = document.querySelector('[data-collapse-content="feedback-support"]');
 
     if (section?.closest("[data-settings-host]")) {
-        return openSettingsSection("communications");
+        return openSettingsSection("profile", {targetId: "settingsWorkspaceSection"});
     }
     if (section && section.matches("[data-feedback-support-panel]")) {
         section.hidden = true;
@@ -68730,7 +68756,7 @@ function openStoreRequestFeedback(button) {
     }
 
     if (section.closest("[data-settings-host]")) {
-        openSettingsSection("communications", {targetId: section.id});
+        openSettingsSection("feedback-support");
     } else if (section.matches("[data-feedback-support-panel]")) {
         section.hidden = false;
         hideAccountPanelsForFeedback(section);

@@ -886,7 +886,7 @@ def test_feedback_support_tickets_are_compact_collapsible_portal_rows():
     assert "Collapse All Feedback" in support_template
     assert "adminFeedbackTitle" in support_template
     assert "feedback-admin-count" in support_template
-    assert "collapseAllFeedbackTickets()" in support_template
+    assert "collapseAllFeedbackTickets(this)" in support_template
     assert "data-feedback-ticket" in ticket_template
     assert "data-feedback-ticket-toggle" in ticket_template
     assert 'aria-expanded="false"' in ticket_template
@@ -920,7 +920,7 @@ def test_feedback_support_tickets_are_compact_collapsible_portal_rows():
     assert ".feedback-admin-requester" in css
     assert ".feedback-timeline::before" in css
     assert "function toggleFeedbackTicket(toggle)" in script
-    assert "function collapseAllFeedbackTickets()" in script
+    assert "function collapseAllFeedbackTickets(button)" in script
     assert "function bindFeedbackTickets()" in script
     assert 'window.matchMedia("(max-width: 650px)")' in script
     assert "closeSiblingFeedbackTickets(ticket)" in script

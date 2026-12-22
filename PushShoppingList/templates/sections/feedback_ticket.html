@@ -3,7 +3,7 @@
          class="feedback-ticket{% if feedback.unread_notifications_count %} has-unread{% endif %}"
          data-feedback-ticket>
     <button type="button"
-            class="feedback-ticket-summary"
+            class="feedback-ticket-summary secondary"
             data-feedback-ticket-toggle
             aria-expanded="false"
             aria-controls="{{ feedback_body_id }}"
@@ -124,13 +124,13 @@
 
         {% if feedback.can_reopen %}
             <form method="POST" action="{{ url_for('feedback_bp.reopen_feedback_route', feedback_id=feedback.feedback_id) }}">
-                <button type="submit" class="feedback-secondary-btn">Reopen Ticket</button>
+                <button type="submit" class="feedback-secondary-btn secondary">Reopen Ticket</button>
             </form>
         {% endif %}
 
         {% if feedback.unread_notifications_count %}
             <form method="POST" action="{{ url_for('feedback_bp.mark_feedback_read_route', feedback_id=feedback.feedback_id) }}">
-                <button type="submit" class="feedback-secondary-btn">Mark updates read</button>
+                <button type="submit" class="feedback-secondary-btn secondary">Mark updates read</button>
             </form>
         {% endif %}
     </div>

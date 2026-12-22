@@ -26,6 +26,7 @@
          data-collapse-default="collapsed"
          data-collapse-mobile-default="collapsed">
 {% endif %}
+    {% if not feedback_support_account_panel %}
     <div class="user-push-panel-header feedback-support-panel-header">
         <h3>Feedback &amp; Support</h3>
         <button type="button"
@@ -46,6 +47,7 @@
         </p>
     </div>
 
+    {% endif %}
     {% if feedback_messages %}
         <div class="feedback-messages" aria-live="polite">
             {% for message in feedback_messages %}
@@ -59,7 +61,8 @@
               class="feedback-form"
               method="POST"
               action="{{ url_for('feedback_bp.submit_feedback_route') }}"
-              enctype="multipart/form-data">
+              enctype="multipart/form-data" aria-labelledby="feedbackFormTitle">
+            <h4 id="feedbackFormTitle">Submit Feedback</h4>
             <div class="feedback-form-grid">
                 <label>
                     <span>Feedback Type</span>
@@ -77,19 +80,22 @@
                     <span>Description</span>
                     <textarea id="feedbackDescriptionInput" name="description" required></textarea>
                 </label>
-                <div class="feedback-form-attachments-heading">Attachments</div>
+                <div class="feedback-form-attachments-heading">Attachments (optional)</div>
                 <label>
-                    <span>Attach Screenshot</span>
+                    <span>Screenshot</span>
                     <input type="file" name="screenshot" accept="image/png,image/jpeg,image/webp,image/gif">
                 </label>
                 <label>
-                    <span>Attach File</span>
+                    <span>File</span>
                     <input type="file"
                            name="attachment"
                            accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,text/markdown,text/csv,.doc,.docx,.xls,.xlsx">
                 </label>
             </div>
-            <button type="submit" class="feedback-submit-btn">Submit Feedback</button>
+            <div class="feedback-submit-row">
+                <a href="mailto:support@recipeshoppinglist.com">support@recipeshoppinglist.com</a>
+                <button type="submit" class="feedback-submit-btn">Submit Feedback</button>
+            </div>
         </form>
     {% else %}
         <div class="feedback-sign-in-panel" tabindex="-1">
@@ -99,7 +105,7 @@
 
     <section class="my-feedback-section" aria-labelledby="myFeedbackTitle">
         <div class="feedback-section-heading-row">
-            <h3 id="myFeedbackTitle">📋 My Feedback</h3>
+            <h4 id="myFeedbackTitle">My Feedback</h4>
             <div class="feedback-section-actions">
                 {% if feedback_dashboard.unread_count %}
                     <span class="feedback-unread-total">
@@ -108,8 +114,8 @@
                 {% endif %}
                 {% if current_user and feedback_dashboard.my_feedback %}
                     <button type="button"
-                            class="feedback-collapse-all-btn"
-                            onclick="return collapseAllFeedbackTickets()">
+                            class="feedback-collapse-all-btn secondary"
+                            onclick="return collapseAllFeedbackTickets(this)">
                         Collapse All Feedback
                     </button>
                 {% endif %}
@@ -123,24 +129,24 @@
                 {% endfor %}
             </div>
         {% elif current_user %}
-            <div class="feedback-empty">No feedback submitted yet.</div>
+            <div class="feedback-empty">No requests yet. Your feedback and replies from support will appear here.</div>
         {% else %}
             <div class="feedback-empty">Sign in to view feedback submitted from your account.</div>
         {% endif %}
     </section>
 
-    {% if feedback_dashboard.is_admin %}
+    {% if feedback_dashboard.is_admin and current_user and current_user.is_admin and not is_guest_demo %}
         <section class="admin-feedback-section" aria-labelledby="adminFeedbackTitle">
             <div class="feedback-section-heading-row">
-                <h3 id="adminFeedbackTitle">Admin Feedback Queue</h3>
+                <h4 id="adminFeedbackTitle">Admin Feedback Queue</h4>
                 <div class="feedback-section-actions">
                     <span class="feedback-admin-count">
                         {{ feedback_dashboard.admin_feedback | length }} request{% if (feedback_dashboard.admin_feedback | length) != 1 %}s{% endif %}
                     </span>
                     {% if feedback_dashboard.admin_feedback %}
                         <button type="button"
-                                class="feedback-collapse-all-btn"
-                                onclick="return collapseAllFeedbackTickets()">
+                                class="feedback-collapse-all-btn secondary"
+                                onclick="return collapseAllFeedbackTickets(this)">
                             Collapse All Feedback
                         </button>
                     {% endif %}
@@ -158,10 +164,12 @@
             {% endif %}
         </section>
     {% endif %}
+    {% if not current_user or not feedback_support_account_panel %}
     <footer class="feedback-support-footer">
         <strong>Need additional help?</strong>
         <a href="mailto:support@recipeshoppinglist.com">support@recipeshoppinglist.com</a>
         <span>Average response time: &lt;24 hours</span>
     </footer>
+    {% endif %}
     </div>
 </section>

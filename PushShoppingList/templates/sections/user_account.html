@@ -1,3 +1,4 @@
+{% import "includes/app_shell_macros.html" as shell %}
 <section id="userAccountSection" class="recipe-card user-account-card">
     <div class="app-profile-heading">
         <h2 class="user-account-heading">{% if current_user %}Profile{% else %}User Account{% endif %}</h2>
@@ -874,6 +875,7 @@
              class="user-account-form user-push-notifications-panel"
              data-push-notifications-panel
              data-notifications-enabled="{% if current_user.notifications_enabled %}1{% else %}0{% endif %}"
+             data-browser-connected="{{ '1' if current_user.browser_push_connected else '0' }}"
              data-notification-topic="{{ current_user.notification_topic }}"
              data-ntfy-url="{{ current_user.ntfy_url }}"
              data-ntfy-deep-link="{{ current_user.ntfy_deep_link }}"
@@ -889,53 +891,23 @@
                 </button>
             </div>
 
-            <section class="user-push-overview" aria-label="Notification status">
-                <div class="user-push-state-card {% if current_user.notifications_enabled %}enabled{% else %}disabled{% endif %}"
-                     data-push-state-card>
-                    <span class="user-push-state-dot" aria-hidden="true"></span>
-                    <div>
-                        <strong data-push-notifications-status-label>
-                            Notifications {% if current_user.notifications_enabled %}Enabled{% else %}Disabled{% endif %}
-                        </strong>
-                        <p data-push-notifications-summary>
-                            {% if current_user.notifications_enabled %}
-                                You'll be notified when selected shopping-list events finish.
-                            {% else %}
-                                Enable notifications to get updates from this app on this device.
-                            {% endif %}
-                        </p>
-                    </div>
+            {% set enabled = current_user.notifications_enabled %}
+            <div class="notification-status" data-push-state-card>
+                <span class="notification-indicator" aria-hidden="true"></span>
+                <div>
+                    <strong data-push-notifications-status-label>Notifications {{ "Enabled" if enabled else "Disabled" }}</strong>
+                    <p data-push-notifications-summary>{{ "Account alerts are on for connected devices." if enabled else "Turn on account alerts to receive updates." }}</p>
                 </div>
+                <button type="button" data-push-notifications-enable {% if enabled %}hidden{% endif %}>Enable Notifications</button>
+                <button type="button" class="secondary" data-push-notifications-disable {% if not enabled %}hidden{% endif %}>Disable Notifications</button>
+            </div>
 
-                <div class="user-push-control-row">
-                    <button type="button" data-push-notifications-enable>
-                        Enable Notifications
-                    </button>
-                    <button type="button"
-                            class="secondary"
-                            data-push-device-subscribe>
-                        Subscribe on Device
-                    </button>
-                    <button type="button"
-                            class="secondary"
-                            data-push-notifications-test>
-                        Test Notification
-                    </button>
-                    <button type="button"
-                            class="secondary user-push-disable-button"
-                            data-push-notifications-disable>
-                        Disable Notifications
-                    </button>
-                </div>
-            </section>
-
-            <fieldset class="user-push-preferences">
-                <legend>You'll be notified when:</legend>
-                <div class="user-push-preferences-grid">
+            <fieldset class="notification-preferences">
+                <legend>Notification Preferences</legend>
+                <div class="notification-options">
                     {% for preference in current_user.notification_preference_options %}
-                        <label class="user-push-preference {% if preference.key == 'cloudflare_upload_complete' %}user-push-preference-advanced{% endif %}">
-                            <input type="checkbox"
-                                   data-notification-preference="{{ preference.key }}"
+                        <label>
+                            <input type="checkbox" data-notification-preference="{{ preference.key }}"
                                    {% if preference.enabled %}checked{% endif %}>
                             <span>{{ preference.label }}</span>
                         </label>
@@ -943,61 +915,45 @@
                 </div>
             </fieldset>
 
-            <section class="user-push-subsection" aria-label="Devices">
-                <h4>Devices</h4>
-                <ul class="user-push-devices">
+            <section class="notification-devices" aria-labelledby="notificationDevicesTitle">
+                <h4 id="notificationDevicesTitle">Connected Devices</h4>
+                <ul>
                     {% for device in current_user.notification_devices %}
-                        <li class="user-push-device-status {{ device.status_class }}"
-                            data-notification-device="{{ device.key }}">
-                            <span>{{ device.name }}</span>
-                            <small>
-                                <span class="user-push-device-dot" aria-hidden="true"></span>
-                                <span data-notification-device-status>{{ device.status }}</span>
-                                {% if device.last_seen_at_label %} - {{ device.last_seen_at_label }}{% endif %}
-                            </small>
+                        <li class="{{ device.status_class }}" data-notification-device="{{ device.key }}">
+                            <strong>{{ device.name }}</strong>
+                            <span data-notification-device-status>{{ device.status }}</span>
+                            <small data-device-seen>{{ device.last_seen_at_label }}</small>
                         </li>
                     {% endfor %}
                 </ul>
+                <div class="notification-actions">
+                    <p data-browser-permission></p>
+                    <button type="button" class="secondary" data-push-browser-enable hidden>Enable on This Browser</button>
+                    <button type="button" class="secondary" data-push-device-subscribe {% if not enabled %}hidden{% endif %}>Subscribe on Device</button>
+                </div>
             </section>
 
-            <details class="user-push-advanced-settings" data-push-advanced-settings>
-                <summary>Advanced Settings</summary>
-                <div class="user-push-advanced-body">
-                    <div class="user-push-status-grid">
-                        <div class="user-push-status-card">
-                            <span>Topic</span>
-                            <code data-push-notification-topic>{{ current_user.notification_topic or "Not created yet" }}</code>
-                        </div>
-                        <div class="user-push-status-card">
-                            <span>Last Test</span>
-                            <strong data-push-last-test-label>{{ current_user.last_test_notification_label or "Not sent yet" }}</strong>
-                        </div>
-                    </div>
-
-                    <div class="user-ntfy-content">
-                        <div class="user-ntfy-link-row user-push-link-row">
-                            <a class="user-ntfy-link"
-                               data-push-history-link
-                               href="{{ current_user.ntfy_url or '#' }}"
-                               target="_blank"
-                               rel="noopener noreferrer">
-                                View Notification History
-                            </a>
-                            <button type="button"
-                                    class="secondary"
-                                    data-ntfy-url="{{ current_user.ntfy_url or '' }}"
-                                    onclick="return copyAccountNtfyLink(this)">
-                                Copy Link
-                            </button>
-                        </div>
-                    </div>
+            <section class="notification-tools" aria-labelledby="notificationToolsTitle">
+                <h4 id="notificationToolsTitle">Notification Tools</h4>
+                <div class="notification-actions">
+                    <button type="button" class="secondary" data-push-notifications-test {% if not enabled %}disabled{% endif %}>Test Notification</button>
+                    <a data-push-history-link href="{{ current_user.ntfy_url or '#' }}" target="_blank"
+                       rel="noopener noreferrer" {% if not current_user.ntfy_url %}hidden{% endif %}>View Notification History {{ shell.svg_icon("external-link") }}</a>
                 </div>
+            </section>
+            <details class="notification-advanced" data-push-advanced-settings>
+                <summary>Advanced Settings</summary>
+                <div class="notification-actions">
+                    <div>
+                        <strong>Topic</strong>
+                        <code data-push-notification-topic>{{ current_user.notification_topic or "Not created yet" }}</code>
+                    </div>
+                    <button type="button" class="secondary" data-ntfy-url="{{ current_user.ntfy_url or '' }}"
+                            {% if not current_user.ntfy_url %}hidden{% endif %} onclick="return copyAccountNtfyLink(this)">Copy Link</button>
+                </div>
+                <div>Last test · <span data-push-last-test-label>{{ current_user.last_test_notification_label or "Not sent yet" }}</span></div>
             </details>
-
-            <div class="user-ntfy-copy-status user-push-panel-status"
-                 data-push-notifications-status
-                 aria-live="polite"
-                 hidden></div>
+            <div class="notification-message" data-push-notifications-status role="status" hidden></div>
         </div>
 
         {% set feedback_support_account_panel = true %}

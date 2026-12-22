@@ -9,6 +9,24 @@
     const profileHost = find('[data-settings-host="userProfileEditForm"]');
     const usage = find("#accountUsageDashboardPanel");
     const support = find("#feedbackSupportSection");
+    // Both panels stay mounted so that drafts and selected files survive navigation.
+    support?.addEventListener("submit", event => {
+        const form = event.target;
+        if (event.defaultPrevented) return;
+        if (form.getAttribute("aria-busy") === "true") {
+            event.preventDefault();
+            return;
+        }
+        form.setAttribute("aria-busy", "true");
+        if (event.submitter) event.submitter.disabled = true;
+    });
+    window.addEventListener("pageshow", event => {
+        if (!event.persisted) return;
+        support?.querySelectorAll('form[aria-busy="true"]').forEach(form => {
+            form.removeAttribute("aria-busy");
+            form.querySelectorAll('[type="submit"]').forEach(button => { button.disabled = false; });
+        });
+    });
     const nav = find(".settings-workspace-nav");
     const notices = find("[data-settings-notices]");
     let menuPosition = 0;
@@ -126,17 +144,13 @@
             billing.querySelector(".settings-summary-grid").hidden = !usage.hidden;
             if (!usage.hidden) scheduleOpenAiUsageDashboardRefresh(0);
         }
-        if (support) {
-            const showSupport = target === support.id;
-            support.hidden = !showSupport;
-            for (const block of support.closest("[data-settings-panel]").querySelectorAll(".settings-account-block")) {
-                block.hidden = showSupport;
-            }
-        }
         loadDocument(panel);
         requestAnimationFrame(() => {
             if (workspace.hidden || active !== panel) return;
             const showMenu = menu && mobile.matches;
+            if (panel.dataset.settingsPanel === "notifications") {
+                panel.querySelector("[data-push-notifications-panel]")?.dispatchEvent(new Event("notifications:show"));
+            }
             region.scrollTop = showMenu ? menuPosition : 0;
             if (!mobile.matches) {
                 const selected = nav.querySelector('[aria-current="page"]');
@@ -149,7 +163,6 @@
             }
             if (options.scroll === false) return;
             const focus = showMenu ? (lastButton || nav.querySelector("h2")) :
-                target === support?.id ? feedbackSupportFocusTarget(support) :
                 target === profile?.id ? profile.querySelector("input") :
                     panel.querySelector("h1,h2,h3") || panel;
             if (focus) {

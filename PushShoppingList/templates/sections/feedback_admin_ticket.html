@@ -1,9 +1,9 @@
 {% set feedback_body_id = "admin-feedback-body-" ~ feedback.feedback_id %}
-<article id="feedback-{{ feedback.feedback_id }}"
+<article id="admin-feedback-{{ feedback.feedback_id }}"
          class="feedback-ticket feedback-admin-ticket"
          data-feedback-ticket>
     <button type="button"
-            class="feedback-ticket-summary"
+            class="feedback-ticket-summary secondary"
             data-feedback-ticket-toggle
             aria-expanded="false"
             aria-controls="{{ feedback_body_id }}"
@@ -13,8 +13,10 @@
             <span class="feedback-ticket-summary-subject">{{ feedback.subject }}</span>
             <span class="feedback-ticket-meta">
                 <span>{{ feedback.feedback_type }}</span>
-                <span>{{ feedback.user.username or "Unknown user" }}</span>
-                <span>{{ feedback.user.email or "No email" }}</span>
+                <span>{{ feedback.user.username or feedback.user.email or "Unknown user" }}</span>
+                {% if feedback.user.email and feedback.user.username and feedback.user.email != feedback.user.username %}
+                    <span>{{ feedback.user.email }}</span>
+                {% endif %}
                 <span>Last Updated {{ feedback.display_updated_at }}</span>
             </span>
         </span>

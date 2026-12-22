@@ -329,3 +329,270 @@
         font-size: 16px;
     }
 }
+
+/* Notifications and Feedback share the Settings shell and keep their own controls. */
+.settings-contact {
+    container-type: inline-size;
+    overflow-wrap: anywhere;
+}
+#settingsWorkspaceSection .settings-contact [hidden],
+#settingsWorkspaceSection .settings-contact .user-push-panel-header,
+#settingsWorkspaceSection .settings-contact #feedbackSupportSection::before { display: none !important; }
+.settings-contact .settings-panel-header h3:focus:not(:focus-visible) { outline: none; }
+.settings-contact .settings-panel-header p { line-height: 1.5; }
+#settingsWorkspaceSection .settings-contact :is(h4, legend) {
+    color: var(--app-text-strong);
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.4;
+    text-align: left;
+    margin: 0;
+    padding: 0;
+}
+#settingsWorkspaceSection .settings-contact :is(button, input, select, textarea, summary, a):focus-visible {
+    outline: 2px solid var(--app-focus);
+    outline-offset: 2px;
+}
+#settingsWorkspaceSection .settings-contact button {
+    width: auto;
+    min-height: 44px;
+    border-radius: var(--app-radius-md);
+    box-shadow: none;
+}
+#settingsWorkspaceSection .settings-contact button:disabled {
+    opacity: 1;
+    color: var(--app-muted);
+    background: var(--app-surface-soft);
+    border-color: var(--app-border);
+}
+#settingsWorkspaceSection .settings-contact a {
+    color: var(--app-primary-hover);
+    text-underline-offset: 3px;
+    font-size: 14px;
+    font-weight: 600;
+}
+.settings-contact :is(.notification-status, .notification-actions, .feedback-submit-row) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+#settingsWorkspaceSection #accountPushNotificationsPanel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    font-size: 15px;
+    text-align: left;
+}
+.settings-contact .notification-status {
+    border-radius: var(--app-radius-md);
+    padding: 14px 16px;
+    background: var(--app-surface-soft);
+    border: 1px solid var(--app-border);
+}
+[data-notifications-enabled="1"] .notification-status {
+    background: var(--app-primary-soft);
+    border-color: color-mix(in srgb, var(--app-primary) 45%, var(--app-border));
+    color: var(--app-primary-hover);
+}
+.notification-status > div { flex: 1 1 230px; }
+.notification-indicator, [data-notification-device-status]::before {
+    content: "";
+    display: inline-block;
+    height: 8px;
+    width: 8px;
+    border-radius: 50%;
+    background: var(--app-muted);
+}
+[data-notifications-enabled="1"] .notification-indicator,
+.connected [data-notification-device-status]::before { background: var(--account-button); }
+.pending [data-notification-device-status]::before { background: var(--app-warning); }
+[data-notification-device-status]::before { margin-right: 6px; }
+#accountPushNotificationsPanel :is(p, small, code) {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.5;
+    text-align: left;
+    color: var(--app-muted);
+}
+#accountPushNotificationsPanel .notification-status p { color: var(--app-text); margin-top: 2px; }
+#accountPushNotificationsPanel .notification-message {
+    position: sticky;
+    bottom: 8px;
+    padding: 10px 14px;
+    border: 1px solid currentColor;
+    background: var(--app-surface);
+    border-radius: var(--app-radius-md);
+    z-index: 1;
+    color: var(--app-primary-hover);
+}
+@media (max-width: 1099px) {
+    #accountPushNotificationsPanel .notification-message { bottom: calc(80px + env(safe-area-inset-bottom)); }
+}
+#accountPushNotificationsPanel .notification-message.error { color: var(--app-danger); }
+.notification-preferences { padding: 0; min-width: 0; margin: 0; border: none; }
+.notification-options, .notification-devices ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 22px;
+    list-style: none;
+    padding: 0;
+    margin: 8px 0 0;
+}
+#accountPushNotificationsPanel .notification-options label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    margin: 0;
+    border-bottom: 1px solid var(--app-border);
+    cursor: pointer;
+    font-size: 15px;
+    text-transform: none;
+    letter-spacing: normal;
+    color: var(--app-text);
+    font-weight: 500;
+}
+#accountPushNotificationsPanel .notification-options span {
+    text-transform: none;
+    font-weight: 550;
+    letter-spacing: normal;
+}
+#accountPushNotificationsPanel input[type="checkbox"] {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    min-height: 0;
+    margin: 0;
+    accent-color: var(--account-button);
+}
+.notification-devices ul {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin: 12px 0;
+}
+.notification-devices li {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+    padding: 12px;
+    background: var(--app-surface-soft);
+    border-radius: var(--app-radius-md);
+    border: 1px solid var(--app-border);
+}
+.notification-devices small:empty { display: none; }
+.notification-actions :is(p, div) { flex: 1 1 220px; }
+.notification-actions code { display: block; white-space: normal; }
+.notification-tools .notification-actions { margin-top: 10px; }
+.notification-tools a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 6px;
+}
+.notification-tools svg { width: 16px; height: 16px; }
+.notification-advanced { border-top: 1px solid var(--app-border); }
+.notification-advanced summary { cursor: pointer; font-weight: 650; padding: 14px 0; }
+.notification-advanced .notification-actions { margin-bottom: 12px; }
+
+#settingsWorkspaceSection #feedbackSupportSection {
+    display: block;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+}
+#settingsFeedbackPanel :is(.feedback-support-content, form, .feedback-ticket, .feedback-ticket-list,
+    .feedback-ticket-body, .my-feedback-section, .admin-feedback-section) {
+    min-width: 0;
+    text-align: left;
+}
+#settingsFeedbackPanel .feedback-support-content { gap: 22px; grid-template-columns: minmax(0, 1fr); }
+#settingsFeedbackPanel :is(.feedback-form, .feedback-ticket, .feedback-empty, .feedback-sign-in-panel, .feedback-support-footer) {
+    padding: 16px;
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-md);
+    background: var(--app-surface-soft);
+    color: var(--app-text);
+}
+#settingsFeedbackPanel .feedback-ticket.has-unread { border-color: var(--app-warning); box-shadow: none; }
+#settingsFeedbackPanel .feedback-form-grid { gap: 14px; }
+#settingsFeedbackPanel .feedback-form-attachments-heading { margin: 0; font-size: 15px; color: var(--app-text-strong); }
+#settingsFeedbackPanel :is(label span, .feedback-form-attachments-heading) {
+    font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
+}
+#settingsFeedbackPanel form label span { color: var(--app-text); font-size: 14px; }
+#settingsFeedbackPanel form :is(input, select, textarea) {
+    border: 1px solid var(--app-border-strong);
+    border-radius: var(--app-radius-md);
+    padding: 10px 12px;
+    background: var(--app-surface);
+    color: var(--app-text-strong);
+    font-weight: 500;
+    line-height: 1.4;
+    min-height: 44px;
+    margin: 0;
+}
+#settingsFeedbackPanel form input[type="file"] { padding: 5px; font-size: 14px; max-width: 100%; }
+#settingsFeedbackPanel input::file-selector-button {
+    padding: 8px 10px;
+    margin-right: 10px;
+    border: 1px solid var(--app-border-strong);
+    border-radius: 6px;
+    background: var(--app-surface-soft);
+    color: var(--app-text);
+    cursor: pointer;
+}
+.feedback-submit-row { justify-content: space-between; }
+#settingsFeedbackPanel :is(.my-feedback-section, .admin-feedback-section):not(:has(.feedback-ticket-expanded)) .feedback-collapse-all-btn,
+#settingsFeedbackPanel .feedback-section-actions:empty { display: none; }
+#settingsFeedbackPanel .feedback-section-heading-row { flex-wrap: wrap; gap: 6px; }
+#settingsFeedbackPanel .feedback-section-actions { justify-content: start; }
+#settingsWorkspaceSection #settingsFeedbackPanel .feedback-collapse-all-btn {
+    font-size: 14px;
+    padding: 6px 10px;
+    min-height: 44px;
+}
+#settingsWorkspaceSection #settingsFeedbackPanel .feedback-ticket-summary {
+    padding: 0;
+    width: 100%;
+    text-align: left;
+}
+#settingsFeedbackPanel .feedback-ticket-summary-subject { font-size: 16px; color: var(--app-text-strong); font-weight: 700; }
+#settingsFeedbackPanel .feedback-ticket-id { color: var(--app-primary-hover); font-size: 14px; }
+#settingsFeedbackPanel .feedback-ticket-meta { margin-top: 1px; font-weight: 500; color: var(--app-muted); }
+#settingsFeedbackPanel :is(.feedback-status, .feedback-admin-count) {
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+    border-color: var(--app-border);
+}
+#settingsFeedbackPanel .admin-feedback-section { padding-top: 20px; border-top: 1px solid var(--app-border-strong); }
+#settingsFeedbackPanel :is(.feedback-ticket-description, .feedback-comment-form, .feedback-admin-requester,
+    .feedback-comments, .feedback-comment, .feedback-attachments, .feedback-attachment-list li, .feedback-timeline li) {
+    background: var(--app-surface);
+    border-color: var(--app-border);
+    color: var(--app-text);
+}
+@container (max-width: 600px) {
+    .notification-options, .notification-devices ul,
+    #settingsFeedbackPanel :is(.feedback-form-grid, .feedback-admin-form, .feedback-ticket-summary) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    #settingsFeedbackPanel .feedback-section-heading-row { flex-direction: row; align-items: center; }
+    .notification-devices li { grid-template-columns: 1fr auto; align-items: center; }
+    .notification-devices small { grid-column: 1 / -1; }
+    #settingsWorkspaceSection .settings-contact :is(.notification-status, .notification-actions, .feedback-submit-row) button {
+        width: 100%;
+    }
+    .notification-status > div { flex-basis: 75%; }
+    .notification-actions, .feedback-submit-row { gap: 8px; }
+    .notification-tools a { justify-content: center; width: 100%; }
+    #settingsFeedbackPanel .feedback-ticket-summary-side { justify-content: space-between; }
+    #settingsFeedbackPanel .feedback-ticket-badges { justify-content: start; }
+    #settingsFeedbackPanel :is(.feedback-form, .feedback-ticket) { padding: 12px; }
+    #settingsFeedbackPanel .feedback-admin-form > * { grid-column: 1; }
+}

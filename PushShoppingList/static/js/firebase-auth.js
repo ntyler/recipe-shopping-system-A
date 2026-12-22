@@ -438,6 +438,7 @@ function setAccountMenuStatus(message, type = "success") {
     status.hidden = !message;
 }
 
+let notificationStatusTimer;
 function setPushNotificationsStatus(message, type = "success") {
     const status = document.querySelector("[data-push-notifications-status]");
 
@@ -449,18 +450,22 @@ function setPushNotificationsStatus(message, type = "success") {
     status.classList.toggle("success", type === "success");
     status.classList.toggle("error", type === "error");
     status.hidden = !message;
+    window.clearTimeout(notificationStatusTimer);
+    if (message && type === "success") {
+        notificationStatusTimer = window.setTimeout(() => { status.hidden = true; }, 4000);
+    }
 }
 
-function setPushNotificationsBusy(panel, busy) {
+function setPushNotificationsBusy(panel, busy, allowPreferenceChanges = false) {
     if (!panel) {
         return;
     }
 
-    panel.querySelectorAll(
-        "[data-push-notifications-enable], [data-push-device-subscribe], [data-push-notifications-disable], [data-push-notifications-test], [data-notification-preference]"
-    ).forEach((control) => {
-        control.disabled = busy;
+    panel.setAttribute("aria-busy", String(busy));
+    panel.querySelectorAll(".notification-status button, .notification-actions button").forEach(button => {
+        button.disabled = busy;
     });
+    panel.querySelector(".notification-preferences").disabled = busy && !allowPreferenceChanges;
 }
 
 function collectNotificationPreferences(panel) {
@@ -482,43 +487,50 @@ function updatePushNotificationControls(panel, enabled) {
         return;
     }
 
-    const normalizedEnabled = Boolean(enabled);
-    const statusLabel = panel.querySelector("[data-push-notifications-status-label]");
-    const statusSummary = panel.querySelector("[data-push-notifications-summary]");
-    const stateCard = panel.querySelector("[data-push-state-card]");
-    const enableButton = panel.querySelector("[data-push-notifications-enable]");
-    const disableButton = panel.querySelector("[data-push-notifications-disable]");
-    const testButton = panel.querySelector("[data-push-notifications-test]");
+    panel.dataset.notificationsEnabled = enabled ? "1" : "0";
+    panel.querySelector("[data-push-notifications-status-label]").textContent =
+        enabled ? "Notifications Enabled" : "Notifications Disabled";
+    panel.querySelector("[data-push-notifications-summary]").textContent = enabled
+        ? "Account alerts are on for connected devices."
+        : "Turn on account alerts to receive updates.";
+    panel.querySelector("[data-push-notifications-enable]").hidden = enabled;
+    panel.querySelector("[data-push-notifications-disable]").hidden = !enabled;
+    panel.querySelector("[data-push-device-subscribe]").hidden = !enabled;
+    panel.querySelector("[data-push-notifications-test]").disabled =
+        !enabled || panel.getAttribute("aria-busy") === "true";
+    updateBrowserPermission(panel);
+}
 
-    panel.dataset.notificationsEnabled = normalizedEnabled ? "1" : "0";
+// Device rows come from the account. Permission and registration belong to this browser.
+function updateBrowserPermission(panel) {
+    const enabled = panel.dataset.notificationsEnabled === "1";
+    const browser = panel.querySelector("[data-browser-permission]");
+    const button = panel.querySelector("[data-push-browser-enable]");
+    const supported = "Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
+    const permission = supported ? Notification.permission : "unsupported";
+    const connected = panel.dataset.browserConnected === "1" && panel.dataset.localSubscription === "1";
+    const configured = Boolean(panel.dataset.webPushPublicKey?.trim());
+    button.hidden = !enabled || !configured || !supported || permission === "denied" || (permission === "granted" && connected);
+    browser.textContent = !supported ? "This browser doesn’t support push notifications." :
+        permission === "denied" ? "Notifications are blocked in this browser’s site settings." :
+        !configured ? "Browser push is unavailable. Use a device subscription instead." :
+        permission !== "granted" ? "This browser hasn’t been granted permission." :
+        enabled && connected ? "Push is enabled on this browser." : "This browser allows notifications.";
+}
 
-    if (statusLabel) {
-        statusLabel.textContent = normalizedEnabled ? "Notifications Enabled" : "Notifications Disabled";
+async function checkLocalSubscription(panel) {
+    if (panel.closest("[hidden]")) return;
+    if (window.Notification?.permission === "granted" && navigator.serviceWorker && window.PushManager) {
+        try {
+            const registration = await navigator.serviceWorker.getRegistration("/static/js/push-notifications-sw.js");
+            const subscription = await registration?.pushManager.getSubscription();
+            panel.dataset.localSubscription = subscription ? "1" : "0";
+        } catch {
+            // Site policies may prevent inspection. Leave the explicit setup action available.
+            delete panel.dataset.localSubscription;
+        }
     }
-
-    if (statusSummary) {
-        statusSummary.textContent = normalizedEnabled
-            ? "You'll be notified when selected shopping-list events finish."
-            : "Enable notifications to get updates from this app on this device.";
-    }
-
-    if (stateCard) {
-        stateCard.classList.toggle("enabled", normalizedEnabled);
-        stateCard.classList.toggle("disabled", !normalizedEnabled);
-    }
-
-    if (enableButton) {
-        enableButton.disabled = false;
-        enableButton.textContent = normalizedEnabled ? "Enable on This Browser" : "Enable Notifications";
-    }
-
-    if (disableButton) {
-        disableButton.disabled = !normalizedEnabled;
-    }
-
-    if (testButton) {
-        testButton.disabled = !normalizedEnabled;
-    }
+    updateBrowserPermission(panel);
 }
 
 function applyNotificationSettingsUser(panel, user) {
@@ -526,6 +538,7 @@ function applyNotificationSettingsUser(panel, user) {
         return;
     }
 
+    panel.dataset.browserConnected = user.browser_push_connected ? "1" : "0";
     updatePushNotificationControls(panel, Boolean(user.notifications_enabled));
     updatePushNotificationTopicUi(panel, user);
     updatePushNotificationDevices(panel, user.notification_devices || []);
@@ -535,7 +548,7 @@ function applyNotificationSettingsUser(panel, user) {
         const key = String(input.dataset.notificationPreference || "");
 
         if (Object.prototype.hasOwnProperty.call(preferences, key)) {
-            input.checked = Boolean(preferences[key]);
+            input.checked = input.defaultChecked = Boolean(preferences[key]);
         }
     });
 }
@@ -563,10 +576,12 @@ function updatePushNotificationTopicUi(panel, user) {
 
     if (historyLink) {
         historyLink.href = historyUrl || "#";
+        historyLink.hidden = !historyUrl;
     }
 
     if (copyButton) {
         copyButton.dataset.ntfyUrl = historyUrl;
+        copyButton.hidden = !historyUrl;
     }
 
     if (lastTest) {
@@ -591,6 +606,7 @@ function updatePushNotificationDevices(panel, devices) {
         const statusClass = String(device.status_class || status.toLowerCase().replace(/\s+/g, "-")).trim();
         const statusNode = item.querySelector("[data-notification-device-status]");
 
+        item.querySelector("[data-device-seen]").textContent = device.last_seen_at_label || "";
         item.classList.remove("connected", "pending", "not-connected");
         item.classList.add(statusClass);
 
@@ -676,7 +692,7 @@ async function buildBrowserPushSubscription(panel) {
         return {
             permission,
             subscription: null,
-            message: "Browser permission is enabled. Add SHOPPING_APP_WEB_PUSH_PUBLIC_KEY to store a browser push subscription."
+            message: "Browser push is unavailable. Use a device subscription instead."
         };
     }
 
@@ -718,19 +734,22 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
     }
 
     setPushNotificationsBusy(panel, true);
-    setPushNotificationsStatus(options.statusMessage || "Saving notification settings...", "success");
+    setPushNotificationsStatus(options.statusMessage || "Saving notification settings...", "pending");
 
     try {
         const result = await backendJson("/account/notifications", {
             method: "POST",
             body: JSON.stringify(body)
         });
+        if (!result.user) throw new Error("Could not save notification settings. Please try again.");
         applyNotificationSettingsUser(panel, result.user);
-        setPushNotificationsStatus(options.successMessage || "Notification settings saved.", "success");
+        setPushNotificationsStatus(options.successMessage || "Notification settings saved.", options.successType || "success");
         return result;
     } catch (error) {
+        panel.querySelectorAll("[data-notification-preference]").forEach(input => {
+            input.checked = input.defaultChecked;
+        });
         setPushNotificationsStatus(error.message, "error");
-        throw error;
     } finally {
         setPushNotificationsBusy(panel, false);
         updatePushNotificationControls(panel, panel.dataset.notificationsEnabled === "1");
@@ -739,24 +758,18 @@ async function saveNotificationSettings(panel, enabled = null, options = {}) {
 
 async function enablePushNotifications(panel) {
     setPushNotificationsBusy(panel, true);
-    setPushNotificationsStatus("Enabling notifications...", "success");
+    setPushNotificationsStatus("Enabling notifications...", "pending");
 
     try {
         const browserPush = await buildBrowserPushSubscription(panel);
-        const result = await saveNotificationSettings(panel, true, {
+        panel.dataset.localSubscription = browserPush.subscription ? "1" : "0";
+        await saveNotificationSettings(panel, null, {
             browserPermission: browserPush.permission,
             browserSubscription: browserPush.subscription,
             statusMessage: "Saving notification subscription...",
-            successMessage: browserPush.subscription
-                ? "Notifications Enabled."
-                : `Notifications Enabled. ${browserPush.message}`
+            successMessage: browserPush.message,
+            successType: browserPush.subscription ? "success" : "error",
         });
-
-        applyNotificationSettingsUser(panel, result.user);
-
-        if (!browserPush.subscription && notificationDeviceType() !== "browser") {
-            await subscribeCurrentDeviceToNtfy(panel, { silent: true });
-        }
     } catch (error) {
         setPushNotificationsStatus(error.message, "error");
     } finally {
@@ -765,15 +778,10 @@ async function enablePushNotifications(panel) {
     }
 }
 
-async function subscribeCurrentDeviceToNtfy(panel, options = {}) {
+async function subscribeCurrentDeviceToNtfy(panel) {
     const deviceType = notificationDeviceType();
-    const isBrowserDevice = deviceType === "browser";
-
-    if (isBrowserDevice && !options.forceBrowserHistory) {
-        setPushNotificationsStatus("Browser notifications are handled by Enable Notifications.", "success");
-        return;
-    }
-
+    setPushNotificationsBusy(panel, true);
+    setPushNotificationsStatus("Opening subscription…", "pending");
     try {
         const result = await backendJson("/account/notifications/device-subscribe", {
             method: "POST",
@@ -784,7 +792,8 @@ async function subscribeCurrentDeviceToNtfy(panel, options = {}) {
         const deepLink = String(result.deep_link || panel.dataset.ntfyDeepLink || "").trim();
         const historyUrl = String(result.history_url || panel.dataset.ntfyUrl || "").trim();
 
-        if (deepLink) {
+        // Desktop browsers can subscribe on the web without a native ntfy handler.
+        if (deepLink && (deviceType !== "browser" || !historyUrl)) {
             window.location.href = deepLink;
             window.setTimeout(() => {
                 if (historyUrl) {
@@ -795,27 +804,30 @@ async function subscribeCurrentDeviceToNtfy(panel, options = {}) {
             window.open(historyUrl, "_blank", "noopener,noreferrer");
         }
 
-        if (!options.silent) {
-            setPushNotificationsStatus("Subscription opened on this device.", "success");
-        }
+        if (!deepLink && !historyUrl) throw new Error("Could not open the subscription. Please try again.");
+        setPushNotificationsStatus("Finish subscribing on your device.");
     } catch (error) {
         setPushNotificationsStatus(error.message, "error");
+    } finally {
+        setPushNotificationsBusy(panel, false);
+        updatePushNotificationControls(panel, panel.dataset.notificationsEnabled === "1");
     }
 }
 
 function bindPushNotificationsPanel() {
     const panel = document.querySelector("[data-push-notifications-panel]");
 
-    if (!panel) {
-        return;
-    }
-
+    if (!panel || panel.dataset.notificationsBound) return;
+    panel.dataset.notificationsBound = "1";
     updatePushNotificationControls(panel, panel.dataset.notificationsEnabled === "1");
+    panel.addEventListener("notifications:show", () => checkLocalSubscription(panel));
+    window.addEventListener("focus", () => checkLocalSubscription(panel));
+    checkLocalSubscription(panel);
 
     document.querySelectorAll("[data-push-notifications-open]").forEach((button) => {
         button.addEventListener("click", () => {
             if (panel.closest("[data-settings-panel]")) {
-                window.openSettingsSection("communications", {targetId: "settingsCommunicationsPanel"});
+                window.openSettingsSection("notifications");
                 return;
             }
             if (typeof window.openUserAccountWorkspace === "function") {
@@ -858,26 +870,10 @@ function bindPushNotificationsPanel() {
         });
     }
 
-    const enableButton = panel.querySelector("[data-push-notifications-enable]");
-    if (enableButton) {
-        enableButton.addEventListener("click", () => {
-            enablePushNotifications(panel);
-        });
-    }
-
-    const deviceSubscribeButton = panel.querySelector("[data-push-device-subscribe]");
-    if (deviceSubscribeButton) {
-        deviceSubscribeButton.addEventListener("click", () => {
-            subscribeCurrentDeviceToNtfy(panel, { forceBrowserHistory: true });
-        });
-    }
-
-    const disableButton = panel.querySelector("[data-push-notifications-disable]");
-    if (disableButton) {
-        disableButton.addEventListener("click", () => {
-            saveNotificationSettings(panel, false);
-        });
-    }
+    panel.querySelector("[data-push-notifications-enable]").addEventListener("click", () => saveNotificationSettings(panel, true));
+    panel.querySelector("[data-push-notifications-disable]").addEventListener("click", () => saveNotificationSettings(panel, false));
+    panel.querySelector("[data-push-browser-enable]").addEventListener("click", () => enablePushNotifications(panel));
+    panel.querySelector("[data-push-device-subscribe]").addEventListener("click", () => subscribeCurrentDeviceToNtfy(panel));
 
     const testButton = panel.querySelector("[data-push-notifications-test]");
     if (testButton) {
@@ -888,7 +884,7 @@ function bindPushNotificationsPanel() {
             }
 
             setPushNotificationsBusy(panel, true);
-            setPushNotificationsStatus("Sending test notification...", "success");
+            setPushNotificationsStatus("Sending test notification...", "pending");
 
             try {
                 const result = await backendJson("/account/notifications/test", {
@@ -906,13 +902,14 @@ function bindPushNotificationsPanel() {
         });
     }
 
-    let preferenceSaveTimer = null;
-    panel.querySelectorAll("[data-notification-preference]").forEach((input) => {
+    // Batch quick edits. Prevent other actions from returning older preference values
+    // before this batch has reached the account.
+    let preferenceSaveTimer;
+    panel.querySelectorAll("[data-notification-preference]").forEach(input => {
         input.addEventListener("change", () => {
             window.clearTimeout(preferenceSaveTimer);
-            preferenceSaveTimer = window.setTimeout(() => {
-                saveNotificationSettings(panel);
-            }, 250);
+            setPushNotificationsBusy(panel, true, true);
+            preferenceSaveTimer = window.setTimeout(() => saveNotificationSettings(panel), 250);
         });
     });
 }
