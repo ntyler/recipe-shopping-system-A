@@ -150,7 +150,9 @@ def test_auth_collapse_still_allows_manual_lazy_section_open():
     assert 'onclick="loadLazySection(\'cookbooks\', { focus: true }); return false;"' in workspace_template
     assert 'await loadLazySection("pantry", { focus: false, userInitiated: true });' in script
     assert 'await loadLazySection("admin-support", { focus: false, userInitiated: true });' in script
-    assert 'await loadLazySection("shared-recipe-pdfs", { focus: false, userInitiated: true });' in script
+    assert 'loadLazySection("shared-recipe-pdfs"' not in script
+    assert 'sharedRecipePdfsSection: "recipesPage"' in script
+    assert 'await window.recipePdfs.open()' in script
 
 
 def test_lazy_section_loader_rejects_auth_redirect_and_full_page_markup():

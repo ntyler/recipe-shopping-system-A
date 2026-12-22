@@ -3,6 +3,9 @@
             <div class="mr-tabs">
                 <button type="button" data-mr-tab="all" aria-pressed="true">All</button>
                 <button type="button" data-mr-tab="favorites" aria-pressed="false">{{ shell.svg_icon("heart") }} Favorites</button>
+                {% if sheet_id == "mobileRecipeSheet" and current_user and current_user.is_admin %}
+                <button type="button" data-open-pdfs onclick="return openSharedRecipePdfsPanel()">{{ shell.svg_icon("document") }} Recipe PDFs</button>
+                {% endif %}
             </div>
             <button type="button" data-mr-panel="filters" aria-label="Filter recipes" title="Filter recipes"
                     aria-haspopup="dialog" aria-controls="{{ sheet_id }}">

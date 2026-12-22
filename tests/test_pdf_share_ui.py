@@ -8,7 +8,7 @@ def read_text(relative_path):
     return (ROOT / relative_path).read_text(encoding="utf-8")
 
 
-def test_shared_recipe_pdf_section_is_wired_into_user_account_menu():
+def test_recipe_pdfs_are_managed_in_recipes():
     index_template = read_text("PushShoppingList/templates/index.html")
     app_workspaces_template = read_text("PushShoppingList/templates/sections/app_workspaces.html")
     user_account_template = read_text("PushShoppingList/templates/sections/user_account.html")
@@ -21,19 +21,13 @@ def test_shared_recipe_pdf_section_is_wired_into_user_account_menu():
     assert '{% include "sections/app_workspaces.html" %}' in index_template
     assert '{% include "sections/enter_recipe_links.html" %}' in app_workspaces_template
     assert '{% include "sections/shared_recipe_pdfs.html" %}' not in index_template
-    assert "RECIPE SHARING" in user_account_template
-    assert "data-shared-recipe-pdfs-open" in user_account_template
-    assert "openSharedRecipePdfsPanel()" in user_account_template
-    assert 'data-lazy-section="shared-recipe-pdfs"' in user_account_template
-    assert "main_bp.shared_recipe_pdfs_section" in user_account_template
-    assert user_account_template.index("COMMUNICATIONS") < user_account_template.index("RECIPE SHARING")
-    assert user_account_template.index("RECIPE SHARING") < user_account_template.index("SESSION")
-    assert "Shared Recipe PDFs" in section_template
-    assert "data-shared-recipe-pdfs-panel" in section_template
-    assert "data-shared-recipe-pdfs-close" in section_template
-    assert "Open PDF" in section_template
-    assert "Copy PDF Link" in section_template
-    assert "Upload to Cloudflare" in section_template
+    library = read_text("PushShoppingList/static/js/recipe-pdfs.js")
+    assert "RECIPE SHARING" not in user_account_template
+    assert "shared-recipe-pdfs" not in user_account_template
+    assert "data-open-pdfs" in app_workspaces_template
+    assert '{% include "sections/shared_recipe_pdfs.html" %}' in app_workspaces_template
+    assert "main_bp.shared_recipe_pdfs_section" in section_template
+    assert 'id="recipePdfs"' in section_template
     assert "Cloudflare Orphan PDFs" not in section_template
     assert "Check Orphaned PDFs" not in section_template
     assert "PDF Maintenance" in admin_support_template
@@ -44,15 +38,9 @@ def test_shared_recipe_pdf_section_is_wired_into_user_account_menu():
     assert "deleteSelectedCloudflareUnlinkedPdfs(this)" in admin_support_template
     assert "data-cloudflare-orphan-pdf-list" in admin_support_template
     assert "data-cloudflare-orphan-pdf-empty" in admin_support_template
-    assert "Create Share Link" not in section_template
-    assert "Copy PDF Link" in section_template
-    assert "data-pdf-share-row" in section_template
-    assert "data-pdf-public-url" in section_template
-    assert "pdf-cloudflare-url" in section_template
-    assert ".pdf-share-card" in css
-    assert ".user-shared-recipe-pdfs-panel" in css
-    assert ".pdf-cloudflare-active" in css
-    assert ".pdf-cloudflare-url" in css
+    assert "Search recipe PDFs" in section_template
+    assert "Newest first" in section_template
+    assert ".rp-card" in read_text("PushShoppingList/static/css/recipe-pdfs.css")
     assert ".pdf-orphan-admin" in css
     assert ".pdf-orphan-table" in css
     assert ".pdf-orphan-select" in css
@@ -64,11 +52,9 @@ def test_shared_recipe_pdf_section_is_wired_into_user_account_menu():
     assert "Copy Cloudflare Link" not in current_recipe_template
     assert "recipeEditLocalPdfDownloadButton" not in current_recipe_template
     assert "R2_PUBLIC_BASE_URL" in read_text("PushShoppingList/services/cloudflare_r2_storage.py")
-    assert "function createPdfShareLink" in js
-    assert "function copyPdfShareLink" in js
-    assert "function revokePdfShareLink" in js
-    assert "function uploadPdfToCloudflare" in js
-    assert "function copyPdfCloudflareLink" in js
+    for label in ("Open PDF", "Copy Link", "Create Share Link", "Manage Sharing",
+                  "PDF Details", "Revoke Share Link", "Create Public Link"):
+        assert label in library
     assert "function checkCloudflareOrphanPdfs" in js
     assert "function selectedCloudflareUnlinkedPdfKeys" in js
     assert "function cloudflareUnlinkedPdfKeysFromData" in js

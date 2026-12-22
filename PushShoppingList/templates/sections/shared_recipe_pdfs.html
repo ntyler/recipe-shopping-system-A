@@ -1,87 +1,51 @@
-{% set shared_recipe_pdfs_account_panel = shared_recipe_pdfs_account_panel|default(false) %}
-<section id="sharedRecipePdfsSection"
-         class="{% if not shared_recipe_pdfs_account_panel %}app-card {% endif %}pdf-share-card{% if shared_recipe_pdfs_account_panel %} user-shared-recipe-pdfs-panel{% endif %}"
-         {% if shared_recipe_pdfs_account_panel %}data-shared-recipe-pdfs-panel hidden{% endif %}>
-    {% if shared_recipe_pdfs_account_panel %}
-        <div class="app-section-divider recipe-entry-section-divider user-shared-recipe-pdfs-divider" aria-hidden="true"></div>
-        <div class="user-push-panel-header user-shared-recipe-pdfs-header">
-    {% endif %}
-        <button type="button"
-                class="card-collapse-toggle pdf-share-toggle"
-                data-collapse-toggle="shared-recipe-pdfs"
-                aria-expanded="true"
-                onclick="toggleCardCollapse('shared-recipe-pdfs')">
-            <span>Shared Recipe PDFs</span>
-        </button>
-    {% if shared_recipe_pdfs_account_panel %}
-            <button type="button"
-                    class="secondary user-push-panel-close user-shared-recipe-pdfs-close"
-                    data-shared-recipe-pdfs-close
-                    onclick="return closeSharedRecipePdfsPanel()">
-                Close
-            </button>
-        </div>
-    {% endif %}
-
-    <div class="card-collapse-content pdf-share-content"
-         data-collapse-content="shared-recipe-pdfs"
-         data-collapse-default="expanded"
-         data-collapse-mobile-default="collapsed">
-        {% if not current_user %}
-            <div class="pdf-share-empty">Sign in to manage cloud-hosted recipe PDFs.</div>
-        {% elif not current_user.is_admin %}
-            <div class="pdf-share-empty">Admin access is required to manage cloud-hosted recipe PDFs.</div>
-        {% else %}
-            {% set pdf_rows = pdf_share_view.pdfs if pdf_share_view and pdf_share_view.pdfs else [] %}
-            {% if pdf_rows %}
-                <div class="pdf-share-list">
-                    {% for pdf in pdf_rows %}
-                        {% set active_share = pdf.active_share %}
-                        <article class="pdf-share-row"
-                                 data-pdf-share-row
-                                 data-pdf-filename="{{ pdf.pdf_filename }}"
-                                 data-pdf-share-token="{{ active_share.token if active_share else '' }}"
-                                 data-pdf-public-url="{{ pdf.r2_public_url or '' }}"
-                                 data-pdf-recipe-url="{{ pdf.recipe_url or '' }}">
-                            <div class="pdf-share-main">
-                                <h3>{{ pdf.original_filename or pdf.pdf_filename }}</h3>
-                                <div class="pdf-share-meta">
-                                    <span>{{ pdf.size_label }}</span>
-                                    <span>{{ pdf.modified_label }}</span>
-                                    {% if pdf.r2_public_url %}
-                                        <span>Cloudflare R2</span>
-                                    {% endif %}
-                                </div>
-                            </div>
-                            <div class="pdf-share-actions">
-                                <a class="pdf-share-action-link"
-                                   href="{{ pdf.view_url }}"
-                                   target="_blank"
-                                   rel="noopener noreferrer"
-                                   data-pdf-open-link>Open PDF</a>
-                                <button type="button"
-                                        class="pdf-share-action-btn secondary"
-                                        onclick="return copyPdfCloudflareLink(this)">Copy PDF Link</button>
-                                {% if pdf.local_available %}
-                                    <button type="button"
-                                            class="pdf-share-action-btn"
-                                            onclick="return uploadPdfToCloudflare(this)">Upload to Cloudflare</button>
-                                {% endif %}
-                            </div>
-                            <div class="pdf-cloudflare-active" {% if not pdf.r2_public_url %}hidden{% endif %}>
-                                <input class="pdf-cloudflare-url"
-                                       type="text"
-                                       value="{{ pdf.r2_public_url or '' }}"
-                                       readonly
-                                       aria-label="Cloudflare PDF URL for {{ pdf.original_filename or pdf.pdf_filename }}">
-                            </div>
-                            <div class="pdf-share-status" aria-live="polite"></div>
-                        </article>
-                    {% endfor %}
-                </div>
-            {% else %}
-                <div class="pdf-share-empty">No recipe PDFs found.</div>
-            {% endif %}
-        {% endif %}
+<section id="recipePdfs" aria-labelledby="rpTitle" data-url="{{ url_for('main_bp.shared_recipe_pdfs_section', view='library') }}" hidden>
+    <div class="rp-heading">
+        <h2 id="rpTitle" tabindex="-1">Recipe PDFs <span data-total></span></h2>
+        <p>Manage your generated recipe PDFs and sharing links.</p>
     </div>
+    <div class="rp-nav" role="group" aria-label="Browse recipes">
+        <button type="button" data-back="all">All</button>
+        <button type="button" data-back="favorites">{{ shell.svg_icon("heart") }} Favorites</button>
+        <button type="button" aria-pressed="true" data-current>{{ shell.svg_icon("document") }} Recipe PDFs</button>
+    </div>
+    <div class="rp-tools">
+        <label class="rp-search">{{ shell.svg_icon("search") }}<input type="search" placeholder="Search recipe PDFs..." aria-label="Search recipe PDFs"></label>
+        <button type="button" data-filters aria-controls="rpFilters" aria-expanded="false">{{ shell.svg_icon("filter") }} Filters <span hidden></span></button>
+        <label class="rp-order">{{ shell.svg_icon("sort") }}
+            <select aria-label="Sort recipe PDFs">
+                <option value="new">Newest first</option><option value="old">Oldest first</option>
+                <option value="az">Name A–Z</option><option value="za">Name Z–A</option>
+                <option value="large">Largest first</option><option value="small">Smallest first</option>
+            </select>
+        </label>
+    </div>
+    <div id="rpFilters" hidden>
+        <label>From<input type="date" data-from></label>
+        <label>Through<input type="date" data-to></label>
+        <label>Source website<select data-site><option value="">All sources</option></select></label>
+        <label>Storage<select data-storage>
+            <option value="">All locations</option>
+            <option value="local">On server</option><option value="cloud">Cloud</option>
+        </select></label>
+        <label>Link type<select data-kind>
+            <option value="">All links</option><option value="link">App link</option>
+            <option value="public">Public URL</option><option value="expired">Expired</option>
+        </select></label>
+    </div>
+    <div class="rp-choices" role="group" aria-label="Filter by sharing status">
+        {% for key, label in [('all','All'),('shared','Shared'),('private','Private')] %}
+        <button type="button" data-state="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }} <span>0</span></button>
+        {% endfor %}
+        <button type="button" data-clear hidden>Clear filters</button>
+    </div>
+    <div data-notice role="status" aria-live="polite"></div>
+    <div class="rp-results" aria-label="Recipe PDF library"></div>
+    <dialog aria-labelledby="rpDialogTitle">
+        <header><h3 id="rpDialogTitle"></h3><button type="button" aria-label="Close" data-close>{{ shell.svg_icon("x") }}</button></header>
+        <div class="rp-body"></div>
+        <p class="rp-error" role="alert" hidden></p>
+    </dialog>
+    {% for icon in ['document','link','lock','clock','eye','download','external-link','more','cloud-upload','recipes','check'] %}
+    <template data-icon="{{ icon }}">{{ shell.svg_icon(icon) }}</template>
+    {% endfor %}
 </section>

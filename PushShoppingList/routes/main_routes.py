@@ -1061,6 +1061,8 @@ def shell_context(active_public_user=None):
         "raw_items": "\n".join(items),
         "items": items,
         "recipe_preview_rows": recipe_preview_rows,
+        "recipe_pdfs_css_version": static_asset_version("css/recipe-pdfs.css"),
+        "recipe_pdfs_js_version": static_asset_version("js/recipe-pdfs.js"),
         "mobile_recipes_css_version": static_asset_version("css/mobile-recipes.css"),
         "mobile_recipes_js_version": static_asset_version("js/mobile-recipes.js"),
         "mobile_cookbooks_css_version": static_asset_version("css/mobile-cookbooks.css"),
@@ -1101,7 +1103,6 @@ def shell_context(active_public_user=None):
         "home_address": load_home_address(),
         "home_address_history": load_home_address_history(),
         "home_address_history_limit": MAX_HOME_ADDRESS_HISTORY,
-        "pdf_share_view": {"pdfs": []},
         "pantry_preview_items": pantry_items[:5],
         "pantry_use_soon_items": pantry_expiring_soon[:5],
         "pantry_alerts": pantry_alerts,
@@ -4063,29 +4064,29 @@ def update_chatgpt_models_route():
     return redirect(url_for("main_bp.index", account_panel="chatgpt_models", _anchor="chatGptModelsSection"))
 
 
-def pdf_share_view_for_render():
+def recipe_pdf_rows(user):
+    """Send only display metadata and authorized destinations to the browser."""
     rows = []
-
-    for row in list_available_pdfs():
-        active_share = row.get("active_share")
-        if active_share:
-            active_share = {
-                **active_share,
-                "share_url": url_for("pdf_bp.share_pdf_route", token=active_share.get("token"), _external=True),
-            }
-
+    for pdf in list_available_pdfs(user):
+        link = pdf.get("active_share")
+        cloud = pdf["r2_public_url"]
+        local = pdf["local_available"]
+        filename = pdf["pdf_filename"]
+        storage = pdf["storage"]
+        view = url_for("pdf_bp.view_pdf_route", pdf_filename=filename, storage=storage) if local else cloud
         rows.append({
-            **row,
-            "view_url": (
-                row.get("r2_public_url")
-                or url_for("pdf_bp.view_pdf_route", pdf_filename=row["pdf_filename"])
-            ),
-            "active_share": active_share,
+            "filename": filename, "title": pdf["title"], "storage": storage,
+            "size": pdf["size"] or None, "modified": pdf["modified_at"],
+            "uploaded": pdf["r2_uploaded_at"], "recipe": pdf["recipe_url"],
+            "can_publish": local and bool(pdf["recipe_url"]),
+            "view": view, "public_url": cloud, "expired": bool(pdf.get("expired")),
+            "link": {
+                "share_url": url_for("pdf_bp.share_pdf_route", token=link["token"], _external=True),
+                "token": link["token"], "created_at": link["created_at"], "expires_at": link["expires_at"],
+                "allow_download": link["allow_download"],
+            } if link else None,
         })
-
-    return {
-        "pdfs": rows,
-    }
+    return rows
 
 
 US_STATE_ABBREVIATIONS = {
@@ -7002,12 +7003,12 @@ def shared_recipe_pdfs_section():
     if not is_admin_user(active_public_user):
         return "", 204
 
-    return render_template(
-        "sections/shared_recipe_pdfs.html",
-        **shared_page_context(active_public_user),
-        pdf_share_view=pdf_share_view_for_render(),
-        shared_recipe_pdfs_account_panel=True,
-    )
+    if request.args.get("view") != "library":
+        return redirect(url_for("main_bp.index", _anchor="recipePdfs"))
+    response = jsonify(pdfs=recipe_pdf_rows(active_public_user))
+    response.cache_control.no_store = True
+    response.cache_control.private = True
+    return response
 
 
 def mobile_cookbook_library():

@@ -674,26 +674,6 @@ body {
             background: #155999;
         }
 
-        .pdf-share-card {
-            border: 0;
-            background: transparent;
-            box-shadow: none;
-        }
-
-        .pdf-share-toggle {
-            justify-content: center;
-            text-align: center;
-        }
-
-        .pdf-share-content {
-            margin-top: 14px;
-        }
-
-        .pdf-share-list {
-            display: grid;
-            gap: 10px;
-        }
-
         .pdf-orphan-admin {
             display: grid;
             grid-template-columns: minmax(0, 1fr) auto;
@@ -830,29 +810,6 @@ body {
             text-decoration: underline;
         }
 
-        .pdf-share-row {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto;
-            gap: 10px 12px;
-            align-items: center;
-            padding: 12px;
-            border: 1px solid #34424a;
-            border-radius: 8px;
-            background: #15191a;
-            box-sizing: border-box;
-        }
-
-        .pdf-share-main {
-            min-width: 0;
-        }
-
-        .pdf-share-main h3 {
-            margin: 0 0 6px 0;
-            color: #f3f4f6;
-            font-size: 15px;
-            overflow-wrap: anywhere;
-        }
-
         .pdf-share-meta {
             display: flex;
             flex-wrap: wrap;
@@ -861,15 +818,7 @@ body {
             font-size: 12px;
         }
 
-        .pdf-share-actions {
-            display: flex;
-            justify-content: flex-end;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-
-        .pdf-share-action-btn,
-        .pdf-share-action-link {
+        .pdf-share-action-btn {
             display: inline-flex;
             align-items: center;
             justify-content: center;
@@ -909,47 +858,9 @@ body {
             cursor: not-allowed;
         }
 
-        .pdf-share-active,
-        .pdf-cloudflare-active {
-            grid-column: 1 / -1;
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) auto auto;
-            gap: 8px;
-            align-items: center;
-        }
-
-        .pdf-share-active[hidden],
-        .pdf-cloudflare-active[hidden] {
-            display: none;
-        }
-
-        .pdf-share-url,
-        .pdf-cloudflare-url {
-            width: 100%;
-            min-width: 0;
-            height: 32px;
-            padding: 6px 9px;
-            border: 1px solid #4b5563;
-            border-radius: 7px;
-            background: #101415;
-            color: #d9f8ff;
-            font-size: 12px;
-            box-sizing: border-box;
-        }
-
-        .pdf-share-expires {
-            grid-column: 1 / -1;
-            color: #aeb8bf;
-            font-size: 12px;
-        }
-
-        .pdf-share-status,
-        .pdf-share-empty {
+        .pdf-share-status {
             color: #cbd5e1;
             font-size: 13px;
-        }
-
-        .pdf-share-status {
             grid-column: 1 / -1;
             min-height: 16px;
         }
@@ -958,30 +869,17 @@ body {
             color: #ffb4b4;
         }
 
-        .pdf-share-empty {
-            padding: 12px;
-            border: 1px dashed #47535a;
-            border-radius: 8px;
-            text-align: center;
-        }
-
         @media (max-width: 650px) {
             .pdf-orphan-admin,
-            .pdf-orphan-row,
-            .pdf-share-row,
-            .pdf-share-active,
-            .pdf-cloudflare-active {
+            .pdf-orphan-row {
                 grid-template-columns: 1fr;
             }
 
-            .pdf-orphan-actions,
-            .pdf-share-actions {
+            .pdf-orphan-actions {
                 justify-content: stretch;
             }
 
-            .pdf-orphan-actions .pdf-share-action-btn,
-            .pdf-share-action-btn,
-            .pdf-share-action-link {
+            .pdf-share-action-btn {
                 width: 100%;
             }
         }
@@ -6469,8 +6367,7 @@ body {
         }
 
         .user-ai-pantry-panel,
-        .user-job-activity-panel.job-activity-card,
-        .user-shared-recipe-pdfs-panel {
+        .user-job-activity-panel.job-activity-card {
             display: grid;
             gap: 10px;
             min-width: 0;
@@ -6482,22 +6379,19 @@ body {
         }
 
         .user-ai-pantry-panel[hidden],
-        .user-job-activity-panel[hidden],
-        .user-shared-recipe-pdfs-panel[hidden] {
+        .user-job-activity-panel[hidden] {
             display: none;
         }
 
         .user-ai-pantry-divider,
-        .user-job-activity-divider,
-        .user-shared-recipe-pdfs-divider {
+        .user-job-activity-divider {
             width: 100%;
             max-width: none;
             margin: 4px 0 14px;
         }
 
         .user-ai-pantry-header .ai-pantry-toggle,
-        .user-job-activity-header .job-activity-toggle,
-        .user-shared-recipe-pdfs-header .pdf-share-toggle {
+        .user-job-activity-header .job-activity-toggle {
             flex: 1 1 auto;
             width: auto;
             min-width: 0;
@@ -6505,8 +6399,7 @@ body {
         }
 
         .user-ai-pantry-close,
-        .user-job-activity-close,
-        .user-shared-recipe-pdfs-close {
+        .user-job-activity-close {
             flex: 0 0 auto;
             width: auto;
             min-width: 76px;
@@ -6524,9 +6417,7 @@ body {
         .user-ai-pantry-close:hover,
         .user-ai-pantry-close:focus-visible,
         .user-job-activity-close:hover,
-        .user-job-activity-close:focus-visible,
-        .user-shared-recipe-pdfs-close:hover,
-        .user-shared-recipe-pdfs-close:focus-visible {
+        .user-job-activity-close:focus-visible {
             background: #2a3036;
             outline: none;
         }

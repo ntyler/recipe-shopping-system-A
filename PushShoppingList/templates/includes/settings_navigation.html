@@ -54,8 +54,11 @@
         </a>
         {% endif %}
 
-        {% if master_navigation %}
+        {% set can_manage_pdfs = current_user and current_user.is_admin and not is_guest_demo %}
+        {% if master_navigation or can_manage_pdfs %}
         <div class="settings-category-group-label">Data Management</div>
+        {% endif %}
+        {% if master_navigation %}
         <div class="master-settings-entry">
             <a class="settings-category-button{% if in_library %} is-active{% endif %}" data-master-entry
                {% if in_library %}aria-current="page"{% endif %} href="{{ master_navigation.libraries[0].url }}">
@@ -70,6 +73,13 @@
                 <span>{% for library in master_navigation.libraries %}{{ 'Measurement units' if library.key == 'units' else library.label }}{% if not loop.last %} · {% endif %}{% endfor %}</span>
             </div>
         </div>
+        {% endif %}
+
+        {% if can_manage_pdfs %}
+        <a class="settings-category-button" href="{{ url_for('main_bp.index', _anchor='recipePdfs') }}">
+            {{ shell.svg_icon("document") }}
+            <span>Shared Recipe PDFs</span>
+        </a>
         {% endif %}
 
         <div class="settings-category-group-label">Automation</div>

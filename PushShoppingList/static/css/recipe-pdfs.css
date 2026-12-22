@@ -1,0 +1,173 @@
+#recipesPage.rp-mode > :not(#recipePdfs),
+#recipePdfs[hidden], #recipePdfs [hidden], #recipePdfs dialog:not([open]),
+#recipesPage [data-recipe-preview-card][hidden] { display: none !important; }
+
+#recipesPage .app-page-tabs[aria-label="Recipe filters"], #recipePdfs .rp-nav {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    & button {
+        display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+        border: 0; border-radius: 9px; padding: 0 14px; margin: 0; min-height: 44px; width: auto;
+        font-size: 15px; font-weight: 650; color: var(--app-muted); background: transparent;
+        cursor: pointer; box-shadow: none;
+    }
+    & button:is(:hover,[aria-pressed=true]) { background: var(--app-primary-soft); color: var(--app-primary-hover); }
+    & svg { width: 17px; height: 17px; }
+}
+
+#recipesPage #recipePdfs {
+    --accent: var(--app-primary-hover);
+    --ink: var(--app-text-strong);
+    --surface: var(--app-surface);
+    --quiet: var(--app-muted);
+    --soft: var(--app-surface-soft);
+    --line: 1px solid var(--app-border);
+    display: block;
+    width: 100%;
+    min-width: 0;
+    color: var(--ink);
+    font-size: 15px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+
+    & *, & *::before, & *::after { box-sizing: border-box; min-width: 0; }
+    & :is(h2,h3,h4,p) { text-align: left; margin: 0; color: inherit; line-height: 1.4; }
+    & :is(h2,h3,h4) { font-weight: 730; }
+    & h2 { font-size: clamp(24px,2vw,32px); letter-spacing: -.035em; }
+    & h3 { font-size: 17px; }
+    & h4 { font-size: 16px; }
+    & p { font-weight: 450; color: var(--quiet); font-size: 14px; }
+    & svg { flex: none; width: 18px; height: 18px; }
+    & :is(button,a,select,input) {
+        background: var(--surface); border: 1px solid var(--app-border-strong);
+        box-shadow: none; color: var(--ink); font: inherit; font-size: 14px;
+        border-radius: 10px; margin: 0; min-height: 44px; padding: 8px 13px;
+    }
+    & :is(a,button) {
+        width: auto; display: inline-flex; align-items: center; justify-content: center;
+        gap: 7px; font-weight: 650; line-height: 1.3; cursor: pointer;
+        white-space: normal; text-decoration: none; min-width: 44px; touch-action: manipulation;
+    }
+    & :is(select,input) { width: 100%; padding-inline: 10px; background: var(--soft); }
+    & input { font-size: 16px; }
+    & input::placeholder { font-size: 14px; color: var(--quiet); }
+    & :is(button,a,select,input):focus-visible { outline: 2px solid var(--app-focus); outline-offset: 1px; }
+    & :is(a,button):hover { color: var(--accent); border-color: var(--app-primary); }
+    & :is(.rp-nav,.rp-choices,.rp-tools,.rp-heading h2,.rp-actions,header,footer,.rp-link,.rp-check) {
+        display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    & .rp-nav { padding-block: 16px 10px; border-bottom: var(--line); gap: 6px; }
+    & .rp-nav button { background: transparent; color: var(--quiet); border-color: transparent; }
+    & button:is([aria-pressed=true],[aria-expanded=true]), & .rp-nav button:hover {
+        color: var(--accent); background: var(--app-primary-soft); border-color: transparent;
+    }
+    & .rp-tools { margin-block: 20px 12px; }
+    & .rp-search { position: relative; flex: 1 1 240px; }
+    & .rp-order { position: relative; }
+    & :is(.rp-search,.rp-order) svg { position: absolute; left: 13px; top: 13px; color: var(--quiet); pointer-events: none; }
+    & :is(.rp-search input,.rp-order select) { padding-left: 40px; background: var(--surface); }
+    & #rpFilters {
+        display: grid; grid-template-columns: repeat(auto-fit,minmax(min(170px,100%),1fr));
+        gap: 12px; padding: 16px; margin-block: 12px; background: var(--surface); border-radius: 12px; border: var(--line);
+    }
+    & label { font-size: 14px; margin: 0; color: var(--quiet); font-weight: 600; }
+    & :is(#rpFilters,.rp-body) :is(input,select):not([type=checkbox]) { display: block; margin-top: 5px; }
+    & .rp-choices { margin-bottom: 16px; gap: 6px; }
+    & .rp-choices button { background: transparent; color: var(--quiet); border-color: transparent; }
+    & .rp-choices button[aria-pressed=true] { color: var(--accent); background: var(--app-primary-soft); }
+    & :is([data-total],.rp-choices span) {
+        font-size: 13px; letter-spacing: 0; font-weight: 650; padding: 2px 7px;
+        border-radius: 15px; background: var(--soft);
+    }
+    & [data-total] { background: var(--app-primary-soft); color: var(--accent); }
+    & .rp-choices [data-clear] { margin-left: auto; color: var(--accent); }
+    & .rp-results { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
+    & .rp-card {
+        display: grid; align-items: center;
+        grid-template-columns: auto minmax(0,1fr) auto auto;
+        gap: 16px; padding: 18px; border: var(--line);
+        border-radius: 14px; background: var(--surface);
+    }
+    & .rp-file {
+        display: grid; place-items: center; gap: 3px; background: var(--soft); color: var(--quiet);
+        padding: 10px 12px; border: var(--line); border-radius: 10px; font-size: 11px; font-weight: 750;
+    }
+    & .rp-file svg { width: 25px; height: 25px; }
+    & .rp-text h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    & .rp-text p { margin-top: 5px; }
+    & .rp-badge {
+        display: inline-flex; gap: 6px; align-items: center; padding: 5px 10px;
+        background: var(--soft); border-radius: 16px; color: var(--quiet); font-weight: 650; font-size: 13px;
+    }
+    & .rp-badge svg { width: 14px; height: 14px; }
+    & [data-status=Shared] { background: var(--app-primary-soft); color: var(--accent); }
+    & [data-status=Expired] { background: var(--app-warning-soft); color: var(--app-warning); }
+    & [data-status=Unavailable], & .rp-danger, & .rp-error { color: var(--app-danger); background: var(--app-danger-soft); }
+    & .rp-actions { gap: 8px; }
+    @media (min-width:1101px) {
+        & .rp-actions .rp-accent { min-width: 170px; }
+    }
+    & .rp-accent { color: var(--accent); border-color: var(--app-primary); }
+    & .rp-more { padding: 0; border-color: transparent; color: var(--quiet); }
+    & .rp-empty { padding: 65px 12px; text-align: center; border-radius: 14px; border: var(--line); background: var(--surface); }
+    & .rp-empty :is(h3,p) { text-align: center; margin-block: 8px; }
+    & .rp-empty svg { color: var(--accent); width: 40px; height: 40px; }
+    & .rp-empty button { margin-top: 10px; }
+    & [data-notice]:not(:empty) {
+        position: fixed; bottom: 15dvh; left: 50%; transform: translateX(-50%); z-index: 100;
+        border: 1px solid var(--app-primary); background: var(--surface); box-shadow: 0 5px 22px #0003;
+        color: var(--accent); border-radius: 12px; padding: 12px 20px; text-align: center;
+    }
+    & dialog {
+        background: var(--surface); color: var(--ink); border: var(--line); border-radius: 18px;
+        width: min(470px,96vw); max-width: 100%; max-height: 90dvh; overscroll-behavior: contain;
+        padding: 18px 20px; margin: auto; font-size: 15px;
+    }
+    & dialog::backdrop { background: #030811af; }
+    & dialog header { justify-content: space-between; margin-bottom: 14px; border-bottom: var(--line); padding-bottom: 10px; }
+    & dialog header h3 { font-size: 20px; }
+    & dialog [data-close] { padding: 0; border-color: transparent; }
+    & .rp-body { display: grid; grid-template-columns: minmax(0,1fr); justify-items: start; gap: 12px; }
+    & .rp-body :is(label,dl,.rp-menu,.rp-link,footer) { width: 100%; }
+    & .rp-body .rp-link { display: grid; grid-template-columns: 1fr auto; }
+    & .rp-menu :is(button,a) { width: 100%; justify-content: start; border-color: transparent; gap: 12px; }
+    & .rp-menu :is(button,a):hover { background: var(--soft); }
+    & input[type=checkbox] { accent-color: var(--app-primary); width: 20px; height: 20px; min-height: 20px; }
+    & dl { display: grid; grid-template-columns: 35% 1fr; margin: 0; gap: 10px; font-size: 14px; }
+    & dt { color: var(--quiet); }
+    & dd { margin: 0; text-align: right; }
+    & footer { justify-content: end; padding-top: 14px; border-top: var(--line); }
+    & .rp-primary { background: var(--app-primary); border-color: transparent; color: var(--app-bg); }
+    & .rp-primary:hover { background: var(--accent); color: var(--app-bg); }
+    @media (max-width:1100px) {
+        & .rp-card { grid-template-columns: auto minmax(0,1fr) auto; gap: 10px 12px; padding: 14px; }
+        & .rp-actions { grid-column: 2/-1; }
+    }
+    @media (max-width:640px) {
+        & .rp-search { flex-basis: 100%; }
+        & .rp-order { flex: 1; }
+        & .rp-order select { padding-left: 32px; }
+        & .rp-choices button, & .rp-nav button, & .rp-actions :is(a,button) { padding-inline: 7px; gap: 5px; }
+        & .rp-actions { grid-column: 1/-1; padding-top: 10px; border-top: var(--line); }
+        & .rp-actions .rp-more { margin-left: auto; }
+        & .rp-text h3 { white-space: normal; }
+        & .rp-file { padding: 7px; }
+        & .rp-badge { padding: 4px 8px; }
+        & dialog { width: 100%; border-radius: 18px 18px 0 0; margin: auto 0 0; padding: 14px; }
+        & .rp-nav { padding-top: 12px; }
+        & #rpFilters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    }
+    @media (max-width:420px) {
+        & .rp-actions svg:not(.rp-more svg), & .rp-nav svg, & .rp-badge svg { display: none; }
+        & .rp-nav button, & .rp-choices button { font-size: 13px; }
+        & .rp-card { gap: 8px; padding: 12px; }
+        & .rp-file { display: none; }
+        & .rp-text { grid-column: 1/3; }
+        & .rp-choices, & .rp-nav { gap: 2px; }
+    }
+}
+
+@media (max-width: 680px) {
+    #mobileRecipes .mr-toolbar:has([data-open-pdfs]) { flex-wrap: wrap; }
+    #mobileRecipes .mr-toolbar:has([data-open-pdfs]) .mr-tabs { width: 100%; }
+    #mobileRecipes .mr-toolbar:has([data-open-pdfs]) .mr-tabs button { flex: 1 1 auto; min-width: 0; padding-inline: 5px; }
+}

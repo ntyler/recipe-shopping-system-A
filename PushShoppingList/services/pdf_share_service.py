@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import secrets
 import tempfile
 from datetime import datetime
@@ -14,6 +15,8 @@ EXTRACTOR_DATA_DIR = PACKAGE_DIR / "services" / "recipe-extractor" / "data"
 PDF_DIR = EXTRACTOR_DATA_DIR / "pdf"
 PDF_SHARE_LINKS_FILE = EXTRACTOR_DATA_DIR / "pdf_share_links.json"
 DEFAULT_SHARE_DAYS = 30
+# Scoped links use the existing token store. Old links always resolve in the legacy folder.
+WORKSPACE_PREFIX = "workspace/recipe-extractor/data/pdf/"
 PDF_SHARE_BACKEND_ENV = "SHOPPING_APP_PDF_SHARE_BACKEND"
 PDF_SHARE_BACKEND_MODES = frozenset({"json", "shadow", "db_preferred", "db_only"})
 PDF_SHARE_DB_PATH = None
@@ -260,7 +263,14 @@ def pdf_path_for_metadata(path):
         return path.name
 
 
-def safe_resolve_pdf_path(pdf_filename):
+def workspace_pdf_dir(user_id):
+    from PushShoppingList.services import storage_service
+    if not user_id or storage_service.safe_user_id(user_id) != user_id:
+        return None
+    return storage_service.USER_DATA_DIR / user_id / "recipe-extractor" / "data" / "pdf"
+
+
+def safe_resolve_pdf_path(pdf_filename, *, workspace_user_id=None):
     filename = Path(str(pdf_filename or "")).name
 
     if not filename or filename != str(pdf_filename or "").strip():
@@ -269,7 +279,10 @@ def safe_resolve_pdf_path(pdf_filename):
     if Path(filename).suffix.lower() != ".pdf":
         return None
 
-    pdf_dir = pdf_storage_dir().resolve()
+    root = pdf_storage_dir() if workspace_user_id is None else workspace_pdf_dir(workspace_user_id)
+    if not root:
+        return None
+    pdf_dir = root.resolve()
     candidate = (pdf_dir / filename).resolve()
 
     try:
@@ -303,7 +316,7 @@ def active_share_for_pdf(pdf_filename, payload=None):
     filename = Path(str(pdf_filename or "")).name
 
     for record in reversed(payload.get("links", [])):
-        if record.get("pdf_filename") != filename:
+        if Path(record.get("pdf_filename") or "") != Path(filename):
             continue
         if is_share_active(record):
             return record
@@ -336,57 +349,104 @@ def cloudflare_pdf_metadata_by_filename():
     return rows
 
 
-def list_available_pdfs():
-    pdf_dir = pdf_storage_dir()
-    payload = load_share_links(include_tokens=True)
-    r2_metadata = cloudflare_pdf_metadata_by_filename()
+def workspace_link(record):
+    return str(record.get("pdf_path") or "").startswith(WORKSPACE_PREFIX)
+
+
+def share_owned_by(record, user):
+    from PushShoppingList.services.user_account_service import is_owner_admin_user
+    owner = record.get("created_by_user_id")
+    if owner:
+        return owner == user.get("user_id")
+    email = record.get("created_by_email")
+    return email.casefold() == user.get("email", "").casefold() if email else is_owner_admin_user(user)
+
+
+def legacy_allowed(user, links):
+    from PushShoppingList.services.user_account_service import is_owner_admin_user
+    # Unassigned legacy files belong to the original owner administration role.
+    return all(share_owned_by(record, user) for record in links) if links else is_owner_admin_user(user)
+
+
+def managed_pdf_path(filename, user, storage="legacy", payload=None):
+    if storage == "workspace":
+        return safe_resolve_pdf_path(filename, workspace_user_id=user.get("user_id") or "")
+    if storage != "legacy":
+        return None
+    links = (payload or load_share_links())["links"]
+    related = [r for r in links if not workspace_link(r) and Path(r["pdf_filename"]) == Path(filename)]
+    return safe_resolve_pdf_path(filename) if legacy_allowed(user, related) else None
+
+
+def pdf_title(filename, metadata):
+    title = str(metadata.get("recipe_title") or "").strip()
+    if title:
+        return title
+    stem = re.sub(r"_generated_recipe$", "", Path(filename).stem, flags=re.I)
+    stem = re.sub(r"^[a-z0-9.-]+_(?:com|org|net)_(?:shorts_)?", "", stem, flags=re.I)
+    stem = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", stem)
+    stem = re.sub(r"[_-]+", " ", stem).strip()
+    return stem.title() if stem and not re.fullmatch(r"[a-f0-9]{20,}", stem, re.I) else "Untitled Recipe PDF"
+
+
+def list_available_pdfs(current_user=None):
+    """Combine recipe metadata, owned local files and share state once per library request."""
+    from PushShoppingList.services.recipe_edit_service import list_recipe_pdf_storage_metadata
+    by_file = {}
+    for record in load_share_links(include_tokens=True)["links"]:
+        scope = "workspace" if workspace_link(record) else "legacy"
+        if scope == "workspace" and (not current_user or not share_owned_by(record, current_user)):
+            continue
+        by_file.setdefault((scope, Path(record["pdf_filename"])), []).append(record)
+
+    metadata = ({r["pdf_filename"]: r for r in list_recipe_pdf_storage_metadata(include_local=True)}
+                if current_user else cloudflare_pdf_metadata_by_filename())
+    roots = {"legacy": pdf_storage_dir()}
+    if current_user:
+        roots = {"workspace": workspace_pdf_dir(current_user.get("user_id")), **roots}
     rows = []
-    seen_filenames = set()
-
-    for path in sorted(pdf_dir.glob("*.pdf"), key=lambda item: item.name.lower()):
-        if not path.is_file():
+    for storage, root in roots.items():
+        if root is None:
             continue
+        for path in sorted(root.glob("*.pdf"), key=lambda item: item.name.lower()):
+            if not path.is_file() or path.is_symlink():
+                continue
+            links = by_file.get((storage, Path(path.name)), [])
+            if current_user and storage == "legacy" and not legacy_allowed(current_user, links):
+                continue
+            stat = path.stat()
+            modified = datetime.utcfromtimestamp(stat.st_mtime).replace(microsecond=0)
+            info = metadata.pop(path.name, {})
+            row = {
+                "pdf_filename": path.name, "original_filename": path.name,
+                "size": stat.st_size, "size_label": format_file_size(stat.st_size),
+                "modified_at": iso_from_datetime(modified), "modified_label": modified.strftime("%Y-%m-%d %H:%M UTC"),
+                "active_share": active_share_for_pdf(path.name, {"links": links}),
+                "local_available": True, "recipe_url": info.get("source_url", ""),
+                "r2_object_key": info.get("object_key", ""), "r2_public_url": info.get("public_url", ""),
+                "r2_uploaded_at": info.get("uploaded_at", ""),
+            }
+            if current_user:
+                row.update(storage=storage, title=pdf_title(path.name, info),
+                           expired=bool(links and not links[-1]["revoked"] and is_share_expired(links[-1])))
+            rows.append(row)
 
-        stat = path.stat()
-        modified = datetime.utcfromtimestamp(stat.st_mtime).replace(microsecond=0)
-        active_share = active_share_for_pdf(path.name, payload)
-        r2_row = r2_metadata.get(path.name, {})
-        seen_filenames.add(path.name)
-        rows.append({
-            "pdf_filename": path.name,
-            "original_filename": path.name,
-            "size": stat.st_size,
-            "size_label": format_file_size(stat.st_size),
-            "modified_at": iso_from_datetime(modified),
-            "modified_label": modified.strftime("%Y-%m-%d %H:%M UTC"),
-            "active_share": active_share,
-            "local_available": True,
-            "recipe_url": r2_row.get("source_url", ""),
-            "r2_object_key": r2_row.get("object_key", ""),
-            "r2_public_url": r2_row.get("public_url", ""),
-            "r2_uploaded_at": r2_row.get("uploaded_at", ""),
-        })
-
-    for filename, r2_row in sorted(r2_metadata.items(), key=lambda item: item[0].lower()):
-        if filename in seen_filenames:
+    for filename, info in metadata.items():
+        if not info.get("public_url"):
             continue
-
-        uploaded_at = str(r2_row.get("uploaded_at") or "").strip()
-        rows.append({
-            "pdf_filename": filename,
-            "original_filename": filename,
-            "size": 0,
-            "size_label": "Cloudflare R2",
-            "modified_at": uploaded_at,
-            "modified_label": uploaded_at or "Uploaded to Cloudflare R2",
-            "active_share": None,
-            "local_available": False,
-            "recipe_url": r2_row.get("source_url", ""),
-            "r2_object_key": r2_row.get("object_key", ""),
-            "r2_public_url": r2_row.get("public_url", ""),
+        uploaded_at = str(info.get("uploaded_at") or "").strip()
+        size = info.get("size_bytes") or 0
+        row = {
+            "pdf_filename": filename, "original_filename": filename, "size": size,
+            "size_label": format_file_size(size) if size else "Cloudflare R2",
+            "modified_at": uploaded_at, "modified_label": uploaded_at or "Uploaded to Cloudflare R2",
+            "active_share": None, "local_available": False, "recipe_url": info.get("source_url", ""),
+            "r2_object_key": info.get("object_key", ""), "r2_public_url": info["public_url"],
             "r2_uploaded_at": uploaded_at,
-        })
-
+        }
+        if current_user:
+            row.update(storage="cloud", title=pdf_title(filename, info))
+        rows.append(row)
     return rows
 
 
@@ -405,17 +465,21 @@ def generate_share_token(payload=None):
     raise RuntimeError("Unable to create a unique PDF share token.")
 
 
-def create_pdf_share_link(pdf_filename, current_user=None, expires_days=DEFAULT_SHARE_DAYS, allow_download=True):
-    pdf_path = safe_resolve_pdf_path(pdf_filename)
+def create_pdf_share_link(pdf_filename, current_user=None, expires_days=DEFAULT_SHARE_DAYS,
+                          allow_download=True, *, storage=None):
+    payload = load_share_links(include_tokens=True)
+    pdf_path = (managed_pdf_path(pdf_filename, current_user, storage, payload)
+                if storage is not None else safe_resolve_pdf_path(pdf_filename))
 
-    if not pdf_path or not pdf_path.exists():
+    if not pdf_path or not pdf_path.is_file():
         return {
             "ok": False,
             "error": "PDF file was not found.",
         }
 
-    payload = load_share_links(include_tokens=True)
-    existing = active_share_for_pdf(pdf_path.name, payload)
+    links = [r for r in payload["links"] if workspace_link(r) == (storage == "workspace")
+             and (storage != "workspace" or share_owned_by(r, current_user))]
+    existing = active_share_for_pdf(pdf_path.name, {"links": links})
 
     if existing:
         return {
@@ -430,7 +494,7 @@ def create_pdf_share_link(pdf_filename, current_user=None, expires_days=DEFAULT_
     record = {
         "token": generate_share_token(payload),
         "pdf_filename": pdf_path.name,
-        "pdf_path": pdf_path_for_metadata(pdf_path),
+        "pdf_path": WORKSPACE_PREFIX + pdf_path.name if storage == "workspace" else pdf_path_for_metadata(pdf_path),
         "original_filename": pdf_path.name,
         "created_at": iso_from_datetime(created_at),
         "expires_at": iso_from_datetime(expires_at),
@@ -528,9 +592,10 @@ def resolve_share_token(token):
             "error": "PDF share link has expired.",
         }
 
-    pdf_path = safe_resolve_pdf_path(record.get("pdf_filename"))
+    owner = (record.get("created_by_user_id") or "") if workspace_link(record) else None
+    pdf_path = safe_resolve_pdf_path(record.get("pdf_filename"), workspace_user_id=owner)
 
-    if not pdf_path or not pdf_path.exists():
+    if not pdf_path or not pdf_path.is_file():
         return {
             "ok": False,
             "status": 404,

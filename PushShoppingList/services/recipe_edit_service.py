@@ -133,6 +133,7 @@ from PushShoppingList.services.restaurant_hours_service import parse_weekly_hour
 from PushShoppingList.services.restaurant_hours_service import weekly_hours_to_text
 from PushShoppingList.services.storage_service import active_guest_session_id
 from PushShoppingList.services.storage_service import active_user_id
+from PushShoppingList.services.recipe_url_service import load_recipe_url_meta
 from PushShoppingList.services.recipe_url_service import load_recipe_urls
 from PushShoppingList.services.recipe_url_service import normalize_recipe_quantity
 from PushShoppingList.services.recipe_url_service import normalize_recipe_url_key
@@ -5708,8 +5709,9 @@ def recipe_pdf_storage_metadata_for_filename(pdf_filename):
     }
 
 
-def list_recipe_pdf_storage_metadata():
+def list_recipe_pdf_storage_metadata(*, include_local=False):
     rows = []
+    names = load_recipe_url_meta() if include_local else {}
 
     for json_path in OUTPUT_FOLDER.glob("*.json"):
         if json_path.name == "sorted_ingredients.json":
@@ -5720,18 +5722,24 @@ def list_recipe_pdf_storage_metadata():
         except Exception:
             continue
 
+        if not isinstance(recipe_data, dict):
+            continue
         source_url = str(recipe_data.get("source_url") or "").strip()
 
         if not source_url:
             continue
 
+        saved = names.get(normalize_recipe_url_key(source_url))
+        title = saved.get("name") if isinstance(saved, dict) else ""
         for pdf_kind in (PDF_KIND_WEBPAGE_BACKUP, PDF_KIND_GENERATED_RECIPE):
             metadata = normalize_recipe_pdf_storage_metadata(recipe_data, pdf_kind)
             public_url = metadata.get("public_url", "")
             object_key = metadata.get("object_key", "")
 
             if not is_shareable_pdf_public_url(public_url):
-                continue
+                if not include_local:
+                    continue
+                metadata["public_url"] = ""
 
             filename = (
                 Path(metadata.get("local_path") or "").name
@@ -5743,7 +5751,7 @@ def list_recipe_pdf_storage_metadata():
                 "source_url": source_url,
                 "pdf_kind": pdf_kind,
                 "pdf_filename": filename,
-                "recipe_title": recipe_data.get("recipe_title") or "",
+                "recipe_title": title or recipe_data.get("recipe_title") or recipe_data.get("title") or recipe_data.get("name") or "",
             })
 
     return rows
@@ -6440,6 +6448,7 @@ def upload_local_pdf_path_to_cloudflare(
     url="",
     pdf_kind=PDF_KIND_WEBPAGE_BACKUP,
     *,
+    keep_local=False,
     overwrite=False,
     expected_etag=None,
     object_key=None,
@@ -6681,7 +6690,7 @@ def upload_local_pdf_path_to_cloudflare(
             }
         metadata = metadata_result.get("metadata", {})
 
-    deleted_local_pdf, delete_warning = delete_uploaded_local_pdf_if_configured(path)
+    deleted_local_pdf, delete_warning = (False, "") if keep_local else delete_uploaded_local_pdf_if_configured(path)
     public_url = str(upload_result.get("public_url") or "").strip()
     object_key = str(upload_result.get("object_key") or "").strip()
     uploaded_at = str(metadata.get("uploaded_at") or upload_result.get("uploaded_at") or "").strip()

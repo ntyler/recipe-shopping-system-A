@@ -1,22 +1,22 @@
-import os
+from threading import RLock
 
 from flask import Blueprint
 from flask import Response
 from flask import abort
-from flask import current_app
 from flask import jsonify
 from flask import redirect
-from flask import render_template
 from flask import request
 from flask import send_file
 from flask import url_for
 
 from PushShoppingList.services.pdf_share_service import create_pdf_share_link
-from PushShoppingList.services.pdf_share_service import list_available_pdfs
+from PushShoppingList.services.pdf_share_service import DEFAULT_SHARE_DAYS
+from PushShoppingList.services.pdf_share_service import find_share_record
+from PushShoppingList.services.pdf_share_service import managed_pdf_path
+from PushShoppingList.services.pdf_share_service import share_owned_by
 from PushShoppingList.services.pdf_share_service import record_share_access
 from PushShoppingList.services.pdf_share_service import resolve_share_token
 from PushShoppingList.services.pdf_share_service import revoke_share_token
-from PushShoppingList.services.pdf_share_service import safe_resolve_pdf_path
 from PushShoppingList.services.cloudflare_pdf_admin_service import scan_unlinked_cloudflare_pdfs
 from PushShoppingList.services.cloudflare_pdf_admin_service import delete_unlinked_cloudflare_pdfs
 from PushShoppingList.services.recipe_edit_service import recipe_pdf_kind_for_filename
@@ -29,11 +29,7 @@ from PushShoppingList.services.user_account_service import is_admin_user
 pdf_bp = Blueprint("pdf_bp", __name__)
 
 
-def static_asset_version(filename):
-    try:
-        return int(os.path.getmtime(os.path.join(current_app.static_folder, filename)))
-    except OSError:
-        return 1
+_share_lock = RLock()
 
 
 def require_pdf_account(wants_json=False):
@@ -76,46 +72,9 @@ def pdf_share_url(token):
     return url_for("pdf_bp.share_pdf_route", token=token, _external=True)
 
 
-def hydrate_pdf_share_view():
-    rows = []
-
-    for row in list_available_pdfs():
-        active_share = row.get("active_share")
-        if active_share:
-            active_share = {
-                **active_share,
-                "share_url": pdf_share_url(active_share.get("token")),
-            }
-
-        rows.append({
-            **row,
-            "view_url": (
-                row.get("r2_public_url")
-                or url_for("pdf_bp.view_pdf_route", pdf_filename=row["pdf_filename"])
-            ),
-            "active_share": active_share,
-        })
-
-    return {
-        "pdfs": rows,
-    }
-
-
 @pdf_bp.route("/pdfs")
 def pdfs_route():
-    account_response = require_pdf_account()
-
-    if not isinstance(account_response, dict):
-        return account_response
-
-    return render_template(
-        "pdfs.html",
-        pdf_share_view=hydrate_pdf_share_view(),
-        current_user=account_response,
-        is_guest_demo=False,
-        app_css_version=static_asset_version("css/app.css"),
-        app_js_version=static_asset_version("js/app.js"),
-    )
+    return redirect(url_for("main_bp.index", _anchor="recipePdfs"))
 
 
 @pdf_bp.route("/pdfs/view/<path:pdf_filename>")
@@ -125,15 +84,15 @@ def view_pdf_route(pdf_filename):
     if not isinstance(account_response, dict):
         return account_response
 
-    pdf_path = safe_resolve_pdf_path(pdf_filename)
+    pdf_path = managed_pdf_path(pdf_filename, account_response, request.args.get("storage", "legacy"))
 
-    if not pdf_path or not pdf_path.exists():
+    if not pdf_path or not pdf_path.is_file():
         abort(404)
 
     return send_file(
         pdf_path,
         mimetype="application/pdf",
-        as_attachment=False,
+        as_attachment=request.args.get("download") == "1",
         download_name=pdf_path.name,
         max_age=0,
     )
@@ -148,7 +107,16 @@ def create_pdf_share_route():
 
     payload = request.get_json(silent=True) or {}
     pdf_filename = str(payload.get("pdf_filename") or request.form.get("pdf_filename") or "").strip()
-    result = create_pdf_share_link(pdf_filename, current_user=account_response)
+    days = payload.get("expires_days", DEFAULT_SHARE_DAYS)
+    allow_download = payload.get("allow_download", True)
+    if type(days) is not int or days not in (1, 7, 30) or not isinstance(allow_download, bool):
+        return jsonify(ok=False, error="Choose a valid expiration and download setting."), 400
+
+    with _share_lock:
+        result = create_pdf_share_link(
+            pdf_filename, current_user=account_response, expires_days=days, allow_download=allow_download,
+            storage=payload.get("storage") or "legacy",
+        )
 
     if not result.get("ok"):
         return jsonify({
@@ -163,6 +131,7 @@ def create_pdf_share_route():
         "success": True,
         "created": bool(result.get("created")),
         "share_url": pdf_share_url(record["token"]),
+        "created_at": record.get("created_at"),
         "expires_at": record.get("expires_at"),
         "allow_download": bool(record.get("allow_download", True)),
         "token": record["token"],
@@ -178,7 +147,11 @@ def revoke_pdf_share_route():
 
     payload = request.get_json(silent=True) or {}
     token = str(payload.get("token") or request.form.get("token") or "").strip()
-    result = revoke_share_token(token)
+    with _share_lock:
+        record = find_share_record(token)
+        if not record or not share_owned_by(record, account_response):
+            return jsonify(ok=False, error="Share link was not found."), 404
+        result = revoke_share_token(token)
 
     if not result.get("ok"):
         return jsonify({
@@ -202,9 +175,9 @@ def upload_pdf_to_cloudflare_route():
 
     payload = request.get_json(silent=True) or {}
     pdf_filename = str(payload.get("pdf_filename") or request.form.get("pdf_filename") or "").strip()
-    pdf_path = safe_resolve_pdf_path(pdf_filename)
+    pdf_path = managed_pdf_path(pdf_filename, account_response, payload.get("storage", "legacy"))
 
-    if not pdf_path or not pdf_path.exists():
+    if not pdf_path or not pdf_path.is_file():
         return jsonify({
             "ok": False,
             "success": False,
@@ -213,10 +186,18 @@ def upload_pdf_to_cloudflare_route():
 
     recipe_url = recipe_url_for_pdf_filename(pdf_path.name)
     pdf_kind = recipe_pdf_kind_for_filename(pdf_path.name)
-    result = upload_local_pdf_path_to_cloudflare(pdf_path, url=recipe_url, pdf_kind=pdf_kind)
-    status = 200 if result.get("ok") else 400
-
-    return jsonify(result), status
+    # App links and the library's Download action still depend on the local file.
+    result = upload_local_pdf_path_to_cloudflare(pdf_path, url=recipe_url, pdf_kind=pdf_kind, keep_local=True)
+    if result.get("remote_uploaded") and not result.get("ok"):
+        return jsonify(ok=False, success=False, error=(
+            "Cloudflare received this PDF, but its link could not be saved. "
+            "The PDF may be public. Check storage before retrying."
+        )), 502
+    if not result.get("ok") or not result.get("pdf_public_url"):
+        return jsonify(ok=False, success=False, error="Could not publish this PDF. Check its storage settings."), 400
+    return jsonify(ok=True, success=True, pdf_public_url=result["pdf_public_url"],
+                   uploaded_at=result.get("uploaded_at", ""),
+                   pdf_object_key=result.get("pdf_object_key", ""))
 
 
 def cloudflare_unlinked_pdf_scan_response():
@@ -284,7 +265,8 @@ def share_pdf_route(token):
     if not result.get("ok"):
         return Response(result.get("error", "PDF share link is not available."), status=result.get("status", 404))
 
-    record_share_access(token)
+    with _share_lock:
+        record_share_access(token)
     record = result["record"]
 
     return send_file(
@@ -307,7 +289,8 @@ def download_shared_pdf_route(token):
     if not record.get("allow_download", True):
         return Response("PDF download is not enabled for this share link.", status=403)
 
-    record_share_access(token)
+    with _share_lock:
+        record_share_access(token)
     return send_file(
         result["pdf_path"],
         mimetype="application/pdf",

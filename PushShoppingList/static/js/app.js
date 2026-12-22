@@ -111,7 +111,6 @@ const USER_ACCOUNT_REMEMBERED_PANEL_SELECTORS = {
     aiPantry: "[data-ai-pantry-panel]",
     adminSupport: "[data-admin-support-panel]",
     jobActivity: "[data-job-activity-panel]",
-    sharedRecipePdfs: "[data-shared-recipe-pdfs-panel]",
     twoFactor: "[data-two-factor-panel]",
     pushNotifications: "[data-push-notifications-panel]",
     deleteAccount: "[data-delete-account-panel]",
@@ -147,7 +146,6 @@ const AUTH_COLLAPSE_CONTENT_KEYS = [
     "feedback-support",
     "food-restrictions",
     "screen-settings",
-    "shared-recipe-pdfs",
 ];
 const LAZY_SECTION_COLLAPSE_KEYS = {
     "admin-support": "admin-support",
@@ -157,7 +155,6 @@ const LAZY_SECTION_COLLAPSE_KEYS = {
     rules: "rules",
     "store-options": "store-options",
     "recipe-view": "recipe-view",
-    "shared-recipe-pdfs": "shared-recipe-pdfs",
 };
 const COLLAPSE_KEY_LAZY_SECTIONS = Object.entries(LAZY_SECTION_COLLAPSE_KEYS)
     .reduce((lookup, [sectionName, collapseKey]) => {
@@ -171,7 +168,6 @@ const HEAVY_STARTUP_COLLAPSE_KEYS = new Set([
     "rules",
     "store-options",
     "recipe-view",
-    "shared-recipe-pdfs",
     "screen-settings",
     "feedback-support",
 ]);
@@ -191,7 +187,6 @@ const USER_ACCOUNT_PANEL_HASH_KEYS = {
     "#aiPantryUseSoon": "aiPantry",
     "#adminSupportSection": "adminSupport",
     "#jobActivitySection": "jobActivity",
-    "#sharedRecipePdfsSection": "sharedRecipePdfs",
     "#accountTwoFactorPanel": "twoFactor",
     "#accountPushNotificationsPanel": "pushNotifications",
     "#accountDeletePanel": "deleteAccount",
@@ -245,6 +240,8 @@ const WORKSPACE_PANEL_TARGETS = {
 };
 const APP_PAGE_TARGETS = {
     recipesPage: "recipesPage",
+    recipePdfs: "recipesPage",
+    sharedRecipePdfsSection: "recipesPage",
     currentRecipeUrlLogCard: "recipesPage",
     menusPage: "menusPage",
     cookbooksPage: "cookbooksPage",
@@ -410,7 +407,6 @@ function lazySectionFromTargetId(targetId) {
         rules: "rules",
         storeOptionsSection: "store-options",
         "store-options": "store-options",
-        sharedRecipePdfsSection: "shared-recipe-pdfs",
         shoppingViewsSection: "recipe-view",
         sectionView: "recipe-view",
         storeView: "recipe-view",
@@ -848,6 +844,23 @@ async function openAppPage(pageId, options = {}) {
         if (options.updateHash !== false) appShellUpdateHash("cookbooksCard");
         await window.mobileCookbooks.open();
         return false;
+    }
+    const pdfTarget = ["recipePdfs", "sharedRecipePdfsSection"].includes(targetId);
+    if (pageId === "recipesPage" && window.recipePdfs) {
+        if (pdfTarget) {
+            if (options.updateHash !== false || targetId !== "recipePdfs") {
+                appShellUpdateHash("recipePdfs", targetId !== "recipePdfs");
+            }
+            await window.recipePdfs.open();
+            return false;
+        }
+        if (page.classList.contains("rp-mode")) {
+            window.recipePdfs.leave();
+            if (!targetId || targetId === pageId) {
+                if (options.updateHash !== false) appShellUpdateHash(pageId);
+                return false;
+            }
+        }
     }
     if (pageId === "recipesPage" && (!targetId || targetId === pageId) && window.mobileRecipeBrowser?.active()) {
         if (options.updateHash !== false) appShellUpdateHash(pageId);
@@ -1555,6 +1568,7 @@ function setRecipeFavoriteStateForUrl(recipeUrl, favorite) {
     document
         .querySelectorAll(`[data-recipe-favorite][data-recipe-url="${cssEscape(recipeUrl)}"]`)
         .forEach(button => setRecipeFavoriteButtonState(button, favorite));
+    if (document.querySelector('[data-recipe-tab="favorites"][aria-pressed="true"]')) applyRecipeBrowseFilters();
     window.mobileRecipeBrowser?.syncFavorite(recipeUrl, favorite);
     window.mobileCookbooks?.syncFavorite(recipeUrl, favorite);
 }
@@ -4907,7 +4921,18 @@ function toggleRecipeBrowseFilters(button) {
     return false;
 }
 
+function selectRecipeCollection(key) {
+    for (const button of document.querySelectorAll("[data-recipe-tab]")) {
+        const selected = button.dataset.recipeTab === key;
+        button.classList.toggle("is-active", selected);
+        button.setAttribute("aria-pressed", String(selected));
+    }
+    applyRecipeBrowseFilters();
+    if (key === "favorites") loadDesktopRecipeSearch();
+}
+
 function applyRecipeBrowseFilters() {
+    const favorites = document.querySelector('[data-recipe-tab="favorites"][aria-pressed="true"]');
     const panel = document.getElementById("recipeBrowseFilters");
     const query = normalizeAppShellSearchText(panel?.querySelector("[data-recipe-browse-search]")?.value || "");
     const cookbook = normalizeAppShellSearchText(panel?.querySelector("[data-recipe-browse-cookbook]")?.value || "");
@@ -4916,7 +4941,8 @@ function applyRecipeBrowseFilters() {
         const searchable = card.dataset.searchIndex || recipeSearchIndex({name: card.dataset.recipeName, book: card.dataset.recipeCookbook});
         const matchesQuery = !query || recipeSearchMatches(searchable, query);
         const matchesCookbook = !cookbook || recipeSearchText(card.dataset.recipeCookbook) === recipeSearchText(cookbook);
-        card.hidden = !(matchesQuery && matchesCookbook);
+        const matchesFavorites = !favorites || card.querySelector('[data-recipe-favorite][aria-pressed="true"]');
+        card.hidden = !(matchesQuery && matchesCookbook && matchesFavorites);
         if (!card.hidden) {
             visibleCount += 1;
         }
@@ -4924,6 +4950,11 @@ function applyRecipeBrowseFilters() {
     const status = panel?.querySelector("[data-recipe-browse-status]");
     if (status) {
         status.textContent = `${visibleCount} visible recipe${visibleCount === 1 ? "" : "s"}.`;
+    }
+    const empty = document.querySelector("#recipesPage [data-no-favorites]");
+    if (empty) {
+        empty.hidden = !favorites || visibleCount > 0;
+        empty.textContent = query || cookbook ? "No favorites match these filters." : "No favorites yet. Select the heart on a recipe to save it here.";
     }
     return false;
 }
@@ -8054,7 +8085,6 @@ const LAZY_SECTION_ROOT_SELECTORS = {
     rules: "#rulesCard",
     "store-options": "#storeOptionsSection",
     "recipe-view": "#shoppingViewsSection",
-    "shared-recipe-pdfs": "#sharedRecipePdfsSection",
 };
 
 function firstRenderableElementFromHtml(html, sectionName = "") {
@@ -8216,7 +8246,6 @@ async function loadLazySection(sectionName, options = {}) {
         const timingLabel = {
             "admin-support": "admin-support",
             "current-recipes": "recipe-images",
-            "shared-recipe-pdfs": "pdf-section",
             "store-options": "store-results",
         }[sectionName] || sectionName;
 
@@ -8892,12 +8921,6 @@ function restoreRememberedAccountPanelOpenWithOptions(options = {}) {
 
     panel.hidden = false;
     hideRememberedAccountPanels(panel);
-
-    if (panelKey === "sharedRecipePdfs") {
-        loadLazySection("shared-recipe-pdfs", { focus: false }).then(() => {
-            expandSharedRecipePdfsContent();
-        });
-    }
 
     if (panelKey === "jobActivity") {
         expandJobActivityContent();
@@ -9944,14 +9967,6 @@ function toggleChatGptModelsPanel(open = null) {
     return false;
 }
 
-function expandSharedRecipePdfsContent() {
-    const content = document.querySelector('[data-collapse-content="shared-recipe-pdfs"]');
-
-    if (content && content.classList.contains("collapsed")) {
-        setCardCollapseContentCollapsed(content, false);
-    }
-}
-
 function expandAiPantryContent() {
     const content = document.querySelector('[data-collapse-content="ai-pantry"]');
 
@@ -10175,61 +10190,13 @@ function initDeviceStatusFilters(scope = document) {
     });
 }
 
-async function openSharedRecipePdfsPanel() {
-    const panel = document.querySelector("[data-shared-recipe-pdfs-panel]");
-
-    if (!panel) {
-        return false;
-    }
-
-    const accountMenu = document.querySelector("[data-account-menu]");
-    if (accountMenu) {
-        closeAccountMenuDropdown(accountMenu);
-    }
-
-    panel.hidden = false;
-    rememberAccountPanelElement(panel, true);
-    hideRememberedAccountPanels(panel);
-
-    if (panel.dataset.lazySection === "shared-recipe-pdfs" && panel.dataset.lazyLoaded !== "1") {
-        await loadLazySection("shared-recipe-pdfs", { focus: false, userInitiated: true });
-    }
-
-    const activePanel = document.querySelector("[data-shared-recipe-pdfs-panel]") || panel;
-    activePanel.hidden = false;
-    rememberAccountPanelElement(activePanel, true);
-    hideRememberedAccountPanels(activePanel);
-    expandSharedRecipePdfsContent();
-
-    window.requestAnimationFrame(() => {
-        const loadedPanel = document.querySelector("[data-shared-recipe-pdfs-panel]") || activePanel;
-        loadedPanel.scrollIntoView({ behavior: "smooth", block: "start" });
-        const firstControl = loadedPanel.querySelector("[data-shared-recipe-pdfs-close]")
-            || panel.querySelector("[data-collapse-toggle='shared-recipe-pdfs']")
-            || loadedPanel.querySelector("button, a, input, select, textarea");
-
-        if (firstControl) {
-            firstControl.focus({ preventScroll: true });
-        }
-    });
-
+function openSharedRecipePdfsPanel() {
+    openAppPage("recipesPage", {targetId: "recipePdfs"});
     return false;
 }
 
 function closeSharedRecipePdfsPanel() {
-    const panel = document.querySelector("[data-shared-recipe-pdfs-panel]");
-
-    if (!panel) {
-        return false;
-    }
-
-    panel.hidden = true;
-    rememberAccountPanelElement(panel, false);
-
-    if (typeof scrollToUserAccountProfile === "function") {
-        scrollToUserAccountProfile("auto");
-    }
-
+    openAppPage("recipesPage");
     return false;
 }
 
@@ -22323,21 +22290,6 @@ async function copyPantryFeelingPrompt(button) {
     return false;
 }
 
-function pdfShareRowForButton(button) {
-    return button ? button.closest("[data-pdf-share-row]") : null;
-}
-
-function setPdfShareStatus(row, message, isError = false) {
-    const status = row ? row.querySelector(".pdf-share-status") : null;
-
-    if (!status) {
-        return;
-    }
-
-    status.textContent = message || "";
-    status.classList.toggle("error", Boolean(isError));
-}
-
 function cloudflareOrphanPdfPanel() {
     return document.querySelector("[data-cloudflare-orphan-pdf-admin]");
 }
@@ -22808,269 +22760,6 @@ async function checkAndDeleteAllCloudflareUnlinkedPdfs(button) {
 
 function deleteAllCloudflareOrphanPdfs(button) {
     return checkAndDeleteAllCloudflareUnlinkedPdfs(button);
-}
-
-function updatePdfShareRow(row, data) {
-    const panel = row ? row.querySelector(".pdf-share-active") : null;
-    const input = row ? row.querySelector(".pdf-share-url") : null;
-    const expires = row ? row.querySelector(".pdf-share-expires") : null;
-    const revokeButton = row ? row.querySelector(".pdf-share-action-btn.danger") : null;
-
-    if (!row || !panel || !input) {
-        return;
-    }
-
-    row.dataset.pdfShareToken = data.token || "";
-    input.value = data.share_url || "";
-    panel.hidden = !input.value;
-
-    if (expires) {
-        expires.textContent = data.expires_at ? `Expires ${data.expires_at}` : "";
-    }
-
-    if (revokeButton) {
-        revokeButton.dataset.pdfShareToken = data.token || "";
-    }
-}
-
-function updatePdfCloudflareRow(row, data) {
-    const publicUrl = data.pdf_public_url || data.public_url || "";
-    const openLink = row ? row.querySelector("[data-pdf-open-link]") : null;
-    const panel = row ? row.querySelector(".pdf-cloudflare-active") : null;
-    const input = row ? row.querySelector(".pdf-cloudflare-url") : null;
-
-    if (!row || !publicUrl) {
-        return;
-    }
-
-    row.dataset.pdfPublicUrl = publicUrl;
-
-    if (openLink) {
-        openLink.href = publicUrl;
-    }
-
-    if (input) {
-        input.value = publicUrl;
-    }
-
-    if (panel) {
-        panel.hidden = false;
-    }
-}
-
-async function uploadPdfToCloudflare(button) {
-    const row = pdfShareRowForButton(button);
-    const pdfFilename = row ? row.dataset.pdfFilename : "";
-
-    if (!row || !pdfFilename) {
-        return false;
-    }
-
-    const originalText = button ? button.textContent : "";
-
-    if (button) {
-        button.disabled = true;
-        button.textContent = "Uploading...";
-    }
-
-    try {
-        const response = await fetch("/pdfs/cloudflare_upload", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-Requested-With": "fetch",
-            },
-            body: JSON.stringify({ pdf_filename: pdfFilename }),
-        });
-        const data = await response.json();
-
-        if (!response.ok || !data.success) {
-            throw new Error(data.error || "Unable to upload PDF to Cloudflare.");
-        }
-
-        updatePdfCloudflareRow(row, data);
-        setPdfShareStatus(
-            row,
-            data.already_exists
-                ? "Cloudflare PDF link saved."
-                : "Uploaded to Cloudflare."
-        );
-    } catch (err) {
-        console.warn("Unable to upload PDF to Cloudflare.", err);
-        setPdfShareStatus(row, err.message || "Unable to upload PDF to Cloudflare.", true);
-    } finally {
-        if (button && button.isConnected) {
-            button.disabled = false;
-            button.textContent = originalText || "Upload to Cloudflare";
-        }
-    }
-
-    return false;
-}
-
-async function copyPdfCloudflareLink(button) {
-    const row = pdfShareRowForButton(button);
-    const input = row ? row.querySelector(".pdf-cloudflare-url") : null;
-    const publicUrl = (
-        (row && row.dataset.pdfPublicUrl ? row.dataset.pdfPublicUrl : "")
-        || (input ? input.value.trim() : "")
-    );
-
-    if (!publicUrl) {
-        setPdfShareStatus(row, "Cloudflare link is not ready yet.", true);
-        return false;
-    }
-
-    if (!isShareablePublicPdfUrl(publicUrl)) {
-        setPdfShareStatus(row, "Cloudflare PDF link is not ready yet.", true);
-        return false;
-    }
-
-    try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(publicUrl);
-        } else if (input) {
-            input.select();
-            document.execCommand("copy");
-        }
-
-        setPdfShareStatus(row, "Cloudflare link copied.");
-    } catch (err) {
-        console.warn("Unable to copy Cloudflare PDF link.", err);
-        if (input) {
-            input.select();
-        }
-        setPdfShareStatus(row, "PDF link selected. Use Ctrl+C to copy.", true);
-    }
-
-    return false;
-}
-
-async function createPdfShareLink(button) {
-    const row = pdfShareRowForButton(button);
-    const pdfFilename = row ? row.dataset.pdfFilename : "";
-
-    if (!row || !pdfFilename) {
-        return false;
-    }
-
-    const originalText = button ? button.textContent : "";
-
-    if (button) {
-        button.disabled = true;
-        button.textContent = "Creating...";
-    }
-
-    try {
-        const response = await fetch("/pdfs/share", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-Requested-With": "fetch",
-            },
-            body: JSON.stringify({ pdf_filename: pdfFilename }),
-        });
-        const data = await response.json();
-
-        if (!response.ok || !data.success) {
-            throw new Error(data.error || "Unable to create PDF share link.");
-        }
-
-        updatePdfShareRow(row, data);
-        setPdfShareStatus(row, data.created ? "Share link created." : "Share link ready.");
-    } catch (err) {
-        console.warn("Unable to create PDF share link.", err);
-        setPdfShareStatus(row, err.message || "Unable to create PDF share link.", true);
-    } finally {
-        if (button && button.isConnected) {
-            button.disabled = false;
-            button.textContent = originalText;
-        }
-    }
-
-    return false;
-}
-
-async function copyPdfShareLink(button) {
-    const row = pdfShareRowForButton(button);
-    const input = row ? row.querySelector(".pdf-share-url") : null;
-    const shareUrl = input ? input.value.trim() : "";
-
-    if (!shareUrl) {
-        setPdfShareStatus(row, "Create a share link first.", true);
-        return false;
-    }
-
-    try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(shareUrl);
-        } else if (input) {
-            input.select();
-            document.execCommand("copy");
-        }
-
-        setPdfShareStatus(row, "Share link copied.");
-    } catch (err) {
-        console.warn("Unable to copy PDF share link.", err);
-        if (input) {
-            input.select();
-        }
-        setPdfShareStatus(row, "Share link selected. Use Ctrl+C to copy.", true);
-    }
-
-    return false;
-}
-
-async function revokePdfShareLink(button) {
-    const row = pdfShareRowForButton(button);
-    const token = row
-        ? ((button && button.dataset.pdfShareToken) || row.dataset.pdfShareToken || "")
-        : "";
-
-    if (!row || !token) {
-        setPdfShareStatus(row, "No active share link to revoke.", true);
-        return false;
-    }
-
-    const originalText = button ? button.textContent : "";
-
-    if (button) {
-        button.disabled = true;
-        button.textContent = "Revoking...";
-    }
-
-    try {
-        const response = await fetch("/pdfs/share/revoke", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-Requested-With": "fetch",
-            },
-            body: JSON.stringify({ token }),
-        });
-        const data = await response.json();
-
-        if (!response.ok || !data.success) {
-            throw new Error(data.error || "Unable to revoke PDF share link.");
-        }
-
-        updatePdfShareRow(row, {
-            token: "",
-            share_url: "",
-            expires_at: "",
-        });
-        setPdfShareStatus(row, "Share link revoked.");
-    } catch (err) {
-        console.warn("Unable to revoke PDF share link.", err);
-        setPdfShareStatus(row, err.message || "Unable to revoke PDF share link.", true);
-    } finally {
-        if (button && button.isConnected) {
-            button.disabled = false;
-            button.textContent = originalText;
-        }
-    }
-
-    return false;
 }
 
 function checkedShoppingItemsForPantry() {

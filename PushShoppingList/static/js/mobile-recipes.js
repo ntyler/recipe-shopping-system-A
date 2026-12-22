@@ -246,7 +246,7 @@ function createMobileRecipeBrowser(root, cookbook) {
 
     async function open() {
         if (!loaded) await (pending ||= fetchCards());
-        if (page.hidden || !mobile.matches) return;
+        if (page.hidden || page.classList.contains("rp-mode") || !mobile.matches) return;
         scroller.scrollTop = restore;
         restore = 0;
         save();
@@ -346,7 +346,7 @@ function createMobileRecipeBrowser(root, cookbook) {
     mobile.addEventListener("change", () => {
         root.hidden = !mobile.matches;
         if (sheet.open) sheet.close();
-        if (page.hidden) return;
+        if (page.hidden || page.classList.contains("rp-mode")) return;
         if (mobile.matches) open();
         else openAppPage("recipesPage", {updateHash:false, scroll:false});
     });

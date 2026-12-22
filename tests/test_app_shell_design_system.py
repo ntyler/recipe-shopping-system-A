@@ -327,7 +327,6 @@ def test_authenticated_full_page_templates_extend_the_single_app_layout():
         "PushShoppingList/templates/index.html",
         "PushShoppingList/templates/recipe_edit_page.html",
         "PushShoppingList/templates/layouts/master_workspace.html",
-        "PushShoppingList/templates/pdfs.html",
         "PushShoppingList/templates/search_results.html",
         "PushShoppingList/templates/menus/cookbook_menu_pdf_log_page.html",
         "PushShoppingList/templates/menus/cookbook_menu_builder.html",

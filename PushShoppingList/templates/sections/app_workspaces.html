@@ -24,7 +24,11 @@
 
             <div class="app-recipes-command-row">
                 <div class="app-page-tabs" aria-label="Recipe filters">
-                    <span class="app-page-tab-label is-active">All Recipes <span>{{ current_recipe_count | default(0) }}</span></span>
+                    <button type="button" class="is-active" data-recipe-tab="all" aria-pressed="true" onclick="selectRecipeCollection('all')">All <span>{{ current_recipe_count | default(0) }}</span></button>
+                    <button type="button" data-recipe-tab="favorites" aria-pressed="false" onclick="selectRecipeCollection('favorites')">{{ shell.svg_icon("heart") }} Favorites</button>
+                    {% if current_user and current_user.is_admin %}
+                    <button type="button" data-open-pdfs onclick="return openSharedRecipePdfsPanel()">{{ shell.svg_icon("document") }} Recipe PDFs</button>
+                    {% endif %}
                 </div>
                 <div class="app-recipes-toolbar" aria-label="Recipe browse controls">
                     <button type="button" aria-label="Filter recipes" aria-expanded="false" aria-controls="recipeBrowseFilters" onclick="return toggleRecipeBrowseFilters(this)">{{ shell.svg_icon("filter") }} <span>Filter</span></button>
@@ -132,6 +136,9 @@
                 {% endfor %}
             </section>
 
+            {% if recipe_preview_rows %}
+            <p data-no-favorites role="status" hidden></p>
+            {% endif %}
             <div class="app-recipes-results-footer">
                 <span>
                     Showing
@@ -214,6 +221,9 @@
         </button>
         <div class="lazy-section-status" data-lazy-section-status aria-live="polite"></div>
     </div>
+    {% if current_user and current_user.is_admin %}
+        {% include "sections/shared_recipe_pdfs.html" %}
+    {% endif %}
 </section>
 
 <section id="menusPage"
