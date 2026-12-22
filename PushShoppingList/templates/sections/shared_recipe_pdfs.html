@@ -65,8 +65,13 @@
         {% for key, label in [('all','All'),('recipes','By Recipe'),('shared','Shared'),('private','Private'),('attention','Needs Attention'),('unlinked','Broken Links'),('duplicates','Duplicates'),('trash','Trash')] %}
         <button type="button" data-state="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }} <span>0</span></button>
         {% endfor %}
-        <button type="button" data-mode aria-pressed="false">Select</button>
-        <button type="button" data-clear hidden>Clear filters</button>
+        <div class="rp-view-actions">
+            <button type="button" data-mode aria-pressed="false">Select</button>
+            <button type="button" data-trash-unlinked title="Move all PDFs shown in Broken Links to Trash" hidden>
+                {{ shell.svg_icon("trash") }} Delete All <span>0</span>
+            </button>
+            <button type="button" data-clear hidden>Clear filters</button>
+        </div>
     </div>
     <details class="rp-summary">
         <summary>Library summary <span data-last-scan></span></summary>

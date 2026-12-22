@@ -25,6 +25,7 @@
     const tools = find(".rp-library-tools"), toolsButton = find("[data-tools]"), toolList = find("#rpToolList");
     const tooltip = find(".rp-tooltip");
     const bulk = find("[data-bulk]"), selectAll = find("[data-select-all]");
+    const trashUnlinked = find("[data-trash-unlinked]");
     const labels = Object.fromEntries([...condition.options].map(opt => [opt.value, opt.text]));
     labels.checking = "Checking…";
     const problems = new Set(["invalid","corrupted","missing","denied","broken"]);
@@ -368,6 +369,11 @@
         if (tools.hidden || toolsButton.disabled) closeTools();
         find(".rp-trash-info").hidden = !trashMode;
         find("[data-empty-trash]").disabled = !recycle.length || !!query || running;
+        trashUnlinked.hidden = state !== "unlinked" || selecting;
+        trashUnlinked.disabled = running || !visible.length;
+        trashUnlinked.querySelector("span").textContent = visible.length;
+        trashUnlinked.onclick = trashUnlinked.hidden ? null :
+            () => confirmFiles("trash",visible,"Move matching PDFs in Broken Links to Trash?");
         if (state === "duplicates") renderGroups(visible);
         else if (state === "recipes") renderRecipes(visible);
         else results.replaceChildren(...visible.map(card));
@@ -869,9 +875,9 @@
         }
     }
 
-    async function confirmFiles(operation,items) {
+    async function confirmFiles(operation,items,heading = fileNames[operation]) {
         if (busy || running || !items.length) return;
-        show(fileNames[operation],items[0]);
+        show(heading,items[0]);
         body.replaceChildren(node("p","Checking files, links and dependencies…"));
         await guard(async () => {
             const response = await requestFiles({action:"preview",operation,ids:items.map(r => r.id)});

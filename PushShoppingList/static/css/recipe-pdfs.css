@@ -268,7 +268,12 @@
 }
 
 #recipesPage #recipePdfs {
-    & [data-mode] { margin-left: auto; border: var(--line); }
+    & .rp-view-actions { display: flex; align-items: center; justify-content: end; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+    & .rp-choices [data-trash-unlinked] { color: var(--app-danger); }
+    & .rp-choices [data-trash-unlinked] span { background: var(--app-danger-soft); }
+    & .rp-choices [data-trash-unlinked]:enabled:is(:hover,:focus-visible) {
+        background: var(--app-danger-soft); border-color: currentColor;
+    }
     & .rp-choices [data-clear] { margin-left: 0; }
     & .rp-choices { margin-bottom: 6px; }
     @media (min-width:851px) and (max-width:1560px) {
