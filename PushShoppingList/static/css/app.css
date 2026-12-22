@@ -261,7 +261,6 @@ body {
         #currentRecipeUrlLogCard,
         #cookbooksCard,
         #rulesCard,
-        #home-address-section,
         #storeOptionsSection,
         #feedbackSupportSection,
         .view-settings-card {
@@ -273,7 +272,6 @@ body {
         #currentRecipeUrlLogCard::before,
         #cookbooksCard::before,
         #rulesCard::before,
-        #home-address-section::before,
         #storeOptionsSection::before,
         #feedbackSupportSection::before,
         .view-settings-card::before {
@@ -992,8 +990,6 @@ body {
         .recipe-media-upload-btn,
         .save-btn,
         .clear-btn,
-        .address-save-btn,
-        .location-address-btn,
         .nearest-stores-btn,
         .request-store-feedback-btn,
         .store-add-sticky-btn,
@@ -2626,30 +2622,6 @@ body {
             outline: none;
         }
 
-        .address-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-            gap: 10px;
-            margin-top: 12px;
-        }
-
-        .address-grid input {
-            width: 100%;
-            box-sizing: border-box;
-            background: #202425;
-            color: #fff;
-            border: 1px solid #555;
-            border-radius: 8px;
-            padding: 11px 12px;
-            font-size: 15px;
-            outline: none;
-        }
-
-        .address-grid input:focus {
-            border-color: #00cc66;
-            box-shadow: 0 0 0 3px rgba(0,204,102,0.16);
-        }
-
         .store-radius-control {
             display: flex;
             align-items: center;
@@ -2739,16 +2711,6 @@ body {
             margin-top: 12px;
         }
 
-        .address-save-btn {
-            background: #0078D7;
-            margin-top: 0;
-        }
-
-        .location-address-btn {
-            background: #155da8;
-            margin-top: 0;
-        }
-
         .nearest-stores-btn {
             background: #0f766e;
             margin-top: 0;
@@ -2767,277 +2729,6 @@ body {
         .request-store-feedback-btn:focus-visible {
             background: #0f6fb7;
             outline: none;
-        }
-
-        .address-summary-box {
-            display: flex;
-            align-items: center;
-            justify-content: flex-start;
-            flex-wrap: wrap;
-            gap: 6px;
-            margin-top: 12px;
-            background: #181b1c;
-            border: 1px solid #333;
-            border-color: transparent;
-            border-radius: 10px;
-            padding: 12px 14px;
-            color: #ddd;
-            font-size: 14px;
-            line-height: 1.45;
-            text-align: left;
-        }
-
-        .home-address-collapsed-summary {
-            display: none;
-            align-items: center;
-            justify-content: flex-start;
-            flex-wrap: wrap;
-            gap: 6px;
-            margin-top: 12px;
-            background: #181b1c;
-            border: 1px solid #333;
-            border-color: transparent;
-            border-radius: 10px;
-            padding: 12px 14px;
-            color: #ddd;
-            font-size: 14px;
-            line-height: 1.45;
-            text-align: left;
-        }
-
-        .home-address-content.collapsed + .home-address-collapsed-summary {
-            display: flex;
-        }
-
-        .home-address-map-link {
-            color: #e5e7eb;
-            text-decoration: none;
-            overflow-wrap: anywhere;
-        }
-
-        .home-address-map-link:hover,
-        .home-address-map-link:focus-visible {
-            color: #67e8f9;
-            text-decoration: underline;
-            outline: none;
-        }
-
-        .home-address-history {
-            margin-top: 12px;
-            padding: 0;
-            background: transparent;
-            border: 0;
-            border-radius: 0;
-        }
-
-        .home-address-history-toggle {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 10px;
-            width: 100%;
-            min-height: 38px;
-            margin: 0;
-            padding: 10px 14px;
-            border: 0;
-            border-radius: 10px;
-            background: #121617;
-            color: #f8fafc;
-            text-align: left;
-            box-sizing: border-box;
-            cursor: pointer;
-        }
-
-        .home-address-history-toggle:hover,
-        .home-address-history-toggle:focus-visible {
-            background: #181d1f;
-            outline: none;
-        }
-
-        .home-address-history-toggle:focus-visible {
-            box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45);
-        }
-
-        .home-address-history-chevron {
-            flex: 0 0 auto;
-            width: 9px;
-            height: 9px;
-            border-right: 2px solid #94a3b8;
-            border-bottom: 2px solid #94a3b8;
-            transform: rotate(45deg);
-            transition: transform 0.15s ease;
-        }
-
-        .home-address-history-toggle.collapsed .home-address-history-chevron {
-            transform: rotate(-45deg);
-        }
-
-        .home-address-history-body {
-            margin-top: 8px;
-        }
-
-        .home-address-history-body.collapsed {
-            display: none;
-        }
-
-        .home-address-history-count {
-            color: #94a3b8;
-            font-size: 12px;
-            font-weight: 800;
-            white-space: nowrap;
-        }
-
-        .home-address-history-list {
-            display: grid;
-            gap: 8px;
-            margin: 10px 0 0;
-            padding: 0;
-            list-style: none;
-        }
-
-        .home-address-history-item {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr) minmax(160px, 230px) auto;
-            align-items: center;
-            gap: 10px;
-            padding: 10px;
-            background: #181d1f;
-            border: 1px solid #30383b;
-            border-radius: 8px;
-        }
-
-        .home-address-history-copy {
-            display: grid;
-            gap: 3px;
-            min-width: 0;
-        }
-
-        .home-address-history-time {
-            color: #94a3b8;
-            font-size: 11px;
-            font-weight: 900;
-            line-height: 1.2;
-            text-transform: uppercase;
-        }
-
-        .home-address-history-address {
-            font-size: 14px;
-            line-height: 1.35;
-        }
-
-        .home-address-history-title-row {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr);
-            gap: 6px;
-            min-width: 0;
-        }
-
-        .home-address-history-title-row label {
-            display: grid;
-            gap: 3px;
-            margin: 0;
-            min-width: 0;
-            color: #94a3b8;
-            font-size: 11px;
-            font-weight: 900;
-            line-height: 1.2;
-            text-transform: uppercase;
-        }
-
-        .home-address-history-title-input {
-            width: 100%;
-            min-width: 0;
-            height: 32px;
-            padding: 7px 9px;
-            border: 1px solid #4b5563;
-            border-radius: 7px;
-            background: #101415;
-            color: #fff;
-            font-size: 13px;
-            text-transform: none;
-            box-sizing: border-box;
-        }
-
-        .home-address-history-title-input:focus {
-            border-color: #00cc66;
-            box-shadow: 0 0 0 3px rgba(0,204,102,0.16);
-            outline: none;
-        }
-
-        .home-address-history-actions {
-            display: flex;
-            justify-content: flex-end;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-
-        .home-address-history-use-btn,
-        .home-address-history-title-btn,
-        .home-address-history-remove-btn {
-            width: auto;
-            min-width: 64px;
-            height: 32px;
-            margin: 0;
-            padding: 7px 12px;
-            border: 1px solid #315e8f;
-            border-radius: 8px;
-            background: #123d68;
-            color: #e0f2fe;
-            font-size: 13px;
-            font-weight: 900;
-        }
-
-        .home-address-history-title-btn {
-            border-color: #286f65;
-            background: #0f514b;
-        }
-
-        .home-address-history-remove-btn {
-            border-color: #8f1f2a;
-            background: #65171d;
-        }
-
-        .home-address-history-use-btn:hover,
-        .home-address-history-title-btn:hover,
-        .home-address-history-remove-btn:hover,
-        .home-address-history-use-btn:focus-visible {
-            background: #155a92;
-            outline: none;
-        }
-
-        .home-address-history-title-btn:hover,
-        .home-address-history-title-btn:focus-visible {
-            background: #0f766e;
-            outline: none;
-        }
-
-        .home-address-history-remove-btn:hover,
-        .home-address-history-remove-btn:focus-visible {
-            background: #8a1f28;
-            outline: none;
-        }
-
-        .home-address-history-status {
-            grid-column: 1 / -1;
-            min-height: 16px;
-            color: #94a3b8;
-            font-size: 12px;
-            font-weight: 800;
-        }
-
-        .home-address-history-status.error {
-            color: #ffb4b4;
-        }
-
-        .home-address-history-empty {
-            margin-top: 10px;
-            color: #94a3b8;
-            font-size: 13px;
-            font-weight: 800;
-        }
-
-        .home-address-history-empty[hidden] {
-            display: none;
         }
 
         .store-options-grid {
@@ -4591,7 +4282,6 @@ body {
         #screenSettingsCard .screen-settings-toggle,
         #cookbooksCard > .card-collapse-toggle,
         #rulesCard > .card-collapse-toggle,
-        #home-address-section > .card-collapse-toggle,
         #storeOptionsSection .store-options-title-toggle,
         #feedbackSupportSection .feedback-support-title-toggle {
             justify-content: center;
@@ -4647,8 +4337,7 @@ body {
         #currentRecipeUrlLogCard,
         #jobActivitySection,
         #cookbooksCard,
-        #rulesCard,
-        #home-address-section {
+        #rulesCard {
             border: 0;
             background: transparent;
             box-shadow: none;
@@ -4659,7 +4348,6 @@ body {
         #jobActivitySection > .job-activity-header,
         #cookbooksCard > .card-collapse-toggle,
         #rulesCard > .card-collapse-toggle,
-        #home-address-section > .card-collapse-toggle,
         #rulesCard:not(.card-collapsed) .rules-toggle {
             border: 0;
             box-shadow: none;
@@ -13661,21 +13349,6 @@ body {
                 padding: 8px;
             }
 
-            .home-address-history-item {
-                grid-template-columns: minmax(0, 1fr);
-            }
-
-            .home-address-history-actions,
-            .home-address-history-title-row {
-                width: 100%;
-            }
-
-            .home-address-history-use-btn,
-            .home-address-history-title-btn,
-            .home-address-history-remove-btn {
-                width: 100%;
-            }
-
             body :where(input, select, textarea) {
                 font-size: 16px !important;
             }
@@ -13894,7 +13567,6 @@ body {
                 grid-template-columns: 1fr;
             }
 
-            .address-grid,
             .address-actions-grid {
                 grid-template-columns: 1fr;
             }
@@ -36353,7 +36025,6 @@ img[data-deferred-src] {
 .app-shell-body #currentRecipeUrlLogCard,
 .app-shell-body #cookbooksCard,
 .app-shell-body #rulesCard,
-.app-shell-body #home-address-section,
 .app-shell-body #storeOptionsSection,
 .app-shell-body #feedbackSupportSection,
 .app-shell-body .view-settings-card {
@@ -36381,7 +36052,6 @@ img[data-deferred-src] {
 .app-shell-body #currentRecipeUrlLogCard,
 .app-shell-body #cookbooksCard,
 .app-shell-body #rulesCard,
-.app-shell-body #home-address-section,
 .app-shell-body #storeOptionsSection,
 .app-shell-body #feedbackSupportSection,
 .app-shell-body .view-settings-card {
@@ -36420,7 +36090,6 @@ img[data-deferred-src] {
 .app-shell-body #jobActivitySection > .job-activity-header,
 .app-shell-body #cookbooksCard > .card-collapse-toggle,
 .app-shell-body #rulesCard > .card-collapse-toggle,
-.app-shell-body #home-address-section > .card-collapse-toggle,
 .app-shell-body #storeOptionsSection .store-options-title-toggle,
 .app-shell-body #feedbackSupportSection .feedback-support-title-toggle {
     border: 1px solid var(--app-border);

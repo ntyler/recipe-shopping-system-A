@@ -32,6 +32,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-cookbooks.css', v=mobile_cookbooks_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/pantry-workspace.css', v=pantry_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/family-members.css', v=family_members_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/home-address.css', v=home_address_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/menu_builder.css', v=menu_builder_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/extraction_overlay_old.css') }}">
 {% endblock %}
@@ -366,6 +367,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 
 {% block app_scripts %}
 <script src="{{ url_for('static', filename='js/settings-workspace.js', v=settings_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/home-address.js', v=home_address_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/mobile-recipes.js', v=mobile_recipes_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/mobile-cookbooks.js', v=mobile_cookbooks_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/pantry-workspace.js', v=pantry_js_version) }}"></script>

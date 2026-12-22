@@ -82,11 +82,15 @@ from PushShoppingList.services.cookbook_service import reorder_cookbooks
 from PushShoppingList.services.cookbook_service import reorder_cookbook_menu_section
 from PushShoppingList.services.cookbook_service import update_cookbook_recipe_categories
 from PushShoppingList.services.cookbook_item_inference_service import infer_missing_details_for_cookbook
+from PushShoppingList.services.home_address_service import MAX_HOME_ADDRESS_HISTORY
+from PushShoppingList.services.home_address_service import address_from_form
 from PushShoppingList.services.home_address_service import load_home_address
 from PushShoppingList.services.home_address_service import load_home_address_history
 from PushShoppingList.services.home_address_service import save_home_address
 from PushShoppingList.services.home_address_service import delete_home_address_history_entry
 from PushShoppingList.services.home_address_service import update_home_address_history_label
+from PushShoppingList.services.home_address_service import update_home_address_history_entry
+from PushShoppingList.services.home_address_service import use_saved_home_address
 from PushShoppingList.services.home_store_location_service import DEFAULT_STORE_SEARCH_RADIUS_MILES
 from PushShoppingList.services.home_store_location_service import format_store_search_radius
 from PushShoppingList.services.home_store_location_service import load_nearest_store_results
@@ -1062,6 +1066,8 @@ def shell_context(active_public_user=None):
         "pantry_js_version": static_asset_version("js/pantry-workspace.js"),
         "settings_css_version": static_asset_version("css/settings-workspace.css"),
         "settings_js_version": static_asset_version("js/settings-workspace.js"),
+        "home_address_css_version": static_asset_version("css/home-address.css"),
+        "home_address_js_version": static_asset_version("js/home-address.js"),
         "home_recent_imports": home_recent_imports,
         "recipe_collection_breakdown": recipe_collection_breakdown(
             recipe_urls,
@@ -1081,6 +1087,7 @@ def shell_context(active_public_user=None):
         "enabled_stores": store_settings["enabled_stores"],
         "home_address": load_home_address(),
         "home_address_history": load_home_address_history(),
+        "home_address_history_limit": MAX_HOME_ADDRESS_HISTORY,
         "pdf_share_view": {"pdfs": []},
         "pantry_preview_items": pantry_items[:5],
         "pantry_use_soon_items": pantry_expiring_soon[:5],
@@ -7743,10 +7750,28 @@ def sort_list():
 
 @main_bp.route("/save_home_address", methods=["POST"])
 def save_home_address_route():
-    saved_address = save_home_address(request.form)
+    action = request.form.get("action")
+    if action in ("save", "edit"):
+        if not any(request.form.get("address_" + key, "").strip() for key in ("street", "city", "zip", "county", "state")):
+            return jsonify(ok=False, error="Enter a street, city, region or postal code."), 400
+        if action == "edit":
+            result = update_home_address_history_entry(request.form.get("entry_id"), address_from_form(request.form))
+            if not result["ok"]:
+                return jsonify(result), 409 if result.get("conflict") else 404
+            return jsonify(result)
+
+    if action == "run_find_nearest" and request.form.get("use_saved_address") == "1":
+        # Store searches must never submit an uncommitted Settings draft.
+        saved_address = load_home_address()
+    elif action == "use":
+        saved_address = use_saved_home_address(request.form.get("entry_id"))
+        if saved_address is None:
+            return jsonify(ok=False, error="Saved address was not found."), 404
+    else:
+        saved_address = save_home_address(request.form)
     nearest_store_results = None
 
-    if request.form.get("action") == "run_find_nearest":
+    if action == "run_find_nearest":
         nearest_store_results = resolve_nearest_stores_for_home_address(
             saved_address,
             search_radius_miles=request.form.get("store_search_radius_miles"),

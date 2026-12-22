@@ -1,0 +1,272 @@
+/* Home Address shares the outer Settings panel. Adapt to the content column. */
+#home-address-section {
+    container-type: inline-size;
+    min-width: 0;
+    color: var(--app-text);
+    overflow-wrap: anywhere;
+}
+#home-address-section [hidden] { display: none !important; }
+#home-address-section :is(.address-status, #addressFieldError):empty { display: none; }
+#home-address-section :is(h4, p, ul) {
+    margin: 0;
+    text-align: left;
+}
+#home-address-section h4 {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--app-text-strong);
+}
+#home-address-section p {
+    color: var(--app-muted);
+    font-size: 15px;
+    line-height: 1.55;
+    font-weight: 500;
+}
+#home-address-section .app-icon-svg {
+    width: 18px;
+    height: 18px;
+    flex: none;
+}
+#home-address-section :is(h4, .address-icon) .app-icon-svg {
+    color: var(--app-primary-hover);
+    width: 22px;
+    height: 22px;
+}
+#home-address-section button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: auto;
+    max-width: 100%;
+    min-height: 42px;
+    margin: 0;
+    padding: 8px 14px;
+    background: var(--app-surface);
+    border: 1px solid var(--app-border-strong);
+    border-radius: var(--app-radius-md);
+    box-shadow: none;
+    color: var(--app-text-strong);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 650;
+    line-height: 1.35;
+    cursor: pointer;
+}
+#home-address-section button:enabled:hover {
+    background: var(--app-primary-soft);
+    color: var(--app-primary-hover);
+    border-color: var(--app-primary);
+}
+#home-address-section .address-primary {
+    background: var(--app-primary);
+    border-color: transparent;
+    color: var(--app-on-primary, #08162b);
+}
+#home-address-section .address-primary:enabled:hover {
+    background: var(--app-primary-hover);
+    color: var(--app-on-primary, #08162b);
+}
+#home-address-section button:disabled { opacity: .55; cursor: default; }
+#home-address-section :is(button, input):focus-visible {
+    outline: 2px solid var(--app-focus);
+    outline-offset: 2px;
+}
+#home-address-section :is(.address-bar, .address-tools, .address-footer, .address-name) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+#home-address-section .address-bar { justify-content: space-between; }
+#home-address-section :is(.address-current, .address-empty, [data-address-list]) {
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-lg);
+}
+#home-address-section :is(.address-current, .address-empty) {
+    padding: 18px 22px;
+    background: var(--app-surface-soft);
+    margin-top: 20px;
+}
+#home-address-section .address-name {
+    margin: 14px 0 6px;
+    font-size: 18px;
+    color: var(--app-text-strong);
+}
+#home-address-section :is(.address-active, .address-count) {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 9px;
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+    border-radius: 18px;
+    font-size: 13px;
+    font-weight: 700;
+}
+#home-address-section .address-active::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    background: currentColor;
+    border-radius: 50%;
+}
+#homeAddressSummary { white-space: pre-line; line-height: 1.55; font-size: 16px; }
+#home-address-section .address-tools { margin-top: 14px; }
+#home-address-section .address-current .address-tools {
+    gap: 4px 22px;
+    border-top: 1px solid var(--app-border);
+    padding-top: 8px;
+    margin-bottom: -8px;
+}
+#home-address-section .address-current .address-tools button {
+    color: var(--app-primary-hover);
+    border: none;
+    background: transparent;
+    padding-inline: 0;
+}
+#home-address-section .address-current .address-tools button:hover { text-decoration: underline; }
+#home-address-section .address-empty {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    padding-block: 32px;
+}
+#home-address-section .address-empty > .app-icon-svg {
+    color: var(--app-primary-hover);
+    width: 36px;
+    height: 36px;
+    margin-bottom: 5px;
+}
+#home-address-section .address-empty :is(h4, p) { text-align: center; }
+#home-address-section .address-empty .address-tools { justify-content: center; }
+#home-address-section .address-saved { margin-top: 24px; }
+#home-address-section [data-address-list] { padding: 0; list-style: none; margin-top: 12px; }
+#home-address-section [data-address-empty] { margin-top: 8px; }
+#home-address-section [data-address-list] li {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding: 16px 18px;
+    margin: 0;
+}
+#home-address-section li + li { border-top: 1px solid var(--app-border); }
+#home-address-section .address-icon {
+    padding: 10px;
+    display: flex;
+    background: var(--app-primary-soft);
+    border-radius: var(--app-radius-md);
+}
+#home-address-section .address-description {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 3px;
+    font-size: 15px;
+    line-height: 1.4;
+}
+#home-address-section .address-description strong { font-size: 16px; color: var(--app-text-strong); }
+#home-address-section .address-description small { color: var(--app-muted); font-size: 13px; }
+#home-address-section [data-address-action="menu"] {
+    border-color: transparent;
+    background: transparent;
+    padding: 0;
+    min-width: 44px;
+    min-height: 44px;
+}
+#home-address-section [data-address-action="menu"] svg { transform: rotate(90deg); width: 22px; height: 22px; }
+#addressMenu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 5px;
+    background: var(--app-surface);
+    box-shadow: var(--app-shadow-md);
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-lg);
+    width: min(206px, 90vw);
+    max-height: 65dvh;
+    overflow-y: auto;
+}
+#home-address-section #addressMenu button {
+    justify-content: flex-start;
+    width: 100%;
+    border: 0;
+}
+#home-address-section #addressMenu [data-address-action="remove"] { color: var(--app-danger); }
+#home-address-section #addressMenu [data-address-action="remove"]:hover { background: var(--app-danger-soft); }
+#homeAddressEditor {
+    border-top: 1px solid var(--app-border);
+    margin: 20px 0 0;
+    padding: 20px 0 0;
+}
+#home-address-section #addressEditHelp { margin-top: 5px; }
+#home-address-section .address-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 20px;
+    margin: 20px 0;
+}
+#home-address-section .address-wide { grid-column: 1 / -1; }
+#home-address-section .address-fields label {
+    display: grid;
+    gap: 6px;
+    font-size: 15px;
+    font-weight: 600;
+    min-width: 0;
+    margin: 0;
+    color: var(--app-text-strong);
+}
+#home-address-section .address-fields input {
+    background: var(--app-surface-soft);
+    color: var(--app-text);
+    font: inherit;
+    font-size: 16px;
+    font-weight: 450;
+    width: 100%;
+    min-width: 0;
+    padding: 10px 12px;
+    min-height: 44px;
+    margin: 0;
+    border: 1px solid var(--app-border-strong);
+    border-radius: var(--app-radius-md);
+    scroll-margin-block: 72px 110px;
+}
+#home-address-section .address-footer {
+    border-top: 1px solid var(--app-border);
+    padding-top: 16px;
+    justify-content: flex-end;
+}
+#home-address-section .address-status {
+    margin-top: 12px;
+    padding: 10px 14px;
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+    border-radius: var(--app-radius-md);
+}
+#home-address-section .address-status.is-error { background: var(--app-danger-soft); color: var(--app-danger); }
+#addressFieldError { color: var(--app-danger); font-size: 14px; }
+#home-address-section [aria-invalid=true] { border-color: var(--app-danger); }
+@media (max-width: 1099px), (pointer: coarse) {
+    #home-address-section button { min-height: 44px; }
+}
+@container (max-width: 650px) {
+    #home-address-section .address-fields { grid-template-columns: minmax(0, 1fr); }
+    #home-address-section .address-icon { display: none; }
+    #home-address-section [data-address-list] li { padding: 13px 8px 13px 14px; gap: 6px; }
+    #home-address-section :is(.address-current, .address-empty) { padding: 16px; }
+    #home-address-section h4 { font-size: 16px; gap: 6px; }
+    #home-address-section button { padding-inline: 10px; font-size: 14px; min-height: 44px; }
+    #home-address-section .address-footer button { flex: 1 1 auto; }
+    #home-address-section .address-active { font-size: 12px; padding: 4px 7px; }
+}
+@container (max-width: 345px) {
+    #home-address-section .address-bar > button, #home-address-section .address-empty button { width: 100%; }
+    #home-address-section .address-tools { gap: 5px; }
+    #home-address-section .address-description { font-size: 14px; }
+}

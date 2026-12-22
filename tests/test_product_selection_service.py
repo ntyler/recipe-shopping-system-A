@@ -281,12 +281,26 @@ class ProductSelectionServiceTest(unittest.TestCase):
         self.assertEqual(click_mock.call_count, 3)
         self.assertEqual(extract_mock.call_count, 3)
 
-    def test_run_find_nearest_stores_button_route_runs_resolver(self):
+    def _store_client(self):
         from PushShoppingList.app import create_app
+        from PushShoppingList.services import storage_service, user_account_service
 
-        app = create_app()
-        app.config["TESTING"] = True
-        saved_address = {"full_address": "5905 Arlo Drive, Indianapolis, IN 46237"}
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        for service, attr, name in ((storage_service, "USER_DATA_DIR", "users"),
+                                    (user_account_service, "USERS_FILE", "users.json")):
+            scoped = patch.object(service, attr, Path(directory.name) / name)
+            scoped.start()
+            self.addCleanup(scoped.stop)
+        user_account_service.save_users({"users": [{"user_id": "shopper", "email": "shopper@example.com"}]})
+        client = create_app({"TESTING": True}).test_client()
+        with client.session_transaction() as session:
+            session["user_id"] = "shopper"
+        return client
+
+    def test_run_find_nearest_stores_button_route_runs_resolver(self):
+        client = self._store_client()
+        saved_address = {"full_address": "1 Example Street, Example City"}
         nearest_result = {
             "ok": True,
             "home_address": saved_address["full_address"],
@@ -303,7 +317,7 @@ class ProductSelectionServiceTest(unittest.TestCase):
             "PushShoppingList.routes.main_routes.resolve_nearest_stores_for_home_address",
             return_value=nearest_result,
         ) as resolver:
-            response = app.test_client().post(
+            response = client.post(
                 "/save_home_address",
                 data={"action": "run_find_nearest"},
                 follow_redirects=False,
@@ -314,11 +328,8 @@ class ProductSelectionServiceTest(unittest.TestCase):
         resolver.assert_called_once_with(saved_address, search_radius_miles=None)
 
     def test_run_find_nearest_stores_ajax_returns_warning_without_jump_failure(self):
-        from PushShoppingList.app import create_app
-
-        app = create_app()
-        app.config["TESTING"] = True
-        saved_address = {"full_address": "5905 Arlo Drive, Indianapolis, IN 46237"}
+        client = self._store_client()
+        saved_address = {"full_address": "1 Example Street, Example City"}
         nearest_result = {
             "ok": False,
             "saved": False,
@@ -331,7 +342,7 @@ class ProductSelectionServiceTest(unittest.TestCase):
             "PushShoppingList.routes.main_routes.resolve_nearest_stores_for_home_address",
             return_value=nearest_result,
         ):
-            response = app.test_client().post(
+            response = client.post(
                 "/save_home_address",
                 data={"action": "run_find_nearest", "ajax": "1"},
                 headers={"X-Requested-With": "fetch"},
@@ -345,11 +356,8 @@ class ProductSelectionServiceTest(unittest.TestCase):
         self.assertFalse(data["nearest_store_results"]["saved"])
 
     def test_run_find_nearest_stores_passes_radius_to_resolver(self):
-        from PushShoppingList.app import create_app
-
-        app = create_app()
-        app.config["TESTING"] = True
-        saved_address = {"full_address": "5905 Arlo Drive, Indianapolis, IN 46237"}
+        client = self._store_client()
+        saved_address = {"full_address": "1 Example Street, Example City"}
         nearest_result = {
             "ok": True,
             "home_address": saved_address["full_address"],
@@ -361,7 +369,7 @@ class ProductSelectionServiceTest(unittest.TestCase):
             "PushShoppingList.routes.main_routes.resolve_nearest_stores_for_home_address",
             return_value=nearest_result,
         ) as resolver:
-            response = app.test_client().post(
+            response = client.post(
                 "/save_home_address",
                 data={
                     "action": "run_find_nearest",
@@ -1110,7 +1118,8 @@ class ProductSelectionServiceTest(unittest.TestCase):
         css = Path("PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
 
         self.assertNotIn("store-radius-control", home_template)
-        self.assertIn("home-address-actions-copy", home_template)
+        self.assertIn('name="use_saved_address" value="1"', home_template)
+        self.assertIn('id="homeAddressEditor"', home_template)
         self.assertIn("store-options-sticky-stack", store_template)
         self.assertIn("store-options-sticky-toolbar", store_template)
         self.assertIn("store-options-title-toggle", store_template)
@@ -1155,7 +1164,7 @@ class ProductSelectionServiceTest(unittest.TestCase):
         self.assertIn("scrollIntoView", script)
 
     def test_store_options_toolbar_only_runs_nearest_stores(self):
-        index_template = Path("PushShoppingList/templates/index.html").read_text(encoding="utf-8")
+        index_template = Path("PushShoppingList/templates/sections/settings_workspace.html").read_text(encoding="utf-8")
         home_template = Path("PushShoppingList/templates/sections/home_address.html").read_text(encoding="utf-8")
         store_template = Path("PushShoppingList/templates/sections/store_options.html").read_text(encoding="utf-8")
         css = Path("PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
@@ -1190,19 +1199,14 @@ class ProductSelectionServiceTest(unittest.TestCase):
     def test_home_address_summary_opens_google_or_apple_maps(self):
         home_template = Path("PushShoppingList/templates/sections/home_address.html").read_text(encoding="utf-8")
         script = Path("PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
-        css = Path("PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
+        address_script = Path("PushShoppingList/static/js/home-address.js").read_text(encoding="utf-8")
 
-        self.assertIn("home-address-map-link", home_template)
-        self.assertIn("https://www.google.com/maps/search/?api=1&query=", home_template)
-        self.assertIn("https://maps.apple.com/?q=", home_template)
-        self.assertIn("data-google-maps-url", home_template)
-        self.assertIn("data-apple-maps-url", home_template)
-        self.assertIn("onclick=\"return openStoreAddressMap(this, event);\"", home_template)
-        self.assertIn("function homeAddressGoogleMapsUrl", script)
-        self.assertIn("function homeAddressAppleMapsUrl", script)
-        self.assertIn("function updateHomeAddressMapLink", script)
-        self.assertIn("updateHomeAddressMapLink(summary, text)", script)
-        self.assertIn(".home-address-map-link", css)
+        self.assertIn("Open in Maps", home_template)
+        self.assertNotIn("maps.apple.com", home_template)
+        self.assertNotIn("google.com/maps", home_template)
+        self.assertIn("https://www.google.com/maps/search/?api=1&query=", script)
+        self.assertIn("https://maps.apple.com/?q=", script)
+        self.assertIn("shouldOpenAppleMaps() ? homeAddressAppleMapsUrl(address) : homeAddressGoogleMapsUrl(address)", address_script)
 
     def test_store_manager_actions_match_recipe_log_buttons(self):
         store_template = Path("PushShoppingList/templates/sections/store_options.html").read_text(encoding="utf-8")

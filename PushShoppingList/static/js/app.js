@@ -144,7 +144,6 @@ const AUTH_COLLAPSE_CONTENT_KEYS = [
     "rules",
     "store-options",
     "recipe-view",
-    "home-address",
     "feedback-support",
     "food-restrictions",
     "screen-settings",
@@ -175,7 +174,6 @@ const HEAVY_STARTUP_COLLAPSE_KEYS = new Set([
     "shared-recipe-pdfs",
     "screen-settings",
     "feedback-support",
-    "home-address",
 ]);
 const IMPORT_COOKBOOK_STORAGE_KEY = "import-recipe-cookbook-destination";
 const USER_ACCOUNT_PANEL_HASH_KEYS = {
@@ -984,7 +982,6 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
         if (workspace.hidden || activePanel.hidden) return false;
     }
 
-    restoreHomeAddressHistoryCollapseState();
     restoreStoreOptionsDisplaySettings();
     restoreActiveStoreIconMode();
     restoreStoreOptionsListSort();
@@ -8071,7 +8068,6 @@ function afterDynamicMarkupLoaded(options = {}) {
         : [options.root || document];
 
     restoreCardCollapseState();
-    restoreHomeAddressHistoryCollapseState();
     restoreOpenStorePanels();
     restoreViewBehaviorSettings();
     itemStateRoots.forEach(root => restoreItemCheckState(root));
@@ -68393,35 +68389,11 @@ async function resetStores(event) {
     return false;
 }
 
-async function saveHomeAddress(event) {
-    const form = event.currentTarget;
-    const submitter = event.submitter || document.activeElement;
-    const action = submitter ? submitter.value : "";
-
-    if (action === "run_find_nearest") {
-        event.preventDefault();
-        await runFindNearestStores(form, submitter);
-        return false;
-    }
-
-    event.preventDefault();
-
-    try {
-        await saveHomeAddressForm(form);
-    } catch (err) {
-        // saveHomeAddressForm already logs this; keep the normal save path non-disruptive.
-    }
-
-    return false;
-}
-
 async function runFindNearestStores(form, button) {
     const originalText = button ? button.textContent : "";
     const formData = new FormData(form);
     formData.set("ajax", "1");
     formData.set("action", "run_find_nearest");
-
-    updateHomeAddressSummaries(buildAddressSummaryFromForm(form));
 
     if (button) {
         button.disabled = true;
@@ -68443,14 +68415,6 @@ async function runFindNearestStores(form, button) {
 
         if (!response.ok || (data && !data.ok)) {
             throw new Error((data && data.error) || "Unable to find nearest stores.");
-        }
-
-        if (data && data.home_address) {
-            updateHomeAddressSummaries(data.home_address.full_address || "");
-        }
-
-        if (data && data.home_address_history) {
-            updateHomeAddressHistory(data.home_address_history);
         }
 
         let message = data && data.warning
@@ -68476,354 +68440,12 @@ async function runFindNearestStores(form, button) {
     }
 }
 
-async function saveHomeAddressForm(form) {
-    const saveButton = form.querySelector('button[name="action"][value="save"]');
-    const formData = new FormData(form);
-    formData.set("ajax", "1");
-
-    updateHomeAddressSummaries(buildAddressSummaryFromForm(form));
-
-    if (saveButton) {
-        saveButton.disabled = true;
-    }
-
-    try {
-        const response = await fetch(formActionUrl(form), {
-            method: "POST",
-            headers: {
-                "X-Requested-With": "fetch",
-            },
-            body: formData,
-        });
-        const contentType = response.headers.get("content-type") || "";
-
-        if (!contentType.includes("application/json")) {
-            if (!response.ok) {
-                throw new Error("Unable to save address.");
-            }
-
-            return false;
-        }
-
-        const data = await response.json();
-
-        if (!response.ok || !data.ok) {
-            throw new Error(data.error || "Unable to save address.");
-        }
-
-        updateHomeAddressSummaries(data.home_address.full_address || "");
-        updateHomeAddressHistory(data.home_address_history || []);
-        return data;
-    } catch (err) {
-        console.warn("Unable to save address in the background.", err);
-        throw err;
-    } finally {
-        if (saveButton) {
-            saveButton.disabled = false;
-        }
-    }
-}
-
-function updateHomeAddressSummaries(address) {
-    const text = address || "";
-    const summary = document.getElementById("homeAddressSummary");
-    const collapsedSummary = document.getElementById("homeAddressCollapsedSummary");
-
-    if (summary) {
-        summary.textContent = text;
-        updateHomeAddressMapLink(summary, text);
-    }
-
-    if (collapsedSummary) {
-        collapsedSummary.textContent = text || "No home address saved.";
-        updateHomeAddressMapLink(collapsedSummary, text);
-    }
-}
-
-function useHomeAddressHistoryEntry(button) {
-    const form = document.getElementById("homeAddressForm");
-
-    if (!form || !button) {
-        return false;
-    }
-
-    setHomeAddressField(form, "address_label", button.dataset.addressLabel || "");
-    setHomeAddressField(form, "address_street", button.dataset.addressStreet || "");
-    setHomeAddressField(form, "address_apartment", button.dataset.addressApartment || "");
-    setHomeAddressField(form, "address_city", button.dataset.addressCity || "");
-    setHomeAddressField(form, "address_county", button.dataset.addressCounty || "");
-    setHomeAddressField(form, "address_state", button.dataset.addressState || "");
-    setHomeAddressField(form, "address_zip", button.dataset.addressZip || "");
-    setHomeAddressField(form, "address_country", button.dataset.addressCountry || "");
-    updateHomeAddressSummaries(buildAddressSummaryFromForm(form));
-
-    const saveButton = form.querySelector('button[name="action"][value="save"]');
-
-    if (saveButton && typeof saveButton.focus === "function") {
-        saveButton.focus({ preventScroll: true });
-    }
-
-    return false;
-}
-
-function updateHomeAddressHistory(history) {
-    const list = document.querySelector("[data-home-address-history-list]");
-    const empty = document.querySelector("[data-home-address-history-empty]");
-    const count = document.querySelector("[data-home-address-history-count]");
-
-    if (!list || !Array.isArray(history)) {
-        return;
-    }
-
-    list.replaceChildren(...history.map(createHomeAddressHistoryItem));
-
-    if (empty) {
-        empty.hidden = history.length > 0;
-    }
-
-    if (count) {
-        count.textContent = `${history.length} saved`;
-    }
-
-    restoreHomeAddressHistoryCollapseState();
-}
-
-function createHomeAddressHistoryItem(entry) {
-    const item = document.createElement("li");
-    const address = String((entry && entry.full_address) || "").trim();
-    const copy = document.createElement("div");
-    const time = document.createElement("span");
-    const link = document.createElement("a");
-    const titleRow = document.createElement("div");
-    const titleLabel = document.createElement("label");
-    const titleText = document.createElement("span");
-    const titleInput = document.createElement("input");
-    const titleButton = document.createElement("button");
-    const actions = document.createElement("div");
-    const useButton = document.createElement("button");
-    const removeButton = document.createElement("button");
-    const status = document.createElement("div");
-
-    item.className = "home-address-history-item";
-    item.dataset.homeAddressHistoryId = (entry && entry.id) || "";
-    copy.className = "home-address-history-copy";
-    time.className = "home-address-history-time";
-    time.textContent = (entry && (entry.saved_at_display || entry.saved_at)) || "Saved";
-
-    link.className = "home-address-history-address home-address-map-link";
-    link.textContent = address;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.title = "Open saved address in Maps";
-    link.onclick = event => openStoreAddressMap(link, event);
-    updateHomeAddressMapLink(link, address);
-
-    titleRow.className = "home-address-history-title-row";
-    titleText.textContent = "Title";
-    titleInput.type = "text";
-    titleInput.className = "home-address-history-title-input";
-    titleInput.value = (entry && entry.label) || "";
-    titleInput.placeholder = "Home";
-    titleLabel.append(titleText, titleInput);
-
-    titleButton.type = "button";
-    titleButton.className = "home-address-history-title-btn";
-    titleButton.textContent = "Save Title";
-    titleButton.dataset.homeAddressHistoryId = (entry && entry.id) || "";
-    titleButton.onclick = () => saveHomeAddressHistoryTitle(titleButton);
-    titleRow.append(titleLabel, titleButton);
-
-    actions.className = "home-address-history-actions";
-
-    useButton.type = "button";
-    useButton.className = "home-address-history-use-btn";
-    useButton.textContent = "Use";
-    useButton.dataset.addressLabel = (entry && entry.label) || "";
-    useButton.dataset.addressStreet = (entry && entry.street) || "";
-    useButton.dataset.addressApartment = (entry && entry.apartment) || "";
-    useButton.dataset.addressCity = (entry && entry.city) || "";
-    useButton.dataset.addressCounty = (entry && entry.county) || "";
-    useButton.dataset.addressState = (entry && entry.state) || "";
-    useButton.dataset.addressZip = (entry && entry.zip) || "";
-    useButton.dataset.addressCountry = (entry && entry.country) || "";
-    useButton.onclick = () => useHomeAddressHistoryEntry(useButton);
-
-    removeButton.type = "button";
-    removeButton.className = "home-address-history-remove-btn";
-    removeButton.textContent = "Remove";
-    removeButton.dataset.homeAddressHistoryId = (entry && entry.id) || "";
-    removeButton.onclick = () => removeHomeAddressHistoryEntry(removeButton);
-    actions.append(useButton, removeButton);
-
-    status.className = "home-address-history-status";
-    status.setAttribute("aria-live", "polite");
-
-    copy.append(time, link);
-    item.append(copy, titleRow, actions, status);
-    return item;
-}
-
-function toggleHomeAddressHistoryCollapse(button) {
-    const expanded = button ? button.getAttribute("aria-expanded") === "true" : true;
-    setHomeAddressHistoryCollapsed(expanded);
-    return false;
-}
-
-function restoreHomeAddressHistoryCollapseState() {
-    const saved = localStorage.getItem("home-address-history-collapsed");
-    setHomeAddressHistoryCollapsed(saved === "1");
-}
-
-function setHomeAddressHistoryCollapsed(collapsed) {
-    const toggle = document.querySelector("[data-home-address-history-toggle]");
-    const body = document.querySelector("[data-home-address-history-body]");
-
-    if (!toggle || !body) {
-        return;
-    }
-
-    body.classList.toggle("collapsed", collapsed);
-    toggle.classList.toggle("collapsed", collapsed);
-    toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
-    localStorage.setItem("home-address-history-collapsed", collapsed ? "1" : "0");
-}
-
-function homeAddressHistoryRowForButton(button) {
-    return button ? button.closest(".home-address-history-item") : null;
-}
-
-function setHomeAddressHistoryStatus(row, message, isError = false) {
-    const status = row ? row.querySelector(".home-address-history-status") : null;
-
-    if (!status) {
-        return;
-    }
-
-    status.textContent = message || "";
-    status.classList.toggle("error", Boolean(isError));
-}
-
-async function saveHomeAddressHistoryTitle(button) {
-    const row = homeAddressHistoryRowForButton(button);
-    const input = row ? row.querySelector(".home-address-history-title-input") : null;
-    const entryId = row
-        ? ((button && button.dataset.homeAddressHistoryId) || row.dataset.homeAddressHistoryId || "")
-        : "";
-    const originalText = button ? button.textContent : "";
-
-    if (!row || !entryId || !input) {
-        return false;
-    }
-
-    if (button) {
-        button.disabled = true;
-        button.textContent = "Saving...";
-    }
-
-    try {
-        const response = await fetch(`/api/home_address_history/${encodeURIComponent(entryId)}/label`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-Requested-With": "fetch",
-            },
-            body: JSON.stringify({ label: input.value.trim() }),
-        });
-        const data = await response.json();
-
-        if (!response.ok || !data.ok) {
-            throw new Error(data.error || "Unable to save address title.");
-        }
-
-        updateHomeAddressHistory(data.home_address_history || []);
-        showRecipeQuantityUpdatedMessage("", "", "", "Address title saved.");
-    } catch (err) {
-        console.warn("Unable to save address title.", err);
-        setHomeAddressHistoryStatus(row, err.message || "Unable to save address title.", true);
-    } finally {
-        if (button && button.isConnected) {
-            button.disabled = false;
-            button.textContent = originalText;
-        }
-    }
-
-    return false;
-}
-
-async function removeHomeAddressHistoryEntry(button) {
-    const row = homeAddressHistoryRowForButton(button);
-    const entryId = row
-        ? ((button && button.dataset.homeAddressHistoryId) || row.dataset.homeAddressHistoryId || "")
-        : "";
-    const originalText = button ? button.textContent : "";
-
-    if (!row || !entryId) {
-        return false;
-    }
-
-    if (!window.confirm("Remove this saved address?")) {
-        return false;
-    }
-
-    if (button) {
-        button.disabled = true;
-        button.textContent = "Removing...";
-    }
-
-    try {
-        const response = await fetch(`/api/home_address_history/${encodeURIComponent(entryId)}/delete`, {
-            method: "POST",
-            headers: {
-                "X-Requested-With": "fetch",
-            },
-        });
-        const data = await response.json();
-
-        if (!response.ok || !data.ok) {
-            throw new Error(data.error || "Unable to remove saved address.");
-        }
-
-        updateHomeAddressHistory(data.home_address_history || []);
-        showRecipeQuantityUpdatedMessage("", "", "", "Saved address removed.");
-    } catch (err) {
-        console.warn("Unable to remove saved address.", err);
-        setHomeAddressHistoryStatus(row, err.message || "Unable to remove saved address.", true);
-    } finally {
-        if (button && button.isConnected) {
-            button.disabled = false;
-            button.textContent = originalText;
-        }
-    }
-
-    return false;
-}
-
 function homeAddressGoogleMapsUrl(address) {
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
 }
 
 function homeAddressAppleMapsUrl(address) {
     return `https://maps.apple.com/?q=${encodeURIComponent(address)}`;
-}
-
-function updateHomeAddressMapLink(element, address) {
-    if (!element || element.tagName !== "A") {
-        return;
-    }
-
-    if (!address) {
-        element.removeAttribute("href");
-        element.dataset.googleMapsUrl = "";
-        element.dataset.appleMapsUrl = "";
-        return;
-    }
-
-    const googleMapsUrl = homeAddressGoogleMapsUrl(address);
-    const appleMapsUrl = homeAddressAppleMapsUrl(address);
-    element.href = googleMapsUrl;
-    element.dataset.googleMapsUrl = googleMapsUrl;
-    element.dataset.appleMapsUrl = appleMapsUrl;
-    element.title = "Open home address in Maps";
 }
 
 function adjustStoreSearchRadius(delta) {
@@ -68843,68 +68465,6 @@ function adjustStoreSearchRadius(delta) {
     input.value = Number.isInteger(next) ? String(next) : String(Number(next.toFixed(2)));
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
-}
-
-async function useDeviceLocationForHomeAddress(button) {
-    const form = document.getElementById("homeAddressForm");
-
-    if (!form) {
-        return;
-    }
-
-    if (!locationOriginCanUseDeviceLocation()) {
-        showRecipeQuantityUpdatedMessage("", "", "", "Device GPS needs HTTPS or localhost.");
-        return;
-    }
-
-    if (!navigator.geolocation) {
-        showRecipeQuantityUpdatedMessage("", "", "", "This browser cannot use device location.");
-        return;
-    }
-
-    const originalText = button ? button.textContent : "";
-
-    if (button) {
-        button.disabled = true;
-        button.textContent = "Finding location...";
-    }
-
-    try {
-        const position = await getCurrentDevicePosition();
-
-        if (button) {
-            button.textContent = "Looking up address...";
-        }
-
-        const response = await fetch("/api/reverse_geocode", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-Requested-With": "fetch",
-            },
-            body: JSON.stringify({
-                latitude: position.coords.latitude,
-                longitude: position.coords.longitude,
-            }),
-        });
-        const data = await response.json();
-
-        if (!response.ok || !data.ok) {
-            throw new Error((data && data.error) || "Unable to look up address for this location.");
-        }
-
-        fillHomeAddressForm(form, data.address || {});
-        updateHomeAddressSummaries(buildAddressSummaryFromForm(form));
-        showRecipeQuantityUpdatedMessage("", "", "", "Location found. Save Address to keep it.");
-    } catch (err) {
-        console.warn("Unable to use device location.", err);
-        showRecipeQuantityUpdatedMessage("", "", "", friendlyGeolocationError(err));
-    } finally {
-        if (button) {
-            button.disabled = false;
-            button.textContent = originalText || "Use My Location";
-        }
-    }
 }
 
 function locationOriginCanUseDeviceLocation() {
@@ -68939,27 +68499,6 @@ function getCurrentDevicePosition() {
             maximumAge: 60000,
         });
     });
-}
-
-function fillHomeAddressForm(form, address) {
-    setHomeAddressField(form, "address_street", address.street);
-    setHomeAddressField(form, "address_city", address.city);
-    setHomeAddressField(form, "address_county", address.county);
-    setHomeAddressField(form, "address_state", address.state);
-    setHomeAddressField(form, "address_zip", address.zip);
-    setHomeAddressField(form, "address_country", address.country);
-
-    if (address.apartment) {
-        setHomeAddressField(form, "address_apartment", address.apartment);
-    }
-}
-
-function setHomeAddressField(form, name, value) {
-    const input = form.querySelector(`[name="${name}"]`);
-
-    if (input && value !== undefined && value !== null) {
-        input.value = value;
-    }
 }
 
 async function saveStoreOptions(event) {
@@ -70042,7 +69581,7 @@ async function refreshStoreMarkup(options = {}) {
     const html = await response.text();
     const nextPage = new DOMParser().parseFromString(html, "text/html");
     replaceSectionFromPage(nextPage, "#editItemsSection");
-    replaceSectionFromPage(nextPage, "#home-address-section");
+    window.homeAddressWorkspace?.refresh(nextPage);
 
     const refreshes = await Promise.all([
         refreshLazySection("pantry", { cacheBust: true }),
@@ -70361,7 +69900,6 @@ document.addEventListener("DOMContentLoaded", function () {
         ["restoreScreenSettings", restoreScreenSettings],
         ["initMobileHome", initMobileHome],
         ["restoreCardCollapseState", restoreCardCollapseState],
-        ["restoreHomeAddressHistoryCollapseState", restoreHomeAddressHistoryCollapseState],
         ["restoreOpenStorePanels", restoreOpenStorePanels],
         ["restoreViewBehaviorSettings", restoreViewBehaviorSettings],
         ["restoreItemCheckState", restoreItemCheckState],

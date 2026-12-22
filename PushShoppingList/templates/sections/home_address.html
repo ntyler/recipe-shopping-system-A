@@ -1,159 +1,106 @@
-{% set address_history = home_address_history if home_address_history is defined else [] %}
-<div class="app-card" id="home-address-section">
-    <button type="button"
-            class="card-collapse-toggle"
-            data-collapse-toggle="home-address"
-            aria-expanded="false"
-            onclick="toggleCardCollapse('home-address')">
-        <span>Home Address</span>
-    </button>
-
-    <div class="card-collapse-content home-address-content collapsed"
-         data-collapse-content="home-address"
-         data-collapse-default="collapsed">
-        <p class="helper-text">
-            This address is used by <strong>Nearest Stores</strong> and <strong>update_home_stores.py</strong>, then saved into
-            <strong>PushShoppingList/shopping_stores_Results.json</strong>.
-        </p>
-
-        <form id="homeAddressForm" method="POST" action="/save_home_address" onsubmit="return saveHomeAddress(event);">
-            <div class="address-grid">
-                <input name="address_label" value="{{ home_address.label }}" placeholder="Address title, e.g. Home">
-                <input name="address_street" value="{{ home_address.street }}" placeholder="Street, e.g. 5905 Arlo Drive">
-                <input name="address_apartment" value="{{ home_address.apartment }}" placeholder="Apartment, e.g. Apt 2213">
-                <input name="address_city" value="{{ home_address.city }}" placeholder="City, e.g. Indianapolis">
-                <input name="address_county" value="{{ home_address.county }}" placeholder="County, e.g. Marion County">
-                <input name="address_state" value="{{ home_address.state }}" placeholder="State, e.g. IN">
-                <input name="address_zip" value="{{ home_address.zip }}" placeholder="ZIP">
-                <input name="address_country" value="{{ home_address.country }}" placeholder="Country, e.g. United States">
+{% import "includes/app_shell_macros.html" as shell %}
+{% macro action(key, text, icon="", style="") %}
+<button type="button" data-address-action="{{ key }}" class="{{ style }}">
+    {% if icon %}{{ shell.svg_icon(icon) }}{% endif %}{{ text }}
+</button>
+{% endmacro %}
+{% macro field(key, title, autocomplete, wide=false) %}
+<label{% if wide %} class="address-wide"{% endif %}>
+    <span>{{ title }}</span>
+    <input name="address_{{ key }}" autocomplete="{{ autocomplete }}"
+           {% if key == 'street' %}aria-describedby="addressFieldError"{% endif %}>
+    {% if key == 'street' %}<small id="addressFieldError" role="alert"></small>{% endif %}
+</label>
+{% endmacro %}
+<div id="home-address-section">
+    <script type="application/json" id="homeAddressData">{{ {
+        "home_address": home_address,
+        "home_address_history": home_address_history | default([])
+    } | tojson }}</script>
+    {# Only the store radius and Find Nearest Stores controls belong to this form. #}
+    <form id="homeAddressForm" method="post" action="/save_home_address" hidden
+          onsubmit="event.preventDefault(); runFindNearestStores(this, event.submitter)">
+        <input type="hidden" name="use_saved_address" value="1">
+    </form>
+    <header class="settings-panel-header">
+        <div>
+            <h3 tabindex="-1">Home Address</h3>
+            <p>Set your home location to find nearby stores and improve shopping recommendations.</p>
+        </div>
+    </header>
+    <p class="address-status" role="status" aria-live="polite"></p>
+    <div class="address-overview">
+        <section class="address-current" aria-labelledby="currentAddressTitle" hidden>
+            <div class="address-bar">
+                <h4 id="currentAddressTitle">{{ shell.svg_icon("map-pin") }}Current Address</h4>
+                {{ action("edit-current", "Edit Address") }}
             </div>
-
-            <div class="address-summary-box">
-                <span class="store-detail-label">Current full address</span>
-                {% if home_address.full_address %}
-                    {% set home_google_maps_url = "https://www.google.com/maps/search/?api=1&query=" ~ (home_address.full_address|urlencode) %}
-                    {% set home_apple_maps_url = "https://maps.apple.com/?q=" ~ (home_address.full_address|urlencode) %}
-                    <a id="homeAddressSummary"
-                       class="home-address-map-link"
-                       href="{{ home_google_maps_url }}"
-                       data-google-maps-url="{{ home_google_maps_url }}"
-                       data-apple-maps-url="{{ home_apple_maps_url }}"
-                       target="_blank"
-                       rel="noopener noreferrer"
-                       onclick="return openStoreAddressMap(this, event);"
-                       title="Open home address in Maps">{{ home_address.full_address }}</a>
-                {% else %}
-                    <span id="homeAddressSummary"></span>
-                {% endif %}
+            <div class="address-name">
+                <strong data-current-label></strong>
+                <span class="address-active">Active</span>
             </div>
-
-            <div class="address-actions-grid home-address-actions-copy">
-                <button type="submit" name="action" value="save" class="address-save-btn">Save Address</button>
-                <button type="button"
-                        class="location-address-btn"
-                        onclick="useDeviceLocationForHomeAddress(this)">
-                    Use My Location
-                </button>
+            <div id="homeAddressSummary"></div>
+            <div class="address-tools">
+                {{ action("locate", "Use My Location", "map-pin") }}
+                {{ action("map", "Open in Maps", "external-link") }}
             </div>
-
-            <div class="home-address-history" data-home-address-history>
-                <button type="button"
-                        class="home-address-history-toggle"
-                        data-home-address-history-toggle
-                        aria-expanded="true"
-                        onclick="return toggleHomeAddressHistoryCollapse(this)">
-                    <span class="store-detail-label">Home Address History</span>
-                    <span class="home-address-history-count" data-home-address-history-count>
-                        {{ address_history|length }} saved
-                    </span>
-                    <span class="home-address-history-chevron" aria-hidden="true"></span>
-                </button>
-                <div class="home-address-history-body" data-home-address-history-body>
-                    <ol class="home-address-history-list" data-home-address-history-list>
-                        {% for history_item in address_history %}
-                            {% set history_google_maps_url = "https://www.google.com/maps/search/?api=1&query=" ~ (history_item.full_address|urlencode) %}
-                            {% set history_apple_maps_url = "https://maps.apple.com/?q=" ~ (history_item.full_address|urlencode) %}
-                            <li class="home-address-history-item">
-                                <div class="home-address-history-copy">
-                                    <span class="home-address-history-time">{{ history_item.saved_at_display }}</span>
-                                    <a class="home-address-history-address home-address-map-link"
-                                       href="{{ history_google_maps_url }}"
-                                       data-google-maps-url="{{ history_google_maps_url }}"
-                                       data-apple-maps-url="{{ history_apple_maps_url }}"
-                                       target="_blank"
-                                       rel="noopener noreferrer"
-                                       onclick="return openStoreAddressMap(this, event);"
-                                       title="Open saved address in Maps">
-                                        {{ history_item.full_address }}
-                                    </a>
-                                </div>
-                                <div class="home-address-history-title-row">
-                                    <label>
-                                        <span>Title</span>
-                                        <input type="text"
-                                               class="home-address-history-title-input"
-                                               value="{{ history_item.label }}"
-                                               placeholder="Home">
-                                    </label>
-                                    <button type="button"
-                                            class="home-address-history-title-btn"
-                                            data-home-address-history-id="{{ history_item.id }}"
-                                            onclick="return saveHomeAddressHistoryTitle(this);">
-                                        Save Title
-                                    </button>
-                                </div>
-                                <div class="home-address-history-actions">
-                                    <button type="button"
-                                            class="home-address-history-use-btn"
-                                            data-address-label="{{ history_item.label }}"
-                                            data-address-street="{{ history_item.street }}"
-                                            data-address-apartment="{{ history_item.apartment }}"
-                                            data-address-city="{{ history_item.city }}"
-                                            data-address-county="{{ history_item.county }}"
-                                            data-address-state="{{ history_item.state }}"
-                                            data-address-zip="{{ history_item.zip }}"
-                                            data-address-country="{{ history_item.country }}"
-                                            onclick="return useHomeAddressHistoryEntry(this);">
-                                        Use
-                                    </button>
-                                    <button type="button"
-                                            class="home-address-history-remove-btn"
-                                            data-home-address-history-id="{{ history_item.id }}"
-                                            onclick="return removeHomeAddressHistoryEntry(this);">
-                                        Remove
-                                    </button>
-                                </div>
-                                <div class="home-address-history-status" aria-live="polite"></div>
-                            </li>
-                        {% endfor %}
-                    </ol>
-                    <div class="home-address-history-empty"
-                         data-home-address-history-empty
-                         {% if address_history %}hidden{% endif %}>
-                        No saved addresses yet.
-                    </div>
-                </div>
+        </section>
+        <section class="address-empty" hidden>
+            {{ shell.svg_icon("map-pin") }}
+            <h4>No home address added</h4>
+            <p>Enter an address or use your location. You can review it before saving.</p>
+            <div class="address-tools">
+                {{ action("add", "Add Address", "plus", "address-primary") }}
+                {{ action("locate", "Use My Location", "map-pin") }}
             </div>
-
-        </form>
+        </section>
+        <section class="address-saved" aria-labelledby="savedAddressesTitle">
+            <div class="address-bar">
+                <h4 id="savedAddressesTitle">Saved Addresses <span class="address-count"></span></h4>
+                {{ action("add", "Add Address", "plus", "address-primary") }}
+            </div>
+            <ul data-address-list></ul>
+            <p data-address-empty>No other addresses saved yet.</p>
+        </section>
     </div>
-
-    <div class="home-address-collapsed-summary">
-        <span class="store-detail-label">Current full address</span>
-        {% if home_address.full_address %}
-            {% set collapsed_home_google_maps_url = "https://www.google.com/maps/search/?api=1&query=" ~ (home_address.full_address|urlencode) %}
-            {% set collapsed_home_apple_maps_url = "https://maps.apple.com/?q=" ~ (home_address.full_address|urlencode) %}
-            <a id="homeAddressCollapsedSummary"
-               class="home-address-map-link"
-               href="{{ collapsed_home_google_maps_url }}"
-               data-google-maps-url="{{ collapsed_home_google_maps_url }}"
-               data-apple-maps-url="{{ collapsed_home_apple_maps_url }}"
-               target="_blank"
-               rel="noopener noreferrer"
-               onclick="return openStoreAddressMap(this, event);"
-               title="Open home address in Maps">{{ home_address.full_address }}</a>
-        {% else %}
-            <span id="homeAddressCollapsedSummary">No home address saved.</span>
-        {% endif %}
+    <template id="savedAddressRow">
+        <li>
+            <span class="address-icon">{{ shell.svg_icon("home") }}</span>
+            <div class="address-description">
+                <strong></strong>
+                <span></span>
+                <small></small>
+            </div>
+            <span class="address-active">Active</span>
+            {{ action("use", "Use") }}
+            <button type="button" data-address-action="menu" popovertarget="addressMenu" aria-controls="addressMenu"
+                    aria-haspopup="menu" aria-expanded="false">{{ shell.svg_icon("more") }}</button>
+        </li>
+    </template>
+    <div id="addressMenu" popover role="menu" aria-label="Saved address actions">
+        <button type="button" role="menuitem" data-address-action="edit">Edit Address</button>
+        <button type="button" role="menuitem" data-address-action="rename">Rename</button>
+        <button type="button" role="menuitem" data-address-action="use">Set as Active</button>
+        <button type="button" role="menuitem" data-address-action="map">Open in Maps</button>
+        <button type="button" role="menuitem" data-address-action="remove">{{ shell.svg_icon("trash") }}Remove</button>
     </div>
+    <form id="homeAddressEditor" method="post" action="/save_home_address" hidden
+          data-history-limit="{{ home_address_history_limit }}">
+        <h4 tabindex="-1" id="addressEditTitle"></h4>
+        <p id="addressEditHelp"></p>
+        <div class="address-fields">
+            {{ field("label", "Address Label", "off", true) }}
+            {{ field("street", "Street Address", "address-line1", true) }}
+            {{ field("apartment", "Apartment / Suite (optional)", "address-line2", true) }}
+            {{ field("city", "City", "address-level2") }}
+            {{ field("state", "State / Province", "address-level1") }}
+            {{ field("zip", "ZIP / Postal Code", "postal-code") }}
+            {{ field("county", "County", "off") }}
+            {{ field("country", "Country", "country-name", true) }}
+        </div>
+        <div class="address-footer">
+            {{ action("cancel", "Cancel") }}
+            <button type="submit" class="address-primary" disabled>Save Address</button>
+        </div>
+    </form>
 </div>
