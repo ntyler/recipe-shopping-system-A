@@ -34,6 +34,16 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         assert.equal(url.searchParams.get("url"),source);
         assert.equal(await link.getAttribute("target"),"_blank");
     };
+    const openRecipe = async (within,source) => {
+        await checkRecipe(within,source);
+        const [recipe] = await Promise.all([
+            page.waitForEvent("popup"),
+            recipeLink(within).click(),
+        ]);
+        await recipe.waitForSelector("body[data-recipe-edit-page]",{timeout:8000});
+        assert.equal(await recipe.locator("body").getAttribute("data-recipe-edit-url"),source);
+        await recipe.close();
+    };
     const action = (name,within=dialog) => within.getByRole("button",{name,exact:true}).click();
     const shot = async name => {
         if (screens) await page.screenshot({path:screens + "/management-" + name + ".png",animations:"disabled"});
@@ -56,14 +66,22 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         assert.match(page.url(),/#recipePdfs/);
         assert.ok(await page.title());
         const initialCount = await root.locator(".rp-card").count();
-        await checkRecipe(card("Lemon Parmesan Orzo"),"https://kitchen.example.com/recipes/0");
+        const orzoUrl = "https://kitchen.example.com/recipes/0";
+        await checkRecipe(card("Lemon Parmesan Orzo"),orzoUrl);
         assert.equal(await recipeLink(card("Garden Salad Copy")).count(),0);
+        await tab("shared");
+        await checkRecipe(card("Honey Garlic Salmon"),"https://kitchen.example.com/recipes/1");
+        await tab("private");
+        await checkRecipe(card("Lemon Parmesan Orzo"),orzoUrl);
         await tab("recipes");
         const bread = root.locator(".rp-recipe").filter({hasText:"Corn Spoon Bread"});
         assert.equal(await root.locator(".rp-card").count(),initialCount);
         assert.equal(await root.locator("[data-state=recipes] span").textContent(),"5");
-        await checkRecipe(bread,"https://kitchen.example.com/corn");
         assert.equal(await bread.locator(".rp-card").count(),2);
+        assert.equal(await recipeLink(bread).count(),2);
+        for (const pdf of await bread.locator(".rp-card").all()) {
+            await checkRecipe(pdf,"https://kitchen.example.com/corn");
+        }
         assert.deepEqual((await bread.locator("h3").allTextContents()).sort(),["Generated recipe","Original"]);
         assert.match(await bread.innerText(), /Related documents/);
         assert.equal(await root.locator("[data-state=duplicates] span").textContent(),"0");
@@ -110,13 +128,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await page.setViewportSize({width:390,height:910});
         await card("Garden Stew").evaluate(el => el.scrollIntoView({block:"center",behavior:"instant"}));
         await shot("duplicates-mobile");
-        const [recipe] = await Promise.all([
-            page.waitForEvent("popup"),
-            recipeLink(card("two.example")).click(),
-        ]);
-        await recipe.waitForSelector("body[data-recipe-edit-page]",{timeout:8000});
-        assert.equal(await recipe.locator("body").getAttribute("data-recipe-edit-url"),"https://two.example/menu?item=stew");
-        await recipe.close();
+        await openRecipe(card("two.example"),"https://two.example/menu?item=stew");
         await page.setViewportSize({width:1440,height:990});
         const group = root.locator(".rp-group").filter({hasText:"Exact duplicate"}).first();
         await action("Compare PDFs",group);
@@ -166,6 +178,8 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await page.evaluate(() => window.aiPantryTheme.setPreference("light"));
         await checkWidths();
         await shot("trash");
+        await openRecipe(card("Lemon Orzo"),orzoUrl);
+        assert.equal(await root.locator("[data-state=trash] span").textContent(),"1");
         await action("Restore",card("Lemon Orzo"));
         await action("Restore");
         await dialog.getByText(/1 completed/).waitFor();
