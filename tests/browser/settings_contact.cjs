@@ -56,7 +56,7 @@ const base = process.argv[2];
             }
             if (pathname === "/account/notifications" && failSave)
                 return route.fulfill({json: {success:false, errors:["Could not save preferences."]}});
-            if (!["/account/notifications", "/feedback/submit"].includes(pathname))
+            if (pathname !== "/account/notifications" && !pathname.startsWith("/feedback/"))
                 return route.fulfill({json:{success:true}});
         }
         return route.continue();
@@ -197,25 +197,164 @@ const base = process.argv[2];
         assert.equal(await feedback.locator(".admin-feedback-section,[data-feedback-ticket]").count(), 0);
         await feedback.locator(".feedback-empty").waitFor();
         const form = feedback.locator("#feedbackForm");
-        await form.locator("button").click();
+        await form.locator("[type=submit]").click();
         assert.equal(await form.evaluate(f => f.checkValidity()), false);
-        await form.locator("[name=subject]").fill("A saved draft");
-        await form.locator("textarea").fill("Remember the attachments too.");
-        await form.locator("[name=attachment]").setInputFiles({name:"example.txt",mimeType:"text/plain",buffer:Buffer.from("Example")});
-        await form.locator("[name=screenshot]").setInputFiles({name:"screen.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")});
+        await form.locator("[name=subject]").fill("Shopping list quantities");
+        await form.locator("textarea").fill("The quantities changed after I refreshed my list. I attached both views and the item details.");
+        const files = form.locator("[name=attachment]");
+        const list = form.locator("[data-files] .feedback-file");
+        const notice = form.locator(".feedback-file-error");
+        const textFile = {name:"example.txt",mimeType:"text/plain",buffer:Buffer.from("Example")};
+        const image = {name:"feedback.png", mimeType:"image/png",buffer:await form.screenshot()};
+        const receipt = {name:"review.png", mimeType:"image/png",buffer:await form.locator(".feedback-form-grid").screenshot()};
+        const count = async n => form.locator("[data-count]").getByText(new RegExp("^"+n+" of 10")).waitFor();
+        await files.setInputFiles([textFile, {...textFile, name:"blocked.exe"}, {...textFile, name:"empty.txt",buffer:Buffer.alloc(0)}]);
+        await count(1);
+        assert.match(await notice.innerText(), /blocked.exe.*Unsupported/);
+        assert.match(await notice.innerText(), /empty.txt.*Empty/);
+        await files.setInputFiles([image, {...textFile, name:"copy.txt"}]);
+        await count(2);
+        await notice.getByText(/Already attached/).waitFor();
+        await form.locator("[data-clear]").click();
+        await count(0);
+        await files.setInputFiles({...textFile,name:"wrong.png"});
+        await notice.getByText(/does not match/).waitFor();
+        await files.evaluate(input => {
+            const data = new DataTransfer();
+            const mb = new Uint8Array(1024*1024);
+            data.items.add(new File([new Uint8Array(10*mb.length + 1)], "too-big.txt"));
+            for (let i=0; i<6; i++) {
+                data.items.add(new File([String(i), ...Array(9).fill(mb)], "large-"+i+".txt"));
+            }
+            input.files = data.files;
+            input.dispatchEvent(new Event("change"));
+        });
+        await notice.getByText(/Exceeds 10 MB/).waitFor();
+        assert.match(await notice.innerText(), /50 MB total/);
+        await count(5);
+        await form.locator("[data-clear]").click();
+        await count(0);
+        await files.setInputFiles(Array.from({length:11},(_,i)=>({...textFile,name:i+".txt",buffer:Buffer.from(String(i))})));
+        await count(10);
+        await notice.getByText(/up to 10/).waitFor();
+        await form.locator("[data-clear]").click();
+        await files.setInputFiles([textFile,image]);
+        await count(2);
+        await form.locator(".feedback-drop").evaluate((el) => {
+            const dataTransfer = new DataTransfer();
+            dataTransfer.items.add(new File(["list"], "list.csv", {type:"text/csv"}));
+            el.dispatchEvent(new DragEvent("drop", {dataTransfer,bubbles:true,cancelable:true}));
+        });
+        await count(3);
+        await form.locator("textarea").evaluate((el, encoded) => {
+            const clipboardData = new DataTransfer();
+            clipboardData.items.add(new File([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], "review.png", {type:"image/png"}));
+            el.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+        }, receipt.buffer.toString("base64"));
+        await count(4);
+        await form.getByRole("button",{name:"Remove list.csv"}).click();
+        await count(3);
+        const preview = page.locator("#feedbackImageViewer");
+        const enlarge = form.getByRole("button",{name:"Enlarge feedback.png"});
+        await enlarge.click();
+        await preview.getByText("1 of 2").waitFor();
+        await page.keyboard.press("ArrowRight");
+        await preview.getByText("2 of 2").waitFor();
+        await page.keyboard.press("Escape");
+        assert.ok(await enlarge.evaluate(el => el === document.activeElement));
+        for (const width of [1920,390,320,1440]) {
+            await page.setViewportSize({width,height:width < 450 ? 844 : width === 1920 ? 1032 : 1080});
+            for (const theme of ["light","dark"]) {
+                await page.evaluate(value => window.aiPantryTheme.setPreference(value), theme);
+                if (width > 900) {
+                    await page.locator("[data-app-content]").evaluate(el => el.scrollTop = 0);
+                } else {
+                    await form.locator("[type=submit]").evaluate(el => el.scrollIntoView({block:"end",behavior:"instant"}));
+                }
+                await verify(feedback);
+                assert.equal(await form.locator("[data-pick=camera]").isVisible(),width < 450);
+                if (width !== 320) await snap("uploads-"+width+"-"+theme);
+            }
+        }
+        await page.setViewportSize({width:390,height:844});
+        for (const selector of ["photos","camera"]) {
+            const choose = page.waitForEvent("filechooser");
+            await form.locator("[data-pick="+selector+"]").click();
+            const picker = await choose;
+            assert.equal(picker.isMultiple(), selector === "photos");
+            await picker.setFiles({name:"mobile.png",mimeType:"image/png",buffer:await form.screenshot()});
+            await count(4);
+            await form.getByRole("button",{name:"Remove mobile.png"}).click();
+        }
+        await enlarge.click();
+        await preview.locator("img").evaluate(img => {
+            const touch = clientX => new Touch({identifier:1,target:img,clientX,clientY:75});
+            img.dispatchEvent(new TouchEvent("touchstart",{touches:[touch(250)]}));
+            img.dispatchEvent(new TouchEvent("touchend",{changedTouches:[touch(20)]}));
+        });
+        await preview.getByText("2 of 2").waitFor();
+        await snap("upload-viewer-mobile");
+        await preview.locator("[data-close]").click();
+        await page.setViewportSize({width:1440,height:1080});
+        await form.getByRole("button",{name:"Remove review.png"}).click();
+        await count(2);
         await switchTo("notifications");
         await page.goBack();
-        await page.goBack();
         await verify(feedback);
-        assert.equal(await form.locator("[name=subject]").inputValue(), "A saved draft");
-        assert.equal(await form.locator("[name=attachment]").evaluate(input => input.files[0].name), "example.txt");
+        assert.equal(await form.locator("[name=subject]").inputValue(), "Shopping list quantities");
+        await count(2);
+        assert.equal(await list.first().locator("b").innerText(), "example.txt");
+        await page.route("**/feedback/submit", route => route.fulfill({json:{ok:false,errors:["Please retry."]}}),{times:1});
+        await form.locator("[type=submit]").click();
+        await notice.getByText("Please retry.").waitFor();
+        await count(2);
+        assert.equal(await form.locator("[name=subject]").inputValue(), "Shopping list quantities");
         flashes += await page.evaluate(() => window.homeFlashes);
         const submitted = page.waitForEvent("load");
-        await form.evaluate(f => {f.requestSubmit(f.querySelector("button")); f.requestSubmit();});
+        await form.evaluate(f => {f.requestSubmit(f.querySelector("[type=submit]")); f.requestSubmit();});
         await submitted;
         await verify(feedback);
-        await feedback.getByText("A saved draft").waitFor();
+        await feedback.getByText("Shopping list quantities").waitFor();
         assert.equal(posts.filter(p => p === "/feedback/submit").length, 1);
+        const ticket = page.locator("#feedback-FB-1002");
+        await ticket.locator("[data-feedback-ticket-toggle]").click();
+        await ticket.locator(".feedback-saved .feedback-thumbnail").click();
+        await preview.getByText("1 of 1").waitFor();
+        await page.waitForFunction(() => document.querySelector("#feedbackImageViewer img").naturalWidth > 0);
+        await preview.locator("[data-close]").click();
+        const download = page.waitForEvent("download");
+        await ticket.getByLabel("Download example.txt").click();
+        assert.equal((await download).suggestedFilename(), "example.txt");
+        const reply = async (target, field, text) => {
+            await target.locator("[name="+field+"]").fill(text);
+            await target.locator("input[name][type=file]").setInputFiles([textFile, image, receipt]);
+            await target.getByText(/^3 of 10/).waitFor();
+            const done = page.waitForEvent("load");
+            await target.locator("[type=submit]").click();
+            await done;
+            await verify(feedback);
+            await feedback.getByText(text,{exact:true}).first().waitFor();
+        };
+        await reply(ticket.locator(".feedback-comment-form"),"commentText","Follow-up details");
+        await account("user-a");
+        await page.goto(base+"/?test=admin#admin-feedback-FB-1002");
+        const admin = page.locator("#admin-feedback-FB-1002");
+        await admin.locator(".feedback-comment .feedback-saved").waitFor();
+        await reply(admin.locator(".feedback-admin-form"),"support_comment","Thanks for the screenshots");
+        await account("user-b");
+        await page.goto(base+"/?test=returned#feedback-FB-1002");
+        await ticket.locator(".feedback-comment-support .feedback-saved").waitFor();
+        assert.equal(await ticket.locator(".feedback-saved .feedback-file").count(),8);
+        await ticket.locator(".feedback-comments").evaluate(el=>el.scrollIntoView({block:"center"}));
+        await verify(feedback);
+        await snap("upload-thread");
+        for (const width of [390,320]) {
+            await page.setViewportSize({width,height:844});
+            await ticket.locator(".feedback-comment-support").evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+            await verify(feedback);
+            assert.equal(await ticket.locator(".feedback-comment-support .feedback-file").count(), 3);
+            if (width === 390) await snap("upload-thread-mobile");
+        }
         flashes += await page.evaluate(() => window.homeFlashes);
         console.log(JSON.stringify({errors,flashes}));
     } catch (e) {

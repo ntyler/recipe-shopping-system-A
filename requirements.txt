@@ -1,4 +1,4 @@
-Flask>=3.0
+Flask>=3.1
 python-dotenv>=1.0
 waitress>=3.0
 requests>=2.31
@@ -11,6 +11,8 @@ selenium>=4.36
 undetected-chromedriver>=3.5
 webdriver-manager>=4.0
 PyPDF2>=3.0
+olefile>=0.47
+defusedxml>=0.7
 yt-dlp>=2025.1.15
 boto3>=1.37.32
 firebase-admin>=6.5

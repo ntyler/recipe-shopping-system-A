@@ -1,9 +1,8 @@
-from flask import Blueprint
-from flask import redirect
-from flask import request
-from flask import session
-from flask import url_for
+from flask import Blueprint, abort, jsonify, redirect, request, send_file, session, url_for
+from werkzeug.exceptions import RequestEntityTooLarge
 
+from PushShoppingList.services import feedback_attachments as uploads
+from PushShoppingList.services.feedback_service import get_feedback_attachment
 from PushShoppingList.services.feedback_service import add_feedback_comment
 from PushShoppingList.services.feedback_service import create_feedback
 from PushShoppingList.services.feedback_service import display_feedback_id
@@ -14,6 +13,51 @@ from PushShoppingList.services.user_account_service import current_public_user
 
 
 feedback_bp = Blueprint("feedback_bp", __name__)
+
+
+@feedback_bp.before_request
+def limit_feedback_request():
+    if request.method == "POST":
+        # Allow space for text fields and the multipart envelope.
+        limit = uploads.MAX_TOTAL + 1024 * 1024
+        request.max_content_length = min(request.max_content_length or limit, limit)
+
+
+@feedback_bp.errorhandler(RequestEntityTooLarge)
+def feedback_too_large(error):
+    return jsonify(ok=False, errors=["Attachments exceed the 50 MB limit."]), 413
+
+
+@feedback_bp.get("/feedback/<feedback_id>/attachments/<attachment_id>")
+def download_attachment(feedback_id, attachment_id):
+    match = get_feedback_attachment(current_public_user(), feedback_id, attachment_id)
+    if not match:
+        abort(404)
+    attachment, path = match
+    if request.args.get("preview"):
+        if path.suffix[1:].lower() not in uploads.IMAGE_FORMATS:
+            abort(404)
+        try:
+            image = uploads.preview(path, thumbnail=request.args["preview"] == "thumb")
+        except Exception:
+            abort(404)
+        response = send_file(image, mimetype="image/png")
+    else:
+        response = send_file(path, as_attachment=True, download_name=attachment["original_name"],
+                             mimetype="application/octet-stream")
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def feedback_response(result, message, anchor):
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        if not result.get("ok"):
+            return jsonify(ok=False, errors=result.get("errors", ["Please try again."])), 422
+        flash_feedback_result(result, message)
+        return jsonify(ok=True, redirect=url_for("main_bp.index", _anchor=anchor))
+    flash_feedback_result(result, message)
+    return redirect(url_for("main_bp.index", _anchor=anchor))
 
 
 def flash_feedback_result(result, success_message):
@@ -39,8 +83,7 @@ def submit_feedback_route():
         if result.get("feedback_id")
         else "Feedback submitted."
     )
-    flash_feedback_result(result, message)
-    return redirect(url_for("main_bp.index", _anchor="feedbackSupportSection"))
+    return feedback_response(result, message, "feedbackSupportSection")
 
 
 @feedback_bp.route("/feedback/<feedback_id>/admin", methods=["POST"])
@@ -51,8 +94,7 @@ def update_feedback_admin_route(feedback_id):
         request.form,
         request.files,
     )
-    flash_feedback_result(result, "Feedback updated.")
-    return redirect(url_for("main_bp.index", _anchor=f"admin-feedback-{feedback_id}"))
+    return feedback_response(result, "Feedback updated.", f"admin-feedback-{feedback_id}")
 
 
 @feedback_bp.route("/feedback/<feedback_id>/comment", methods=["POST"])
@@ -61,9 +103,9 @@ def add_feedback_comment_route(feedback_id):
         current_public_user(),
         feedback_id,
         request.form.get("commentText"),
+        request.files,
     )
-    flash_feedback_result(result, "Reply sent to support.")
-    return redirect(url_for("main_bp.index", _anchor=f"feedback-{feedback_id}"))
+    return feedback_response(result, "Reply sent to support.", f"feedback-{feedback_id}")
 
 
 @feedback_bp.route("/feedback/<feedback_id>/reopen", methods=["POST"])

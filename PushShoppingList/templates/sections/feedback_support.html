@@ -1,3 +1,4 @@
+{% import "includes/feedback_attachments.html" as attachments %}
 {% set feedback_support_account_panel = feedback_support_account_panel|default(false) %}
 {% if feedback_support_account_panel %}
 <section id="feedbackSupportSection"
@@ -57,6 +58,7 @@
     {% endif %}
 
     {% if current_user %}
+        {{ attachments.viewer(feedback_dashboard.attachment_formats) }}
         <form id="feedbackForm"
               class="feedback-form"
               method="POST"
@@ -80,17 +82,7 @@
                     <span>Description</span>
                     <textarea id="feedbackDescriptionInput" name="description" required></textarea>
                 </label>
-                <div class="feedback-form-attachments-heading">Attachments (optional)</div>
-                <label>
-                    <span>Screenshot</span>
-                    <input type="file" name="screenshot" accept="image/png,image/jpeg,image/webp,image/gif">
-                </label>
-                <label>
-                    <span>File</span>
-                    <input type="file"
-                           name="attachment"
-                           accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,text/markdown,text/csv,.doc,.docx,.xls,.xlsx">
-                </label>
+                {{ attachments.picker() }}
             </div>
             <div class="feedback-submit-row">
                 <a href="mailto:support@recipeshoppinglist.com">support@recipeshoppinglist.com</a>

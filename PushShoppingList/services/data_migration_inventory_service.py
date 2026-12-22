@@ -249,7 +249,7 @@ def build_default_migration_inventory(
 
     feedback_uploads = _path_from_environment(
         "SHOPPING_APP_FEEDBACK_UPLOAD_DIR",
-        PACKAGE_DIR / "static" / "uploads" / "feedback",
+        PACKAGE_DIR / "private" / "feedback",
         environment,
     )
     avatar_uploads = _path_from_environment(

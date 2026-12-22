@@ -1,3 +1,4 @@
+{% import "includes/feedback_attachments.html" as attachments %}
 {% set feedback_body_id = "feedback-body-" ~ feedback.feedback_id %}
 <article id="feedback-{{ feedback.feedback_id }}"
          class="feedback-ticket{% if feedback.unread_notifications_count %} has-unread{% endif %}"
@@ -30,6 +31,7 @@
 
     <div id="{{ feedback_body_id }}" class="feedback-ticket-body" data-feedback-ticket-body hidden>
         <div class="feedback-ticket-description">{{ feedback.description }}</div>
+        {{ attachments.collection(feedback.user_attachments, feedback.feedback_id) }}
 
         {% if feedback.latest_notification_message %}
             <div class="feedback-notification-update">
@@ -56,29 +58,7 @@
             </div>
         {% endif %}
 
-        {% if feedback.user_attachments or feedback.support_attachments %}
-            <section class="feedback-attachments" aria-label="Ticket attachments">
-                <strong>Attachments</strong>
-                <ul class="feedback-attachment-list">
-                    {% for attachment in feedback.user_attachments %}
-                        <li>
-                            <span>{{ attachment.display_label }}</span>
-                            <a href="{{ url_for('static', filename=attachment.path) }}" target="_blank" rel="noopener noreferrer">
-                                {{ attachment.original_name }}
-                            </a>
-                        </li>
-                    {% endfor %}
-                    {% for attachment in feedback.support_attachments %}
-                        <li>
-                            <span>{{ attachment.display_label }}</span>
-                            <a href="{{ url_for('static', filename=attachment.path) }}" target="_blank" rel="noopener noreferrer">
-                                {{ attachment.original_name }}
-                            </a>
-                        </li>
-                    {% endfor %}
-                </ul>
-            </section>
-        {% endif %}
+        {{ attachments.collection(feedback.support_attachments, feedback.feedback_id, "Support attachments") }}
 
         {% if feedback.comments %}
             <section class="feedback-comments" aria-label="Ticket comments">
@@ -91,6 +71,7 @@
                                 <small>{{ comment.display_created_at }} by {{ comment.display_author }}</small>
                             </div>
                             <p>{{ comment.commentText }}</p>
+                            {{ attachments.collection(comment.attachments, feedback.feedback_id) }}
                         </li>
                     {% endfor %}
                 </ol>
@@ -112,13 +93,14 @@
             </ol>
         </div>
 
-        <form class="feedback-comment-form"
+        <form class="feedback-comment-form" enctype="multipart/form-data"
               method="POST"
               action="{{ url_for('feedback_bp.add_feedback_comment_route', feedback_id=feedback.feedback_id) }}">
             <label>
                 <span>Add Comment</span>
                 <textarea name="commentText" required></textarea>
             </label>
+            {{ attachments.picker() }}
             <button type="submit" class="feedback-submit-btn">Reply to Support</button>
         </form>
 

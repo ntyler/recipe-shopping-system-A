@@ -52,6 +52,7 @@ PushShoppingList/user_data/
 PushShoppingList/admin_support_audit.json
 PushShoppingList/device_status_events.json
 PushShoppingList/feedback.json
+PushShoppingList/private/feedback/
 PushShoppingList/openai_model_list_cache.json
 PushShoppingList/openai_model_overrides.json
 PushShoppingList/openai_model_recommendation_cache.json

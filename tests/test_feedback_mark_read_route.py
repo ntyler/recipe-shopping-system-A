@@ -1,4 +1,7 @@
 import json
+
+from PIL import Image
+from PyPDF2 import PdfWriter
 from io import BytesIO
 
 from PushShoppingList.app import create_app
@@ -191,14 +194,23 @@ def test_feedback_submit_labels_attachments_for_ticket_display(monkeypatch, tmp_
     with app.test_client() as client:
         sign_in(client, "user-1")
 
+        image = BytesIO()
+        Image.new("RGB", (4, 4), "green").save(image, "PNG")
+        image.seek(0)
+        pdf = BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(72, 72)
+        writer.write(pdf)
+        pdf.seek(0)
+
         response = client.post(
             "/feedback/submit",
             data={
                 "feedback_type": "Bug Report",
                 "subject": "Upload labels",
                 "description": "Files should be visible in the ticket.",
-                "screenshot": (BytesIO(b"fake image"), "screen.png"),
-                "attachment": (BytesIO(b"fake pdf"), "details.pdf"),
+                "screenshot": (image, "screen.png"),
+                "attachment": (pdf, "details.pdf"),
             },
             content_type="multipart/form-data",
         )

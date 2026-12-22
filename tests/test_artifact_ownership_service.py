@@ -361,6 +361,10 @@ def test_feedback_attachment_uses_exact_user_owner_without_delete_authority(
     attachment = feedback_root / "RSL-1001" / "evidence.txt"
     attachment.parent.mkdir(parents=True)
     attachment.write_text("evidence", encoding="utf-8")
+    private = package / "private" / "feedback" / "RSL-1001"
+    private.mkdir(parents=True)
+    (private / "follow-up.txt").write_text("additional details", encoding="utf-8")
+    (private / "reply.txt").write_text("support response", encoding="utf-8")
     monkeypatch.setattr(ownership, "PACKAGE_DIR", package)
     monkeypatch.setattr(ownership, "FEEDBACK_UPLOAD_DIR", feedback_root)
     feedback_json = write_json(
@@ -371,6 +375,10 @@ def test_feedback_attachment_uses_exact_user_owner_without_delete_authority(
                     "user": {"user_id": "user-exact"},
                     "attachments": [
                         {"path": "uploads/feedback/RSL-1001/evidence.txt"}
+                    ],
+                    "comments": [
+                        {"authorType": "user", "attachments": [{"path": "RSL-1001/follow-up.txt"}]},
+                        {"authorType": "support", "attachments": [{"path": "RSL-1001/reply.txt"}]},
                     ],
                 }
             ]
@@ -387,10 +395,12 @@ def test_feedback_attachment_uses_exact_user_owner_without_delete_authority(
 
     preview = ownership.preview_artifact_ownership([feedback_source])
 
-    assert len(preview.candidates) == 1
-    assert preview.candidates[0].workspace_id == "user-exact"
-    assert preview.candidates[0].artifact_kind == "attachment"
-    assert preview.candidates[0].exclusive_owner is False
+    assert len(preview.candidates) == 3
+    assert sorted(item.workspace_id for item in preview.candidates) == [
+        ownership.GLOBAL_WORKSPACE_ID, "user-exact", "user-exact"
+    ]
+    assert all(item.artifact_kind == "attachment" and not item.exclusive_owner for item in preview.candidates)
+    assert all(item.state == "ready" for item in preview.candidates)
 
 
 def test_unverified_r2_key_is_registered_metadata_only_and_apply_gate_is_exact(tmp_path):

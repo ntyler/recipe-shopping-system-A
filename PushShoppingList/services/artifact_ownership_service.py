@@ -30,7 +30,7 @@ REPO_DIR = PACKAGE_DIR.parent
 LEGACY_EXTRACTOR_DIR = PACKAGE_DIR / "services" / "recipe-extractor"
 PANTRY_GENERATED_DIR = PACKAGE_DIR / "static" / "generated" / "pantry_items"
 RECIPE_DETAIL_GENERATED_DIR = PACKAGE_DIR / "static" / "generated" / "recipe_steps"
-FEEDBACK_UPLOAD_DIR = PACKAGE_DIR / "static" / "uploads" / "feedback"
+FEEDBACK_UPLOAD_DIR = Path(os.getenv("SHOPPING_APP_FEEDBACK_UPLOAD_DIR", PACKAGE_DIR / "private" / "feedback"))
 SHARED_PDF_DIR = LEGACY_EXTRACTOR_DIR / "data" / "pdf"
 APPROVED_GLOBAL_GENERATED_ROOTS = (
     PANTRY_GENERATED_DIR,
@@ -738,30 +738,28 @@ def preview_artifact_ownership(sources: Iterable[ArtifactDocumentSource]):
                     if user_id and "\x00" not in user_id
                     else (GLOBAL_WORKSPACE_ID, GLOBAL_WORKSPACE_TYPE, GLOBAL_SUBJECT_ID)
                 )
-                references.extend(
-                    _references_for_document(
-                        {"attachments": record.get("attachments", [])},
-                        workspace_id=owner[0],
-                        workspace_type=owner[1],
-                        subject_id=owner[2],
-                        workspace_root=PACKAGE_DIR,
-                        source_sha256=digest,
-                        extra_roots=(FEEDBACK_UPLOAD_DIR,),
-                        force_nonexclusive=True,
+                # Replies follow the same ownership rules as the original attachments.
+                support = (GLOBAL_WORKSPACE_ID, GLOBAL_WORKSPACE_TYPE, GLOBAL_SUBJECT_ID)
+                groups = [(owner, record.get("attachments")), (support, record.get("admin_attachments"))]
+                for comment in record.get("comments") or []:
+                    if isinstance(comment, Mapping):
+                        sender = support if comment.get("authorType") == "support" else owner
+                        groups.append((sender, comment.get("attachments")))
+                for identity, attachments in groups:
+                    if not attachments:
+                        continue
+                    references.extend(
+                        _references_for_document(
+                            {"attachments": attachments},
+                            workspace_id=identity[0],
+                            workspace_type=identity[1],
+                            subject_id=identity[2],
+                            workspace_root=PACKAGE_DIR,
+                            source_sha256=digest,
+                            extra_roots=(FEEDBACK_UPLOAD_DIR, PACKAGE_DIR / "static", PACKAGE_DIR / "private" / "feedback"),
+                            force_nonexclusive=True,
+                        )
                     )
-                )
-                references.extend(
-                    _references_for_document(
-                        {"admin_attachments": record.get("admin_attachments", [])},
-                        workspace_id=GLOBAL_WORKSPACE_ID,
-                        workspace_type=GLOBAL_WORKSPACE_TYPE,
-                        subject_id=GLOBAL_SUBJECT_ID,
-                        workspace_root=PACKAGE_DIR,
-                        source_sha256=digest,
-                        extra_roots=(FEEDBACK_UPLOAD_DIR,),
-                        force_nonexclusive=True,
-                    )
-                )
         else:
             references.extend(
                 _references_for_document(

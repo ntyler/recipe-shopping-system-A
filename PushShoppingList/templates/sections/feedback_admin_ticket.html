@@ -1,3 +1,4 @@
+{% import "includes/feedback_attachments.html" as attachments %}
 {% set feedback_body_id = "admin-feedback-body-" ~ feedback.feedback_id %}
 <article id="admin-feedback-{{ feedback.feedback_id }}"
          class="feedback-ticket feedback-admin-ticket"
@@ -38,6 +39,7 @@
         </div>
 
         <div class="feedback-ticket-description">{{ feedback.description }}</div>
+        {{ attachments.collection(feedback.user_attachments, feedback.feedback_id) }}
 
         {% if feedback.admin_notes %}
             <div class="feedback-admin-update">
@@ -54,29 +56,7 @@
             </div>
         {% endif %}
 
-        {% if feedback.user_attachments or feedback.support_attachments %}
-            <section class="feedback-attachments" aria-label="Ticket attachments">
-                <strong>Attachments</strong>
-                <ul class="feedback-attachment-list">
-                    {% for attachment in feedback.user_attachments %}
-                        <li>
-                            <span>{{ attachment.display_label }}</span>
-                            <a href="{{ url_for('static', filename=attachment.path) }}" target="_blank" rel="noopener noreferrer">
-                                {{ attachment.original_name }}
-                            </a>
-                        </li>
-                    {% endfor %}
-                    {% for attachment in feedback.support_attachments %}
-                        <li>
-                            <span>{{ attachment.display_label }}</span>
-                            <a href="{{ url_for('static', filename=attachment.path) }}" target="_blank" rel="noopener noreferrer">
-                                {{ attachment.original_name }}
-                            </a>
-                        </li>
-                    {% endfor %}
-                </ul>
-            </section>
-        {% endif %}
+        {{ attachments.collection(feedback.support_attachments, feedback.feedback_id, "Support attachments") }}
 
         {% if feedback.comments %}
             <section class="feedback-comments" aria-label="Ticket comments">
@@ -89,6 +69,7 @@
                                 <small>{{ comment.display_created_at }} by {{ comment.display_author }}</small>
                             </div>
                             <p>{{ comment.commentText }}</p>
+                            {{ attachments.collection(comment.attachments, feedback.feedback_id) }}
                         </li>
                     {% endfor %}
                 </ol>
@@ -142,23 +123,7 @@
                 <span>Support Comment</span>
                 <textarea name="support_comment"></textarea>
             </label>
-            <label>
-                <span>Support Attachment</span>
-                <input type="file"
-                       name="admin_attachment"
-                       accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,text/markdown,text/csv,.doc,.docx,.xls,.xlsx">
-            </label>
-
-            {% if feedback.admin_attachments %}
-                <div class="feedback-attachment-list">
-                    {% for attachment in feedback.admin_attachments %}
-                        <a href="{{ url_for('static', filename=attachment.path) }}" target="_blank" rel="noopener noreferrer">
-                            {{ attachment.original_name }}
-                        </a>
-                    {% endfor %}
-                </div>
-            {% endif %}
-
+            {{ attachments.picker("admin_attachment") }}
             <button type="submit" class="feedback-submit-btn">Update Feedback</button>
         </form>
     </div>

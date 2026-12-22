@@ -1,0 +1,88 @@
+{% from "includes/app_shell_macros.html" import svg_icon %}
+
+{% macro picker(field="attachment") %}
+<div class="feedback-files feedback-form-wide" data-file-picker role="group" aria-label="Attachments">
+    <div class="feedback-files-heading">
+        <span class="feedback-form-attachments-heading">Attachments <span>(optional)</span></span>
+        <span data-count role="status" aria-live="polite"></span>
+    </div>
+    <input type="file" name="{{ field }}" multiple aria-label="Choose attachments"
+           accept=".png,.jpg,.jpeg,.webp,.gif,.heic,.heif,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.md">
+    <div class="feedback-drop" hidden>
+        <button class="feedback-browse" type="button" data-browse>
+            {{ svg_icon("cloud-upload") }}
+            <span><span class="feedback-desktop">Drop files here or </span><strong data-choose>Browse files</strong></span>
+            <span class="feedback-desktop feedback-paste">You can also paste screenshots</span>
+        </button>
+        <div class="feedback-mobile">
+            <input type="file" accept="image/*" multiple data-photos hidden>
+            <input type="file" accept="image/*" capture="environment" data-camera hidden>
+            <button type="button" data-pick="photos">{{ svg_icon("image-copy") }} Photos</button>
+            <button type="button" data-pick="camera">{{ svg_icon("camera") }} Camera</button>
+        </div>
+    </div>
+    <div class="feedback-file-hints">
+        <span>Images, PDF, Word, Excel, CSV and text</span>
+        <span>10 files · 10 MB each · 50 MB total</span>
+    </div>
+    <div class="feedback-file-error" role="alert"></div>
+    <div class="feedback-file-list" data-files></div>
+    <button type="button" data-clear hidden>Clear all</button>
+    <div class="feedback-progress" role="status" hidden>
+        <progress max="100" aria-label="Upload progress"></progress>
+        <span></span>
+    </div>
+</div>
+{% endmacro %}
+
+{% macro file_card(file=none, ticket=none) %}
+{% if file %}
+    {% set url = url_for('feedback_bp.download_attachment', feedback_id=ticket, attachment_id=file.attachment_id) %}
+{% endif %}
+<div class="feedback-file">
+    {% if not file or file.is_image %}
+    <button type="button" class="feedback-thumbnail" {% if file %}aria-label="Enlarge {{ file.original_name }}" data-full="{{ url }}?preview=full"{% else %}hidden{% endif %}>
+        <img {% if file %}src="{{ url }}?preview=thumb" loading="lazy"{% endif %} alt="">
+    </button>
+    {% endif %}
+    <span class="feedback-file-icon" aria-hidden="true" {% if file and file.is_image %}hidden{% endif %}>
+        {{ svg_icon("document") }}<span>{{ file.extension if file }}</span>
+    </span>
+    <span class="feedback-file-meta">
+        <b title="{{ file.original_name if file }}">{{ file.original_name if file }}</b>
+        <small>{% if file %}{{ file.size | filesizeformat(true) if file.size else file.display_label }}{% endif %}</small>
+    </span>
+    {% if file %}
+    <a href="{{ url }}" download aria-label="Download {{ file.original_name }}" title="Download {{ file.original_name }}">{{ svg_icon("download") }}</a>
+    {% else %}
+    <button type="button" data-remove>{{ svg_icon("x") }}</button>
+    {% endif %}
+</div>
+{% endmacro %}
+
+{% macro collection(files, ticket, label="Attachments") %}
+{% if files %}
+<section class="feedback-files feedback-saved" aria-label="{{ label }}">
+    <strong>{{ label }} ({{ files | length }})</strong>
+    <div class="feedback-file-list">
+        {% for file in files %}{{ file_card(file, ticket) }}{% endfor %}
+    </div>
+</section>
+{% endif %}
+{% endmacro %}
+
+{% macro viewer(formats) %}
+<template id="feedbackFileCard" data-formats='{{ formats | default({}) | tojson }}'>{{ file_card() }}</template>
+<dialog id="feedbackImageViewer" aria-label="Attachment preview">
+    <header>
+        <strong></strong>
+        <button type="button" aria-label="Close preview" data-close autofocus>{{ svg_icon("x") }}</button>
+    </header>
+    <img alt="">
+    <footer>
+        <button type="button" data-step="-1" aria-label="Previous image">{{ svg_icon("chevron-right") }}</button>
+        <span aria-live="polite"></span>
+        <button type="button" data-step="1" aria-label="Next image">{{ svg_icon("chevron-right") }}</button>
+    </footer>
+</dialog>
+{% endmacro %}

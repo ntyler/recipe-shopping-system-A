@@ -1066,6 +1066,8 @@ def shell_context(active_public_user=None):
         "pantry_js_version": static_asset_version("js/pantry-workspace.js"),
         "settings_css_version": static_asset_version("css/settings-workspace.css"),
         "settings_js_version": static_asset_version("js/settings-workspace.js"),
+        "feedback_js_version": static_asset_version("js/feedback-attachments.js"),
+        "feedback_css_version": static_asset_version("css/feedback-attachments.css"),
         "home_address_css_version": static_asset_version("css/home-address.css"),
         "home_address_js_version": static_asset_version("js/home-address.js"),
         "home_recent_imports": home_recent_imports,

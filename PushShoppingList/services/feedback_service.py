@@ -4,10 +4,11 @@ import re
 import uuid
 import asyncio
 from datetime import datetime
+from functools import wraps
 from pathlib import Path
+from threading import RLock
 
-from werkzeug.utils import secure_filename
-
+from PushShoppingList.services import feedback_attachments as uploads
 from PushShoppingList.services.user_account_service import SUPPORT_EMAIL
 from PushShoppingList.services.user_account_service import get_public_support_identity
 from PushShoppingList.services.user_account_service import is_admin_user
@@ -16,7 +17,7 @@ from PushShoppingList.services import durable_document_runtime_service as durabl
 
 PACKAGE_DIR = Path(__file__).resolve().parent.parent
 FEEDBACK_FILE = Path(os.getenv("SHOPPING_APP_FEEDBACK_FILE", PACKAGE_DIR / "feedback.json"))
-FEEDBACK_UPLOAD_DIR = Path(os.getenv("SHOPPING_APP_FEEDBACK_UPLOAD_DIR", PACKAGE_DIR / "static" / "uploads" / "feedback"))
+FEEDBACK_UPLOAD_DIR = Path(os.getenv("SHOPPING_APP_FEEDBACK_UPLOAD_DIR", uploads.DEFAULT_ROOT))
 FEEDBACK_TYPES = [
     "Bug Report",
     "Feature Request",
@@ -56,21 +57,17 @@ TIMELINE_EVENTS = [
     "Resolved",
     "Reopened",
 ]
-ALLOWED_FEEDBACK_FILE_EXTENSIONS = {
-    "png",
-    "jpg",
-    "jpeg",
-    "webp",
-    "gif",
-    "pdf",
-    "txt",
-    "md",
-    "csv",
-    "doc",
-    "docx",
-    "xls",
-    "xlsx",
-}
+# Feedback is one shared document. Serialize read/modify/write operations across
+# Waitress workers so simultaneous submissions cannot claim the same ticket.
+_write_lock = RLock()
+
+
+def serialize_update(fn):
+    @wraps(fn)
+    def update(*args, **kwargs):
+        with _write_lock:
+            return fn(*args, **kwargs)
+    return update
 
 
 def now_iso():
@@ -172,9 +169,10 @@ def normalize_attachments(attachments):
         if not stored_path:
             continue
         normalized.append({
-            "attachment_id": str(attachment.get("attachment_id") or uuid.uuid4().hex),
+            "attachment_id": str(attachment.get("attachment_id") or uuid.uuid5(uuid.NAMESPACE_URL, stored_path).hex),
             "original_name": str(attachment.get("original_name") or "Attachment").strip(),
             "path": stored_path,
+            "size": attachment.get("size") if isinstance(attachment.get("size"), int) else None,
             "uploaded_at": str(attachment.get("uploaded_at") or now_iso()),
             "uploaded_by": str(attachment.get("uploaded_by") or "").strip(),
             "attachment_type": clean_attachment_type(
@@ -262,6 +260,7 @@ def normalize_comments(comments):
         normalized.append({
             "commentId": str(comment.get("commentId") or comment.get("comment_id") or uuid.uuid4().hex),
             "commentText": comment_text,
+            "attachments": normalize_attachments(comment.get("attachments")),
             "authorUid": str(comment.get("authorUid") or comment.get("author_uid") or "").strip(),
             "authorEmail": author_email,
             "authorPrivateEmail": author_private_email,
@@ -308,6 +307,7 @@ def feedback_dashboard_for_user(user):
     return {
         "is_admin": is_admin,
         "feedback_types": list(FEEDBACK_TYPES),
+        "attachment_formats": uploads.MIME_TYPES,
         "feedback_statuses": list(FEEDBACK_STATUSES),
         "feedback_priorities": list(FEEDBACK_PRIORITIES),
         "my_feedback": sorted(my_feedback, key=lambda item: item["sort_updated_at"], reverse=True),
@@ -331,6 +331,7 @@ def feedback_view(item, current_user=None, include_user=False):
     comments = [
         {
             **comment,
+            "attachments": display_attachments(comment.get("attachments"), support=comment.get("authorType") == "support"),
             "display_created_at": format_display_datetime(comment.get("createdAt")),
             "display_author": comment_author_for_view(comment, include_private=include_user and viewer_is_admin),
             "author_type_label": "Support Team" if comment.get("authorType") == "support" else "You",
@@ -385,6 +386,8 @@ def display_attachments(attachments, support=False):
     return [
         {
             **attachment,
+            "is_image": Path(attachment["path"]).suffix[1:].lower() in uploads.IMAGE_FORMATS,
+            "extension": Path(attachment["path"]).suffix[1:].upper(),
             "display_label": attachment_display_label(attachment, index, support=support),
         }
         for index, attachment in enumerate(attachments if isinstance(attachments, list) else [])
@@ -460,6 +463,7 @@ def user_notifications_for_feedback(item, current_user):
     ]
 
 
+@serialize_update
 def create_feedback(user, form, files):
     if not user:
         return {"ok": False, "errors": ["Sign in before submitting feedback so updates can be tracked to your account."]}
@@ -482,26 +486,6 @@ def create_feedback(user, form, files):
     payload = load_feedback_payload()
     timestamp = now_iso()
     feedback_id = next_feedback_id(payload)
-    screenshot_result = save_feedback_uploads(
-        files.getlist("screenshot"),
-        feedback_id,
-        "user",
-        attachment_type="screenshot",
-    )
-    attachment_result = save_feedback_uploads(
-        files.getlist("attachment"),
-        feedback_id,
-        "user",
-        attachment_type="file",
-    )
-    upload_errors = [
-        *screenshot_result.get("errors", []),
-        *attachment_result.get("errors", []),
-    ]
-
-    if upload_errors:
-        return {"ok": False, "errors": upload_errors or ["Attachment upload failed."]}
-
     record = {
         "feedback_id": feedback_id,
         "user": {
@@ -514,10 +498,7 @@ def create_feedback(user, form, files):
         "feedback_type": feedback_type,
         "subject": subject,
         "description": description,
-        "attachments": [
-            *screenshot_result.get("attachments", []),
-            *attachment_result.get("attachments", []),
-        ],
+        "attachments": [],
         "status": "Submitted",
         "priority": "Normal",
         "admin_notes": "",
@@ -538,10 +519,13 @@ def create_feedback(user, form, files):
         "comments": [],
     }
     payload["feedback"].append(record)
-    save_feedback_payload(payload)
+    result = save_with_attachments(payload, record, files, "user", record["attachments"])
+    if not result["ok"]:
+        return result
     return {"ok": True, "feedback": feedback_view(record, user), "feedback_id": feedback_id}
 
 
+@serialize_update
 def update_feedback_as_admin(admin_user, feedback_id, form, files):
     if not is_feedback_admin(admin_user):
         return {"ok": False, "errors": ["Only the feedback administrator can update feedback."]}
@@ -567,21 +551,12 @@ def update_feedback_as_admin(admin_user, feedback_id, form, files):
     priority_changed = new_priority != old_priority
     notes_changed = admin_notes != item.get("admin_notes", "")
     resolution_changed = resolution_notes != item.get("resolution_notes", "")
-    attachment_result = save_feedback_uploads(
-        files.getlist("admin_attachment"),
-        item["feedback_id"],
-        "admin",
-        attachment_type="support",
-    )
-
-    if not attachment_result.get("ok"):
-        return {"ok": False, "errors": attachment_result.get("errors", ["Attachment upload failed."])}
-
+    events = []
     item["status"] = new_status
     item["priority"] = new_priority
     item["admin_notes"] = admin_notes
     item["resolution_notes"] = resolution_notes
-    item["admin_attachments"].extend(attachment_result.get("attachments", []))
+    destination = item["admin_attachments"]
     timestamp = now_iso()
 
     if status_changed:
@@ -591,10 +566,10 @@ def update_feedback_as_admin(admin_user, feedback_id, form, files):
             f"Your ticket {display_feedback_id(item['feedback_id'])} was updated: Status changed to {new_status}.",
             timestamp,
         )
-        queue_support_notification(item, "status_changed")
+        events.append("status_changed")
 
         if new_status == "Resolved":
-            queue_support_notification(item, "ticket_resolved")
+            events.append("ticket_resolved")
 
     if notes_changed and admin_notes:
         append_timeline_event(item, "Support Update Added", admin_user, "support", timestamp=timestamp, status=new_status)
@@ -603,7 +578,7 @@ def update_feedback_as_admin(admin_user, feedback_id, form, files):
             f"Support added an update to {display_feedback_id(item['feedback_id'])}.",
             timestamp,
         )
-        queue_support_notification(item, "support_update_added")
+        events.append("support_update_added")
 
     if resolution_changed and resolution_notes:
         append_timeline_event(item, "Resolution Notes Added", admin_user, "support", timestamp=timestamp, status=new_status)
@@ -612,29 +587,34 @@ def update_feedback_as_admin(admin_user, feedback_id, form, files):
             f"Resolution notes were added to {display_feedback_id(item['feedback_id'])}.",
             timestamp,
         )
-        queue_support_notification(item, "resolution_notes_added")
+        events.append("resolution_notes_added")
 
     if support_comment:
-        append_feedback_comment(item, admin_user, support_comment, "support", timestamp=timestamp)
+        comment = append_feedback_comment(item, admin_user, support_comment, "support", timestamp=timestamp)
+        destination = comment["attachments"]
         append_timeline_event(item, "Support Update Added", admin_user, "support", timestamp=timestamp, status=new_status)
         append_user_notification(
             item,
             f"Support replied to {display_feedback_id(item['feedback_id'])}.",
             timestamp,
         )
-        queue_support_notification(item, "support_update_added")
+        events.append("support_update_added")
 
     if (
         notes_changed
         or resolution_changed
-        or attachment_result.get("attachments")
+        or any(upload.filename for _, upload in files.items(multi=True))
         or status_changed
         or priority_changed
         or support_comment
     ):
         item["updated_at"] = timestamp
 
-    save_feedback_payload(payload)
+    result = save_with_attachments(payload, item, files, "admin", destination)
+    if not result["ok"]:
+        return result
+    for event in events:
+        queue_support_notification(item, event)
     return {"ok": True, "feedback": feedback_view(item, admin_user, include_user=True)}
 
 
@@ -681,6 +661,7 @@ def append_feedback_comment(item, actor_user, comment_text, author_type, timesta
     )
     comment = {
         "commentId": uuid.uuid4().hex,
+        "attachments": [],
         "commentText": str(comment_text or "").strip(),
         "authorUid": str((actor_user or {}).get("user_id") or "").strip(),
         "authorEmail": author_private_email,
@@ -709,7 +690,8 @@ def queue_support_notification(ticket, event_type):
         loop.create_task(send_support_notification(ticket, event_type))
 
 
-def add_feedback_comment(user, feedback_id, comment_text):
+@serialize_update
+def add_feedback_comment(user, feedback_id, comment_text, files=None):
     if not user:
         return {"ok": False, "errors": ["Sign in before replying to support."]}
 
@@ -732,7 +714,7 @@ def add_feedback_comment(user, feedback_id, comment_text):
 
     timestamp = now_iso()
     author_type = "support" if user_is_admin and owner_id != user_id else "user"
-    append_feedback_comment(item, user, comment_text, author_type, timestamp=timestamp)
+    comment = append_feedback_comment(item, user, comment_text, author_type, timestamp=timestamp)
     append_timeline_event(
         item,
         "Support Update Added" if author_type == "support" else "User Comment Added",
@@ -748,13 +730,18 @@ def add_feedback_comment(user, feedback_id, comment_text):
             f"Support replied to {display_feedback_id(item['feedback_id'])}.",
             timestamp,
         )
-        queue_support_notification(item, "support_update_added")
 
     item["updated_at"] = timestamp
-    save_feedback_payload(payload)
+    actor = "admin" if author_type == "support" else "user"
+    result = save_with_attachments(payload, item, files, actor, comment["attachments"])
+    if not result["ok"]:
+        return result
+    if author_type == "support":
+        queue_support_notification(item, "support_update_added")
     return {"ok": True, "feedback": feedback_view(item, user, include_user=user_is_admin)}
 
 
+@serialize_update
 def reopen_feedback_ticket(user, feedback_id):
     if not user:
         return {"ok": False, "errors": ["Sign in before reopening a ticket."]}
@@ -796,6 +783,7 @@ def has_support_activity(item):
     )
 
 
+@serialize_update
 def mark_feedback_notifications_read(user, feedback_id):
     if not user:
         return {"ok": False, "errors": ["Sign in before marking feedback updates read."]}
@@ -816,40 +804,31 @@ def mark_feedback_notifications_read(user, feedback_id):
     return {"ok": True}
 
 
-def save_feedback_uploads(uploads, feedback_id, actor, attachment_type=""):
-    attachments = []
-    errors = []
-    attachment_type = clean_attachment_type(attachment_type)
+def save_with_attachments(payload, ticket, files, actor, destination):
+    return uploads.save_batch(
+        FEEDBACK_UPLOAD_DIR, secure_feedback_id(ticket["feedback_id"]), files, actor,
+        ticket["updated_at"], destination, lambda: save_feedback_payload(payload),
+    )
 
-    for upload in uploads:
-        if not upload or not getattr(upload, "filename", ""):
-            continue
 
-        filename = secure_filename(upload.filename or "")
-        extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-
-        if extension not in ALLOWED_FEEDBACK_FILE_EXTENSIONS:
-            errors.append(f"{filename or 'Attachment'} is not an allowed file type.")
-            continue
-
-        feedback_slug = secure_feedback_id(feedback_id)
-        target_dir = FEEDBACK_UPLOAD_DIR / feedback_slug
-        target_dir.mkdir(parents=True, exist_ok=True)
-        stored_name = f"{uuid.uuid4().hex[:12]}_{filename}"
-        upload.save(target_dir / stored_name)
-        attachments.append({
-            "attachment_id": uuid.uuid4().hex,
-            "original_name": filename,
-            "path": f"uploads/feedback/{feedback_slug}/{stored_name}",
-            "uploaded_at": now_iso(),
-            "uploaded_by": actor,
-            "attachment_type": attachment_type,
-        })
-
-    if errors:
-        return {"ok": False, "errors": errors}
-
-    return {"ok": True, "attachments": attachments}
+def get_feedback_attachment(user, feedback_id, attachment_id):
+    user_id = (user or {}).get("user_id")
+    if not user_id:
+        return None
+    item = find_feedback_in_payload(load_feedback_payload(), feedback_id)
+    if not item or (item["user"]["user_id"] != user_id and not is_feedback_admin(user)):
+        return None
+    groups = [item["attachments"], item["admin_attachments"]]
+    groups.extend(comment["attachments"] for comment in item["comments"])
+    for group in groups:
+        for attachment in group:
+            if attachment["attachment_id"] == attachment_id:
+                path = uploads.attachment_path(
+                    FEEDBACK_UPLOAD_DIR, secure_feedback_id(item["feedback_id"]), attachment["path"]
+                )
+                if path:
+                    return attachment, path
+    return None
 
 
 def next_feedback_id(payload):

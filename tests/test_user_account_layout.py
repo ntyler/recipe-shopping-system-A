@@ -881,8 +881,11 @@ def test_feedback_support_tickets_are_compact_collapsible_portal_rows():
     css = (ROOT / "PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
     script = (ROOT / "PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
 
-    assert "feedback-form-attachments-heading" in support_template
-    assert "Attachments" in support_template
+    attachment_template = (ROOT / "PushShoppingList/templates/includes/feedback_attachments.html").read_text(encoding="utf-8")
+    assert "feedback-form-attachments-heading" in attachment_template
+    assert "Attachments" in attachment_template
+    for template in (support_template, ticket_template, admin_ticket_template):
+        assert "attachments.picker(" in template
     assert "Collapse All Feedback" in support_template
     assert "adminFeedbackTitle" in support_template
     assert "feedback-admin-count" in support_template
@@ -896,7 +899,7 @@ def test_feedback_support_tickets_are_compact_collapsible_portal_rows():
     assert "Support Team" in ticket_template
     assert "{{ feedback.support_public_email }}" in ticket_template
     assert "feedback.user_attachments" in ticket_template
-    assert "attachment.display_label" in ticket_template
+    assert "file.display_label" in attachment_template
     assert "<strong>{{ event.event }}</strong>" in ticket_template
     assert "<strong>{{ event.event }}</strong>" in admin_ticket_template
     assert "data-feedback-ticket" in admin_ticket_template

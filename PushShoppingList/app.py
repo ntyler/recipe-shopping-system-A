@@ -365,6 +365,10 @@ def create_app(config=None):
 
         endpoint = request.endpoint or ""
         if endpoint == "static" and request.method in ("GET", "HEAD"):
+            # Legacy ticket attachments must also go through the owner-checked route.
+            filename = (request.view_args or {}).get("filename", "")
+            if os.path.normpath(filename.replace("\\", "/")).replace("\\", "/").lower().startswith("uploads/feedback/"):
+                return "", 404
             asset = public_asset_response()
             if asset is not None:
                 return asset

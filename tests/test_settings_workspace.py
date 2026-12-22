@@ -26,6 +26,8 @@ def test_notification_and_feedback_settings(rules_app, tmp_path, monkeypatch):
     monkeypatch.setattr(feedback, "FEEDBACK_FILE", tmp_path / "feedback.json")
     monkeypatch.setattr(feedback, "FEEDBACK_UPLOAD_DIR", tmp_path / "uploads")
     monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
+    monkeypatch.setattr(accounts, "SUPPORT_ADMIN_EMAILS", {"user-a@example.com"})
+    monkeypatch.setattr(feedback, "queue_support_notification", lambda *args: None)
     monkeypatch.setattr(accounts, "WEB_PUSH_PUBLIC_KEY", "AQID")
     monkeypatch.setattr(accounts, "generate_ntfy_topic", lambda: "settings-test-only")
     accounts.update_notification_settings("user-a", enabled=True)
@@ -64,5 +66,5 @@ def test_notification_and_feedback_settings(rules_app, tmp_path, monkeypatch):
     tickets = feedback.load_feedback_payload()["feedback"]
     assert len(tickets) == 2
     submitted = next(item for item in tickets if item["user"]["user_id"] == "user-b")
-    assert submitted["subject"] == "A saved draft"
+    assert submitted["subject"] == "Shopping list quantities"
     assert len(submitted["attachments"]) == 2
