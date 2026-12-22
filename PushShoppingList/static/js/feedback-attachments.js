@@ -13,16 +13,82 @@
     const extension = file => file.name.split(".").pop().toLowerCase();
     const pickers = new WeakMap();
 
-    // Compare contents only when sizes match. Two screenshots can have the same name.
-    async function duplicate(files, file) {
-        const matches = files.filter(other => other.size === file.size);
-        if (!matches.length) return false;
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        for (const other of matches) {
-            const existing = new Uint8Array(await other.arrayBuffer());
-            if (bytes.every((value, i) => value === existing[i])) return true;
+    const readDelays = [0, 150, 450];
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const checking = item => ["reading", "validating"].includes(item.state);
+    const blocked = item => ["unreadable", "empty", "invalid"].includes(item.state);
+
+    function reportedSize(file) {
+        try {
+            return file.size;
+        } catch {
+            return null;
         }
-        return false;
+    }
+
+    function diagnose(item, stage, attempt, bytes, category) {
+        if (!template.hasAttribute("data-debug")) return;
+        // Never print a File, filename, path, contents or raw browser error.
+        const type = item.source.type;
+        console.debug("Feedback attachment", {
+            method: item.method, stage, attempt, reportedBytes: item.reported,
+            readBytes: bytes, mime: formats[item.ext]?.includes(type) ? type : "other",
+            category
+        });
+    }
+
+    // A stalled provider must not hold up the entire picker after removal.
+    async function readOnce(item) {
+        let timer;
+        try {
+            const stop = new Promise((resolve, reject) => {
+                item.cancel = () => reject(new DOMException("", "AbortError"));
+                timer = setTimeout(() => reject(new DOMException("", "TimeoutError")), 15000);
+            });
+            return await Promise.race([item.source.arrayBuffer(), stop]);
+        } finally {
+            clearTimeout(timer);
+            item.cancel = null;
+        }
+    }
+
+    async function readFile(item, active) {
+        let onlyEmpty = true;
+        for (const [index, delay] of readDelays.entries()) {
+            if (delay) await wait(delay);
+            if (!active()) return null;
+            try {
+                const data = await readOnce(item);
+                if (!active()) return null;
+                const size = data.byteLength;
+                if (!item.reported) item.reported = reportedSize(item.source);
+                diagnose(item, "read", index + 1, size, size ? "read" : "zero");
+                // The initial size can be unavailable. Never accept a partial read.
+                if (size && (!item.reported || size === item.reported)) return data;
+                if (item.reported !== 0 || size) onlyEmpty = false;
+            } catch (error) {
+                if (!active()) return null;
+                onlyEmpty = false;
+                const category = ["NotReadableError", "NotFoundError", "AbortError", "TimeoutError",
+                    "SecurityError", "NotAllowedError"].includes(error.name) ? error.name : "ReadError";
+                diagnose(item, "read", index + 1, null, category);
+                if (["SecurityError", "NotAllowedError"].includes(category)) break;
+            }
+        }
+        return onlyEmpty ? "empty" : "unreadable";
+    }
+
+    // Compare against verified snapshots, never the original disk handles.
+    async function duplicate(ready, data) {
+        const bytes = new Uint8Array(data);
+        for (const other of ready) {
+            if (other.file.size !== bytes.length) continue;
+            const existing = new Uint8Array(await other.file.arrayBuffer());
+            let i = 0;
+            while (i < bytes.length && bytes[i] === existing[i]) i++;
+            if (i === bytes.length) return other;
+        }
+        return null;
     }
 
     function setup(box) {
@@ -34,89 +100,165 @@
         const clear = box.querySelector("[data-clear]");
         const browse = box.querySelector("[data-browse]");
         const error = box.querySelector(".feedback-file-error");
+        const guide = box.querySelector(".feedback-file-guide");
         const progress = box.querySelector(".feedback-progress");
         const submit = form.querySelector('[type="submit"]');
-        const files = [];
+        const items = new Set();
+        const ready = () => Array.from(items).filter(item => item.file);
+        const total = files => files.reduce((sum, item) => sum + item.file.size, 0);
         let pending = Promise.resolve();
         let busy = false;
-        const total = () => files.reduce((sum, file) => sum + file.size, 0);
         input.hidden = true;
         drop.hidden = false;
 
         function sync() {
+            const files = ready();
             const count = box.querySelector("[data-count]");
-            count.textContent = files.length + " of 10 · " + formatSize(total());
-            clear.hidden = !files.length;
-            box.querySelector("[data-choose]").textContent = files.length ? "Add more files" : "Browse files";
+            count.textContent = files.length + " of 10 · " + formatSize(total(files));
+            clear.hidden = !items.size;
+            box.querySelector("[data-choose]").textContent = items.size ? "Add more files" : "Browse files";
+            const processing = Array.from(items).some(checking);
+            const failed = Array.from(items).some(blocked);
+            guide.textContent = processing ? "Checking attachments…" : failed
+                ? "Resolve or remove the highlighted files before submitting." : "";
+            guide.hidden = !guide.textContent;
+            submit.disabled = busy || processing || failed;
         }
-        function remove(card) {
-            const position = Array.from(list.children).indexOf(card);
-            const url = card.querySelector("img").getAttribute("src");
-            if (url) URL.revokeObjectURL(url);
-            card.remove();
-            files.splice(position, 1);
+
+        function state(item, value, message, retryable = false) {
+            item.state = item.card.dataset.state = value;
+            item.card.querySelector("small").textContent = message;
+            const actions = item.card.querySelector(".feedback-file-actions");
+            actions.hidden = !blocked(item);
+            actions.querySelector("[data-retry]").hidden = value === "invalid" && !retryable;
+            const remove = item.card.querySelector("[data-remove]");
+            const label = (value === "duplicate" ? "Dismiss " : "Remove ") + item.source.name;
+            remove.setAttribute("aria-label", label);
+            remove.title = label;
             sync();
-            error.textContent = "";
         }
+
+        function discard(item) {
+            items.delete(item);
+            item.cancel?.();
+            if (item.url) URL.revokeObjectURL(item.url);
+            item.card.remove();
+            for (const other of items) {
+                if (other.match === item) discard(other);
+            }
+        }
+
         function clearAll() {
-            Array.from(list.children).forEach(remove);
+            items.forEach(discard);
+            box.querySelectorAll('input[type="file"]').forEach(field => { field.value = ""; });
+            error.textContent = "";
+            sync();
             browse.focus({preventScroll: true});
         }
-        function append(file) {
-            const card = template.content.firstElementChild.cloneNode(true);
-            const ext = extension(file);
-            const thumbnail = card.querySelector(".feedback-thumbnail");
-            const icon = card.querySelector(".feedback-file-icon");
-            const name = card.querySelector("b");
-            icon.querySelector("span").textContent = ext.toUpperCase();
-            name.textContent = name.title = file.name;
-            card.querySelector("small").textContent = formatSize(file.size);
-            if (imageType.test(ext)) {
-                const image = thumbnail.querySelector("img");
-                thumbnail.setAttribute("aria-label", "Enlarge " + file.name);
-                image.src = URL.createObjectURL(file);
+
+        function accept(item, data) {
+            const {name, type, lastModified} = item.source;
+            // Preview and upload the exact bytes we checked, even if the input is
+            // reused or a cloud-backed original becomes unavailable later.
+            item.file = new File([data], name, {type, lastModified});
+            item.source = item.file;
+            if (imageType.test(item.ext)) {
+                const thumbnail = item.card.querySelector(".feedback-thumbnail");
+                thumbnail.setAttribute("aria-label", "Enlarge " + name);
+                item.url = URL.createObjectURL(item.file);
+                thumbnail.querySelector("img").src = item.url;
                 thumbnail.hidden = false;
-                icon.hidden = true;
+                item.card.querySelector(".feedback-file-icon").hidden = true;
             }
-            const button = card.querySelector("[data-remove]");
-            button.setAttribute("aria-label", "Remove " + file.name);
-            button.title = "Remove " + file.name;
-            button.onclick = () => {
+            state(item, "ready", formatSize(item.file.size) + " · Ready");
+        }
+
+        async function check(item) {
+            if (!items.has(item)) return;
+            const {source, ext} = item;
+            const invalid = (message, retryable) => state(item, "invalid", message, retryable);
+            if (!source.name.includes(".") || !allowed.includes("." + ext)) {
+                return invalid("Unsupported file type. Choose a supported format.");
+            }
+            if (source.type && source.type !== "application/octet-stream" && formats[ext] && !formats[ext].includes(source.type)) {
+                return invalid("File type does not match its extension.");
+            }
+            const tooLarge = "This file exceeds the 10 MB limit.";
+            if (item.reported > 10 * MB) return invalid(tooLarge);
+            const data = await readFile(item, () => items.has(item));
+            if (!items.has(item)) return;
+            if (data === "empty") {
+                return state(item, "empty", "No data after three reads. Check the downloaded file or choose another.");
+            }
+            if (data === "unreadable") {
+                return state(item, "unreadable", "Unable to read this file. Check that it’s downloaded and try again.");
+            }
+            if (data.byteLength > 10 * MB) return invalid(tooLarge);
+            state(item, "validating", "Validating…");
+            const match = await duplicate(ready(), data);
+            if (!items.has(item)) return;
+            if (items.has(match)) {
+                item.match = match;
+                return state(item, "duplicate", "Already attached as " + match.file.name);
+            }
+            const files = ready();
+            if (files.length >= 10) return invalid("You can attach up to 10 files. Remove another file and retry.", true);
+            if (total(files) + data.byteLength > 50 * MB) return invalid("This would exceed the 50 MB combined limit. Remove another file and retry.", true);
+            accept(item, data);
+        }
+
+        function queue(item) {
+            error.textContent = "";
+            item.reported = reportedSize(item.source);
+            state(item, "reading", "Reading…");
+            // Serialize acceptance so rapid batches share limits and duplicate checks.
+            pending = pending.then(() => check(item)).catch(() => {
+                if (items.has(item)) state(item, "unreadable", "Unable to check this file. Try again or choose another.");
+            });
+        }
+
+        function add(source, method) {
+            const card = template.content.firstElementChild.cloneNode(true);
+            const item = {source, method, card, ext: extension(source)};
+            const name = card.querySelector("b");
+            name.textContent = name.title = source.name;
+            card.querySelector(".feedback-file-icon span").textContent = item.ext.slice(0, 4).toUpperCase();
+            card.querySelector("[data-remove]").onclick = () => {
                 const next = card.nextElementSibling || card.previousElementSibling;
-                remove(card);
-                (next?.querySelector("[data-remove]") || browse).focus({preventScroll: true});
+                discard(item);
+                error.textContent = "";
+                sync();
+                (next?.isConnected ? next.querySelector("[data-remove]") : browse).focus({preventScroll: true});
             };
+            const retry = card.querySelector("[data-retry]");
+            retry.setAttribute("aria-label", "Retry " + source.name);
+            retry.onclick = () => {
+                card.querySelector("[data-remove]").focus({preventScroll: true});
+                queue(item);
+            };
+            const replace = card.querySelector("[data-reselect]");
+            replace.setAttribute("aria-label", "Choose again for " + source.name);
+            replace.onclick = () => {
+                const picker = document.createElement("input");
+                picker.type = "file";
+                picker.accept = input.accept;
+                picker.onchange = () => {
+                    if (!picker.files.length || busy || !items.has(item)) return;
+                    discard(item);
+                    add(picker.files[0], "reselect");
+                    browse.focus({preventScroll: true});
+                };
+                picker.click();
+            };
+            items.add(item);
             list.append(card);
-            files.push(file);
-            sync();
+            queue(item);
         }
-        async function add(batch) {
-            const errors = [];
-            for (const file of batch) {
-                let reason;
-                try {
-                    const ext = extension(file);
-                    if (!file.size) reason = "Empty file.";
-                    else if (!file.name.includes(".") || !allowed.includes("." + ext)) reason = "Unsupported format.";
-                    else if (file.type && file.type !== "application/octet-stream" && formats[ext] && !formats[ext].includes(file.type)) {
-                        reason = "File type does not match its extension.";
-                    }
-                    else if (file.size > 10 * MB) reason = "Exceeds 10 MB.";
-                    else if (files.length >= 10) reason = "You can attach up to 10 files.";
-                    else if (total() + file.size > 50 * MB) reason = "Exceeds the 50 MB total.";
-                    else if (await duplicate(files, file)) reason = "Already attached.";
-                    else append(file);
-                } catch {
-                    reason = "Could not read this file.";
-                }
-                if (reason) errors.push(file.name + " — " + reason);
-            }
-            error.textContent = errors.join("\n");
-        }
-        function enqueue(batch) {
-            if (busy || !batch.length) return;
-            const incoming = Array.from(batch);
-            pending = pending.then(() => add(incoming));
+
+        function enqueue(batch, method) {
+            if (busy) return;
+            // FileList and drop/clipboard data stores are tied to the event.
+            for (const file of Array.from(batch)) add(file, method);
         }
         pickers.set(form, enqueue);
         clear.onclick = clearAll;
@@ -125,30 +267,33 @@
             button.onclick = () => box.querySelector("[data-" + button.dataset.pick + "]").click();
         });
         box.querySelectorAll("input").forEach(field => {
-            field.onchange = () => {
-                enqueue(field.files);
-                field.value = "";
-            };
+            // Allow choosing the same file again without clearing a fresh selection.
+            field.onclick = () => { field.value = ""; };
+            field.onchange = () => enqueue(field.files, field.hasAttribute("data-camera") ? "camera" :
+                field.hasAttribute("data-photos") ? "photos" : "browse");
         });
         for (const type of ["dragover", "dragleave", "drop"]) {
             box.addEventListener(type, event => {
                 event.preventDefault();
                 drop.classList.toggle("dragging", type === "dragover");
-                if (type === "drop") enqueue(event.dataTransfer.files);
+                if (type === "drop") enqueue(event.dataTransfer.files, "drop");
             });
         }
 
         // Keep the live form and its File objects until the server confirms the save.
-        form.addEventListener("submit", async event => {
+        form.addEventListener("submit", event => {
             event.preventDefault();
-            if (busy) return;
+            if (busy || Array.from(items).some(item => checking(item) || blocked(item))) return;
+            const files = ready();
             busy = true;
             form.setAttribute("aria-busy", "true");
             submit.disabled = true;
-            await pending;
             const data = new FormData(form);
             data.delete(input.name);
-            files.forEach(file => data.append(input.name, file));
+            files.forEach(item => {
+                state(item, "uploading", formatSize(item.file.size) + " · Uploading…");
+                data.append(input.name, item.file);
+            });
             const request = new XMLHttpRequest();
             const meter = progress.querySelector("progress");
             const status = progress.querySelector("span");
@@ -178,12 +323,26 @@
                 }
                 busy = false;
                 controls.forEach(control => { control.disabled = false; });
-                submit.disabled = false;
                 form.removeAttribute("aria-busy");
                 progress.hidden = true;
-                error.textContent = response?.errors?.join("\n") || (request.status === 413
-                    ? "Attachments exceed 50 MB combined." : "Could not save. Check your connection and try again.");
-                error.scrollIntoView({block: "nearest"});
+                const issues = response?.file_errors || {};
+                const rejected = Object.keys(issues).length > 0;
+                files.forEach((item, index) => {
+                    if (issues[index]) {
+                        item.file = null;
+                        state(item, "invalid", issues[index]);
+                    } else if (rejected) {
+                        state(item, "ready", formatSize(item.file.size) + " · Ready");
+                    } else {
+                        state(item, "failed", formatSize(item.file.size) + " · Upload failed");
+                    }
+                });
+                sync();
+                if (!rejected) {
+                    error.textContent = response?.errors?.join("\n") || (request.status === 413
+                        ? "Attachments exceed 50 MB combined." : "Could not save. Check your connection and submit again.");
+                }
+                (rejected ? guide : error).scrollIntoView({block: "nearest"});
             };
             request.send(data);
         });
@@ -198,7 +357,7 @@
         const images = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith("image/"));
         if (!enqueue || !images.length) return;
         event.preventDefault();
-        enqueue(images);
+        enqueue(images, "paste");
     });
 
     // Some browsers can't decode HEIC locally. Keep the file and its download available.

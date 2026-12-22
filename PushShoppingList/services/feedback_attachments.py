@@ -144,39 +144,46 @@ def valid_content(data, ext):
     )
 
 
-def validate(files):
+def validate(files, *, file_errors=None):
     """Check all multipart fields as one batch, including the old screenshot input."""
     uploads = [(field, upload) for field, upload in files.items(multi=True)
                if upload.filename] if files else []
     if len(uploads) > MAX_FILES:
         return [], ["Attach up to 10 files at a time."]
     total = 0
-    seen = set()
+    seen = {}
     accepted = []
     errors = []
-    for field, upload in uploads:
+    for index, (field, upload) in enumerate(uploads):
         name = re.sub(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]", "", upload.filename.replace("\\", "/").split("/")[-1]).strip()
+        # Keep messages for non-JS clients. Index by selection order for the
+        # picker because different attachments can share the same filename.
+        def reject(reason):
+            errors.append(f"{name[:255] or 'File'} — {reason}")
+            if file_errors is not None:
+                file_errors[index] = reason
+
         ext = Path(name).suffix[1:].lower()
         if field not in ("screenshot", "attachment", "admin_attachment") or ext not in MIME_TYPES or len(name) > 255:
-            errors.append(f"{name[:255] or 'File'} — unsupported filename or format.")
+            reject("Unsupported filename or format.")
             continue
         if field == "screenshot" and ext not in IMAGE_FORMATS:
-            errors.append(f"{name} — choose an image for the screenshot.")
+            reject("Choose an image for the screenshot.")
             continue
         if upload.mimetype not in ("", "application/octet-stream", *MIME_TYPES[ext]):
-            errors.append(f"{name} — file type does not match its extension.")
+            reject("File type does not match its extension.")
             continue
         data = upload.stream.read(MAX_BYTES + 1)
         if not data or len(data) > MAX_BYTES:
-            errors.append(f"{name} — file exceeds 10 MB." if data else f"{name} — empty file.")
+            reject("This file exceeds 10 MB." if data else "No data received. Choose the file again.")
             continue
         total += len(data)
         if total > MAX_TOTAL:
-            errors.append("Attachments exceed 50 MB combined.")
+            reject("Attachments exceed 50 MB combined.")
             break
         digest = hashlib.sha256(data).digest()
         if digest in seen:
-            errors.append(f"{name} — duplicate file.")
+            reject(f"This is a duplicate of {seen[digest]}.")
             continue
         try:
             valid = valid_content(data, ext)
@@ -184,9 +191,9 @@ def validate(files):
             # Image, PDF and Office parsers each raise different errors for malformed data.
             valid = False
         if not valid:
-            errors.append(f"{name} — invalid or unsupported {ext.upper()} content.")
+            reject(f"Invalid or unsupported {ext.upper()} content. Choose another file.")
             continue
-        seen.add(digest)
+        seen[digest] = name
         # Werkzeug already spools large files. Reuse that stream instead of
         # retaining a second copy of the entire batch in memory.
         upload.stream.seek(0)
@@ -197,9 +204,10 @@ def validate(files):
 def save_batch(root, ticket, files, actor, timestamp, destination, commit):
     """Only publish a complete batch. Roll back new files if any write or commit fails."""
     try:
-        accepted, errors = validate(files)
+        file_errors = {}
+        accepted, errors = validate(files, file_errors=file_errors)
         if errors:
-            return {"ok": False, "errors": errors}
+            return {"ok": False, "errors": errors, "file_errors": file_errors}
         base = private_root(root)
         folder = base / ticket
         with ExitStack() as rollback:

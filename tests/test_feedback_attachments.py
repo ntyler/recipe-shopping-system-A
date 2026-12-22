@@ -129,6 +129,7 @@ def test_invalid_file_does_not_publish_any_part_of_batch(client, data, name, mim
     response = submit(client, attachment=[file_tuple("valid.txt", b"ok"), (BytesIO(data), name, mime)])
     assert response.status_code == 422
     assert name in response.json["errors"][0]
+    assert list(response.json["file_errors"]) == ["1"]
     assert feedback.FEEDBACK_FILE.read_bytes() == before
     assert not feedback.FEEDBACK_UPLOAD_DIR.exists()
 

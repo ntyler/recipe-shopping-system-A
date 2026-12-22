@@ -120,6 +120,51 @@
 #settingsWorkspaceSection #feedbackSupportSection .feedback-files [data-clear] { justify-self: end; color: var(--app-muted); }
 #settingsWorkspaceSection #feedbackSupportSection .feedback-file :is(button, a):hover,
 #feedbackSupportSection #feedbackImageViewer button:hover { background: var(--app-primary-soft); color: var(--app-primary-hover); }
+#feedbackSupportSection .feedback-file-guide {
+    color: var(--app-text);
+    font-size: 14px;
+    scroll-margin-block: 150px;
+}
+#feedbackSupportSection .feedback-file:is([data-state="invalid"], [data-state="empty"], [data-state="unreadable"], [data-state="duplicate"]) {
+    grid-column: 1 / -1;
+}
+#feedbackSupportSection .feedback-file:is([data-state="invalid"], [data-state="empty"], [data-state="unreadable"], [data-state="duplicate"]) b {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+#feedbackSupportSection .feedback-file:has(.feedback-file-actions:not([hidden])) {
+    border-color: color-mix(in srgb, var(--app-danger) 55%, var(--app-border));
+}
+#feedbackSupportSection .feedback-file:is([data-state="failed"], [data-state="unreadable"], [data-state="invalid"], [data-state="empty"]) small {
+    color: var(--app-danger);
+}
+#feedbackSupportSection .feedback-file:is([data-state="reading"], [data-state="validating"], [data-state="uploading"]) small {
+    color: var(--app-primary-hover);
+}
+#feedbackSupportSection .feedback-file[data-state="duplicate"] .feedback-file-icon {
+    color: var(--app-muted);
+    background: var(--app-surface);
+}
+#feedbackSupportSection .feedback-file[data-state="duplicate"] small {
+    color: var(--app-text);
+}
+#feedbackSupportSection .feedback-file-meta small { overflow-wrap: anywhere; }
+#feedbackSupportSection .feedback-file-actions {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+}
+#settingsWorkspaceSection #feedbackSupportSection .feedback-file-actions button {
+    border: 1px solid var(--app-border-strong);
+    background: var(--app-surface);
+    padding: 0 12px;
+}
+#settingsWorkspaceSection #feedbackSupportSection .feedback-file-actions button:hover {
+    background: var(--app-primary-soft);
+}
 #feedbackSupportSection .feedback-file-error {
     white-space: pre-line;
     overflow-wrap: anywhere;

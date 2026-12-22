@@ -26,6 +26,7 @@
         <span>10 files · 10 MB each · 50 MB total</span>
     </div>
     <div class="feedback-file-error" role="alert"></div>
+    <div class="feedback-file-guide" role="status" hidden></div>
     <div class="feedback-file-list" data-files></div>
     <button type="button" data-clear hidden>Clear all</button>
     <div class="feedback-progress" role="status" hidden>
@@ -56,6 +57,10 @@
     <a href="{{ url }}" download aria-label="Download {{ file.original_name }}" title="Download {{ file.original_name }}">{{ svg_icon("download") }}</a>
     {% else %}
     <button type="button" data-remove>{{ svg_icon("x") }}</button>
+    <div class="feedback-file-actions" hidden>
+        <button type="button" data-retry>Retry</button>
+        <button type="button" data-reselect>Choose again</button>
+    </div>
     {% endif %}
 </div>
 {% endmacro %}
@@ -72,7 +77,7 @@
 {% endmacro %}
 
 {% macro viewer(formats) %}
-<template id="feedbackFileCard" data-formats='{{ formats | default({}) | tojson }}'>{{ file_card() }}</template>
+<template id="feedbackFileCard" {% if config is defined and config.DEBUG %}data-debug {% endif %}data-formats='{{ formats | default({}) | tojson }}'>{{ file_card() }}</template>
 <dialog id="feedbackImageViewer" aria-label="Attachment preview">
     <header>
         <strong></strong>

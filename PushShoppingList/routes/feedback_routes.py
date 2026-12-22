@@ -53,7 +53,10 @@ def download_attachment(feedback_id, attachment_id):
 def feedback_response(result, message, anchor):
     if request.headers.get("X-Requested-With") == "XMLHttpRequest":
         if not result.get("ok"):
-            return jsonify(ok=False, errors=result.get("errors", ["Please try again."])), 422
+            return jsonify(
+                ok=False, errors=result.get("errors", ["Please try again."]),
+                file_errors=result.get("file_errors", {}),
+            ), 422
         flash_feedback_result(result, message)
         return jsonify(ok=True, redirect=url_for("main_bp.index", _anchor=anchor))
     flash_feedback_result(result, message)
