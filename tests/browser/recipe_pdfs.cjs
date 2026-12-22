@@ -10,7 +10,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
     page.setDefaultTimeout(6000);
     const errors = [];
     page.on("pageerror", err => errors.push(err.message));
-    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    page.on("console", message => { if (["error","warning"].includes(message.type())) errors.push(message.text()); });
     await page.context().addCookies([{...cookie,url:base}]);
     await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
         value:{writeText:async url => { window.lastCopied = url; }},
@@ -50,12 +50,35 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         assert.equal(loads,0);
         await open();
         assert.equal(await cards.count(),4);
+        assert.ok(await page.title());
+        assert.equal(await page.locator("vite-error-overlay, nextjs-portal [data-nextjs-dialog-overlay]").count(),0);
+        assert.deepEqual(await root.locator("[data-state]").evaluateAll(nodes => nodes.map(n => n.dataset.state)),
+            ["all","recipes","shared","private","attention","unlinked","duplicates","trash"]);
+        assert.ok(await root.locator(".rp-selection").isHidden());
+        assert.ok(await root.locator("#rpToolList").isHidden());
         await shot("desktop");
+        const create = orzo.getByRole("button",{name:"Create Share Link",exact:true});
+        const tooltip = root.getByRole("tooltip");
+        await create.hover();
+        await tooltip.waitFor();
+        assert.equal(await tooltip.innerText(),"Create Share Link");
+        await page.mouse.move(0,0);
+        await tooltip.waitFor({state:"hidden"});
+        await orzo.getByRole("link",{name:"View Recipe"}).focus();
+        await page.keyboard.press("Tab");
+        assert.ok(await create.evaluate(el => document.activeElement === el));
+        await tooltip.waitFor();
+        assert.equal(await tooltip.innerText(),"Create Share Link");
+        await page.keyboard.press("Escape");
+        await tooltip.waitFor({state:"hidden"});
+        await root.locator("input[type=search]").focus();
         assert.equal(await root.locator("[data-state=shared] span").textContent(),"3");
         assert.equal(await root.locator(".rp-order select").inputValue(),"new");
         const broken = root.getByRole("button",{name:/^Broken Links/});
         const checkWarnings = async () => {
             const warning = cards.filter({hasText:"Summer Garden Salad"});
+            await root.evaluate(el => Promise.allSettled(el.getAnimations({subtree:true})
+                .filter(animation => animation instanceof CSSTransition).map(animation => animation.finished)));
             const red = await root.locator("[data-empty-trash]").evaluate(el => getComputedStyle(el).color);
             const colors = await warning.evaluate(el => [
                 getComputedStyle(el).borderLeftColor,
@@ -104,19 +127,43 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await root.locator("[data-to]").fill("2026-07-04");
         await cards.filter({hasText:"Honey"}).waitFor();
         await root.locator("[data-clear]").click();
+        await page.evaluate(() => window.aiPantryTheme.setPreference("system"));
+        await page.emulateMedia({colorScheme:"light",reducedMotion:"reduce"});
+        await checkWarnings();
         await page.evaluate(() => window.aiPantryTheme.setPreference("light"));
         await shot("light");
         await checkWarnings();
         await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
-        for (const width of [1920,1100,1024,768,320,390]) {
-            await page.setViewportSize({width,height:900});
-            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-            const overflow = await root.evaluate(el => [el,...el.querySelectorAll(".rp-card,.rp-tools,.rp-actions,#rpFilters")]
-                .filter(e => e.scrollWidth > e.clientWidth + 1).map(e => [e.className,e.scrollWidth,e.clientWidth]));
-            assert.deepEqual(overflow,[],String(width) + "px " + JSON.stringify(overflow));
-        }
         await root.locator("[data-filters]").click();
         await root.locator(".rp-order select").selectOption("new");
+        for (const width of [1920,1440,1366,1100,1024,768,320,390]) {
+            await page.setViewportSize({width,height:900});
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            const overflow = await root.evaluate(el => [document.documentElement,el,...el.querySelectorAll(".rp-card,.rp-tools,.rp-actions,.rp-choices,.rp-states,.rp-secondary,#rpFilters")]
+                .filter(e => e.scrollWidth > e.clientWidth + 1).map(e => [e.className,e.scrollWidth,e.clientWidth]));
+            assert.deepEqual(overflow,[],String(width) + "px " + JSON.stringify(overflow));
+            const icons = root.locator(".rp-actions .rp-icon");
+            assert.equal(await icons.count(),12);
+            assert.ok(await icons.evaluateAll(buttons => buttons.every(b =>
+                b.getAttribute("aria-label") && !b.innerText && b.offsetWidth >= 44 && b.offsetHeight >= 44 &&
+                b.querySelector("svg").getBoundingClientRect().width > 0)), "icon button at " + width);
+            if (width >= 1366) {
+                const positions = await cards.locator(".rp-states .rp-badge").evaluateAll(badges => badges.map(b => b.getBoundingClientRect().right));
+                assert.equal(positions.length,4);
+                assert.equal(new Set(positions).size,1,"visibility badge positions at " + width + "px " + positions.join(", "));
+                if (width === 1920) await shot("wide");
+            }
+            if (width === 320) {
+                await shot("small");
+                await action("Library Tools",root);
+                await root.locator("#rpToolList").waitFor();
+                assert.ok(await root.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+                await page.keyboard.press("Escape");
+            }
+        }
+        assert.equal(await orzo.locator(".rp-actions").evaluate(el => el.firstElementChild.offsetTop === el.lastElementChild.offsetTop),true);
+        await root.locator("[data-tools]").blur();
+        await page.mouse.move(0,0);
         await shot("mobile");
         await action("Copy Link",cards.filter({hasText:"Honey"}));
         assert.equal(await page.evaluate(() => window.lastCopied),"https://public.example.com/1.pdf");

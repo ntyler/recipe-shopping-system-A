@@ -22,6 +22,8 @@
     const picked = () => candidates.filter(row => selection.has(row.id));
     const inventory = () => state === "trash" ? recycle : rows;
     const progress = find(".rp-progress"), stop = find("[data-stop]"), scan = find("[data-scan]");
+    const tools = find(".rp-library-tools"), toolsButton = find("[data-tools]"), toolList = find("#rpToolList");
+    const tooltip = find(".rp-tooltip");
     const bulk = find("[data-bulk]"), selectAll = find("[data-select-all]");
     const labels = Object.fromEntries([...condition.options].map(opt => [opt.value, opt.text]));
     labels.checking = "Checking…";
@@ -36,6 +38,7 @@
     const missingRecipeLink = row => !row.recipe;
     const blocked = (row, dest) => problems.has(row.health?.checks?.[dest]?.status);
     const canRepair = row => Boolean(row.health?.steps?.length);
+    const canPick = row => selecting || (state === "attention" && canRepair(row));
     const docLabel = row => row.kind === "generated_recipe" ? "Generated recipe" : "Original";
     const dialog = find("dialog"), body = find(".rp-body"), error = find(".rp-error");
     const notice = find("[data-notice]");
@@ -43,7 +46,7 @@
     const headers = {"X-Requested-With":"fetch"};
     const text = value => String(value || "").toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").trim();
     let rows = [], state = "all", busy = false, requestId = 0, timer, expiryTimer;
-    let lastScroll = 0, pdfScroll = 0, focusRow;
+    let lastScroll = 0, pdfScroll = 0, focusRow, dialogTrigger, tooltipTimer;
 
     function node(tag, value, cls) {
         const el = document.createElement(tag);
@@ -77,19 +80,35 @@
         return link("View Recipe",recipeEditPageUrl(row.recipe),"recipes");
     }
 
-    function trashButton(row, compact = false) {
-        const operation = row.cloud ? "trash_cloud" : "trash";
-        const label = fileNames[operation];
-        const control = button("",() => confirmFiles(operation,[row]),"trash","rp-danger");
-        control.append(node("span",label));
-        if (compact) {
-            control.classList.add("rp-trash-action");
-            control.title = label;
-            control.setAttribute("aria-label",label);
-        }
-        control.disabled = running;
+    function iconButton(label, click, glyph, cls) {
+        const control = button("",click,glyph,"rp-icon " + cls);
+        control.setAttribute("aria-label",label);
+        const reveal = () => {
+            if (control.disabled || dialog.open || !control.isConnected) return;
+            tooltip.textContent = cls === "rp-more" ? "More actions" : label;
+            tooltip.hidden = false;
+            const rect = control.getBoundingClientRect();
+            const left = rect.left + (rect.width - tooltip.offsetWidth) / 2;
+            tooltip.style.left = Math.max(8,Math.min(left,document.documentElement.clientWidth - tooltip.offsetWidth - 8)) + "px";
+            const above = rect.top - tooltip.offsetHeight - 5;
+            tooltip.style.top = (above >= scroller.getBoundingClientRect().top ? above : rect.bottom + 5) + "px";
+        };
+        control.onmouseenter = () => { tooltipTimer = setTimeout(reveal,350); };
+        control.onfocus = () => { if (control.matches(":focus-visible")) reveal(); };
+        control.onmouseleave = control.onblur = control.onpointerdown = hideTooltip;
         return control;
     }
+
+    function hideTooltip() {
+        clearTimeout(tooltipTimer);
+        tooltip.hidden = true;
+    }
+
+    scroller.addEventListener("scroll",hideTooltip,{passive:true});
+    window.addEventListener("resize",hideTooltip);
+    results.addEventListener("keydown",event => {
+        if (event.key === "Escape") hideTooltip();
+    });
 
     function localDate(value) {
         if (!value) return null;
@@ -172,13 +191,16 @@
 
     function card(row) {
         const item = node("article", "", "rp-card");
-        const graphic = node("div","","rp-file");
+        const graphic = node(canPick(row) ? "label" : "div","","rp-file");
         graphic.setAttribute("aria-hidden","true");
         graphic.append(icon("document"),node("span","PDF"));
         const main = node("div","","rp-text");
         const showType = state === "recipes" && row.recipe_group && row.title === row.recipe_title;
-        const metadata = [!showType && docLabel(row), row.site, stamp(row.modified), size(row.size)].filter(Boolean);
-        main.append(node("h3",showType ? docLabel(row) : row.title), node("p",metadata.join(" · ")));
+        const dateSize = [stamp(row.modified),size(row.size)].filter(Boolean).join(" · ");
+        const metadata = [!showType && docLabel(row),row.site,dateSize].filter(Boolean);
+        const meta = node("p","","rp-meta");
+        for (const field of metadata) meta.append(node("span",field));
+        main.append(node("h3",showType ? docLabel(row) : row.title),meta);
         if (state === "unlinked") main.append(node("p",storageLabel(row) + " · " + row.filename));
         const unlinked = !row.removed && missingRecipeLink(row);
         if (unlinked) {
@@ -196,7 +218,7 @@
             tag.dataset.matchKind = group.keep === row.id ? "keep" : group.type;
             main.append(tag);
         }
-        if (selecting || canRepair(row)) {
+        if (canPick(row)) {
             const box = node("input");
             box.type = "checkbox";
             box.setAttribute("aria-label","Select " + row.title + " (" + docLabel(row) + ")");
@@ -216,6 +238,7 @@
             graphic.classList.add("rp-select");
         }
         const actions = node("div","","rp-actions");
+        const secondary = node("div","","rp-secondary");
         if (row.recipe) actions.append(recipeLink(row));
         else if (state === "unlinked") actions.append(button("PDF Details",() => details(row),"document"));
         if (row.removed) {
@@ -241,9 +264,9 @@
             repair.disabled = running && canRepair(row);
             actions.append(repair);
         } else if (row.view) {
-            actions.append(status(row) === "Shared"
-                ? button("Copy Link", () => copy(row), "link","rp-accent")
-                : button("Create Share Link", () => manage(row), "link","rp-accent"));
+            secondary.append(status(row) === "Shared"
+                ? iconButton("Copy Link", () => copy(row), "link","rp-share")
+                : iconButton("Create Share Link", () => manage(row), "link-plus","rp-share"));
         }
         const states = node("div","","rp-states");
         const statusKey = checking === row.id ? "checking" : health(row);
@@ -255,10 +278,14 @@
         indicator.dataset.health = statusKey;
         indicator.title = "View validation details for " + row.title + " · " + labels[statusKey];
         states.append(indicator,badge(row));
-        const more = button("", () => options(row),"more","rp-more");
-        more.setAttribute("aria-label","Actions for " + row.title);
+        const operation = row.cloud ? "trash_cloud" : "trash";
+        const remove = iconButton(fileNames[operation],() => confirmFiles(operation,[row]),
+            row.cloud ? "cloud-delete" : "trash","rp-trash-action");
+        remove.disabled = running;
+        const more = iconButton("Actions for " + row.title,() => options(row),"more","rp-more");
         more.setAttribute("aria-haspopup","dialog");
-        actions.append(trashButton(row,true),more);
+        secondary.append(remove,more);
+        actions.append(secondary);
         item.append(graphic,main,states,actions);
         row.trigger = more;
         row.indicator = indicator;
@@ -276,7 +303,7 @@
     }
 
     function updateCandidates(visible) {
-        candidates = visible.filter(row => (selecting || canRepair(row)) &&
+        candidates = visible.filter(row => canPick(row) &&
             (state !== "recipes" || !collapsedRecipes.has(row.recipe_group)));
         const ids = new Set(candidates.map(row => row.id));
         for (const id of selection) if (!ids.has(id)) selection.delete(id);
@@ -284,6 +311,7 @@
     }
 
     function render() {
+        hideTooltip();
         description.textContent = state === "recipes" ? "Browse the original and generated PDFs for each saved recipe." :
             state === "unlinked" ? "These PDFs have no link to a saved recipe. A healthy PDF can still open without a recipe link." :
             state === "duplicates" ? "Originals and generated PDFs are checked separately. Possible matches use the saved recipe, or the filename for unlinked PDFs. Exact matches have identical file contents." :
@@ -331,10 +359,13 @@
             if (tab.dataset.state === "unlinked") tab.classList.toggle("rp-has-broken-links",count > 0);
         }
         const visible = (trashMode ? removed : matching.filter(row => inState(row,state))).sort(compare);
+        // Default to bulk tools only in views with multiple items to manage.
+        selecting ??= (trashMode || state === "duplicates") && visible.length > 1;
         updateCandidates(visible);
         summary();
-        scan.disabled = detect.disabled = running || !rows.length;
-        scan.hidden = detect.hidden = find("[data-filters]").hidden = trashMode;
+        toolsButton.disabled = scan.disabled = detect.disabled = running || !rows.length;
+        tools.hidden = find("[data-filters]").hidden = trashMode;
+        if (tools.hidden || toolsButton.disabled) closeTools();
         find(".rp-trash-info").hidden = !trashMode;
         find("[data-empty-trash]").disabled = !recycle.length || !!query || running;
         if (state === "duplicates") renderGroups(visible);
@@ -357,12 +388,15 @@
     function clear() {
         for (const field of [search,...filterFields]) field.value = "";
         selection.clear();
+        if (state !== "all") selecting = false;
         state = "all";
         render();
         search.focus();
     }
 
     function show(title,row) {
+        hideTooltip();
+        if (!dialog.open) dialogTrigger = document.activeElement;
         focusRow = row;
         dialog.classList.remove("rp-wide");
         find("#rpDialogTitle").textContent = title;
@@ -417,7 +451,11 @@
         if (row.local && row.cloud) actions.append(
             button("Remove Local Copy",() => confirmFiles("remove_local",[row]),"document"),
             button("Remove Cloudflare Copy",() => confirmFiles("remove_cloud",[row]),"cloud-upload"));
-        if (row.cloud) actions.append(trashButton(row));
+        if (row.cloud) {
+            const remove = button(fileNames.trash_cloud,() => confirmFiles("trash_cloud",[row]),"cloud-delete","rp-danger");
+            remove.disabled = running;
+            actions.append(remove);
+        }
         actions.append(button("Move to Trash",() => confirmFiles("trash",[row]),"trash","rp-danger"));
         body.append(actions);
     }
@@ -903,7 +941,7 @@
         mode.disabled = running;
         const trashMode = state === "trash";
         const chosen = picked(), repairable = chosen.filter(canRepair);
-        find(".rp-selection").hidden = !selecting && !candidates.length;
+        find(".rp-selection").hidden = !selecting && !chosen.length && !(state === "attention" && candidates.length);
         find("[data-select-label]").textContent = selecting ? "Select visible PDFs" : "Select repairable PDFs";
         selectAll.disabled = running || !candidates.length;
         selectAll.checked = selection.size > 0 && selection.size === candidates.length;
@@ -1095,7 +1133,7 @@
                             title.textContent = "Duplicate scan complete";
                             info.textContent = completed.length + " PDFs scanned";
                             state = "duplicates";
-                            selecting = false;
+                            selecting = null;
                             for (const field of [search,...filterFields]) field.value = "";
                         } else if (repairing) {
                             const success = completed.filter(h => h.repair?.outcome === "successful").length;
@@ -1132,14 +1170,48 @@
         }
     }
 
-    scan.onclick = () => run({action:"scan"});
+    function closeTools() {
+        toolList.hidden = true;
+        toolsButton.setAttribute("aria-expanded","false");
+    }
+
+    function openTools(first = scan) {
+        if (toolsButton.disabled) return;
+        toolList.hidden = false;
+        toolsButton.setAttribute("aria-expanded","true");
+        first.focus({preventScroll:true});
+    }
+
+    toolsButton.onclick = () => toolList.hidden ? openTools() : closeTools();
+    tools.onkeydown = event => {
+        if (event.key === "Escape" && !toolList.hidden) {
+            closeTools();
+            toolsButton.focus();
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            const first = event.target === toolsButton ? event.key === "ArrowDown" : event.target === detect;
+            openTools(first ? scan : detect);
+        } else return;
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    function closeOutsideTools(event) {
+        if (!toolList.hidden && !tools.contains(event.target)) closeTools();
+    }
+    document.addEventListener("pointerdown",closeOutsideTools);
+    document.addEventListener("focusin",closeOutsideTools);
+    function startLibraryCheck(action) {
+        closeTools();
+        run({action});
+        progress.focus({preventScroll:true});
+    }
+    scan.onclick = () => startLibraryCheck("scan");
+    detect.onclick = () => startLibraryCheck("duplicates");
     selectAll.onchange = () => {
         selection.clear();
         if (selectAll.checked) for (const row of candidates) selection.add(row.id);
         render();
     };
     bulk.onclick = () => preview(picked().filter(canRepair));
-    detect.onclick = () => run({action:"duplicates"});
     mode.onclick = () => { selecting = !selecting; selection.clear(); render(); };
     find("[data-empty-trash]").onclick = () => confirmFiles("delete",recycle);
     find("[data-pick]").onchange = event => {
@@ -1210,6 +1282,8 @@
     }
 
     async function leave() {
+        closeTools();
+        hideTooltip();
         ++requestId;
         clearTimeout(expiryTimer);
         pdfScroll = scroller.scrollTop;
@@ -1246,6 +1320,7 @@
             }
             selection.clear();
             state = tab.dataset.state;
+            selecting = null;
             render();
         };
     }
@@ -1261,7 +1336,11 @@
     dialog.oncancel = event => { if (busy) event.preventDefault(); };
     dialog.onclose = () => {
         for (const frame of body.querySelectorAll("iframe")) frame.remove();
-        if (!root.hidden && !page.hidden) (focusRow?.trigger?.isConnected ? focusRow.trigger : search).focus({preventScroll:true});
+        if (!root.hidden && !page.hidden) {
+            const trigger = root.contains(dialogTrigger) ? dialogTrigger : focusRow?.trigger;
+            (trigger?.isConnected ? trigger : search).focus({preventScroll:true});
+        }
+        dialogTrigger = null;
     };
     window.recipePdfs = {open,leave};
 })();

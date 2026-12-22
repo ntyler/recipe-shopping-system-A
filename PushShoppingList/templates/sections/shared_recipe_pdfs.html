@@ -10,8 +10,15 @@
     </div>
     <div class="rp-tools">
         <label class="rp-search">{{ shell.svg_icon("search") }}<input type="search" placeholder="Search recipe PDFs..." aria-label="Search recipe PDFs"></label>
-        <button type="button" data-scan>{{ shell.svg_icon("shield-check") }} Check All PDFs</button>
-        <button type="button" data-duplicates title="Check the whole library. Originals and generated recipes are compared separately.">{{ shell.svg_icon("image-copy") }} Find Duplicates</button>
+        <div class="rp-library-tools">
+            <button type="button" data-tools aria-expanded="false" aria-controls="rpToolList">
+                {{ shell.svg_icon("wrench") }} Library Tools {{ shell.svg_icon("chevron-down") }}
+            </button>
+            <div id="rpToolList" role="group" aria-label="Library tools" hidden>
+                <button type="button" data-scan>{{ shell.svg_icon("shield-check") }} Check All PDFs</button>
+                <button type="button" data-duplicates title="Check the whole library. Originals and generated recipes are compared separately.">{{ shell.svg_icon("image-copy") }} Find Duplicates</button>
+            </div>
+        </div>
         <button type="button" data-filters aria-controls="rpFilters" aria-expanded="false">{{ shell.svg_icon("filter") }} Filters <span hidden></span></button>
         <label class="rp-order">{{ shell.svg_icon("sort") }}
             <select aria-label="Sort recipe PDFs">
@@ -69,7 +76,7 @@
         <p>Removed PDFs stay here for 30 days. Existing links can still work. Shared PDFs require manual review before permanent deletion.</p>
         <button type="button" class="rp-danger" data-empty-trash>Empty Trash</button>
     </div>
-    <section class="rp-progress" hidden aria-label="PDF checks">
+    <section class="rp-progress" hidden tabindex="-1" aria-label="PDF checks">
         <div><strong role="status" data-progress-title></strong><p data-progress-info></p></div>
         <progress aria-label="Documents processed" value="0" max="1"></progress>
         <button type="button" data-stop>Cancel</button>
@@ -86,13 +93,14 @@
         <button type="button" data-bulk disabled>Repair Selected</button>
     </div>
     <div data-notice role="status" aria-live="polite"></div>
+    <div class="rp-tooltip" role="tooltip" hidden></div>
     <div class="rp-results" aria-label="Recipe PDF library"></div>
     <dialog aria-labelledby="rpDialogTitle">
         <header><h3 id="rpDialogTitle"></h3><button type="button" aria-label="Close" data-close>{{ shell.svg_icon("x") }}</button></header>
         <div class="rp-body"></div>
         <p class="rp-error" role="alert" hidden></p>
     </dialog>
-    {% for icon in ['document','link','lock','clock','eye','download','external-link','more','cloud-upload','recipes','check','shield-check','trash','image-copy'] %}
+    {% for icon in ['document','link','link-plus','lock','clock','eye','download','external-link','more','cloud-upload','cloud-delete','recipes','check','shield-check','trash','image-copy'] %}
     <template data-icon="{{ icon }}">{{ shell.svg_icon(icon) }}</template>
     {% endfor %}
 </section>
