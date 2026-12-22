@@ -7,6 +7,7 @@
     const create = desk.querySelector("#feedbackForm");
     const intake = desk.querySelector("[data-intake]");
     const lists = [...desk.querySelectorAll("[data-desk-list]")];
+    const queue = desk.querySelector('[data-desk-list="admin"]');
     const tabs = [...desk.querySelectorAll("[data-desk-tab]")];
     const headers = {"X-Requested-With":"XMLHttpRequest", "X-Feedback-Workspace":"tickets"};
     const drafts = new Map();
@@ -28,6 +29,9 @@
                 ? relativeTime.format(-Math.floor(elapsed / unit[0]), unit[1]) : "Just now";
         }
     }
+
+    const defaultScope = list => list === queue ? "open" : "all";
+    const statusScope = status => ["Resolved", "Closed"].includes(status) ? "closed" : "open";
 
     function setScope(list, scope) {
         list.querySelectorAll("[data-scope]").forEach(button =>
@@ -70,7 +74,7 @@
         list.querySelector("[data-result-count]").textContent = rows.length
             ? (count === rows.length ? count : count + " of " + rows.length) +
                 (rows.length === 1 ? " ticket" : " tickets") + (unread ? " · " + unread + " unread" : "") : "";
-        list.querySelector("[data-reset]").hidden = !list.dataset.account && scope === "all" && controls.every(el => el.value === (el.dataset.filter === "sort" ? "desc" : ""));
+        list.querySelector("[data-reset]").hidden = !list.dataset.account && scope === defaultScope(list) && controls.every(el => el.value === (el.dataset.filter === "sort" ? "desc" : ""));
         const tab = tabs.find(el => el.dataset.deskTab === list.dataset.deskList);
         tab.querySelector("span").textContent = rows.length;
         tab.classList.toggle("has-unread", !!list.querySelector(".desk-unread:not([hidden])"));
@@ -85,21 +89,27 @@
             refine.hidden = !refine.hidden;
             toggle.setAttribute("aria-expanded", String(!refine.hidden));
         };
+        const status = list.querySelector("[data-filter=status]");
         list.querySelectorAll("[data-scope]").forEach(button => {
             button.onclick = () => {
+                if (list === queue && status.value && statusScope(status.value) !== button.dataset.scope) {
+                    status.value = "";
+                }
                 setScope(list, button.dataset.scope);
                 filter(list);
             };
         });
         list.addEventListener("input", event => {
-            if (event.target.dataset.filter === "status" && event.target.value) setScope(list, "all");
+            if (event.target === status && status.value) {
+                setScope(list, list === queue ? statusScope(status.value) : "all");
+            }
             filter(list);
         });
         list.querySelector("[data-reset]").onclick = () => {
             delete list.dataset.account;
             const label = list.querySelector("[data-account-filter]");
             if (label) label.hidden = true;
-            setScope(list, "all");
+            setScope(list, defaultScope(list));
             list.querySelectorAll("[data-filter]").forEach(el => { el.value = el.dataset.filter === "sort" ? "desc" : ""; });
             filter(list);
         };
@@ -280,7 +290,6 @@
         if (article && lastRow) markRead(article, lastRow, lastRow.closest("[data-desk-list]"));
     }
     document.addEventListener("visibilitychange", resume);
-    const queue = desk.querySelector('[data-desk-list="admin"]');
     function showFor(user, kind) {
         if (!queue) return;
         openSettingsSection("feedback-support", {targetId:"settingsFeedbackPanel"});
@@ -292,7 +301,7 @@
         queue.dataset.by = assigned ? "agent" : "requester";
         label.textContent = (assigned ? "Assigned to " : "Submitted by ") + (user.email || user.name);
         label.hidden = false;
-        setScope(queue, kind === "submitted" ? "all" : "open");
+        if (kind === "submitted" && user.submitted > 0 && user.pending === 0) setScope(queue, "closed");
         filter(queue);
     }
     function updateAgents(users) {
