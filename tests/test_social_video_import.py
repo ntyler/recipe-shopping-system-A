@@ -152,6 +152,7 @@ def test_social_video_import_uses_audio_and_images_when_text_only_extraction_fin
 
 
 def test_social_video_audio_image_uses_video_frame_cover_when_metadata_thumbnail_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("DISABLE_RECIPE_PDF_ARCHIVE", "1")
     recipe_url = "https://www.youtube.com/shorts/frameOnly"
     extractor_folder = tmp_path / "extractor"
     raw_folder = extractor_folder / "data" / "raw"
@@ -229,6 +230,7 @@ def test_social_video_audio_image_uses_video_frame_cover_when_metadata_thumbnail
 
 
 def test_social_video_audio_image_repairs_missing_ingredient_amounts(tmp_path, monkeypatch):
+    monkeypatch.setenv("DISABLE_RECIPE_PDF_ARCHIVE", "1")
     recipe_url = "https://www.youtube.com/shorts/blankAmounts"
     raw_folder = tmp_path / "raw"
     raw_folder.mkdir(parents=True)

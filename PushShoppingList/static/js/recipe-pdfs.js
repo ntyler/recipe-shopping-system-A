@@ -33,6 +33,7 @@
     let running = false, checking = "", csrf = "", lastScan = "", candidates = [], jobId = "";
     const health = row => row.health?.status || "unchecked";
     const attention = row => problems.has(health(row));
+    const missingRecipeLink = row => !row.recipe;
     const blocked = (row, dest) => problems.has(row.health?.checks?.[dest]?.status);
     const canRepair = row => Boolean(row.health?.steps?.length);
     const docLabel = row => row.kind === "generated_recipe" ? "Generated recipe" : "Original";
@@ -103,6 +104,7 @@
     }
 
     function prepare(row) {
+        row.recipe = (row.recipe || "").trim();
         let host = "";
         try {
             const url = new URL(row.recipe);
@@ -133,6 +135,12 @@
         return mark;
     }
 
+    function storageLabel(row) {
+        if (row.storage === "cloud") return "Cloudflare R2";
+        const folder = row.storage === "legacy" ? "Legacy PDF folder" : "Workspace";
+        return row.cloud ? folder + " and Cloudflare R2" : folder;
+    }
+
     function notify(message) {
         clearTimeout(timer);
         notice.textContent = message;
@@ -157,6 +165,7 @@
         const showType = state === "recipes" && row.recipe_group && row.title === row.recipe_title;
         const metadata = [!showType && docLabel(row), row.site, stamp(row.modified), size(row.size)].filter(Boolean);
         main.append(node("h3",showType ? docLabel(row) : row.title), node("p",metadata.join(" · ")));
+        if (state === "unlinked") main.append(node("p",storageLabel(row) + " · " + row.filename));
         if (attention(row)) {
             item.classList.add("rp-problem");
             main.append(node("p",row.health.message,"rp-reason"));
@@ -189,6 +198,7 @@
         }
         const actions = node("div","","rp-actions");
         if (row.recipe) actions.append(recipeLink(row));
+        else if (state === "unlinked") actions.append(button("PDF Details",() => details(row),"document"));
         if (row.removed) {
             main.replaceChildren(node("h3",row.title),node("p",[docLabel(row),row.site,size(row.size),
                 row.local && "Local",row.cloud && "Cloudflare",row.sharing && "Shared at removal"].filter(Boolean).join(" · ")),
@@ -252,6 +262,7 @@
 
     function render() {
         description.textContent = state === "recipes" ? "Browse the original and generated PDFs for each saved recipe." :
+            state === "unlinked" ? "These PDFs have no link to a saved recipe. A healthy PDF can still open without a recipe link." :
             state === "duplicates" ? "Originals and generated PDFs are checked separately. Possible matches use the saved recipe, or the filename for unlinked PDFs. Exact matches have identical file contents." :
             libraryDescription;
         const query = text(search.value);
@@ -276,8 +287,12 @@
             return (!from.value || day && day >= from.value) && (!to.value || day && day <= to.value);
         });
         const trashMode = state === "trash";
-        const inState = (row,key) => key === "attention" ? attention(row) : key === "duplicates" ?
-            matches(row).some(groupVisible) : key === "all" || key === "recipes" || status(row).toLowerCase() === key;
+        const inState = (row,key) => {
+            if (key === "unlinked") return missingRecipeLink(row);
+            if (key === "attention") return attention(row);
+            if (key === "duplicates") return matches(row).some(groupVisible);
+            return key === "all" || key === "recipes" || status(row).toLowerCase() === key;
+        };
         const removed = recycle.filter(r => !query || r.search.includes(query));
         for (const tab of root.querySelectorAll("[data-state]")) {
             tab.setAttribute("aria-pressed", String(tab.dataset.state === state));
@@ -305,7 +320,9 @@
             empty(duplicateData.last ? "No duplicate groups need review." : "Scan your PDFs to find exact and possible duplicates.",
                 "Scan PDFs",() => detect.click());
         } else if (!inventory().length) empty("No recipe PDFs yet","Browse Recipes",() => back("all"));
-        else if (!visible.length) empty(from.value && to.value && from.value > to.value ?
+        else if (state === "unlinked" && !visible.length && !query && !selected) {
+            empty("All PDFs are linked to saved recipes.","View All PDFs",clear);
+        } else if (!visible.length) empty(from.value && to.value && from.value > to.value ?
             "Choose an end date on or after the start date." : "No matching PDFs found.","Clear Filters",clear);
         clearTimeout(expiryTimer);
         const next = Math.min(...rows.filter(active).map(row => Date.parse(row.link.expires_at)));
@@ -384,8 +401,8 @@
         body.append(badge(row), facts({
             "Original filename":row.filename, "Size":size(row.size),
             "Last modified":row.storage !== "cloud" && stamp(row.modified), "Uploaded":stamp(row.uploaded),
-            "Source":row.site, "Storage":row.storage === "cloud" ? "Cloudflare R2" :
-                row.public_url ? "Server and Cloudflare R2" : "Server",
+            "Recipe":missingRecipeLink(row) && "No linked recipe",
+            "Source":row.site, "Storage":storageLabel(row),
             "Link created":stamp(row.link?.created_at), "Link expires":stamp(row.link?.expires_at)
         }));
         footer();
@@ -545,6 +562,7 @@
         const groupCount = groups.filter(g => !g.review).length;
         find("[data-stats]").textContent = [rows.length + " PDFs",rows.length - pending - rows.filter(attention).length + " healthy",
             rows.filter(attention).length + " need attention",pending + " unverified or unchecked",
+            rows.filter(missingRecipeLink).length + " without a recipe link",
             shared + " shared",rows.filter(row => status(row) === "Private").length + " private",
             groupCount + (groupCount === 1 ? " duplicate group" : " duplicate groups"),(size(duplicateData.savings) || "0 B") +
             " potentially recoverable",recycle.length + " in Trash"].join(" · ");
