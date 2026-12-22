@@ -5738,6 +5738,7 @@ def list_recipe_pdf_storage_metadata(*, include_local=False):
             continue
 
         revision = recipe_pdf_revision(recipe_data) if include_local else ""
+        recipe_id = recipe_data.get("recipe_uuid") or recipe_data.get("recipe_id")
         saved = names.get(normalize_recipe_url_key(source_url))
         title = saved.get("name") if isinstance(saved, dict) else ""
         for pdf_kind in (PDF_KIND_WEBPAGE_BACKUP, PDF_KIND_GENERATED_RECIPE):
@@ -5760,7 +5761,7 @@ def list_recipe_pdf_storage_metadata(*, include_local=False):
                 "source_url": source_url,
                 "pdf_kind": pdf_kind,
                 "pdf_filename": filename,
-                **({"revision": revision, "local_expected": recipe_data.get(
+                **({"revision": revision, "recipe_id": recipe_id, "local_expected": recipe_data.get(
                     "generated_pdf_local_available" if pdf_kind == PDF_KIND_GENERATED_RECIPE
                     else "source_pdf_local_available"
                 )} if include_local else {}),

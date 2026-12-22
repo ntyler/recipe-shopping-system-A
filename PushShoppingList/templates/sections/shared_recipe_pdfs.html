@@ -11,7 +11,7 @@
     <div class="rp-tools">
         <label class="rp-search">{{ shell.svg_icon("search") }}<input type="search" placeholder="Search recipe PDFs..." aria-label="Search recipe PDFs"></label>
         <button type="button" data-scan>{{ shell.svg_icon("shield-check") }} Check All PDFs</button>
-        <button type="button" data-duplicates>{{ shell.svg_icon("image-copy") }} Find Duplicates</button>
+        <button type="button" data-duplicates title="Check the whole library. Originals and generated recipes are compared separately.">{{ shell.svg_icon("image-copy") }} Find Duplicates</button>
         <button type="button" data-filters aria-controls="rpFilters" aria-expanded="false">{{ shell.svg_icon("filter") }} Filters <span hidden></span></button>
         <label class="rp-order">{{ shell.svg_icon("sort") }}
             <select aria-label="Sort recipe PDFs">
@@ -36,7 +36,7 @@
         </select></label>
         <label>Duplicate status<select data-match>
             <option value="">All documents</option><option value="exact">Exact duplicates</option>
-            <option value="possible">Possible duplicates</option><option value="related">Related documents</option>
+            <option value="possible">Possible duplicates</option>
             <option value="reviewed">Reviewed duplicates</option><option value="unique">Unique documents</option>
             <option value="unchecked">Not checked</option>
         </select></label>
@@ -54,8 +54,8 @@
         </select></label>
         <label>Last checked<input type="date" data-checked></label>
     </div>
-    <div class="rp-choices" role="group" aria-label="Filter by sharing status">
-        {% for key, label in [('all','All'),('shared','Shared'),('private','Private'),('attention','Needs Attention'),('duplicates','Duplicates'),('trash','Trash')] %}
+    <div class="rp-choices" role="group" aria-label="Recipe PDF views">
+        {% for key, label in [('all','All'),('recipes','By Recipe'),('shared','Shared'),('private','Private'),('attention','Needs Attention'),('duplicates','Duplicates'),('trash','Trash')] %}
         <button type="button" data-state="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }} <span>0</span></button>
         {% endfor %}
         <button type="button" data-mode aria-pressed="false">Select</button>

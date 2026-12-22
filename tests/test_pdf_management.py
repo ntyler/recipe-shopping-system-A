@@ -66,7 +66,7 @@ def change(client, op, key):
 def test_scan_exact_possible_and_dismissal(twins, library):
     events(post(library, "duplicates"))
     data = library.get(LIBRARY).json["duplicates"]
-    assert data["counts"] == {"exact": 1, "possible": 1, "related": 0}, data
+    assert data["counts"] == {"exact": 1, "possible": 1}, data
     group = next(g for g in data["groups"] if g["type"] == "exact")
     assert group["keep"] and group["keep"] not in group["eligible"]
     assert data["savings"] == (twins / "garden_salad.pdf").stat().st_size
@@ -87,11 +87,50 @@ def test_related_original_and_error_pages(twins, library, rules_app):
         Path(edit.recipe_pdf_path(URL, health.SOURCE)).write_bytes(GOOD)
     (twins / "broccoli.pdf").write_bytes(BAD)
     (twins / "broccoli_copy.pdf").write_bytes(BAD)
+    before = library.get(LIBRARY).json
+    pair = [row for row in before["pdfs"] if row["recipe"] == URL]
+    assert not before["duplicates"]["last"]
+    assert {row["kind"] for row in pair} == {health.GENERATED, health.SOURCE}
+    assert pair[0]["recipe_group"] and pair[0]["recipe_group"] == pair[1]["recipe_group"]
+    assert all(not row["recipe_group"] for row in before["pdfs"] if not row["recipe"])
+    assert request(library, "rename", [pair[0]["id"]], title="Orzo notes").status_code == 200
+    renamed = row_for(library, "Orzo notes")
+    assert renamed["recipe_group"] == pair[1]["recipe_group"]
+    assert renamed["recipe_title"] == pair[1]["recipe_title"]
     events(post(library, "duplicates"))
     data = library.get(LIBRARY).json["duplicates"]
-    assert data["counts"]["related"] == data["counts"]["exact"] == 1
-    assert not next(g for g in data["groups"] if g["type"] == "related")["keep"]
+    assert data["counts"] == {"exact": 1, "possible": 1}
+    # The fixture deliberately uses identical bytes for both kinds.
+    assert not {r["id"] for r in pair}.intersection(k for g in data["groups"] for k in g["ids"])
     assert dup.normalized("PAPAS_a_la_huancaína") == dup.normalized("Papas a la Huancaina")
+
+
+def save_pair(url, title, recipe_id, ingredient):
+    original = Path(edit.recipe_pdf_path(url, health.SOURCE))
+    generated = Path(edit.generated_recipe_pdf_path(url))
+    edit.save_recipe_output(url, {
+        "source_url": url, "recipe_title": title, "recipe_id": recipe_id,
+        "source_pdf_path": str(original), "generated_pdf_path": str(generated),
+        "ingredients": [ingredient], "instructions": ["Stir together"],
+    })
+    original.write_bytes(one_page_text_pdf(f"{title} from {url}"))
+    generated.write_bytes(one_page_text_pdf(f"{title}. Ingredients: {ingredient}. Stir together."))
+
+
+def test_same_title_across_recipes_only_compares_like_kinds(library, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        save_pair("https://one.example/lomo", "Lomo Saltado", "first", "red onions")
+        save_pair("https://two.example/lomo", "Lomo Saltado", "second", "yellow onions")
+    rows = {row["id"]: row for row in library.get(LIBRARY).json["pdfs"] if row["title"] == "Lomo Saltado"}
+    assert len(rows) == 4 and len({r["recipe_group"] for r in rows.values()}) == 2
+    events(post(library, "duplicates"))
+    groups = library.get(LIBRARY).json["duplicates"]["groups"]
+    assert len(groups) == 2
+    for group in groups:
+        assert group["type"] == "possible" and not group["eligible"] and not group["keep"]
+        assert len({rows[key]["kind"] for key in group["ids"]}) == 1
+        assert len({rows[key]["recipe_group"] for key in group["ids"]}) == 2
 
 
 def test_rename_trash_recover_and_permanent_delete(damaged, library, rules_app):
@@ -292,6 +331,9 @@ def test_workspace_and_legacy_references_prevent_delete(twins, library):
 
 
 def test_management_browser(twins, library, rules_app):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        save_pair("https://kitchen.example.com/corn", "Corn Spoon Bread", "bread", "fresh corn")
     cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "pdf_management.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {

@@ -70,7 +70,7 @@ def best(members, profiles):
 
 
 def groups(profiles, reviews, keepers):
-    """Index strong evidence first. Never merge on transitive title matches."""
+    """Compare like kinds across the library, including when reusing saved scans."""
     buckets = defaultdict(list)
     for key, info in profiles.items():
         if info["invalid"]:
@@ -79,27 +79,26 @@ def groups(profiles, reviews, keepers):
             value = info[field]
             if not value or (field == "title" and (len(value) < 4 or value == "untitled recipe pdf")):
                 continue
-            if field == "hash":
-                value = (value, info["kind"])
-            buckets[field, value].append(key)
+            # An original and its generated recipe are complementary, even if
+            # they have the same title, recipe ID or file contents.
+            buckets[field, info["kind"], value].append(key)
 
     labels = {"hash": "Identical file contents (SHA-256)", "source": "Same source URL",
               "recipe": "Same recipe ID", "menu": "Same restaurant and menu item",
               "content": "Matching saved recipe details", "title": "Matching normalized recipe titles"}
     combined = {}
-    for (field, _), members in buckets.items():
+    for (field, _, _), members in buckets.items():
         if len(members) > 1:
             combined.setdefault(tuple(sorted(members)), []).append(field)
 
     results = []
     for members, fields in combined.items():
-        related = any(k in fields for k in ("source", "recipe", "menu"))
-        category = "exact" if "hash" in fields else "related" if related else "possible"
+        category = "exact" if "hash" in fields else "possible"
         stamp = health.digest([(k, profiles[k]["version"], profiles[k]["hash"]) for k in members], category)
         chosen = keepers.get(stamp)
         if chosen in members:
             keep, reasons = chosen, ["Chosen by you"]
-        elif category == "exact" or (category == "possible" and "content" in fields):
+        elif category == "exact" or "content" in fields:
             keep, reasons = best(members, profiles)
         else:
             keep, reasons = "", []
@@ -143,4 +142,4 @@ def snapshot(user, documents, state, history):
             "unchecked": len(documents) - len(profiles),
             "savings": sum(group["savings"] for group in active),
             "counts": {kind: sum(group["type"] == kind for group in active)
-                       for kind in ("exact", "possible", "related")}}
+                       for kind in ("exact", "possible")}}

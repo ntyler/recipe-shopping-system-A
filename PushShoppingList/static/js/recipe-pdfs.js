@@ -6,6 +6,7 @@
     const scroller = page.closest("[data-app-content]");
     const find = selector => root.querySelector(selector);
     const results = find(".rp-results");
+    const description = find(".rp-heading p"), libraryDescription = description.textContent;
     const search = find("[type=search]");
     const order = find(".rp-order select");
     const from = find("[data-from]"), to = find("[data-to]");
@@ -14,7 +15,8 @@
     const match = find("[data-match]"), mode = find("[data-mode]"), detect = find("[data-duplicates]");
     const filterFields = [from, to, site, storage, kind, condition, docType, checked, match];
     let recycle = [], groups = [], reviewedIds = new Set(), selecting = false, duplicateData = {};
-    const groupNames = {exact:"Exact duplicate", possible:"Possible duplicate", related:"Related document"};
+    const groupNames = {exact:"Exact duplicate", possible:"Possible duplicate"};
+    const collapsedRecipes = new Set();
     const keepLabel = group => group.protected ? "Kept by you" : "Recommended to keep";
     const matches = row => groups.filter(group => group.ids.includes(row.id));
     const picked = () => candidates.filter(row => selection.has(row.id));
@@ -103,7 +105,7 @@
             if (["http:","https:"].includes(url.protocol)) host = url.hostname.replace(/^www\./,"");
         } catch { /* Local recipes can have no source website. */ }
         row.site = host;
-        row.search = text([row.title,row.filename,host,row.recipe].join(" "));
+        row.search = text([row.title,row.recipe_title,row.filename,host,row.recipe].join(" "));
         row.date = localDate(row.modified);
         return row;
     }
@@ -148,8 +150,9 @@
         graphic.setAttribute("aria-hidden","true");
         graphic.append(icon("document"),node("span","PDF"));
         const main = node("div","","rp-text");
-        const metadata = [docLabel(row), row.site, stamp(row.modified), size(row.size)].filter(Boolean);
-        main.append(node("h3",row.title), node("p",metadata.join(" · ")));
+        const showType = state === "recipes" && row.recipe_group && row.title === row.recipe_title;
+        const metadata = [!showType && docLabel(row), row.site, stamp(row.modified), size(row.size)].filter(Boolean);
+        main.append(node("h3",showType ? docLabel(row) : row.title), node("p",metadata.join(" · ")));
         if (attention(row)) {
             item.classList.add("rp-problem");
             main.append(node("p",row.health.message,"rp-reason"));
@@ -234,7 +237,18 @@
         results.replaceChildren(box);
     }
 
+    function updateCandidates(visible) {
+        candidates = visible.filter(row => (selecting || canRepair(row)) &&
+            (state !== "recipes" || !collapsedRecipes.has(row.recipe_group)));
+        const ids = new Set(candidates.map(row => row.id));
+        for (const id of selection) if (!ids.has(id)) selection.delete(id);
+        selectionBar();
+    }
+
     function render() {
+        description.textContent = state === "recipes" ? "Browse the original and generated PDFs for each saved recipe." :
+            state === "duplicates" ? "The scan compares originals with originals and generated PDFs with generated PDFs across your library." :
+            libraryDescription;
         const query = text(search.value);
         const selected = filterFields.filter(field => field.value).length;
         const count = find("[data-filters] span");
@@ -258,28 +272,32 @@
         });
         const trashMode = state === "trash";
         const inState = (row,key) => key === "attention" ? attention(row) : key === "duplicates" ?
-            matches(row).some(groupVisible) : key === "all" || status(row).toLowerCase() === key;
+            matches(row).some(groupVisible) : key === "all" || key === "recipes" || status(row).toLowerCase() === key;
         const removed = recycle.filter(r => !query || r.search.includes(query));
         for (const tab of root.querySelectorAll("[data-state]")) {
             tab.setAttribute("aria-pressed", String(tab.dataset.state === state));
+            if (tab.dataset.state === "recipes") {
+                const count = new Set(matching.map(row => row.recipe_group).filter(Boolean)).size;
+                tab.querySelector("span").textContent = count;
+                tab.title = "Group PDFs by recipe · " + count + (count === 1 ? " recipe" : " recipes");
+                continue;
+            }
             tab.querySelector("span").textContent = tab.dataset.state === "trash" ? removed.length :
                 matching.filter(row => inState(row,tab.dataset.state)).length;
         }
         const visible = (trashMode ? removed : matching.filter(row => inState(row,state))).sort(compare);
-        candidates = selecting ? visible : visible.filter(canRepair);
-        const ids = new Set(candidates.map(row => row.id));
-        for (const id of selection) if (!ids.has(id)) selection.delete(id);
-        selectionBar();
+        updateCandidates(visible);
         summary();
         scan.disabled = detect.disabled = running || !rows.length;
         scan.hidden = detect.hidden = find("[data-filters]").hidden = trashMode;
         find(".rp-trash-info").hidden = !trashMode;
         find("[data-empty-trash]").disabled = !recycle.length || !!query || running;
         if (state === "duplicates") renderGroups(visible);
+        else if (state === "recipes") renderRecipes(visible);
         else results.replaceChildren(...visible.map(card));
         if (trashMode && !recycle.length) empty("Your Trash is empty. Removed PDFs will appear here for 30 days.");
         else if (state === "duplicates" && !visible.length && !query && !selected) {
-            empty(duplicateData.last ? "No duplicate groups need review." : "Find duplicate recipes and related documents.",
+            empty(duplicateData.last ? "No duplicate groups need review." : "Scan your PDFs to find exact and possible duplicates.",
                 "Scan PDFs",() => detect.click());
         } else if (!inventory().length) empty("No recipe PDFs yet","Browse Recipes",() => back("all"));
         else if (!visible.length) empty(from.value && to.value && from.value > to.value ?
@@ -523,7 +541,7 @@
         find("[data-stats]").textContent = [rows.length + " PDFs",rows.length - pending - rows.filter(attention).length + " healthy",
             rows.filter(attention).length + " need attention",pending + " unverified or unchecked",
             shared + " shared",rows.filter(row => status(row) === "Private").length + " private",
-            groupCount + (groupCount === 1 ? " group" : " groups"),(size(duplicateData.savings) || "0 B") +
+            groupCount + (groupCount === 1 ? " duplicate group" : " duplicate groups"),(size(duplicateData.savings) || "0 B") +
             " potentially recoverable",recycle.length + " in Trash"].join(" · ");
         find("[data-scan-date]").textContent = duplicateData.last ? "Last duplicate scan · " + stamp(duplicateData.last) +
             (duplicateData.unchecked ? " · " + duplicateData.unchecked + " pending" : "") : "No duplicate scan yet.";
@@ -546,6 +564,52 @@
     const compareGroup = g => compareFiles(members(g),g);
     const accessible = row => row.view && !blocked(row,row.local ? "local" : "public") ?
         row.view : row.health?.checks?.public?.status === "healthy" ? row.public_url : "";
+
+    function renderRecipes(visible) {
+        const recipes = new Map();
+        const unlinked = [];
+        for (const row of visible) {
+            if (!row.recipe_group) {
+                unlinked.push(row);
+                continue;
+            }
+            if (!recipes.has(row.recipe_group)) recipes.set(row.recipe_group, []);
+            recipes.get(row.recipe_group).push(row);
+        }
+        // Keep unmatched files accessible without inferring a recipe from the filename.
+        if (unlinked.length) recipes.set(null,unlinked);
+        results.replaceChildren();
+        for (const [key,items] of recipes) {
+            const first = items[0];
+            const panel = node("details","","rp-group rp-recipe");
+            panel.open = !collapsedRecipes.has(key);
+            panel.ontoggle = () => {
+                if (!panel.isConnected || panel.open === !collapsedRecipes.has(key)) return;
+                if (panel.open) collapsedRecipes.delete(key);
+                else {
+                    collapsedRecipes.add(key);
+                    for (const box of panel.querySelectorAll("[data-pick-id]")) box.checked = false;
+                }
+                updateCandidates(visible);
+            };
+            const title = key ? first.recipe_title : "Unlinked PDFs";
+            const heading = node("summary",title + " · " + items.length + (items.length === 1 ? " PDF" : " PDFs"));
+            if (key && new Set(items.map(row => row.kind)).size > 1) {
+                heading.append(node("span","Related documents","rp-tag"));
+            }
+            const tools = node("div","","rp-group-tools");
+            const sites = [...new Set(items.map(row => row.site).filter(Boolean))];
+            tools.append(node("p",key ? sites.join(" · ") : "These PDFs have no saved recipe link."));
+            if (key && first.recipe) tools.append(link("View Recipe",recipeEditPageUrl(first.recipe),"recipes"));
+            if (key && items.length > 1) {
+                tools.append(button("Compare PDFs",() => compareFiles(items),"image-copy","rp-accent"));
+            }
+            tools.append(button(items.length === 1 ? "Check PDF Health" : "Check group health",
+                () => checkRows(items),"shield-check"));
+            panel.append(heading,tools,...items.map(card));
+            results.append(panel);
+        }
+    }
 
     function renderGroups(visible) {
         results.replaceChildren();
@@ -581,7 +645,7 @@
         dialog.classList.add("rp-wide");
         body.replaceChildren();
         if (group) body.append(node("p",group.why.join(" · ")));
-        if (!group?.keep && items.length > 1) body.append(node("strong","Manual review recommended","rp-reason"));
+        if (group && !group.keep) body.append(node("strong","Manual review recommended","rp-reason"));
         const grid = node("div","","rp-comparison");
         for (const row of items) {
             const col = node("section","","rp-result");
@@ -1000,8 +1064,8 @@
                 await load();
                 if (finding && title.textContent === "Duplicate scan complete" && duplicateData.counts) {
                     const c = duplicateData.counts;
-                    info.textContent += " · " + c.exact + (c.exact === 1 ? " exact group · " : " exact groups · ") + c.possible + " possible · " + c.related +
-                        " related · " + new Set(groups.filter(g => !g.review).flatMap(g => g.ids)).size +
+                    info.textContent += " · " + c.exact + (c.exact === 1 ? " exact group · " : " exact groups · ") + c.possible +
+                        " possible · " + new Set(groups.filter(g => !g.review).flatMap(g => g.ids)).size +
                         " documents to review · " + (size(duplicateData.savings) || "0 B") + " potentially recoverable";
                 }
             } else render();
