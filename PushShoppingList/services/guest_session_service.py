@@ -852,10 +852,8 @@ def update_guest_used_at(record, payload=None):
 def delete_guest_temporary_data(guest_session_id):
     """Reject the former partial file/job cleanup path.
 
-    Guest deletion must go through ``guest_purge_service`` so recipe rows,
-    application rows, jobs, artifacts, and the workspace are handled by one
-    durable, retryable saga. Keeping this compatibility name fail-closed also
-    prevents an out-of-tree legacy caller from recreating orphan data.
+    Use the reviewed admin cleanup for the authoritative storage backend.
+    Standalone file deletion can leave guest recipe rows and jobs behind.
     """
 
     del guest_session_id
@@ -926,12 +924,12 @@ def expired_guest_session_count(at_time=None):
 
 
 def delete_expired_guest_sessions(at_time=None):
-    """Deprecated fail-closed shim; physical deletion belongs to the purge saga.
+    """Deprecated fail-closed shim for callers without a reviewed batch.
 
     This legacy API intentionally does not read, rewrite, or delete the JSON
     registry, workspaces, jobs, recipe rows, or artifacts in any backend mode.
-    Callers must use the dry-run-first guest purge service with its explicit
-    approval gate after the database migration is complete.
+    Callers must use the admin cleanup service with its preview and explicit
+    approval gate for the configured storage backend.
     """
 
     normalize_utc_datetime(at_time)

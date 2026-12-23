@@ -1,10 +1,25 @@
 # Guest storage rollout and cleanup
 
 Use this guide alongside the [durable data runbook](durable-data-migration-runbook.md).
-The site keeps cleanup blocked while the guest registry is authoritative in a file,
-including shadow mode. An older screen could display an expired count before the
-server checked whether it could safely delete those sessions. The count alone
-doesn't establish ownership or migration coverage.
+
+## Clean up expired sessions before migration
+
+In **Settings → System Maintenance → Guest Sessions**, administrators can use
+**Preview Cleanup** with the original JSON registry and recipe database before
+installing the application tables. Review the expired sessions, local files and
+guest recipe row counts, then use the confirmation phrase and final dialog to
+authorize that batch. A changed batch requires a fresh preview.
+
+File cleanup skips active and undated guests, ambiguous identities, unsafe paths,
+registered users and guests with linked jobs or unverified temporary data.
+Orphan scanning is read-only. File cleanup commits recipe removal first, removes
+verified guest directories next, and atomically updates the registry last. If
+interrupted, refresh and preview expired sessions again. The registry retains
+the affected IDs so the remaining steps can be retried.
+
+Once application tables are installed or shadow mode starts, complete the
+verified database cutover below before cleaning up guests. The database workflow
+also supports orphan cleanup and separate retries.
 
 ## Inspect without writing
 

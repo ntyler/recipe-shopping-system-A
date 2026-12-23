@@ -17,6 +17,10 @@
 {% if inactive_guests %}
 <p>{{ inactive_guests }} inactive or undated guest session{{ "s" if inactive_guests != 1 }} excluded until expiration is confirmed.</p>
 {% endif %}
+{% if cleanup.file_cleanup %}
+<p>Preview and delete expired guest sessions, their local files and guest-owned recipe records.
+Active sessions, registered accounts and orphaned data are excluded. Sessions with linked jobs or uncertain ownership are held for review.</p>
+{% endif %}
 {% if cleanup.blocker %}
 <div role="status" class="guest-cleanup-blocker">
     <strong>Setup required</strong>
@@ -41,6 +45,7 @@
             <p>Oldest expiration {{ oldest or "—" }} · Last successful cleanup {{ last_cleanup or "—" }}</p>
             {% elif key == "orphaned" %}
             <p>Guest-owned records with no matching session. A folder name alone cannot establish ownership.</p>
+            {% if cleanup.file_cleanup %}<p>File storage supports scanning only for orphaned data. Deleting orphans requires verified database ownership.</p>{% endif %}
             {% else %}
             <p>Resume unfinished steps from earlier cleanups. These guests are counted separately.</p>
             {% endif %}

@@ -1,7 +1,7 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const {screens} = JSON.parse(fs.readFileSync(0, "utf8"));
+const {screens, fileMode} = JSON.parse(fs.readFileSync(0, "utf8"));
 const base = process.argv[2];
 
 (async () => {
@@ -31,7 +31,7 @@ const base = process.argv[2];
         assert.match(await page.title(), /System Maintenance/);
         assert.match(await area.innerText(), /Verified/);
         const shot = async name => {
-            if (screens) await page.screenshot({path:screens+"/cleanup-"+name+".png",animations:"disabled"});
+            if (screens) await page.screenshot({path:screens+(fileMode ? "/json-cleanup-" : "/cleanup-")+name+".png",animations:"disabled"});
         };
         for (const [width, theme] of [[1440,"dark"],[1920,"light"],[390,"dark"],[320,"light"]]) {
             await page.setViewportSize({width,height:980});
@@ -50,6 +50,23 @@ const base = process.argv[2];
         }
         await orphan.locator("[data-guest-scan]").tap();
         await orphan.getByText(/1 unmatched guest/).waitFor();
+        if (fileMode) {
+            assert.equal(await orphan.locator("[data-guest-preview]").count(), 0);
+            await expired.locator("[data-guest-preview]").tap();
+            await expired.locator("[name=approval]").fill("PURGE ALL EXPIRED GUEST DATA");
+            const remove = expired.locator("[type=submit]");
+            page.once("dialog", dialog => dialog.dismiss());
+            await remove.tap();
+            assert.ok(await remove.isEnabled());
+            page.once("dialog", dialog => dialog.accept());
+            await remove.tap();
+            await area.getByText(/Cleanup complete/).waitFor();
+            assert.equal(await expired.locator("[data-guest-preview]").count(), 0);
+            await page.locator(".um-tabs [data-open-tool=log]").tap();
+            await page.getByText("Expired guest cleanup", {exact:true}).waitFor();
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         await orphan.locator("[data-guest-preview]").tap();
         await orphan.locator("[name=approval]").fill("PURGE ALL EXPIRED GUEST DATA");
         const submit = orphan.locator("[type=submit]");

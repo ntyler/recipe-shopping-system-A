@@ -8,7 +8,7 @@ from PushShoppingList.services.email_service import send_admin_support_access_em
 from PushShoppingList.services import application_data_service
 from PushShoppingList.services import guest_session_service
 from PushShoppingList.services import user_account_service as accounts
-from PushShoppingList.services import guest_purge_service
+from PushShoppingList.services import guest_purge_service, guest_json_cleanup_service
 from PushShoppingList.services.storage_service import USER_DATA_DIR
 from PushShoppingList.services.storage_service import safe_user_id
 from PushShoppingList.services.user_account_service import display_datetime
@@ -405,7 +405,8 @@ def record_expired_guest_demo_cleanup(admin_user, cleanup_result):
         **cleanup_result.get("deleted_counts", {}),
         "ok": bool(cleanup_result.get("ok")),
         "guest_session_ids": guest_session_ids,
-        "reason": f"Guest cleanup completed for {deleted_count} identities.",
+        "reason": (f"Guest cleanup completed for {deleted_count} identities."
+                   if cleanup_result.get("ok") else "Guest cleanup incomplete. Review the remaining data."),
     }
     return append_audit_entry(entry)
 
@@ -540,6 +541,7 @@ _GUEST_CLEANUP_BLOCKERS = {
     "guest_migration_incomplete": (
         "The database does not cover all guest sessions. Complete and verify the guest session migration."
     ),
+    "guest_storage_unavailable": "Could not verify the guest registry or its storage paths. Check storage and refresh.",
     "guest_storage_file": (
         "Guest sessions still use file storage. Verify the migration and switch guest storage to the database."
     ),
@@ -590,22 +592,19 @@ def delete_expired_guest_demo_sessions_for_admin(
             "errors": ["Admin access is required."],
         }
 
-    # A covered database can still be a shadow copy. Never purge it while
-    # new sessions are being written to the file registry.
     try:
         if db_path is None:
             db_path = guest_session_service.guest_session_db_path()
-        if not guest_cleanup_uses_database():
-            if not application_data_service.application_schema_available(db_path):
+        file_mode = not guest_cleanup_uses_database()
+        if file_mode:
+            if (guest_session_service.guest_session_backend_mode() == "shadow"
+                    or application_data_service.application_schema_available(db_path)):
+                return _guest_cleanup_blocked("guest_storage_file", dry_run=dry_run)
+            if not Path(db_path).is_file():
                 return _guest_cleanup_blocked(
-                    "guest_migration_unavailable",
-                    dry_run=dry_run,
-                    reason=(
-                        "Guest sessions are stored in a file. To enable cleanup, set up the guest database tables, "
-                        "migrate and verify the sessions, then switch to database storage."
-                    ),
+                    "guest_migration_unavailable", dry_run=dry_run,
+                    reason="The recipe database is missing. Check the database path and guest database tables.",
                 )
-            return _guest_cleanup_blocked("guest_storage_file", dry_run=dry_run)
     except Exception:
         return _guest_cleanup_blocked("guest_storage_unavailable", dry_run=dry_run)
 
@@ -614,7 +613,9 @@ def delete_expired_guest_demo_sessions_for_admin(
     if not dry_run and not expected_scope:
         return _guest_cleanup_blocked("preview_required", dry_run=False)
     try:
-        result = guest_purge_service.purge_expired_guest_batch(
+        cleanup = (guest_json_cleanup_service.purge_expired_sessions if file_mode
+                   else guest_purge_service.purge_expired_guest_batch)
+        result = cleanup(
             category=category,
             expected_scope=expected_scope,
             dry_run=bool(dry_run),
@@ -625,9 +626,8 @@ def delete_expired_guest_demo_sessions_for_admin(
             jobs_db_path=jobs_db_path,
             guest_base_dir=guest_base_dir,
             at_time=at_time,
-            artifact_deleters=artifact_deleters,
-            rq_canceller=rq_canceller,
             failure_injector=failure_injector,
+            **({} if file_mode else {"artifact_deleters": artifact_deleters, "rq_canceller": rq_canceller}),
         )
     except guest_purge_service.GuestPurgeApprovalError:
         return {
@@ -662,6 +662,9 @@ def delete_expired_guest_demo_sessions_for_admin(
         else None
     )
     deleted_count = int(result.get("deleted_count") or 0)
+    if result.get("code") == "json_cleanup_interrupted":
+        return {**result, "errors": ["Cleanup was interrupted. Some data may already be removed. "
+                                     "Refresh and preview expired sessions again to finish cleanup."]}
     if not result.get("ok"):
         retryable_count = len(result.get("retryable_failures") or [])
         terminal_count = len(result.get("terminal_failures") or [])
@@ -693,6 +696,7 @@ def guest_cleanup_status_for_admin(admin_user):
         if preview.get("ok"):
             return {
                 "eligible_count": int(preview["eligible_count"]), "blocker": None,
+                "file_cleanup": preview.get("file_cleanup", False),
                 "groups": preview.get("groups", {}), "review_count": preview.get("review_count", 0),
                 "retry_ids": set(preview.get("discovery", {}).get("retryable_ids", ())),
             }
@@ -715,7 +719,7 @@ def guest_storage_summary():
 
 
 def scan_guest_orphans():
-    # Inventory only. Even a positive match cannot enable file-mode deletion.
+    # Orphan estimates never authorize deletion of unregistered identities.
     registry = guest_session_service.load_guest_sessions()["guest_sessions"]
     known = {item["id"] for item in registry}
     database = guest_session_service.guest_session_db_path()

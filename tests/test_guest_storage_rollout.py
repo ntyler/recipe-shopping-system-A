@@ -127,18 +127,25 @@ def test_source_change_requires_fresh_review(tmp_path, monkeypatch):
     assert not data.application_schema_available(paths.database)
 
 
-def test_file_storage_scan_only(tmp_path, monkeypatch):
+def test_file_storage_previews_expired_and_only_scans_orphans(tmp_path, monkeypatch):
     setup_sources(tmp_path, monkeypatch)
     client = create_app({"TESTING": True}).test_client()
     with client.session_transaction() as state:
         state["user_id"] = "admin"
         state["admin_csrf"] = "token"
     page = client.get("/sections/admin-support").get_data(as_text=True)
-    assert "Setup required" in page and "data-guest-scan" in page and "data-guest-preview>" not in page
+    assert "Setup required" not in page and "data-guest-scan" in page
+    assert "Preview Cleanup" in page and "Preview Orphaned Data" not in page
+    assert "demo-0" not in page
     reply = client.post(PREVIEW, data={"category": "scan", "csrf_token": "token"})
     assert reply.json["inventory"] == {"estimate": True, "unmatched": 1, "excluded": 1}
     reply = client.post(PREVIEW, data={"category": "expired", "csrf_token": "token"})
-    assert reply.status_code == 409 and "token" not in reply.json
+    assert reply.status_code == 200 and reply.json["count"] == 1
+    assert reply.json["counts"]["recipe_rows"] == 1 and reply.json["counts"]["files"] == 4
+    assert "demo-0" not in reply.get_data(as_text=True)
+    for category in ("orphaned", "retry"):
+        reply = client.post(PREVIEW, data={"category": category, "csrf_token": "token"})
+        assert reply.status_code == 409 and "token" not in reply.json
     assert not support.load_audit_entries()
 
 
@@ -160,6 +167,27 @@ def test_ambiguous_identity_and_folder_only_never_eligible(tmp_path, monkeypatch
     assert batch["review_count"] == 2
 
 
+def test_json_cleanup_at_installation_scale(tmp_path, monkeypatch):
+    paths = setup_sources(tmp_path, monkeypatch, expired=178, active=44, orphans=159)
+    actor = admin_user()
+    with sqlite3.connect(paths.database) as db:
+        db.executemany("INSERT INTO ingredients(user_id,name) VALUES (?, 'test')",
+                       [(f"guest:demo-{index % 21}",) for index in range(427)])
+    before = guests.load_guest_sessions()["guest_sessions"]
+    preview = support.delete_expired_guest_demo_sessions_for_admin(actor)
+    assert preview["eligible_count"] == 178 and preview["counts"]["recipe_rows"] == 428
+    result = support.delete_expired_guest_demo_sessions_for_admin(
+        actor, expected_scope=preview["scope_sha256"], authorized=True, dry_run=False,
+        approval=purge.BATCH_APPROVALS["expired"],
+    )
+    assert result["ok"] and result["deleted_count"] == 178
+    assert guests.load_guest_sessions()["guest_sessions"] == before[178:]
+    assert support.scan_guest_orphans()["unmatched"] == 159
+    assert support.guest_cleanup_status_for_admin(actor)["eligible_count"] == 0
+    assert (paths.root / "demo-178" / "note.txt").is_file()
+    assert not (paths.root / "demo-0").exists()
+
+
 def test_installation_scale_dry_run(tmp_path, monkeypatch):
     paths = setup_sources(tmp_path, monkeypatch, 178, 44, 159)
     for name in ("other-1", "other-2"):
@@ -173,10 +201,11 @@ def test_installation_scale_dry_run(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def ready_app(tmp_path, monkeypatch):
+def ready_app(tmp_path, monkeypatch, request):
     paths = setup_sources(tmp_path, monkeypatch)
-    rehearse(paths)
-    monkeypatch.setenv(guests.GUEST_SESSION_BACKEND_ENV, "db_only")
+    if getattr(request, "param", "db_only") == "db_only":
+        rehearse(paths)
+        monkeypatch.setenv(guests.GUEST_SESSION_BACKEND_ENV, "db_only")
     app = create_app({"TESTING": True})
 
     @app.get("/start-guests")
@@ -243,7 +272,109 @@ def test_admin_review_and_scope(ready_app, monkeypatch):
     assert audit[1]["recipe_rows_deleted"] == 1
 
 
+@pytest.mark.parametrize("ready_app", ["json", "db_only"], indirect=True)
 def test_guest_cleanup_browser(ready_app):
     script = Path(__file__).with_name("browser") / "guest_cleanup.cjs"
-    report = run_browser(ready_app, script.read_text(encoding="utf-8"), {"screens": os.getenv("MODEL_QA")})
+    report = run_browser(ready_app, script.read_text(encoding="utf-8"), {
+        "screens": os.getenv("MODEL_QA"), "fileMode": guests.guest_session_backend_mode() == "json",
+    })
     assert report["errors"] == []
+
+
+def test_file_cleanup_review_is_bound_to_registry_files_and_recipes(tmp_path, monkeypatch):
+    paths = setup_sources(tmp_path, monkeypatch)
+    client = create_app({"TESTING": True}).test_client()
+    with client.session_transaction() as state:
+        state["user_id"] = "admin"
+        state["admin_csrf"] = "token"
+    form = {"category": "expired", "csrf_token": "token", "approval": purge.BATCH_APPROVALS["expired"]}
+    headers = {"Accept": "application/json"}
+    assert client.post(APPLY, data=form, headers=headers).status_code == 409
+    form["review"] = client.post(PREVIEW, data=form).json["token"]
+    assert client.post(APPLY, data={**form, "csrf_token": "wrong"}, headers=headers).status_code == 403
+    assert client.post(APPLY, data={**form, "approval": "delete"}, headers=headers).status_code == 400
+    assert client.post(APPLY, data={**form, "category": "orphaned"}, headers=headers).status_code == 409
+    note = paths.root / "demo-0" / "note.txt"
+    note.write_text("edit", encoding="utf-8")
+    assert client.post(APPLY, data=form, headers=headers).status_code == 409
+    form["review"] = client.post(PREVIEW, data=form).json["token"]
+    with sqlite3.connect(paths.database) as db:
+        db.execute("UPDATE ingredients SET name='edit' WHERE user_id='guest:demo-0'")
+    assert client.post(APPLY, data=form, headers=headers).status_code == 409
+    form["review"] = client.post(PREVIEW, data=form).json["token"]
+    rows = guests.load_guest_sessions()
+    original = rows["guest_sessions"][0]["expires_at"]
+    rows["guest_sessions"][0]["expires_at"] = "2099-01-01T00:00:00Z"
+    guests.save_guest_sessions(rows)
+    assert client.post(APPLY, data=form, headers=headers).status_code == 409
+    assert note.is_file() and not support.load_audit_entries()
+    rows["guest_sessions"][0].update(expires_at=original, is_active=True, lifecycle_state="active")
+    guests.save_guest_sessions(rows)
+    form["review"] = client.post(PREVIEW, data=form).json["token"]
+    response = client.post(APPLY, data=form, headers=headers)
+    assert response.status_code == 200 and "1 guest" in response.json["message"]
+    assert not note.parent.exists()
+    assert (paths.root / "demo-1" / "note.txt").exists() and (paths.root / "unknown" / "note.txt").exists()
+    assert guests.load_guest_sessions()["guest_sessions"] == rows["guest_sessions"][1:]
+    with sqlite3.connect(paths.database) as db:
+        assert {row[0] for row in db.execute("SELECT user_id FROM ingredients")} == {
+            "registered", "guest:demo-1", "guest:orphan-0"}
+    assert not data.application_schema_available(paths.database)
+    assert client.post(APPLY, data=form, headers=headers).status_code == 409
+    event, = support.load_audit_entries()
+    assert event["ok"] and event["deleted_count"] == 1 and event["recipe_rows_deleted"] == 1
+    assert event["files_deleted"] == 4 and event["local_bytes_deleted"] > 0
+    assert "demo-0" not in json.dumps(event)
+
+
+def test_file_cleanup_skips_unsafe_unverifiable_and_busy_guests(tmp_path, monkeypatch):
+    paths = setup_sources(tmp_path, monkeypatch, expired=6)
+    rows = guests.load_guest_sessions()
+    expired = rows["guest_sessions"]
+    expired[0]["expires_at"] = "not a date"
+    expired[1]["session_id"] = "demo-2"
+    expired[3]["id"] = expired[3]["session_id"] = "../outside"
+    expired[4]["user_id"] = "customer"
+    guests.save_guest_sessions(rows)
+    monkeypatch.setattr(purge, "_job_guest_owner_ids", lambda path: {"demo-5"})
+    status = support.guest_cleanup_status_for_admin(admin_user())
+    assert status["eligible_count"] == 0 and status["review_count"] == 6
+    assert (paths.root / "demo-0" / "note.txt").exists()
+    assert not support.load_audit_entries()
+
+
+def test_file_cleanup_rejects_overlapping_account_storage(tmp_path, monkeypatch):
+    paths = setup_sources(tmp_path, monkeypatch)
+    monkeypatch.setattr(accounts, "USERS_FILE", paths.root / "demo-0" / "accounts.json")
+    result = support.delete_expired_guest_demo_sessions_for_admin(admin_user())
+    assert not result["ok"] and result["code"] == "guest_storage_unavailable"
+
+
+def test_file_cleanup_interruption_retains_id_until_retry(tmp_path, monkeypatch):
+    paths = setup_sources(tmp_path, monkeypatch)
+    actor = admin_user()
+
+    def fail(stage, details):
+        if stage == "before_delete" and "workspace_name" in details:
+            raise OSError("simulated workspace error")
+
+    def run(**kwargs):
+        scope = support.delete_expired_guest_demo_sessions_for_admin(actor)["scope_sha256"]
+        return support.delete_expired_guest_demo_sessions_for_admin(
+            actor, expected_scope=scope, authorized=True, dry_run=False,
+            approval=purge.BATCH_APPROVALS["expired"], **kwargs,
+        )
+
+    assert run(failure_injector=fail)["code"] == "json_cleanup_interrupted"
+    with sqlite3.connect(paths.database) as db:
+        assert {row[0] for row in db.execute("SELECT user_id FROM ingredients")} == {
+            "registered", "guest:demo-1", "guest:orphan-0"}
+    assert (paths.root / "demo-0").is_dir()
+    assert len(guests.load_guest_sessions()["guest_sessions"]) == 2
+    failed = support.load_audit_entries()[-1]
+    assert not failed["ok"] and failed["recipe_rows_deleted"] == 1 and failed["files_deleted"] == 0
+    assert run()["deleted_count"] == 1
+    retried = support.load_audit_entries()[-1]
+    assert retried["ok"] and retried["recipe_rows_deleted"] == 0 and retried["files_deleted"] == 4
+    assert not (paths.root / "demo-0").exists()
+    assert len(guests.load_guest_sessions()["guest_sessions"]) == 1
