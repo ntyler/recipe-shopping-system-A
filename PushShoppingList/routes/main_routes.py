@@ -7148,6 +7148,7 @@ def rules_section():
         editor["active_rules"] = list(editor["active_rules"])
         response = make_response(render_template(
             "personal_profile_rules.html", editor=editor, **editor, master_shortcuts=[],
+            personal_rules_css_version=static_asset_version("css/personal-profile-rules.css"),
             app_css_version=static_asset_version("css/app.css"), **rules_asset_versions(),
         ))
         response.cache_control.no_store = True

@@ -47,14 +47,29 @@
 .pp-dialog .pp-choice button:active { background:var(--app-border); }
 .pp-dialog button:focus-visible { outline:2px solid var(--app-primary-hover); outline-offset:1px; }
 .pp-dialog [data-person=rules] { color:var(--app-primary-hover); min-height:44px; }
-.pp-dialog.pp-rules { width:min(1250px,96vw); }
-.pp-dialog.pp-rules .pp-body { display:flex; height:75dvh; padding:0; }
+.pp-dialog.pp-rules {
+    width:min(1760px,94vw); height:92dvh; max-width:100%; max-height:100dvh;
+}
+.pp-dialog.pp-rules form { height:100%; max-height:none; }
+.pp-dialog.pp-rules header { padding:18px 24px; flex:none; background:var(--app-surface); }
+.pp-dialog.pp-rules header button { flex:none; font-weight:600; min-height:36px; background:var(--app-surface-soft); color:var(--app-text); }
+.pp-dialog.pp-rules header button:hover { border-color:var(--app-primary); color:var(--app-primary-hover); }
+.pp-dialog.pp-rules header p { margin:4px 0 0; font-size:13px; color:var(--app-muted); }
+.pp-dialog.pp-rules .pp-body { display:flex; flex:1; min-height:0; overflow:hidden; padding:0; }
 .pp-dialog.pp-rules [role=status] { position:absolute; padding:16px; }
-.pp-dialog.pp-rules iframe { width:100%; border:0; }
-.pp-dialog.pp-rules h2 { overflow-wrap:anywhere; font-size:16px; }
+.pp-dialog.pp-rules iframe { width:100%; height:100%; border:0; }
+.pp-dialog.pp-rules h2 { overflow-wrap:anywhere; font-size:clamp(21px,2vw,30px); line-height:1.2; letter-spacing:-.5px; }
 .pp-dialog.pp-rules footer { display:none; }
-body.pp-rules-page { margin:0; padding:0; background:var(--app-surface); color:var(--app-text); overflow:auto; }
-.pp-rules-page #rulesCard { margin:0; padding:8px; min-width:0; }
+@media(min-width:1000px) and (max-width:1080px) {
+    .pp-dialog.pp-rules { width:98vw; }
+}
+@media(max-width:800px),(max-height:560px) {
+    .pp-dialog.pp-rules { width:100%; height:100dvh; border:0; border-radius:0; }
+    .pp-dialog.pp-rules header { padding:10px 14px; }
+    .pp-dialog.pp-rules header p { display:none; }
+    .pp-dialog.pp-rules header button { min-height:44px; }
+    .pp-dialog.pp-rules h2 { font-size:18px; max-height:3.6em; overflow:auto; }
+}
 @media(max-width:480px) {
     .pp-dialog header,.pp-dialog footer,.pp-dialog .pp-body { padding:12px 14px; }
     .pp-dialog fieldset { padding:8px; }

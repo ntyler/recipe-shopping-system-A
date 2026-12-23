@@ -12,7 +12,7 @@
 }
 #rulesCard .dp-private:not(.fr-compact) .fr-only,
 #rulesCard .dp-private.fr-compact :is(.fr-advanced,[hidden]),
-#rulesCard .dp-private.fr-compact .fd-filters :is([data-show-filters],[data-filter=status],[data-hc=filter],[data-clear]:disabled) {
+#rulesCard .dp-private.fr-compact:not(.fr-library) .fd-filters :is([data-show-filters],[data-filter=status],[data-hc=filter],[data-clear]:disabled) {
     display: none !important;
 }
 #rulesCard .dp-private.fr-compact {

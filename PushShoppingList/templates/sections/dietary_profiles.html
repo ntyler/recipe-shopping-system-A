@@ -1,6 +1,7 @@
 {% set available = food_rules.values() | map('length') | sum %}
 {% set help = "Group existing rules by dietary profile. Review all changes before saving." if available else "Add a food restriction rule before organizing profiles." %}
-<div class="dp-private">
+{% set personal_editor = edit_person is defined %}
+<div class="dp-private{% if personal_editor %} fr-library{% endif %}">
     <div class="pp-bar" data-person-bar hidden></div>
     <div class="fd-heading">
         <div>
@@ -55,6 +56,7 @@
     <div id="frNew" class="fr-only" hidden></div>
     <div class="fr-line fr-only">
         <div class="fr-tabs" aria-label="Rules by reason" role="group"></div>
+        {% if personal_editor %}<span class="fr-range" role="status"></span>{% endif %}
         <div class="fr-options">
             <button type="button" data-fr="columns" popovertarget="frColumnPicker" aria-haspopup="dialog">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg>
@@ -94,17 +96,21 @@
     </div>
     <div class="fd-filters" role="search" aria-label="Filter food restrictions">
         <label>
+            {% if personal_editor %}Search{% endif %}
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
             <input type="search" placeholder="Search restrictions" aria-label="Search restrictions" autocomplete="off" data-filter="search">
         </label>
         <button type="button" data-show-filters aria-expanded="false" aria-controls="fdOptions">Filters</button>
         <div id="fdOptions">
+            {% if personal_editor %}<label>Dietary profile{% endif %}
             <select aria-label="Dietary profile" data-filter="profile">
                 <option value="">All Dietary Profiles</option>
                 <option value="enabled">Active Profiles</option>
                 {% for p in dietary.profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
             </select>
+            {% if personal_editor %}</label><label class="fr-condition-filter">Health condition{% endif %}
             <button type="button" data-hc="filter" aria-haspopup="dialog">All Conditions</button>
+            {% if personal_editor %}</label><label>Rule type{% endif %}
             <select aria-label="Rule type" data-filter="type">
                 <option value="">All Rule Types</option>
                 <option value="require">Required</option>
@@ -112,16 +118,33 @@
                 <option value="review">Review</option>
                 <option value="prefer">Prefer</option>
             </select>
+            {% if personal_editor %}
+            </label>
+            <label class="fr-only">Profile behavior
+                <select data-filter="behavior">
+                    <option value="">All behaviors</option>
+                    <option value="independent">Independent</option>
+                    <option value="dependent">With profile</option>
+                </select>
+            </label>
+            <label>Activation
+            {% endif %}
             <select aria-label="Rule status" data-filter="status">
                 <option value="">All Statuses</option>
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>
+                {% if not personal_editor %}
                 <option value="independent">Independent</option>
                 <option value="assigned">Assigned to Profiles</option>
                 <option value="unassigned">Unassigned</option>
                 <option value="conflict">Potential Conflicts</option>
                 <option value="duplicate">Possible Duplicates</option>
+                {% endif %}
             </select>
+            {% if personal_editor %}
+            </label>
+            <label class="fr-only">Sort<select class="fr-sort-menu" aria-label="Sort rules by"></select></label>
+            {% endif %}
             <button type="button" data-clear>Clear Filters</button>
         </div>
     </div>
@@ -138,7 +161,7 @@
     </div>
     <div class="fd-list"></div>
     <div class="fr-line fr-only fr-footer">
-        <span class="fr-range" role="status"></span>
+        {% if not personal_editor %}<span class="fr-range" role="status"></span>{% endif %}
         <div class="fr-options">
             <button type="button" data-fr="profiles" aria-haspopup="dialog">Manage dietary profiles</button>
             <button type="button" data-fr="conditions" aria-haspopup="dialog">Manage conditions</button>

@@ -170,8 +170,18 @@
         frame.src=url.href;
         dialog.classList.add("pp-rules");
         back=returnToPicker;
-        page(name(id)+" · Food rules & health",'<span role="status">Loading food rules…</span>');
+        page(name(id)+" · Food Rules & Health",'<span role="status">Loading food rules…</span>');
+        const title=find("#ppTitle"), heading=document.createElement("div");
+        title.replaceWith(heading);
+        heading.append(title);
+        heading.insertAdjacentHTML("beforeend","<p>Manage personal food restrictions, dietary preferences, and health conditions.</p>");
         find(".pp-body").append(frame);
+    }
+    function cancelEditing() {
+        const frame=find("iframe");
+        if (frame?.contentDocument?.querySelector(".fd-draft:not([hidden]), .fr-edit, dialog[open]") &&
+            !window.confirm("Discard unsaved changes to food rules and health?")) return;
+        returnToPicker();
     }
     function manage() {
         back=choose;
@@ -286,7 +296,7 @@
     };
     dialog.addEventListener("cancel",event=>{
         if (pending || editing) event.preventDefault();
-        if (!pending && editing) returnToPicker();
+        if (!pending && editing) cancelEditing();
     });
     document.addEventListener("click",event=>{
         const trigger=event.target.closest('[data-person],a[aria-label="Scan Barcode"]');
@@ -294,7 +304,7 @@
         event.preventDefault();
         const {id,person:action="barcode",owner}=trigger.dataset;
         if (pending) return;
-        if (action==="close") return editing?returnToPicker():dialog.close();
+        if (action==="close") return editing?cancelEditing():dialog.close();
         if (action==="back") return back?.();
         run(async()=>{
             if (!dialog.open) {

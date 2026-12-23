@@ -261,3 +261,31 @@ def test_shopping_profile_edit(rules_app, client):
     assert result["errors"] == []
     assert read(client)["selected"] == ["me"]
     assert [row["owner"] for row in read(client)["records"] if row["label"] == "Check kelp"] == [result["gary"]]
+
+
+def test_profile_rule_library(rules_app, client):
+    from test_food_profiles import add_profile, save
+    doc = draft(client)
+    rows = doc["dietary"]["rows"]
+    add_profile(doc, rows["require"][0]["id"], "Organic", "Dietary preference")
+    add_profile(doc, rows["avoid"][0]["id"], "Additives", "Dietary preference")
+    for kind, label, terms in [
+        ("avoid", "No BHA", ["bha", "butylated hydroxyanisole"]),
+        ("avoid", "No BHT", ["bht", "butylated hydroxytoluene"]),
+        ("review", "Check sweeteners", ["corn syrup", "high fructose corn syrup", "agave", "maltose"]),
+        ("review", "Check dyes", ["red 40", "blue 1", "yellow 6"]),
+        ("prefer", "Whole grains", ["oats", "whole wheat"]),
+        ("prefer", "Local produce", ["locally grown"]),
+        ("prefer", "Fresh herbs", ["basil", "parsley"]),
+        ("prefer", "Plant protein", ["beans", "lentils"]),
+        ("prefer", "Cold pressed oils", ["cold pressed"]),
+    ]:
+        rid = uuid4().hex
+        doc["food_rules"][kind].append(dict(label=label, terms=terms))
+        rows[kind].append(dict(id=rid, independent=True, origin="manual"))
+    assert save(client, doc).status_code == 200
+    before = draft(client)
+    script = Path(__file__).with_name("browser") / "personal_profiles.cjs"
+    result = run_browser(rules_app, script.read_text(encoding="utf-8"), {"screens": os.getenv("RULES_QA"), "library": True})
+    assert result["errors"] == []
+    assert draft(client) == before

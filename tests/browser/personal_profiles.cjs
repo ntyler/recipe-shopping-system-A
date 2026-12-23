@@ -1,7 +1,7 @@
 const {chromium}=require(process.argv[1]);
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
-const {screens,edit}=JSON.parse(fs.readFileSync(0,"utf8"));
+const {screens,edit,library}=JSON.parse(fs.readFileSync(0,"utf8"));
 (async()=>{
     const browser=await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page=await browser.newPage({viewport:{width:1780,height:940},reducedMotion:"reduce"});
@@ -25,6 +25,110 @@ const {screens,edit}=JSON.parse(fs.readFileSync(0,"utf8"));
         await root.waitFor();
     };
     const shot=async key=>{if (screens) await page.screenshot({path:screens+"/"+key+".png"});};
+    async function testLibrary() {
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
+        await page.locator(".app-toolbar-actions .pp-trigger").click();
+        await dlg.getByRole("button",{name:"Edit My Profile",exact:true}).click();
+        await click("rules");
+        const frame=page.frameLocator(".pp-dialog iframe");
+        const panel=frame.locator(".fr-library[data-workspace=ready]");
+        const rows=panel.locator(".fr-record");
+        const q=selector=>panel.locator(selector);
+        const size=async(width,height)=>{
+            await page.setViewportSize({width,height});
+            await panel.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+            await shot("food-rules-"+width);
+            const overflow=await panel.evaluate(el=>[el,el.ownerDocument.documentElement,...el.querySelectorAll(".fr-row,.fr-head,.fd-filters,.fr-line")].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>[e.className,e.scrollWidth,e.clientWidth]));
+            assert.deepEqual(overflow,[],String(width)+" "+JSON.stringify(overflow));
+        };
+        await panel.waitFor();
+        assert.equal(await rows.count(),13);
+        assert.equal(await page.title(),"Shopping List");
+        assert.equal(await page.locator("vite-error-overlay,nextjs-portal,#webpack-dev-server-client-overlay").count(),0);
+        await size(1920,1080);
+        await size(1440,900);
+        await size(1366,768);
+        await size(1024,768);
+        for (const width of [390,375,320]) {
+            await size(width,width===390?844:width===375?812:568);
+            await q("[data-show-filters]").click();
+            await q("[data-filter=type]").selectOption("review");
+            assert.equal(await rows.count(),2);
+            await shot("food-filters-"+width);
+            await q("[data-clear]").click();
+            await q("[data-show-filters]").click();
+        }
+        await page.setViewportSize({width:1440,height:900});
+        await rows.last().scrollIntoViewIfNeeded();
+        assert(await q(".fr-head").evaluate(el=>Math.abs(el.getBoundingClientRect().top)<2));
+        await panel.evaluate(el=>el.ownerDocument.defaultView.scrollTo(0,0));
+        for (const name of ["possible","linked","preference","all"]) {
+            await q('.fr-tabs [data-view="'+name+'"]').click();
+            assert.equal(await q('.fr-tabs [aria-pressed=true]').getAttribute("data-view"),name);
+        }
+        await q("[data-kind=avoid]").click();
+        assert.equal(await rows.count(),5);
+        await q("[data-filter=search]").fill("butylated");
+        assert.equal(await rows.count(),2);
+        await q("[data-filter=behavior]").selectOption("dependent");
+        assert.equal(await rows.count(),0);
+        await q("[data-clear]").click();
+        await q(".fr-sort-menu").selectOption("-label");
+        assert.equal(await rows.first().locator("textarea").inputValue(),"Whole grains");
+        await q("[data-clear]").click();
+        await q("[data-fr=columns]").click();
+        await q("#frColumnPicker input[value=activation]").uncheck();
+        await q("#frColumnPicker [data-fr=show-all]").click();
+        const first=rows.filter({has:page.locator('[aria-label="Actions for Check dyes"]')});
+        const more=first.locator("[data-fr=toggle-terms]");
+        await more.click();
+        assert.equal(await first.locator(".fr-term:visible").count(),3);
+        await more.click();
+        assert.equal(await first.locator(".fr-term:visible").count(),2);
+        const menu=async action=>{
+            await first.locator(".fd-more").click();
+            await q("[data-row-command="+action+"]").click();
+        };
+        await menu("edit");
+        await q(".fr-edit [data-fr=cancel]").click();
+        await menu("reason");
+        await q(".fr-edit [data-fr=cancel]").click();
+        await menu("condition");
+        await q(".hc-dialog[open]").waitFor();
+        await page.keyboard.press("Escape");
+        await menu("assign");
+        await q(".fd-assign:popover-open").waitFor();
+        await page.keyboard.press("Escape");
+        await menu("remove-rule");
+        await frame.getByText("Remove this rule?",{exact:true}).waitFor();
+        await page.keyboard.press("Escape");
+        await frame.locator("#rulesEditorModal[open]").waitFor({state:"hidden"});
+        await menu("term");
+        const term=q(".fr-term-editor:popover-open");
+        await term.locator("textarea").fill("test term");
+        await term.locator("[type=submit]").click();
+        await first.getByRole("button",{name:"Remove matching term test term"}).click();
+        await menu("activate");
+        await q("[data-kind=inactive]").click();
+        assert.equal(await rows.count(),1);
+        await q("[data-clear]").click();
+        await q("[data-table-action=undo]").click();
+        await q("[data-table-action=redo]").click();
+        let warned=false;
+        page.once("dialog",async modal=>{warned=true;await modal.dismiss();});
+        await dlg.getByRole("button",{name:"Close",exact:true}).click();
+        assert(warned);
+        await q("[data-table-action=discard]").click();
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("system"));
+        await page.emulateMedia({colorScheme:"dark"});
+        await frame.locator('html[data-app-resolved-theme="dark"]').waitFor({state:"attached"});
+        await page.evaluate(()=>window.aiPantryTheme.setPreference("light"));
+        await frame.locator('html[data-app-resolved-theme="light"]').waitFor({state:"attached"});
+        await shot("food-rules-light");
+        await dlg.getByRole("button",{name:"Close",exact:true}).click();
+        await dlg.locator("[name=all]").waitFor();
+        console.log(JSON.stringify({errors}));
+    }
     async function editProfiles() {
         const pencil=name=>dlg.getByRole("button",{name:name==="My Profile"?"Edit My Profile":"Edit "+name+"’s profile",exact:true});
         const nameField=dlg.locator("[name=name]");
@@ -109,6 +213,7 @@ const {screens,edit}=JSON.parse(fs.readFileSync(0,"utf8"));
     }
     try {
         await page.goto(base+"/test-rules");
+        if (library) return await testLibrary();
         if (edit) {
             await page.evaluate(()=>window.aiPantryTheme.setPreference("dark"));
             await page.locator(".app-toolbar-actions .pp-trigger").click();
