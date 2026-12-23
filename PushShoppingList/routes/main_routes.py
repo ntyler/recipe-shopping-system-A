@@ -4575,6 +4575,7 @@ def recipe_library_card(row, saved, meta):
         )},
         "origin": "manual" if recipe_url_type(url) == "Manual" else "ai" if inferred else "imported",
         "ai_inferred": inferred,
+        "conflicts": row["food_rule_status"].get("conflicts", 0),
         "review": row["food_rule_status"].get("count") if row["food_rule_status"].get("needs_review") else 0,
         "category": recipe_home_badge_label(row, saved),
         "cuisine": home_label_text(saved.get("cuisine")),
@@ -5236,48 +5237,8 @@ def imported_recipe_uses_pdf_path(recipe_url):
 
 
 def recipe_food_rule_status(recipe_data, food_rules=None):
-    flagged_items = []
-
-    for ingredient in recipe_data.get("ingredients", []) or []:
-        if isinstance(ingredient, dict):
-            name = str(ingredient.get("ingredient") or ingredient.get("original_text") or "").strip()
-            text = " ".join([
-                str(ingredient.get("ingredient") or ""),
-                str(ingredient.get("original_text") or ""),
-                str(ingredient.get("preparation") or ""),
-            ])
-        else:
-            name = str(ingredient or "").strip()
-            text = name
-
-        if not text.strip():
-            continue
-
-        status = shopping_item_food_rule_status(text, rules=food_rules)
-        label = name or "Ingredient"
-
-        if status.get("needs_review"):
-            issue_text = status.get("marker", "").replace("Food rule review: ", "")
-            flagged_items.append(f"{label}: {issue_text}" if issue_text else label)
-
-        text_review = recipe_view_ingredient_food_review(ingredient) if isinstance(ingredient, dict) else {}
-        if text_review.get("needs_review"):
-            issue_text = str(text_review.get("reason") or "").strip()
-            flagged_items.append(f"{label}: {issue_text}" if issue_text else label)
-
-    seen = set()
-    unique_items = []
-    for item in flagged_items:
-        key = item.lower()
-        if key not in seen:
-            unique_items.append(item)
-            seen.add(key)
-
-    return {
-        "needs_review": bool(unique_items),
-        "marker": "Food rule review: " + "; ".join(unique_items) if unique_items else "",
-        "count": len(unique_items),
-    }
+    from PushShoppingList.services.recipe_food_review import summary
+    return summary(recipe_data, food_rules if food_rules is not None else load_food_rules())
 
 
 def recipe_food_rule_ingredient_has_text(ingredient):

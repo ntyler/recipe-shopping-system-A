@@ -1,4 +1,5 @@
 import {action, dialog, input, select} from './recipe-preview-edit-controls.js';
+import {mountFoodReview} from './recipe-preview-review.js';
 import {bindUnitPicker} from './recipe-preview-unit.js';
 import {bindGeneration, ingredientPhoto} from './recipe-preview-image.js';
 
@@ -11,7 +12,9 @@ export function masterId(item) {
 // of a master match. In particular a recipe row's own id is never a master id.
 function rename(item, name) {
     if (item.ingredient === name) return;
-    for (const key of [...Object.keys(recipeIngredientMatchSnapshot(item)), 'ingredient_id',
+    // Keep the imported wording as provenance, separate from the new match.
+    if (item.original_text && !item.source_text) item.source_text = item.original_text;
+    for (const key of [...Object.keys(recipeIngredientMatchSnapshot(item)), 'ingredient_id', 'original_text',
         'master_ingredient_id', 'canonical_ingredient', 'form', 'purchase_group', 'ingredient_image_url',
         'ingredient_image_generated_at', 'ingredient_image_prompt', 'ingredient_image_source', 'food_review', 'confidence']) {
         delete item[key];
@@ -97,7 +100,7 @@ export function openIngredientMaster(id, search) {
     window.open(masterDataViewerUrl('/admin/master-data/ingredients', {edit_ingredient_id:id, search}), '_blank', 'noopener');
 }
 
-function bindIngredientPicker(form, draft, generation) {
+function bindIngredientPicker(form, draft, generation, refreshReview) {
     const box = form.closest('dialog');
     const field = form.elements.ingredient;
     const open = action('Open master ingredient', () => {
@@ -118,6 +121,11 @@ function bindIngredientPicker(form, draft, generation) {
         hint.textContent = open.disabled ? 'Select a match to open its master record, or keep a custom name.' : '';
     };
     const pick = (fields, match) => {
+        if (fields.ingredient !== draft.ingredient) {
+            if (draft.original_text && !draft.source_text) draft.source_text = draft.original_text;
+            delete draft.original_text;
+            delete draft.food_review;
+        }
         if (fields.ingredient_id !== masterId(draft)) {
             for (const key of Object.keys(recipeIngredientMatchSnapshot(draft))) delete draft[key];
             delete draft.ingredient_image_url;
@@ -128,6 +136,7 @@ function bindIngredientPicker(form, draft, generation) {
         Object.assign(draft, fields, match);
         field.value = fields.ingredient;
         update();
+        refreshReview?.();
     };
     field.recipeIngredientDraft = {
         id:currentId, pick,
@@ -186,7 +195,7 @@ function bindIngredientPicker(form, draft, generation) {
     return update;
 }
 
-export function ingredientDialog(title, item, apply, {component = false, bundleName = '', imageDraft} = {}) {
+export function ingredientDialog(title, item, apply, {component = false, bundleName = '', imageDraft, review} = {}) {
     const draft = {...item};
     let generation;
     const checked = recipeIngredientIsOptional(item) ? 'checked' : '';
@@ -232,7 +241,9 @@ export function ingredientDialog(title, item, apply, {component = false, bundleN
                 form.querySelector('.quick-generation').scrollIntoView({block:'nearest'});
             };
         }
-        const update = bindIngredientPicker(form, draft, generation);
+        let refreshReview;
+        const update = bindIngredientPicker(form, draft, generation, () => refreshReview?.());
+        if (review) refreshReview = mountFoodReview(form, review, () => readFields(form, draft), update, component);
         const updateUnit = bindUnitPicker(form.elements.unit);
         const advanced = action('Advanced Edit', () => {
             closeRecipeEditRowMenus();
@@ -245,6 +256,7 @@ export function ingredientDialog(title, item, apply, {component = false, bundleN
                 if (component) form.elements.optional.checked = recipeIngredientIsOptional(next);
                 updateUnit();
                 update();
+                refreshReview?.();
             });
         }, 'settings', 'Advanced Edit');
         form.querySelector('footer').prepend(advanced);

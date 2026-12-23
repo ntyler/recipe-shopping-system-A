@@ -1,3 +1,4 @@
+import {createFoodReview} from './recipe-preview-review.js';
 import {ingredientDialog} from './recipe-preview-ingredient.js';
 import {editImage} from './recipe-preview-image.js';
 import {equipmentDialog} from './recipe-preview-equipment.js';
@@ -267,15 +268,24 @@ function editIngredient(row, refresh) {
     const images = integratedRecipePreview.quick.images;
     const imageDraft = {pending:row ? images.get(row) : null};
     const item = row ? collectRecipeIngredientRows()[rows('ingredient').indexOf(row)] : {};
+    const original = {...item};
+    const review = integratedRecipePreview.quick.foodReview.context(row);
     if (row?.dataset.imageSource) item.ingredient_image_source = row.dataset.imageSource;
     return ingredientDialog(row ? 'Edit ingredient' : 'Add ingredient', item, data => {
+        if (data.keepOriginal && row) {
+            const first = newRecipeChoiceOption(original);
+            const alternative = newRecipeChoiceOption(item);
+            writeRecipeChoiceGroups(editableIngredient(row, original), [first, alternative], first.id);
+            refresh('Add ingredient alternative');
+            return;
+        }
         if (row) updateStepReferences('ingredient', recipeIngredientDirectField(row,'ingredient').value, item.ingredient,row);
         const result = row ? editableIngredient(row,item) : addRecipeIngredientRow(item);
         if (imageDraft.change) images.set(result,imageDraft.change);
         else images.delete(result);
         if (data.choices) editChoices(result, refresh, item);
         else refresh();
-    }, {imageDraft});
+    }, {imageDraft, review});
 }
 
 function moveActions(name, index, count, move) {
@@ -333,7 +343,7 @@ function bundleComponentEditor(group, prefix, orders, update) {
         orders.set(prefix, order);
         update(component);
     };
-    const edit = component => {
+    const edit = (component, node) => {
         const adding = component === values.length;
         const item = canonicalRecipeIngredientAmountForSave(values[component] || {});
         ingredientDialog(adding ? 'Add ingredient to bundle' : 'Edit bundle ingredient', item, () => {
@@ -341,7 +351,7 @@ function bundleComponentEditor(group, prefix, orders, update) {
             values[component] = item;
             if (adding) updateItems(component);
             else update(component);
-        }, {component:true});
+        }, {component:true, review:integratedRecipePreview.quick.foodReview.context(node)});
     };
     function bind(node, component) {
         if (!values[component]) return;
@@ -351,8 +361,8 @@ function bundleComponentEditor(group, prefix, orders, update) {
         if (check) check.dataset.taskKey = prefix + order.positions[component];
         const copy = node.querySelector('.recipe-task-text, .recipe-preview-option-text');
         copy.title = 'Edit bundle ingredient';
-        copy.onclick = () => edit(component);
-        node.append(bundleTools(values, component, false, () => edit(component), updateItems));
+        copy.onclick = () => edit(component, node);
+        node.append(bundleTools(values, component, false, () => edit(component, node), updateItems));
     }
     return {bind, label, add: () => edit(values.length)};
 }
@@ -691,6 +701,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         return strip;
     }
 
+    const foodReview = createFoodReview(state, signal);
     function decorateIngredients(section) {
         const list = rows('ingredient');
         const {ingredients, ingredient_groups: groups} = state.model;
@@ -732,6 +743,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             line.append(tools('ingredient',row,i,list.length));
         });
 
+        foodReview.decorate(section, list);
         // Totals only disclose their sources. Moving or deleting a total would
         // ambiguously affect several independently authored ingredients.
         for (const total of section.querySelectorAll('.recipe-preview-total')) {
@@ -897,7 +909,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         notes.after(reflection);
         decorateRows('reflection',reflection,':scope > div');
     }
-    state.quick = {decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
+    state.quick = {foodReview, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
         hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
     globalThis.recipeEditHistory?.begin({
         refresh,

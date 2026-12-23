@@ -113,6 +113,9 @@
     & .rl-labels [data-category] { color:var(--green); background:var(--tint); }
     &.current-recipes-hide-ai-inferred [data-inferred] { display:none; }
     & .rl-labels :is([data-review],[data-failed]) { color:var(--app-danger); }
+    & .rl-labels [data-review] { border:1px solid currentColor; text-decoration:none; padding:5px 8px; }
+    & .rl-labels [data-review][data-conflict="false"] { color:var(--app-warning, #c67e00); }
+    & .rl-labels [data-review]:hover { text-decoration:underline; }
     & .rl-controls, & .rl-scale { border-top:var(--line); margin:6px 12px 0; padding:6px 0; justify-content:space-between; font-size:13px; }
     & .rl-controls button { padding:3px; min-height:32px; font-size:13px; text-align:left; }
     & .rl-controls [data-menu=book] { flex:1; justify-content:flex-start; }

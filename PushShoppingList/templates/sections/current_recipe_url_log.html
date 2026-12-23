@@ -51,6 +51,11 @@
                 {% for key,label in [('book','Cookbook'), ('category','Meal category'), ('cuisine','Cuisine'), ('profiles','Dietary profile')] %}
                 <label>{{ label }}<select name="{{ key }}"><option value="">All</option></select></label>
                 {% endfor %}
+                <label>Food review<select name="reviewStatus">
+                    <option value="">All</option><option value="any">Needs food review</option>
+                    <option value="conflict">Rule conflicts</option><option value="verify">Needs clarification</option>
+                    <option value="clear">No flags</option>
+                </select></label>
                 <label>Origin<select name="origin">
                     <option value="">All</option><option value="manual">Created by you</option>
                     <option value="ai">AI-inferred</option><option value="imported">Imported</option>
@@ -110,7 +115,7 @@
             </section>
             <section>
                 <h3>Quick Filters</h3>
-                {% for key, label in [('added','Recently added'), ('favorites','Favorites'), ('assigned','Cookbook recipes'), ('unclassified','Unclassified'), ('image','Missing images'), ('pdf','Missing PDFs')] %}
+                {% for key, label in [('added','Recently added'), ('favorites','Favorites'), ('assigned','Cookbook recipes'), ('unclassified','Unclassified'), ('image','Missing images'), ('pdf','Missing PDFs'), ('review','Needs food review')] %}
                 <button type="button" data-quick="{{ key }}">{{ label }} <span data-total="{{ key }}"></span></button>
                 {% endfor %}
             </section>
@@ -174,7 +179,7 @@
                     <span data-inferred>AI-inferred</span>
                     <span data-stub>Menu stub</span>
                     <span class="menu-recipe-status-failed" data-failed></span>
-                    <button type="button" data-review onclick="return openRecipeFoodReviewFromRecipeView(this, event)"></button>
+                    <a data-review onclick="return openRecipeEditPageFromMenu(this, event)"></a>
                 </div>
             </div>
             <div class="rl-controls">

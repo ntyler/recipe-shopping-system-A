@@ -140,6 +140,10 @@ window.recipeLibrary = (() => {
     function matches(row, field, value) {
         switch (field) {
             case "query": return recipeSearchMatches(row.search, value);
+            case "reviewStatus":
+                if (value === "conflict") return row.conflicts > 0;
+                if (value === "verify") return row.review > row.conflicts;
+                return value === "clear" ? !row.review : !!row.review;
             case "favorites": return row.favorite;
             case "ingredient": return Object.hasOwn(row.ingredients, value);
             case "profiles": return row.profiles.includes(value);
@@ -162,7 +166,7 @@ window.recipeLibrary = (() => {
     }
 
     function overview() {
-        const totals = {manual:0, ai:0, imported:0, assigned:0, unclassified:0, image:0, pdf:0, favorites:0};
+        const totals = {manual:0, ai:0, imported:0, assigned:0, unclassified:0, image:0, pdf:0, favorites:0, review:0};
         const popular = new Map();
         for (const row of rows) {
             totals[row.origin]++;
@@ -170,6 +174,7 @@ window.recipeLibrary = (() => {
             if (!row.image) totals.image++;
             if (!row.pdf) totals.pdf++;
             if (row.favorite) totals.favorites++;
+            if (row.review) totals.review++;
             for (const [id,name] of Object.entries(row.ingredients)) {
                 if (!id) continue;
                 if (!popular.has(id)) popular.set(id, {name,count:0});
@@ -343,8 +348,18 @@ window.recipeLibrary = (() => {
             find("[data-failed]").textContent = failure.label;
             find("[data-failed]").title = failure.title;
         }
-        find("[data-review]").hidden = !row.review;
-        find("[data-review]").textContent = "Food Review (" + row.review + ")";
+        const review = find("[data-review]");
+        review.hidden = !row.review;
+        if (row.review) {
+            const target = new URL(row.edit, location.href);
+            target.searchParams.set("food_review", "1");
+            target.hash = "recipe-preview";
+            review.href = target.href;
+            review.textContent = "Food Review (" + row.review + ")";
+            review.dataset.conflict = String(!!row.conflicts);
+            review.title = "Review ingredients in Quick Edit";
+            review.setAttribute("aria-label", review.textContent + " for " + row.name);
+        }
         find("[data-menu-ai]").hidden = !stub && !(row.ai_inferred && row.parent_menu_snapshot_id);
         each("[data-menu-section]", el => {
             el.dataset.menuSection = row.menu_section || "";
@@ -427,6 +442,7 @@ window.recipeLibrary = (() => {
             filters = {};
             order = "manual";
             if (d.ingredient) filters.ingredient = d.ingredient;
+            else if (d.quick === "review") filters.reviewStatus = "any";
             else if (d.quick === "added") order = "added";
             else if (d.quick === "unclassified") filters.book = "Unclassified";
             else if (["favorites","assigned"].includes(d.quick)) filters[d.quick] = true;
@@ -629,6 +645,10 @@ window.recipeLibrary = (() => {
         else root.dataset.lazyLoaded = "";
     }
 
+    if (window.BroadcastChannel) {
+        const channel = new BroadcastChannel("pantry-food-rules");
+        channel.onmessage = invalidate;
+    }
     window.addEventListener("pageshow", event => {
         if (!event.persisted || !root) return;
         safeStorageSet(sessionStorage,sessionKey,"");

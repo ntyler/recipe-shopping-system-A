@@ -71,6 +71,11 @@
     async function save(payload) {
         if (hasDraft()) throw Error("Finish or discard your rule edits before switching profiles.");
         await request(payload);
+        if (window.BroadcastChannel) {
+            const channel = new BroadcastChannel("pantry-food-rules");
+            channel.postMessage("changed");
+            channel.close();
+        }
         if (editing && payload.action==="edit") return refreshPicker();
         dialog.close();
         location.reload();

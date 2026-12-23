@@ -511,6 +511,12 @@ function dietaryDashboardModel(data) {
             const {pinned} = draft.state();
             draft.reset();
             count=0;
+            // Notify open recipe tabs without broadcasting profile details.
+            if (window.BroadcastChannel) {
+                const channel = new BroadcastChannel("pantry-food-rules");
+                channel.postMessage("changed");
+                channel.close();
+            }
             if (data.edit_person) {
                 if (window.frameElement) window.frameElement.dispatchEvent(new Event("profile-rules-saved"));
                 else location.reload();

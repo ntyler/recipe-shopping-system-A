@@ -162,7 +162,7 @@ def test_food_review_badges_open_active_review_flow():
     assert "createIngredientFromFoodReviewChoice(this, event)" in script
 
     assert recipe_view.count("openRecipeFoodReviewFromRecipeView(this, event)") == 1
-    assert current_recipes.count("openRecipeFoodReviewFromRecipeView(this, event)") >= 1
+    assert '<a data-review onclick="return openRecipeEditPageFromMenu(this, event)"' in current_recipes
     assert 'class="rl-labels"' in current_recipes
     assert cookbooks.count("openRecipeFoodReviewFromRecipeView(this, event)") >= 1
     assert "openIngredientFoodReviewFromRecipeView(this, event)" in recipe_view

@@ -469,6 +469,16 @@ async function openIntegratedRecipePreview({history = true} = {}) {
     }
     await Promise.all([refreshIntegratedRecipePreview(), refreshRecipePreviewMeals(state)]);
     const previewUrl = new URL(location.href);
+    if (previewUrl.searchParams.get("food_review") === "1" && integratedRecipePreview === state && state.projectionReady) {
+        previewUrl.searchParams.delete("food_review");
+        window.history.replaceState(window.history.state, "", previewUrl);
+        const {startQuickEdit} = await import('./recipe-preview-edit.js');
+        if (integratedRecipePreview === state && !state.quick) {
+            state.openFoodReview = true;
+            state.options.combine_ingredients = false;
+            await startQuickEdit(state);
+        }
+    }
     if (previewUrl.searchParams.get("plan_discovery") === "1" && integratedRecipePreview === state) {
         previewUrl.searchParams.delete("plan_discovery");
         window.history.replaceState(window.history.state, "", previewUrl);
@@ -535,6 +545,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
     try {
         // Keep the displayed mode and print options consistent until this request wins.
         const payload = recipePreviewRequest(state);
+        if (state.quick) payload.include_food_review = true;
         if (nutritionMode) payload.options.nutrition_mode = nutritionMode;
         const response = await fetch('/api/recipe_preview', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload), signal: state.abort.signal});
         const data = await response.json();
@@ -552,6 +563,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         // reader may have kept scrolling during a save or preview request.
         restoreReading = state.beginQuickRender?.() || state.captureReading?.();
         state.model = data.recipe;
+        state.foodReview = data.food_review;
         state.publication = data.pdf_publication;
         setPreviewPdfLink(state, state.publication?.public_url);
         const temporary = state.page.querySelector('[data-preview-action="preview-pdf"]');
@@ -1511,20 +1523,21 @@ async function openRecipePreviewPdf(state, button) {
     }
 }
 
-async function addRecipePreviewToShoppingList(state, button) {
+async function addRecipePreviewToShoppingList(state, button, payload) {
     if (!state?.model || state.historyBusy || globalThis.recipeEditHistory?.busy) return;
     state.shoppingBusy = state.historyBusy = button.disabled = true;
     globalThis.recipeEditHistory?.update();
     recipePreviewStatus('Adding ingredients to your shopping list…');
     try {
         const data = await postRecipePreviewAction('/api/recipe_preview/shopping-list',
-            {...recipePreviewRequest(state),with_history:Boolean(state.historyController)});
+            {...(payload || recipePreviewRequest(state)),with_history:Boolean(state.historyController)});
         if (integratedRecipePreview !== state) return;
         const message = data.message || 'Ingredients added to your shopping list.';
         shoppingPreviewStatus(message,data.list_count);
         if (data.operation_id) globalThis.recipeEditHistory?.recordAction({
             kind:'shopping',id:data.operation_id,label:'Add to Shopping List',message,
         });
+        return true;
     } catch (error) {
         if (integratedRecipePreview === state) recipePreviewStatus(error.message, true);
     } finally {

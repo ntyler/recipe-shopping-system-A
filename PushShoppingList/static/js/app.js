@@ -24707,7 +24707,8 @@ function invalidateRecipeEditorCache(url = "") {
 }
 
 async function fetchRecipeEditorDataFromServer(url) {
-    const response = await fetch(`/api/recipe?url=${encodeURIComponent(url)}`, {
+    const localReview = new URLSearchParams(location.search).get("food_review") === "1";
+    const response = await fetch(`/api/recipe?url=${encodeURIComponent(url)}` + (localReview ? "&food_review=1" : ""), {
         cache: "no-store",
     });
     const data = await response.json();
@@ -24768,6 +24769,7 @@ function prefetchRecipeEditorData(url) {
 }
 
 function prefetchRecipeEditorDataFromTarget(target) {
+    if (target?.closest?.("[data-review]")) return;
     const trigger = target && target.closest
         ? target.closest(
             "[data-recipe-url][onclick*='openRecipeEditor'], "

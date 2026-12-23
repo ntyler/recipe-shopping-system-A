@@ -4915,7 +4915,7 @@ def canonicalize_edit_ingredients_for_scale(ingredients, recipe_data):
     ]
 
 
-def load_editable_recipe(url):
+def load_editable_recipe(url, *, local_review=False):
     url = str(url or "").strip()
     loaded_recipe_data = load_recipe_output(url, equipment_consumer="editor_api")
     recipe_data = loaded_recipe_data or {"source_url": url}
@@ -5010,7 +5010,7 @@ def load_editable_recipe(url):
             "cover_image_prompt": cover_image_prompt,
             **recipe_info,
             "scaling": scaling,
-            "ingredients": annotate_ingredients_for_food_review(edit_ingredients),
+            "ingredients": edit_ingredients if local_review else annotate_ingredients_for_food_review(edit_ingredients),
             "equipment": editable_equipment_records(source_url, recipe_data.get("equipment", [])),
             "instructions": normalize_instruction_rows(recipe_data.get("instructions", [])),
             "nutrition": normalize_nutrition_rows(

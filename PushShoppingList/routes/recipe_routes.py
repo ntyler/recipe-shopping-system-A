@@ -4316,6 +4316,8 @@ def api_recipe_route():
         if canary_token:
             return _structured_equipment_canary_recipe_get(canary_token, url)
 
+        if request.args.get("food_review") == "1":
+            return jsonify(load_editable_recipe(url, local_review=True))
         return jsonify(load_editable_recipe(url))
 
     data = request.get_json(silent=True)
@@ -4834,6 +4836,28 @@ def api_recipe_image_progress_route():
     return jsonify(load_recipe_image_progress(url=url or None))
 
 
+@recipe_bp.post("/api/recipe_preview/food-review")
+def recipe_food_review_route():
+    from PushShoppingList.services import recipe_food_review
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("item"), dict):
+        return jsonify(ok=False, error="Choose an ingredient to check."), 400
+    ai = data.get("ai") is True
+    if ai and (not active_user_id() or is_guest_session() or not current_user()):
+        return jsonify(ok=False, error="Sign in to request AI alternatives."), 401
+    url = data.get("url")
+    if not isinstance(url, str) or not url or not load_recipe_output(url):
+        return jsonify(ok=False, error="Recipe was not found."), 404
+    try:
+        fields = ("ingredient", "preparation", "notes", "purchasable_item", "original_text")
+        item = {k: v[:500] for k, v in data["item"].items() if k in fields and isinstance(v, str)}
+        options = data.get("choices")
+        names = [v for v in options[:8] if isinstance(v, str)] if isinstance(options, list) else []
+        return jsonify(ok=True, **recipe_food_review.suggestions(item, ai=ai, choices=names))
+    except ValueError:
+        return jsonify(ok=False, error="Could not check this ingredient. Check its name and your profile."), 400
+
+
 @recipe_bp.route("/api/recipe_preview", methods=["POST"])
 def api_recipe_preview_route():
     from PushShoppingList.services.recipe_preview_service import (
@@ -4842,6 +4866,12 @@ def api_recipe_preview_route():
     try:
         payload = request.get_json(silent=True) or {}
         result = build_recipe_preview(payload)
+        if payload.get("include_food_review") is True:
+            from PushShoppingList.services import recipe_food_review
+            try:
+                result["food_review"] = recipe_food_review.preview(result["recipe"]["ingredient_groups"])
+            except (ValueError, KeyError, TypeError, OSError):
+                result["food_review"] = {"error": "Couldn’t check food rules. Check your profile and try again."}
         user = current_public_user()
         if user:
             from PushShoppingList.services.user_management_service import csrf_token
