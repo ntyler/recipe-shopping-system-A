@@ -1112,10 +1112,17 @@
          hidden>
     <div class="app-page-heading-row">
         <div>
-            <h2>Notifications</h2>
-            <p>Review support updates and manage notification settings.</p>
+            <h2 data-workspace-title>Notifications</h2>
+            <p data-notice-confirmation role="status">Review ticket updates and choose which alerts appear in AI Pantry.</p>
         </div>
         <div class="app-page-actions">
+            {% if current_user and not is_guest_demo|default(false) %}
+            <button type="button" class="app-page-secondary-action" data-notice-preferences
+                    aria-haspopup="dialog" aria-controls="noticePreferences" disabled>
+                {{ shell.app_icon("settings") }}
+                <span>Notification Preferences</span>
+            </button>
+            {% endif %}
             <button type="button"
                     class="app-page-secondary-action"
                     data-push-notifications-open
@@ -1136,14 +1143,12 @@
                 {% if current_user and not is_guest_demo|default(false) %}
                 <div class="notice-controls">
                     <div role="group" aria-label="Read status">
-                        <button type="button" data-notice-state="all" aria-pressed="true">All</button>
-                        <button type="button" data-notice-state="unread" aria-pressed="false">Unread</button>
-                        <button type="button" data-notice-state="read" aria-pressed="false">Read</button>
+                        <button type="button" data-notice-state="all" aria-pressed="true">All <span class="notice-filter-count"></span></button>
+                        <button type="button" data-notice-state="unread" aria-pressed="false">Unread <span class="notice-filter-count"></span></button>
+                        <button type="button" data-notice-state="read" aria-pressed="false">Read <span class="notice-filter-count"></span></button>
                     </div>
                     <select aria-label="Notification category" hidden>
                         <option value="">All categories</option>
-                        <option value="mine">My Tickets</option>
-                        <option value="admin">Admin Queue</option>
                     </select>
                     <input type="search" placeholder="Search notifications" aria-label="Search notifications">
                 </div>
@@ -1186,10 +1191,37 @@
                 <span>Across all categories</span>
             </article>
             <article class="app-page-rail-card app-page-soft-card">
-                <h3>Quiet Workspace</h3>
-                <p>Use push settings to choose which alerts should leave the browser.</p>
+                <h3>In-app and push alerts</h3>
+                <p>Use Notification Preferences for the bell and Push Settings for alerts on your devices.</p>
             </article>
         </aside>
     </div>
+    {% if current_user and not is_guest_demo|default(false) %}
+    <dialog id="noticePreferences" aria-labelledby="noticePreferencesTitle" aria-describedby="noticePreferencesHelp">
+        <form>
+            <header>
+                <h3 id="noticePreferencesTitle">Notification Preferences</h3>
+                <button type="button" data-notice-cancel aria-label="Close notification preferences">{{ shell.svg_icon("x") }}</button>
+                <p id="noticePreferencesHelp">Choose which new updates appear in your inbox and on the bell. Your history and push settings stay the same.</p>
+            </header>
+            <div class="notice-settings-body">
+                <fieldset data-notice-group="mine"><legend>My Tickets</legend></fieldset>
+                <fieldset data-notice-group="admin" hidden><legend>Admin Ticket Queue</legend></fieldset>
+                <template>
+                    <label class="notice-setting">
+                        <span><strong></strong><small></small></span>
+                        <input type="checkbox" role="switch">
+                    </label>
+                </template>
+            </div>
+            <p role="alert" hidden></p>
+            <footer>
+                <button type="button" data-notice-defaults>Restore defaults</button>
+                <button type="button" data-notice-cancel>Cancel</button>
+                <button type="submit">Save Changes</button>
+            </footer>
+        </form>
+    </dialog>
+    {% endif %}
 </section>
 {% endif %}

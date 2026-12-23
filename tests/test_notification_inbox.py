@@ -146,3 +146,91 @@ def test_inbox_storage_failure_is_recoverable(desk, monkeypatch):
         assert client.get(API).status_code == 503
         assert mark(client, page).status_code == 503
     assert inbox(client)["unread_count"] == 1
+
+
+def save_preferences(client, **patch):
+    token = inbox(client)["csrf"]
+    return client.post(API + "/preferences", json={"preferences": patch}, headers={"X-CSRF-Token": token})
+
+
+def test_preferences_are_role_scoped_and_protected(desk):
+    client, _ = desk
+    settings = inbox(client)["preferences"]
+    assert {p["key"] for p in settings} == {"support_replies", "ticket_status", "resolutions"}
+    assert all(p["enabled"] and p["view"] == "mine" for p in settings)
+    assert client.post(API + "/preferences", json={"preferences": {"ticket_status": False}}).status_code == 403
+    assert save_preferences(client, assignments=False, ticket_status=False).status_code == 400
+    assert save_preferences(client, ticket_status="no").status_code == 400
+    assert save_preferences(client, unknown=True).status_code == 400
+    assert inbox(client)["preferences"] == settings
+    assert client.get(API + "?topic=customer_replies").status_code == 400
+    assert save_preferences(client, support_replies=False).json["ok"]
+    sign_in(client, "user-2")
+    assert inbox(client)["preferences"] == settings
+    sign_in(client, "admin-1")
+    assert len(inbox(client)["preferences"]) == 7
+    with client.session_transaction() as session:
+        session.clear()
+    assert client.post(API + "/preferences").status_code == 401
+
+
+def test_muting_only_affects_future_notices_and_leaves_delivery_hooks_alone(desk):
+    client, deliveries = desk
+    before = inbox(client)
+    assert save_preferences(client, support_replies=False, resolutions=False).json["ok"]
+    sign_in(client, "admin-1")
+    assert post(client, "admin", action="reply", support_comment="Muted for the owner").json["ok"]
+    assert post(client, "admin", action="details", status="Resolved", resolution_notes="Done").json["ok"]
+    assert len(deliveries) == 2
+    sign_in(client, "user-1")
+    assert inbox(client)["items"] == before["items"]
+    assert len(latest()["notifications"]) == 1
+    assert mark(client, before).json["ok"]
+    assert "data-unread" not in client.get(BASE + "thread").json["html"]
+    assert post(client, "reopen").json["ok"]
+    assert save_preferences(client, support_replies=True, resolutions=True).json["ok"]
+    assert inbox(client)["total"] == 1
+    sign_in(client, "admin-1")
+    assert post(client, "admin", action="reply", support_comment="One event despite status change").json["ok"]
+    assert post(client, "admin", action="details", status="Resolved").json["ok"]
+    assert post(client, "admin", action="details", status="Closed").json["ok"]
+    sign_in(client, "user-1")
+    data = inbox(client)
+    assert data["counts"] == {"all": 4, "read": 1, "unread": 3}
+    assert [row["topic"] for row in data["items"][:3]] == ["ticket_status", "resolutions", "support_replies"]
+    filtered = inbox(client, "&topic=support_replies")
+    assert filtered["counts"] == {"all": 1, "read": 0, "unread": 1}
+    assert filtered["unread_count"] == 3
+    assert mark(client, data).json["ok"]
+
+
+def test_staff_opt_out_preserves_cursor_positions_and_other_agents_inbox(desk):
+    from test_feedback_threads import submit_guided
+
+    client, _ = desk
+    sign_in(client, "admin-2")
+    first = inbox(client)
+    disabled = dict(new_tickets=False, customer_replies=False, assignments=False, reopened=False)
+    assert save_preferences(client, **disabled).json["ok"]
+    sign_in(client, "user-1")
+    assert submit_guided(client).json["ok"]
+    assert post(client, "comment", commentText="I still need help").json["ok"]
+    sign_in(client, "admin-1")
+    assert post(client, "admin", action="details", assigned_to="admin-2", status="Resolved").json["ok"]
+    sign_in(client, "user-1")
+    assert post(client, "reopen").json["ok"]
+    sign_in(client, "admin-2")
+    assert inbox(client)["items"] == first["items"]
+    assert mark(client, first).json["ok"]
+    assert "data-unread" not in client.get(BASE + "thread?view=admin").json["html"]
+    assert save_preferences(client, **dict.fromkeys(disabled, True)).json["ok"]
+    assert inbox(client)["total"] == 1
+    sign_in(client, "user-1")
+    assert post(client, "comment", commentText="A new reply").json["ok"]
+    sign_in(client, "admin-2")
+    assert post(client, "mark-read", view="admin", through="4").json["ok"]
+    assert inbox(client)["unread_count"] == 1
+    assert post(client, "mark-read", view="admin", through="5").json["ok"]
+    assert inbox(client)["unread_count"] == 0
+    sign_in(client, "admin-1")
+    assert inbox(client)["unread_count"] == 5

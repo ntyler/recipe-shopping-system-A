@@ -54,11 +54,27 @@ def notification_inbox():
 
     state = request.args.get("state", "all")
     view = request.args.get("view", "")
+    topic = request.args.get("topic", "")
+    if topic and topic not in notifications.topics_for(user):
+        return jsonify(ok=False), 400
     limit = request.args.get("limit", 0, type=int)
     if state not in {"all", "read", "unread"} or view not in {"", "mine", "admin"} or limit < 0:
         return jsonify(ok=False), 400
-    data = notifications.inbox(user, state=state, view=view, search=request.args.get("search", ""), limit=limit)
+    data = notifications.inbox(user, state=state, view=view, topic=topic, search=request.args.get("search", ""), limit=limit)
     return jsonify(ok=True, csrf=management.csrf_token(), **data), 200, {"Cache-Control": "private, no-store"}
+
+
+@feedback_bp.post("/api/notifications/preferences")
+def save_notification_preferences():
+    user = current_public_user()
+    if not user or not user.get("user_id"):
+        return jsonify(ok=False), 401
+    if not management.valid_token(request.headers.get("X-CSRF-Token")):
+        return jsonify(ok=False), 403
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not notifications.update_preferences(user, body.get("preferences")):
+        return jsonify(ok=False), 400
+    return jsonify(ok=True), 200, {"Cache-Control": "private, no-store"}
 
 
 @feedback_bp.get("/feedback/<feedback_id>/attachments/<attachment_id>")

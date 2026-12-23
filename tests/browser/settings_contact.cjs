@@ -97,6 +97,12 @@ const base = process.argv[2];
     };
     try {
         await account("user-a");
+        await page.goto(base + "/#notificationsPage");
+        await page.locator("[data-notifications-bound]").waitFor({state:"attached"});
+        await page.getByRole("button", {name:"Push Settings", exact:true}).click();
+        await verify(notifications);
+        assert.equal(await page.locator("#noticePreferences").isVisible(), false);
+        assert.equal(await page.evaluate(() => window.prompts), 0);
         await visit("settingsCommunicationsPanel", notifications);
         assert.equal(new URL(page.url()).hash, "#settingsNotificationsPanel");
         await page.locator("[data-notifications-bound]").waitFor();

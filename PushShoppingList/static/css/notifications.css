@@ -155,3 +155,112 @@
     .notice-row .notice-open { flex-basis: 100%; }
     .notice-row button { margin: -6px 0 6px 46px; }
 }
+
+.notice-filter-count, .notice-heading [data-notice-unread] {
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.notice-filter-count { opacity: .9; }
+.notice-heading [data-notice-unread] { margin-inline-start: 4px; color: var(--app-primary-hover); }
+.notice-controls [role=group] { flex-wrap: wrap; }
+.notice-controls select { max-width: 100%; }
+#notificationsPage .app-page-actions { align-items: center; }
+#noticePreferences {
+    width: min(480px, calc(100% - 24px));
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    border: 1px solid var(--app-border-strong);
+    border-radius: 14px;
+    color: var(--app-text);
+    background: var(--app-surface);
+    box-shadow: var(--app-shadow-md);
+    font-size: 14px;
+    line-height: 1.45;
+}
+#noticePreferences::backdrop { background: rgb(0 0 0 / .55); }
+#noticePreferences form {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 30px);
+    margin: 0;
+    padding: 0;
+    gap: 0;
+}
+#noticePreferences header, #noticePreferences footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 14px 20px;
+}
+#noticePreferences header { border-bottom: 1px solid var(--app-border); }
+#noticePreferences h3 { flex: 1; font-size: 18px; margin: 0; }
+#noticePreferences p { margin: 0; font-size: 13px; color: var(--app-muted); }
+#noticePreferences header p { flex-basis: 100%; }
+#noticePreferences .notice-settings-body { overflow-y: auto; overscroll-behavior: contain; padding: 0 20px 8px; }
+#noticePreferences fieldset { border: none; margin: 16px 0 0; padding: 0; min-width: 0; }
+#noticePreferences [hidden] { display: none !important; }
+#noticePreferences legend { padding: 0; color: var(--app-primary-hover); font-size: 13px; font-weight: 700; }
+#noticePreferences .notice-setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 0;
+    margin: 0;
+    color: var(--app-text-strong);
+    font-size: 14px;
+    cursor: pointer;
+}
+.notice-setting + .notice-setting { border-top: 1px solid var(--app-border); }
+#noticePreferences small { display: block; color: var(--app-muted); font-size: 13px; font-weight: 400; }
+#noticePreferences input[role=switch] {
+    appearance: none;
+    flex: 0 0 auto;
+    cursor: pointer;
+    width: 38px;
+    height: 22px;
+    min-height: 0;
+    margin: 0;
+    padding: 3px;
+    border: none;
+    border-radius: 20px;
+    background: var(--app-muted);
+}
+#noticePreferences input[role=switch]::before {
+    content: "";
+    display: block;
+    width: 16px;
+    height: 16px;
+    border-radius: 100%;
+    background: var(--app-surface);
+}
+#noticePreferences input:checked { background: var(--app-primary); }
+#noticePreferences input:checked::before { transform: translateX(16px); }
+#noticePreferences button {
+    width: auto;
+    margin: 0;
+    padding: 7px 11px;
+    background: transparent;
+    border: 1px solid var(--app-border-strong);
+    color: var(--app-text);
+    border-radius: 7px;
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+}
+#noticePreferences header button { display: grid; place-items: center; padding: 6px; border: 0; }
+#noticePreferences header svg { width: 18px; height: 18px; }
+#noticePreferences footer { border-top: 1px solid var(--app-border); justify-content: flex-end; }
+#noticePreferences [data-notice-defaults] { margin-right: auto; border-color: transparent; color: var(--app-primary-hover); padding-inline: 0; }
+#noticePreferences [type=submit] { border-color: var(--app-primary); background: var(--app-primary); color: var(--app-on-primary, #061c12); }
+#noticePreferences button:hover { box-shadow: inset 0 0 0 1px var(--app-primary-hover); }
+#noticePreferences :focus-visible { outline: 2px solid var(--app-focus); outline-offset: 2px; }
+#noticePreferences p[role=alert] { color: var(--app-danger); padding: 8px 20px; }
+@media (max-width: 450px) {
+    #noticePreferences header, #noticePreferences footer, #noticePreferences .notice-settings-body { padding-inline: 14px; }
+    #noticePreferences button { font-size: 13px; min-height: 40px; }
+    #noticePreferences [data-notice-defaults] { flex-basis: 100%; }
+}

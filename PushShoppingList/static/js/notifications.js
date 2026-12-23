@@ -14,6 +14,7 @@
     const template = document.getElementById("notificationItem");
     const rendered = new WeakMap();
     const pageSize = 20;
+    const pollInterval = 15000;
     const syncKey = "ai-pantry:notifications:" + viewer;
     const relative = new Intl.RelativeTimeFormat("en", {numeric:"auto", style:"short"});
     let snapshot;
@@ -130,8 +131,9 @@
         if (!rows.length) {
             const empty = document.createElement("p");
             empty.className = "notice-empty";
-            empty.textContent = !snapshot.total ? "No notifications yet."
+            empty.textContent = box === center && search.value.trim() ? "No notifications match your search."
                 : state === "unread" && !snapshot.unread_count ? "You’re all caught up."
+                : !snapshot.total ? "No notifications yet."
                 : "No notifications match these filters.";
             rows.push(empty);
         }
@@ -164,6 +166,7 @@
         const count = data.unread_count;
         badge.textContent = count > 99 ? "99+" : String(count);
         badge.hidden = count === 0;
+        menu.querySelector("[data-notice-unread]").textContent = count ? count + " unread" : "";
         bell.title = count ? "Notifications, " + count + " unread" : "Notifications";
         bell.setAttribute("aria-label", bell.title);
         for (const box of boxes) {
@@ -174,8 +177,9 @@
         showList(menu, data.recent);
         if (center) {
             page.querySelector("[data-notice-count]").textContent = count;
-            category.hidden = data.views.length < 2 && !category.value;
             if (data.items) {
+                page.querySelector("[data-notice-preferences]").disabled = !data.preferences;
+                if (data.preferences) updateFilters(data);
                 showList(center, data.items);
                 more.hidden = data.items.length >= data.matches;
             }
@@ -186,7 +190,10 @@
 
     function parameters() {
         if (!center || page.hidden) return "";
-        return "?" + new URLSearchParams({state, limit, search:search.value.trim(), view:category.value});
+        const value = category.value;
+        const byView = value === "mine" || value === "admin";
+        return "?" + new URLSearchParams({state, limit, search:search.value.trim(),
+            view:byView ? value : "", topic:byView ? "" : value});
     }
 
     // Serialize refreshes. A newer filter or read invalidates a pending snapshot.
@@ -225,6 +232,7 @@
 
     function clearSession() {
         render({recent:[], items:[], unread_count:0, matches:0, unread_tickets:{mine:{},admin:{}}, views:[]});
+        page?.querySelector("#noticePreferences")?.close();
         snapshot = null;
         showError("Sign in again to view notifications.");
     }
@@ -237,27 +245,126 @@
         refresh();
     }
 
-    async function acknowledge(ids) {
-        if (writing || !ids?.length || !snapshot) return;
+    async function postUpdate(path, body) {
+        if (writing || !snapshot) return false;
         writing = true;
         ++revision;
         for (const box of boxes) box.setAttribute("aria-busy", "true");
         let saved = false;
         try {
-            const response = await fetch(endpoint, {
+            const response = await fetch(endpoint + path, {
                 method:"POST", headers:{"Content-Type":"application/json", "X-CSRF-Token":snapshot.csrf},
-                body:JSON.stringify({ids}), signal:AbortSignal.timeout(15000)
+                body:JSON.stringify(body), signal:AbortSignal.timeout(15000)
             });
-            if (!response.ok || !(await response.json()).ok) throw new Error();
-            saved = true;
+            saved = response.ok && (await response.json()).ok;
+            return saved;
         } catch {
-            showError("Couldn’t mark notifications as read. Try again.");
+            return false;
         } finally {
             writing = false;
             for (const box of boxes) box.removeAttribute("aria-busy");
             if (saved) changed();
             else if (pending) refresh();
         }
+    }
+
+    async function acknowledge(ids) {
+        if (writing || !ids?.length || !snapshot) return;
+        if (!await postUpdate("", {ids})) showError("Couldn’t mark notifications as read. Try again.");
+    }
+
+    function updateFilters(data) {
+        for (const button of center.querySelectorAll("[data-notice-state]")) {
+            button.querySelector("span").textContent = data.counts[button.dataset.noticeState];
+        }
+        const options = data.preferences.filter(pref => data.topics.includes(pref.key));
+        const signature = JSON.stringify([data.views, options.map(option => option.key)]);
+        if (rendered.get(category) !== signature) {
+            rendered.set(category, signature);
+            const previous = category.value;
+            category.replaceChildren(new Option("All categories", ""));
+            if (data.views.length > 1) {
+                category.add(new Option("My Tickets", "mine"));
+                category.add(new Option("Admin Queue", "admin"));
+            }
+            for (const pref of options) category.add(new Option(pref.label, pref.key));
+            category.value = previous;
+            if (previous && !category.value) refresh();
+        }
+        category.hidden = options.length < 2;
+    }
+
+    function bindPreferences() {
+        const dialog = page.querySelector("#noticePreferences");
+        const open = page.querySelector("[data-notice-preferences]");
+        const form = dialog.querySelector("form");
+        const error = dialog.querySelector('[role="alert"]');
+        const submit = form.querySelector('[type="submit"]');
+        const confirmation = page.querySelector("[data-notice-confirmation]");
+        const description = confirmation.textContent;
+        let initial;
+        let confirmationTimer;
+        open.addEventListener("click", () => {
+            if (!snapshot?.preferences) return;
+            initial = snapshot.preferences;
+            clearTimeout(confirmationTimer);
+            confirmation.textContent = description;
+            error.hidden = true;
+            form.querySelectorAll(".notice-setting").forEach(row => row.remove());
+            for (const section of form.querySelectorAll("fieldset")) {
+                const items = initial.filter(pref => pref.view === section.dataset.noticeGroup);
+                section.hidden = !items.length;
+                for (const pref of items) {
+                    const row = form.querySelector("template").content.firstElementChild.cloneNode(true);
+                    const input = row.querySelector("input");
+                    input.name = pref.key;
+                    input.checked = pref.enabled;
+                    input.setAttribute("aria-label", pref.label);
+                    const help = row.querySelector("small");
+                    help.id = "notice-help-" + pref.key;
+                    help.textContent = pref.description;
+                    input.setAttribute("aria-describedby", help.id);
+                    row.querySelector("strong").textContent = pref.label;
+                    section.append(row);
+                }
+            }
+            dialog.showModal();
+        });
+        form.querySelector("[data-notice-defaults]").addEventListener("click", () => {
+            for (const input of form.querySelectorAll("input")) input.checked = true;
+        });
+        form.querySelectorAll("[data-notice-cancel]").forEach(button =>
+            button.addEventListener("click", () => dialog.close()));
+        dialog.addEventListener("cancel", event => {
+            if (submit.disabled) event.preventDefault();
+        });
+        form.addEventListener("submit", async event => {
+            event.preventDefault();
+            if (writing) return;
+            const patch = {};
+            for (const pref of initial) {
+                const enabled = form.elements[pref.key].checked;
+                if (enabled !== pref.enabled) patch[pref.key] = enabled;
+            }
+            if (!Object.keys(patch).length) return dialog.close();
+            error.hidden = true;
+            form.querySelectorAll("button,input").forEach(el => el.disabled = true);
+            const saved = await postUpdate("/preferences", {preferences:patch});
+            form.querySelectorAll("button,input").forEach(el => el.disabled = false);
+            if (saved) {
+                // A quick reopen can precede the refresh that follows the save.
+                for (const pref of snapshot?.preferences || []) {
+                    if (pref.key in patch) pref.enabled = patch[pref.key];
+                }
+                dialog.close();
+                confirmation.textContent = "Notification preferences saved.";
+                confirmationTimer = setTimeout(() => { confirmation.textContent = description; }, 4000);
+            } else {
+                error.textContent = "Couldn’t save your preferences. Please try again.";
+                error.hidden = false;
+                submit.focus();
+            }
+        });
     }
 
     for (const box of boxes) {
@@ -270,6 +377,7 @@
     }
 
     if (center) {
+        bindPreferences();
         const filters = center.querySelectorAll("[data-notice-state]");
         for (const button of filters) {
             button.addEventListener("click", () => {
@@ -286,7 +394,10 @@
         });
         category.addEventListener("change", () => { limit = pageSize; refresh(); });
         more.addEventListener("click", () => { limit += pageSize; refresh(); });
-        new MutationObserver(() => { if (!page.hidden) refresh(); })
+        new MutationObserver(() => {
+            if (page.hidden) page.querySelector("#noticePreferences").close();
+            else refresh();
+        })
             .observe(page, {attributes:true, attributeFilter:["hidden"]});
     }
 
@@ -299,6 +410,9 @@
     document.addEventListener("notifications:changed", changed);
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("focus", refresh);
-    window.setInterval(refresh, 45000);
+    // Keep a visible workspace current when the sender is on another account.
+    window.setInterval(() => {
+        if (!document.hidden && !loading && !writing) refresh();
+    }, pollInterval);
     refresh();
 })();

@@ -92,7 +92,8 @@
                     {% if msg.kind == "status" %}
                     <div class="desk-divider" title="{{ msg.date }}">Status changed to {{ msg.body }}</div>
                     {% else %}
-                    <section class="desk-message" data-role="{{ msg.role }}" data-kind="{{ msg.kind }}" data-message="{{ msg.id }}" tabindex="-1">
+                    <section class="desk-message" data-side="{{ 'right' if msg.role == ('support' if staff else 'user') else 'left' }}"
+                             data-role="{{ msg.role }}" data-kind="{{ msg.kind }}" data-message="{{ msg.id }}" tabindex="-1">
                         <div class="desk-author">
                             <span class="desk-avatar" aria-hidden="true">{{ msg.initials }}</span>
                             <strong>{{ msg.name }}</strong>

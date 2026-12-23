@@ -326,8 +326,8 @@
 #settingsFeedbackPanel .desk-message[data-role=user] {
     --marker: var(--app-focus);
     --card: var(--app-surface-soft);
-    align-self: flex-end;
 }
+#settingsFeedbackPanel .desk-message[data-side=right] { align-self: flex-end; }
 html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-role=user] { --marker: var(--app-muted); }
 #settingsFeedbackPanel .desk-message[data-kind=note] { --marker: var(--desk-amber); --card: var(--app-warning-soft); }
 #settingsFeedbackPanel .desk-message[data-kind=resolution] { --edge: var(--app-primary); }
@@ -345,10 +345,10 @@ html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-ro
     color: var(--app-text-strong);
     border: 1px solid var(--marker);
 }
-#settingsFeedbackPanel [data-role=user] .desk-author { justify-content: flex-end; }
+#settingsFeedbackPanel [data-side=right] .desk-author { justify-content: flex-end; }
 #settingsFeedbackPanel .desk-role { padding: 2px 7px; background: var(--app-surface); }
 #settingsFeedbackPanel .desk-author time { flex-basis: 100%; font-size: 12px; }
-#settingsFeedbackPanel [data-role=user] .desk-author time { text-align: right; }
+#settingsFeedbackPanel [data-side=right] .desk-author time { text-align: right; }
 #settingsFeedbackPanel .desk-bubble {
     padding: 10px 16px 15px;
     display: grid;
@@ -376,7 +376,7 @@ html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-ro
         --pin: 30px;
         width: calc(50% - var(--branch));
     }
-    #settingsFeedbackPanel .desk-message[data-role=user] { --axis: calc(-1 * var(--branch)); }
+    #settingsFeedbackPanel .desk-message[data-side=right] { --axis: calc(-1 * var(--branch)); }
     #settingsFeedbackPanel .desk-message:not(:only-child) .desk-avatar {
         position: absolute;
         z-index: 1;
@@ -413,7 +413,7 @@ html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-ro
         border-top: 1px solid var(--edge);
         border-right: 1px solid var(--edge);
     }
-    #settingsFeedbackPanel .desk-message[data-role=user]::after {
+    #settingsFeedbackPanel .desk-message[data-side=right]::after {
         left: 0;
         transform: translate(-50%, -50%) rotate(225deg);
     }
@@ -424,7 +424,7 @@ html[data-app-resolved-theme=light] #settingsFeedbackPanel .desk-message[data-ro
         height: 2px;
         background: color-mix(in srgb, var(--marker) 55%, var(--app-border-strong));
     }
-    #settingsFeedbackPanel [data-role=user] .desk-bubble::before { left: auto; right: 100%; }
+    #settingsFeedbackPanel [data-side=right] .desk-bubble::before { left: auto; right: 100%; }
 }
 #settingsFeedbackPanel .desk-ended { justify-content: space-between; background: var(--app-surface-soft); border-radius: 8px; padding: 12px; }
 #settingsFeedbackPanel .desk-modes { padding: 6px 0; border-top: var(--desk-line); border-bottom: 0; margin-top: 10px; }

@@ -19,6 +19,10 @@ const base = process.argv[2];
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
         page.on("pageerror", e => errors.push(e.message));
+        page.on("console", msg => {
+            if (["warning","error"].includes(msg.type()) && !msg.text().includes("503"))
+                errors.push(msg.text());
+        });
         await page.goto(base + "/#settingsFeedbackPanel");
         await page.locator("#settingsFeedbackPanel").waitFor();
         return page;
@@ -26,14 +30,36 @@ const base = process.argv[2];
     const snap = async (page, name) => {
         if (screens) await page.screenshot({path:screens + "/settings-inbox-" + name + ".png"});
     };
-    const count = async (page, n) => {
+    const count = async (page, n, timeout = 10000) => {
         const bell = page.locator("#notificationBell");
         await page.waitForFunction(n => {
             const el = document.querySelector("#notificationBell .notice-badge");
             return el.hidden === !n && el.textContent === String(n);
-        }, n);
+        }, n, {timeout});
         assert.equal(await bell.getAttribute("aria-label"), n ? "Notifications, "+n+" unread" : "Notifications");
     };
+    async function timeline(viewer, ticket, staff) {
+        const previous = viewer.viewportSize();
+        await viewer.setViewportSize({width:1840, height:1040});
+        const log = ticket.locator(".desk-log");
+        const left = log.locator(staff ? "[data-role=user]" : "[data-role=support]").first();
+        const right = log.locator(staff ? "[data-role=support]" : "[data-role=user]").first();
+        await left.waitFor();
+        await right.waitFor();
+        const l = await left.boundingBox(), r = await right.boundingBox();
+        assert.ok(l.x + l.width < r.x);
+        const a = await left.locator(".desk-avatar").boundingBox();
+        const b = await right.locator(".desk-avatar").boundingBox();
+        assert.ok(Math.abs(a.x - b.x) < 2);
+        await snap(log, staff ? "admin-thread" : "customer-thread");
+        await viewer.setViewportSize(previous);
+    }
+    async function header(viewer, name) {
+        if (!screens) return;
+        const {x, y} = await viewer.locator("#notificationBell").boundingBox();
+        await viewer.screenshot({path:screens + "/settings-inbox-" + name + ".png",
+            clip:{x:x-115, y:y-12, width:175, height:60}});
+    }
     let page;
     try {
         const agent = await login("user-a");
@@ -67,18 +93,24 @@ const base = process.argv[2];
         assert.ok(await bell.evaluate(el => document.activeElement === el));
         await support("FB-1002","This filter is available in Recipes.");
         await support("FB-1001","Thanks for the example. Could you share the serving size?");
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-        await count(page, 2);
+        // New replies must reach the bell while the customer leaves the tab open.
+        await count(page, 2, 22000);
         await row.locator(".desk-unread").waitFor();
         await row.locator('[data-status="Awaiting Customer"]').waitFor();
         await row.locator(".desk-preview summary").click();
         await count(page, 2);
         await snap(page, "badge");
+        await header(page,"bell");
+        await agent.evaluate(() => window.aiPantryTheme.setPreference("dark"));
+        await agent.reload();
+        await timeline(agent, agent.locator("#admin-feedback-FB-1001"), true);
         await bell.press("Enter");
         await popover.waitFor();
         assert.equal(await popover.locator(".notice-row").count(), 2);
         await count(page, 2);
+        assert.equal(await popover.locator("[data-notice-unread]").innerText(),"2 unread");
         await snap(page, "dropdown");
+        await snap(popover,"menu");
         await page.setViewportSize({width:390,height:844});
         await page.waitForFunction(() => {
             const box = document.getElementById("notificationPopover").getBoundingClientRect();
@@ -92,7 +124,11 @@ const base = process.argv[2];
         await center.locator(".notice-row").first().waitFor();
         await count(page,2);
         await page.mouse.move(0,0);
+        assert.equal(await page.title(), "Notifications · AI Pantry");
+        assert.equal(await page.locator("vite-error-overlay,nextjs-portal").count(), 0);
+        assert.equal(await center.locator("[data-notice-state=unread] span").innerText(),"2");
         await snap(page,"center");
+        await snap(center,"list");
         const sibling = await page.context().newPage();
         await sibling.goto(base + "/#settingsFeedbackPanel");
         await count(sibling,2);
@@ -105,6 +141,7 @@ const base = process.argv[2];
         assert.ok(await sibling.locator("[data-desk-list=mine] [data-ticket=FB-1001] .desk-unread").isHidden());
         await sibling.close();
         await snap(page,"read");
+        await timeline(page, ticket, false);
         await support("FB-1001","The serving size issue is fixed.");
         await bell.click();
         await count(page,2);
@@ -128,6 +165,7 @@ const base = process.argv[2];
         await page.waitForFunction(() => document.querySelectorAll("#notificationCenter .notice-row").length === 3);
         await page.mouse.move(0,0);
         await snap(page,"zero");
+        await header(page,"cleared");
         await page.setViewportSize({width:320,height:768});
         assert.ok(await center.evaluate(el => el.scrollWidth <= el.clientWidth+1));
         await page.setViewportSize({width:1440,height:960});
@@ -159,6 +197,84 @@ const base = process.argv[2];
         await editor.locator("#feedback-FB-1002").getByText("You can now filter by prep time.").waitFor();
         await count(editor,0);
         await editor.close();
+        await count(page,0);
+        const settings = page.locator("[data-notice-preferences]");
+        const dialog = page.locator("#noticePreferences");
+        const replySwitch = dialog.getByRole("switch", {name:"Support replies"});
+        async function save() {
+            await dialog.locator('[type="submit"]').click();
+            await dialog.waitFor({state:"hidden"});
+            await page.getByText("Notification preferences saved.").waitFor();
+        }
+        await settings.click();
+        assert.equal(await dialog.getByRole("switch").count(), 3);
+        assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth+1));
+        await replySwitch.click();
+        await snap(page,"preferences-mobile");
+        await dialog.getByText("Cancel").click();
+        await settings.click();
+        assert.ok(await replySwitch.isChecked());
+        await replySwitch.click();
+        await page.route("**/api/notifications/preferences", route =>
+            route.fulfill({status:503, json:{ok:false}}), {times:1});
+        await dialog.locator('[type="submit"]').click();
+        await dialog.locator('[role="alert"]').waitFor();
+        assert.equal(await replySwitch.isChecked(), false);
+        await save();
+        await page.reload();
+        await settings.click();
+        assert.equal(await replySwitch.isChecked(), false);
+        const history = await center.locator(".notice-row").count();
+        await support("FB-1001","This update should stay on the ticket only.");
+        await dialog.getByText("Restore defaults").click();
+        assert.ok(await replySwitch.isChecked());
+        await save();
+        await page.reload();
+        await center.locator(".notice-row").first().waitFor();
+        assert.equal(await center.locator(".notice-row").count(), history);
+        await count(page,0);
+
+        await page.setViewportSize({width:1440,height:960});
+        const headers = {"X-Requested-With":"XMLHttpRequest", "X-Feedback-Workspace":"tickets"};
+        const update = await agent.request.post(base+"/feedback/FB-1001/admin", {
+            form:{action:"details",status:"In Progress"}, headers
+        });
+        assert.ok((await update.json()).ok);
+        await support("FB-1001","Please check the new serving sizes.");
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await count(page,2);
+        await center.locator("select").selectOption("ticket_status");
+        await page.waitForFunction(() => document.querySelectorAll("#notificationCenter .notice-row").length === 1);
+        await count(page,2);
+        assert.equal(await center.locator("[data-notice-state=unread] span").innerText(),"1");
+        await center.locator("select").selectOption("");
+        await center.locator("input").fill("does not exist");
+        await center.getByText("No notifications match your search.").waitFor();
+        await center.locator("input").fill("");
+        await center.locator(".notice-row").first().waitFor();
+        await center.locator("[data-notice-all]").click();
+        await count(page,0);
+
+        const reply = await page.request.post(base+"/feedback/FB-1001/comment", {
+            form:{commentText:"The serving size is correct now."}, headers
+        });
+        assert.ok((await reply.json()).ok);
+        await agent.locator("#notificationBell").click();
+        await count(agent,2);
+        await agent.locator(menu+" .notice-open").filter({hasText:"Customer replied"}).click();
+        await agent.locator("#admin-feedback-FB-1001").getByText("The serving size is correct now.").waitFor();
+        await count(agent,1);
+        await agent.locator("#notificationBell").click();
+        await agent.locator(menu).getByText("View all notifications").click();
+        await agent.locator("[data-notice-preferences]").click();
+        const staffDialog = agent.locator("#noticePreferences");
+        assert.equal(await staffDialog.getByRole("switch").count(),7);
+        await snap(staffDialog,"preferences");
+        await agent.setViewportSize({width:820, height:820});
+        assert.ok(await staffDialog.evaluate(el => el.scrollWidth <= el.clientWidth+1));
+        await agent.keyboard.press("Escape");
+        await staffDialog.waitFor({state:"hidden"});
+
         // Simulate a long history to check compact counts and loading more.
         await page.route("**/api/notifications*", async route => {
             const response = await route.fetch();
