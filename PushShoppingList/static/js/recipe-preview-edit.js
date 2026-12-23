@@ -262,7 +262,7 @@ function editChoices(original, refresh, newChoice, split) {
         if (document.activeElement === document.body) {
             const page = byId('recipePreviewPage');
             const target = page.querySelector(`[data-quick-index="${index}"] .quick-bundle-link:not(details:not([open]) *),
-                [data-quick-kind="ingredient"][data-quick-index="${index}"] > .quick-row-tools button`);
+                [data-quick-kind="ingredient"][data-quick-index="${index}"] > .quick-row-tools button:not(.food-choice-warning)`);
             target?.focus({preventScroll:true});
         }
     }, split, integratedRecipePreview.url);
@@ -416,7 +416,7 @@ function decorateBundles(line, row, refresh, url, orders) {
         const option = current?.querySelectorAll('.recipe-preview-choice-option')[index];
         const list = option?.querySelector('ul') || current?.querySelector(':scope > ul');
         const target = component == null ? option : list?.children[component];
-        target?.querySelector('.quick-row-tools button')?.focus({preventScroll:true});
+        target?.querySelector('.quick-row-tools button:not(.food-choice-warning)')?.focus({preventScroll:true});
     }
 
     options.querySelectorAll('.recipe-preview-choice-option').forEach((option, position) => {
@@ -758,7 +758,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         strip.append(...moveActions(name, index, count, async delta => {
             reorder(kind,row,delta);
             await refresh();
-            page.querySelector(`[data-quick-kind="${kind}"][data-quick-index="${index+delta}"] > .quick-row-tools button`)?.focus({preventScroll:true});
+            page.querySelector(`[data-quick-kind="${kind}"][data-quick-index="${index+delta}"] > .quick-row-tools button:not(.food-choice-warning)`)?.focus({preventScroll:true});
         }));
         strip.append(action('Delete ' + name, () => {
             if (!window.confirm(`Delete this ${name} from the recipe?`)) return;
@@ -839,7 +839,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             writeRecipeChoiceGroups(editableIngredient(row), groups, defaultId);
             await refresh();
             const target = page.querySelector(`[data-quick-index="${index}"][data-quick-component="${component}"]`);
-            target?.querySelector('.quick-row-tools button')?.focus({preventScroll:true});
+            target?.querySelector('.quick-row-tools button:not(.food-choice-warning)')?.focus({preventScroll:true});
         }, option => {
             groups.push(option);
             writeRecipeChoiceGroups(editableIngredient(row), groups, recipeChoiceDefault(row, groups) || selected.id);

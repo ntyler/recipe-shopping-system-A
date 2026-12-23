@@ -121,6 +121,9 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await split(other,true);
             await split(page,false);
             await status('shopping',0,true);
+            const shoppingIcon = group(page).locator('[data-selected=false] .food-choice-warning[data-kind=shopping]');
+            await shoppingIcon.click();
+            assert.equal(await group(page).locator('[data-selected=false] .food-shopping-icon:focus').count(),1);
             await bar.evaluate(el => el.scrollIntoView({block:'start'}));
             await shot('unsaved');
             const alternate = group(page).locator('[data-selected=false]');
@@ -208,6 +211,10 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 encodeURIComponent('https://example.com/dish0') + '#recipe-preview');
             assert.equal(new URL(page.url()).pathname,'/recipe/edit');
             await status('review',1,false);
+            const previewWarning = group.locator(':scope > .food-choice-warning');
+            await previewWarning.click();
+            await group.locator('li[data-food-status=conflict]:focus').waitFor();
+            assert(!await previewWarning.isVisible());
             await shield.click();
             await status('review',1,true);
             await button(bar,'View item').click();
@@ -221,7 +228,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await conflict.locator('.food-review-icon').waitFor();
             assert.equal(await rows.count(),3);
             assert(await conflict.evaluate(row => getComputedStyle(row).borderInlineStartColor ===
-                getComputedStyle(document.querySelector('.food-review-badge[data-severity=conflict]')).color));
+                getComputedStyle(document.querySelector('.food-review-counts [data-kind=alternative] b')).color));
             const capture = async name => {
                 if (!process.env.RECIPE_SCREENSHOTS) return;
                 const target = name==='mobile' ? group.locator('.recipe-preview-choice-options') : group;
@@ -241,6 +248,56 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             const snapshot = () => page.evaluate(() => recipeEditorCurrentSaveSnapshot());
             const draft = await snapshot();
             page.on('request',track);
+            const parentWarning = group.locator(':scope > .quick-row-tools > .food-choice-warning');
+            const brothWarning = group.locator('.quick-bundle-heading .food-choice-warning');
+            const tooltip = page.locator('.food-choice-tooltip');
+            const water = group.getByRole('radio',{name:/water/i,includeHidden:true});
+            const captureWarning = async name => {
+                if (!process.env.RECIPE_SCREENSHOTS) return;
+                if (name !== 'tooltip') {
+                    await page.mouse.move(1,1);
+                    await group.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+                }
+                const box = await group.boundingBox();
+                const tip = name === 'tooltip' ? await tooltip.boundingBox() : null;
+                const right = Math.max(box.x+box.width,tip ? tip.x+tip.width : 0);
+                const bottom = Math.max(box.y+box.height,tip ? tip.y+tip.height : 0);
+                const y = Math.max(0,Math.min(box.y,tip?.y ?? box.y)-12);
+                await page.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/fr-warning-'+name+'.png',
+                    clip:{x:box.x-8,y,width:right-box.x+16,height:bottom+12-y}});
+            };
+            assert.equal(await group.locator('.food-review-badge').count(),0);
+            assert.equal(await group.locator('label .food-choice-warning,summary .food-choice-warning').count(),0);
+            assert(!await parentWarning.isVisible());
+            assert.equal(await brothWarning.getAttribute('data-kind'),'alternative');
+            assert(await brothWarning.evaluate(btn => btn.nextElementSibling.getAttribute('aria-label').match(/rename|edit/i) !== null));
+            await captureWarning('expanded');
+            await brothWarning.click();
+            assert.equal(await conflict.locator('.food-review-icon:focus').count(),1);
+            await group.locator('summary').click();
+            await group.locator(':scope > ul').waitFor();
+            await captureWarning('collapsed');
+            const amber = await parentWarning.evaluate(el=>getComputedStyle(el).color);
+            await parentWarning.hover();
+            assert.equal(await parentWarning.evaluate(el=>getComputedStyle(el).color),amber);
+            await tooltip.waitFor();
+            assert.match(await tooltip.innerText(),/Alternative conflict[\s\S]*My Profile[\s\S]*Fish broth[\s\S]*gluten[\s\S]*Water/i);
+            await captureWarning('tooltip');
+            assert(await tooltip.evaluate(el => {
+                const rect = el.getBoundingClientRect();
+                return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight;
+            }));
+            await page.keyboard.press('Escape');
+            await tooltip.waitFor({state:'hidden'});
+            await page.mouse.move(1,1);
+            await parentWarning.focus();
+            await tooltip.waitFor();
+            await parentWarning.press('Enter');
+            await conflict.locator('.food-review-icon:focus').waitFor();
+            assert(await water.isChecked());
+            assert(!await panel.isVisible());
+            assert.equal(await group.locator('.food-choice-warning:visible').count(),1);
+            await status('review',1,false);
             const checks = ingredients.locator('.recipe-task-check').first();
             await checks.check();
             await shield.hover();
@@ -272,6 +329,15 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             page.off('request',track);
             assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
 
+            // Combined shows only the selected water. Its choice warning must
+            // lead back to the authored gluten row without selecting broth.
+            await ingredients.locator('[data-ingredient-view=combined]').click();
+            await ingredients.locator('[data-preview-source-index] .food-choice-warning').click();
+            await conflict.locator('.food-review-icon:focus').waitFor();
+            assert(await water.isChecked());
+            assert.equal(await snapshot(),draft);
+            assert(await button(head,'Undo').isDisabled());
+
             const captureShield = async name => {
                 if (!process.env.RECIPE_SCREENSHOTS) return;
                 await page.mouse.move(1,1);
@@ -296,6 +362,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await status('review',1,true);
             await page.emulateMedia({media:'print'});
             assert(!await shield.isVisible() && !await bar.isVisible());
+            assert(!await brothWarning.isVisible());
             await page.emulateMedia({media:'screen'});
             await captureShield('desktop-expanded');
             await shield.click();
@@ -306,6 +373,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await captureShield('mobile-expanded');
             await shield.click();
             await capture('mobile');
+            await page.setViewportSize({width:390,height:1300});
+            await captureWarning('mobile');
             const sizes=[1920,1440,1024,768,430,390,320];
             const layouts = new Map();
             for (const width of sizes) {
@@ -316,6 +385,16 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 const toggle = await shield.boundingBox();
                 assert(toggle.x >= label.x + label.width && Math.abs(toggle.y+toggle.height/2-label.y-label.height/2)<2);
                 if (width<=700) assert(toggle.width>=44 && toggle.height>=44);
+                assert(await group.evaluate(el => el.scrollWidth <= el.clientWidth + 1),width+'px choices overflow');
+                await group.locator('summary').click();
+                await group.locator(':scope > ul').waitFor();
+                assert(await group.evaluate(el => {
+                    const text = el.querySelector('summary').getBoundingClientRect();
+                    const tools = el.querySelector(':scope > .quick-row-tools').getBoundingClientRect();
+                    return (tools.left >= text.right-1 || tools.top >= text.bottom-1) && el.scrollWidth <= el.clientWidth+1;
+                }),width+'px title and warning overlap');
+                await parentWarning.press('Space');
+                await conflict.locator('.food-review-icon:focus').waitFor();
                 const layout = await measure(rows);
                 aligned(layout,width);
                 layouts.set(width,layout);
@@ -328,6 +407,10 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
             await captureShield('light-selected');
             await capture('selected');
+            assert.equal(await brothWarning.getAttribute('data-kind'),'selected');
+            assert(await brothWarning.evaluate(el=>getComputedStyle(el).color===
+                getComputedStyle(document.querySelector('[data-food-status=conflict]')).borderInlineStartColor));
+            await captureWarning('selected');
             await conflict.locator('.food-review-icon').focus();
             await conflict.locator('.quick-row-tools button').nth(1).hover();
             aligned([...layouts.get(1920),...await measure(rows)],1920);
@@ -335,8 +418,9 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             const inline = group.locator(':scope > ul > li[data-quick-kind=component]');
             await inline.locator('.food-review-icon').waitFor();
             aligned(await measure(inline),1920);
-            await group.locator('summary').click();
-            await group.locator('.recipe-preview-choice-options .food-review-icon').waitFor();
+            assert.equal(await parentWarning.getAttribute('data-kind'),'selected');
+            await parentWarning.click();
+            await group.locator('.recipe-preview-choice-options .food-review-icon:focus').waitFor();
 
             for (const width of sizes) {
                 await page.setViewportSize({width,height:900});
@@ -347,7 +431,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await conflict.getByRole('button',{name:/Delete .*ingredient/i}).click();
             await conflict.waitFor({state:'detached'});
             await status('clear',0,false);
-            assert.equal(await group.locator('.food-review-badge,.food-review-reason,.food-review-icon').count(),0);
+            assert.equal(await group.locator('.food-choice-warning,.food-review-reason,.food-review-icon').count(),0);
+            await captureWarning('resolved');
             assert.equal(await bar.locator('[data-kind=selected],[data-kind=alternative]').count(),0);
             aligned([...layouts.get(1920),...await measure(rows)],1920);
             await button(head,'Undo').click();
@@ -373,6 +458,21 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await page.setViewportSize({width,height:900});
                 aligned(await measure(singles),width);
             }
+            // An affected default outranks alternatives regardless of the
+            // order they appear in. All findings still count once each.
+            await page.setViewportSize({width:1440,height:900});
+            await button(group.locator('[data-selected=false]'),'Add ingredient to bundle').click();
+            await panel.locator('[name=ingredient]').fill('gluten');
+            await panel.locator('[name=quantity]').fill('1');
+            await button(panel,'Done').click();
+            await status('conflict',3,true);
+            await water.check();
+            await group.locator('[data-selected=true] .food-choice-warning[data-kind=selected]').waitFor();
+            await group.locator('summary').click();
+            assert.match(await parentWarning.getAttribute('aria-label'),/Selected conflict · 2 findings/);
+            await parentWarning.click();
+            await group.locator('[data-selected=true] .food-review-icon:focus').waitFor();
+            assert(await water.isChecked());
             console.log(JSON.stringify({errors,warnings}));
             return;
         }
@@ -396,7 +496,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             });
             await page.goto(base + '/recipe/edit?viewer_user_id=user-a&url=' +
                 encodeURIComponent('https://example.com/dish0') + '#recipe-preview');
-            await button(head,'Quick Edit').waitFor();
+            // Wait for the initial review projection before opening its actions.
+            await status('review',1,false);
             await openMenu();
             await shot('menu');
             await tool('Recheck Food Rules');
@@ -405,8 +506,9 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             assert.equal(await group.locator('details[open]').count(),1);
             assert.equal(await item.count(),1);
             assert.match(await item.innerText(),/gluten/i);
-            assert.match(await group.locator('summary').innerText(),/1 alternative conflict/);
-            assert.equal(await group.locator('[data-selected=false] .food-review-badge').count(),1);
+            assert.doesNotMatch(await group.innerText(),/alternative conflict/i);
+            assert.equal(await group.locator('.food-choice-warning:visible').count(),1);
+            assert(await group.locator('[data-selected=false] .food-choice-warning[data-kind=alternative]').isVisible());
             assert.equal(await bar.locator('[data-kind=selected]').count(),0);
             await shot('alternative');
             const original = await snapshot();

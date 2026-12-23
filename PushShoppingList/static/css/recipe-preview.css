@@ -921,7 +921,7 @@ body.recipe-preview-active { overflow: auto; }
             grid-auto-columns: 1fr;
         }
         .is-quick-editing .recipe-preview-ingredients li:not(.recipe-preview-choice-group)
-            > .quick-row-tools:not(:has(.food-review-icon,.food-shopping-icon))::before {
+            > .quick-row-tools:not(:has(.food-review-icon,.food-shopping-icon,.food-choice-warning))::before {
             content: "";
         }
     }
@@ -931,7 +931,7 @@ body.recipe-preview-active { overflow: auto; }
     }
     @container quick-ingredients (width < 380px) {
         /* Move the whole set of controls down together when a fifth action needs room. */
-        .is-quick-editing .recipe-preview-ingredients:has(.food-review-icon,.food-shopping-icon)
+        .is-quick-editing .recipe-preview-ingredients:has(.food-review-icon,.food-shopping-icon,[data-preview-source-index] .food-choice-warning)
             li:not(.recipe-preview-choice-group) > .quick-row-tools {
             grid-area: 2 / 1 / auto / -1;
         }
@@ -2180,8 +2180,7 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
         font-size: .92em; display: flex; align-items: center; gap: 6px; line-height: 1.25;
     }
     .food-review-counts b { font-size: 1.2em; font-variant-numeric: tabular-nums; }
-    .food-review-counts [data-kind=selected] b, .food-review-counts [data-kind=alternative] b,
-    .food-review-badge[data-severity=conflict] { color: var(--app-danger); }
+    .food-review-counts [data-kind=selected] b, .food-review-counts [data-kind=alternative] b { color: var(--app-danger); }
     .food-review-counts [data-kind=shopping] b, .food-shopping summary,
     .food-choice-check[data-assessment=shopping],
     .is-quick-editing .recipe-preview-card .quick-row-tools button.food-shopping-icon {
@@ -2195,8 +2194,7 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     .food-shopping > :is(strong,small,a) { display: block; margin-top: 6px; }
     .food-shopping > div { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
     .food-review-bar .food-shopping button { font-weight: 500; font-size: .95em; max-width: 100%; white-space: normal; }
-    .food-review-counts [data-kind=review] b,
-    .food-review-badge { color: var(--app-warning, #d79421); }
+    .food-review-counts [data-kind=review] b { color: var(--app-warning, #d79421); }
     .food-review-bar span, .food-review-panel small, .food-review-footer time,
     .food-review-bar.is-stale .food-review-counts b, .food-review-bar.is-stale .food-review-status { color: var(--app-muted); }
     .food-review-clear { color: var(--app-primary-hover); }
@@ -2206,14 +2204,59 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
         color: var(--app-text); background: var(--app-surface); border: 1px solid var(--app-border-strong);
         border-radius: 6px; font: inherit; min-height: 36px;
     }
-    .food-review-badge {
-        display: inline-block; font-size: 12px; padding: 2px 6px; line-height: 1.4;
-        background: color-mix(in srgb, currentColor 10%, transparent); border-radius: 5px; font-weight: 650;
-        overflow-wrap: anywhere; white-space: normal;
+    .recipe-preview-page .recipe-preview-card .recipe-preview-ingredients button:is(.food-choice-warning,.food-review-icon) {
+        color: var(--review-color);
     }
-    .recipe-preview-choice-count .food-review-badge { display: block; margin-top: 3px; }
-    .recipe-preview-choice-group summary:has(.food-review-badge) { flex-wrap: wrap; gap: 3px 6px; }
-    .recipe-preview-choice-group summary:has(.food-review-badge) .recipe-preview-choice-title { flex-basis: 100%; }
+    .food-choice-warning { --review-color: var(--app-warning, #d79421); }
+    .food-choice-warning[data-kind=selected] { --review-color: var(--app-danger); }
+    .food-choice-warning[data-kind=shopping] { --review-color: light-dark(#1461a1, #85c6ff); }
+    .food-choice-warning:focus-visible, .recipe-preview-ingredients .food-review-icon:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+    .food-choice-tooltip {
+        position: fixed; z-index: 10000; pointer-events: none; box-sizing: border-box;
+        width: max-content; max-width: min(320px, 100vw - 16px); max-height: calc(100vh - 16px);
+        padding: 10px 12px; border-radius: 8px; border: 1px solid var(--app-border-strong);
+        background: var(--app-surface); color: var(--app-text); box-shadow: 0 6px 20px #0003;
+        font-size: 13px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; overflow: hidden;
+    }
+    .food-choice-tooltip div { color: var(--app-muted); }
+    /* The bundle headings take over when expanded. Keep all actions outside
+       the native disclosure and radio labels, including in read-only preview. */
+    .recipe-preview-choice-group:has(> details[data-preview-choice][open]) > .quick-row-tools > .food-choice-warning,
+    .recipe-preview-choice-group > details[data-preview-choice][open] ~ .food-choice-warning { display: none !important; }
+    .recipe-preview-page .recipe-preview-ingredients button.food-choice-warning:not(.quick-action) {
+        display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0;
+        background: transparent; border: 0; border-radius: 6px; cursor: pointer;
+    }
+    .recipe-preview-page .recipe-preview-choice-option > .food-choice-warning { float: right; }
+    .recipe-preview-choice-group:has(> .food-choice-warning) > details { grid-area: 1 / 2; }
+    .recipe-preview-choice-group > .food-choice-warning { grid-area: 1 / 2; z-index: 1; justify-self: end; }
+    .recipe-preview-choice-group:has(> .food-choice-warning) > details > summary { margin-inline-end: 36px; flex-wrap: wrap; }
+    .recipe-preview-choice-group:has(> .food-choice-warning) > details[data-preview-choice][open] > summary { margin-inline-end: 0; }
+    .is-quick-editing .recipe-preview-total:has(> .food-choice-warning) > details { grid-column: 1 / -1; }
+    .is-quick-editing .recipe-preview-total:has(> .food-choice-warning) > details > summary { margin-inline-end: 36px; }
+    .is-quick-editing .recipe-preview-card .recipe-task-text:has(> .food-choice-warning) > .quick-bundle-link { display: inline-flex; }
+    /* Let the count follow the last word of a long title instead of
+       forcing another line when the warning needs space. */
+    .recipe-preview-choice-group:has(> .quick-row-tools > .food-choice-warning) > details:not([open]) > summary {
+        display: block; text-wrap: balance;
+        .recipe-preview-choice-count { margin-inline-start: 6px; }
+        .recipe-preview-choice-chevron { display: inline-block; }
+    }
+    @media (min-width: 701px) {
+        .is-quick-editing .recipe-preview-choice-group:has(> .quick-row-tools > .food-choice-warning)
+            > details:not([open]) > summary { margin-inline-end: calc(var(--quick-tools-space, 125px) + 38px); }
+    }
+    @container quick-ingredients (width < 380px) {
+        /* A long title and five actions cannot share a narrow line. */
+        .is-quick-editing .recipe-preview-choice-group:has(> .quick-row-tools > .food-choice-warning):has(> details:not([open])) {
+            > details > summary { grid-column: 2 / -1; margin-inline-end: 0; }
+            > .quick-row-tools { grid-area: 2 / 1 / auto / -1; }
+            > ul { grid-row: 3; }
+        }
+        .is-quick-editing .quick-bundle-heading:has(.food-choice-warning) .recipe-preview-option-heading {
+            flex-basis: 90px;
+        }
+    }
     .preview-edit-dialog .quick-fields .food-review-candidate {
         display: grid; gap: 4px; width: 100%; padding: 10px; text-align: start; white-space: normal;
         border: 1px solid var(--app-border-strong); border-radius: 8px; color: var(--app-text);
@@ -2242,12 +2285,10 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     }
     .recipe-preview-page:not(.is-quick-editing) .recipe-preview-option-item[data-food-status] { padding-inline-start: 34px; }
     .recipe-preview-page .recipe-preview-ingredients li[data-food-status="conflict"] { --review-color: var(--app-danger); }
-    .is-quick-editing .recipe-preview-card .quick-row-tools button.food-review-icon,
     .recipe-preview-ingredients [data-food-status] small.food-review-reason {
         color: var(--review-color); font-style: normal;
     }
     .recipe-preview-ingredients small.food-review-reason { display: block; margin: 3px 0 0; line-height: 1.4; }
-    .recipe-preview-ingredients .food-review-icon:focus-visible { outline: 2px solid currentColor; }
     .food-review-panel summary, .food-review-panel a { color: var(--app-primary-hover); cursor: pointer; font-weight: 600; }
     .food-review-panel[open] > :not(summary,[hidden],:empty) { margin-top: 10px; }
     .food-review-controls { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -2279,5 +2320,5 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     .preview-edit-dialog.quick-ingredient:has(.food-review-panel[open]) { width: min(520px, 95vw); }
 }
 @media print {
-    .food-review-toggle, .food-review-hint, .food-review-bar, .food-review-badge, .food-shopping-icon, .food-review-icon, .food-review-reason { display: none !important; }
+    .food-review-toggle, .food-review-hint, .food-review-bar, .food-choice-warning, .food-choice-tooltip, .food-shopping-icon, .food-review-icon, .food-review-reason { display: none !important; }
 }

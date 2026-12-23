@@ -252,7 +252,7 @@ def test_quick_review_row_alignment_browser(rules_app, reviewed, tmp_path):
             recipe["ingredients"][0],
             {"ingredient": "fish broth + gluten or water", "recipe_ingredient_id": "liquid",
              "requirement_label": "2 cups fish broth + 1 cup gluten or 2 cups water",
-             "default_option_id": "water", "substitutions": [
+             "choice_label_mode": "auto", "default_option_id": "water", "substitutions": [
                  dict(ingredient="fish broth", alternative_id="broth", option_type="recipe_choice",
                       alternative_label="Fish broth", quantity="2", unit="cup"),
                  dict(ingredient="gluten", alternative_id="broth", option_type="recipe_choice",

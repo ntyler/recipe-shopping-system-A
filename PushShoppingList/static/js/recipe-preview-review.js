@@ -17,9 +17,9 @@ function button(text, click) {
 
 const labels = {conflict:'Rule conflict', review:'Needs review', clear:'No conflict found'};
 const actions = {blocked:'Avoid', review:'Review', unknown:'Verify', missing:'Verify', preferred:'Prefer'};
-function explanation(issue) {
+function explanation(issue, scope) {
     if (issue.category === 'choice') return issue.label;
-    const detail = [issue.label, issue.term && 'Matched “' + issue.term + '”', issue.profiles];
+    const detail = [issue.label, issue.term && 'Matched “' + issue.term + '”', issue.profiles !== scope && issue.profiles];
     return actions[issue.outcome] + ' · ' + detail.filter(Boolean).join(' · ');
 }
 
@@ -64,16 +64,31 @@ function reviewExplanation(entry) {
     return blocked?.label || row.issues[0]?.label || labels[row.status];
 }
 
-function addBadge(target, issues) {
-    if (!issues.length || !target) return;
-    const conflicts = issues.filter(entry => entry.row.status === 'conflict');
-    const count = conflicts.length || issues.length;
-    const alternative = (conflicts.length ? conflicts : issues).every(entry => !entry.selected);
-    const what = conflicts.length ? (alternative ? 'alternative conflict' : 'conflict') : 'check';
-    const badge = node('span', count + ' ' + what + (count === 1 ? '' : 's'), 'food-review-badge');
-    badge.dataset.severity = conflicts.length ? 'conflict' : 'review';
-    badge.title = issues.map(entry => entry.row.name + ' · ' + reviewExplanation(entry)).join('\n');
-    target.append(badge);
+const choicePriority = {selected:0, alternative:1, review:2, shopping:3};
+const choiceLabels = {
+    selected:'Selected conflict', alternative:'Alternative conflict',
+    review:'Needs review', shopping:'Shopping reminder',
+};
+
+function choiceDescription(findings, scope) {
+    const name = option => option.label && option.label !== 'Original'
+        ? option.label : option.items.map(item => item.ingredient).join(' + ');
+    const lines = [scope];
+    for (const entry of findings.slice(0, 3)) {
+        const {row, option, component, kind} = entry;
+        const item = [recipeChoiceAmount(option.items[component]), row.name].filter(Boolean).join(' ');
+        const issue = kind === 'shopping' ? row.checks.find(check => check.shopping)
+            : row.issues.find(issue => issue.outcome === 'blocked') || row.issues[0];
+        const prefix = kind === findings[0].kind ? '' : choiceLabels[kind] + ' · ';
+        lines.push(prefix + name(option) + ' · ' + item, issue ? explanation(issue, scope) : reviewExplanation(entry));
+    }
+    if (findings.length > 3) lines.push('+' + (findings.length - 3) + ' more in Food Review');
+    const {group} = findings[0];
+    const selected = group.options.find(option => option.id === group.selected_option_id);
+    if (selected && findings.every(entry => !entry.selected && entry.group === group)) {
+        lines.push('Currently selected · ' + name(selected));
+    }
+    return lines.join('\n');
 }
 
 export function createFoodReview(state, signal) {
@@ -275,15 +290,28 @@ export function createFoodReview(state, signal) {
         if (parent) parent.querySelector('details').open = true;
     }
 
+    function focusFinding(entry) {
+        if (filter && !visible().includes(entry)) selectFilter('');
+        ensureDetailed();
+        const details = entry.line?.closest('.recipe-preview-choice-group')?.querySelector('details');
+        function focus() {
+            if (!entry.icon?.isConnected) return;
+            entry.icon.focus({preventScroll:true});
+            entry.line.scrollIntoView({block:'center', behavior:'instant'});
+        }
+        // Opening the disclosure moves the selected checklist back into its
+        // option. Focus after the move or the browser drops the focus again.
+        if (details && !details.open) {
+            details.addEventListener('toggle', focus, {once:true});
+            details.open = true;
+        } else focus();
+    }
+
     function jump(index) {
         const results = visible();
         if (!results.length) return;
-        ensureDetailed();
         current = (index + results.length) % results.length;
-        const entry = results[current];
-        reveal(entry);
-        entry.icon?.focus({preventScroll:true});
-        entry.line?.scrollIntoView({block:'center', behavior:'instant'});
+        focusFinding(results[current]);
     }
 
     function show(action) {
@@ -345,6 +373,100 @@ export function createFoodReview(state, signal) {
             });
     }
 
+    // Keep the description outside labels and summaries. A shared floating
+    // tooltip avoids clipping by the ingredient column and scroll containers.
+    const tip = node('div', '', 'food-choice-tooltip');
+    tip.setAttribute('role', 'tooltip');
+    const dismiss = () => tip.remove();
+    signal.addEventListener('abort', dismiss, {once:true});
+    window.addEventListener('resize', dismiss, {signal});
+    document.addEventListener('scroll', dismiss, {capture:true, signal});
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && tip.isConnected) {
+            event.stopPropagation();
+            dismiss();
+        }
+    }, {capture:true, signal});
+
+    function addWarning(parent, findings) {
+        if (!parent || !findings.length) return;
+        findings.sort((a,b) => choicePriority[a.kind] - choicePriority[b.kind]);
+        const first = findings[0];
+        const title = choiceLabels[first.kind] + (findings.length > 1 ? ' · ' + findings.length + ' findings' : '');
+        const description = choiceDescription(findings, scope);
+        const icon = button('', event => {
+            event.stopPropagation();
+            dismiss();
+            focusFinding(first);
+        });
+        icon.className = 'food-choice-warning';
+        icon.dataset.kind = first.kind;
+        icon.innerHTML = first.kind === 'shopping' ? recipeEditSvgIcon('info') : warningIcon;
+        icon.setAttribute('aria-label', 'Show ' + title + ' · ' + description);
+        const showTip = () => {
+            tip.replaceChildren(node('strong', title), node('div', description));
+            document.body.append(tip);
+            const box = icon.getBoundingClientRect();
+            const left = Math.min(box.left + (box.width - tip.offsetWidth)/2, innerWidth - tip.offsetWidth - 8);
+            const top = box.bottom + 6 + tip.offsetHeight <= innerHeight - 8
+                ? box.bottom + 6 : box.top - tip.offsetHeight - 6;
+            tip.style.left = Math.max(8,left) + 'px';
+            tip.style.top = Math.max(8,top) + 'px';
+        };
+        icon.onpointerenter = event => { if (event.pointerType === 'mouse') showTip(); };
+        icon.onfocus = showTip;
+        icon.onblur = icon.onpointerleave = dismiss;
+        const tools = parent.querySelector(':scope > .quick-row-tools, :scope > .quick-bundle-heading > .quick-row-tools');
+        if (tools) {
+            icon.classList.add('quick-action');
+            tools.prepend(icon);
+        } else if (parent.matches('.recipe-preview-choice-option')) parent.prepend(icon);
+        else parent.append(icon);
+    }
+
+    function decorateChoices(ul) {
+        dismiss();
+        ul.querySelectorAll('.food-choice-warning').forEach(icon => icon.remove());
+        const byGroup = new Map();
+        for (const entry of entries) {
+            if (!entry.group.is_choice || entry.kind === 'clear' || entry.line?.classList.contains('food-review-hidden')) continue;
+            const id = entry.group.requirement_id;
+            if (!byGroup.has(id)) byGroup.set(id, []);
+            byGroup.get(id).push(entry);
+        }
+        for (const details of ul.querySelectorAll('details[data-preview-choice]')) {
+            const findings = byGroup.get(details.dataset.previewChoice);
+            if (!findings) continue;
+            addWarning(details.parentElement, findings);
+            for (const option of details.querySelectorAll('.recipe-preview-choice-option')) {
+                const id = option.querySelector('[data-preview-choice-option]').value;
+                addWarning(option, findings.filter(entry => entry.option.id === id));
+            }
+        }
+        // Combined view omits unselected options. Link back to the authored
+        // choice once per group, even if a total has several source rows.
+        if (!recipePreviewCombined(state)) return;
+        const totals = new Map();
+        for (const source of ul.querySelectorAll('li[data-preview-source-index]')) {
+            const id = source.dataset.previewRequirementId;
+            const findings = byGroup.get(id);
+            if (!findings) continue;
+            const total = source.closest('.recipe-preview-total');
+            if (total) {
+                if (!totals.has(total)) totals.set(total, []);
+                totals.get(total).push(...findings);
+            } else {
+                // Keep the ingredient's own review action if it already has one.
+                const tools = source.querySelector(':scope > .quick-row-tools');
+                const target = tools && !tools.querySelector('.food-review-icon,.food-shopping-icon')
+                    ? source : source.querySelector('.recipe-task-text');
+                addWarning(target, findings.filter(entry => !entry.selected));
+            }
+            byGroup.delete(id);
+        }
+        for (const [total, findings] of totals) addWarning(total, findings);
+    }
+
     function applyFilter() {
         const results = visible();
         const ul = section.querySelector(':scope > ul');
@@ -361,6 +483,7 @@ export function createFoodReview(state, signal) {
             entry.line.classList.toggle('food-review-hidden', !!hide);
             option?.classList.toggle('food-review-hidden', !!hide && !results.some(result => result.option === entry.option));
         }
+        decorateChoices(ul);
     }
 
     function selectFilter(value) {
@@ -393,11 +516,7 @@ export function createFoodReview(state, signal) {
             const links = node('div');
             for (const entry of items) {
                 links.append(button(entry.row.name + (entry.selected ? '' : ' · Alternative'), () => {
-                    if (filter) selectFilter('');
-                    ensureDetailed();
-                    reveal(entry);
-                    entry.icon?.focus({preventScroll:true});
-                    entry.line?.scrollIntoView({block:'center', behavior:'instant'});
+                    focusFinding(entry);
                 }));
             }
             panel.append(node('strong', label), links);
@@ -484,7 +603,8 @@ export function createFoodReview(state, signal) {
         section = container;
         list = rows;
         contexts = new WeakMap();
-        section.querySelectorAll('.food-review-bar,.food-review-icon,.food-shopping-icon,.food-review-reason,.food-review-badge')
+        dismiss();
+        section.querySelectorAll('.food-review-bar,.food-review-icon,.food-shopping-icon,.food-review-reason,.food-choice-warning')
             .forEach(el => el.remove());
         section.querySelectorAll('[data-food-status]').forEach(el => delete el.dataset.foodStatus);
         const ul = section.querySelector(':scope > ul');
@@ -549,19 +669,10 @@ export function createFoodReview(state, signal) {
             }
             icon.className = 'quick-action food-review-icon';
             icon.innerHTML = warningIcon;
-            icon.title = [...row.issues, ...row.checks].map(explanation).join('\n');
+            icon.title = [...row.issues, ...row.checks].map(issue => explanation(issue)).join('\n');
             icon.setAttribute('aria-label', 'Review ' + row.name + ' · ' + categories[kind] + ' · ' + scope);
             icon.onfocus = () => { current = visible().indexOf(entry); };
             pencil.before(icon);
-        }
-        for (const group of ul.querySelectorAll('.recipe-preview-choice-group')) {
-            const id = group.querySelector('details[data-preview-choice]')?.dataset.previewChoice;
-            const issues = flags.filter(entry => entry.group.requirement_id === id);
-            addBadge(group.querySelector('.recipe-preview-choice-count'), issues);
-            for (const label of group.querySelectorAll('.recipe-preview-option-heading')) {
-                const id = label.querySelector('input').value;
-                addBadge(label, issues.filter(entry => entry.option.id === id));
-            }
         }
         if (revealedId && !state.model.ingredient_groups.some(group => group.is_choice && group.requirement_id === revealedId)) {
             revealedId = null;
@@ -612,7 +723,7 @@ function appendRuleLinks(container, owners, onReturn = null) {
 }
 
 export function describeAssessment(container, row) {
-    const notes = [...row.issues, ...row.checks].map(explanation);
+    const notes = [...row.issues, ...row.checks].map(issue => explanation(issue));
     const details = node('small', notes.join(' · ') || labels[row.status], 'food-choice-check');
     details.dataset.assessment = row.status === 'clear' && row.checks.some(check => check.shopping) ? 'shopping' : row.status;
     container.append(details);
