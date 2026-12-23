@@ -6,6 +6,7 @@ import re
 from flask import g, has_request_context
 
 from . import allergen_mapping as allergens, ingredient_option_service as options, ingredient_assessments as ai
+from . import food_answers
 
 normalize = allergens.normalize
 CHILD_FIELDS = ("sub_ingredients", "subingredients", "ingredients", "components", "ingredient_groups")
@@ -107,7 +108,8 @@ GRAINS = ("wheat", "barley", "rye", "triticale")
 WHEAT_PRODUCTS = (*allergens.DERIVATIVES["wheat"], "wheat flour", "all purpose wheat flour")
 PROCESSED = ("wheat starch", "wheat grass", "barley grass", "wheat germ oil")
 OATS = ("oat", "oats", "oatmeal")
-VARIABLE = (*allergens.POSSIBLE["wheat"], "bread crumbs", "all purpose flour")
+VARIABLE = (*allergens.POSSIBLE["wheat"], "bread crumbs", "all purpose flour", "saltine cracker",
+            "saltine crackers", "breaded", "battered")
 GLUTEN_TERMS = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(
     ("gluten", *GRAINS, *WHEAT_PRODUCTS, *PROCESSED, *OATS, *VARIABLE), key=len, reverse=True))) + r")(?!\w)")
 OTHER_FLOUR = re.compile(r"\b(?:rice|corn|maize|chickpea|coconut|almond|oat|buckwheat|soy|"
@@ -242,6 +244,13 @@ def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=T
             inherit(child, path or "Contains")
     if texts:
         suggestions, unresolved = ai.evidence(item, target, require_coverage=coverage)
+        if coverage:
+            disclosed, excluded, uncertain = food_answers.evidence(item, target)
+            if excluded and unresolved.startswith(("Formulation varies.", "Composition uncertain.")):
+                unresolved = ""
+            if uncertain:
+                hits.append(Evidence(term, "unknown", (name, uncertain), "Recorded answer"))
+            edges = (*edges, *disclosed)
         if unresolved:
             hits.append(Evidence(term, "unknown", (name, unresolved), "Ingredient assessment"))
         edges = (*edges, *suggestions)

@@ -1513,6 +1513,9 @@ window.masterEditor.mount(function () {
                         const expanded = assessment.querySelector('details')?.open;
                         assessment.replaceChildren();
                         window.ingredientAssessments.mount(assessment,result.assessment,{reload:load,expanded});
+                        assessment.append(window.foodQuestions.button(() => ({
+                            items:[{item:{ingredient:record.name}}]
+                        }), 'Ask about this ingredient'));
                     } catch {
                         if (row === ingredientEditingRow) assessment.textContent = 'AI assessments unavailable.';
                     }

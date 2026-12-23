@@ -135,7 +135,12 @@ def check_draft_ingredients():
     if not isinstance(items, list) or len(items) > 1000 or not all(isinstance(i, dict) for i in items):
         return jsonify(ok=False, error="Choose up to 1000 ingredients."), 400
     try:
-        response = jsonify(ok=True, **check_components(items))
+        from PushShoppingList.services import food_answers
+        source = food_answers.for_url(data.get("url"))
+        if not data.get("url") and isinstance(data.get("draft"), str) and data["draft"]:
+            source = food_answers.using(food_answers.fingerprint(["draft", data["draft"]]))
+        with source:
+            response = jsonify(ok=True, **check_components(items))
     except (ValueError, TypeError, RecursionError):
         return jsonify(ok=False, error="Check ingredient names and nested choices."), 400
     response.cache_control.no_store = True

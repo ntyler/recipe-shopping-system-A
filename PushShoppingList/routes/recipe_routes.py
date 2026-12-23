@@ -1519,6 +1519,27 @@ def with_openai_usage_dashboard(result):
     }
 
 
+@recipe_bp.post("/api/food_rules/questions")
+def food_questions_route():
+    from PushShoppingList.services import food_questions
+    if not active_user_id() or is_guest_session() or not current_user():
+        return jsonify(error="Sign in to manage food questions."), 401
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or len(request.get_data()) > 1500000:
+        return jsonify(error="Check the question details."), 400
+    try:
+        response = jsonify(ok=True, **food_questions.handle(body))
+        response.cache_control.no_store = True
+        return response
+    except ValueError as exc:
+        return jsonify(error=str(exc)[:180]), 400
+    except (TypeError, KeyError, AttributeError, RecursionError):
+        return jsonify(error="Check the question details and try again."), 400
+    except Exception as exc:
+        current_app.logger.warning("Food question unavailable (%s)", type(exc).__name__)
+        return jsonify(error="Question unavailable. Try again."), 503
+
+
 @recipe_bp.route("/api/food_rules/assessments", methods=["GET", "POST"])
 def food_assessments():
     from PushShoppingList.services import ingredient_assessments as knowledge
@@ -4918,14 +4939,16 @@ def recipe_food_review_route():
         if components is not None:
             if not isinstance(components, list) or len(components) > 100 or not all(isinstance(c, dict) for c in components):
                 raise ValueError
-            return jsonify(ok=True, **recipe_food_review.check_components([draft_fields(c) for c in components]))
+            with recipe_food_review.food_answers.for_url(url):
+                return jsonify(ok=True, **recipe_food_review.check_components([draft_fields(c) for c in components]))
         item = draft_fields(data["item"])
         if data.get("kept") == item.get("ingredient") and item.get("ingredient"):
             item["food_review"] = dict(status="reviewed", kind="ingredient_choice", original_ingredient=data["kept"])
         options = data.get("choices")
         names = [v for v in options[:8] if isinstance(v, str)] if isinstance(options, list) else []
-        return jsonify(ok=True, **recipe_food_review.suggestions(
-            item, ai=ai, choices=names, structured=data.get("structured") is True))
+        with recipe_food_review.food_answers.for_url(url):
+            return jsonify(ok=True, **recipe_food_review.suggestions(
+                item, ai=ai, choices=names, structured=data.get("structured") is True))
     except (ValueError, TypeError, RecursionError):
         return jsonify(ok=False, error="Could not check this ingredient. Check its name and your profile."), 400
 
@@ -4941,7 +4964,14 @@ def api_recipe_preview_route():
         if payload.get("include_food_review") is True:
             from PushShoppingList.services import recipe_food_review
             try:
-                result["food_review"] = recipe_food_review.preview(result["recipe"]["ingredient_groups"])
+                from PushShoppingList.services.food_questions import recipient
+                from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
+                url = payload.get("original_url") or payload.get("url")
+                saved = load_recipe_output_metadata(url) or {}
+                answers = recipe_food_review.food_answers
+                with answers.using(answers.source_key(saved, url)):
+                    result["food_review"] = recipe_food_review.preview(result["recipe"]["ingredient_groups"])
+                result["food_review"]["recipient"] = recipient(saved, url)
             except (ValueError, KeyError, TypeError, OSError):
                 result["food_review"] = {"error": "Couldn’t check food rules. Check your profile and try again."}
         user = current_public_user()

@@ -38,6 +38,7 @@ def run_discovery_job(job_id, payload):
 
 def run_job_task(job_id):
     from .ingredient_assessment_jobs import run_assessment
+    from .food_question_jobs import run_question
     job = get_job(job_id)
     if not job:
         return {"ok": False, "error": "Job not found."}
@@ -52,6 +53,7 @@ def run_job_task(job_id):
         "recipe-import": run_recipe_import_job,
         "recipe-discovery": run_discovery_job,
         "ingredient-assessment": run_assessment,
+        "food-question": run_question,
         "doc-photo-import": run_doc_photo_import_job,
         "estimate-per-serving": run_estimate_per_serving_job,
         "create-recipe-pdf": run_create_recipe_pdf_job,
@@ -358,7 +360,7 @@ def job_start_metadata(job):
             "fallback:OPENAI_RECIPE_MODEL",
         )
 
-    if job_type in ("recipe-import", "doc-photo-import", "recipe-discovery", "ingredient-assessment"):
+    if job_type in ("recipe-import", "doc-photo-import", "recipe-discovery", "ingredient-assessment", "food-question"):
         return active_model_metadata("OPENAI_RECIPE_MODEL", MODEL, "recipe")
 
     return model_metadata("", "", "")

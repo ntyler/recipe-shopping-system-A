@@ -123,6 +123,17 @@ export function createFoodReview(state, signal) {
     let filter = '', current = 0, revealedId, detailed = false, dirty = false;
     let bar, list, section;
     let assessment, assessmentPanel;
+    let recipient;
+    function ask(entry, label, read) {
+        return window.foodQuestions.button(() => ({
+            url:state.url, title:state.model.title, cuisine:state.model.cuisine,
+            method:(state.draft?.instructions || []).map?.(s => s.instruction || s).join(' '),
+            whole:!entry, include_alternatives:!!entry,
+            items:(entry ? [entry] : entries.filter(e => !e.parent)).map(e => ({
+                item:read ? read() : e.row.question_item || e.option.items[e.component], alternative:!e.selected
+            }))
+        }), label, recipient, entry?.row.name);
+    }
     const matches = entry => !filter || filter === 'all' || filter === entry.kind;
     const visible = () => flags.filter(matches);
 
@@ -236,6 +247,7 @@ export function createFoodReview(state, signal) {
         if (!rows) return;
         scope = data.scope;
         assessment = data.assessment;
+        recipient = data.recipient;
         hasRules = data.has_active_rules;
         checkedAt = new Date();
         // Each occurrence has a single primary status. Secondary purchasing
@@ -568,13 +580,14 @@ export function createFoodReview(state, signal) {
             const item = node('div');
             item.dataset.finding = findingKind(entry);
             item.append(node('strong', (selected ? '' : findingLabel(entry) + ' · ') + row.name));
+            if (assessment) item.append(ask(entry, 'Ask about this ingredient'));
             for (const issue of row.issues) {
                 const chain = issue.chain?.join(' → ');
                 if (issue.outcome === 'blocked') {
                     if (chain) item.append(node('div', chain));
                     item.append(node('div', 'Violates active ' + issue.label + ' rule'));
                 } else item.append(node('div', explanation(issue,scope)));
-                if (issue.provenance && /^(ai|Typical formulation|user|admin) · /.test(issue.provenance))
+                if (issue.provenance && /^(ai|Typical formulation|user|admin|Recorded answer) · /.test(issue.provenance))
                     item.append(node('small',issue.provenance.replace(/^ai · /,'AI assessment · ')));
                 for (const [id,name] of Object.entries(issue.owners || {})) owners.set(id,name);
             }
@@ -638,6 +651,8 @@ export function createFoodReview(state, signal) {
                 : node('div',hasRules === false ? 'No active food rules for this profile.' : 'Rule status unavailable.'));
         }
         if (!stale && assessment) {
+            if (flags.length || entries.some(e => e.row.has_answers))
+                bar.append(ask(null, 'Generate questions for this recipe'));
             assessmentPanel = window.ingredientAssessments.mount(bar, assessment,
                 {signal,auto:true,expanded:assessmentPanel?.open});
         }
@@ -682,7 +697,7 @@ export function createFoodReview(state, signal) {
         list = rows;
         contexts = new WeakMap();
         dismiss();
-        section.querySelectorAll('.food-review-bar,.food-review-icon,.food-shopping-icon,.food-review-reason,.food-choice-warning,.food-verified')
+        section.querySelectorAll('.food-review-bar,.food-review-icon,.food-shopping-icon,.food-review-reason,.food-choice-warning,.food-verified,.fq-trigger')
             .forEach(el => el.remove());
         section.querySelectorAll('[data-food-status]').forEach(el => delete el.dataset.foodStatus);
         const ul = section.querySelector(':scope > ul');
@@ -714,8 +729,14 @@ export function createFoodReview(state, signal) {
             entry.line = line;
             const pencil = line.querySelector(':scope > .quick-row-tools > button');
             const ctx = {state, row, index, scope, focus:false};
+            if (assessment) ctx.ask = read => ask(entry, 'Ask about this ingredient', read);
             if (pencil) contexts.set(line.dataset.quickKind === 'component' ? line : list[index], ctx);
+            const question = assessment && (row.has_answers || kind !== 'clear' && kind !== 'shopping') ? ask(entry) : null;
             if (kind === 'clear') {
+                if (question) {
+                    if (pencil) pencil.before(question);
+                    else line.append(question);
+                }
                 if (row.state === 'verified_compatible') {
                     const badge = node('small','✓ Verified for active rules','food-verified');
                     line.querySelector('.recipe-task-text > span:nth-child(2), .recipe-preview-option-text > span:nth-child(2)')?.append(badge);
@@ -729,6 +750,7 @@ export function createFoodReview(state, signal) {
                 line.querySelector('.recipe-task-text > span:nth-child(2), .recipe-preview-option-text > span:nth-child(2)')?.append(caption);
             }
             if (!pencil) {
+                if (question) line.append(question);
                 // In preview, navigation focuses the ingredient itself.
                 line.tabIndex = -1;
                 entry.icon = line;
@@ -758,6 +780,7 @@ export function createFoodReview(state, signal) {
             icon.setAttribute('aria-label', 'Review ' + row.name + ' · ' + categories[kind] + ' · ' + scope);
             icon.onfocus = () => { current = visible().indexOf(entry); };
             pencil.before(icon);
+            if (question) pencil.before(question);
         }
         for (const entry of entries) {
             if (entry.parent) Object.assign(entry, {line:entry.parent.line, icon:entry.parent.icon, open:entry.parent.open});
@@ -833,6 +856,7 @@ export function mountFoodReview(form, context, read, update, component) {
     const checkAgain = button('Check again', () => check());
     const controls = node('div', '', 'food-review-controls');
     controls.append(checkAgain, ai);
+    if (context.ask) controls.append(context.ask(read));
     const note = node('small', 'AI uses your allowance and sends only the ingredient name. Rules are checked here. Verify labels, quantities and preparation before use.');
     const box = form.closest('dialog');
     const controller = new AbortController();

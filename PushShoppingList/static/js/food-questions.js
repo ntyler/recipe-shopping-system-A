@@ -1,0 +1,403 @@
+// Private dialogs live outside the recipe form. Neither questions nor answers are recipe edits.
+window.foodQuestions = (() => {
+    const titles = {restaurant:'Ask the restaurant', manufacturer:'Ask the manufacturer', store:'Ask the store',
+        author:'Ask the recipe author', home:'Verify ingredient details', unknown:'Ask about this ingredient'};
+    const kinds = {contains:'Contains', excludes:'Explicitly excludes', possible:'Possibly contains',
+        cross_contact:'Cross-contact', preparation:'Preparation', product:'Product or brand',
+        unknown:'Unclear', contradiction:'Conflicting details'};
+    const states = {confirmed_conflict:'Confirmed conflict',potential_conflict:'Potential conflict',
+        cross_contact:'Cross-contact risk',unknown:'Needs review',no_identified_conflict:'No conflict identified',
+        verified_compatible:'Verified for the active rules'};
+    const sources = {staff:'Staff',chef:'Chef',label:'Ingredient label',manufacturer:'Manufacturer',author:'Recipe author',other:'Other'};
+    const drafts = new WeakMap();
+    function draftId(form) {
+        if (!form) return '';
+        if (!drafts.has(form)) drafts.set(form,crypto.randomUUID());
+        return drafts.get(form);
+    }
+    function el(tag, text='', cls='') {
+        const node = document.createElement(tag);
+        if (text) node.textContent = text;
+        if (cls) node.className = cls;
+        return node;
+    }
+    function action(name, run, cls='') {
+        const node = el('button',name,cls);
+        node.type = 'button';
+        node.onclick = e => { e.preventDefault(); e.stopPropagation(); run(); };
+        return node;
+    }
+    function icon() {
+        const span = el('span');
+        span.innerHTML = recipeEditSvgIcon('question');
+        return span;
+    }
+    function button(getData, label, recipient, name) {
+        const node = action('', () => open(getData(), node), 'fq-trigger ' + (label ? 'fq-wide' : 'quick-action'));
+        const title = recipient === 'restaurant' ? 'What should I ask the restaurant?' : 'What should I ask about this ingredient?';
+        node.title = title;
+        node.setAttribute('aria-haspopup','dialog');
+        node.setAttribute('aria-label',label || [title,name].filter(Boolean).join(' '));
+        node.append(icon());
+        if (label) node.append(label);
+        return node;
+    }
+    function field(parent, label, input, value) {
+        const box = el('label',label);
+        if (input.type === 'checkbox') {
+            input.checked = !!value;
+            box.prepend(input);
+            box.className = 'fq-check';
+        } else {
+            if (value != null) input.value = value;
+            box.append(input);
+        }
+        parent.append(box);
+        return input;
+    }
+    function input(type='text', max=150) {
+        const node = el(type === 'textarea' ? 'textarea' : 'input');
+        if (type !== 'textarea') node.type = type;
+        if (type !== 'checkbox') node.maxLength = max;
+        return node;
+    }
+    function select(options) {
+        const menu = el('select');
+        for (const [key,name] of Object.entries(options)) menu.append(new Option(name,key));
+        return menu;
+    }
+    function details(title) {
+        const box = el('details');
+        box.append(el('summary',title));
+        return box;
+    }
+    const post = data => window.ingredientAssessments.request(data,'/api/food_rules/questions');
+    const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+
+    function open(payload, opener) {
+        const box = el('dialog','','fq-dialog');
+        const header = el('header'), title = el('h2','Ingredient questions');
+        title.id = 'foodQuestionTitle';
+        box.setAttribute('aria-labelledby',title.id);
+        const heading = el('div');
+        heading.append(el('small','FOOD REVIEW'),title);
+        const close = action('×',() => box.close(),'fq-close');
+        close.setAttribute('aria-label','Close questions');
+        header.append(icon(),heading,close);
+        const viewport = el('div','','fq-view');
+        const main = el('fieldset'), status = el('div','','fq-status'), foot = el('footer');
+        status.setAttribute('role','status');
+        status.setAttribute('aria-live','polite');
+        viewport.append(main);
+        foot.append(status,action('Close', () => box.close()));
+        box.append(header,viewport,foot);
+        document.body.append(box);
+        const originalScroll = document.querySelector('#appContent')?.scrollTop;
+        let report, current, translated, spanish, generated, editing=false, changed=false, busy=false;
+        let job, stop, cancelled=false;
+        box.onclose = () => {
+            box.remove();
+            if (opener.isConnected) opener.focus({preventScroll:true});
+            const content = document.querySelector('#appContent');
+            if (content && originalScroll != null) content.scrollTop = originalScroll;
+            if (changed) notifyFoodRuleChange();
+        };
+        box.addEventListener('keydown', e => e.stopPropagation());
+        // A question can be opened from an active master-record popover.
+        // Its outside-click handler should leave the underlying draft open.
+        box.addEventListener('pointerdown', e => e.stopPropagation());
+        box.addEventListener('click', e => e.stopPropagation());
+        box.showModal();
+        function show(text, error=false) {
+            status.textContent = text;
+            status.classList.toggle('fq-error',error);
+        }
+        async function run(fn, loading='Checking ingredients…') {
+            if (busy) return;
+            busy = main.disabled = true;
+            cancelled = false;
+            show(loading);
+            try {
+                const message = await fn();
+                if (box.open) show(message || '');
+            } catch (err) {
+                show(err.message || 'Could not complete this action. Try again.',true);
+                if (!report) {
+                    main.replaceChildren(action('Retry', () => run(inspect)));
+                }
+            } finally {
+                busy = main.disabled = false;
+                stop?.remove();
+                job = null;
+            }
+        }
+        const request = (action, extra={}) => post({...payload,action,context:report?.context,...extra});
+        async function inspect() {
+            const data = await request('inspect');
+            if (box.open) render(data);
+        }
+        async function ai(type, extra) {
+            let data = await request(type,{consent:true,...extra});
+            job = data.job;
+            if (data.status !== 'completed') {
+                stop = action('Cancel request', async () => {
+                    stop.disabled = true;
+                    try {
+                        await window.ingredientAssessments.request({},'/api/jobs/'+encodeURIComponent(job)+'/cancel');
+                        cancelled = true;
+                    } catch (err) { show(err.message,true); stop.disabled = false; }
+                });
+                foot.insertBefore(stop,foot.lastChild);
+            }
+            for (let i=0; data.status !== 'completed'; i++) {
+                if (cancelled || !box.open || ['cancelled','cancel_requested'].includes(data.status))
+                    throw Error('Request cancelled.');
+                if (data.status === 'failed') throw Error(data.error || 'AI unavailable. Try again.');
+                if (i >= 130) throw Error('Request is still processing. Check Jobs or retry later.');
+                if (i) await delay(i < 12 ? 800 : 2500);
+                data = await post({action:'progress',job});
+            }
+            if (cancelled || !box.open) throw Error('Request cancelled.');
+            return data;
+        }
+        function copy(value) {
+            run(async () => {
+                await navigator.clipboard.writeText(value);
+                return 'Copied to clipboard.';
+            },'Copying…');
+        }
+        function render(data, preserve=false) {
+            report = data;
+            editing = false;
+            if (!preserve) {
+                current = report.local;
+                generated = spanish = false;
+                translated = null;
+            }
+            title.textContent = titles[report.recipient];
+            main.replaceChildren();
+            viewport.scrollTop = 0;
+            const names = report.items.map(r => r.name + (r.alternative ? ' (alternative)' : ''));
+            const sub = el('div','','fq-sub');
+            sub.append(el('strong',payload.whole ? report.title || 'This recipe' : names[0] || 'Ingredient'),
+                el('small',[payload.whole ? names.join(', ') : report.title, report.business,report.profile].filter(Boolean).join(' · ')));
+            main.append(sub);
+            const settings = el('div','','fq-settings');
+            const who = field(settings,'Recipient', select({restaurant:'Restaurant staff',manufacturer:'Manufacturer',
+                store:'Store',author:'Recipe author',home:'Home cook',unknown:'Other'}), report.recipient);
+            who.onchange = () => { payload.recipient = who.value; run(inspect); };
+            if (payload.whole) {
+                const alt = field(settings,'Include alternatives',input('checkbox'),payload.include_alternatives);
+                alt.onchange = () => { payload.include_alternatives = alt.checked; run(inspect); };
+            }
+            main.append(settings);
+            if (report.changed) {
+                const note = el('div','','fq-note');
+                note.classList.toggle('fq-conflict',report.changed.some(row => row.after === 'confirmed_conflict'));
+                note.append(el('strong',report.changed.length ? 'Food review updated' : 'No change to the rule findings.'));
+                for (const change of report.changed) {
+                    note.append(el('div',change.name + ' · ' + states[change.before] + ' → ' + states[change.after]));
+                    if (change.resolved.length) note.append(el('div','No longer flagged · ' + change.resolved.join(', ')));
+                    if (change.remaining.length) note.append(el('div','Still flagged · ' + change.remaining.join(', ')));
+                }
+                note.append(el('small','Based on your recorded information. Missing details cannot establish safety.'));
+                main.append(note);
+            }
+            if (current) {
+                const questions = el('section','','fq-questions');
+                main.append(questions);
+                function draw() {
+                    const message = spanish ? translated : current;
+                    const primary = el('div','','fq-primary');
+                    primary.append(el('small', (generated ? 'AI suggestion' : 'Local suggestion') + ' · ' +
+                        (spanish ? 'Español' : 'English')),el('p',message.primary));
+                    const controls = el('div','','fq-actions');
+                    controls.append(action('Copy question',() => copy(message.primary)),
+                        action('Copy all',() => copy([message.primary,...message.followups].join('\n\n'))));
+                    if (translated) {
+                        controls.append(action(spanish ? 'Show original' : 'Show Spanish',() => { spanish=!spanish; draw(); }));
+                    } else controls.append(action('Translate to Spanish · AI',() => run(async () => {
+                        translated = (await ai('translate',{message:{primary:current.primary,followups:current.followups}})).result;
+                        spanish = true;
+                        draw();
+                        return 'Spanish translation ready. Check names and restrictions before sharing.';
+                    },'Translating…')));
+                    primary.append(controls);
+                    questions.replaceChildren(primary);
+                    if (message.followups.length) {
+                        const more = details('Follow-up questions (' + message.followups.length + ')');
+                        message.followups.forEach((q,i) => {
+                            const line = el('div','','fq-line');
+                            const btn = action('Copy',() => copy(q));
+                            btn.setAttribute('aria-label','Copy follow-up ' + (i+1));
+                            line.append(el('span',q),btn);
+                            more.append(line);
+                        });
+                        questions.append(more);
+                    }
+                    const why = details('Why ask?');
+                    why.append(el('p',current.reason));
+                    for (const item of report.items) {
+                        why.append(el('strong',item.name+' · '+states[item.state]),el('div',item.labels.join(', ')));
+                    }
+                    questions.append(why);
+                    const buttons = el('div','','fq-actions');
+                    buttons.append(action(generated ? 'Regenerate with AI' : 'Generate with AI',() => run(async () => {
+                        const result = await ai('generate',{refresh:generated});
+                        current = result.result;
+                        generated = true;
+                        translated = null;
+                        spanish = false;
+                        draw();
+                        viewport.scrollTop = 0;
+                        return result.cached ? 'Reused a saved question.' : 'Review the wording before sharing.';
+                    },'Preparing questions…'),'fq-primary-btn'),action('Record answer',() => edit(report.items[0])));
+                    questions.append(buttons);
+                }
+                draw();
+                if (report.custom) {
+                    const custom = field(main,'Include custom matching terms',input('checkbox'),payload.custom);
+                    custom.onchange = () => { payload.custom=custom.checked; run(inspect); };
+                }
+                main.append(el('small',(report.enabled ? '' : 'Automatic assessment is off. ') +
+                    'AI actions use your allowance. Generate sends dish, source and food details with relevant terms. Translation sends only the questions. Nothing is sent to the recipient.'));
+                const sharing = details('What will AI receive?');
+                sharing.append(el('p','Only these details will be sent when you generate a question.'),
+                    el('pre',JSON.stringify(report.shared,null,2)));
+                main.append(sharing);
+            } else main.append(el('p','No selected ingredients need a question.'));
+            for (const item of report.items) {
+                if (!item.history.length) continue;
+                const history = details(item.name+' · Recorded answers ('+item.history.length+')');
+                for (const record of item.history) {
+                    const entry = el('div','','fq-record');
+                    entry.append(el('strong',[record.business,record.location,record.date].filter(Boolean).join(' · ')),
+                        el('small',[sources[record.source],record.complete?'Complete':'Partial',record.expired?'Expired · Recheck':''].filter(Boolean).join(' · ')),
+                        el('p',record.answer));
+                    if (record.original && record.original !== record.answer) entry.append(el('small','Original response · '+record.original));
+                    for (const fact of record.facts) entry.append(el('div',kinds[fact.kind]+' · '+fact.value+' · '+fact.origin));
+                    const buttons = el('div','','fq-actions');
+                    buttons.append(action('Edit answer',() => edit(item,record)),action('Delete answer',() => {
+                        if (!confirm('Remove this answer and its evidence from Food Review?')) return;
+                        run(async () => {
+                            const updated = await request('delete',{target:item.key,id:record.id,revision:record.revision,confirm:true});
+                            changed = true;
+                            render(updated);
+                            return 'Answer deleted.';
+                        });
+                    }));
+                    entry.append(buttons);
+                    history.append(entry);
+                }
+                main.append(history);
+            }
+        }
+        function edit(item, record={}) {
+            editing = true;
+            title.textContent = record.id ? 'Edit answer' : 'Record answer';
+            show('');
+            main.replaceChildren();
+            viewport.scrollTop = 0;
+            const target = field(main,'Applies to',select(Object.fromEntries(report.items.map(r =>
+                [r.key,r.name+(r.alternative?' (alternative)':'')]))),item.key);
+            target.disabled = !!record.id;
+            const scope = payload.url ? 'this recipe and ingredient' : payload.draft ?
+                'this unsaved draft only' : 'this private master record only';
+            main.append(el('small','Applies to '+scope+'. Recheck after 90 days. Use a distinct product name for brand-specific information.'));
+            const fields = el('div','','fq-fields');
+            const business = field(fields,'Source or business',input(),record.business || report.business);
+            const location = field(fields,'Location (optional)',input('text',200),record.location || report.location);
+            const product = field(fields,'Product or brand (optional)',input(),record.product);
+            const source = field(fields,'Heard from',select(sources),record.source || 'staff');
+            const today = new Date();
+            const localDate = new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
+            const date = field(fields,'Answer date',input('date'),record.date || localDate);
+            date.max = localDate;
+            const complete = field(fields,'Complete response',input('checkbox'),record.complete);
+            main.append(fields);
+            const answer = field(main,'Original response',input('textarea',4000),record.answer);
+            answer.rows = 3;
+            const notes = field(main,'Private notes (optional)',input('textarea',1000),record.notes);
+            notes.rows = 2;
+            const rows = el('section','','fq-facts');
+            const remaining = el('div');
+            let analysis = null;
+            function factRow(fact={}, accepted=false) {
+                const line = el('div','','fq-fact');
+                const check = field(line,'Accept this detail',input('checkbox'),accepted);
+                const kind = field(line,'Finding',select(kinds),fact.kind || 'contains');
+                const value = field(line,'Component or detail',input('text',100),fact.value);
+                const quote = field(line,'Exact words from the response',input('text',500),fact.quote || answer.value.slice(0,500));
+                line.append(action('Remove',() => line.remove()));
+                line.fact = () => check.checked ? {kind:kind.value,value:value.value.trim(),quote:quote.value.trim()} : null;
+                rows.append(line);
+            }
+            for (const fact of record.facts || []) factRow(fact,true);
+            const reset = () => {
+                if (rows.childElementCount || analysis) show('Response changed. Review the details again.');
+                confirmReview.checked = false;
+                analysis = null;
+                rows.replaceChildren();
+                remaining.replaceChildren();
+            };
+            target.onchange = answer.oninput = reset;
+            const analyze = action('Analyze answer with AI',() => {
+                if (!answer.value.trim()) return show('Enter the response first.',true);
+                if (rows.childElementCount && !confirm('Replace the details below with new suggestions for review?')) return;
+                run(async () => {
+                    const result = await ai('analyze',{target:target.value,answer:answer.value.trim()});
+                    reset();
+                    analysis = result.job;
+                    for (const fact of result.result.facts) factRow(fact);
+                    if (result.result.remaining.length) {
+                        remaining.append(el('strong','Still to ask'));
+                        for (const question of result.result.remaining) remaining.append(el('p',question));
+                    }
+                    rows.scrollIntoView({block:'nearest'});
+                    return 'Only checked details will be used.';
+                },'Reading the response…');
+            });
+            main.append(el('small','Analysis sends only the ingredient name and response to AI and uses your allowance. Remove personal details first.'),
+                analyze,el('strong','Review disclosed information'),
+                el('small','Check each fact against the original response. Only accept exclusions the source explicitly confirmed. Unchecked details are ignored.'),
+                rows,action('Add detail manually',() => factRow()),remaining);
+            const confirmReview = field(main,'I reviewed the source and selected details.',input('checkbox'));
+            main.addEventListener('input',event => {
+                if (event.target !== confirmReview) confirmReview.checked = false;
+            },{signal:editListeners().signal});
+            const buttons = el('div','','fq-actions');
+            buttons.append(action('Save and recheck', () => {
+                if (!business.value.trim() || !date.value || !answer.value.trim() || !confirmReview.checked)
+                    return show('Enter a source, date and response, then confirm your review.',true);
+                const facts = [...rows.children].map(r => r.fact()).filter(Boolean);
+                if (facts.some(f => !f.value || !f.quote || !answer.value.trim().includes(f.quote)))
+                    return show('Check each detail and quote its exact wording.',true);
+                run(async () => {
+                    const updated = await request('save',{id:record.id,revision:record.revision,analysis,
+                        target:target.value,confirm:true,business:business.value,location:location.value,product:product.value,
+                        date:date.value,source:source.value,complete:complete.checked,answer:answer.value,notes:notes.value,facts});
+                    changed = true;
+                    render(updated);
+                    return 'Saved and rechecked.';
+                },'Rechecking food rules…');
+            },'fq-primary-btn'), action('Back',() => { show(''); render(report,true); }));
+            main.append(buttons);
+            answer.focus({preventScroll:true});
+        }
+        let editController;
+        function editListeners() {
+            editController?.abort();
+            editController = new AbortController();
+            return editController;
+        }
+        box.addEventListener('cancel', event => {
+            if (editing && !busy) {
+                event.preventDefault();
+                show('');
+                render(report,true);
+            }
+        });
+        run(inspect);
+    }
+    return {button,draftId};
+})();

@@ -1,0 +1,127 @@
+button.fq-trigger, .recipe-preview-page .recipe-preview-card button.fq-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 24px;
+    padding: 3px;
+    vertical-align: middle;
+    color: var(--app-primary-hover);
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+    border-radius: 6px;
+}
+button.fq-trigger.fq-wide, .recipe-preview-page .recipe-preview-card button.fq-trigger.fq-wide {
+    padding: 5px 8px;
+    min-height: 30px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    margin-block: 5px;
+    border-color: var(--app-border-strong);
+}
+.fq-trigger > span, .fq-dialog header > span { display: inline-flex; }
+button.fq-trigger svg, .fq-dialog header > span svg {
+    height: 17px; width: 17px; fill: none; stroke: currentColor; stroke-width: 1.8;
+    stroke-linejoin: round; stroke-linecap: round;
+}
+.fq-trigger:hover, .recipe-preview-page .recipe-preview-card button.fq-trigger:hover {
+    border-color: currentColor; background: var(--app-surface-soft);
+}
+.food-review-findings .fq-trigger.fq-wide { display: flex; }
+.recipe-preview-ingredients li > .fq-trigger { margin-inline-start: auto; flex: none; align-self: start; }
+.fq-dialog, .fq-dialog * { box-sizing: border-box; }
+dialog.fq-dialog {
+    width: min(560px, calc(100vw - 24px));
+    max-height: min(90dvh, 850px);
+    max-width: none;
+    margin: auto;
+    padding: 0;
+    color: var(--app-text);
+    background: var(--app-surface);
+    border: 1px solid var(--app-border-strong);
+    border-radius: 16px;
+    box-shadow: 0 20px 70px #0005;
+    font: 14px/1.5 system-ui, sans-serif;
+    overflow: hidden;
+    text-align: start;
+}
+dialog.fq-dialog[open] { display: flex; flex-direction: column; }
+.fq-dialog::backdrop { background: rgb(2 9 15 / 63%); backdrop-filter: blur(3px); }
+.fq-dialog :is(header,footer), .fq-dialog .fq-line {
+    display: flex; align-items: center; gap: 12px;
+}
+.fq-dialog :is(header,footer) { padding: 14px 22px; flex: none; }
+.fq-dialog header { border-bottom: 1px solid var(--app-border-strong); }
+.fq-dialog header > span { padding: 11px; background: var(--app-surface-soft); color: var(--app-primary-hover); border-radius: 11px; }
+.fq-dialog header > span svg { width: 24px; height: 24px; }
+.fq-dialog h2 { font-size: 20px; font-weight: 680; margin: 0; line-height: 1.3; letter-spacing: -.4px; color: var(--app-text); }
+.fq-dialog small { display: block; color: var(--app-muted); font-size: 12px; }
+.fq-dialog header small { color: var(--app-primary-hover); font-size: 10px; letter-spacing: 1.3px; font-weight: 750; }
+.fq-dialog footer { border-top: 1px solid var(--app-border-strong); }
+.fq-dialog .fq-status { margin-right: auto; font-size: 12px; }
+.fq-dialog .fq-error { color: var(--app-danger); }
+.fq-view { overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.fq-dialog fieldset, .fq-dialog :is(.fq-questions,.fq-facts,.fq-record,.fq-fact) {
+    display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr);
+}
+.fq-dialog fieldset { border: 0; margin: 0; padding: 18px 22px; }
+.fq-dialog .fq-sub strong { font-size: 16px; }
+.fq-dialog button {
+    display: inline-flex; justify-content: center; align-items: center;
+    width: auto; margin: 0; flex: none;
+    background: var(--app-surface); border: 1px solid var(--app-border-strong);
+    color: var(--app-text); border-radius: 8px; padding: 7px 11px;
+    min-height: 34px; font: 600 12px/1.35 system-ui,sans-serif; cursor: pointer;
+}
+dialog.fq-dialog button.fq-primary-btn { background: #0b7851; color: white; border-color: transparent; }
+dialog.fq-dialog button:not(.fq-primary-btn) { background: var(--app-surface); color: var(--app-text); }
+.fq-dialog button:not(.fq-primary-btn):hover { background: var(--app-surface-soft); }
+.fq-dialog button.fq-close { margin-left: auto; font-size: 21px; line-height: 1; width: 34px; font-weight: 400; }
+.fq-dialog button:hover { border-color: var(--app-primary-hover); }
+.fq-dialog :focus-visible, button.fq-trigger:focus-visible { outline: 2px solid var(--app-primary-hover); outline-offset: 2px; }
+.fq-dialog button:disabled { opacity: .6; cursor: progress; }
+.fq-dialog .fq-primary, .fq-dialog .fq-note {
+    background: color-mix(in srgb, var(--app-primary-hover) 7%, var(--app-surface));
+    border: 1px solid color-mix(in srgb, var(--app-primary-hover) 38%, var(--app-surface));
+    border-radius: 12px; padding: 15px;
+}
+.fq-dialog .fq-primary small { color: var(--app-primary-hover); font-weight: 650; }
+.fq-dialog .fq-note { border-color: var(--app-border-strong); background: var(--app-surface-soft); }
+.fq-dialog .fq-note.fq-conflict { border-left: 4px solid var(--app-danger); }
+.fq-dialog p { margin: 4px 0 10px; white-space: pre-line; }
+.fq-dialog .fq-primary p { font-weight: 530; font-size: 17px; margin-block: 8px 14px; }
+.fq-dialog :is(.fq-settings,.fq-actions) { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.fq-dialog .fq-settings { gap: 12px; align-items: end; }
+.fq-dialog .fq-settings > label:first-child { flex: 1; }
+.fq-dialog .fq-settings label:first-child { display: flex; align-items: center; gap: 12px; }
+.fq-dialog .fq-settings select { max-width: 215px; }
+.fq-dialog .fq-questions > .fq-actions button { flex: 1 1 auto; }
+.fq-dialog label { display: grid; gap: 5px; font-size: 12px; font-weight: 600; min-width: 0; }
+.fq-dialog label.fq-check { display: flex; align-items: center; gap: 7px; min-height: 35px; cursor: pointer; }
+.fq-dialog input[type=checkbox] { margin: 0; width: 16px; height: 16px; accent-color: #0b965e; }
+.fq-dialog :is(input:not([type=checkbox]),textarea,select) {
+    width: 100%; min-width: 0; padding: 8px; min-height: 36px; border-radius: 7px;
+    border: 1px solid var(--app-border-strong); color: var(--app-text); background: var(--app-surface-soft);
+    font: 400 14px/1.4 system-ui,sans-serif;
+}
+.fq-dialog textarea { resize: vertical; }
+.fq-dialog .fq-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(185px,100%),1fr)); gap: 10px; }
+.fq-dialog details { border-bottom: 1px solid var(--app-border-strong); padding: 0 0 8px; min-width: 0; font-size: 13px; }
+.fq-dialog summary { font-weight: 600; cursor: pointer; padding-block: 4px; }
+.fq-dialog pre { white-space: pre-wrap; font-size: 12px; }
+.fq-dialog .fq-line { padding-block: 7px; justify-content: space-between; }
+.fq-dialog :is(.fq-record,.fq-fact) { padding: 12px; background: var(--app-surface-soft); border-radius: 8px; gap: 6px; margin-block: 5px; }
+@media (max-width: 600px) {
+    .fq-dialog fieldset, .fq-dialog :is(header,footer) { padding: 13px; }
+    .fq-dialog button { min-height: 40px; }
+    .fq-dialog .fq-primary .fq-actions button { flex: 1 1 auto; }
+    .fq-dialog .fq-settings > label:first-child { flex-basis: 100%; }
+    .fq-dialog .fq-line { align-items: start; }
+    .fq-dialog h2 { font-size: 18px; }
+    .fq-dialog .fq-primary p { font-size: 16px; }
+    .fq-dialog :is(input:not([type=checkbox]),textarea,select) { font-size: 16px; }
+    .fq-dialog .fq-primary { padding: 12px; }
+}
+@media print { .fq-trigger, dialog.fq-dialog[open] { display: none !important; } }

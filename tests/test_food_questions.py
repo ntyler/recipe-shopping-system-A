@@ -1,0 +1,369 @@
+"""Source-specific disclosure and question workflows. All provider calls are mocked."""
+from datetime import date, timedelta
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from flask import session
+
+from PushShoppingList.services import food_question_jobs as jobs, food_questions as questions
+from PushShoppingList.services import recipe_edit_service as editor, recipe_food_review
+from PushShoppingList.services import job_service, recipe_discovery
+from test_ingredient_assessments import studio, execute, enable
+from test_ingredient_restrictions import wheat_recipe, liquid, RULES
+from test_recipe_food_review import reviewed, URL
+from test_rules_editor import rules_app, data_dir
+from test_mobile_recipes import recipe_client
+from test_ingredient_image_lightbox import run_browser
+from test_ingredient_inline_editor import editor_app, tomato
+from test_recipe_master_data_routes import sign_in
+
+API = "/api/food_rules/questions"
+SAUCE = "Crema de Huancaína sauce"
+ITEM = {"ingredient": SAUCE}
+ANSWER = "Our crackers contain wheat flour."
+QUESTION = dict(primary="What do you use to thicken the sauce?",
+                followups=["Could you share the label for any prepared mix?"],
+                reason="The ingredients in the sauce are uncertain.")
+SPANISH = dict(primary="¿Qué usan para espesar la salsa?",
+               followups=["¿Podrían compartir la etiqueta de la mezcla?"])
+FACT = dict(kind="contains", value="wheat flour", quote=ANSWER)
+
+
+@pytest.fixture
+def kitchen(studio, monkeypatch):
+    with studio.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        before = editor.load_recipe_output(URL)
+        editor.save_recipe_output(URL, {**before, "recipe_title": "Papas a la Huancaína", "restaurant_name": "Pisco Mar",
+                                       "ingredients": [ITEM, {"ingredient": "Water"}]})
+    studio.events = []
+
+    def respond(client, request, **kwargs):
+        kind = request["response_format"]["json_schema"]["name"]
+        payload = json.loads(request["messages"][1]["content"])
+        studio.events.append((kind, payload))
+        result = {"food_generate": QUESTION, "food_translate": SPANISH,
+                  "food_analyze": dict(facts=[FACT], remaining=["Is any equipment shared?"])}[kind]
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(result)))])
+
+    monkeypatch.setattr(jobs, "throttled_chat_completion", respond)
+    monkeypatch.setattr(jobs, "record_openai_usage", lambda *a, **kw: studio.usage.append(kw))
+    monkeypatch.setattr(jobs, "dispatch", execute)
+    return studio
+
+
+def payload(*items):
+    return dict(url=URL, items=[dict(item=v) for v in (items or (ITEM,))])
+
+
+def call(k, action="inspect", status=200, **data):
+    response = k.client.post(API, json=dict(data or payload(), action=action))
+    assert response.status_code == status, response.json
+    return response.json
+
+
+def context(k, data=None):
+    body = data or payload()
+    report = call(k, **body)
+    return dict(body, context=report["context"], target=report["items"][0]["key"])
+
+
+def task(k, action="generate", **data):
+    queued = call(k, action, consent=True, **data)
+    return call(k, "progress", job=queued["job"])
+
+
+def record(k, **kwargs):
+    values = dict(**context(k), answer=ANSWER, date=date.today().isoformat(), source="chef", business="Pisco Mar",
+                  complete=False, facts=[FACT], confirm=True)
+    return call(k, "save", **{**values, **kwargs})
+
+
+def test_questions_explicit_dedup_private(kitchen):
+    k = kitchen
+    data = context(k, payload(dict(ITEM, notes="patient confidential")))
+    assert not k.events
+    call(k, "generate", status=400, **data)
+    first = task(k, **data)
+    assert first["result"] == QUESTION
+    assert task(k, **data)["job"] == first["job"]
+    assert len(k.events) == len(k.usage) == 1
+    assert not any(v in str(k.events) for v in ("confidential", "My Profile", URL, "No Gluten"))
+    assert k.events[0][1]["recipient"] == "restaurant"
+    assert not job_service.job_for_client(job_service.get_job(first["job"]), include_input=True).get("input_payload")
+    assert task(k, "translate", message=dict(primary=QUESTION["primary"], followups=QUESTION["followups"]),
+                **data)["result"] == SPANISH
+    assert task(k, refresh=True, **data)["job"] != first["job"]
+
+
+def test_extraction_requires_confirmation_and_scope(kitchen):
+    k = kitchen
+    data = context(k)
+    result = task(k, "analyze", answer=ANSWER, **data)
+    assert result["result"]["facts"] == [FACT]
+    assert call(k)["items"][0]["state"] == "unknown"
+    call(k, "save", **data, status=400, confirm=False)
+    saved = record(k, analysis=result["job"])
+    info = saved["items"][0]
+    assert info["state"] == "confirmed_conflict"
+    assert info["history"][0]["facts"][0]["origin"] == "AI reviewed"
+    assert saved["changed"][0]["after"] == "confirmed_conflict"
+    assert call(k, **payload(dict(ITEM, purchasable_item="Brand Two")))["items"][0]["history"] == []
+    assert call(k, items=payload()["items"])["items"][0]["history"] == []
+    assert k.client.post("/api/food_rules/ingredients", json=dict(items=[ITEM])).json["rows"][0]["state"] == "unknown"
+    assert k.client.post("/api/food_rules/ingredients", json=dict(url=URL, items=[ITEM])).json["rows"][0]["state"] == "confirmed_conflict"
+    with k.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = editor.load_recipe_output(URL)
+        assert recipe_food_review.summary(recipe, RULES)["conflicts"] == 1
+        assert recipe_food_review.summary({**recipe, "restaurant_address": "Branch B"}, RULES)["conflicts"] == 0
+        assert recipe["ingredients"][0] == ITEM
+
+
+def test_answer_edit_delete_stale_revision(kitchen):
+    k = kitchen
+    old = record(k)["items"][0]["history"][0]
+    ref = {key: old[key] for key in ("id", "revision")}
+    changed = record(k, **ref, answer="Unknown", facts=[])["items"][0]
+    assert changed["state"] == "unknown" and changed["history"][0]["original"] == ANSWER
+    call(k, "delete", **context(k), **ref, confirm=True, status=400)
+    ref["revision"] = changed["history"][0]["revision"]
+    assert call(k, "delete", **context(k), **ref, confirm=True)["items"][0]["history"] == []
+
+
+@pytest.mark.parametrize("kind,value,expected", [
+    ("excludes", "gluten", "no_identified_conflict"), ("excludes", "soy", "unknown"),
+    ("cross_contact", "gluten", "cross_contact"), ("possible", "wheat", "potential_conflict"),
+    ("unknown", "thickener", "unknown"), ("contains", "saltine crackers", "potential_conflict")])
+def test_partial_disclosure(kitchen, kind, value, expected):
+    answer = kind + " " + value
+    result = record(kitchen, answer=answer, facts=[dict(kind=kind, value=value, quote=answer)])
+    assert result["items"][0]["state"] == expected
+
+
+def test_expiration_and_contradictory_sources(kitchen):
+    k = kitchen
+    old = record(k, date=(date.today()-timedelta(days=92)).isoformat())
+    assert old["items"][0]["state"] == "unknown"
+    assert old["items"][0]["history"][0]["expired"]
+    record(k)
+    reply = "No wheat flour."
+    disputed = record(k, answer=reply, facts=[dict(kind="excludes", value="wheat flour", quote=reply)])
+    assert disputed["items"][0]["state"] == "potential_conflict"
+
+
+def test_questions_browser(kitchen):
+    k = kitchen
+    cookie = k.client.get_cookie(k.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "food_questions.cjs"
+    result = run_browser(k.app, f"require({json.dumps(str(script.resolve()))})",
+                         {"name": cookie.key, "value": cookie.value})
+    assert result["errors"] == []
+    assert len(k.events) == 3
+    assert call(k)["items"][0]["state"] == "confirmed_conflict"
+    with k.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert editor.load_recipe_output(URL)["ingredients"][0] == ITEM
+
+
+def test_master_question_browser(editor_app, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    before = tomato()
+    with editor_app.test_client() as client:
+        sign_in(client, "user-a")
+        cookie = client.get_cookie(editor_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "food_questions.cjs"
+    result = run_browser(editor_app, f"require({json.dumps(str(script.resolve()))})",
+                         {"name": cookie.key, "value": cookie.value, "master": before["id"]})
+    assert not result["errors"]
+    assert tomato() == before
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("Teriyaki sauce", "potential_conflict"), ("Chicken broth", "no_identified_conflict"),
+    ("Breaded fried calamari", "potential_conflict"), ("Salad dressing", "unknown"),
+    ("Mystery sauce", "unknown"), ("Wheat", "confirmed_conflict"), ("Water", "no_identified_conflict"),
+])
+def test_ingredient_context(kitchen, name, expected):
+    data = payload({"ingredient": name})
+    report = call(kitchen, **data)
+    assert report["items"][0]["state"] == expected
+    report = call(kitchen, **data, whole=True)
+    assert bool(report["local"]) == (expected != "no_identified_conflict")
+    assert not kitchen.events
+
+
+@pytest.mark.parametrize("kind,who", [
+    ("restaurant_menu", "restaurant"), ("commercial", "manufacturer"), ("store", "store"),
+    ("homemade", "home"), ("web", "author"), ("", "unknown")])
+def test_context_detection(kind, who):
+    url = "https://example.com" if kind else ""
+    assert questions.recipient({"source_type":kind}, url) == who
+
+
+def test_consolidation_and_selected_alternatives(kitchen):
+    k = kitchen
+    sauce = dict(ITEM, ingredient_groups=[liquid("water")])
+    data = payload(sauce, sauce)
+    data["items"].append(dict(item={"ingredient":"Teriyaki sauce"}, alternative=True))
+    selected = call(k, **data, whole=True)
+    assert [item["name"] for item in selected["items"]] == [SAUCE]
+    assert "wheat" not in str(selected["shared"]).lower()
+    alternate = call(k, **data, whole=True, include_alternatives=True)
+    assert {item["name"] for item in alternate["items"]} == {SAUCE, "Wheat", "Teriyaki sauce"}
+    assert selected["context"] != alternate["context"]
+    assert all(row["alternative"] for row in alternate["items"] if row["name"] != SAUCE)
+    assert len(alternate["shared"]["ingredients"]) == 3
+
+
+def test_profile_changes_privacy_custom_matching_and_no_rules(kitchen, tmp_path):
+    k = kitchen
+    old = context(k)
+    path = data_dir(tmp_path) / "food_rules.json"
+    path.write_text(json.dumps({"avoid":[dict(label="Personal condition",terms=["gelatin"]),
+                                         dict(label="No gluten",terms=["gluten"])]}))
+    call(k, "generate", **old, consent=True, status=400)
+    enable(k, custom=True)
+    local = call(k, **payload())
+    assert "gelatin" not in str(local["shared"])
+    data = context(k, dict(**payload(),custom=True))
+    task(k, **data)
+    assert "gelatin" in str(k.events)
+    assert "Personal condition" not in str(k.events)
+    assert "gluten" in str(k.events)
+    path.write_text(json.dumps({"avoid":[]}))
+    assert not call(k, whole=True, **payload())["local"]
+
+
+def test_exclusion_leaves_other_findings_and_wheat(kitchen, tmp_path):
+    k = kitchen
+    (data_dir(tmp_path) / "food_rules.json").write_text(json.dumps({"avoid":[
+        dict(label="No soy",terms=["soy"]),dict(label="No gluten",terms=["gluten"])]}))
+    reply = "No gluten."
+    result = record(k, answer=reply, facts=[dict(kind="excludes", value="gluten", quote=reply)])
+    assert result["items"][0]["labels"] == ["No soy"]
+    assert result["changed"][0]["resolved"] == ["No gluten"]
+    result = record(k)
+    assert result["items"][0]["state"] == "confirmed_conflict"
+
+
+def test_task_owner_and_answer_owner(kitchen):
+    k = kitchen
+    record(k)
+    data = context(k)
+    first = task(k, **data)
+    user = k.app.test_client()
+    assert user.post(API, json=payload()).status_code in (401, 403)
+    with user.session_transaction() as sess:
+        sess["user_id"] = "user-b"
+    assert user.post(API, json=dict(action="progress",job=first["job"])).status_code == 400
+    with k.app.test_request_context("/"):
+        session["user_id"] = "user-b"
+        assert not questions.knowledge.snapshot()["answers"]
+
+
+def test_cancellation_and_duplicate_submissions(kitchen, monkeypatch):
+    k = kitchen
+    pending = []
+    monkeypatch.setattr(jobs, "dispatch", pending.append)
+    data = context(k)
+    first = call(k, "generate", consent=True, **data)
+    assert call(k, "generate", consent=True, **data)["job"] == first["job"]
+    assert len(pending) == 1
+    assert k.client.post("/api/jobs/"+first["job"]+"/cancel").status_code == 200
+    assert call(k, "generate", consent=True, **data)["job"] != first["job"]
+    assert not k.events
+
+
+@pytest.mark.parametrize("issue", ["timeout","allowance","invalid","no_api_key"])
+def test_failure_retains_answer_and_allows_retry(kitchen, monkeypatch, issue):
+    k = kitchen
+    data = context(k)
+    with monkeypatch.context() as patch:
+        if issue == "timeout":
+            patch.setattr(jobs,"generate",lambda *args: (_ for _ in ()).throw(TimeoutError()))
+        if issue == "allowance":
+            patch.setattr(recipe_discovery,"openai_usage_dashboard_for_user",lambda user:{"monthly_tokens_remaining":0})
+        if issue == "invalid":
+            patch.setattr(jobs,"throttled_chat_completion",lambda *args,**kw:None)
+        if issue == "no_api_key":
+            patch.delenv("OPENAI_API_KEY")
+        assert task(k, **data)["status"] == "failed"
+    assert task(k, **data)["status"] == "completed"
+
+
+@pytest.mark.parametrize("bad", [
+    dict(primary="<script>alert(0)</script>"),dict(followups=["A"]*4),
+    dict(followups=[QUESTION["primary"]]),dict(reason="https://untrusted.example"),dict(unexpected=True)])
+def test_reject_bad_output(bad):
+    with pytest.raises(ValueError):
+        jobs.validate("generate", {**QUESTION,**bad}, {})
+
+
+def test_validation_of_quotes_and_translation():
+    with pytest.raises(ValueError):
+        jobs.validate("analyze",dict(facts=[FACT], remaining=[]),dict(answer="No comment"))
+    with pytest.raises(ValueError):
+        jobs.validate("translate",SPANISH,dict(followups=[]))
+
+
+def test_dispatch_with_real_job_handler(kitchen,monkeypatch):
+    from PushShoppingList.services import ingredient_assessment_jobs
+    monkeypatch.setattr(jobs,"dispatch",ingredient_assessment_jobs.dispatch)
+    monkeypatch.setattr(jobs.queue,"inline_jobs_enabled",lambda:True)
+    assert task(kitchen, **context(kitchen))["status"] == "completed"
+
+
+def test_known_subingredients_and_no_private_text(kitchen):
+    data = payload(dict(ITEM, notes="Personal details", ingredients=["Wheat", "Cream"]))
+    report = call(kitchen, **data)
+    shared = report["shared"]
+    assert shared["ingredients"][0]["listed_ingredients"] == ["wheat","cream"]
+    assert "Personal details" not in str(shared)
+    assert "user-a" not in str(shared)
+    assert shared["recipe"]["restaurant"] == "Pisco Mar"
+    assert not call(kitchen, **data, recipient="manufacturer")["shared"]["recipe"]["restaurant"]
+
+
+def test_source_and_accepted_answer_invalidate_cache(kitchen):
+    k = kitchen
+    old = context(k)
+    task(k, **old)
+    record(k)
+    call(k, "generate", **old, consent=True, status=400)
+    task(k, **context(k))
+    assert k.events[-1][1]["ingredients"][0]["reported"] == [dict(kind="contains",value="wheat flour")]
+    with k.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        second = URL + "-branch"
+        editor.save_recipe_output(second, dict(recipe_title="Same food",source_url=second,ingredients=[ITEM],
+                                              restaurant_name="Pisco Mar",restaurant_address="Other branch"))
+    data = {**payload(),"url":second}
+    assert call(k, **data)["items"][0]["history"] == []
+    task(k, **context(k,data))
+    assert len(k.events) == 3
+
+
+def test_household_selection_changes_cache(kitchen, monkeypatch):
+    k = kitchen
+    original = recipe_food_review.profile_context
+    old = context(k)
+    def another_member():
+        household, rules, label = original()
+        return SimpleNamespace(selection=["different person"], names=household.names), rules, label
+    monkeypatch.setattr(recipe_food_review, "profile_context", another_member)
+    assert old["context"] != context(k)["context"]
+    call(k, "generate", **old, consent=True, status=400)
+
+
+def test_provider_cannot_upgrade_omissions_or_override_verified_information(kitchen):
+    k = kitchen
+    response = "We add salt."
+    result = record(k, answer=response, complete=True, facts=[dict(kind="contains",value="salt",quote=response)])
+    assert result["items"][0]["state"] == "unknown"
+    reply = task(k, "analyze", answer=ANSWER, **context(k))
+    call(k, "save", **context(k), analysis=reply["job"], answer=response, confirm=True,
+         complete=True, facts=[], source="staff", date=date.today().isoformat(),business="Pisco Mar",status=400)
+    assert len(call(k)["items"][0]["history"]) == 1

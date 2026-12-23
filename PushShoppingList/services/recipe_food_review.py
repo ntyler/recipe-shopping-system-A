@@ -3,7 +3,7 @@ import re
 
 from . import food_profiles_service, ingredient_option_service, ingredient_relationships, product_food_checks
 from .personal_profiles import Household, EVERYONE
-from . import ingredient_assessments
+from . import ingredient_assessments, food_answers
 
 
 def profile_context():
@@ -74,6 +74,8 @@ def inspect_item(item, rules, household=None, *, structured=False):
         state = "verified_compatible"
     row = dict(name=name, status=status, state=state, issues=issues, checks=checks,
                options=[opt["ingredient"] for opt in review.get("options", []) if opt.get("ingredient")])
+    if food_answers.history(item):
+        row["has_answers"] = True
     if review.get("kind") == "ingredient_choice" and review.get("options"):
         row["choice"] = review
     return row
@@ -91,7 +93,10 @@ def _nested_alternatives(item, rules, household, path, depth=0):
         if not selected:
             row = inspect_item(child, rules, household, structured=True)
             if row["status"] != "clear":
-                yield dict(row, location=" → ".join(filter(None, child_path)))
+                yield dict(row, location=" → ".join(filter(None, child_path)),
+                           question_item={k: v for k, v in child.items() if k in (
+                               "ingredient", "name", "ingredient_id", "master_ingredient_id", "original_text",
+                               "preparation", "purchasable_item", *ingredient_relationships.COMPOSITION_FIELDS)})
         yield from _nested_alternatives(child, rules, household, child_path, depth + 1)
 
 
@@ -107,6 +112,11 @@ def _component(item, group, option, rules, household=None, *, alternatives=True)
 
 
 def summary(recipe, rules, *, include_alternatives=False):
+    with food_answers.using(food_answers.source_key(recipe if isinstance(recipe, dict) else {})):
+        return _summary(recipe, rules, include_alternatives=include_alternatives)
+
+
+def _summary(recipe, rules, *, include_alternatives):
     flagged = []
     alternative_conflicts = 0
     data = recipe if isinstance(recipe, dict) else {}

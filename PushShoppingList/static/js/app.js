@@ -49339,6 +49339,7 @@ function setRowFieldValue(row, field, value, options = {}) {
 
 function recipeEditSvgIcon(name) {
     const icons = {
+        question: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M8 19H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-6l-5 3z"/><path d="M9.6 8.5a2.5 2.5 0 1 1 4 2c-1 .7-1.6 1-1.6 2M12 15.3v.1"/></svg>',
         folder: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M3.5 6.5h6l2 2h9v10.5h-17Z M3.5 9h17"/></svg>',
         external: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M14 4h6v6M20 4 10 14M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5"/></svg>',
         settings: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"></path><circle cx="8" cy="7" r="2"></circle><circle cx="16" cy="17" r="2"></circle></svg>',
@@ -60448,10 +60449,13 @@ async function checkEditorFoodReview() {
     if (document.body.classList.contains('recipe-preview-active')) return;
     const controller = editorReviewRequest = new AbortController();
     const assessments = document.getElementById('recipeEditorAssessments');
+    const url = recipeEditorCurrentUrl();
+    const draft = url ? '' : window.foodQuestions.draftId(assessments);
     const expanded = assessments?.querySelector('details')?.open;
     assessments?.replaceChildren();
     const rows = recipeEditIngredientRows();
     const items = [], locations = [];
+    for (const row of rows) row.querySelectorAll('.fq-trigger').forEach(el => el.remove());
     for (const [index,row] of rows.entries()) {
         const groups = recipeChoiceGroups(row);
         const selected = groups.length ? recipeChoiceDefault(row, groups) : '';
@@ -60469,7 +60473,7 @@ async function checkEditorFoodReview() {
     if (!items.length) return;
     try {
         const response = await fetch('/api/food_rules/ingredients', {method:'POST',signal:controller.signal,
-            headers:{'Content-Type':'application/json'},body:JSON.stringify({items})});
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({items,url,draft})});
         const data = await response.json();
         if (controller.signal.aborted || document.body.classList.contains('recipe-preview-active')) return;
         if (!response.ok || !data.ok || data.rows?.length !== items.length) throw Error('Could not review ingredients.');
@@ -60477,15 +60481,27 @@ async function checkEditorFoodReview() {
             {auto:true, signal:controller.signal, expanded});
         const selected = rows.map(() => []);
         const panel = document.getElementById('recipeEditIngredientViewChoices');
-        panel?.querySelectorAll('[data-choice-finding]').forEach(el => el.remove());
+        panel?.querySelectorAll('[data-choice-finding],.fq-trigger').forEach(el => el.remove());
+        const sources = items.map((item,i) => ({item,alternative:!locations[i].selected}));
+        const ask = (list, label, whole=false) => window.foodQuestions.button(() => ({
+            url,draft,items:list,whole,include_alternatives:!whole
+        }), label);
+        if (assessments && data.assessment && data.rows.some(r => r.status !== 'clear' || r.has_answers))
+            assessments.append(ask(sources,'Generate questions for this recipe',true));
         data.rows.forEach((result, i) => {
-            if (result.status === 'clear') return;
             const loc = locations[i];
-            if (loc.selected) selected[loc.index].push(result);
+            if (result.status === 'clear' && !result.has_answers) return;
+            if (loc.selected && result.status !== 'clear') selected[loc.index].push(result);
+            if (data.assessment && !rows[loc.index].querySelector('.fq-trigger')) {
+                rows[loc.index].querySelector('.recipe-edit-food-warning')?.after(
+                    ask(sources.filter((_,j) => locations[j].index === loc.index)));
+            }
             const group = panel?.querySelector(`[data-choice-row="${loc.index}"]`);
             const bundle = group?.querySelector(`[data-choice-option="${loc.option}"] .recipe-choice-components`);
             const line = bundle?.children[loc.component] || group?.querySelector('.recipe-choice-ingredient');
             if (!line) return;
+            if (data.assessment) line.append(ask([sources[i]]));
+            if (result.status === 'clear') return;
             const note = document.createElement('small');
             note.dataset.choiceFinding = loc.selected ? result.status : 'alternative';
             note.textContent = (loc.selected ? '' : 'Alternative · ') + result.issues.map(issue =>

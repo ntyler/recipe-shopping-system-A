@@ -339,7 +339,7 @@ def queue_name_for_job(job_type, input_payload=None):
         return QUEUE_AI_PANTRY_MENU
     if job_type == "menu-deferred-heavy-tasks":
         return QUEUE_AI_PANTRY_LIGHT
-    if job_type in ("recipe-import", "recipe-discovery", "ingredient-assessment"):
+    if job_type in ("recipe-import", "recipe-discovery", "ingredient-assessment", "food-question"):
         return QUEUE_AI_PANTRY_RECIPE
     if job_type == "doc-photo-import":
         return QUEUE_AI_PANTRY_MENU if import_payload_is_menu(payload) else QUEUE_AI_PANTRY_MEDIA

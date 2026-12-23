@@ -20,6 +20,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode-recipes.css', v=app_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode-reference.css', v=app_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-discovery.css', v=discovery_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/food-questions.css', v=app_css_version) }}">
     {% endif %}
     {% if master_navigation and (app_shell_mode == "spa" or master_navigation.current) %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/master-data-navigation.css', v=master_navigation_css_version) }}">
@@ -93,6 +94,7 @@
         data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"></script>
 <script src="{{ url_for('static', filename='js/editor-utils.js', v=editor_utils_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/ingredient-assessments.js', v=app_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/food-questions.js', v=app_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/app.js', v=app_js_version) }}"></script>
 {% if master_navigation %}
 <script type="application/json" id="masterDataShortcuts" data-owner="{{ master_navigation.owner }}">{{ master_shortcuts | tojson }}</script>

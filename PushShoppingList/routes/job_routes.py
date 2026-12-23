@@ -889,6 +889,9 @@ def cancel_job_route(job_id):
     if job.get("job_type") == "ingredient-assessment":
         from PushShoppingList.services.ingredient_assessment_jobs import release
         release(job_id, "Assessment cancelled")
+    if job.get("job_type") == "food-question":
+        from PushShoppingList.services.food_question_jobs import discard
+        discard(job_id)
     return jsonify({"ok": True, "job": job_for_request_client(job)})
 
 

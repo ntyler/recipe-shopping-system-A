@@ -35,6 +35,7 @@ ACTIVE_LIMITS_BY_KEY = {
     "recipe-import": 2,
     "recipe-discovery": 1,
     "ingredient-assessment": 1,
+    "food-question": 1,
     "media-import": 1,
 }
 RECIPE_RESULT_JOB_TYPES = {
@@ -934,7 +935,7 @@ def job_for_client(job, include_input=False, existing_recipe_urls=None):
     if not job:
         return None
 
-    if job.get("job_type") in ("recipe-discovery", "ingredient-assessment"):
+    if job.get("job_type") in ("recipe-discovery", "ingredient-assessment", "food-question"):
         # Prompts, optional pantry context and unsaved drafts belong only on the owner endpoint.
         job = {**job, "input_payload": {}, "result_payload": {}}
 

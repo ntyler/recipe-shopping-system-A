@@ -110,6 +110,11 @@ def write():
                     changed INTEGER, PRIMARY KEY(name,target));
                 CREATE TABLE IF NOT EXISTS requests(name TEXT PRIMARY KEY, job TEXT, started INTEGER,
                     error TEXT, automatic INTEGER);
+                CREATE TABLE IF NOT EXISTS food_answers(
+                    id TEXT PRIMARY KEY, scope TEXT, ingredient TEXT, revision TEXT, body TEXT);
+                CREATE INDEX IF NOT EXISTS answers_for_source ON food_answers(scope, ingredient);
+                CREATE TABLE IF NOT EXISTS question_tasks(
+                    fingerprint TEXT PRIMARY KEY, job TEXT UNIQUE, started INTEGER, request TEXT, result TEXT);
             """)
             db.execute("BEGIN IMMEDIATE")
             yield db
@@ -127,7 +132,7 @@ def snapshot():
     cached = g.get("ingredient_ai_snapshot")
     if cached and cached["user"] == key:
         return cached
-    value = dict(user=key, enabled=False, custom=False, rows={}, requests={}, decisions={}, model="")
+    value = dict(user=key, enabled=False, custom=False, rows={}, requests={}, decisions={}, model="", answers={})
     path = _path()
     if path and path.is_file():
         try:
@@ -144,6 +149,11 @@ def snapshot():
                         action=action, evidence=evidence, changed=changed)
                 for name, job, started, error, _ in db.execute("SELECT * FROM requests"):
                     value["requests"][name] = (job, started, error)
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='food_answers'").fetchone():
+                    for scope, name, uid, revision, body in db.execute(
+                            "SELECT scope,ingredient,id,revision,body FROM food_answers"):
+                        value["answers"].setdefault((scope, name), []).append(
+                            dict(json.loads(body), id=uid, revision=revision))
             finally:
                 db.close()
         except (sqlite3.Error, ValueError, TypeError):
