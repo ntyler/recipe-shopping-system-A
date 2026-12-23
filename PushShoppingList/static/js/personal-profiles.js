@@ -86,10 +86,12 @@
             "Confirm changes",()=>save({...payload,confirm:preview}));
         if (editing) find("[data-person=back]").textContent="Back";
     }
-    function editButton(p) {
-        const label=esc(p.name==="My Profile"?"Edit My Profile":"Edit "+p.name+"’s profile");
-        return `<button type="button" data-person="quick-edit" data-id="${esc(p.id)}"
-            aria-label="${label}" title="${label}">${document.getElementById("ppEditIcon").innerHTML}</button>`;
+    function profileActions(p) {
+        const shortcut=(action,icon,label)=>`<button type="button" class="pp-shortcut" data-person="${action}" data-id="${esc(p.id)}"
+            aria-label="${esc(label)}" title="${esc(label)}">${document.getElementById(icon).innerHTML}</button>`;
+        return shortcut("quick-edit","ppEditIcon",p.name==="My Profile"?"Edit My Profile":"Edit "+p.name+"’s profile")+
+            shortcut("quick-rules","ppRulesIcon","Manage food rules and health for "+p.name)+
+            button("use","Only",p.id);
     }
     function picker(ids,owner="",entire=true,quick=false) {
         const all=ids.includes("*");
@@ -99,8 +101,7 @@
                 ${ids.includes(p.id)||owner===p.id?"checked":""} ${all||p.id===owner?"disabled":""} data-fixed="${p.id===owner}">
                 <span class="pp-icon" aria-hidden="true">${esc(p.avatar || Array.from(p.name)[0])}</span><span class="pp-name">${esc(p.name)}</span>
                 <small>${esc([p.id===owner?"Owner":p.relationship,p.id==="me"?"You":""].filter(Boolean).join(" · "))}</small></label>
-                ${quick?editButton(p):""}
-                ${quick?button("use","Only",p.id):""}</div>`).join("")}</fieldset>`;
+                ${quick?profileActions(p):""}</div>`).join("")}</fieldset>`;
     }
     dialog.addEventListener("change",e=>{
         if (e.target.name==="all") for (const el of dialog.querySelectorAll('[name="people"]'))
@@ -108,7 +109,7 @@
     });
     function choose(ids=data.selected) {
         back=null;
-        page("Shopping for",`<p>Choose who you're shopping for. Tap the pencil to edit a person's profile and food rules.</p>
+        page("Shopping for",`<p>Choose who you're shopping for. Use the pencil to edit a profile or the heart icon to manage food rules and health.</p>
             ${picker(ids,"",true,true)}
             <div class="pp-actions">${button("manage","Manage profiles")}${button("create","＋ Add person")}${button("lists","Shopping lists")}${button("barcode","Check label")}</div>
             ${data.lists.current?`<p class="pp-warning">Current list pinned to ${esc(summary(data.lists.current))}. Change this in Shopping lists.</p>`:""}`,
@@ -116,8 +117,15 @@
         for (const el of dialog.querySelectorAll('[data-person=use]'))
             el.setAttribute("aria-label","Shop only for "+name(el.dataset.id));
     }
+    function startEditing(id,origin) {
+        if (!active().some(p=>p.id===id)) return;
+        editing={id,origin,ids:checked("people"),all:find("[name=all]").checked,top:find(".pp-body").scrollTop};
+        if (origin==="quick-rules") return openRules(id);
+        details(id,false);
+        find("[name=name]").focus({preventScroll:true});
+    }
     function returnToPicker() {
-        const {id,ids,all,top}=editing;
+        const {id,origin,ids,all,top}=editing;
         editing=null;
         dialog.classList.remove("pp-rules");
         choose(ids);
@@ -125,8 +133,8 @@
         household.checked=all;
         household.dispatchEvent(new Event("change",{bubbles:true}));
         find(".pp-body").scrollTop=top;
-        const pencil=[...dialog.querySelectorAll("[data-person=quick-edit]")].find(el=>el.dataset.id===id);
-        (pencil || household).focus({preventScroll:true});
+        const shortcut=[...dialog.querySelectorAll(".pp-shortcut")].find(el=>el.dataset.id===id && el.dataset.person===origin);
+        (shortcut || household).focus({preventScroll:true});
     }
     async function refreshPicker() {
         const rulesChanged=dialog.classList.contains("pp-rules");
@@ -147,7 +155,7 @@
     }
     function openRules(id) {
         if (editing?.id!==id) return;
-        if ([...dialog.querySelectorAll("input")].some(el=>el.value!==el.defaultValue))
+        if ([...dialog.querySelectorAll("input[type=text]")].some(el=>el.value!==el.defaultValue))
             throw Error("Save your profile changes before editing food rules.");
         const url=new URL("/sections/rules",location.origin);
         url.searchParams.set("edit_person",id);
@@ -160,12 +168,22 @@
         frame.onload=()=>{
             if (!frame.isConnected) return;
             find("[role=status]")?.remove();
-            if (!frame.contentDocument?.querySelector('[data-workspace="ready"]')) {
+            const doc=frame.contentDocument;
+            if (!doc?.querySelector('[data-workspace="ready"]')) {
                 frame.remove();
                 dialog.classList.remove("pp-rules");
-                details(id,false);
+                if (editing.origin==="quick-rules") returnToPicker();
+                else details(id,false);
                 find("[role=alert]").textContent="Couldn’t load this person’s rules. Try again.";
+                return;
             }
+            // Keyboard events in the frame don't bubble to the Shopping for dialog.
+            doc.addEventListener("keydown",event=>{
+                if (event.key!=="Escape" || event.defaultPrevented || event.isComposing || pending) return;
+                if (doc.querySelector("dialog[open], :popover-open") || (event.target.type==="search" && event.target.value)) return;
+                event.preventDefault();
+                cancelEditing();
+            });
         };
         frame.src=url.href;
         dialog.classList.add("pp-rules");
@@ -276,12 +294,8 @@
     }
     const commands={
         switch:()=>choose(), manage, lists, barcode, assign, inspect,
-        "quick-edit":id=>{
-            if (!person(id) || person(id).archived) return;
-            editing={id,ids:checked("people"),all:find("[name=all]").checked,top:find(".pp-body").scrollTop};
-            details(id,false);
-            find("[name=name]").focus({preventScroll:true});
-        },
+        "quick-edit":id=>startEditing(id,"quick-edit"),
+        "quick-rules":id=>startEditing(id,"quick-rules"),
         rules:openRules,
         link:id=>preview({action:"link",id}),
         edit:id=>details(id,false),create:()=>details("",false),duplicate:id=>details(id,true),

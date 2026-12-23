@@ -40,9 +40,9 @@
 .pp-dialog .pp-choice:has([data-person=quick-edit]) small:empty { display:none; }
 .pp-dialog .pp-choice:has([data-person=quick-edit]) label:has(small:empty) .pp-name { grid-row:1 / span 2; }
 .pp-dialog .pp-choice:has([data-person=quick-edit]) :is(input,.pp-icon) { grid-row:1 / span 2; }
-.pp-dialog .pp-choice [data-person=quick-edit] { width:44px; height:44px; flex:none; color:var(--app-muted); }
+.pp-dialog .pp-choice .pp-shortcut { width:44px; height:44px; flex:none; color:var(--app-muted); }
 .pp-dialog .pp-choice [data-person=use] { min-width:44px; min-height:44px; flex:none; }
-.pp-dialog [data-person=quick-edit] svg { width:18px; height:18px; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linejoin:round; }
+.pp-dialog .pp-shortcut svg { width:18px; height:18px; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linejoin:round; stroke-linecap:round; }
 .pp-dialog .pp-choice button:is(:hover,:focus-visible) { color:var(--app-primary-hover); background:var(--app-surface-soft); }
 .pp-dialog .pp-choice button:active { background:var(--app-border); }
 .pp-dialog button:focus-visible { outline:2px solid var(--app-primary-hover); outline-offset:1px; }
@@ -77,6 +77,16 @@
     .pp-dialog .pp-choice [data-person=use] { padding-inline:5px; }
     .pp-dialog .pp-choice:has([data-person=quick-edit]) { gap:0; }
     .pp-dialog form .pp-body input[type=text] { font-size:16px; }
+}
+@media(max-width:389px) {
+    .pp-dialog:has(.pp-shortcut) { max-width:calc(100% - 12px); }
+    .pp-dialog:has(.pp-shortcut) .pp-body { padding-inline:10px; }
+    .pp-dialog:has(.pp-shortcut) fieldset > .pp-person {
+        display:grid; grid-template-columns:16px 1fr; gap:0 7px; padding-inline:0;
+    }
+    .pp-dialog:has(.pp-shortcut) fieldset > .pp-person small { grid-column:2; margin:0; }
+    .pp-dialog .pp-choice:has([data-person=quick-edit]) label { grid-template-columns:16px 24px minmax(0,1fr); column-gap:5px; }
+    .pp-dialog .pp-choice:has(.pp-shortcut) .pp-icon { width:24px; height:24px; font-size:12px; }
 }
 .pp-person small { margin-left:auto; }
 .pp-dialog p { margin:0 0 12px; }
