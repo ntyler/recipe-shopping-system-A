@@ -23,6 +23,33 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
     const panel = page.locator('dialog.quick-ingredient[open]');
     const bar = page.locator('.food-review-bar');
     const button = (root,name) => root.getByRole('button',{name,exact:true});
+    // Compare peer rows, including the same choice before and after its checkbox appears.
+    const measure = rows => rows.evaluateAll(items => items.map(li => {
+        const box = el => el.getBoundingClientRect();
+        const text = box(li.querySelector('.recipe-task-text,.recipe-preview-option-text'));
+        const reason = li.querySelector('.food-review-reason');
+        const controls = [...li.querySelectorAll(':scope > .quick-row-tools button')].map(box);
+        const buttons = controls.slice(-4);
+        return {
+            x:text.left, reason:reason && box(reason).left, tools:buttons.map(b=>b.left),
+            stacked:buttons[0].top >= text.bottom-1,
+            fits:li.scrollWidth <= li.clientWidth+1 && controls.every((b,i)=>
+                b.right <= box(li).right+1 && (!i || b.left >= controls[i-1].right-1) &&
+                (b.top >= text.bottom-1 || b.left >= text.right-1))
+        };
+    }));
+    function aligned(layout,width) {
+        const near=(a,b)=>assert(Math.abs(a-b)<=2,width+'px '+JSON.stringify(layout));
+        assert(layout.length>1);
+        for (const row of layout) {
+            near(row.x,layout[0].x);
+            if (row.reason!=null) near(row.reason,row.x);
+            assert.equal(row.tools.length,4);
+            row.tools.forEach((x,i)=>near(x,layout[0].tools[i]));
+            assert.equal(row.stacked,layout[0].stacked);
+            assert(row.fits,width+'px '+JSON.stringify(layout));
+        }
+    }
     try {
         await page.goto(base + '/#currentRecipeUrlLogCard');
         await page.locator('.rl-card').first().waitFor();
@@ -62,6 +89,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             assert.equal(await reminders.getAttribute('open'),null);
             await page.setViewportSize({width:1680,height:980});
             await bar.evaluate(el => el.scrollIntoView({block:'center'}));
+            const standalone=page.locator('.recipe-preview-ingredients > ul > li[data-quick-kind=ingredient]');
+            aligned(await measure(standalone),1680);
             await shot('shopping-desktop');
             await reminders.locator('summary').click();
             await reminders.getByText(/Must be organic/i).waitFor();
@@ -69,6 +98,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await page.setViewportSize({width:390,height:844});
             await bar.evaluate(el => el.scrollIntoView({block:'start'}));
             assert(await bar.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+            aligned(await measure(standalone),390);
             await shot('shopping-mobile');
             await button(bar,'Flagged only').click();
             assert.equal(await page.locator('li[data-quick-kind=ingredient]:visible').count(),1);
@@ -148,6 +178,97 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 encodeURIComponent('https://example.com/dish0'));
             assert.equal((await latest.json()).recipe.description, 'Edited after reloading');
             console.log(JSON.stringify({errors}));
+            return;
+        }
+        if (scenario === 'alignment') {
+            const head = page.locator('.recipe-preview-heading');
+            const ingredients = page.locator('.recipe-preview-ingredients');
+            const group = ingredients.locator('.recipe-preview-choice-group');
+            const rows = group.locator('li[data-quick-kind=component]');
+            const conflict = rows.filter({hasText:/gluten/i});
+            const warnings = [];
+            page.on('console', msg => {
+                if (['error','warning'].includes(msg.type())) warnings.push(msg.text());
+            });
+            await page.setViewportSize({width:1920,height:1080});
+            await page.goto(base + '/recipe/edit?viewer_user_id=user-a&url=' +
+                encodeURIComponent('https://example.com/dish0') + '#recipe-preview');
+            assert.equal(new URL(page.url()).pathname,'/recipe/edit');
+            await button(head,'Quick Edit').click();
+            assert.match(await page.title(),/Chilcano/);
+            const count = kind => bar.locator('[data-kind=' + kind + '] b').filter({hasText:'1'}).waitFor();
+            await count('alternative');
+            if (!await group.locator('details[open]').count()) await group.locator('summary').click();
+            await conflict.locator('.food-review-icon').waitFor();
+            assert.equal(await rows.count(),3);
+            const capture = async name => {
+                if (!process.env.RECIPE_SCREENSHOTS) return;
+                const target = name==='mobile' ? group.locator('.recipe-preview-choice-options') : group;
+                await target.evaluate(el => el.scrollIntoView({block:'center'}));
+                await target.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/fr-alignment-'+name+'.png'});
+            };
+            assert.deepEqual(await bar.locator('.food-review-counts b').allTextContents(),['0','1','0','0']);
+            await capture('desktop');
+            await page.setViewportSize({width:390,height:844});
+            await capture('mobile');
+            const sizes=[1920,1440,1024,768,430,390,320];
+            const layouts = new Map();
+            for (const width of sizes) {
+                await page.setViewportSize({width,height:900});
+                const layout = await measure(rows);
+                aligned(layout,width);
+                layouts.set(width,layout);
+            }
+            await page.setViewportSize({width:1920,height:1080});
+            await group.getByRole('radio',{name:/Fish broth/i}).check();
+            await count('selected');
+            assert.equal(await bar.locator('[data-kind=alternative]').count(),0);
+            assert.deepEqual(await bar.locator('.food-review-counts b').allTextContents(),['1','0','0','0']);
+            await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
+            await capture('selected');
+            await conflict.locator('.food-review-icon').focus();
+            await conflict.locator('.quick-row-tools button').nth(1).hover();
+            aligned([...layouts.get(1920),...await measure(rows)],1920);
+            await group.locator('summary').click();
+            const inline = group.locator(':scope > ul > li[data-quick-kind=component]');
+            await inline.locator('.food-review-icon').waitFor();
+            aligned(await measure(inline),1920);
+            await group.locator('summary').click();
+            await group.locator('.recipe-preview-choice-options .food-review-icon').waitFor();
+
+            for (const width of sizes) {
+                await page.setViewportSize({width,height:900});
+                aligned([...layouts.get(width),...await measure(rows)],width);
+            }
+            await page.setViewportSize({width:1920,height:1080});
+            page.once('dialog', dialog => dialog.accept());
+            await conflict.getByRole('button',{name:/Delete .*ingredient/i}).click();
+            await conflict.waitFor({state:'detached'});
+            assert.equal(await group.locator('.food-review-badge,.food-review-reason,.food-review-icon').count(),0);
+            assert.equal(await bar.locator('[data-kind=selected],[data-kind=alternative]').count(),0);
+            aligned([...layouts.get(1920),...await measure(rows)],1920);
+            await button(head,'Undo').click();
+            await conflict.locator('.food-review-icon').waitFor();
+            await button(bar,'Recheck Food Rules').click();
+            await bar.locator('[role=status]').filter({hasText:'Checked'}).waitFor();
+            aligned(await measure(rows),1920);
+            await button(head,'Redo').click();
+            await conflict.waitFor({state:'detached'});
+
+            // A long unsaved top-level ingredient and its reason should wrap together.
+            await button(head,'Undo').click();
+            await conflict.locator('.food-review-icon').waitFor();
+            await button(ingredients.locator('.quick-ingredient-actions'),'Add ingredient').click();
+            await panel.locator('[name=ingredient]').fill('stone ground whole wheat flour for country style bread with seeds and grains');
+            await panel.locator('[name=quantity]').fill('1');
+            await button(panel,'Done').click();
+            const singles = ingredients.locator(':scope > ul > li[data-quick-kind=ingredient]:not(.recipe-preview-choice-group)');
+            await singles.locator('.food-review-reason').filter({hasText:/stone ground/i}).waitFor();
+            for (const width of [1920,430,320]) {
+                await page.setViewportSize({width,height:900});
+                aligned(await measure(singles),width);
+            }
+            console.log(JSON.stringify({errors,warnings}));
             return;
         }
         if (scenario === 'profiles') {

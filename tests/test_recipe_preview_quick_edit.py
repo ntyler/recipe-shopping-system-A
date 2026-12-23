@@ -2601,6 +2601,11 @@ def test_step_detection_draft_and_ambiguous_matches(monkeypatch, tmp_path):
 
 
 def test_mobile_quick_edit_ingredient_actions_stay_inline(monkeypatch, tmp_path):
+    from PushShoppingList.services import food_rules_service
+
+    # This case checks the four editing controls without profile reminders.
+    # The food review browser tests cover rows with a fifth action.
+    monkeypatch.setattr(food_rules_service, "DEFAULT_FOOD_RULES", {})
     run_quick_edit(monkeypatch, tmp_path, r"""
         const ingredients = preview.locator('.recipe-preview-ingredients');
         const butter = ingredients.locator('.recipe-preview-choice-group').first();

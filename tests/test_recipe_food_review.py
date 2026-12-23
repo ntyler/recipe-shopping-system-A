@@ -236,6 +236,45 @@ def test_reminders_split_retry_and_two_tabs_browser(rules_app, reviewed, tmp_pat
     assert result["errors"] == []
 
 
+def test_quick_review_row_alignment_browser(rules_app, reviewed, tmp_path):
+    (data_dir(tmp_path) / "food_rules.json").write_text(json.dumps({
+        "avoid": [{"label": "No gluten", "terms": [
+            "gluten", "stone ground whole wheat flour for country style bread with seeds and grains",
+        ]}],
+    }))
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = edit.load_recipe_output(URL)
+        recipe["ingredients"] = [
+            {"ingredient": "fish fillets", "quantity": "2", "unit": "piece", "preparation": "such as cod or sea bass"},
+            {"ingredient": "scallions", "quantity": "1/4", "unit": "cup", "preparation": "chopped"},
+            {"ingredient": "ginger", "quantity": "1", "unit": "inch", "preparation": "peeled and minced"},
+            recipe["ingredients"][0],
+            {"ingredient": "fish broth + gluten or water", "recipe_ingredient_id": "liquid",
+             "requirement_label": "2 cups fish broth + 1 cup gluten or 2 cups water",
+             "default_option_id": "water", "substitutions": [
+                 dict(ingredient="fish broth", alternative_id="broth", option_type="recipe_choice",
+                      alternative_label="Fish broth", quantity="2", unit="cup"),
+                 dict(ingredient="gluten", alternative_id="broth", option_type="recipe_choice",
+                      alternative_label="Fish broth", quantity="1", unit="cup"),
+                 dict(ingredient="water", alternative_id="water", option_type="original",
+                      alternative_label="Water", quantity="2", unit="cup"),
+             ]},
+        ]
+        edit.save_recipe_output(URL, recipe)
+        before = edit.load_recipe_output(URL)
+    cookie = reviewed.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "recipe_food_review.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "name": cookie.key, "value": cookie.value, "scenario": "alignment",
+    })
+    assert result["errors"] == []
+    assert result["warnings"] == []
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert edit.load_recipe_output(URL) == before
+
+
 def test_recipe_profile_recheck_and_alternatives_browser(rules_app, reviewed, monkeypatch, tmp_path):
     from test_personal_profiles import change
 
