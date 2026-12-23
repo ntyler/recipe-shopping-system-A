@@ -35304,6 +35304,80 @@ img[data-deferred-src] {
     height: 17px;
 }
 
+.app-updates {
+    width: min(100%, 1000px);
+    margin-inline: auto;
+    container: updates / inline-size;
+}
+
+.app-updates h3 {
+    margin: 0 0 12px;
+    color: var(--app-muted);
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.app-update-list {
+    background: var(--app-surface);
+    border: 1px solid var(--app-border);
+    border-radius: var(--app-radius-lg);
+    padding-inline: clamp(14px, 3cqi, 28px);
+}
+
+.app-update-list article {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 10px 18px;
+    align-items: center;
+    padding-block: 22px;
+}
+
+.app-update-list article + article { border-top: 1px solid var(--app-border); }
+.app-update-list .app-nav-icon {
+    width: 40px;
+    height: 40px;
+    align-self: start;
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+    border-radius: var(--app-radius-md);
+}
+
+.app-update-list h4 { margin: 0; font-size: 17px; color: var(--app-text-strong); }
+.app-update-list p {
+    margin: 5px 0 0;
+    color: var(--app-muted);
+    font-size: 14px;
+    line-height: 1.55;
+    max-width: 70ch;
+}
+
+.app-update-list article > :is(a,button) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--app-primary-hover);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.app-update-list article > :is(a,button):is(:hover,:focus-visible) { text-decoration: underline; }
+.app-update-list article > :is(a,button) svg { width: 16px; height: 16px; }
+@container updates (max-width: 680px) {
+    .app-update-list article { grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding-block: 16px 8px; }
+    .app-update-list .app-nav-icon { width: 30px; height: 30px; }
+    .app-update-list article > :is(a,button) { grid-column: 2; justify-self: start; text-align: left; }
+}
+
 .app-page-action-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

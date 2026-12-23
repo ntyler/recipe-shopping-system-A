@@ -707,19 +707,19 @@
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
             </a>
             <a class="app-profile-menu-item"
-               href="{{ '#feedbackSupportSection' if in_shell else home_href ~ '#feedbackSupportSection' }}"
+               href="{{ '#settingsFeedbackPanel' if in_shell else home_href ~ '#settingsFeedbackPanel' }}"
                role="menuitem"
                tabindex="-1"
-               {% if in_shell %}data-app-nav-link data-app-nav-action="feedback-support" data-app-nav-target="feedbackSupportSection"{% endif %}>
+               {% if in_shell %}data-app-nav-link data-app-nav-action="settings-section" data-settings-section-target="feedback-support" data-app-nav-target="settingsFeedbackPanel"{% endif %}>
                 <span class="app-profile-menu-item-icon" aria-hidden="true">{{ svg_icon("message") }}</span>
-                <span class="app-profile-menu-item-label">Send Feedback</span>
+                <span class="app-profile-menu-item-label">Feedback &amp; Support</span>
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
             </a>
             <a class="app-profile-menu-item"
-               href="{{ '#notificationsPage' if in_shell else home_href ~ '#notificationsPage' }}"
+               href="{{ '#whatsNewPage' if in_shell else home_href ~ '#whatsNewPage' }}"
                role="menuitem"
                tabindex="-1"
-               {% if in_shell %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="notificationsPage" data-app-nav-target="notificationsPage"{% endif %}>
+               {% if in_shell %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="whatsNewPage" data-app-nav-target="whatsNewPage"{% endif %}>
                 <span class="app-profile-menu-item-icon" aria-hidden="true">{{ svg_icon("sparkles") }}</span>
                 <span class="app-profile-menu-item-label">What&rsquo;s New</span>
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>

@@ -30,7 +30,7 @@
         }
     }
 
-    const defaultScope = list => list === queue ? "open" : "all";
+    const defaultScope = "open";
     const statusScope = status => ["Resolved", "Closed"].includes(status) ? "closed" : "open";
 
     function setScope(list, scope) {
@@ -46,7 +46,7 @@
         const order = query.sort === "asc" ? 1 : -1;
         rows.sort((a,b) => order * (Date.parse(a.dataset.updated) - Date.parse(b.dataset.updated)));
         const scope = list.querySelector("[data-scope][aria-pressed=true]").dataset.scope;
-        const totals = {all:0, open:0, closed:0};
+        const totals = {open:0, closed:0};
         const search = query.search.toLowerCase();
         for (const row of rows) {
             const match = (!list.dataset.account || row.dataset[list.dataset.by] === list.dataset.account) &&
@@ -54,11 +54,8 @@
                 !query[key] || query[key] === row.dataset[key]) &&
                 (!search || Array.from(row.querySelectorAll(".desk-reference, .desk-badge, .desk-row-main, .desk-preview p, .desk-preview dd"))
                     .some(field => field.textContent.toLowerCase().includes(search)));
-            if (match) {
-                totals.all++;
-                totals[row.dataset.group]++;
-            }
-            row.hidden = !match || (scope !== "all" && row.dataset.group !== scope);
+            if (match) totals[row.dataset.group]++;
+            row.hidden = !match || row.dataset.group !== scope;
             holder.append(row);
         }
         const count = totals[scope];
@@ -69,12 +66,14 @@
             Boolean(query.status || query.priority || query.category || query.agent));
         const empty = list.querySelector(".feedback-empty");
         empty.hidden = count > 0;
-        empty.textContent = rows.length ? "No tickets match these filters." : "No tickets yet. Submit a ticket to start a conversation.";
+        empty.textContent = !rows.length ? "No tickets yet. Submit a ticket to start a conversation."
+            : scope === "open" && totals.closed ? "No open tickets found. Select Closed to see resolved and closed tickets."
+            : "No tickets match these filters.";
         const unread = list.querySelectorAll(".desk-row:not([hidden]) .desk-unread:not([hidden])").length;
         list.querySelector("[data-result-count]").textContent = rows.length
             ? (count === rows.length ? count : count + " of " + rows.length) +
                 (rows.length === 1 ? " ticket" : " tickets") + (unread ? " · " + unread + " unread" : "") : "";
-        list.querySelector("[data-reset]").hidden = !list.dataset.account && scope === defaultScope(list) && controls.every(el => el.value === (el.dataset.filter === "sort" ? "desc" : ""));
+        list.querySelector("[data-reset]").hidden = !list.dataset.account && scope === defaultScope && controls.every(el => el.value === (el.dataset.filter === "sort" ? "desc" : ""));
         const tab = tabs.find(el => el.dataset.deskTab === list.dataset.deskList);
         tab.querySelector("span").textContent = rows.length;
         tab.classList.toggle("has-unread", !!list.querySelector(".desk-unread:not([hidden])"));
@@ -92,7 +91,7 @@
         const status = list.querySelector("[data-filter=status]");
         list.querySelectorAll("[data-scope]").forEach(button => {
             button.onclick = () => {
-                if (list === queue && status.value && statusScope(status.value) !== button.dataset.scope) {
+                if (status.value && statusScope(status.value) !== button.dataset.scope) {
                     status.value = "";
                 }
                 setScope(list, button.dataset.scope);
@@ -101,7 +100,7 @@
         });
         list.addEventListener("input", event => {
             if (event.target === status && status.value) {
-                setScope(list, list === queue ? statusScope(status.value) : "all");
+                setScope(list, statusScope(status.value));
             }
             filter(list);
         });
@@ -109,7 +108,7 @@
             delete list.dataset.account;
             const label = list.querySelector("[data-account-filter]");
             if (label) label.hidden = true;
-            setScope(list, defaultScope(list));
+            setScope(list, defaultScope);
             list.querySelectorAll("[data-filter]").forEach(el => { el.value = el.dataset.filter === "sort" ? "desc" : ""; });
             filter(list);
         };

@@ -92,7 +92,59 @@ const base = process.argv[2];
             await frames();
             assert.ok(await jobs.evaluate(el => el.scrollWidth <= el.clientWidth+1), "job panel at " + width);
         }
-        await page.goto(base + "/#notificationsPage");
+        const profileItem = async name => {
+            await page.locator("[data-profile-menu-trigger]:visible").first().tap();
+            const menu = page.locator("#appProfileMenu");
+            if (name === "Feedback & Support" && process.env.SETTINGS_CONTACT_QA) {
+                await menu.screenshot({path:process.env.SETTINGS_CONTACT_QA+"/settings-support-menu.png"});
+            }
+            await menu.getByRole("menuitem",{name,exact:true}).tap();
+        };
+        const updates = page.locator("#whatsNewPage");
+        await profileItem("What’s New");
+        await updates.waitFor();
+        assert.equal(new URL(page.url()).hash, "#whatsNewPage");
+        assert.equal(await page.title(), "What’s New · AI Pantry");
+        assert.ok(await page.locator("#notificationsPage").isHidden());
+        await page.reload();
+        await updates.waitFor();
+        for (const [width,theme] of [[320,"light"], [390,"dark"], [1440,"dark"]]) {
+            await page.setViewportSize({width,height:900});
+            await page.evaluate(mode => window.aiPantryTheme.setPreference(mode), theme);
+            await frames();
+            assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth+1), "updates overflow at " + width);
+            if (process.env.SETTINGS_CONTACT_QA) {
+                await page.screenshot({path:process.env.SETTINGS_CONTACT_QA+"/settings-updates-"+width+".png"});
+            }
+            if (width <= 390) {
+                const lastLink = updates.getByRole("link",{name:"View Job Activity"});
+                await region.evaluate(el => { el.scrollTop = el.scrollHeight; });
+                await frames();
+                const link = await lastLink.boundingBox();
+                const bottom = await page.locator(".app-mobile-bottom-nav:visible").first().boundingBox();
+                assert.ok(link.y + link.height <= bottom.y + 1, "updates link obscured at " + width);
+                await region.evaluate(el => { el.scrollTop = 0; });
+            }
+        }
+        await updates.getByRole("button",{name:"Discover recipes"}).tap();
+        await page.locator("#recipeDiscovery").getByRole("button",{name:"Close discovery"}).tap();
+        await updates.getByRole("link",{name:"Open Recipes"}).tap();
+        await page.locator("#recipesPage").waitFor();
+        await page.goBack();
+        await updates.waitFor();
+        await updates.getByRole("link",{name:"Feedback & Support"}).tap();
+        await expectSection("feedback-support");
+        await page.goBack();
+        await updates.waitFor();
+        await updates.getByRole("link",{name:"View Job Activity"}).tap();
+        await expectSection("job-activity");
+        await profileItem("Feedback & Support");
+        await expectSection("feedback-support");
+        assert.equal(new URL(page.url()).hash, "#settingsFeedbackPanel");
+        await profileItem("Notifications");
+        await page.locator("#notificationsPage").waitFor();
+        assert.ok(await updates.isHidden());
+        assert.equal(new URL(page.url()).hash, "#notificationsPage");
         await page.locator("#notificationsPage .app-notification-action-grid").getByRole("button", {name:/Job Activity/}).click();
         await expectSection("job-activity");
         await page.goto(base + "/#userAccountSection");

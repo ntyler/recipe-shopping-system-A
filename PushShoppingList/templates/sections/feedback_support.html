@@ -82,10 +82,7 @@
                         <input type="search" placeholder="Search tickets" aria-label="Search tickets" data-filter="search">
                     </label>
                     <div class="desk-scopes" role="group" aria-label="Ticket state">
-                        {% if view == "mine" %}
-                        <button type="button" data-scope="all" aria-pressed="true">All <span></span></button>
-                        {% endif %}
-                        <button type="button" data-scope="open" aria-pressed="{{ 'true' if view == 'admin' else 'false' }}">Open <span></span></button>
+                        <button type="button" data-scope="open" aria-pressed="true">Open <span></span></button>
                         <button type="button" data-scope="closed" aria-pressed="false" title="Resolved and closed tickets">Closed <span></span></button>
                     </div>
                     <button type="button" class="desk-secondary" data-filter-toggle aria-expanded="false" aria-controls="ticketFilters-{{ view }}">{{ svg_icon("filter") }} Filters</button>

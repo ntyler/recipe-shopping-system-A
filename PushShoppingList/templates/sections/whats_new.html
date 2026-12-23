@@ -1,0 +1,58 @@
+<section id="whatsNewPage" class="app-page-workspace app-updates" data-app-page-workspace
+         aria-labelledby="whatsNewTitle" tabindex="-1" hidden>
+    <header class="app-page-heading-row">
+        <h2 id="whatsNewTitle" data-workspace-title>What&rsquo;s New</h2>
+    </header>
+
+    <section aria-labelledby="updatesDecember2026">
+        <h3 id="updatesDecember2026"><time datetime="2026-12">December 2026</time></h3>
+        <div class="app-update-list">
+            <article>
+                {{ shell.app_icon("shield-check") }}
+                <div>
+                    <h4>Check ingredients before you save</h4>
+                    <p>In Quick Edit, select the shield beside Ingredients to check your draft against your food rules. Select a warning to jump to the flagged ingredient.</p>
+                </div>
+                <a href="#recipesPage" data-app-nav-link data-app-nav-action="app-page" data-app-nav-target="recipesPage">
+                    Open Recipes {{ shell.svg_icon("chevron-right") }}
+                </a>
+            </article>
+            {% if current_user %}
+            <article>
+                {{ shell.app_icon("sparkles") }}
+                <div>
+                    <h4>Find recipes that use what you have</h4>
+                    <p>Choose “Use my pantry” for ideas based on ingredients you have, or “Use expiring items” to plan a meal around food you need to use soon.</p>
+                </div>
+                <button type="button" data-discover>
+                    Discover recipes {{ shell.svg_icon("chevron-right") }}
+                </button>
+            </article>
+            {% endif %}
+            {% if current_user and not is_guest_demo %}
+            <article>
+                {{ shell.app_icon("message") }}
+                <div>
+                    <h4>Open tickets come first</h4>
+                    <p>My Tickets now shows active requests first. Switch to Closed to search resolved and closed conversations.</p>
+                </div>
+                <a href="#settingsFeedbackPanel" data-app-nav-link data-app-nav-action="settings-section"
+                   data-settings-section-target="feedback-support" data-app-nav-target="settingsFeedbackPanel">
+                    Feedback &amp; Support {{ shell.svg_icon("chevron-right") }}
+                </a>
+            </article>
+            <article>
+                {{ shell.app_icon("clock") }}
+                <div>
+                    <h4>Track imports in Settings</h4>
+                    <p>Check Job Activity to see which imports are running, which finished, and why an import failed.</p>
+                </div>
+                <a href="#jobActivitySection" data-app-nav-link data-app-nav-action="settings-section"
+                   data-settings-section-target="job-activity" data-app-nav-target="jobActivitySection">
+                    View Job Activity {{ shell.svg_icon("chevron-right") }}
+                </a>
+            </article>
+            {% endif %}
+        </div>
+    </section>
+</section>

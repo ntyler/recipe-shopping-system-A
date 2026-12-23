@@ -318,7 +318,7 @@ def test_index_topbar_uses_current_user_profile_image(monkeypatch, tmp_path):
     assert 'aria-controls="appProfileMenu"' in html
     assert 'role="menu"' in html
     assert "nathaniel@example.com" in html
-    for label in ("My Profile", "Billing &amp; Subscription", "Keyboard Shortcuts", "Send Feedback", "Sign Out"):
+    for label in ("My Profile", "Billing &amp; Subscription", "Keyboard Shortcuts", "Feedback &amp; Support", "Sign Out"):
         assert label in html
 
 
@@ -437,7 +437,7 @@ def test_header_profile_control_renders_accessible_grouped_dropdown_and_interact
         "Language",
         "SUPPORT",
         "Help Center",
-        "Send Feedback",
+        "Feedback &amp; Support",
         "What&rsquo;s New",
         "ADMINISTRATION",
         "AI Model Management",
@@ -446,6 +446,10 @@ def test_header_profile_control_renders_accessible_grouped_dropdown_and_interact
     )
     for label in expected_labels:
         assert label in menu_markup
+    assert "Send Feedback" not in menu_markup
+    assert menu_markup.count('data-app-page-target="notificationsPage"') == 1
+    assert 'data-app-page-target="whatsNewPage"' in menu_markup
+    assert 'data-app-nav-target="settingsFeedbackPanel"' in menu_markup
 
     for sidebar_label in ("Recipes", "Cookbooks", "Shopping Lists", "Pantry", "Meal Planner"):
         assert f">{sidebar_label}<" not in menu_markup

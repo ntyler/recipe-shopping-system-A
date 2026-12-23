@@ -282,6 +282,7 @@ const APP_PAGE_TARGETS = {
     menuMediaPreviewForm: "menuDocumentPage",
     menuMediaPreviewInput: "menuDocumentPage",
     notificationsPage: "notificationsPage",
+    whatsNewPage: "whatsNewPage",
 };
 const APP_PAGE_LAZY_SECTIONS = {
     recipesPage: "current-recipes",
@@ -815,6 +816,7 @@ async function openAppPage(pageId, options = {}) {
     }
     initDeferredImages(page);
     appShellSetActivePageLink(pageId);
+    updateWorkspaceTitle(page);
     if (page.classList.contains("im-page")) {
         const pending = document.getElementById("importPending");
         pending.dataset.page = pageId;
@@ -916,15 +918,16 @@ function settingsSectionFromHash(hash = window.location.hash) {
     return settingsSectionFromTargetId(targetIdFromHash(hash));
 }
 
-let contactSettingsTitle = "";
-function updateSettingsPageTitle(panel) {
-    if (panel?.classList.contains("settings-contact") ||
+let workspaceTitle = "";
+function updateWorkspaceTitle(panel) {
+    const pageHeading = panel?.querySelector("[data-workspace-title]");
+    if (pageHeading || panel?.classList.contains("settings-contact") ||
         ["plans", "user-management", "admin-support", "keyboard-shortcuts", "language", "screen-preview", "job-activity"].includes(panel?.dataset.settingsPanel)) {
-        contactSettingsTitle = panel.querySelector("h3").textContent + " · AI Pantry";
-        document.title = contactSettingsTitle;
-    } else if (contactSettingsTitle) {
-        if (document.title === contactSettingsTitle) document.title = "Shopping List";
-        contactSettingsTitle = "";
+        workspaceTitle = (pageHeading || panel.querySelector("h3")).textContent + " · AI Pantry";
+        document.title = workspaceTitle;
+    } else if (workspaceTitle) {
+        if (document.title === workspaceTitle) document.title = "Shopping List";
+        workspaceTitle = "";
     }
 }
 
@@ -934,7 +937,7 @@ function setSettingsWorkspaceVisible(visible) {
     if (workspace) {
         workspace.hidden = !visible;
         if (!visible) {
-            updateSettingsPageTitle(null);
+            updateWorkspaceTitle(null);
             window.familyMembersSettings?.hide();
             const models = workspace.querySelector("[data-chatgpt-models-panel]");
             if (models) models.hidden = true;
@@ -978,7 +981,7 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     });
     if (activeSection === "family-members") window.familyMembersSettings?.show();
     else window.familyMembersSettings?.hide();
-    updateSettingsPageTitle(activePanel);
+    updateWorkspaceTitle(activePanel);
 
     workspace.querySelectorAll("[data-settings-nav-button]").forEach(button => {
         const isActive = button.dataset.settingsSection === activeSection;
