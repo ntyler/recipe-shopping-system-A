@@ -34,6 +34,7 @@ ACTIVE_LIMITS_BY_KEY = {
     "cookbook-routine": 1,
     "recipe-import": 2,
     "recipe-discovery": 1,
+    "ingredient-assessment": 1,
     "media-import": 1,
 }
 RECIPE_RESULT_JOB_TYPES = {
@@ -933,7 +934,7 @@ def job_for_client(job, include_input=False, existing_recipe_urls=None):
     if not job:
         return None
 
-    if job.get("job_type") == "recipe-discovery":
+    if job.get("job_type") in ("recipe-discovery", "ingredient-assessment"):
         # Prompts, optional pantry context and unsaved drafts belong only on the owner endpoint.
         job = {**job, "input_payload": {}, "result_payload": {}}
 

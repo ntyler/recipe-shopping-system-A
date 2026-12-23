@@ -21,7 +21,8 @@ function explanation(issue, scope) {
     if (issue.category === 'choice') return issue.label;
     const detail = [issue.label, issue.chain?.join(' → ') || (issue.term && 'Matched “' + issue.term + '”'),
         issue.profiles !== scope && issue.profiles];
-    return actions[issue.outcome] + ' · ' + detail.filter(Boolean).join(' · ');
+    const risk = {potential_conflict:'Potential conflict',cross_contact:'Cross-contact risk'}[issue.state];
+    return (risk || actions[issue.outcome]) + ' · ' + detail.filter(Boolean).join(' · ');
 }
 
 // Each component is a single occurrence, even if several people or rules match.
@@ -121,6 +122,7 @@ export function createFoodReview(state, signal) {
     let entries = [], flags = [], scope, checkedAt, stale = false, pending, debounce, messageTimer;
     let filter = '', current = 0, revealedId, detailed = false, dirty = false;
     let bar, list, section;
+    let assessment, assessmentPanel;
     const matches = entry => !filter || filter === 'all' || filter === entry.kind;
     const visible = () => flags.filter(matches);
 
@@ -174,6 +176,8 @@ export function createFoodReview(state, signal) {
             : count.selected ? 'conflict' : selectedReviews ? 'review' : flags.length ? 'alternative'
             : shopping.length ? 'shopping'
             : hasRules === true ? 'clear' : 'unchecked';
+        const limited = kind === 'clear' && assessment?.ingredients?.some(row => row.state === 'missing');
+        shield.toggleAttribute('data-local-only', Boolean(limited));
         const [icon, description] = {
             checking:['shield', 'Checking ingredients…'],
             error:['shield-alert', 'Check failed. Retry Food Review.'],
@@ -182,7 +186,7 @@ export function createFoodReview(state, signal) {
             review:['shield-alert', 'Selected ingredients need review'],
             alternative:['shield-info', 'Only alternatives are flagged. No matching conflicts detected for your selection.'],
             shopping:['shield-info', 'Shopping reminders only'],
-            clear:['shield-check', 'No findings'],
+            clear:limited ? ['shield','No local matches. Ingredient composition not assessed by AI.'] : ['shield-check', 'No findings'],
         }[kind];
         const currentResults = !busy && !stale && checkedAt;
         const details = ['Food Review' + (scope && !busy ? ' · ' + scope : ''), description];
@@ -197,7 +201,8 @@ export function createFoodReview(state, signal) {
         const action = (expanded ? 'Collapse' : 'Expand') + ' Food Review';
         shield.setAttribute('aria-label', [action, ...details.slice(1), !busy && scope].filter(Boolean).join(', '));
         shield.setAttribute('aria-expanded', String(expanded));
-        if (shield.dataset.status !== kind) {
+        if (shield.dataset.status !== kind || shield.dataset.icon !== icon) {
+            shield.dataset.icon = icon;
             shield.dataset.status = kind;
             shield.innerHTML = recipeEditSvgIcon(icon);
         }
@@ -230,6 +235,7 @@ export function createFoodReview(state, signal) {
         entries = rows || [];
         if (!rows) return;
         scope = data.scope;
+        assessment = data.assessment;
         hasRules = data.has_active_rules;
         checkedAt = new Date();
         // Each occurrence has a single primary status. Secondary purchasing
@@ -568,6 +574,8 @@ export function createFoodReview(state, signal) {
                     if (chain) item.append(node('div', chain));
                     item.append(node('div', 'Violates active ' + issue.label + ' rule'));
                 } else item.append(node('div', explanation(issue,scope)));
+                if (issue.provenance && /^(ai|Typical formulation|user|admin) · /.test(issue.provenance))
+                    item.append(node('small',issue.provenance.replace(/^ai · /,'AI assessment · ')));
                 for (const [id,name] of Object.entries(issue.owners || {})) owners.set(id,name);
             }
             if (row.location) item.append(node('small','Location · ' + row.location));
@@ -625,8 +633,13 @@ export function createFoodReview(state, signal) {
             if (!stale && flags.length) renderFindings(totals.selected);
         }
         if (!flags.length && !stale) {
-            bar.append(hasRules === true ? node('div','No ingredient conflicts or unresolved reviews.','food-review-clear')
+            bar.append(shield.hasAttribute('data-local-only') ? node('div','Local checks only · No ingredient conflicts or unresolved reviews. AI assessment is off.')
+                : hasRules === true ? node('div','No ingredient conflicts or unresolved reviews.','food-review-clear')
                 : node('div',hasRules === false ? 'No active food rules for this profile.' : 'Rule status unavailable.'));
+        }
+        if (!stale && assessment) {
+            assessmentPanel = window.ingredientAssessments.mount(bar, assessment,
+                {signal,auto:true,expanded:assessmentPanel?.open});
         }
         bar.append(status);
         if (checkedAt) {
@@ -669,7 +682,7 @@ export function createFoodReview(state, signal) {
         list = rows;
         contexts = new WeakMap();
         dismiss();
-        section.querySelectorAll('.food-review-bar,.food-review-icon,.food-shopping-icon,.food-review-reason,.food-choice-warning')
+        section.querySelectorAll('.food-review-bar,.food-review-icon,.food-shopping-icon,.food-review-reason,.food-choice-warning,.food-verified')
             .forEach(el => el.remove());
         section.querySelectorAll('[data-food-status]').forEach(el => delete el.dataset.foodStatus);
         const ul = section.querySelector(':scope > ul');
@@ -702,7 +715,13 @@ export function createFoodReview(state, signal) {
             const pencil = line.querySelector(':scope > .quick-row-tools > button');
             const ctx = {state, row, index, scope, focus:false};
             if (pencil) contexts.set(line.dataset.quickKind === 'component' ? line : list[index], ctx);
-            if (kind === 'clear') continue;
+            if (kind === 'clear') {
+                if (row.state === 'verified_compatible') {
+                    const badge = node('small','✓ Verified for active rules','food-verified');
+                    line.querySelector('.recipe-task-text > span:nth-child(2), .recipe-preview-option-text > span:nth-child(2)')?.append(badge);
+                }
+                continue;
+            }
             if (kind !== 'shopping') {
                 line.dataset.foodStatus = kind === 'alternative' && row.status === 'clear' ? 'review' : row.status;
                 const caption = node('small', kind === 'alternative' && row.status === 'clear'

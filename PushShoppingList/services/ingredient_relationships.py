@@ -5,7 +5,7 @@ import re
 
 from flask import g, has_request_context
 
-from . import allergen_mapping as allergens, ingredient_option_service as options
+from . import allergen_mapping as allergens, ingredient_option_service as options, ingredient_assessments as ai
 
 normalize = allergens.normalize
 CHILD_FIELDS = ("sub_ingredients", "subingredients", "ingredients", "components", "ingredient_groups")
@@ -174,15 +174,15 @@ def child_groups(item):
                     yield bundle is selected, " → ".join(str(p) for p in path if p), component
 
 
-def assess(item, term, literal, *, parents=(), depth=0, visited=None):
+def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=True):
     """Follow only documented composition. Weaken uncertain links along the entire path."""
     if depth >= 24:
         return Evidence(term, "unknown", ("Composition depth limit reached",))
     if visited is None:
         visited = {}
     if isinstance(item, str):
-        if item in visited:
-            return visited[item]
+        if (item, coverage) in visited:
+            return visited[item, coverage]
         item = {"ingredient": item}
     if not isinstance(item, dict):
         return None
@@ -226,9 +226,10 @@ def assess(item, term, literal, *, parents=(), depth=0, visited=None):
         # A purchase group and its own inline ingredient may legitimately share
         # a name. Only following a catalog link can revisit a graph vertex.
         ancestors = parents + (identity,) if catalog_link else parents
-        hit = assess(child, term, literal, parents=ancestors, depth=depth + 1, visited=visited)
+        check = coverage and not catalog_link
+        hit = assess(child, term, literal, parents=ancestors, depth=depth + 1, visited=visited, coverage=check)
         if isinstance(child, str):
-            visited[child] = hit
+            visited[child, check] = hit
         if not hit or RANK[hit.state] < RANK["unknown"]:
             return
         chain = (name, relation, *hit.chain)
@@ -239,6 +240,11 @@ def assess(item, term, literal, *, parents=(), depth=0, visited=None):
     for selected, path, child in child_groups(item):
         if selected:
             inherit(child, path or "Contains")
+    if texts:
+        suggestions, unresolved = ai.evidence(item, target, require_coverage=coverage)
+        if unresolved:
+            hits.append(Evidence(term, "unknown", (name, unresolved), "Ingredient assessment"))
+        edges = (*edges, *suggestions)
     free = None
     for edge in edges:
         kind, other = edge["kind"], edge["target"]
@@ -253,8 +259,8 @@ def assess(item, term, literal, *, parents=(), depth=0, visited=None):
                 else:
                     hits.append(Evidence(term, "unknown", (name, "Unverified composition"), source))
             continue
-        relation = kind.replace("_", " ").capitalize()
-        if not verified:
+        relation = ai.KINDS.get(kind, kind.replace("_", " ").capitalize())
+        if not verified and kind not in ai.KINDS:
             relation = "Unverified " + relation.lower()
         uncertain = not verified or kind == "may_contain" or (kind == "derived_from" and not edge.get("retains"))
         if direct:

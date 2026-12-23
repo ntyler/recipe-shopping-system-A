@@ -1519,6 +1519,55 @@ def with_openai_usage_dashboard(result):
     }
 
 
+@recipe_bp.route("/api/food_rules/assessments", methods=["GET", "POST"])
+def food_assessments():
+    from PushShoppingList.services import ingredient_assessments as knowledge
+    from PushShoppingList.services import ingredient_assessment_jobs as assessment_jobs
+    from PushShoppingList.services import job_service
+    if not active_user_id() or is_guest_session() or not current_user():
+        return jsonify(error="Sign in to manage AI assessments."), 401
+    body = request.get_json(silent=True) if request.method == "POST" else {"action": "inspect"}
+    if not isinstance(body, dict):
+        return jsonify(error="Choose an assessment action."), 400
+    action = body.get("action")
+    try:
+        if action == "progress":
+            job = job_service.get_job(str(body.get("job", ""))[:64])
+            if not job or job["user_id"] != active_user_id() or job["job_type"] != knowledge.TYPE:
+                return jsonify(error="Assessment unavailable."), 404
+            return jsonify({k: job[k] for k in ("status", "progress_percent", "completed_items", "total_items", "error_message")})
+        if action == "settings":
+            if type(body.get("enabled")) is not bool or (body["enabled"] and body.get("consent") is not True):
+                return jsonify(error="Confirm the data sharing notice."), 400
+            knowledge.settings(body["enabled"], body.get("custom") is True)
+        elif action == "decide":
+            knowledge.decide(body.get("name"), body.get("target"), body.get("decision"), body.get("evidence", ""))
+        elif action not in ("inspect", "check", "reassess", "bulk"):
+            return jsonify(error="Unknown assessment action."), 400
+        names = body.get("names", [])
+        if not isinstance(names, list) or len(names) > 600 or any(not knowledge.clean(n) for n in names):
+            raise ValueError("Use up to 600 short ingredient names.")
+        names = list(dict.fromkeys(knowledge.normalize(n) for n in names))
+        rules = load_food_rules()
+        jobs = []
+        if action in ("check", "reassess", "bulk"):
+            manual = action != "check"
+            if manual and body.get("confirm_usage") is not True:
+                raise ValueError("Confirm AI usage before reassessment.")
+            if not knowledge.snapshot().get("enabled"):
+                raise ValueError("Enable AI ingredient assessment first.")
+            jobs = assessment_jobs.schedule(names, rules, force=action == "reassess", manual=manual)
+        report = knowledge.report(names, rules)
+        response = jsonify(ok=True, assessment=report, jobs=jobs, pending=knowledge.pending_jobs())
+        response.cache_control.no_store = True
+        return response
+    except (ValueError, TypeError):
+        return jsonify(error="Check the assessment details, source and consent settings."), 400
+    except Exception as exc:
+        current_app.logger.warning("Ingredient review unavailable (%s)", type(exc).__name__)
+        return jsonify(error="Could not complete the assessment. Retry Food Review."), 503
+
+
 @recipe_bp.route("/api/recipe-discovery", methods=["GET", "POST"])
 @recipe_bp.route("/api/recipe-discovery/<job_id>", methods=["GET", "POST"])
 def recipe_discovery(job_id=None):

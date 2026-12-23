@@ -886,6 +886,9 @@ def cancel_job_route(job_id):
 
     cancel_queued_rq_job(job.get("rq_job_id"))
     job = cancel_job(job_id)
+    if job.get("job_type") == "ingredient-assessment":
+        from PushShoppingList.services.ingredient_assessment_jobs import release
+        release(job_id, "Assessment cancelled")
     return jsonify({"ok": True, "job": job_for_request_client(job)})
 
 

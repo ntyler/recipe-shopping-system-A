@@ -141,6 +141,7 @@
         <button type="button" onclick="return runFullRoutineForAllMenuRecipes(this)">Generate full recipes for all menu items</button>
         <strong data-scope>Selected recipes</strong>
         <button type="button" data-action="select">Select recipes</button>
+        <button type="button" data-selected data-action="review-selection">Re-apply food rules to selected</button>
         <button type="button" data-selected="stub" onclick="return generateSelectedMenuStubRecipes(this)">Generate fast recipes for selected stubs</button>
         <button type="button" data-selected onclick="return runFullRoutineForSelectedRecipes(this)">Generate full recipes for selected</button>
         <button type="button" data-selected="menu" onclick="return forceReprocessSelectedMenuRecipes(this)">Force reprocess selected menu items</button>
@@ -1746,6 +1747,7 @@
                         </button>
                     </div>
                 </div>
+                <div id="recipeEditorAssessments"></div>
                 <div id="recipeEditIngredientViewChoices"
                      class="recipe-edit-ingredient-view-panel recipe-choices-view"
                      role="region" aria-label="Ingredient Choices"

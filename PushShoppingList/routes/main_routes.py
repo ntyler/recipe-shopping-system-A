@@ -5299,7 +5299,14 @@ def apply_food_rules_to_saved_recipe(recipe_url, food_rules=None):
         **summary,
         "applied_at": applied_at,
     }
-    save_recipe_output(recipe_url, recipe_data)
+    # Re-application writes a timestamp. Its bulk AI work is separately confirmed.
+    if has_request_context():
+        g.reapplying_food_rules = True
+    try:
+        save_recipe_output(recipe_url, recipe_data)
+    finally:
+        if has_request_context():
+            g.pop("reapplying_food_rules", None)
     if has_request_context():
         g.pop("_saved_recipe_output_cache", None)
 
@@ -7622,6 +7629,34 @@ def summarize_food_rule_reapply_results(results, scope_label):
         "summary_message": summary_message,
         "results": results,
     }
+
+
+@main_bp.post("/api/recipes/food_review_scope")
+def food_review_scope():
+    """Estimate work without triggering generation or editing recipes."""
+    from PushShoppingList.services import ingredient_assessments as knowledge
+    body = request.get_json(silent=True)
+    if not knowledge.snapshot() or not isinstance(body, dict):
+        return jsonify(error="Sign in to assess recipes."), 401
+    scope = body.get("scope")
+    if scope == "cookbook":
+        book = cookbook_for_food_rule_apply(str(body.get("id", "")))
+        if not book:
+            return jsonify(error="Cookbook unavailable."), 404
+        rows = book.get("recipes", [])
+    elif scope == "current":
+        rows = recipe_url_rows()
+    else:
+        rows = body.get("urls", [])
+        if not isinstance(rows, list) or not all(isinstance(u, str) for u in rows) or len(rows) > 1000:
+            return jsonify(error="Choose up to 1000 saved recipes."), 400
+    urls = list(dict.fromkeys(row.get("url") if isinstance(row, dict) else row for row in rows))
+    rules = load_food_rules()
+    if scope == "selected" and body.get("apply") is True:
+        results = [apply_food_rules_to_saved_recipe(url, rules) for url in urls if url]
+        return jsonify(ok=True, **summarize_food_rule_reapply_results(results, "Selected recipes"))
+    items = (item for url in urls if url for item in (load_saved_recipe_output(url) or {}).get("ingredients", []))
+    return jsonify(ok=True, assessment=knowledge.report(items, rules))
 
 
 @main_bp.route("/api/recipes/current/reapply_food_rules", methods=["POST"])

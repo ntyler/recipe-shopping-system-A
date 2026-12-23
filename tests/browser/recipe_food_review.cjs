@@ -62,6 +62,109 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         await page.goto(base + '/#currentRecipeUrlLogCard');
         await page.locator('.rl-card').first().waitFor();
         await page.evaluate(() => window.aiPantryTheme.setPreference('dark'));
+        if (scenario === 'teriyaki-library') {
+            page.setDefaultTimeout(14000);
+            const warnings = [], prompts = [];
+            const network = [];
+            page.on('response', response => {
+                if (response.request().method() === 'POST') network.push([response.status(), response.url()]);
+            });
+            page.on('console', message => {
+                if (['error','warning'].includes(message.type())) warnings.push(message.text());
+            });
+            page.on('dialog', async dialog => {
+                prompts.push(dialog.message());
+                await dialog.accept();
+            });
+            const card = page.locator('.rl-card[data-recipe-url="https://example.com/dish0"]');
+            for (const attempt of [1,2]) {
+                await card.locator('[data-menu=actions]').click();
+                const action = button(card, 'Re-apply food rules to this recipe');
+                await action.scrollIntoViewIfNeeded();
+                if (attempt === 1) await shot('teriyaki-library');
+                const old = await card.elementHandle();
+                const [response] = await Promise.all([
+                    page.waitForResponse(r => new URL(r.url()).pathname === '/api/recipes/reapply_food_rules'),
+                    action.click()
+                ]).catch(error => {
+                    console.error({attempt, warnings, prompts, network});
+                    throw error;
+                });
+                assert(response.ok() && (await response.json()).needs_review);
+                await old.waitForElementState('hidden');
+                await card.locator('[data-review]').filter({hasText:'Food Review (1)'}).waitFor();
+            }
+            assert.equal(prompts.length, 1);
+            assert.match(prompts[0], /incomplete ingredients with AI/);
+            console.log(JSON.stringify({errors,warnings,base}));
+            return;
+        }
+        if (scenario === 'teriyaki') {
+            page.setDefaultTimeout(12000);
+            const warnings = [];
+            page.on('console', msg => {
+                if (['error','warning'].includes(msg.type())) warnings.push(msg.text());
+            });
+            const address = base + '/recipe/edit?viewer_user_id=user-a&url=' +
+                encodeURIComponent('https://example.com/dish0') + '#recipe-preview';
+            await page.goto(address);
+            const head = page.locator('.recipe-preview-heading');
+            const group = page.locator('.recipe-preview-choice-group');
+            const sauce = group.locator('li[data-preview-component]').filter({hasText:/Teriyaki sauce/i});
+            const ai = bar.locator('.ingredient-ai-review');
+            const show = async () => {
+                await page.mouse.move(1,1);
+                await shield.evaluate(el => {
+                    el.closest('.recipe-preview-section-heading').scrollIntoView({block:'start'});
+                    document.querySelector('#appContent').scrollTop -= document.querySelector('.recipe-preview-heading').offsetHeight+12;
+                });
+            };
+            await shield.click();
+            await status('review',1,true);
+            assert.equal(page.url(),address);
+            assert(await page.title());
+            await group.locator('details:not([open]) summary').first().click();
+            await ai.locator(':scope > summary').click();
+            page.once('dialog',dialog => dialog.accept());
+            await button(ai,'Enable AI checks').click();
+            await ai.getByText(/teriyaki sauce · AI assessed/i).waitFor();
+            await status('review',1,true);
+            assert.match(await bar.innerText(),/Cooking liquid → Fish broth → Teriyaki sauce/);
+            assert.match(await bar.innerText(),/AI assessment · Recipes vary/);
+            assert.match(await bar.innerText(),/Soy Sauce.*Wheat.*Gluten/i);
+            assert.equal(await sauce.getAttribute('data-food-status'),'review');
+            await ai.locator(':scope > summary').click();
+            await show();
+            await shot('teriyaki-review');
+            await button(head,'Quick Edit').click();
+            await page.locator('.is-quick-editing .food-review-toggle[data-status=review]').waitFor();
+            if (!await sauce.isVisible()) await group.locator('summary').first().click();
+            await group.locator('[value=water]').check();
+            await status('alternative',1,true);
+            await show();
+            await shot('teriyaki-water');
+            await group.locator('[value=broth]').check();
+            await status('review',1,true);
+            page.once('dialog',dialog => dialog.accept());
+            await sauce.getByRole('button',{name:/Delete .*ingredient/i}).click();
+            await status('clear',0,true);
+            await button(head,'Undo').click();
+            await status('review',1,true);
+            await button(head,'Redo').click();
+            await status('clear',0,true);
+            await button(head,'Undo').click();
+            await status('review',1,true);
+            await button(bar,'Recheck Food Rules').click();
+            await bar.locator('[role=status]').filter({hasText:'Checked'}).waitFor();
+            await page.evaluate(() => window.aiPantryTheme.setPreference('light'));
+            await page.setViewportSize({width:390,height:844});
+            await show();
+            assert(await bar.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+            await page.getByText(/^Undone.*Cooking liquid/).first().waitFor({state:'hidden'});
+            await shot('teriyaki-mobile');
+            console.log(JSON.stringify({errors,warnings,base}));
+            return;
+        }
         if (scenario === 'wheat') {
             const warnings = [];
             page.on('console', msg => {

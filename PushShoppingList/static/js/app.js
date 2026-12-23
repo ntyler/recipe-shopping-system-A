@@ -13063,6 +13063,7 @@ async function reapplyFoodRulesForCookbook(button, event = null) {
             ? `${recipeCount} recipe${recipeCount === 1 ? "" : "s"}`
             : "recipes";
         setCookbookStatus(`Re-applying food rules to ${recipeCountText} in ${cookbookName}...`);
+        await window.ingredientAssessments.beforeApply({scope:'cookbook',id:cookbookId});
         const data = await submitJsonApi(`/api/cookbooks/${encodeURIComponent(cookbookId)}/reapply_food_rules`);
         await refreshStoreMarkup({ cacheBust: true });
         const message = data.summary_message || `Food rules reapplied to ${cookbookName}.`;
@@ -13103,6 +13104,7 @@ async function reapplyFoodRulesForCookbookRecipe(button, event = null) {
             button.textContent = "Re-applying...";
         }
         setCookbookStatus("Re-applying food rules to recipe...");
+        await window.ingredientAssessments.beforeApply({scope:'single',urls:[recipeUrl]});
         const data = await submitJsonApi("/api/recipes/reapply_food_rules", { recipe_url: recipeUrl });
         await refreshStoreMarkup({ cacheBust: true });
         const message = recipeFoodRulesSummary(data);
@@ -13141,6 +13143,7 @@ async function reapplyFoodRulesForCurrentRecipes(button, event = null) {
             button.textContent = "Re-applying...";
         }
         showRecipeQuantityUpdatedMessage("", "", "", "Re-applying food rules to current recipes...");
+        await window.ingredientAssessments.beforeApply({scope:'current'});
         const data = await submitJsonApi("/api/recipes/current/reapply_food_rules");
         await refreshStoreMarkup({ cacheBust: true });
         const message = data.summary_message || "Food rules reapplied to current recipes.";
@@ -60444,6 +60447,9 @@ async function checkEditorFoodReview() {
     editorReviewRequest?.abort();
     if (document.body.classList.contains('recipe-preview-active')) return;
     const controller = editorReviewRequest = new AbortController();
+    const assessments = document.getElementById('recipeEditorAssessments');
+    const expanded = assessments?.querySelector('details')?.open;
+    assessments?.replaceChildren();
     const rows = recipeEditIngredientRows();
     const items = [], locations = [];
     for (const [index,row] of rows.entries()) {
@@ -60467,6 +60473,8 @@ async function checkEditorFoodReview() {
         const data = await response.json();
         if (controller.signal.aborted || document.body.classList.contains('recipe-preview-active')) return;
         if (!response.ok || !data.ok || data.rows?.length !== items.length) throw Error('Could not review ingredients.');
+        if (assessments) window.ingredientAssessments.mount(assessments, data.assessment,
+            {auto:true, signal:controller.signal, expanded});
         const selected = rows.map(() => []);
         const panel = document.getElementById('recipeEditIngredientViewChoices');
         panel?.querySelectorAll('[data-choice-finding]').forEach(el => el.remove());
@@ -60488,12 +60496,6 @@ async function checkEditorFoodReview() {
     } catch (error) {
         if (!controller.signal.aborted) throw error;
     }
-}
-// Fallback for browsers without BroadcastChannel. Publish only a timestamp.
-function notifyFoodRuleChange() {
-    window.dispatchEvent(new Event('pantry-food-rules'));
-    try { localStorage.setItem('pantry-food-rules-version', String(Date.now())); }
-    catch { /* Storage can be disabled. Same-page listeners have already run. */ }
 }
 window.addEventListener('storage', event => {
     if (event.key === 'pantry-food-rules-version') window.dispatchEvent(new Event('pantry-food-rules'));

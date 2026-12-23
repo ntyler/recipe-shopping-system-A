@@ -11573,6 +11573,9 @@ def save_recipe_output_to_path(
     if has_request_context():
         # Rebuild on the next lookup so collision detection remains correct.
         g._recipe_edit_output_index = None
+        if isinstance(recipe_data, dict) and recipe_data.get("ingredients") and not g.get("reapplying_food_rules"):
+            from .ingredient_assessment_jobs import on_import
+            on_import(recipe_data)
     return json_path
 
 

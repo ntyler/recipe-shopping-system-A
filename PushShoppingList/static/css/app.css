@@ -64808,6 +64808,24 @@ body.recipe-edit-standalone-page :is(
     font: inherit;
 }
 .ingredient-composition { font-size: 12px; color: var(--app-text); }
+.ingredient-ai-review, .ingredient-ai-progress {
+    font-size: 12px; line-height: 1.45; color: var(--app-text); overflow-wrap: anywhere;
+    min-width: 0; max-width: 100%;
+}
+.ingredient-ai-review summary { cursor: pointer; font-weight: 600; padding-block: 4px; }
+.ingredient-ai-review > div, .ingredient-ai-review details { padding: 5px 0; }
+.ingredient-ai-review details { border-top: 1px solid var(--app-border, #84929b66); }
+.ingredient-ai-review label { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.ingredient-ai-review input[type=checkbox] { width: auto; min-height: 0; }
+.ingredient-ai-review button, .ingredient-ai-progress button {
+    max-width: 100%; white-space: normal; font-size: inherit; padding: 5px 8px; margin: 4px 5px 4px 0;
+}
+.ingredient-ai-progress:empty { display: none; }
+.ingredient-ai-bulk {
+    position: fixed; bottom: 12vh; inset-inline-start: 50%; transform: translateX(-50%); z-index: 10000;
+    border-radius: 10px; padding: 12px; box-shadow: 0 4px 20px #0003;
+    background: var(--app-surface, Canvas); color: var(--app-text, CanvasText);
+}
 .ingredient-composition summary { cursor: pointer; font-weight: 600; }
 .ingredient-composition fieldset {
     display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0;

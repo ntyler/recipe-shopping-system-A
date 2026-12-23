@@ -4,6 +4,7 @@ from PushShoppingList.services.master_image_preview_service import prepare_maste
 from PushShoppingList.services.master_image_preview_service import resolve_master_image as resolve_ingredient_image
 from PushShoppingList.services import ingredient_deletion_service as ingredient_deletion
 from PushShoppingList.services.ingredient_relationships import read_relationships
+from PushShoppingList.services import storage_service
 
 
 def ingredient_editor_context(record):
@@ -40,6 +41,7 @@ def ingredient_editor_context(record):
         } | {
             "aliases": by_id[record["id"]]["aliases"],
             "food_relationships": relationships,
+            "can_assess": owner == storage_service.active_user_id(),
             "source_label": source_label,
             "usage_count": usage["total"],
             "section_editable": True,

@@ -175,7 +175,7 @@ def evaluate_product(product, rules):
                 else:
                     for name, value in sources:
                         if category in ("avoid", "review"):
-                            hit = relationships.assess(value, candidate, term_matches)
+                            hit = relationships.assess(value, candidate, term_matches, coverage=name.startswith("Ingredient"))
                             if hit and (not evidence or relationships.RANK[hit.state] > relationships.RANK[evidence.state]):
                                 evidence, evidence_source = hit, name
                             if hit and not hit.possible:

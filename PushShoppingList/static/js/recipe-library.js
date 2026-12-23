@@ -62,6 +62,7 @@ window.recipeLibrary = (() => {
         root = section;
         const index = get("[data-library-index]");
         rows = JSON.parse(index.textContent);
+        if (rows.some(row => row.review)) window.ingredientAssessments?.followLibrary();
         index.remove();
         byUrl = new Map();
         for (const [position, row] of rows.entries()) {
@@ -479,6 +480,10 @@ window.recipeLibrary = (() => {
                 for (const item of d.action === "matches" ? matching : visible) selected.add(item.url);
                 return syncSelection();
             case "clear-selection": selected.clear(); return syncSelection();
+            case "review-selection":
+                return window.ingredientAssessments.selected([...selected])
+                    .then(message => showRecipeQuantityUpdatedMessage("", "", "", message))
+                    .catch(error => window.alert(error.message));
             case "details":
                 if (expanded.has(row.url)) expanded.delete(row.url);
                 else expanded.add(row.url);

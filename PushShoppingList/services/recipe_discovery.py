@@ -4,7 +4,7 @@ import os
 import re
 import unicodedata
 
-from . import cookbook_service, food_profiles_service, job_service
+from . import cookbook_service, food_profiles_service, job_service, ingredient_assessments
 from .discovery_matches import RecipeMatches, ingredient_filters_match
 from . import pantry_service, recipe_edit_service, recipe_preview_service, recipe_url_service
 from .file_lock_service import workspace_write_lock
@@ -280,6 +280,8 @@ def run_discovery_job(job_id, payload):
         owned_job(job_id)
         check_allowance()
         result = generate(payload)
+        from .ingredient_assessment_jobs import on_import
+        on_import({"ingredients": [item for idea in result["ideas"] for item in idea["ingredients"]]})
     except DiscoveryError as exc:
         return job_service.fail_job(job_id, str(exc))
     except Exception as exc:
@@ -343,7 +345,8 @@ def local_search(data, cards):
     if data.get("favorites") is True:
         results.sort(key=lambda card: (not card["favorite"], key(card["cuisine"]) not in favorites))
     results.sort(key=matcher.rank)
-    return {"ideas": results, "scope": scope, "library_count": len(cards), **matcher.summary()}
+    return {"ideas": results, "scope": scope, "library_count": len(cards),
+            "assessment_jobs": ingredient_assessments.pending_jobs(), **matcher.summary()}
 
 
 def project(job):
@@ -366,7 +369,7 @@ def project(job):
         results.append(card)
     results.sort(key=matcher.rank)
     return {"ideas": results, "has_batch": bool(job["result_payload"]["ideas"]),
-            "scope": scope, **matcher.summary()}
+            "scope": scope, "assessment_jobs": ingredient_assessments.pending_jobs(), **matcher.summary()}
 
 
 def shop_missing(ingredients):

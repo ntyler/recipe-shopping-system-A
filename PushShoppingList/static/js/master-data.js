@@ -1501,6 +1501,27 @@ window.masterEditor.mount(function () {
             row.ingredientOriginal = {name: record.name, normalized_name: record.normalized_name, store_section: record.store_section, aliases: record.aliases.slice().sort(), image_url: record.image_url};
             row.ingredientOriginal.food_relationships = record.food_relationships || [];
             fillIngredientEditor(dirty ? {...draft, food_relationships:record.food_relationships} : row.ingredientOriginal);
+            const assessment = ingredientEditorControl('assessment');
+            assessment.replaceChildren();
+            const relationships = assessment.closest('details');
+            relationships.ontoggle = null;
+            if (record.can_assess) {
+                const load = async () => {
+                    try {
+                        const result = await window.ingredientAssessments.request({action:'inspect',names:[record.name]});
+                        if (requestToken !== ingredientEditorToken || row !== ingredientEditingRow) return;
+                        const expanded = assessment.querySelector('details')?.open;
+                        assessment.replaceChildren();
+                        window.ingredientAssessments.mount(assessment,result.assessment,{reload:load,expanded});
+                    } catch {
+                        if (row === ingredientEditingRow) assessment.textContent = 'AI assessments unavailable.';
+                    }
+                };
+                relationships.ontoggle = () => {
+                    if (relationships.open && !assessment.childElementCount) load();
+                };
+                if (relationships.open) load();
+            }
             ingredientEditorControl('alias-input').value = pendingAlias; ingredientImageChange = imageChange;
             ingredientStatus('', false, row);
         } catch (error) {
@@ -1625,11 +1646,19 @@ window.masterEditor.mount(function () {
             } else {
                 image.type = 'button'; image.className = 'master-data-no-image'; image.dataset.masterImageEmpty = ''; image.textContent = 'No image';
             }
+            // The table is about to be replaced. Don't offer an actionable
+            // image trigger while editIngredientRow still rejects mutations.
+            if (image.tagName === 'BUTTON') image.disabled = true;
+            image.setAttribute('aria-disabled','true');
             oldImage.replaceWith(image); decorateMasterDataLightboxImages(row);
             ingredientEditorErrors = {}; fillIngredientEditor(row.ingredientOriginal);
             closeIngredientAliases({restoreFocus: false}); ingredientEditingRow = null; ingredientEditorContext = null;
             ingredientOrderOriginal = null; ingredientOrderChange = null;
-            await refreshMasterDataRecordResults();
+            try { await refreshMasterDataRecordResults(); }
+            finally {
+                image.removeAttribute('aria-disabled');
+                if (image.tagName === 'BUTTON') image.disabled = false;
+            }
             ingredientStatus(`${record.name} saved.`);
         } catch (error) {
             if (saved) ingredientRows().forEach(item => { item.dataset.orderEnabled = 'false'; });

@@ -3,6 +3,7 @@ import re
 
 from . import food_profiles_service, ingredient_option_service, ingredient_relationships, product_food_checks
 from .personal_profiles import Household, EVERYONE
+from . import ingredient_assessments
 
 
 def profile_context():
@@ -134,7 +135,8 @@ def summary(recipe, rules, *, include_alternatives=False):
 
 def preview(groups):
     household, rules, label = profile_context()
-    return dict(scope=label, has_active_rules=any(rules.values()), groups=[
+    assessment = ingredient_assessments.report(groups, rules)
+    return dict(scope=label, has_active_rules=any(rules.values()), assessment=assessment, groups=[
         {option["id"]: [_component(item, group, option, rules, household)
                         for item in option["items"]]
          for option in group["options"]} for group in groups])
@@ -152,7 +154,8 @@ def ai_names(name):
 
 def check_components(items):
     household, rules, scope = profile_context()
-    return dict(scope=scope, rows=[inspect_item(item, rules, household, structured=True) for item in items])
+    return dict(scope=scope, assessment=ingredient_assessments.report(items, rules),
+                rows=[inspect_item(item, rules, household, structured=True) for item in items])
 
 
 def review_choices(choice, item, rules, household):

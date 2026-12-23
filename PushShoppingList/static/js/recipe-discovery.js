@@ -89,6 +89,7 @@ function initRecipeDiscovery(dialog) {
         const data = await response.json().catch(() => null);
         if (data?.error) throw new Error(data.error);
         if (!response.ok || !data) throw new Error("Discovery unavailable. Please try again.");
+        if (data.assessment_jobs?.length) window.ingredientAssessments?.follow(data.assessment_jobs);
         return data;
     }
 
