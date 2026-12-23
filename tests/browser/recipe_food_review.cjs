@@ -29,7 +29,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         await page.locator('[data-quick="review"]').click();
         assert.equal(await page.locator('.rl-card').count(),1);
         await page.locator('.rl-card [data-review]').click();
-        await bar.getByText(scenario === 'legacy' ? 'Food Review (1)' : 'Food Review (2)').waitFor();
+        await bar.getByText(['legacy','last-flag'].includes(scenario) ? 'Food Review (1)' : 'Food Review (2)').waitFor();
         assert.equal(await page.locator('.food-review-icon:focus').count(),1);
         if (scenario) {
             const warning = page.locator('[data-food-status=review] .food-review-icon');
@@ -41,6 +41,26 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await button(panel,'Split into ingredient choices').waitFor();
                 assert.equal(await panel.locator('[name=choices]:visible').count(),0);
             };
+            if (scenario === 'last-flag') {
+                await button(bar,'Flagged only').click();
+                await open();
+                await button(panel,'Split into ingredient choices').click();
+                await button(choices,'Apply choices').click();
+                await bar.getByText('No remaining food review flags').waitFor();
+                await group.locator('details[open]').waitFor();
+                assert.equal(await group.locator('.recipe-preview-choice-option:visible').count(),2);
+                const selected = group.locator('[data-selected=true]');
+                assert.equal(await selected.locator('.recipe-preview-amount').innerText(), '2 cups');
+                assert.match(await selected.locator('.recipe-task-text').innerText(), /fish broth/);
+                assert.equal(await button(bar,'Flagged only').getAttribute('aria-pressed'),'true');
+                await button(bar,'Flagged only').click();
+                await shot('expanded-broth');
+                await button(head,'Undo').click();
+                await warning.waitFor();
+                assert.equal(await group.count(),0);
+                console.log(JSON.stringify({errors}));
+                return;
+            }
             if (scenario === 'legacy') {
                 const title = group.locator('.recipe-preview-choice-title');
                 const label = choices.locator('[data-choice-label]');
@@ -81,6 +101,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 assert.equal(await choices.locator('[data-choice-default]').last().isChecked(),true);
                 assert.equal(await choices.locator('[data-choice-field=unit]').last().inputValue(),'teaspoon');
                 await button(choices,'Cancel').click();
+                await button(bar,'Flagged only').click();
                 await page.setViewportSize({width:390,height:844});
                 await open();
                 await button(panel,'Split into ingredient choices').click();
@@ -113,15 +134,31 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await button(choices,'Apply choices').click();
                 await group.waitFor();
                 await bar.getByText('Food Review (1)').waitFor();
-                assert.match(await group.innerText(),/water/i);
-                await page.setViewportSize({width:1440,height:900});
-                await button(head,'Undo').click();
+                const toast = page.locator('#recipeQuantityUpdateOverlay.is-history.visible');
+                const expanded = group.locator('details[open]');
+                await expanded.waitFor();
+                assert.equal(await expanded.locator('.recipe-preview-choice-option:visible').count(),2);
+                assert.equal(await expanded.locator('summary:focus').count(),1);
+                assert.match(await expanded.locator('[data-selected=true]').innerText(),/water/);
+                assert.equal(await button(bar,'Flagged only').getAttribute('aria-pressed'),'true');
+                assert.equal(await toast.count(),1);
+                assert.match(await toast.innerText(),/Created 2 ingredient choices\. water selected as default\./i);
+                assert(await group.evaluate(el => el.getBoundingClientRect().top >=
+                    document.querySelector('.recipe-preview-heading').getBoundingClientRect().bottom - 1));
+                assert(await group.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+                await shot('expanded-mobile');
+                await button(toast,'Undo').click();
                 await warning.waitFor();
                 assert.equal(await group.count(),0);
+                await page.setViewportSize({width:1440,height:900});
                 await button(head,'Redo').click();
-                await group.waitFor();
+                await expanded.waitFor();
+                assert.equal(await button(bar,'Flagged only').getAttribute('aria-pressed'),'true');
+                await button(bar,'Flagged only').click();
                 assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'2 cups fish broth or water');
-                await shot('group');
+                await shot('expanded-desktop');
+                await expanded.locator('summary').press('Enter');
+                assert.equal(await expanded.count(),0);
                 await button(group,'Edit ingredient').click();
                 assert.equal(await label.inputValue(),'2 cups fish broth or water');
                 await label.fill('Soup base for 2');
@@ -147,6 +184,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await group.waitFor();
                 assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'2 cups fish broth or water');
                 assert.equal(await group.locator('.recipe-preview-choice-count').innerText(),'2 options');
+                assert.equal(await group.locator('details[open]').count(),0);
                 await button(head,'Back to Editor').click();
                 await page.locator('[data-recipe-edit-tab=ingredients]').click();
                 await page.evaluate(() => setRecipeEditIngredientView('choices',{persist:false}));

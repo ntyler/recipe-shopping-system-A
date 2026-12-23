@@ -534,7 +534,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
     state.abort = new AbortController();
     const requestId = ++state.requestId;
     const card = state.page.querySelector('.recipe-preview-card');
-    let restoreReading;
+    let restoreReading, revealChoice;
     card.toggleAttribute('data-nutrition-update', updateNutrition);
     card.setAttribute('aria-busy', 'true');
     globalThis.recipeEditHistory?.update();
@@ -572,7 +572,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         state.projectionReady = true;
         const nutritionFocus = document.activeElement?.dataset.previewNutritionMode;
         const choiceFocus = document.activeElement?.matches('[data-preview-choice-option]') ? {requirement: document.activeElement.dataset.previewRequirement, option: document.activeElement.value} : null;
-        renderIntegratedRecipePreview(state);
+        revealChoice = renderIntegratedRecipePreview(state);
         if (nutritionFocus) state.page.querySelector(`[data-preview-nutrition-mode="${nutritionFocus}"]`)?.focus({preventScroll: true});
         if (choiceFocus) [...state.page.querySelectorAll('[data-preview-choice-option]')].find(node => node.dataset.previewRequirement === choiceFocus.requirement && node.value === choiceFocus.option)?.focus({preventScroll: true});
         recipePreviewStatus(statusMessage);
@@ -594,6 +594,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
             globalThis.recipeEditHistory?.update();
             card.removeAttribute('data-nutrition-update');
             restoreReading?.();
+            revealChoice?.();
         }
     }
 }
@@ -631,16 +632,23 @@ function applyNutritionGroups(summary, rows) {
     summary.groups = [...groups].filter(([,items]) => items.length).map(([label,rows]) => ({label,rows}));
 }
 
+// A newly created group needs Detailed view, but the user's saved Combined
+// preference still applies to exports and after leaving Quick Edit.
+function recipePreviewCombined(state) {
+    return state.options.combine_ingredients && !state.quick?.detailedForChoice;
+}
+
 function renderIntegratedRecipePreview(state) {
     const r = state.model;
     const notesOpen = state.page.querySelector('[data-preview-notes]')?.open;
     // Browser Save as PDF uses the document title as its suggested filename.
     document.title = `${r.title.replace(/[<>:"/\\|?*]/g, '') || 'Recipe'} - AI Pantry`;
     rememberRecipePreviewChoices(state);
+    const revealChoice = state.quick?.prepareChoiceReveal();
     const favorite = document.getElementById('recipeEditFavoriteButton')?.getAttribute('aria-pressed') === 'true';
     state.page.querySelector('.recipe-preview-card').innerHTML = recipePreviewCardHtml(r, {
         url: state.url, notesOpen, expandedChoices: state.expandedChoices, favorite, rating: currentRecipeRating(),
-        combined: state.options.combine_ingredients,
+        combined: recipePreviewCombined(state),
         recipeNotes: state.draft.recipe_notes, notesBusy: state.notesBusy, editing: Boolean(state.quick),
     });
     const input = state.page.querySelector('#recipePreviewServings');
@@ -661,6 +669,7 @@ function renderIntegratedRecipePreview(state) {
     syncRecipePreviewOptions();
     state.quick?.decorate();
     bindRecipePreviewChecklist(state.page, state);
+    return revealChoice;
 }
 
 function bindRecipePreviewChecklist(page, state) {
@@ -685,7 +694,7 @@ function rememberRecipePreviewChoices(state) {
 
 function syncRecipePreviewIngredientView(state) {
     if (!state.projectionReady || !state.model?.combined_ingredients) return;
-    const combined = state.options.combine_ingredients;
+    const combined = recipePreviewCombined(state);
     const section = state.page.querySelector('.recipe-preview-ingredients');
     const toggle = section?.querySelector('[data-ingredient-view="combined"]');
     if (!toggle || toggle.getAttribute('aria-pressed') === String(combined)) return;
@@ -1111,9 +1120,12 @@ async function handleRecipePreviewClick(event) {
     if (!state || !button) return;
     if (button.dataset.ingredientView && state.projectionReady) {
         const combined = button.dataset.ingredientView === 'combined';
-        if (combined === state.options.combine_ingredients) return;
+        if (combined === recipePreviewCombined(state)) return;
+        if (state.quick) delete state.quick.detailedForChoice;
+        const changed = combined !== state.options.combine_ingredients;
         state.options.combine_ingredients = combined;
         syncRecipePreviewIngredientView(state);
+        if (!changed) return;
         if (state.pdfPreferences) state.pdfPreferences.change('combine_ingredients');
         else saveRecipePreviewPreferences(state.options);
         return;

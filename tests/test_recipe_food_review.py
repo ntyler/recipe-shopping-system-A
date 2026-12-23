@@ -127,10 +127,16 @@ def test_review_ai_is_opt_in_and_receives_no_private_context(reviewed, monkeypat
     assert fallback["message"] and fallback["alternatives"] and len(calls) == 1
 
 
-@pytest.mark.parametrize("scenario", ["keep", "split", "legacy"])
+@pytest.mark.parametrize("scenario", ["keep", "split", "legacy", "last-flag"])
 def test_choice_decision_browser(rules_app, reviewed, monkeypatch, scenario):
     from PushShoppingList.services.ingredient_option_service import ingredient_requirements
     monkeypatch.setattr(review, "ai_names", lambda name: ["lemon juice", "citric acid"])
+    if scenario == "last-flag":
+        with rules_app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            recipe = edit.load_recipe_output(URL)
+            recipe["ingredients"].pop()  # Leave the choice as the only review issue.
+            edit.save_recipe_output(URL, recipe)
     if scenario == "legacy":
         with rules_app.test_request_context("/"):
             session["user_id"] = "user-a"
@@ -157,6 +163,9 @@ def test_choice_decision_browser(rules_app, reviewed, monkeypatch, scenario):
         item = saved["ingredients"][1]
         assert item["original_text"] == "2 cups fish broth OR water"
         assert review.summary(saved, review.profile_context()[1])["count"] == 1
+        if scenario == "last-flag":
+            assert item["ingredient"] == "fish broth OR water"  # Apply only changes the draft.
+            return
         if scenario == "keep":
             assert item["ingredient"] == "fish broth OR water"
             assert item["food_review"]["status"] == "reviewed"

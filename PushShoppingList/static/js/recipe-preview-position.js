@@ -105,3 +105,25 @@ export function captureReadingPosition(page) {
         lastRestored.set(page, {node:target.node, scroll:panel.scrollTop});
     };
 }
+
+// Run after normal reading-position restoration so the two adjustments never
+// fight. An oversized group should start below the sticky Quick Edit toolbar.
+export function revealRecipeChoice(page, requirementId) {
+    const details = page.querySelector(`details[data-preview-choice="${CSS.escape(requirementId)}"]`);
+    const panel = page.closest('#appContent');
+    if (!details || !panel) return;
+    const group = details.closest('.recipe-preview-choice-group');
+    group.classList.add('choice-created');
+    group.addEventListener('animationend', () => group.classList.remove('choice-created'), {once:true});
+    if (document.activeElement === document.body) details.querySelector('summary').focus({preventScroll:true});
+
+    const bounds = group.getBoundingClientRect();
+    const top = page.querySelector('.recipe-preview-heading').getBoundingClientRect().bottom + 6;
+    let bottom = Math.min(panel.getBoundingClientRect().bottom, window.innerHeight) - 6;
+    const notice = document.querySelector('#recipeQuantityUpdateOverlay.visible')?.getBoundingClientRect();
+    if (notice && notice.left < bounds.right && notice.right > bounds.left && notice.top > top) {
+        bottom = Math.min(bottom, notice.top - 6);
+    }
+    if (bounds.top < top || bounds.height > bottom - top) panel.scrollTop += bounds.top - top;
+    else if (bounds.bottom > bottom) panel.scrollTop += bounds.bottom - bottom;
+}

@@ -3073,15 +3073,25 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         assert.equal(await snapshot(),draft);
         await render('Done',dialog);
         assert.equal(saves,0);
-        assert(Math.abs((await scroll()) - before) <= 1);
         assert.match(await list.locator('summary').innerText(),/Cornmeal blend.*2 bundles/s);
-        assert.match(await selected.innerText(),/yellow cornmeal.*honey.*Optional.*warmed/s);
-        assert.doesNotMatch(await selected.innerText(),/white cornmeal/);
-        await list.locator('summary').click();
+        assert.equal(await list.locator('details[open] .recipe-preview-choice-option:visible').count(),2);
+        assert.match(await page.locator('#recipeQuantityUpdateOverlay').innerText(),
+            /Created 2 ingredient bundles\. Sweetened selected as default\./);
+        const active = list.locator('[data-selected=true]');
+        assert.match(await active.innerText(),/yellow cornmeal.*honey.*Optional.*warmed/s);
+        assert.doesNotMatch(await active.innerText(),/white cornmeal/);
+        const visible = await list.evaluate(el => {
+            const bounds = el.getBoundingClientRect();
+            const top = document.querySelector('.recipe-preview-heading').getBoundingClientRect().bottom;
+            return {top:bounds.top, bottom:bounds.bottom, edge:top, height:innerHeight};
+        });
+        assert(visible.top >= visible.edge - 1 && visible.bottom <= visible.height + 1);
+        assert((await scroll()) >= before - 1);
         const response = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
         await list.locator('[data-preview-choice-option]').first().check();
         assert((await response).ok());
         await ready();
+        assert.equal(await list.locator('details[open]').count(),1);
         await list.locator('summary').click();
         assert.match(await selected.innerText(),/1\/2\s*cup\s*white cornmeal/);
         await click('Save Changes');
@@ -3110,6 +3120,46 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
     assert choice['options'][1]['items'][1]['optional']
     assert choice['options'][1]['items'][1]['preparation'] == 'warmed'
     assert saved['description'] == 'Earlier editor draft'
+
+
+def test_quick_new_choice_reveals_details_without_changing_combined_preference(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(8000);
+        const groups = preview.locator('details[data-preview-choice]');
+        const combined = preview.locator('[data-ingredient-view=combined]');
+        const preference = () => page.evaluate(() => integratedRecipePreview.options.combine_ingredients);
+        const expanded = () => groups.evaluateAll(items => items.map(el => el.open));
+        await groups.first().locator('summary').click();
+        assert.deepEqual(await expanded(), [true,false]);
+        await click('Combined');
+        await click('Add choice group');
+        await dialog.locator('[data-choice-label]').fill('Soup base');
+        await click('Add option',dialog);
+        const field = dialog.locator('[data-choice-field=ingredient]');
+        await field.nth(0).fill('fish broth');
+        await field.nth(1).fill('water');
+        await field.nth(2).fill('vegetable broth');
+        await render('Done',dialog);
+        assert.equal(await preference(), true);
+        assert.equal(await combined.getAttribute('aria-pressed'), 'false');
+        assert.deepEqual(await expanded(), [true,false,true]);
+        assert.equal(await groups.last().locator('.recipe-preview-choice-option:visible').count(), 3);
+        assert.match(await page.locator('#recipeQuantityUpdateOverlay').innerText(),
+            /Created 3 ingredient choices\. Fish broth selected as default/);
+        await render('Undo');
+        assert.equal(await combined.getAttribute('aria-pressed'), 'true');
+        assert.equal(await snapshot(), draft);
+        await render('Redo');
+        assert.deepEqual(await expanded(), [true,false,true]);
+        await groups.last().locator('summary').click();
+        await click('Edit ingredient', groups.last().locator('..'));
+        await render('Done',dialog);
+        assert.deepEqual(await expanded(), [true,false,false]);
+        await click('Combined');
+        assert.equal(await combined.getAttribute('aria-pressed'), 'true');
+        assert.equal(await preference(), true);
+        assert.equal(saves,0);
+    """)
 
 
 def test_quick_add_choice_group_cancel_preserves_draft_and_phone_position(monkeypatch, tmp_path):

@@ -6,7 +6,7 @@ import {choiceDialog} from './recipe-preview-choices.js';
 import {action, setInput, dialog, input, area, select, suggestions} from './recipe-preview-edit-controls.js';
 import {setupNutritionEditing} from './recipe-preview-nutrition.js';
 import {assignment, editAssignment} from './recipe-preview-cookbook.js';
-import {captureReadingPosition, quickRowSources} from './recipe-preview-position.js';
+import {captureReadingPosition, quickRowSources, revealRecipeChoice} from './recipe-preview-position.js';
 import {createStepEditor} from './recipe-preview-step-editor.js';
 
 /* Quick Edit is an alternate view of the mounted recipe form. Only the
@@ -247,13 +247,22 @@ function editChoices(original, refresh, newChoice, split) {
                 {deferChoiceInitialization:true});
         if (split) integratedRecipePreview.quick.images.delete(row);
         writeRecipeChoiceGroups(row, groups, defaultId);
-        await refresh(split ? 'Split into ingredient choices' : undefined);
+        if (split || !original || newChoice) {
+            const selected = groups.find(group => group.id === defaultId);
+            const name = selected.values[0].alternative_label || selected.values.map(item => item.ingredient).join(' + ');
+            const displayName = name.charAt(0).toUpperCase() + name.slice(1);
+            const kind = recipeChoiceKind(groups) === 'bundle' ? 'bundles' : 'choices';
+            await refresh(split ? 'Split into ingredient choices' : 'Add ingredient choices', {
+                optionId: defaultId,
+                message: `Created ${groups.length} ingredient ${kind}. ${displayName} selected as default.`,
+            });
+            return;
+        }
+        await refresh();
         if (document.activeElement === document.body) {
             const page = byId('recipePreviewPage');
-            const target = original
-                ? page.querySelector(`[data-quick-index="${index}"] .quick-bundle-link:not(details:not([open]) *),
-                    [data-quick-kind="ingredient"][data-quick-index="${index}"] > .quick-row-tools button`)
-                : page.querySelector('[data-add-choice]');
+            const target = page.querySelector(`[data-quick-index="${index}"] .quick-bundle-link:not(details:not([open]) *),
+                [data-quick-kind="ingredient"][data-quick-index="${index}"] > .quick-row-tools button`);
             target?.focus({preventScroll:true});
         }
     }, split, integratedRecipePreview.url);
@@ -537,7 +546,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         }
     }
 
-    function sync(label) {
+    function sync(label, createdChoice) {
         // A newly authored instruction can no longer use a preview signed for the previous text.
         for (const [row, change] of images) {
             if (change.instruction && change.instruction !== textField(row).value.trim()) {
@@ -549,13 +558,39 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         state.selections = undefined;
         page.querySelector('[data-preview-breadcrumb]').textContent = state.draft.display_name || 'Recipe';
         updateRecipeEditorDirtyState(form);
-        if (state.quick) globalThis.recipeEditHistory?.record(typeof label === 'string' ? label : undefined);
+        if (state.quick) globalThis.recipeEditHistory?.record(typeof label === 'string' ? label : undefined, undefined, createdChoice);
     }
-    function refresh(label) {
+    let pendingChoice;
+    function refresh(label, createdChoice) {
         if (state.quick && !saving) {
-            sync(label);
+            if (createdChoice) pendingChoice = createdChoice;
+            sync(label, createdChoice);
             return refreshIntegratedRecipePreview();
         }
+    }
+    // The server assigns the requirement ID for new and legacy rows. Resolve it
+    // from the newly authored option ID only once, on the winning preview request.
+    function prepareChoiceReveal() {
+        const created = pendingChoice;
+        pendingChoice = null;
+        const groups = state.model.ingredient_groups;
+        if (!created) {
+            if (state.quick.detailedForChoice && !groups.some(group =>
+                group.is_choice && group.requirement_id === state.quick.detailedForChoice)) {
+                delete state.quick.detailedForChoice;
+            }
+            return;
+        }
+        const group = groups.find(group => group.is_choice && group.options.some(option => option.id === created.optionId));
+        if (!group) return;
+        const id = group.requirement_id;
+        (state.expandedChoices ??= new Set()).add(id);
+        if (state.options.combine_ingredients && !state.quick.detailedForChoice) state.quick.detailedForChoice = id;
+        foodReview.reveal(id);
+        return () => {
+            globalThis.recipeEditHistory?.confirmChoice(created);
+            revealRecipeChoice(page, id);
+        };
     }
     const nutrition = setupNutritionEditing(state, {sync, refresh, cancel, save, signal});
     function appendEquipment(item) {
@@ -722,7 +757,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         const {ingredients, ingredient_groups: groups} = state.model;
         const indexById = new Map(groups.map((group, i) => [group.requirement_id, i]));
         const editors = new Map();
-        const combined = state.options.combine_ingredients && Boolean(state.model.combined_ingredients);
+        const combined = recipePreviewCombined(state) && Boolean(state.model.combined_ingredients);
 
         // The flat projection can have several items per requirement. Resolve each
         // contributor through its requirement and selected option, never its visual position.
@@ -924,7 +959,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         notes.after(reflection);
         decorateRows('reflection',reflection,':scope > div');
     }
-    state.quick = {foodReview, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
+    state.quick = {foodReview, prepareChoiceReveal, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
         hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
     globalThis.recipeEditHistory?.begin({
         refresh,

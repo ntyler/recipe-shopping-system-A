@@ -23,6 +23,7 @@ function explanation(issue) {
 
 export function createFoodReview(state, signal) {
     const contexts = new WeakMap();
+    let revealedId;
     let reviewing = !!state.openFoodReview, focusFirst = reviewing, only = false, current = 0;
     delete state.openFoodReview;
 
@@ -84,7 +85,7 @@ export function createFoodReview(state, signal) {
             if (selected) {
                 const position = flags.push({line,icon,row}) - 1;
                 icon.onfocus = () => { current = position; };
-                if (focusFirst || only) {
+                if (focusFirst) {
                     const details = line.closest('details');
                     if (details) details.open = true;
                 }
@@ -101,12 +102,20 @@ export function createFoodReview(state, signal) {
         bar.append(summary, node('span', data.scope + (flags.length
             ? ' · ' + conflict + (conflict === 1 ? ' conflict' : ' conflicts') + ' · ' + (flags.length-conflict) + ' to check' : '')));
         ul.before(bar);
-        if (!flags.length) { only = false; return; }
-        const filter = button('Flagged only', () => { only = !only; applyFilter(); });
+        const revealed = revealedId && ul.querySelector(`details[data-preview-choice="${CSS.escape(revealedId)}"]`);
+        if (!flags.length && !revealed) { only = false; return; }
+        const filter = button('Flagged only', () => {
+            revealedId = null;
+            only = !only;
+            applyFilter();
+            if (!flags.length) filter.remove();
+        });
         function applyFilter() {
             filter.setAttribute('aria-pressed', String(only));
             for (const li of ul.children) {
-                li.classList.toggle('food-review-hidden', only && !flags.some(flag => li.contains(flag.line)));
+                // Keep a resolved split visible for inspection without counting it as a flag.
+                const showChoice = revealedId && li.contains(revealed);
+                li.classList.toggle('food-review-hidden', only && !showChoice && !flags.some(flag => li.contains(flag.line)));
             }
         }
         function jump(index) {
@@ -130,7 +139,7 @@ export function createFoodReview(state, signal) {
             });
         }
     }
-    return {decorate, context:source => contexts.get(source)};
+    return {decorate, reveal(id) { revealedId = only ? id : null; }, context:source => contexts.get(source)};
 }
 
 function showChecks(container, row, scope, onReturn) {

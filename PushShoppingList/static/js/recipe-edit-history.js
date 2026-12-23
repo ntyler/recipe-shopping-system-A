@@ -227,6 +227,7 @@ globalThis.recipeEditHistory = (() => {
         });
     }
     function feedback(entry,undo = false) {
+        if (entry.createdChoice && !undo) return entry.createdChoice.message;
         if (entry.action?.kind === 'shopping') return undo ? 'Shopping list change undone.' : 'Shopping list change restored.';
         const [action,item] = entry.label.split(' — ');
         if (item && action.startsWith('Delete ')) return (undo ? 'Restored ' : 'Deleted ') + item;
@@ -289,7 +290,7 @@ globalThis.recipeEditHistory = (() => {
         lastSnapshot = recipeEditorCurrentSaveSnapshot(form);
         updateRecipeEditorDirtyState(form);
     }
-    function record(explicit, snapshot = recipeEditorCurrentSaveSnapshot(form)) {
+    function record(explicit, snapshot = recipeEditorCurrentSaveSnapshot(form), createdChoice) {
         clearTimeout(timer);
         timer = null;
         if (!history || restoring || form.dataset.saving === 'true') return;
@@ -301,9 +302,15 @@ globalThis.recipeEditHistory = (() => {
         if (entry === undefined) return;
         dismiss();
         update();
-        if (entry && /^(Add |Delete |Regenerate |Auto-Fill |Infer |Apply AI )/.test(entry.label)) {
+        if (entry && createdChoice) entry.createdChoice = createdChoice;
+        else if (entry && /^(Add |Delete |Regenerate |Auto-Fill |Infer |Apply AI )/.test(entry.label)) {
             notify('undo',entry,feedback(entry));
         }
+    }
+    function confirmChoice(created) {
+        // Redo already announces the restored entry after renderDraft succeeds.
+        const entry = history?.next('undo');
+        if (!restoring && entry?.createdChoice === created) notify('undo', entry, feedback(entry));
     }
     function observe(snapshot) {
         if (!history || restoring || preview() || form.dataset.saving === 'true') return;
@@ -361,9 +368,9 @@ globalThis.recipeEditHistory = (() => {
         if (history) session?.transferActions(history);
         update();
     }
-    async function renderDraft(view,session) {
+    async function renderDraft(view,session,createdChoice) {
         if (!view) return;
-        if (session) await session.refresh();
+        if (session) await session.refresh(undefined,createdChoice);
         else {
             view.draft = recipePreviewDraft();
             view.selections = undefined;
@@ -395,7 +402,7 @@ globalThis.recipeEditHistory = (() => {
                 const patch = history.move(direction);
                 recipeHistoryDraft.restore(patch,history.current,quick);
                 lastSnapshot = recipeEditorCurrentSaveSnapshot(form);
-                await renderDraft(view,session);
+                await renderDraft(view,session,direction === 'redo' ? entry.createdChoice : undefined);
             }
             if (view !== preview() || session !== quick) return;
             if (!view || (!quick && !view.captureReading)) content.scrollTop = scroll;
@@ -436,6 +443,6 @@ globalThis.recipeEditHistory = (() => {
         event.preventDefault();
         move(key === 'y' || event.shiftKey ? 'redo' : 'undo');
     });
-    return {attach,openPreview,begin,end,reset,observe,record,recordAction,update,flush,savedRating,acceptRating,
+    return {attach,openPreview,begin,end,reset,observe,record,recordAction,confirmChoice,update,flush,savedRating,acceptRating,
         get busy() {return restoring;}};
 })();
