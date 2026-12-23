@@ -182,7 +182,7 @@
             sheet.close();
             const legacy = lazySectionElement("cookbooks");
             if (legacy) legacy.dataset.lazyLoaded = "";
-            window.mobileRecipeBrowser?.invalidate();
+            window.recipeLibrary?.invalidate();
             if (url === "/api/cookbooks") {
                 search.value = "";
                 safeStorageRemove(sessionStorage, scope + "query");

@@ -1,6 +1,6 @@
-:is(#mobileRecipes, #mobileBookRecipes)[hidden],
-:is(#mobileRecipes, #mobileBookRecipes) [hidden],
-:is(#mobileRecipeSheet, #mobileBookSheet):not([open]) {
+#mobileBookRecipes[hidden],
+#mobileBookRecipes [hidden],
+#mobileBookSheet:not([open]) {
     display: none !important;
 }
 
@@ -9,15 +9,6 @@
 }
 
 @media (max-width: 1099px) {
-    #mobileRecipes:not([hidden]) + .app-page-layout > .app-page-main-column {
-        display: none;
-    }
-
-    #recipesPage :is(.app-page-rail-card, .app-recipes-suggestions-banner, .app-recipes-suggestions-banner a) {
-        background: var(--app-surface);
-        border-color: var(--app-border);
-    }
-
     #cookbooksCard .cookbook-menu-recipe-actions {
         grid-template-columns: 44px repeat(3, minmax(0, 1fr));
     }
@@ -37,13 +28,13 @@
         #cookbooksCard .cookbook-menu-recipe-actions .secondary { grid-column: 1 / -1; }
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) {
+    #mobileBookRecipes {
         color: var(--app-text);
         min-width: 0;
         --mr-accent: var(--app-primary-hover);
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) :is(button, .mr-manage),
+    #mobileBookRecipes button,
     #cookbooksCard button.cookbook-mobile-favorite[data-recipe-favorite] {
         display: inline-flex;
         align-items: center;
@@ -67,29 +58,29 @@
         touch-action: manipulation;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) :is(button, a, input, select):focus-visible {
+    #mobileBookRecipes :is(button, a, input, select):focus-visible {
         outline: 2px solid var(--app-focus);
         outline-offset: -2px;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) svg, #cookbooksCard .cookbook-mobile-favorite svg {
+    #mobileBookRecipes svg, #cookbooksCard .cookbook-mobile-favorite svg {
         flex: none;
         width: 19px;
         height: 19px;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-heading,
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-heading h2,
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-toolbar,
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-tabs,
-    :is(#mobileRecipeSheet, #mobileBookSheet) :is(header, footer) {
+    #mobileBookRecipes .mr-heading,
+    #mobileBookRecipes .mr-heading h2,
+    #mobileBookRecipes .mr-toolbar,
+    #mobileBookRecipes .mr-tabs,
+    #mobileBookSheet :is(header, footer) {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-heading h2 {
+    #mobileBookRecipes .mr-heading h2 {
         margin: 0;
         font-size: 25px;
         line-height: 1.2;
@@ -97,7 +88,7 @@
         color: var(--app-text-strong);
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) [data-mr-count] {
+    #mobileBookRecipes [data-mr-count] {
         padding: 4px 8px;
         border-radius: 20px;
         background: var(--app-primary-soft);
@@ -106,14 +97,14 @@
         letter-spacing: normal;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-primary {
+    #mobileBookRecipes .mr-primary {
         background: var(--app-primary);
         border-color: transparent;
         color: var(--app-bg);
         font-weight: 750;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-sticky {
+    #mobileBookRecipes .mr-sticky {
         position: sticky;
         top: -16px;
         z-index: 10;
@@ -121,12 +112,12 @@
         background: var(--app-bg);
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-toolbar > button {
+    #mobileBookRecipes .mr-toolbar > button {
         position: relative;
         padding: 0;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-tabs {
+    #mobileBookRecipes .mr-tabs {
         flex: 1;
         max-width: 260px;
         gap: 0;
@@ -135,7 +126,7 @@
         box-shadow: inset 0 0 0 1px var(--app-border);
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-tabs button {
+    #mobileBookRecipes .mr-tabs button {
         flex: auto;
         padding: 0 6px;
         border-color: transparent;
@@ -143,22 +134,22 @@
         color: var(--app-muted);
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-tabs svg { width: 16px; }
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-tabs [aria-pressed="true"],
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-selected,
-    :is(#mobileRecipes, #mobileBookRecipes) [data-mr-panel]:has([data-mr-badge]:not([hidden])) {
+    #mobileBookRecipes .mr-tabs svg { width: 16px; }
+    #mobileBookRecipes .mr-tabs [aria-pressed="true"],
+    #mobileBookRecipes .mr-selected,
+    #mobileBookRecipes [data-mr-panel]:has([data-mr-badge]:not([hidden])) {
         color: var(--mr-accent);
         background: var(--app-primary-soft);
         border-color: var(--app-primary);
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-wide,
-    :is(#mobileRecipes, #mobileBookRecipes):not(.mr-list) [data-mr-view] svg:last-child,
-    :is(#mobileRecipes, #mobileBookRecipes).mr-list [data-mr-view] svg:first-child {
+    #mobileBookRecipes .mr-wide,
+    #mobileBookRecipes:not(.mr-list) [data-mr-view] svg:last-child,
+    #mobileBookRecipes.mr-list [data-mr-view] svg:first-child {
         display: none;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) [data-mr-badge] {
+    #mobileBookRecipes [data-mr-badge] {
         position: absolute;
         top: -6px;
         right: -4px;
@@ -170,14 +161,14 @@
         font-size: 11px;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-chips:not(:empty) {
+    #mobileBookRecipes .mr-chips:not(:empty) {
         display: flex;
         gap: 6px;
         overflow-x: auto;
         padding-top: 8px;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-chips button {
+    #mobileBookRecipes .mr-chips button {
         flex: none;
         min-height: 34px;
         font-size: 13px;
@@ -185,13 +176,13 @@
         color: var(--mr-accent);
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-results {
+    #mobileBookRecipes .mr-results {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px 10px;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-card {
+    #mobileBookRecipes .mr-card {
         position: relative;
         min-width: 0;
         border: 1px solid var(--app-border);
@@ -200,7 +191,7 @@
         overflow: hidden;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-open {
+    #mobileBookRecipes .mr-open {
         display: block;
         height: 100%;
         color: inherit;
@@ -208,7 +199,7 @@
         border-radius: inherit;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-photo {
+    #mobileBookRecipes .mr-photo {
         position: relative;
         display: grid;
         place-items: center;
@@ -217,9 +208,9 @@
         color: var(--mr-accent);
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-photo svg { width: 36px; height: 36px; }
+    #mobileBookRecipes .mr-photo svg { width: 36px; height: 36px; }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-photo img {
+    #mobileBookRecipes .mr-photo img {
         position: absolute;
         inset: 0;
         width: 100%;
@@ -227,7 +218,7 @@
         object-fit: cover;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-heart {
+    #mobileBookRecipes .mr-heart {
         position: absolute;
         top: 1px;
         right: 1px;
@@ -236,18 +227,18 @@
         padding: 0;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-heart[aria-pressed="true"] svg path,
+    #mobileBookRecipes .mr-heart[aria-pressed="true"] svg path,
     #cookbooksCard .cookbook-mobile-favorite[aria-pressed="true"] svg path {
         color: var(--app-danger);
         fill: currentColor;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-body {
+    #mobileBookRecipes .mr-body {
         min-width: 0;
         padding: 10px;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-body h3 {
+    #mobileBookRecipes .mr-body h3 {
         display: -webkit-box;
         -webkit-line-clamp: 2;
         -webkit-box-orient: vertical;
@@ -260,7 +251,7 @@
         color: var(--app-text-strong);
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) :is(.mr-details, .mr-labels, .mr-time, .mr-book) {
+    #mobileBookRecipes :is(.mr-details, .mr-labels, .mr-time, .mr-book) {
         display: flex;
         align-items: center;
         gap: 4px;
@@ -270,26 +261,26 @@
         line-height: 1.4;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) :is(.mr-details, .mr-labels) {
+    #mobileBookRecipes :is(.mr-details, .mr-labels) {
         flex-wrap: wrap;
         gap: 4px 6px;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-details { overflow-wrap: anywhere; }
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-energy { white-space: nowrap; }
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-time { min-width: 0; }
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-labels:has(> :not([hidden])) { margin-top: 6px; }
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-rating { white-space: nowrap; letter-spacing: -.035em; }
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-rating span:first-child { color: var(--app-warning); }
-    :is(#mobileRecipes, #mobileBookRecipes) :is(.mr-book, .mr-time) svg { width: 13px; height: 13px; }
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-book { min-width: 0; }
-    :is(#mobileRecipes, #mobileBookRecipes) :is(.mr-category, .mr-book span) {
+    #mobileBookRecipes .mr-details { overflow-wrap: anywhere; }
+    #mobileBookRecipes .mr-energy { white-space: nowrap; }
+    #mobileBookRecipes .mr-time { min-width: 0; }
+    #mobileBookRecipes .mr-labels:has(> :not([hidden])) { margin-top: 6px; }
+    #mobileBookRecipes .mr-rating { white-space: nowrap; letter-spacing: -.035em; }
+    #mobileBookRecipes .mr-rating span:first-child { color: var(--app-warning); }
+    #mobileBookRecipes :is(.mr-book, .mr-time) svg { width: 13px; height: 13px; }
+    #mobileBookRecipes .mr-book { min-width: 0; }
+    #mobileBookRecipes :is(.mr-category, .mr-book span) {
         white-space: nowrap;
         text-overflow: ellipsis;
         overflow: hidden;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-category {
+    #mobileBookRecipes .mr-category {
         padding: 2px 6px;
         border-radius: 6px;
         background: var(--app-primary-soft);
@@ -298,12 +289,12 @@
     }
 
     @media (max-width: 599px) {
-        :is(#mobileRecipes, #mobileBookRecipes):not(.mr-list) .mr-details { font-size: 11.5px; }
-        :is(#mobileRecipes, #mobileBookRecipes):not(.mr-list) .mr-time { font-size: inherit; }
+        #mobileBookRecipes:not(.mr-list) .mr-details { font-size: 11.5px; }
+        #mobileBookRecipes:not(.mr-list) .mr-time { font-size: inherit; }
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes).mr-list .mr-results { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-    :is(#mobileRecipes, #mobileBookRecipes).mr-list .mr-open {
+    #mobileBookRecipes.mr-list .mr-results { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    #mobileBookRecipes.mr-list .mr-open {
         display: grid;
         grid-template-columns: min(28%, 96px) minmax(0, 1fr);
         gap: 10px;
@@ -311,10 +302,10 @@
         align-items: center;
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes).mr-list .mr-photo { aspect-ratio: 1; border-radius: 8px; overflow: hidden; }
-    :is(#mobileRecipes, #mobileBookRecipes).mr-list .mr-body { padding: 0; }
-    :is(#mobileRecipes, #mobileBookRecipes).mr-list .mr-heart { top: calc(50% - 22px); background: transparent; }
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-message {
+    #mobileBookRecipes.mr-list .mr-photo { aspect-ratio: 1; border-radius: 8px; overflow: hidden; }
+    #mobileBookRecipes.mr-list .mr-body { padding: 0; }
+    #mobileBookRecipes.mr-list .mr-heart { top: calc(50% - 22px); background: transparent; }
+    #mobileBookRecipes .mr-message {
         display: grid;
         justify-items: center;
         text-align: center;
@@ -323,16 +314,9 @@
         color: var(--app-muted);
     }
 
-    :is(#mobileRecipes, #mobileBookRecipes) .mr-manage {
-        margin-top: 12px;
-        width: 100%;
-        text-decoration: none;
-        color: var(--mr-accent);
-    }
+    .app-content:has(#mobileBookSheet[open]) { overflow: hidden; }
 
-    .app-content:has(:is(#mobileRecipeSheet, #mobileBookSheet)[open]) { overflow: hidden; }
-
-    :is(#mobileRecipeSheet, #mobileBookSheet) {
+    #mobileBookSheet {
         position: fixed;
         inset: auto 0 0;
         margin: 0 auto;
@@ -347,8 +331,8 @@
         box-shadow: var(--app-shadow-md);
     }
 
-    :is(#mobileRecipeSheet, #mobileBookSheet)::backdrop { background: rgb(0 0 0 / 55%); }
-    :is(#mobileRecipeSheet, #mobileBookSheet) form {
+    #mobileBookSheet::backdrop { background: rgb(0 0 0 / 55%); }
+    #mobileBookSheet form {
         display: flex;
         flex-direction: column;
         max-height: calc(90dvh - 2px);
@@ -356,29 +340,29 @@
         margin: 0;
     }
 
-    :is(#mobileRecipeSheet, #mobileBookSheet) :is(header, footer) { flex: none; padding: 12px 16px; }
-    :is(#mobileRecipeSheet, #mobileBookSheet) header { border-bottom: 1px solid var(--app-border); }
-    :is(#mobileRecipeSheet, #mobileBookSheet) h3 { font-size: 19px; color: var(--app-text-strong); margin: 0; }
-    :is(#mobileRecipeSheet, #mobileBookSheet) footer {
+    #mobileBookSheet :is(header, footer) { flex: none; padding: 12px 16px; }
+    #mobileBookSheet header { border-bottom: 1px solid var(--app-border); }
+    #mobileBookSheet h3 { font-size: 19px; color: var(--app-text-strong); margin: 0; }
+    #mobileBookSheet footer {
         border-top: 1px solid var(--app-border);
         padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     }
-    :is(#mobileRecipeSheet, #mobileBookSheet) footer .mr-primary { flex: 1; }
+    #mobileBookSheet footer .mr-primary { flex: 1; }
 
-    :is(#mobileRecipeSheet, #mobileBookSheet) :is(.mr-fields, .mr-sort) {
+    #mobileBookSheet :is(.mr-fields, .mr-sort) {
         padding: 16px;
         overflow-y: auto;
         overscroll-behavior: contain;
     }
 
-    :is(#mobileRecipeSheet, #mobileBookSheet) .mr-fields {
+    #mobileBookSheet .mr-fields {
         display: grid;
         gap: 16px 12px;
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    :is(#mobileRecipeSheet, #mobileBookSheet) .mr-full { grid-column: 1 / -1; }
-    :is(#mobileRecipeSheet, #mobileBookSheet) label {
+    #mobileBookSheet .mr-full { grid-column: 1 / -1; }
+    #mobileBookSheet label {
         display: grid;
         gap: 6px;
         font-size: 13px;
@@ -387,7 +371,7 @@
         align-content: end;
     }
 
-    :is(#mobileRecipeSheet, #mobileBookSheet) :is(input[type="search"], select) {
+    #mobileBookSheet :is(input[type="search"], select) {
         min-width: 0;
         width: 100%;
         min-height: 44px;
@@ -399,35 +383,35 @@
         color: var(--app-text-strong);
     }
 
-    :is(#mobileRecipeSheet, #mobileBookSheet) .mr-check { display: flex; align-items: center; min-height: 44px; align-self: end; }
-    :is(#mobileRecipeSheet, #mobileBookSheet) .mr-check input { margin: 0; width: 18px; height: 18px; accent-color: var(--app-primary); }
-    :is(#mobileRecipeSheet, #mobileBookSheet) .mr-sort { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
-    :is(#mobileRecipeSheet, #mobileBookSheet) .mr-sort button {
+    #mobileBookSheet .mr-check { display: flex; align-items: center; min-height: 44px; align-self: end; }
+    #mobileBookSheet .mr-check input { margin: 0; width: 18px; height: 18px; accent-color: var(--app-primary); }
+    #mobileBookSheet .mr-sort { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+    #mobileBookSheet .mr-sort button {
         width: 100%;
         justify-content: space-between;
         border-color: transparent;
     }
 
-    :is(#mobileRecipeSheet, #mobileBookSheet) .mr-sort [aria-pressed="true"] { color: var(--mr-accent); background: var(--app-primary-soft); }
-    :is(#mobileRecipeSheet, #mobileBookSheet) .mr-sort [aria-pressed="false"] svg { visibility: hidden; }
+    #mobileBookSheet .mr-sort [aria-pressed="true"] { color: var(--mr-accent); background: var(--app-primary-soft); }
+    #mobileBookSheet .mr-sort [aria-pressed="false"] svg { visibility: hidden; }
 
     @media (max-width: 359px) {
-        :is(#mobileRecipes, #mobileBookRecipes) .mr-toolbar { gap: 5px; }
-        :is(#mobileRecipes, #mobileBookRecipes) .mr-tabs svg { display: none; }
-        :is(#mobileRecipes, #mobileBookRecipes) .mr-body { padding: 8px; }
-        :is(#mobileRecipes, #mobileBookRecipes) .mr-body h3 { font-size: 14px; }
-        :is(#mobileRecipeSheet, #mobileBookSheet) .mr-fields { grid-template-columns: minmax(0, 1fr); }
+        #mobileBookRecipes .mr-toolbar { gap: 5px; }
+        #mobileBookRecipes .mr-tabs svg { display: none; }
+        #mobileBookRecipes .mr-body { padding: 8px; }
+        #mobileBookRecipes .mr-body h3 { font-size: 14px; }
+        #mobileBookSheet .mr-fields { grid-template-columns: minmax(0, 1fr); }
     }
 
     @media (min-width: 600px) {
-        :is(#mobileRecipes, #mobileBookRecipes) .mr-wide { display: inline; }
-        :is(#mobileRecipes, #mobileBookRecipes) .mr-toolbar { justify-content: flex-start; }
-        :is(#mobileRecipes, #mobileBookRecipes) .mr-toolbar > button { padding: 0 14px; }
-        :is(#mobileRecipes, #mobileBookRecipes) .mr-tabs { margin-right: auto; }
-        :is(#mobileRecipes, #mobileBookRecipes) .mr-results { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+        #mobileBookRecipes .mr-wide { display: inline; }
+        #mobileBookRecipes .mr-toolbar { justify-content: flex-start; }
+        #mobileBookRecipes .mr-toolbar > button { padding: 0 14px; }
+        #mobileBookRecipes .mr-tabs { margin-right: auto; }
+        #mobileBookRecipes .mr-results { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
     }
 
     @media (min-width: 900px) {
-        :is(#mobileRecipes, #mobileBookRecipes) .mr-results { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        #mobileBookRecipes .mr-results { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     }
 }

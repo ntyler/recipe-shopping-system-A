@@ -155,6 +155,8 @@ from PushShoppingList.services.recipe_quantity_service import recipe_base_servin
 from PushShoppingList.services.recipe_quantity_service import scaled_recipe_metadata_matches
 from PushShoppingList.services.recipe_extract_service import OUTPUT_FOLDER
 from PushShoppingList.services.recipe_extract_service import STORE_SECTION_ORDER
+from PushShoppingList.services import recipe_source_edits
+from PushShoppingList.services.recipe_extract_service import recipe_pdf_path
 from PushShoppingList.services.recipe_extract_service import recipe_archive_pdf_exists
 from PushShoppingList.services.recipe_extract_service import recipe_archive_pdf_path
 from PushShoppingList.services.recipe_extract_service import recipe_cover_image_file_path
@@ -546,18 +548,20 @@ def current_recipes_context():
     current_rows = recipe_url_log_rows(
         recipe_urls,
         food_rules=food_rules,
-        image_variants=("thumb",),
+        image_variants=("thumb", "card"),
+        library=True,
     )
+    cards = [row.pop("library_card") for row in current_rows]
     ensure_unclassified_cookbook_for_recipes(current_rows)
     cookbook_assignments = recipe_cookbook_assignments()
-    apply_cookbook_assignments_to_recipe_rows(current_rows, cookbook_assignments)
+    apply_cookbook_assignments_to_recipe_rows(cards, cookbook_assignments)
     cookbook_view_data = lightweight_cookbook_view()
 
     return {
         "recipe_urls": recipe_urls,
         "food_rules": food_rules,
-        "current_urls": current_rows,
-        "current_recipe_count": len(current_rows),
+        "current_urls": cards,
+        "current_recipe_count": len(cards),
         "cookbook_view": cookbook_view_data,
         "cookbook_count": len(cookbook_view_data.get("cookbooks", [])),
         "cookbook_recipe_count": sum(
@@ -1070,6 +1074,8 @@ def shell_context(active_public_user=None):
         "mobile_recipes_js_version": static_asset_version("js/mobile-recipes.js"),
         "mobile_cookbooks_css_version": static_asset_version("css/mobile-cookbooks.css"),
         "mobile_cookbooks_js_version": static_asset_version("js/mobile-cookbooks.js"),
+        "library_css_version": static_asset_version("css/recipe-library.css"),
+        "library_js_version": static_asset_version("js/recipe-library.js"),
         "pantry_css_version": static_asset_version("css/pantry-workspace.css"),
         "pantry_js_version": static_asset_version("js/pantry-workspace.js"),
         "cleanup_css_version": static_asset_version("css/pantry-cleanup.css"),
@@ -4199,8 +4205,9 @@ def section_counts(items):
     return counts
 
 
-def recipe_pdf_public_url(recipe_url, pdf_kind=PDF_KIND_GENERATED_RECIPE):
-    recipe_data = load_saved_recipe_output(recipe_url)
+def recipe_pdf_public_url(recipe_url, pdf_kind=PDF_KIND_GENERATED_RECIPE, *, recipe_data=None):
+    if recipe_data is None:
+        recipe_data = load_saved_recipe_output(recipe_url)
     metadata = normalize_recipe_pdf_storage_metadata(recipe_data, pdf_kind)
     public_url = str(metadata.get("public_url") or "").strip()
 
@@ -4455,6 +4462,8 @@ def recipe_url_log_rows(
     food_rules=None,
     image_variants=None,
     recipe_ingredient_data=None,
+    *,
+    library=False,
 ):
     rows = []
     recipe_ingredient_data = (
@@ -4491,8 +4500,8 @@ def recipe_url_log_rows(
             "menu_mega_snapshot_id": recipe_menu_snapshot_id(recipe_data),
             "source_href": recipe_source_href(recipe["url"]),
             "source_display_url": recipe_source_display_url(recipe["url"]),
-            "pdf_public_url": recipe_pdf_public_url(recipe["url"]),
-            "source_pdf_public_url": recipe_pdf_public_url(recipe["url"], PDF_KIND_WEBPAGE_BACKUP),
+            "pdf_public_url": recipe_pdf_public_url(recipe["url"], recipe_data=recipe_data),
+            "source_pdf_public_url": recipe_pdf_public_url(recipe["url"], PDF_KIND_WEBPAGE_BACKUP, recipe_data=recipe_data),
             "cover_image": recipe_cover_image_for_view(
                 recipe["url"],
                 recipe_data,
@@ -4521,7 +4530,70 @@ def recipe_url_log_rows(
             "cookbook_is_unclassified": cookbook_assignment.get("cookbook_is_unclassified", False),
         })
 
+        if library:
+            rows[-1]["library_card"] = recipe_library_card(rows[-1], recipe_data, recipe_meta)
+
     return rows
+
+
+def recipe_library_card(row, saved, meta):
+    """Send the display/search index only. Full records stay in the recipe editor."""
+    url = row["url"]
+    cover = row.get("cover_image") or {}
+    duration = row["cook_time"] or row["total_time"] or row["prep_time"]
+    profiles = saved.get("dietary_profiles") or []
+    if isinstance(profiles, str):
+        profiles = [profiles]
+    ingredients = {}
+    for item in meta.get("ingredients") or saved.get("ingredients") or []:
+        if isinstance(item, dict):
+            item = item.get("ingredient") or item.get("name") or item.get("original_text")
+        if isinstance(item, str) and item.strip():
+            ingredients.setdefault(ingredient_key(item), item.strip())
+    energy = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(?:k?cal|calories?)?", str(row["calories"]).strip(), re.I)
+    inferred = row["ai_inferred"] or row["source_type"] == "menu_item_inferred"
+
+    def document_url(slot, kind):
+        if saved.get(f"{slot}_pdf_detached"):
+            return ""
+        public = row["pdf_public_url" if slot == "generated" else "source_pdf_public_url"]
+        if public:
+            return public
+        path = recipe_pdf_path(url, kind)
+        if slot == "source":
+            path = recipe_source_edits.uploaded_path(saved, path) or path
+        if path.is_file():
+            return recipe_archive_pdf_url(url, kind=kind)
+        return ""
+
+    return {
+        **{key: row.get(key) for key in (
+            "url", "name", "quantity", "scaling_options", "rating", "favorite", "source_type",
+            "needs_ai_recipe", "menu_section", "parent_menu_snapshot_id", "menu_order_url",
+            "source_href", "base_servings", "scaled_servings", "serving_basis", "description",
+            "import_failure_status",
+        )},
+        "origin": "manual" if recipe_url_type(url) == "Manual" else "ai" if inferred else "imported",
+        "ai_inferred": inferred,
+        "review": row["food_rule_status"].get("count") if row["food_rule_status"].get("needs_review") else 0,
+        "category": recipe_home_badge_label(row, saved),
+        "cuisine": home_label_text(saved.get("cuisine")),
+        "profiles": [v.strip() for v in profiles if isinstance(v, str) and v.strip()] if isinstance(profiles, list) else [],
+        "search_terms": recipe_search_terms(saved, {}, meta, {}),
+        "ingredients": ingredients,
+        "time": recipe_card_cook_time_label({"cook_time": duration}),
+        "minutes": duration_minutes(duration),
+        "energy": recipe_card_calories_label(row["calories"]),
+        "calories": float(energy[1]) if energy else None,
+        "added": saved.get("created_at") or saved.get("imported_at") or row.get("added_at"),
+        "updated": saved.get("updated_at") or saved.get("last_modified"),
+        "full_image": cover.get("src"),
+        "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
+        "srcset": cover.get("srcset"),
+        "edit": recipe_edit_page_url(url),
+        "pdf": document_url("generated", PDF_KIND_GENERATED_RECIPE),
+        "source_pdf": document_url("source", PDF_KIND_WEBPAGE_BACKUP),
+    }
 
 
 def recipe_collection_breakdown(recipe_urls, records_by_key=None):
@@ -6996,6 +7068,7 @@ def current_recipes_section():
         return response
     return render_template(
         "sections/current_recipe_url_log.html",
+        current_user=current_public_user(),
         **current_recipes_context(),
         normalize=normalize,
     )

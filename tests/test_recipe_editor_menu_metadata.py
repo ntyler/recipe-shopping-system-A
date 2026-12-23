@@ -702,9 +702,9 @@ def test_menu_order_icon_hooks_and_row_data_are_present(monkeypatch):
 
     assert rows[0]["menu_order_url"] == "https://velasian.example/order/spring-roll"
     assert rows[0]["deep_link_url"] == "https://velasian.example/order/spring-roll"
-    assert "recipe-url-menu-order-link" in current_template
+    assert '<a data-order-link target="_blank" rel="noopener noreferrer">' in current_template
     assert "cookbook-recipe-menu-order-link" in cookbook_template
-    assert current_template.index("recipe-url-menu-order-link") < current_template.index("recipe-url-summary-menu-wrap", current_template.index("recipe-url-menu-order-link"))
+    assert '["order-link",row.menu_order_url]' in read_text("PushShoppingList/static/js/recipe-library.js")
     assert cookbook_template.index("cookbook-recipe-menu-order-link") < cookbook_template.index("cookbook-recipe-menu-wrap", cookbook_template.index("cookbook-recipe-menu-order-link"))
     assert ".recipe-url-summary-row:has(.recipe-url-menu-order-link)" in css
     assert ".recipe-url-menu-order-link" in css

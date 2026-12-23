@@ -3,9 +3,6 @@
             <div class="mr-tabs">
                 <button type="button" data-mr-tab="all" aria-pressed="true">All</button>
                 <button type="button" data-mr-tab="favorites" aria-pressed="false">{{ shell.svg_icon("heart") }} Favorites</button>
-                {% if sheet_id == "mobileRecipeSheet" and current_user and current_user.is_admin %}
-                <button type="button" data-open-pdfs onclick="return openSharedRecipePdfsPanel()">{{ shell.svg_icon("document") }} Recipe PDFs</button>
-                {% endif %}
             </div>
             <button type="button" data-mr-panel="filters" aria-label="Filter recipes" title="Filter recipes"
                     aria-haspopup="dialog" aria-controls="{{ sheet_id }}">
@@ -26,12 +23,6 @@
         <strong>Loading recipes…</strong>
         <button type="button" hidden></button>
     </div>
-    {% if sheet_id == "mobileRecipeSheet" %}
-    <a class="mr-manage" href="#currentRecipeUrlLogCard" data-app-nav-link data-app-nav-action="app-page"
-       data-app-page-target="recipesPage" data-app-nav-target="currentRecipeUrlLogCard"
-       data-app-nav-lazy-section="current-recipes">Manage full collection {{ shell.svg_icon("chevron-right") }}</a>
-
-    {% endif %}
     <template data-mr-card>
         <article class="mr-card">
             <a class="mr-open">
@@ -50,9 +41,7 @@
                 </div>
             </a>
             <button type="button" class="mr-heart" data-recipe-favorite data-collection-favorite>{{ shell.svg_icon("heart") }}</button>
-            {% if sheet_id == "mobileBookSheet" %}
             <button type="button" class="mr-more">{{ shell.svg_icon("more") }}</button>
-            {% endif %}
         </article>
     </template>
 
@@ -63,9 +52,6 @@
                 <button type="button" data-mr-close aria-label="Close" title="Close">{{ shell.svg_icon("x") }}</button>
             </header>
             <div class="mr-fields">
-                {% if current_user and sheet_id == "mobileRecipeSheet" %}
-                {% include "sections/recipe_search_modes.html" %}
-                {% endif %}
                 <label class="mr-full">Search recipes
                     <input type="search" name="query" autocomplete="off"
                            placeholder="Name, cuisine, ingredient or cookbook">

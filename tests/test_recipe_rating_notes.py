@@ -90,7 +90,7 @@ def test_recipe_rating_note_ui_and_endpoint_hooks_present():
     assert "/api/recipe_note_feedback" in routes
     assert "recipeEditRatingStars" in current_recipes
     assert "recipe-edit-reflection-section" in current_recipes
-    assert "recipe-rating-display" in current_recipes
+    assert "rl-stars" in current_recipes and "data-star" in current_recipes
     assert "recipe-rating-display" in recipe_view
     assert "recipe-rating-display" in cookbooks
 
@@ -114,30 +114,25 @@ def test_recipe_view_rating_is_only_metadata_row_under_cookbook():
 
 def test_current_recipe_food_review_badge_sits_with_menu_status_badges():
     current_recipes = read_text("PushShoppingList/templates/sections/current_recipe_url_log.html")
-    css = read_text("PushShoppingList/static/css/app.css")
-
-    status_start = current_recipes.index('<span class="recipe-url-summary-status-row">')
-    status_end = current_recipes.index('<div class="recipe-url-summary-body">', status_start)
+    status_start = current_recipes.index('<div class="rl-labels">')
+    status_end = current_recipes.index('<div class="rl-controls">', status_start)
     status_block = current_recipes[status_start:status_end]
 
-    assert "recipe-url-summary-status-row" in current_recipes
-    assert status_block.index("menu-recipe-status-stub") < status_block.index("recipe-url-summary-food-review")
-    assert status_block.index("menu-recipe-status-generated") < status_block.index("recipe-url-summary-food-review")
-    assert status_block.index("recipe-url-summary-food-review") < status_block.index("Generate Fast Recipe")
-    assert status_block.index("Generate Fast Recipe") < status_block.index("View Mega Menu JSON")
-    assert "justify-self: start;" in css
-    assert ".recipe-url-summary-status-row" in css
+    assert status_block.index("data-stub") < status_block.index("data-review")
+    assert status_block.index("data-inferred") < status_block.index("data-review")
+    assert current_recipes.index("data-review") < current_recipes.index("Generate Fast Recipe")
+    assert current_recipes.index("Generate Fast Recipe") < current_recipes.index("View Mega Menu JSON")
 
 
 def test_current_recipe_menu_can_hide_ai_inferred_badges():
     current_recipes = read_text("PushShoppingList/templates/sections/current_recipe_url_log.html")
-    css = read_text("PushShoppingList/static/css/app.css")
+    css = read_text("PushShoppingList/static/css/recipe-library.css")
     script = read_text("PushShoppingList/static/js/app.js")
 
     assert "data-current-recipes-ai-inferred-toggle" in current_recipes
     assert "Hide AI-Inferred Recipe" in current_recipes
     assert "toggleCurrentRecipesAiInferredBadges(this, event)" in current_recipes
-    assert "#currentRecipeUrlLogCard.current-recipes-hide-ai-inferred .menu-recipe-status-generated" in css
+    assert ".current-recipes-hide-ai-inferred [data-inferred]" in css
     assert "CURRENT_RECIPES_HIDE_AI_INFERRED_BADGE_KEY" in script
     assert "function restoreCurrentRecipesAiInferredBadgeSetting" in script
     assert "restoreCurrentRecipesAiInferredBadgeSetting()" in script

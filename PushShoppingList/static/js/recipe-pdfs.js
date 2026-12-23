@@ -1534,7 +1534,7 @@
         root.hidden = true;
         page.classList.remove("rp-mode");
         if (dialog.open) dialog.close();
-        if (window.mobileRecipeBrowser?.active()) await window.mobileRecipeBrowser.open();
+        if (!page.hidden) await loadLazySection("current-recipes");
         if (!page.hidden && root.hidden) {
             scroller.scrollTop = lastScroll;
             const trigger = [...page.querySelectorAll("[data-open-pdfs]")].find(el => el.getClientRects().length);
@@ -1545,8 +1545,7 @@
     async function back(key) {
         appShellUpdateHash("recipesPage");
         await leave();
-        const keyName = window.mobileRecipeBrowser?.active() ? "data-mr-tab" : "data-recipe-tab";
-        const tab = page.querySelector("[" + keyName + '="' + key + '"]');
+        const tab = page.querySelector('[data-recipe-tab="' + key + '"]');
         if (tab && tab.getAttribute("aria-pressed") !== "true") {
             tab.click();
             scroller.scrollTop = 0;

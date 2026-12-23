@@ -530,12 +530,13 @@ def test_app_workspaces_define_mockup_style_individual_pages():
     assert 'class="app-page-layout"' in template
     assert 'class="app-page-rail"' in template
     assert 'class="app-page-tabs"' in template
-    assert 'class="app-recipes-toolbar"' in template
-    assert 'class="app-recipes-grid"' in template
-    assert "{% for recipe in recipe_preview_rows %}" in template
-    assert 'class="app-recipe-card{% if recipe.cover_image and recipe.cover_image.src %}' in template
-    assert 'data-deferred-src="{{ recipe.cover_image.card_url or recipe.cover_image.thumb_url or recipe.cover_image.src }}"' in template
-    assert 'data-app-page-target="recipeUrlsPage"' in template
+    library = read_text("PushShoppingList/templates/sections/current_recipe_url_log.html")
+    assert 'class="rl-toolbar"' in library
+    assert 'class="rl-grid"' in library
+    assert "recipe_preview_rows" not in template
+    assert "data-library-card" in library
+    assert "data-current-recipe-row" in library
+    assert 'data-app-page-target="importPage"' in library
     assert 'class="im-grid"' in template
     assert 'class="im-panel"' in template
     assert 'data-recipe-media-upload-status-mirror' in template

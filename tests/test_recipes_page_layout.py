@@ -17,55 +17,36 @@ def recipes_page_markup():
     return template[start:end]
 
 
-def css_rule_body(css, selector):
-    start = css.index(f"{selector} {{")
-    return css[start:css.index("}", start)]
-
-
-def test_recipes_page_follows_reference_layout_without_fake_pagination():
-    recipes_page = recipes_page_markup()
-
-    assert "Browse, search, and manage all your recipes." in recipes_page
-    assert 'class="app-recipes-command-row"' in recipes_page
-    assert '<label class="app-recipes-search">' not in recipes_page
-    assert recipes_page.index("app-recipes-heading-row") < recipes_page.index('class="app-recipes-command-row"')
-    assert recipes_page.index('class="app-recipes-command-row"') < recipes_page.index('class="app-recipes-grid"')
-    assert recipes_page.index('class="app-recipes-results-footer"') < recipes_page.index("app-recipes-rail")
-    assert recipes_page.index('class="app-recipes-suggestions-banner"') < recipes_page.index('id="currentRecipeUrlLogCard"')
-    assert "Showing" in recipes_page
-    assert "Manage full collection" in recipes_page
-    assert "app-recipes-pagination" not in recipes_page
+def test_recipes_page_has_a_single_lazy_collection():
+    shell = recipes_page_markup()
+    library = read_text("PushShoppingList/templates/sections/current_recipe_url_log.html")
+    assert 'data-lazy-section="current-recipes"' in shell
+    assert "recipe_preview_rows" not in shell
+    assert "Manage full collection" not in shell + library
+    assert "app-recipes-suggestions-banner" not in shell
+    assert library.count("data-library-card") == 1
+    assert library.index('class="rl-toolbar"') < library.index('class="rl-grid"')
+    assert 'class="rl-pagination"' in library
+    assert 'data-action="discover"' in library
 
 
 def test_recipes_page_preserves_real_actions_and_recipe_metadata():
-    recipes_page = recipes_page_markup()
-
-    assert 'onclick="return createNewRecipe(this)"' in recipes_page
-    assert 'href="{{ recipe_edit_page_url(recipe.url) }}"' in recipes_page
-    assert 'onclick="return openRecipeEditPageFromMenu(this, event)"' in recipes_page
-    assert 'data-recipe-url="{{ recipe.url }}"' in recipes_page
-    assert 'data-deferred-src="{{ recipe.cover_image.card_url or recipe.cover_image.thumb_url or recipe.cover_image.src }}"' in recipes_page
-    assert 'data-app-page-target="cookbooksPage"' in recipes_page
-    assert 'data-app-page-target="recipeUrlsPage"' in recipes_page
-    assert 'data-app-nav-action="ai-pantry"' in recipes_page
-    assert 'onclick="return toggleRecipeBrowseFilters(this)"' in recipes_page
-    assert 'onclick="return cycleRecipeBrowseSort(this)"' in recipes_page
-    assert 'data-recipe-browse-search' in recipes_page
-    assert 'data-recipe-browse-cookbook' in recipes_page
-    assert "data-recipe-favorite" in recipes_page
-    assert 'aria-pressed="{% if recipe.favorite %}true{% else %}false{% endif %}"' in recipes_page
-    assert 'onclick="return toggleRecipeFavorite(this, event)"' in recipes_page
-    assert 'shell.svg_icon("heart")' in recipes_page
-    assert "app-recipe-card-metadata" in recipes_page
-    assert "recipe.card_cook_time" in recipes_page
-    assert "recipe.card_calories" in recipes_page
-    assert "recipe.cookbook_name and not recipe.cookbook_is_unclassified" in recipes_page
-    assert "recipe.home_badge" in recipes_page
-    assert "Time TBD" not in recipes_page
-    assert recipes_page.index("app-recipe-card-rating") < recipes_page.index("recipe.card_cook_time")
-    assert recipes_page.index("recipe.card_cook_time") < recipes_page.index("recipe.card_calories")
-    assert recipes_page.index("recipe.card_calories") < recipes_page.index("recipe.cookbook_name and not recipe.cookbook_is_unclassified")
-    assert recipes_page.index("recipe.cookbook_name and not recipe.cookbook_is_unclassified") < recipes_page.index("recipe.home_badge")
+    library = read_text("PushShoppingList/templates/sections/current_recipe_url_log.html")
+    script = read_text("PushShoppingList/static/js/recipe-library.js")
+    assert 'onclick="return createNewRecipe(this)"' in library
+    assert 'openRecipeEditPageFromMenu(this, event)' in library
+    assert 'img.loading = "lazy"' in script
+    assert 'img.srcset = row.srcset' in script
+    assert 'data-recipe-browse-search' in library
+    assert 'data-recipe-favorite' in library
+    assert 'toggleRecipeFavorite(this,event)' in library
+    assert 'shell.svg_icon("heart")' in library
+    assert "data-star" in library
+    assert "data-time" in library
+    assert "data-energy" in library
+    assert 'data-menu="book"' in library
+    assert "data-category" in library
+    assert "Time TBD" not in library
 
 
 def test_recipe_preview_link_opens_its_visible_parent_workspace():
@@ -80,32 +61,14 @@ def test_recipe_preview_link_opens_its_visible_parent_workspace():
     assert 'loadLazySection("recipe-view")' in jump_function
 
 
-def test_recipes_page_css_keeps_cards_and_text_legible_at_normal_zoom():
-    css = read_text("PushShoppingList/static/css/app.css")
-    grid_rule = css_rule_body(css, ".app-page-workspace-recipes .app-recipes-grid")
-    card_rule = css_rule_body(css, ".app-page-workspace-recipes .app-recipe-card")
-    rail_card_rule = css_rule_body(css, ".app-page-workspace-recipes .app-page-rail-card")
-    title_rule = css_rule_body(css, ".app-page-workspace-recipes .app-recipe-card-body h3")
-    metadata_rule = css_rule_body(css, ".app-page-workspace-recipes .app-recipe-card-metadata")
-    tab_rule = css_rule_body(css, ".app-page-workspace-recipes .app-page-tabs .app-page-tab-label")
-
-    assert ".app-shell-body:has(#recipesPage:not([hidden]))" not in css
-    assert "--app-sidebar-width: 274px;" not in css
-    assert "--app-toolbar-height: 72px;" not in css
-    assert ".app-page-workspace-recipes .app-page-layout" in css
-    assert "grid-template-columns: minmax(0, 1fr) 246px;" in css
-    assert ".app-page-workspace-recipes .app-recipes-grid" in css
-    assert "grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));" in grid_rule
-    assert "--app-border-subtle: #dfe6e2;" in css
-    assert "border-color: var(--app-border-subtle);" in card_rule
-    assert "border-color: var(--app-border-subtle);" in rail_card_rule
-    assert "aspect-ratio: 13 / 10;" in css
-    assert "font-size: 17px;" in title_rule
-    assert "font-size: 14px;" in metadata_rule
-    assert "font-size: 14px;" in tab_rule
-    assert ".app-recipes-suggestions-banner" in css
-    assert "@media (max-width: 1040px)" in css
-    assert "@media (max-width: 768px)" in css
+def test_recipes_page_uses_shared_theme_and_responsive_columns():
+    css = read_text("PushShoppingList/static/css/recipe-library.css")
+    assert "var(--app-surface)" in css
+    assert "var(--app-text-strong)" in css
+    assert "repeat(auto-fill" in css
+    assert "@container library" in css
+    assert ".rl-list .rl-grid" in css
+    assert ".rl-menu:not(:popover-open)" in css
 
 
 def test_recipe_collection_breakdown_is_exclusive_and_truthful():

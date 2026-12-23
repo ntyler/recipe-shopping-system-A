@@ -38,6 +38,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-pdfs.css', v=recipe_pdfs_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-recipes.css', v=mobile_recipes_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-cookbooks.css', v=mobile_cookbooks_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-library.css', v=library_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/pantry-workspace.css', v=pantry_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/pantry-cleanup.css', v=cleanup_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/pantry-receipts.css', v=receipts_css_version) }}">
@@ -388,6 +389,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
 <script src="{{ url_for('static', filename='js/subscription-plans.js') }}"></script>
 <script src="{{ url_for('static', filename='js/home-address.js', v=home_address_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/mobile-recipes.js', v=mobile_recipes_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/recipe-library.js', v=library_js_version) }}"></script>
 {% if current_user and current_user.is_admin %}
 <script src="{{ url_for('static', filename='js/recipe-pdfs.js', v=recipe_pdfs_js_version) }}"></script>
 {% endif %}

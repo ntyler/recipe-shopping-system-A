@@ -247,13 +247,8 @@ def test_cookbook_submenus_have_food_rule_reapply_controls():
     menu_start = template.index('<div class="recipe-edit-row-menu overflow-menu cookbook-card-menu" hidden>')
     browser_start = template.index('<div class="cookbook-menu-browser"', menu_start)
     cookbook_menu_block = template[menu_start:browser_start]
-    current_header_menu_start = editor_template.index(
-        '<div class="recipe-edit-row-menu recipe-url-log-menu" hidden>'
-    )
-    current_header_menu_end = editor_template.index(
-        '<div class="recipe-url-summary-cookbook-menu-label">Menu AI</div>',
-        current_header_menu_start,
-    )
+    current_header_menu_start = editor_template.index('id="rl-tools"')
+    current_header_menu_end = editor_template.index('<strong data-scope>', current_header_menu_start)
     current_header_menu_block = editor_template[current_header_menu_start:current_header_menu_end]
 
     recipe_menu_start = template.index(
@@ -268,26 +263,20 @@ def test_cookbook_submenus_have_food_rule_reapply_controls():
     assert "Food Rules" in cookbook_menu_block
     assert "Re-apply Food Rules to Cookbook" in cookbook_menu_block
     assert "reapplyFoodRulesForCookbook(this, event)" in cookbook_menu_block
-    assert "Food Rules" in current_header_menu_block
-    assert "Re-apply Food Rules to All Current Recipes" in current_header_menu_block
-    assert "reapplyFoodRulesForCurrentRecipes(this, event)" in current_header_menu_block
+    assert "All current recipes" in current_header_menu_block
+    assert "Re-apply food rules to all" in current_header_menu_block
+    assert "reapplyFoodRulesForCurrentRecipes(this,event)" in current_header_menu_block
     assert "Re-apply Food Rules to This Recipe" in recipe_menu_block
     assert "reapplyFoodRulesForCookbookRecipe(this, event)" in recipe_menu_block
 
-    current_menu_start = editor_template.index(
-        '<div class="recipe-edit-row-menu overflow-menu recipe-url-summary-menu" hidden>'
-    )
-    current_danger_section_start = editor_template.index(
-        '<div class="overflow-menu-section recipe-view-menu-section recipe-view-menu-section-danger">',
-        current_menu_start,
-    )
+    current_menu_start = editor_template.index('data-popup="actions"')
+    current_danger_section_start = editor_template.index("<strong>Removal</strong>",current_menu_start)
     current_menu_block = editor_template[current_menu_start:current_danger_section_start]
-
     assert "Food Rules" in current_menu_block
-    assert "Re-apply Food Rules to This Recipe" in current_menu_block
-    assert "reapplyFoodRulesForCurrentRecipe(this, event)" in current_menu_block
-    assert current_menu_block.index("Generate Images") < current_menu_block.index("Food Rules")
-    assert current_menu_block.index("Food Rules") < current_menu_block.index(">Recipe<")
+    assert "Re-apply food rules to this recipe" in current_menu_block
+    assert "reapplyFoodRulesForCurrentRecipe(this,event)" in current_menu_block
+    assert current_menu_block.index(">Recipe<") < current_menu_block.index(">Images<")
+    assert current_menu_block.index(">Images<") < current_menu_block.index("Food Rules")
     assert "Re-apply Food Rules to Ingredients" in editor_template
     assert "reapplyFoodRulesForRecipeIngredients(this)" in editor_template
     assert "Re-apply Food Rules" in script

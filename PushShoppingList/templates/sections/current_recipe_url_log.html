@@ -1,7 +1,5 @@
 {% import "includes/app_shell_macros.html" as shell %}
 {% from "includes/recipe_title.html" import recipe_title with context %}
-<script id="ingredientUnitConfig" type="application/json">{{ ingredient_unit_config | default({"units": [], "aliases": {}}) | tojson }}</script>
-<script id="ingredientTypeConfig" type="application/json">{{ ingredient_type_config | default({"types": []}) | tojson }}</script>
 {% set unclassified_cookbook = namespace(id="", name="unclassified") %}
 {% if cookbook_view and cookbook_view.cookbooks %}
     {% for cookbook in cookbook_view.cookbooks %}
@@ -13,538 +11,249 @@
 {% endif %}
 
 {% if not recipe_edit_only %}
-<div id="currentRecipeUrlLogCard" class="app-card">
-    <div class="recipe-url-log-header">
-        <button type="button"
-                class="card-collapse-toggle recipe-url-log-toggle"
-                data-collapse-toggle="recipe-url-log"
-                aria-expanded="true"
-                onclick="toggleCardCollapse('recipe-url-log')">
-            <span class="cookbooks-header-title recipe-url-log-header-title">
-                Current Recipes
-                <span class="cookbooks-header-count recipe-url-log-header-count">
-                    {{ current_recipe_count | default(current_urls | length) }}
-                    recipe{% if (current_recipe_count | default(current_urls | length)) != 1 %}s{% endif %}
-                </span>
-            </span>
-        </button>
-        <div class="recipe-url-log-menu-wrap recipe-edit-row-menu-wrap">
-            <button type="button"
-                    class="recipe-edit-row-menu-btn recipe-url-log-menu-btn"
-                    aria-label="Current Recipes actions"
-                    title="Current recipes actions"
-                    aria-haspopup="true"
-                    aria-expanded="false"
-                    onclick="return toggleRecipeEditRowMenu(this, event)">
-                <span aria-hidden="true"></span>
-            </button>
-            <div class="recipe-edit-row-menu recipe-url-log-menu" hidden>
-                <button type="button" onclick="closeRecipeEditRowMenus(); return createNewRecipe(this)">
-                    Create New Recipe
-                </button>
-                <button type="button" onclick="return setAllCurrentRecipeUrlSummariesCollapsed(false)">
-                    Expand all current recipes
-                </button>
-                <button type="button" onclick="return setAllCurrentRecipeUrlSummariesCollapsed(true)">
-                    Collapse all current recipes
-                </button>
-                <button type="button" class="delete" onclick="return clearSelectedCurrentRecipes(this)">
-                    Clear selected recipes
-                </button>
-                <button type="button" class="delete" onclick="return purgeSelectedCurrentRecipes(this)">
-                    Clear and purge selected recipes
-                </button>
-                <label class="recipe-menu-check-toggle recipe-url-log-ai-inferred-toggle"
-                       onclick="event.stopPropagation()">
-                    <input type="checkbox"
-                           data-current-recipes-ai-inferred-toggle
-                           onchange="return toggleCurrentRecipesAiInferredBadges(this, event)">
-                    <span>Hide AI-Inferred Recipe</span>
+<section id="currentRecipeUrlLogCard" class="rl" aria-labelledby="rl-title">
+    <script type="application/json" data-library-index>{{ current_urls|tojson }}</script>
+    <header class="rl-heading">
+        <div>
+            <h2 id="rl-title">Recipes <span class="rl-count">{{ current_urls|length }}</span></h2>
+            <p>Browse, search, and manage your recipes.</p>
+        </div>
+        <button type="button" class="rl-primary app-recipes-add-action" onclick="return createNewRecipe(this)">{{ shell.svg_icon("plus") }} Add Recipe</button>
+    </header>
+    <div class="rl-layout">
+        <div>
+            <nav class="rl-tabs" aria-label="Recipe collection">
+                <button type="button" data-recipe-tab="all" aria-pressed="true">All <span>{{ current_urls|length }}</span></button>
+                <button type="button" data-recipe-tab="favorites" aria-pressed="false">{{ shell.svg_icon("heart") }} Favorites <span data-total="favorites"></span></button>
+                {% if current_user and current_user.is_admin %}
+                <button type="button" data-open-pdfs onclick="return openSharedRecipePdfsPanel()">{{ shell.svg_icon("document") }} Recipe PDFs</button>
+                {% endif %}
+            </nav>
+            <div class="rl-toolbar">
+                <label class="rl-search">{{ shell.svg_icon("search") }}
+                    <input type="search" name="query" data-recipe-browse-search aria-label="Search recipes, ingredients, or cookbooks" placeholder="Search this collection" autocomplete="off">
                 </label>
-                <div class="recipe-url-summary-cookbook-menu-label">Food Rules</div>
-                <button type="button" onclick="return reapplyFoodRulesForCurrentRecipes(this, event)">
-                    Re-apply Food Rules to All Current Recipes
-                </button>
-                <div class="recipe-url-summary-cookbook-menu-label">Menu AI</div>
-                <button type="button" onclick="return generateSelectedMenuStubRecipes(this)">
-                    Generate Fast Recipes
-                </button>
-                <button type="button" onclick="return forceReprocessSelectedMenuRecipes(this)">
-                    Force Reprocess Selected
-                </button>
-                <button type="button" onclick="return generateAllMenuStubRecipes(this)">
-                    Generate Fast Recipes for All
-                </button>
-                <button type="button" onclick="return runFullRoutineForSelectedRecipes(this)">
-                    Generate Full Recipes
-                </button>
-                <button type="button" onclick="return runFullRoutineForAllMenuRecipes(this)">
-                    Generate Full Recipes for All
-                </button>
-                <button type="button" onclick="return runNutritionCategoriesForSelectedRecipes(this)">
-                    Run Nutrition / Categories
-                </button>
-                <button type="button" onclick="return generatePdfsForSelectedRecipes(this)">
-                    Generate PDFs
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <div class="card-collapse-content recipe-url-log-content"
-         id="recipeUrlLogContent"
-         data-collapse-content="recipe-url-log"
-         data-collapse-default="expanded"
-         data-collapse-mobile-default="collapsed">
-        {% if current_urls %}
-        <div class="recipe-url-collapsed-summary"
-             data-recipe-url-sort-list
-             aria-label="Current recipe URL summary">
-            {% for recipe in current_urls %}
-                <div class="recipe-url-summary-row{% if recipe.cover_image and recipe.cover_image.src %} recipe-url-summary-row-with-cover{% endif %}{% if loop.last %} recipe-url-summary-row-last{% endif %}"
-                     data-current-recipe-row
-                     data-recipe-url="{{ recipe.url }}"
-                     data-source-type="{{ recipe.source_type or '' }}"
-                     data-needs-ai-recipe="{% if recipe.needs_ai_recipe %}1{% else %}0{% endif %}"
-                     data-menu-section="{{ recipe.menu_section or '' }}"
-                     draggable="true">
-                    <div class="recipe-url-summary-header">
-                        <input type="checkbox"
-                               class="recipe-batch-select"
-                               data-recipe-batch-select
-                               data-recipe-url="{{ recipe.url }}"
-                               aria-label="Select {{ recipe.name }} for recipe actions"
-                               onclick="event.stopPropagation()">
-                        <button type="button"
-                                class="recipe-url-drag-handle"
-                                data-recipe-drag-handle
-                                aria-label="Reorder recipe {{ loop.index }}">
-                            <span class="recipe-url-drag-dots" aria-hidden="true">
-                                <span></span><span></span><span></span>
-                                <span></span><span></span><span></span>
-                            </span>
-                        </button>
-                        <div class="recipe-url-summary-title"
-                             onclick="return toggleCurrentRecipeUrlSummary(this, event)">
-                            <div class="recipe-url-summary-heading">
-                                <div class="recipe-url-summary-title-toggle"
-                                     data-recipe-url-summary-toggle
-                                     data-recipe-url="{{ recipe.url }}"
-                                     role="button"
-                                     tabindex="0"
-                                     aria-expanded="true"
-                                     onclick="return toggleCurrentRecipeUrlSummary(this, event)"
-                                     onkeydown="return handleCurrentRecipeUrlSummaryTitleKeydown(this, event)">
-                                    <span class="recipe-url-summary-title-line">
-                                        <a class="recipe-url-summary-number recipe-jump-link"
-                                           href="#recipeView"
-                                           data-recipe-url="{{ recipe.url }}"
-                                           title="Jump to {{ recipe.name }} in Shopping Lists"
-                                           data-recipe-index-label
-                                           onclick="return jumpToRecipeViewRecipe(this, event)">
-                                            Recipe {{ loop.index }}:
-                                        </a>
-                                        {{ recipe_title(recipe) }}
-                                        {% if recipe.import_failure_status and recipe.import_failure_status.failed %}
-                                            <span class="menu-recipe-status-badge menu-recipe-status-failed"
-                                                  title="{{ recipe.import_failure_status.title }}"
-                                                  aria-label="{{ recipe.import_failure_status.title }}">
-                                                {{ recipe.import_failure_status.label }}
-                                            </span>
-                                        {% endif %}
-                                        {% set recipe_needs_food_review = recipe.food_rule_status.needs_review %}
-                                        {% set recipe_is_menu_stub = recipe.needs_ai_recipe or recipe.source_type == "menu_item_stub" %}
-                                        {% set recipe_is_ai_inferred = recipe.source_type == "menu_item_inferred" or recipe.ai_inferred %}
-                                        {% set recipe_has_menu_snapshot = recipe.parent_menu_snapshot_id or recipe.menu_mega_snapshot_id %}
-                                        {% if recipe_is_menu_stub or recipe_is_ai_inferred or recipe_needs_food_review %}
-                                            <span class="recipe-url-summary-status-row">
-                                                {% if recipe_is_menu_stub %}
-                                                    <span class="menu-recipe-status-badge menu-recipe-status-stub">
-                                                        Menu Stub - AI recipe not generated yet
-                                                    </span>
-                                                {% elif recipe_is_ai_inferred %}
-                                                    <span class="menu-recipe-status-badge menu-recipe-status-generated">
-                                                        AI-Inferred Recipe
-                                                    </span>
-                                                {% endif %}
-                                                {% if recipe_needs_food_review %}
-                                                    <button type="button"
-                                                            class="food-rule-marker recipe-log-food-review-btn recipe-url-summary-food-review"
-                                                            data-recipe-url="{{ recipe.url }}"
-                                                            title="{{ recipe.food_rule_status.marker }}"
-                                                            aria-label="Food Review: {{ recipe.food_rule_status.count }} item{% if recipe.food_rule_status.count != 1 %}s{% endif %} need review"
-                                                            onclick="return openRecipeFoodReviewFromRecipeView(this, event)">
-                                                        Food Review ({{ recipe.food_rule_status.count }})
-                                                    </button>
-                                                {% endif %}
-                                                {% if recipe_is_menu_stub %}
-                                                    <button type="button"
-                                                            class="menu-recipe-generate-inline"
-                                                            data-recipe-url="{{ recipe.url }}"
-                                                            onclick="return generateMenuStubRecipe(this, event)">
-                                                        Generate Fast Recipe
-                                                    </button>
-                                                    {% if recipe.menu_section %}
-                                                        <button type="button"
-                                                                class="menu-recipe-generate-inline"
-                                                                data-menu-section="{{ recipe.menu_section }}"
-                                                                onclick="return generateMenuStubSection(this, event)">
-                                                            Generate Fast Section
-                                                        </button>
-                                                        <button type="button"
-                                                                class="menu-recipe-generate-inline"
-                                                                data-menu-section="{{ recipe.menu_section }}"
-                                                                onclick="return generateMenuStubFullSection(this, event)">
-                                                            Generate Full Section
-                                                        </button>
-                                                    {% endif %}
-                                                {% endif %}
-                                                {% if (recipe_is_menu_stub or recipe_is_ai_inferred) and recipe_has_menu_snapshot %}
-                                                    <button type="button"
-                                                            class="menu-recipe-generate-inline"
-                                                            data-menu-snapshot-id="{{ recipe.parent_menu_snapshot_id or recipe.menu_mega_snapshot_id }}"
-                                                            onclick="return viewMegaMenuJson(this, event)">
-                                                        View Mega Menu JSON
-                                                    </button>
-                                                {% endif %}
-                                            </span>
-                                        {% endif %}
-                                    </span>
-                                </div>
-                            </div>
-                            <div class="recipe-url-summary-body">
-                                {% if recipe.cover_image and recipe.cover_image.src %}
-                                    <div class="recipe-url-summary-main">
-                                        <img class="recipe-cover-image recipe-url-summary-cover"
-                                             src="data:image/gif;base64,R0lGODlhAQABAAAAACw="
-                                             data-deferred-src="{{ recipe.cover_image.thumb_url or recipe.cover_image.card_url or recipe.cover_image.src }}"
-                                             {% if recipe.cover_image.srcset %}data-deferred-srcset="{{ recipe.cover_image.srcset }}"{% endif %}
-                                             sizes="(max-width: 700px) 38vw, 280px"
-                                             data-full-src="{{ recipe.cover_image.src }}"
-                                             alt="{{ recipe.cover_image.alt or recipe.name }}"
-                                             loading="lazy"
-                                             decoding="async"
-                                             fetchpriority="low">
-                                    </div>
-                                {% endif %}
-                                <div class="recipe-url-summary-meta">
-                                {% if recipe.base_servings %}
-                                    <div class="recipe-url-summary-servings">
-                                        <span class="recipe-url-summary-meta-label">Servings:</span>
-                                        <span class="recipe-url-summary-meta-value">
-                                            <span>{{ recipe.base_servings }}</span>
-                                            {% if recipe.quantity != 1 and recipe.scaled_servings %}
-                                                <span>-> {{ recipe.scaled_servings }}</span>
-                                            {% endif %}
-                                        </span>
-                                    </div>
-                                {% endif %}
-                                {% if recipe.serving_basis %}
-                                    <div class="recipe-url-summary-serving-basis">
-                                        <span class="recipe-url-summary-meta-label">Serving Basis:</span>
-                                        <span class="recipe-url-summary-meta-value">{{ recipe.serving_basis }}</span>
-                                    </div>
-                                {% endif %}
-                                {% if recipe.calories %}
-                                    <div class="recipe-url-summary-calories">
-                                        <span class="recipe-url-summary-meta-label">Calories:</span>
-                                        <span class="recipe-url-summary-meta-value">{{ recipe.calories }}</span>
-                                    </div>
-                                {% endif %}
-                                <div class="recipe-url-summary-amount">
-                                    <span class="recipe-url-summary-amount-label recipe-url-summary-meta-label">Scale:</span>
-                                    <div class="recipe-quantity-control recipe-url-summary-quantity recipe-url-summary-meta-value">
-                                        <select class="recipe-quantity-input recipe-scaling-select"
-                                                data-recipe-number="{{ loop.index }}"
-                                                data-recipe-url="{{ recipe.url }}"
-                                                aria-label="Recipe {{ loop.index }} amount">
-                                            {% for option in recipe.scaling_options %}
-                                                <option value="{{ option.value }}"
-                                                        {% if option.selected %}selected{% endif %}>
-                                                    {{ option.label }}
-                                                </option>
-                                            {% endfor %}
-                                        </select>
-                                    </div>
-                                </div>
-                                {% if recipe.cookbook_name %}
-                                    <div class="recipe-url-summary-cookbook">
-                                        <span class="recipe-url-summary-cookbook-label recipe-url-summary-meta-label">Cookbook:</span>
-                                        <div class="recipe-url-summary-cookbook-value recipe-url-summary-meta-value recipe-url-summary-cookbook-menu-wrap recipe-edit-row-menu-wrap">
-                                            <button type="button"
-                                                    class="recipe-url-summary-cookbook-select"
-                                                    aria-label="Cookbook actions for recipe {{ loop.index }}"
-                                                    aria-haspopup="true"
-                                                    aria-expanded="false"
-                                                    onclick="return toggleRecipeEditRowMenu(this, event)">
-                                                <span class="recipe-url-summary-cookbook-name">{{ recipe.cookbook_name }}</span>
-                                                <span class="recipe-url-summary-cookbook-chevron" aria-hidden="true"></span>
-                                            </button>
-                                                <div class="recipe-edit-row-menu recipe-url-summary-cookbook-menu" hidden>
-                                                    <button type="button"
-                                                            data-recipe-url="{{ recipe.url }}"
-                                                            onclick="return createRecipeLogCookbook(this)">
-                                                        Create New Cookbook
-                                                    </button>
-                                                    {% if cookbook_view and cookbook_view.cookbooks %}
-                                                        <div class="recipe-url-summary-cookbook-menu-label">Move to cookbook</div>
-                                                        {% for cookbook in cookbook_view.cookbooks %}
-                                                            {% if cookbook.id != recipe.cookbook_id %}
-                                                                <button type="button"
-                                                                        data-recipe-url="{{ recipe.url }}"
-                                                                        data-cookbook-id="{{ cookbook.id }}"
-                                                                        data-cookbook-name="{{ cookbook.name }}"
-                                                                        onclick="return moveRecipeLogCookbook(this)">
-                                                                    {{ cookbook.name }}
-                                                                </button>
-                                                            {% endif %}
-                                                        {% endfor %}
-                                                    {% endif %}
-                                                    {% if unclassified_cookbook.id and not recipe.cookbook_is_unclassified %}
-                                                        <button type="button"
-                                                                class="delete"
-                                                                data-recipe-url="{{ recipe.url }}"
-                                                                data-cookbook-id="{{ unclassified_cookbook.id }}"
-                                                                data-cookbook-name="{{ unclassified_cookbook.name }}"
-                                                                onclick="return deleteRecipeLogCookbookAssignment(this)">
-                                                            Remove cookbook assignment
-                                                        </button>
-                                                    {% endif %}
-                                                </div>
-                                        </div>
-                                    </div>
-                                {% endif %}
-                                {% if recipe.rating %}
-                                    <div class="recipe-url-summary-rating">
-                                        <span class="recipe-url-summary-rating-label recipe-url-summary-meta-label">Rating:</span>
-                                        <span class="recipe-url-summary-rating-value recipe-url-summary-meta-value">
-                                            <span class="recipe-rating-display"
-                                                  aria-label="{{ recipe.rating }} out of 5 stars"
-                                                  title="{{ recipe.rating }} out of 5 stars">
-                                                {{ recipe.rating_stars }}
-                                            </span>
-                                        </span>
-                                    </div>
-                                {% endif %}
-                                </div>
-                            </div>
-                        </div>
-                        <div class="recipe-url-summary-actions">
-                            {% set recipe_menu_order_url = recipe.menu_order_url or recipe.deep_link_url %}
-                            {% if recipe_menu_order_url %}
-                                <a class="menu-order-icon-link recipe-url-menu-order-link"
-                                   href="{{ recipe_menu_order_url }}"
-                                   target="_blank"
-                                   rel="noopener noreferrer"
-                                   aria-label="Open menu order URL for {{ recipe.name }}"
-                                   title="Open menu order URL"
-                                   onclick="event.stopPropagation()">
-                                    <img class="menu-order-icon-image"
-                                         src="{{ url_for('static', filename='images/menu-order-icon.svg') }}"
-                                         alt=""
-                                         aria-hidden="true">
-                                    <span class="sr-only">Open menu order URL</span>
-                                </a>
-                            {% endif %}
-                            <div class="recipe-url-summary-menu-wrap recipe-edit-row-menu-wrap">
-                                <button type="button"
-                                        class="recipe-edit-row-menu-btn recipe-url-summary-menu-btn"
-                                        aria-label="Recipe {{ loop.index }} actions"
-                                        title="Recipe {{ loop.index }} actions"
-                                        aria-haspopup="true"
-                                        aria-expanded="false"
-                                        onclick="return toggleRecipeEditRowMenu(this, event)">
-                                    <span aria-hidden="true"></span>
-                                </button>
-                                <div class="recipe-edit-row-menu overflow-menu recipe-url-summary-menu" hidden>
-                                    <div class="overflow-menu-section recipe-view-menu-section">
-                                        <div class="overflow-menu-section-title recipe-view-menu-section-title">Recipe Details</div>
-                                        <button type="button"
-                                                class="recipe-url-summary-collapse-menu-toggle"
-                                                onclick="return toggleCurrentRecipeUrlSummaryFromMenu(this)">
-                                            Collapse this recipe
-                                        </button>
-                                        <button type="button"
-                                                onclick="return setAllCurrentRecipeUrlSummariesCollapsed(false)">
-                                            Expand all current recipes
-                                        </button>
-                                        <button type="button"
-                                                onclick="return setAllCurrentRecipeUrlSummariesCollapsed(true)">
-                                            Collapse all current recipes
-                                        </button>
-                                    </div>
-                                    <div class="overflow-menu-section recipe-view-menu-section">
-                                        <div class="overflow-menu-section-title recipe-view-menu-section-title">Generate Images</div>
-                                        <div class="recipe-view-generate-submenu-row">
-                                            <button type="button"
-                                                    class="recipe-view-generate-submenu-toggle"
-                                                    aria-haspopup="true"
-                                                    aria-expanded="false"
-                                                    onclick="return toggleRecipeViewGenerateSubmenu(this, event)">
-                                                Regenerate images...
-                                            </button>
-                                            <div class="overflow-submenu recipe-view-generate-submenu" hidden>
-                                                <div class="overflow-menu-section-title recipe-view-menu-section-title">Choose image scope</div>
-                                                <button type="button"
-                                                        onclick="return generateCurrentRecipeImagesFromMenu(this, { imageScope: 'all' })">
-                                                    All sections
-                                                </button>
-                                                <button type="button"
-                                                        onclick="return generateCurrentRecipeImagesFromMenu(this, { imageScope: 'title' })">
-                                                    Title image only
-                                                </button>
-                                                <button type="button"
-                                                        onclick="return generateCurrentRecipeImagesFromMenu(this, { imageScope: 'ingredients' })">
-                                                    Ingredients only
-                                                </button>
-                                                <button type="button"
-                                                        onclick="return generateCurrentRecipeImagesFromMenu(this, { imageScope: 'equipment' })">
-                                                    Equipment only
-                                                </button>
-                                                <button type="button"
-                                                        onclick="return generateCurrentRecipeImagesFromMenu(this, { imageScope: 'instructions' })">
-                                                    Instruction steps only
-                                                </button>
-                                            </div>
-                                        </div>
-                                        <div class="recipe-view-generate-submenu-row">
-                                            <button type="button"
-                                                    class="recipe-view-generate-submenu-toggle"
-                                                    aria-haspopup="true"
-                                                    aria-expanded="false"
-                                                    onclick="return toggleRecipeViewGenerateSubmenu(this, event)">
-                                                Generate missing images...
-                                            </button>
-                                            <div class="overflow-submenu recipe-view-generate-submenu" hidden>
-                                                <div class="overflow-menu-section-title recipe-view-menu-section-title">Choose image scope</div>
-                                                <button type="button"
-                                                        onclick="return generateCurrentRecipeImagesFromMenu(this, { missingOnly: true, imageScope: 'all' })">
-                                                    All sections
-                                                </button>
-                                                <button type="button"
-                                                        onclick="return generateCurrentRecipeImagesFromMenu(this, { missingOnly: true, imageScope: 'title' })">
-                                                    Title image only
-                                                </button>
-                                                <button type="button"
-                                                        onclick="return generateCurrentRecipeImagesFromMenu(this, { missingOnly: true, imageScope: 'ingredients' })">
-                                                    Ingredients only
-                                                </button>
-                                                <button type="button"
-                                                        onclick="return generateCurrentRecipeImagesFromMenu(this, { missingOnly: true, imageScope: 'equipment' })">
-                                                    Equipment only
-                                                </button>
-                                                <button type="button"
-                                                        onclick="return generateCurrentRecipeImagesFromMenu(this, { missingOnly: true, imageScope: 'instructions' })">
-                                                    Instruction steps only
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="overflow-menu-section recipe-view-menu-section recipe-url-food-rules-menu-section">
-                                        <div class="overflow-menu-section-title recipe-view-menu-section-title">Food Rules</div>
-                                        <button type="button"
-                                                data-recipe-url="{{ recipe.url }}"
-                                                data-recipe-name="{{ recipe.name }}"
-                                                onclick="return reapplyFoodRulesForCurrentRecipe(this, event)">
-                                            Re-apply Food Rules to This Recipe
-                                        </button>
-                                    </div>
-                                <div class="overflow-menu-section recipe-view-menu-section">
-                                    <div class="overflow-menu-section-title recipe-view-menu-section-title">Recipe</div>
-                                    <button type="button"
-                                            data-recipe-url="{{ recipe.url }}"
-                                            data-recipe-number="{{ loop.index }}"
-                                            onclick="return estimateCurrentRecipeNutritionFromMenu(this)">
-                                        ⌁ Estimate per serving basis
-                                    </button>
-                                    <a class="recipe-edit-menu-link"
-                                       href="{{ recipe_edit_page_url(recipe.url) }}"
-                                       data-recipe-url="{{ recipe.url }}"
-                                       onclick="return openRecipeEditPageFromMenu(this, event)">
-                                        Edit recipe
-                                    </a>
-                                    {% set recipe_public_pdf_url = recipe.pdf_public_url %}
-                                    {% set recipe_pdf_url = recipe_public_pdf_url or (recipe_archive_pdf_url(recipe.url, kind='generated_recipe') if recipe.archive_pdf_available else "") %}
-                                     {% if recipe_pdf_url %}
-                                         <a class="recipe-edit-menu-link recipe-url-summary-pdf"
-                                                data-publish-recipe="{{ recipe.url }}"
-                                                href="{{ recipe_pdf_url }}"
-                                                target="_blank"
-                                                rel="noopener noreferrer">
-                                             Open recipe PDF
-                                         </a>
-                                     {% endif %}
-                                    {% set source_pdf_url = recipe.source_pdf_public_url or (recipe_archive_pdf_url(recipe.url) if recipe.archive_pdf_available else "") %}
-                                    {% if source_pdf_url %}
-                                        <a class="recipe-edit-menu-link recipe-url-summary-source-pdf"
-                                           href="{{ source_pdf_url }}"
-                                           target="_blank"
-                                           rel="noopener noreferrer">
-                                            Open source PDF
-                                        </a>
-                                    {% endif %}
-                                 </div>
-                                    <div class="overflow-menu-section recipe-view-menu-section">
-                                        <div class="overflow-menu-section-title recipe-view-menu-section-title">Recipe Order</div>
-                                        <button type="button"
-                                                onclick="moveRecipeEditRow(this, -1); return false;">
-                                            Move Up
-                                        </button>
-                                        <button type="button"
-                                                onclick="moveRecipeEditRow(this, 1); return false;">
-                                            Move Down
-                                        </button>
-                                    </div>
-                                    <div class="overflow-menu-section recipe-view-menu-section recipe-view-menu-section-danger">
-                                        <form method="POST"
-                                              action="{{ url_for('recipe_bp.remove_recipe_route') }}"
-                                              class="remove-recipe-form recipe-url-summary-remove-form recipe-url-summary-menu-form"
-                                              data-confirm-message="Remove this recipe URL?">
-                                            <input type="hidden" name="url" value="{{ recipe.url }}">
-                                            <button type="submit"
-                                                    class="delete recipe-url-summary-remove"
-                                                    aria-label="Remove recipe {{ loop.index }} from current recipes">
-                                                Remove from current recipes
-                                            </button>
-                                        </form>
-                                        <form method="POST"
-                                              action="{{ url_for('recipe_bp.purge_recipe_route') }}"
-                                              class="remove-recipe-form recipe-url-summary-remove-form recipe-url-summary-menu-form"
-                                              data-confirm-message="Purge this recipe from current recipes and every cookbook?">
-                                            <input type="hidden" name="url" value="{{ recipe.url }}">
-                                            <button type="submit"
-                                                    class="delete recipe-url-summary-remove"
-                                                    aria-label="Purge recipe {{ loop.index }} from current recipes and every cookbook">
-                                                Purge from all cookbooks and current recipes
-                                            </button>
-                                        </form>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                <button type="button" data-action="filters" aria-controls="recipeBrowseFilters" aria-expanded="false">{{ shell.svg_icon("filter") }} Filters</button>
+                <select data-order aria-label="Sort recipes">
+                    {% for value, label in [('manual','Manual order'), ('added','Recently added'), ('oldest','Oldest first'), ('updated','Recently updated'), ('asc','Name A–Z'), ('desc','Name Z–A'), ('rating','Highest rated'), ('minutes','Cooking time'), ('calories','Calories')] %}
+                    <option value="{{ value }}">{{ label }}</option>
+                    {% endfor %}
+                </select>
+                <div class="rl-views" role="group" aria-label="Recipe view">
+                    {% for view in ['grid','list'] %}
+                    <button type="button" data-view="{{ view }}" aria-label="{{ view|title }} view" title="{{ view|title }} view">{{ shell.svg_icon(view) }}</button>
+                    {% endfor %}
                 </div>
-            {% endfor %}
+                <button type="button" data-action="select" aria-pressed="false">{{ shell.svg_icon("check") }} Select</button>
+                <button type="button" popovertarget="rl-tools">{{ shell.svg_icon("more") }} Recipe Tools</button>
+            </div>
+            <div id="recipeBrowseFilters" class="rl-filters" hidden>
+                {% for key,label in [('book','Cookbook'), ('category','Meal category'), ('cuisine','Cuisine'), ('profiles','Dietary profile')] %}
+                <label>{{ label }}<select name="{{ key }}"><option value="">All</option></select></label>
+                {% endfor %}
+                <label>Origin<select name="origin">
+                    <option value="">All</option><option value="manual">Created by you</option>
+                    <option value="ai">AI-inferred</option><option value="imported">Imported</option>
+                </select></label>
+                <label>Minimum rating<select name="rating">
+                    <option value="">Any rating</option>
+                    {% for n in range(5,0,-1) %}<option value="{{ n }}">{{ n }} ★ or higher</option>{% endfor %}
+                </select></label>
+                {% for key,label,unit,steps in [('minutes','Time','min',[15,30,45,60,90]), ('calories','Calories','kcal',[200,300,400,500,600,800])] %}
+                <label>{{ label }}<select name="{{ key }}">
+                    <option value="">Any</option>
+                    {% for n in steps %}<option value="{{ n }}">Up to {{ n }} {{ unit }}</option>{% endfor %}
+                </select></label>
+                {% endfor %}
+                <label>Files<select name="missing">
+                    <option value="">All</option><option value="image">Missing image</option><option value="pdf">Missing recipe PDF</option>
+                </select></label>
+            </div>
+            <div class="rl-chips"></div>
+            <div class="rl-bulk" hidden>
+                <strong aria-live="polite"></strong>
+                <button type="button" data-action="visible">Select visible</button>
+                <button type="button" data-action="matches">Select all matching</button>
+                <button type="button" data-action="clear-selection">Clear selection</button>
+                <button type="button" popovertarget="rl-tools">Actions</button>
+                <button type="button" data-action="cancel">Cancel</button>
+            </div>
+            <div class="rl-reorder" hidden>
+                <span>Drag a handle or use the arrows to move a recipe. Changes save automatically.</span>
+                <button type="button" data-action="reorder">Done</button>
+            </div>
+            <div class="rl-results" role="status"></div>
+            <div class="rl-grid" aria-label="Recipe collection"></div>
+            <div class="rl-empty" hidden>
+                {% if current_urls %}
+                <h3>No matching recipes</h3>
+                <button type="button" data-action="reset">Show all recipes</button>
+                {% else %}
+                <h3>No recipes yet</h3>
+                <p>Add your first recipe or import one from a website or document.</p>
+                <a href="#importPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="importPage" data-app-nav-target="importPage">Import recipes</a>
+                {% endif %}
+            </div>
+            <nav class="rl-pagination" aria-label="Recipe pages" hidden>
+                <button type="button" data-action="previous">Previous</button>
+                <span></span>
+                <button type="button" data-action="next">Next</button>
+            </nav>
         </div>
-        <div class="recipe-log-action-row recipe-url-summary-footer recipe-url-collapsed-actions">
-            <button type="button"
-                    class="create-recipe-btn recipe-url-summary-create"
-                    onclick="createNewRecipe(this)">
-                Create New Recipe
-            </button>
-        </div>
-        {% else %}
-            <div class="log-box">No current recipe URLs yet.</div>
-            <button type="button"
-                    class="create-recipe-btn create-recipe-empty-btn"
-                    onclick="createNewRecipe(this)">
-                Create New Recipe
-            </button>
-        {% endif %}
+        <aside aria-label="Recipe summary">
+            <section>
+                <h3>Recipe Overview</h3>
+                <div class="rl-total">{{ shell.svg_icon("recipes") }} <strong>{{ current_urls|length }}</strong> Total recipes</div>
+                {% for key, label in [('manual','Created by you'),('ai','AI-inferred'),('imported','Imported'),('favorites','Favorites')] %}
+                <button type="button" data-quick="{{ key }}">{{ label }} <span data-total="{{ key }}"></span></button>
+                {% endfor %}
+            </section>
+            <section>
+                <h3>Quick Filters</h3>
+                {% for key, label in [('added','Recently added'), ('favorites','Favorites'), ('assigned','Cookbook recipes'), ('unclassified','Unclassified'), ('image','Missing images'), ('pdf','Missing PDFs')] %}
+                <button type="button" data-quick="{{ key }}">{{ label }} <span data-total="{{ key }}"></span></button>
+                {% endfor %}
+            </section>
+            <section class="rl-ingredients"><h3>Popular Ingredients</h3></section>
+            {% if current_user %}
+            <section class="rl-ai">
+                <h3>{{ shell.svg_icon("sparkles") }} Discover with AI</h3>
+                <p>Find new recipes using your pantry and preferences.</p>
+                <button type="button" class="rl-primary" data-action="discover">Discover Recipes with AI</button>
+            </section>
+            {% endif %}
+        </aside>
     </div>
-</div>
-{% endif %}
-
+    <div id="rl-tools" class="rl-menu" popover aria-label="Recipe Tools">
+        <strong>Display</strong>
+        <button type="button" data-action="expand">Expand all details</button>
+        <button type="button" data-action="collapse">Collapse all details</button>
+        <label><input type="checkbox" data-current-recipes-ai-inferred-toggle onchange="return toggleCurrentRecipesAiInferredBadges(this, event)"> Hide AI-Inferred Recipe badges</label>
+        <button type="button" data-action="reorder">Manual reorder mode</button>
+        <strong>All current recipes</strong>
+        <button type="button" onclick="return reapplyFoodRulesForCurrentRecipes(this,event)">Re-apply food rules to all</button>
+        <button type="button" onclick="return generateAllMenuStubRecipes(this)">Generate fast recipes for all stubs</button>
+        <button type="button" onclick="return runFullRoutineForAllMenuRecipes(this)">Generate full recipes for all menu items</button>
+        <strong data-scope>Selected recipes</strong>
+        <button type="button" data-action="select">Select recipes</button>
+        <button type="button" data-selected="stub" onclick="return generateSelectedMenuStubRecipes(this)">Generate fast recipes for selected stubs</button>
+        <button type="button" data-selected onclick="return runFullRoutineForSelectedRecipes(this)">Generate full recipes for selected</button>
+        <button type="button" data-selected="menu" onclick="return forceReprocessSelectedMenuRecipes(this)">Force reprocess selected menu items</button>
+        <button type="button" data-selected onclick="return runNutritionCategoriesForSelectedRecipes(this)">Run nutrition / categories</button>
+        <button type="button" data-selected onclick="return generatePdfsForSelectedRecipes(this)">Generate PDFs</button>
+        <strong>Remove selected</strong>
+        <button type="button" data-selected class="rl-danger" onclick="return clearSelectedCurrentRecipes(this)">Clear selected recipes</button>
+        <button type="button" data-selected class="rl-danger" data-action="purge" data-endpoint="{{ url_for('recipe_bp.purge_recipe_route') }}">Clear and purge selected recipes</button>
+    </div>
+    <template data-library-card>
+        <article class="rl-card" data-current-recipe-row>
+            <a class="rl-photo" data-preview onclick="return openRecipeEditPageFromMenu(this, event)">{{ shell.app_icon("recipes") }}</a>
+            <label class="rl-select">
+                <input type="checkbox" data-recipe-batch-select>
+            </label>
+            <div class="rl-actions">
+                <button type="button" data-recipe-favorite onclick="return toggleRecipeFavorite(this,event)">{{ shell.svg_icon("heart") }}</button>
+                <button type="button" data-menu="actions">{{ shell.svg_icon("more") }}</button>
+            </div>
+            <div class="rl-move">
+                <button type="button" data-move="-1" aria-label="Move up">↑</button>
+                <span draggable="true" title="Drag to reorder">⠿</span>
+                <button type="button" data-move="1" aria-label="Move down">↓</button>
+            </div>
+            <div class="rl-body">
+                <h3><a data-preview onclick="return openRecipeEditPageFromMenu(this, event)"></a></h3>
+                <div class="rl-meta">
+                    <div class="rl-stars" role="group" aria-label="Rate recipe">
+                        {% for star in range(1,6) %}<button type="button" data-star="{{ star }}" aria-label="Rate {{ star }} out of 5">★</button>{% endfor %}
+                    </div>
+                    <span data-time>{{ shell.svg_icon("clock") }}<span></span></span>
+                    <span data-energy></span>
+                </div>
+                <div class="rl-labels">
+                    <span data-category></span>
+                    <span data-inferred>AI-inferred</span>
+                    <span data-stub>Menu stub</span>
+                    <span class="menu-recipe-status-failed" data-failed></span>
+                    <button type="button" data-review onclick="return openRecipeFoodReviewFromRecipeView(this, event)"></button>
+                </div>
+            </div>
+            <div class="rl-controls">
+                <button type="button" data-menu="book">{{ shell.svg_icon("cookbooks") }}<span></span></button>
+                <button type="button" data-action="details" aria-expanded="false">Details {{ shell.svg_icon("chevron-down") }}</button>
+            </div>
+            <div class="rl-scale">
+                <span data-servings></span>
+                <label>Scale <select class="recipe-quantity-input recipe-scaling-select"></select></label>
+            </div>
+            <div class="rl-details" hidden>
+                <p data-description></p>
+                <p data-basis></p>
+                <a data-preview onclick="return openRecipeEditPageFromMenu(this, event)">View full recipe</a>
+                <a data-edit onclick="return openRecipeEditPageFromMenu(this, event)">Edit recipe</a>
+                <a data-source target="_blank" rel="noopener noreferrer">Source</a>
+            </div>
+            <div class="rl-menu" data-popup="book" popover aria-label="Assign cookbook">
+                <button type="button" onclick="return createRecipeLogCookbook(this)">Create New Cookbook</button>
+                <strong>Move to cookbook</strong>
+                {% for book in cookbook_view.cookbooks %}
+                <button type="button" data-cookbook-id="{{ book.id }}" data-cookbook-name="{{ book.name }}"
+                        data-cookbook-unclassified="{{ '1' if book.is_unclassified else '0' }}"
+                        onclick="return moveRecipeLogCookbook(this)">{{ book.name }}</button>
+                {% endfor %}
+                {% if unclassified_cookbook.id %}
+                <button type="button" class="rl-danger" data-cookbook-id="{{ unclassified_cookbook.id }}"
+                        data-cookbook-name="{{ unclassified_cookbook.name }}" data-cookbook-unclassified="1"
+                        onclick="return deleteRecipeLogCookbookAssignment(this)">Remove cookbook assignment</button>
+                {% endif %}
+            </div>
+            <div class="rl-menu" data-popup="actions" popover aria-label="Recipe actions">
+                <strong>Recipe</strong>
+                <a data-preview onclick="return openRecipeEditPageFromMenu(this, event)">View recipe</a>
+                <a data-edit onclick="return openRecipeEditPageFromMenu(this, event)">Edit recipe</a>
+                <button type="button" onclick="return estimateCurrentRecipeNutritionFromMenu(this)">Estimate per serving basis</button>
+                <button type="button" onclick="return jumpToRecipeViewRecipe(this,event)">View in Shopping Lists</button>
+                <a data-source target="_blank" rel="noopener noreferrer">Open source</a>
+                <a data-order-link target="_blank" rel="noopener noreferrer">Open menu order URL</a>
+                <strong data-documents>Documents</strong>
+                <a class="recipe-url-summary-pdf" data-generated target="_blank" rel="noopener noreferrer">Open recipe PDF</a>
+                <a class="recipe-url-summary-source-pdf" data-original target="_blank" rel="noopener noreferrer">Open source PDF</a>
+                <strong>Images</strong>
+                <button type="button" data-action="photo">View full image</button>
+                {% for missing, label in [(false, 'Regenerate images'), (true, 'Generate missing images')] %}
+                <details>
+                    <summary>{{ label }}</summary>
+                    {% for scope,title in [('all','All sections'), ('title','Title image only'), ('ingredients','Ingredients only'), ('equipment','Equipment only'), ('instructions','Instruction steps only')] %}
+                    <button type="button" onclick="return generateCurrentRecipeImagesFromMenu(this, { missingOnly: {{ missing|tojson }}, imageScope: '{{ scope }}' })">{{ title }}</button>
+                    {% endfor %}
+                </details>
+                {% endfor %}
+                <strong>Food Rules</strong>
+                <button type="button" onclick="return reapplyFoodRulesForCurrentRecipe(this,event)">Re-apply food rules to this recipe</button>
+                <div data-menu-ai>
+                    <strong>Menu AI</strong>
+                    <button type="button" data-stub onclick="return generateMenuStubRecipe(this,event)">Generate Fast Recipe</button>
+                    <button type="button" data-menu-section onclick="return generateMenuStubSection(this,event)">Generate Fast Section</button>
+                    <button type="button" data-menu-section onclick="return generateMenuStubFullSection(this,event)">Generate Full Section</button>
+                    <button type="button" data-menu-snapshot-id onclick="return viewMegaMenuJson(this,event)">View Mega Menu JSON</button>
+                </div>
+                <strong>Organization</strong>
+                <button type="button" data-action="assign">Assign cookbook</button>
+                <button type="button" data-move="-1">Move up</button>
+                <button type="button" data-move="1">Move down</button>
+                <strong>Removal</strong>
+                {% for action, label in [('remove','Remove from Current Recipes'), ('purge','Purge from all cookbooks and Current Recipes')] %}
+                <form method="post" class="remove-recipe-form" action="{{ url_for('recipe_bp.' ~ action ~ '_recipe_route') }}">
+                    <input type="hidden" name="url">
+                    <button class="rl-danger" type="submit">{{ label }}</button>
+                </form>
+                {% endfor %}
+            </div>
+        </article>
+    </template>
+</section>
+{% else %}
+<script id="ingredientUnitConfig" type="application/json">{{ ingredient_unit_config | default({"units": [], "aliases": {}}) | tojson }}</script>
+<script id="ingredientTypeConfig" type="application/json">{{ ingredient_type_config | default({"types": []}) | tojson }}</script>
 <div id="recipeEditModal"
      class="recipe-edit-backdrop"
      aria-hidden="true">
@@ -3163,3 +2872,4 @@
         </div>
     </div>
 </div>
+{% endif %}

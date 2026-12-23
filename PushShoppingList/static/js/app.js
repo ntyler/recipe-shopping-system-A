@@ -862,11 +862,6 @@ async function openAppPage(pageId, options = {}) {
             }
         }
     }
-    if (pageId === "recipesPage" && (!targetId || targetId === pageId) && window.mobileRecipeBrowser?.active()) {
-        if (options.updateHash !== false) appShellUpdateHash(pageId);
-        await window.mobileRecipeBrowser.open();
-        return false;
-    }
     const panelId = WORKSPACE_PANEL_TARGETS[targetId] || "";
     if (panelId) {
         const panel = document.getElementById(panelId);
@@ -1562,8 +1557,7 @@ function setRecipeFavoriteStateForUrl(recipeUrl, favorite) {
     document
         .querySelectorAll(`[data-recipe-favorite][data-recipe-url="${cssEscape(recipeUrl)}"]`)
         .forEach(button => setRecipeFavoriteButtonState(button, favorite));
-    if (document.querySelector('[data-recipe-tab="favorites"][aria-pressed="true"]')) applyRecipeBrowseFilters();
-    window.mobileRecipeBrowser?.syncFavorite(recipeUrl, favorite);
+    window.recipeLibrary?.syncFavorite(recipeUrl, favorite);
     window.mobileCookbooks?.syncFavorite(recipeUrl, favorite);
 }
 
@@ -4897,77 +4891,6 @@ function initGlobalAppSearch() {
     }
 }
 
-function recipeBrowseCards() {
-    return [...document.querySelectorAll("#recipesPage [data-recipe-preview-card]")];
-}
-
-function toggleRecipeBrowseFilters(button) {
-    const panel = document.getElementById("recipeBrowseFilters");
-    if (!panel) {
-        return false;
-    }
-    panel.hidden = !panel.hidden;
-    button?.setAttribute("aria-expanded", panel.hidden ? "false" : "true");
-    if (!panel.hidden) {
-        loadDesktopRecipeSearch();
-        panel.querySelector("input, select")?.focus();
-    }
-    return false;
-}
-
-function selectRecipeCollection(key) {
-    for (const button of document.querySelectorAll("[data-recipe-tab]")) {
-        const selected = button.dataset.recipeTab === key;
-        button.classList.toggle("is-active", selected);
-        button.setAttribute("aria-pressed", String(selected));
-    }
-    applyRecipeBrowseFilters();
-    if (key === "favorites") loadDesktopRecipeSearch();
-}
-
-function applyRecipeBrowseFilters() {
-    const favorites = document.querySelector('[data-recipe-tab="favorites"][aria-pressed="true"]');
-    const panel = document.getElementById("recipeBrowseFilters");
-    const query = normalizeAppShellSearchText(panel?.querySelector("[data-recipe-browse-search]")?.value || "");
-    const cookbook = normalizeAppShellSearchText(panel?.querySelector("[data-recipe-browse-cookbook]")?.value || "");
-    let visibleCount = 0;
-    recipeBrowseCards().forEach(card => {
-        const searchable = card.dataset.searchIndex || recipeSearchIndex({name: card.dataset.recipeName, book: card.dataset.recipeCookbook});
-        const matchesQuery = !query || recipeSearchMatches(searchable, query);
-        const matchesCookbook = !cookbook || recipeSearchText(card.dataset.recipeCookbook) === recipeSearchText(cookbook);
-        const matchesFavorites = !favorites || card.querySelector('[data-recipe-favorite][aria-pressed="true"]');
-        card.hidden = !(matchesQuery && matchesCookbook && matchesFavorites);
-        if (!card.hidden) {
-            visibleCount += 1;
-        }
-    });
-    const status = panel?.querySelector("[data-recipe-browse-status]");
-    if (status) {
-        status.textContent = `${visibleCount} visible recipe${visibleCount === 1 ? "" : "s"}.`;
-    }
-    const empty = document.querySelector("#recipesPage [data-no-favorites]");
-    if (empty) {
-        empty.hidden = !favorites || visibleCount > 0;
-        empty.textContent = query || cookbook ? "No favorites match these filters." : "No favorites yet. Select the heart on a recipe to save it here.";
-    }
-    return false;
-}
-
-function clearRecipeBrowseFilters() {
-    const panel = document.getElementById("recipeBrowseFilters");
-    const search = panel?.querySelector("[data-recipe-browse-search]");
-    const cookbook = panel?.querySelector("[data-recipe-browse-cookbook]");
-    if (search) {
-        search.value = "";
-    }
-    if (cookbook) {
-        cookbook.value = "";
-    }
-    applyRecipeBrowseFilters();
-    search?.focus();
-    return false;
-}
-
 function openNewCookbookForm() {
     openAppPage("cookbooksPage", {
         targetId: "cookbooksCard",
@@ -5039,38 +4962,6 @@ function clearPantryPageFilters() {
     summaryCards.forEach((card, index) => card.classList.toggle("is-active", index === 0));
     applyPantryPageFilters();
     search?.focus();
-    return false;
-}
-
-function cycleRecipeBrowseSort(button) {
-    const grid = document.querySelector("#recipesPage .app-recipes-grid");
-    if (!grid) {
-        return false;
-    }
-    const cards = recipeBrowseCards();
-    cards.forEach((card, index) => {
-        if (!card.dataset.recipeOriginalIndex) {
-            card.dataset.recipeOriginalIndex = String(index + 1);
-        }
-    });
-    const currentMode = String(button?.dataset.recipeSortMode || "original");
-    const nextMode = currentMode === "original" ? "name-asc" : (currentMode === "name-asc" ? "name-desc" : "original");
-    const sorted = [...cards].sort((left, right) => {
-        if (nextMode === "original") {
-            return Number(left.dataset.recipeOriginalIndex) - Number(right.dataset.recipeOriginalIndex);
-        }
-        const comparison = String(left.dataset.recipeName || "").localeCompare(String(right.dataset.recipeName || ""));
-        return nextMode === "name-desc" ? -comparison : comparison;
-    });
-    sorted.forEach(card => grid.appendChild(card));
-    if (button) {
-        button.dataset.recipeSortMode = nextMode;
-        button.setAttribute("aria-label", nextMode === "original" ? "Sort recipes by name" : `Recipe sort: ${nextMode === "name-asc" ? "name A to Z" : "name Z to A"}`);
-        const label = button.querySelector("span");
-        if (label) {
-            label.textContent = nextMode === "original" ? "Sort" : (nextMode === "name-asc" ? "A-Z" : "Z-A");
-        }
-    }
     return false;
 }
 
@@ -8293,6 +8184,7 @@ async function loadLazySection(sectionName, options = {}) {
             nextElement.dataset.lazyUrl = placeholder.dataset.lazyUrl || requestUrl.pathname;
             nextElement.dataset.lazyLoaded = "1";
             placeholder.replaceWith(nextElement);
+            if (sectionName === "current-recipes") window.recipeLibrary.mount(nextElement);
             if (sectionName === "pantry" && nextElement.matches(".pw")) {
                 window.pantryWorkspace.mount(nextElement);
             }
@@ -8345,7 +8237,6 @@ async function refreshLazySection(sectionName, options = {}) {
         return window.pantryWorkspace.refresh();
     }
     if (sectionName === "cookbooks") window.mobileCookbooks?.invalidate();
-    if (sectionName === "current-recipes") window.mobileRecipeBrowser?.invalidate();
     const target = lazySectionElement(sectionName);
 
     if (!target) {
@@ -19255,17 +19146,17 @@ function jumpToCurrentRecipeLogUrl(recipeUrl) {
         return false;
     }
 
-    if (!document.querySelector('[data-collapse-content="recipe-url-log"]') && lazySectionElement("current-recipes")) {
-        loadLazySection("current-recipes").then(() => jumpToCurrentRecipeLogUrl(recipeUrl));
+    if (document.getElementById("recipesPage")?.hidden) {
+        openAppPage("recipesPage", {scroll:false}).then(() => jumpToCurrentRecipeLogUrl(recipeUrl));
         return false;
     }
-
-    const content = document.querySelector('[data-collapse-content="recipe-url-log"]');
-
-    if (content && content.classList.contains("collapsed")) {
-        toggleCardCollapse("recipe-url-log");
+    if (lazySectionElement("current-recipes")?.dataset.lazyLoaded !== "1") {
+        loadLazySection("current-recipes").then(el => {
+            if (el?.dataset.lazyLoaded === "1") jumpToCurrentRecipeLogUrl(recipeUrl);
+        });
+        return false;
     }
-
+    window.recipeLibrary?.reveal(recipeUrl);
     const target = document.querySelector(`[data-current-recipe-row][data-recipe-url="${cssEscape(recipeUrl)}"]`)
         || document.getElementById("currentRecipeUrlLogCard");
 
@@ -23547,9 +23438,14 @@ function currentRecipeViewCardFromMenuButton(button) {
 }
 
 async function generateCurrentRecipeImagesFromMenu(button, options = {}) {
-    const card = currentRecipeViewCardFromMenuButton(button);
-
+    let card = currentRecipeViewCardFromMenuButton(button);
+    const url = button.dataset.recipeUrl;
     closeRecipeEditRowMenus();
+    if (!card && url) {
+        await loadLazySection("recipe-view");
+        card = await loadRecipeViewUntilRecipeAvailable(url);
+        if (!card) alert("Unable to load the recipe for image generation.");
+    }
 
     if (!card) {
         return false;
@@ -24342,9 +24238,8 @@ async function createNewRecipe(button) {
             throw new Error((data && data.error) || "Unable to create recipe.");
         }
 
-        // The mobile collection has no editor modal. Use Home's standalone
-        // editor without downloading every management section first.
-        if (button?.hasAttribute("data-mr-add") && openRecipeEditPageFallback(button, data.url, {fullEditor: true})) {
+        // The unified library loads the full editor only on demand.
+        if (button?.matches(".app-recipes-add-action") && openRecipeEditPageFallback(button, data.url, {fullEditor: true})) {
             return false;
         }
         await refreshStoreMarkup();
@@ -25397,7 +25292,7 @@ async function decideRecipeEditCategoriesWithChatGPT(button, mode = "missing", o
 
 async function openRecipeEditor(button, options = {}) {
     const url = button ? button.dataset.recipeUrl || "" : "";
-    let modal = document.getElementById("recipeEditModal");
+    const modal = document.getElementById("recipeEditModal");
     const optionObject = options && typeof options === "object" ? options : {};
     const shouldScrollToFoodReview = options === true || Boolean(options.scrollToFoodReview);
     const shouldActivateFoodReview = Boolean(optionObject.activateFoodReview);
@@ -25413,18 +25308,9 @@ async function openRecipeEditor(button, options = {}) {
         return;
     }
 
-    if (!modal && lazySectionElement("current-recipes")) {
-        await loadLazySection("current-recipes", { allowDuringAuthCollapse: true });
-        modal = document.getElementById("recipeEditModal");
-    }
-
-    if (!modal && lazySectionElement("recipe-view")) {
-        await loadLazySection("recipe-view", { allowDuringAuthCollapse: true });
-        modal = document.getElementById("recipeEditModal");
-    }
-
+    // The full editor lives on its own page. No library or shopping list fetch is needed.
     if (!modal) {
-        console.warn("Unable to open recipe editor: modal markup is not loaded.");
+        if (shouldScrollToFoodReview) options = {...optionObject, fullEditor:true, scrollToFoodReview:true};
         openRecipeEditPageFallback(button, url, options);
         return;
     }
@@ -25751,6 +25637,7 @@ function rememberRecipeEditPageReturnState(trigger) {
     };
 
     try {
+        if (state.sourceSurface === "current-recipes") window.recipeLibrary?.remember();
         sessionStorage.setItem(RECIPE_EDIT_PAGE_RETURN_STATE_KEY, JSON.stringify(state));
     } catch (err) {
         console.warn("Unable to remember recipe edit return location.", err);
@@ -25930,6 +25817,10 @@ async function restoreRecipeEditPageReturnState() {
     }
 
     await loadRecipeEditorReturnSurface(state);
+    if (state.sourceSurface === "current-recipes" && window.recipeLibrary) {
+        window.recipeLibrary.returnToCard(state.recipeUrl);
+        return;
+    }
     expandRecipeEditorReturnSurface(state);
 
     if (state.sourceSurface === "recipe-view") {
@@ -58493,7 +58384,7 @@ function restoreRecipeEditPopupMenu(menu) {
 
 function recipeEditActionRowFromButton(button) {
     const directRow = button
-        ? button.closest(recipeEditMovableRowSelector())
+        ? button.closest(recipeEditMovableRowSelector() + ", [data-current-recipe-row]")
         : null;
 
     if (directRow) {
@@ -70545,17 +70436,6 @@ async function runMenuRecipeServingBasisEstimate(button) {
     }
 }
 
-function menuStubRows() {
-    return Array.from(document.querySelectorAll('[data-current-recipe-row][data-needs-ai-recipe="1"]'));
-}
-
-function menuRecipeRows() {
-    return Array.from(document.querySelectorAll("[data-current-recipe-row]")).filter(row => {
-        const sourceType = String(row.dataset.sourceType || "").trim().toLowerCase();
-        return row.dataset.needsAiRecipe === "1" || sourceType === "menu_item_stub" || sourceType === "menu_item_inferred";
-    });
-}
-
 function recipeUrlFromElement(element) {
     if (!element) {
         return "";
@@ -70572,19 +70452,7 @@ function uniqueRecipeUrls(urls) {
 }
 
 function selectedRecipeBatchUrls(options = {}) {
-    const stubsOnly = options.stubsOnly === true;
-    const menuOnly = options.menuOnly === true;
-    const menuRows = menuOnly ? new Set(menuRecipeRows()) : null;
-    return uniqueRecipeUrls(Array.from(document.querySelectorAll("[data-recipe-batch-select]:checked")).map(input => {
-        const row = input.closest("[data-current-recipe-row]");
-        if (stubsOnly && (!row || row.dataset.needsAiRecipe !== "1")) {
-            return "";
-        }
-        if (menuOnly && (!row || !menuRows.has(row))) {
-            return "";
-        }
-        return recipeUrlFromElement(input);
-    }));
+    return window.recipeLibrary.batch({...options, selectedOnly:true});
 }
 
 async function clearSelectedCurrentRecipes(button) {
@@ -70595,7 +70463,7 @@ async function clearSelectedCurrentRecipes(button) {
     }
 
     const recipeLabel = urls.length === 1 ? "recipe" : "recipes";
-    const confirmMessage = `Clear ${urls.length} selected ${recipeLabel}? This removes ${recipeLabel === "recipe" ? "it" : "them"} from Current Recipes and removes unused shopping-list ingredients. Cookbooks are not purged.`;
+    const confirmMessage = `Clear ${urls.length} selected ${recipeLabel}?${window.recipeLibrary.selectionWarning()} This removes ${recipeLabel === "recipe" ? "it" : "them"} from Current Recipes and removes unused shopping-list ingredients. Cookbooks are not purged.`;
     if (!window.confirm(confirmMessage)) {
         return false;
     }
@@ -70648,31 +70516,21 @@ async function clearSelectedCurrentRecipes(button) {
 }
 
 function allMenuStubRecipeUrls() {
-    return uniqueRecipeUrls(menuStubRows().map(row => row.dataset.recipeUrl || ""));
+    return window.recipeLibrary.batch({stubsOnly:true});
 }
 
 function allMenuRecipeUrls() {
-    return uniqueRecipeUrls(menuRecipeRows().map(row => row.dataset.recipeUrl || ""));
+    return window.recipeLibrary.batch({menuOnly:true});
 }
 
 function menuStubRecipeUrlsForSection(sectionName) {
-    const target = String(sectionName || "").trim();
-    if (!target) {
-        return [];
-    }
-    return uniqueRecipeUrls(menuStubRows()
-        .filter(row => String(row.dataset.menuSection || "").trim() === target)
-        .map(row => row.dataset.recipeUrl || ""));
+    const section = String(sectionName || "").trim();
+    return section ? window.recipeLibrary.batch({section, stubsOnly:true}) : [];
 }
 
 function menuRecipeUrlsForSection(sectionName) {
-    const target = String(sectionName || "").trim();
-    if (!target) {
-        return [];
-    }
-    return uniqueRecipeUrls(menuRecipeRows()
-        .filter(row => String(row.dataset.menuSection || "").trim() === target)
-        .map(row => row.dataset.recipeUrl || ""));
+    const section = String(sectionName || "").trim();
+    return section ? window.recipeLibrary.batch({section, menuOnly:true}) : [];
 }
 
 async function refreshRecipesAfterMenuRoutine() {

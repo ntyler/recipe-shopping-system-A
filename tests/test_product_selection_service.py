@@ -512,7 +512,7 @@ class ProductSelectionServiceTest(unittest.TestCase):
         self.assertIn(".cookbook-filter-row", css)
         self.assertIn(".cookbook-restore-btn", css)
 
-    def test_cookbook_view_recipe_loads_editor_modal_lazily(self):
+    def test_cookbook_view_recipe_opens_standalone_editor(self):
         cookbook_template = Path("PushShoppingList/templates/sections/cookbooks.html").read_text(encoding="utf-8")
         script = Path("PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
         start = script.index("async function openRecipeEditor")
@@ -520,8 +520,8 @@ class ProductSelectionServiceTest(unittest.TestCase):
 
         self.assertIn("View Recipe", cookbook_template)
         self.assertIn("openRecipeEditPageFallback(this, this.dataset.recipeUrl); return false;", cookbook_template)
-        self.assertIn('lazySectionElement("current-recipes")', block)
-        self.assertIn('await loadLazySection("current-recipes", { allowDuringAuthCollapse: true });', block)
+        self.assertIn("openRecipeEditPageFallback(button, url, options);", block)
+        self.assertNotIn('loadLazySection("current-recipes"', block)
         self.assertIn('modal = document.getElementById("recipeEditModal");', block)
 
     def test_cookbook_move_reassigns_recipes_with_details_between_cookbooks(self):
@@ -1081,23 +1081,23 @@ class ProductSelectionServiceTest(unittest.TestCase):
         css = Path("PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
         script = Path("PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
 
-        self.assertIn("recipe-cover-image recipe-url-summary-cover", current_recipe_template)
+        self.assertIn("rl-photo", current_recipe_template)
         self.assertIn("recipe-cover-image cookbook-menu-recipe-image", cookbook_template)
         self.assertIn("recipe-cover-image recipe-url-summary-cover", cookbook_template)
         self.assertIn("recipe-cover-image recipe-view-cover", items_template)
-        self.assertIn("data-full-src", current_recipe_template)
+        self.assertIn("img.dataset.fullSrc", Path("PushShoppingList/static/js/recipe-library.js").read_text(encoding="utf-8"))
         self.assertIn("data-full-src", cookbook_template)
         self.assertIn("data-full-src", items_template)
-        self.assertIn("recipe-url-summary-header", current_recipe_template)
-        self.assertIn("recipe-url-summary-servings", current_recipe_template)
+        self.assertIn("rl-heading", current_recipe_template)
+        self.assertIn("data-servings", current_recipe_template)
         self.assertIn("cookbook-recipe-summary", cookbook_template)
         self.assertLess(
             cookbook_template.index("recipe-cover-image cookbook-menu-recipe-image"),
             cookbook_template.index("cookbook-menu-recipe-meta"),
         )
         self.assertLess(
-            current_recipe_template.index("recipe-cover-image recipe-url-summary-cover"),
-            current_recipe_template.index("recipe-url-summary-servings"),
+            current_recipe_template.index("rl-photo"),
+            current_recipe_template.index("data-servings"),
         )
         self.assertLess(
             cookbook_template.index("recipe-cover-image recipe-url-summary-cover"),
@@ -1208,24 +1208,18 @@ class ProductSelectionServiceTest(unittest.TestCase):
         self.assertIn("https://maps.apple.com/?q=", script)
         self.assertIn("shouldOpenAppleMaps() ? homeAddressAppleMapsUrl(address) : homeAddressGoogleMapsUrl(address)", address_script)
 
-    def test_store_manager_actions_match_recipe_log_buttons(self):
-        store_template = Path("PushShoppingList/templates/sections/store_options.html").read_text(encoding="utf-8")
-        recipe_log_template = Path("PushShoppingList/templates/sections/current_recipe_url_log.html").read_text(
-            encoding="utf-8"
-        )
-        css = Path("PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
+    def test_store_and_recipe_actions_have_distinct_edit_and_removal_controls(self):
+        store = Path("PushShoppingList/templates/sections/store_options.html").read_text(encoding="utf-8")
+        recipes = Path("PushShoppingList/templates/sections/current_recipe_url_log.html").read_text(encoding="utf-8")
 
-        self.assertIn("edit-recipe-btn recipe-url-summary-edit", recipe_log_template)
-        self.assertIn("remove-recipe-btn recipe-url-summary-remove", recipe_log_template)
-        self.assertIn("store-edit-btn edit-recipe-btn recipe-url-summary-edit", store_template)
-        self.assertIn("store-delete-btn remove-recipe-btn recipe-url-summary-remove", store_template)
-        self.assertIn("aria-label=\"Delete {{ store.label }}\"", store_template)
-        self.assertIn(">X</button>", store_template)
-        self.assertNotIn(">Delete</button>", store_template)
-        self.assertIn(".store-action-row .store-edit-btn", css)
-        self.assertIn(".store-action-row .store-delete-btn", css)
-        self.assertIn("width: 34px", css)
-        self.assertIn("height: 32px", css)
+        self.assertIn('class="rl-menu" data-popup="actions"', recipes)
+        self.assertIn('data-edit onclick="return openRecipeEditPageFromMenu(this, event)"', recipes)
+        self.assertIn('class="remove-recipe-form"', recipes)
+        self.assertIn('class="recipe-edit-row-menu-btn store-action-menu-btn"', store)
+        self.assertIn("openStoreEditModal('store-edit-{{ store_key }}', this)", store)
+        self.assertIn('class="store-delete-form store-action-menu-form"', store)
+        self.assertIn('aria-label="Delete {{ store.label }}"', store)
+        self.assertIn('class="delete store-action-menu-delete"', store)
 
     def test_store_manager_actions_stay_in_mobile_card_header(self):
         css = Path("PushShoppingList/static/css/app.css").read_text(encoding="utf-8")

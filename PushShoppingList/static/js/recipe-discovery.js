@@ -36,88 +36,6 @@ async function savedRecipeCards() {
     return (await response.json()).cards;
 }
 
-// Reuse the desktop card markup. Fetch the complete index only when the
-// filter is opened, leaving Home's initial eight-recipe payload unchanged.
-async function loadDesktopRecipeSearch() {
-    const panel = document.getElementById("recipeBrowseFilters");
-    if (!panel || panel.dataset.loading) return;
-    const status = panel.querySelector("[data-recipe-browse-status]");
-    panel.dataset.loading = "true";
-    status.textContent = "Loading collection…";
-    try {
-        const rows = await savedRecipeCards();
-        const cards = new Map(recipeBrowseCards().map(card => [card.dataset.recipeUrl, card]));
-        const grid = document.querySelector("#recipesPage .app-recipes-grid");
-        const urls = new Set(rows.map(row => row.url));
-        for (const [url, card] of cards) if (!urls.has(url)) card.remove();
-        for (const [index, row] of rows.entries()) {
-            let card = cards.get(row.url);
-            if (!card) {
-                card = document.createElement("article");
-                card.className = "app-recipe-card" + (row.image ? " app-recipe-card-with-image" : "");
-                card.dataset.recipePreviewCard = "";
-                card.dataset.recipeUrl = row.url;
-                card.dataset.recipeName = row.name;
-                const media = document.createElement("div");
-                media.className = "app-recipe-card-media";
-                if (row.image) {
-                    const image = new Image();
-                    image.alt = "";
-                    image.loading = "lazy";
-                    image.src = row.image;
-                    media.append(image);
-                } else {
-                    media.innerHTML = '<span class="app-recipe-card-fallback">' + recipePreviewIcon("image") + '</span>';
-                }
-                const favorite = document.querySelector("#mobileRecipes [data-mr-card]").content.querySelector(".mr-heart").cloneNode(true);
-                favorite.className = "app-recipe-favorite";
-                favorite.dataset.recipeUrl = row.url;
-                favorite.dataset.recipeName = row.name;
-                favorite.setAttribute("aria-pressed", String(row.favorite));
-                favorite.setAttribute("aria-label", "Toggle favorite for " + row.name);
-                favorite.onclick = event => toggleRecipeFavorite(favorite, event);
-                media.append(favorite);
-                const content = document.createElement("div");
-                content.className = "app-recipe-card-body";
-                const h3 = document.createElement("h3");
-                const title = document.createElement("a");
-                title.href = recipeEditPageUrl(row.url);
-                title.dataset.recipeUrl = row.url;
-                title.textContent = row.name;
-                title.onclick = event => openRecipeEditPageFromMenu(title, event);
-                h3.append(title);
-                const info = document.createElement("div");
-                info.className = "app-recipe-card-metadata";
-                info.textContent = [row.rating ? row.rating + " ★" : "", row.time, row.energy, row.book, row.category].filter(Boolean).join(" · ");
-                content.append(h3, info);
-                card.append(media, content);
-                grid.append(card);
-            }
-            card.dataset.searchIndex = recipeSearchIndex(row);
-            card.dataset.recipeOriginalIndex = index + 1;
-            card.dataset.recipeCookbook ||= row.book || "Unclassified";
-        }
-        if (rows.length) grid.querySelector(".app-recipes-empty-card")?.remove();
-        const footer = grid.nextElementSibling?.querySelector("span");
-        if (footer) footer.textContent = rows.length + " recipes in collection";
-        applyRecipeBrowseFilters();
-    } catch {
-        status.textContent = "Couldn’t load the full collection. Reopen filters to retry.";
-    } finally {
-        delete panel.dataset.loading;
-    }
-}
-
-const desktopRecipeSearch = document.querySelector("[data-recipe-browse-search]");
-let desktopSearchTimer;
-desktopRecipeSearch?.addEventListener("input", () => {
-    clearTimeout(desktopSearchTimer);
-    desktopSearchTimer = setTimeout(applyRecipeBrowseFilters, 180);
-});
-document.querySelectorAll("[data-local-recipes]").forEach(button => {
-    button.onclick = () => button.closest("form, #recipeBrowseFilters").querySelector("input[type=search]").focus();
-});
-
 function openRecipeDiscovery(query = "") {
     document.getElementById("recipeDiscovery")?.dispatchEvent(new CustomEvent("discover", {detail: query}));
 }
@@ -592,7 +510,7 @@ function initRecipeDiscovery(dialog) {
             const response = await api("/" + detail.job, {
                 action: "save", book: creating ? "" : book.value, new_book: creating ? bookName.value.trim() : ""
             });
-            window.mobileRecipeBrowser?.invalidate();
+            window.recipeLibrary?.invalidate();
             openSaved(response.url, plan);
         });
     }

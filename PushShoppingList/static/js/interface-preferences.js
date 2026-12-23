@@ -162,8 +162,7 @@
         if (id === "newRecipe" && byId("recipesPage")) return async () => {
             await openAppPage("recipesPage", {targetId: "recipesPage"});
             if (byId("recipesPage").hidden) return;
-            const button = byId("recipesPage").querySelector(
-                window.mobileRecipeBrowser?.active() ? "[data-mr-add]" : ".app-recipes-add-action");
+            const button = byId("recipesPage").querySelector(".app-recipes-add-action");
             button?.click();
         };
         if (id === "addItem" && byId("pantryPage")) return async () => {

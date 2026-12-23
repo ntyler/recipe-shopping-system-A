@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -13,16 +14,8 @@ def read_text(relative_path):
 
 
 def edit_recipe_blocks(template):
-    blocks = []
-    marker = "Edit recipe"
-    start = 0
-
-    while True:
-        index = template.find(marker, start)
-        if index == -1:
-            return blocks
-        blocks.append(template[max(0, index - 420):index + len(marker) + 80])
-        start = index + len(marker)
+    # Inspect just the edit anchor. Adjacent source and PDF links open new tabs.
+    return re.findall(r'<a\b[^>]*>\s*Edit recipe\s*</a>', template)
 
 
 def test_recipe_edit_menu_links_use_same_tab_page_navigation():
@@ -170,7 +163,7 @@ def test_food_review_badges_open_active_review_flow():
 
     assert recipe_view.count("openRecipeFoodReviewFromRecipeView(this, event)") == 1
     assert current_recipes.count("openRecipeFoodReviewFromRecipeView(this, event)") >= 1
-    assert "recipe-url-summary-status-row" in current_recipes
+    assert 'class="rl-labels"' in current_recipes
     assert cookbooks.count("openRecipeFoodReviewFromRecipeView(this, event)") >= 1
     assert "openIngredientFoodReviewFromRecipeView(this, event)" in recipe_view
 

@@ -24,7 +24,7 @@ def test_recipe_pdfs_are_managed_in_recipes():
     library = read_text("PushShoppingList/static/js/recipe-pdfs.js")
     assert "RECIPE SHARING" not in user_account_template
     assert "shared-recipe-pdfs" not in user_account_template
-    assert "data-open-pdfs" in app_workspaces_template
+    assert "data-open-pdfs" in current_recipe_template
     assert '{% include "sections/shared_recipe_pdfs.html" %}' in app_workspaces_template
     assert "main_bp.shared_recipe_pdfs_section" in section_template
     assert 'id="recipePdfs"' in section_template
@@ -203,7 +203,12 @@ def test_recipe_overflow_menus_include_source_pdf_near_recipe_pdf():
         assert template.index(recipe_pdf_class) < template.index(source_pdf_class)
         assert "Open recipe PDF" in template
         assert "Open source PDF" in template
-        assert "recipe_archive_pdf_url(recipe.url" in template
+        if template == current_recipe_template:
+            assert 'recipe_archive_pdf_url(url, kind=kind)' in routes
+            assert 'document_url("generated", PDF_KIND_GENERATED_RECIPE)' in routes
+            assert 'document_url("source", PDF_KIND_WEBPAGE_BACKUP)' in routes
+        else:
+            assert "recipe_archive_pdf_url(recipe.url" in template
         assert "kind='webpage_backup'" not in template
 
 

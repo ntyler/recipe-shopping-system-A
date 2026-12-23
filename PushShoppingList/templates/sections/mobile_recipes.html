@@ -1,8 +1,0 @@
-<div id="mobileRecipes" hidden data-cards-url="{{ url_for('main_bp.current_recipes_section', view='cards') }}">
-    <div class="mr-heading">
-        <h2>Recipes <span data-mr-count aria-live="polite">{{ current_recipe_count|default(0) }}</span></h2>
-        <button type="button" class="mr-primary" data-mr-add>{{ shell.svg_icon("plus") }} Add Recipe</button>
-    </div>
-    {% set sheet_id = "mobileRecipeSheet" %}
-    {% include "sections/recipe_browser.html" %}
-</div>
