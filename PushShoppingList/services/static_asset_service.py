@@ -70,7 +70,7 @@ def warm_startup_resources(app):
             "sections/job_activity.html", "sections/chatgpt_models.html",
             "sections/app_workspaces.html", "sections/settings_workspace.html",
             "sections/user_account.html", "sections/home_meals.html",
-            "sections/mobile_recipes.html", "sections/mobile_cookbooks.html",
+            "sections/current_recipe_url_log.html", "sections/mobile_cookbooks.html",
         ):
             app.jinja_env.get_template(name)
         for name in ("css/app.css", "js/app.js"):
