@@ -32,8 +32,8 @@ const base = process.argv[2];
     try {
         await page.goto(base + "/#aiPantrySection");
         await cards.first().waitFor();
-        if (scenario === "selection") {
-            await require("./pantry_selection.cjs")({page, root, panel});
+        if (scenario === "selection" || scenario === "cleanup") {
+            await require("./pantry_" + scenario + ".cjs")({page, root, panel});
             console.log(JSON.stringify({errors}));
             return;
         }

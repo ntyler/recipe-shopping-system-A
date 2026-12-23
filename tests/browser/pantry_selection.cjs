@@ -92,7 +92,7 @@ module.exports = async ({page, root, panel}) => {
     await item("Item 05").click();
     await bulk("delete");
     await page.evaluate(() => window.pantryWorkspace.refresh());
-    await panel.getByRole("button", {name:"Remove 1 item", exact:true}).click();
+    await panel.locator("footer").getByRole("button", {name:"Remove Entry", exact:true}).click();
     await panel.getByText(/inventory changed/).waitFor();
     await panel.getByText("Cancel").click();
     await count(0);
@@ -141,12 +141,12 @@ module.exports = async ({page, root, panel}) => {
     await item("Item 01").click();
     await item("Item 02").click();
     await bulk("delete");
-    await panel.getByText("Remove 2 pantry items?").waitFor();
+    await panel.getByText("Review 2 items").waitFor();
     await page.keyboard.press("Escape");
     await panel.waitFor({state:"hidden"});
     await count(2);
     await bulk("delete");
-    await panel.getByRole("button", {name:"Remove 2 items", exact:true}).click();
+    await panel.getByRole("button", {name:"Remove Entry (2)", exact:true}).click();
     await root.locator("[data-total]").filter({hasText:"10"}).waitFor();
     assert.ok(await bar.isHidden());
 };

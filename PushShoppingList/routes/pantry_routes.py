@@ -3,6 +3,8 @@ import mimetypes
 from flask import Blueprint
 from flask import abort
 from flask import jsonify
+from PushShoppingList.services import pantry_cleanup
+from PushShoppingList.services.pantry_service import InventoryConflict
 from flask import redirect
 from flask import request
 from flask import send_file
@@ -37,6 +39,23 @@ from PushShoppingList.services.user_account_service import current_user
 
 
 pantry_bp = Blueprint("pantry_bp", __name__)
+
+
+@pantry_bp.errorhandler(InventoryConflict)
+def inventory_conflict(error):
+    return jsonify(ok=False, error=str(error)), 409
+
+
+@pantry_bp.post("/pantry/cleanup")
+def cleanup_pantry():
+    try:
+        return jsonify(pantry_cleanup.apply(request.get_json(silent=True)))
+    except InventoryConflict as exc:
+        return inventory_conflict(exc)
+    except PermissionError:
+        return jsonify(ok=False, error="You cannot change this pantry."), 403
+    except ValueError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
 
 
 def pantry_message(category, text):
@@ -204,10 +223,10 @@ def delete_selected_pantry_items_route():
     deleted_count = int(result.get("deleted_count") or 0)
 
     if not item_ids:
-        pantry_message("error", "Select at least one pantry item to delete.")
+        pantry_message("error", "Select at least one pantry item to move to Trash.")
     elif deleted_count:
         item_label = "item" if deleted_count == 1 else "items"
-        pantry_message("success", f"Deleted {deleted_count} pantry {item_label}.")
+        pantry_message("success", f"Moved {deleted_count} pantry {item_label} to Trash.")
     else:
         pantry_message("error", result.get("error") or "No matching pantry items were found.")
 
@@ -217,7 +236,7 @@ def delete_selected_pantry_items_route():
 @pantry_bp.route("/pantry/items/<item_id>/delete", methods=["POST"])
 def delete_pantry_item_route(item_id):
     result = delete_pantry_item(item_id)
-    pantry_message("success" if result.get("ok") else "error", "Pantry item deleted." if result.get("ok") else "Pantry item was not found.")
+    pantry_message("success" if result.get("ok") else "error", "Pantry item moved to Trash." if result.get("ok") else result["error"])
     return redirect(url_for("main_bp.index", _anchor="aiPantryInventory"))
 
 
@@ -471,6 +490,10 @@ def commit_receipt():
             "product_name": product_name,
             "quantity": candidate.get("quantity") or 1,
             "source": "receipt",
+            "purchase_price": candidate.get("line_total"),
+            "purchase_quantity": candidate.get("quantity") or 1,
+            "purchase_unit": "",
+            "currency": (metadata or review["metadata"]).get("currency_code") or "",
             "store": (metadata or review["metadata"]).get("store_name") or "",
             "confidence": candidate.get("confidence", DEFAULT_CONFIDENCE_BY_SOURCE["receipt"]),
             "notes": receipt_note,

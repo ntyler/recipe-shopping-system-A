@@ -3,7 +3,7 @@
     let workspace;
     const scope = () => "pantry:" + recipeFavoriteSyncScope() + ":";
     const paths = {
-        all: "aiPantryInventory", soon: "aiPantryUseSoon", expired: "aiPantryExpired",
+        all: "aiPantryInventory", soon: "aiPantryUseSoon", expired: "aiPantryExpired", trash: "aiPantryTrash",
         cook: "aiPantryCookWithWhatIHave", feeling: "aiPantryCookWhatImFeeling",
         missing: "aiPantryMissingIngredients", suggestions: "aiPantrySuggestions",
     };
@@ -180,6 +180,7 @@
                     throw new Error("Couldn’t confirm the change. Refresh to check your inventory.");
                 }
                 const result = await response.json();
+                if (response.status === 409 && url === "/pantry/cleanup") await refresh();
                 if (!response.ok || !result.ok) throw new Error(result.error || result.message || "Update failed.");
                 dirty = false;
                 saving = false;
@@ -190,8 +191,9 @@
                 } else if (url !== "/pantry/receipt/upload") {
                     await refresh();
                 }
-                toast(result.message);
+                if (result.message) toast(result.message);
                 if (then) then(result);
+                if (result.shopping_changed) await refreshLazySection("recipe-view", {cacheBust:true});
             } catch (err) {
                 error(err.message);
             } finally {
@@ -265,6 +267,7 @@
             actions.onclick = () => itemActions(item);
             if (item.image_display_url) {
                 const img = new Image();
+                img.draggable = false;
                 img.alt = "";
                 img.loading = "lazy";
                 img.decoding = "async";
@@ -274,6 +277,7 @@
                 img.src = item.image_display_url;
                 get(".pw-photo").append(img);
             }
+            cleanup.draggable(main, item);
             cards.set(item.id, el);
             return el;
         }
@@ -318,7 +322,8 @@
             checkAll.indeterminate = !!selected.size && !checkAll.checked;
             bulk.querySelector("[data-selectable-count]").textContent = visible.length;
             bulk.querySelector("strong").textContent = selected.size + " selected";
-            bulk.querySelectorAll("button:not([data-pw=select])").forEach(el => el.disabled = !selected.size);
+            bulk.querySelector("[data-pw=expiredOnly]").hidden = tab === "expired" || !visible.some(isExpired);
+            bulk.querySelectorAll("button:not([data-pw=select],[data-pw=expiredOnly])").forEach(el => el.disabled = !selected.size);
         }
         checkAll.onchange = () => selectAll(checkAll.checked);
 
@@ -429,7 +434,8 @@
 
         function render() {
             const all = data.items;
-            const counts = {all: all.length, soon: all.filter(isSoon).length, expired: all.filter(isExpired).length};
+            const counts = {all: all.length, soon: all.filter(isSoon).length, expired: all.filter(isExpired).length,
+                trash: data.trash.length};
             find("[data-total]").textContent = counts.all;
             const homeCount = document.querySelector("[data-home-pantry-total]");
             if (homeCount) {
@@ -441,7 +447,8 @@
                 el.setAttribute("aria-pressed", String(key === tab));
                 if (key !== "ai") el.querySelector("span").textContent = counts[key];
             }
-            find(".pw-inventory").hidden = tab === "ai";
+            find(".pw-inventory").hidden = tab === "ai" || tab === "trash";
+            cleanup.render(tab);
             find(".pw-ai").hidden = tab !== "ai";
             const locations = find(".pw-locations");
             locations.replaceChildren();
@@ -565,6 +572,7 @@
             const version = panel(item ? "Edit item" : "Add Item");
             const form = clone("pwEditor");
             const fields = form.elements;
+            if (item?.status === "used") fields.status.add(new Option("Used", "used"));
             for (const location of data.locations) fields.storage_location.add(new Option(location.label,location.value));
             for (const category of data.sections) fields.store_section.add(new Option(nice(category),category));
             if (item) {
@@ -616,7 +624,9 @@
             form.onsubmit = event => {
                 event.preventDefault();
                 const values = new FormData(form);
-                if (!item && data.items.some(i => i.status !== "used" && !isExpired(i) &&
+                if (!item && data.items.some(i => !i.separate_batch && i.status !== "used" && !isExpired(i) &&
+                    (!fields.purchased_date.value || !i.purchased_date || i.purchased_date === fields.purchased_date.value) &&
+                    (!fields.expiration_date.value || !i.expiration_date || i.expiration_date === fields.expiration_date.value) &&
                     (!fields.storage_location.value || !i.storage_location || fields.storage_location.value === i.storage_location) &&
                     (!fields.unit.value || !i.unit || text(fields.unit.value) === text(i.unit)) &&
                     text(name(i)) === text(values.get("ingredient_name"))) &&
@@ -643,7 +653,8 @@
             if (item.status !== "used") {
                 if (item.status !== "frozen") body.append(btn("Mark opened today", () => lifecycle("mark_opened")),
                     btn("Mark frozen", () => lifecycle("mark_frozen")));
-                body.append(btn("Mark as used", () => lifecycle("mark_used")),
+                body.append(btn("Mark as Used Up", () => cleanup.review([item.id],"used")),
+                    btn("Throw Away", () => cleanup.review([item.id],"waste"), "pw-danger"),
                     btn("Dismiss reminders today", () => lifecycle("dismiss_today")));
             }
             body.append(btn("Item photo", () => { panel(name(item)); body.append(showImage(item)); }));
@@ -651,7 +662,7 @@
                 await edit(item);
                 if (find(".pw-form details")) find(".pw-form details").open = true;
             }));
-            body.append(btn("Remove item", () => remove([item.id]), "pw-danger"));
+            body.append(btn("Remove Entry", () => cleanup.review([item.id],"correction")));
         }
 
         function submitItems(action, ids, location) {
@@ -664,20 +675,6 @@
             for (const id of ids) values.append("pantry_item_id", id);
             if (location) values.set("storage_location", location);
             submit("/pantry/items/" + action, values);
-        }
-        function remove(ids) {
-            if (!ids.length) return;
-            const single = ids.length === 1;
-            const item = single && data.items.find(i => i.id === ids[0]);
-            if (single && !item) return error("This item is no longer in your pantry.");
-            const count = ids.length + (single ? " item" : " items");
-            panel("Remove " + ids.length + (single ? " pantry item?" : " pantry items?"));
-            const message = (single ? name(item) : "These items") + " will be permanently removed from your pantry.";
-            const footer = node("footer");
-            const cancel = btn("Cancel", close);
-            footer.append(cancel, btn("Remove " + count, () => submitItems("delete_selected", ids), "pw-danger"));
-            body.append(node("p", message), footer);
-            cancel.focus({preventScroll:true});
         }
         function move(ids) {
             if (!ids.length) return;
@@ -814,7 +811,7 @@
         function navigate(key, push = true) {
             if (key === "ai") key = tool || "cook";
             if (push) appShellUpdateHash(paths[key]);
-            const next = ["all","soon","expired"].includes(key) ? key : "ai";
+            const next = ["all","soon","expired","trash"].includes(key) ? key : "ai";
             if (tab !== next) {
                 selected.clear(); selecting = false;
                 if (next === "soon" || next === "expired") {
@@ -839,10 +836,20 @@
             select: () => {
                 const restoreFocus = bulk.contains(document.activeElement);
                 setSelecting(!selecting);
+                if (selecting && bulk.getBoundingClientRect().bottom > innerHeight - 90) {
+                    bulk.scrollIntoView({block:"center"});
+                }
                 if (restoreFocus) selectButton.focus();
             },
             clear: () => selectAll(false),
-            delete: () => remove([...selected]), move: () => move([...selected]),
+            expiredOnly: () => {
+                selectAll(false);
+                visible.filter(isExpired).forEach(item => selected.add(item.id));
+                updateBulk();
+            },
+            used: () => cleanup.review([...selected],"used"),
+            waste: () => cleanup.review([...selected],"waste"),
+            delete: () => cleanup.review([...selected],"correction"), move: () => move([...selected]),
         };
         root.addEventListener("click", event => {
             const el = event.target.closest("[data-pw],[data-tab]");
@@ -874,7 +881,9 @@
                 if (found) edit(found);
             }
         }
-        workspace = {root, open, refresh, selectionKey, leave: () => { cancelPress(); returnPosition = scroller.scrollTop; },
+        const cleanup = window.createPantryCleanup({root, find, node, btn, select, panel, body, close, submit, error,
+            text, name, amount, isExpired, selected, getData: () => data});
+        workspace = {root, open, refresh, selectionKey, leave: () => { cancelPress(); cleanup.cancelDrag(); returnPosition = scroller.scrollTop; },
             promptItems: () => data.items.filter(eligible).slice(0,40)
             .map(i => name(i) + " (" + [amount(i),i.product_name,section(i)].filter(Boolean).join(", ") + ")")};
         render();

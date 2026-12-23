@@ -712,6 +712,13 @@ python PushShoppingList\scripts\send_pantry_reminders.py --dry-run
 
 For scheduled reminders on Windows, run that script without `--dry-run` from Task Scheduler once per day while the same app environment variables are available.
 
+Pantry cleanup uses the same daily scan and also runs when a user loads the pantry. A dry run leaves Trash alone. An expiration date alone never removes food from inventory.
+
+- **Used Up** records consumption. **Throw Away** counts as food waste. **Remove Entry** corrects an inventory mistake. All three offer Undo for 10 seconds.
+- **Trash** holds discarded items and corrections for 30 days. Set `PANTRY_TRASH_RETENTION_DAYS` to a positive number of days to change the window for future removals. Restoring a discarded quantity reverses its waste entry and keeps the original dates.
+- Emptying Trash clears recovery copies. Disposal history and linked receipts remain available to the application. Estimated waste uses the receipt line price and the fraction of the purchase discarded when the units match.
+- Shopping replacements are optional. Undo can remove an unchanged replacement. Restoring later from Trash leaves the shopping list alone.
+
 `NTFY_TOPIC` is still useful as a fallback/global topic for guest activity or code paths that do not have a signed-in user topic.
 
 Example:

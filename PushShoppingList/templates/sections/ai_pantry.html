@@ -604,7 +604,7 @@
                             <form method="POST"
                                   id="pantryDelete{{ loop.index }}"
                                   action="{{ url_for('pantry_bp.delete_pantry_item_route', item_id=item.id) }}"
-                                  onsubmit="return confirm('Delete {{ item.ingredient_name }} from pantry?');"></form>
+                                  onsubmit="return confirm('Move this entry to Trash without recording waste?');"></form>
                             <form method="POST"
                                   class="ai-pantry-lifecycle-action-form"
                                   id="pantryOpen{{ loop.index }}"

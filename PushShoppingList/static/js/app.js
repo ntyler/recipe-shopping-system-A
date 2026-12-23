@@ -185,6 +185,7 @@ const USER_ACCOUNT_PANEL_HASH_KEYS = {
     "#aiPantrySection": "aiPantry",
     "#aiPantryUploadReceipt": "aiPantry",
     "#aiPantryUseSoon": "aiPantry",
+    "#aiPantryTrash": "aiPantry",
     "#adminSupportSection": "adminSupport",
     "#jobActivitySection": "jobActivity",
     "#accountTwoFactorPanel": "twoFactor",
@@ -255,6 +256,7 @@ const APP_PAGE_TARGETS = {
     aiPantryInventory: "pantryPage",
     aiPantryUseSoon: "pantryPage",
     aiPantryExpired: "pantryPage",
+    aiPantryTrash: "pantryPage",
     aiPantryLocations: "pantryPage",
     aiPantryReceiptReview: "pantryPage",
     aiPantrySuggestions: "pantryPage",
@@ -398,6 +400,7 @@ function lazySectionFromTargetId(targetId) {
         aiPantryUploadReceipt: "pantry",
         aiPantryUseSoon: "pantry",
         aiPantryExpired: "pantry",
+        aiPantryTrash: "pantry",
         aiPantryReceiptReview: "pantry",
         aiPantrySuggestions: "pantry",
         aiPantrySection: "pantry",
@@ -20847,7 +20850,7 @@ function confirmDeleteSelectedPantryItems() {
     }
 
     return window.confirm(
-        `Delete ${selectedCount} selected pantry item${selectedCount === 1 ? "" : "s"}?`
+        `Move ${selectedCount} selected pantry item${selectedCount === 1 ? "" : "s"} to Trash without recording waste?`
     );
 }
 

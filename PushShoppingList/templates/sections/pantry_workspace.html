@@ -15,7 +15,7 @@
     <div class="pw-layout">
         <div class="pw-main">
             <nav class="pw-tabs" aria-label="Pantry views">
-                {% for key, name in [('all','Inventory'), ('soon','Use Soon'), ('expired','Expired'), ('ai','Cook with AI')] %}
+                {% for key, name in [('all','Inventory'), ('soon','Use Soon'), ('expired','Expired'), ('trash','Trash'), ('ai','Cook with AI')] %}
                 <button type="button" data-tab="{{ key }}">{{ name }}{% if key != 'ai' %}<span class="pw-number"></span>{% endif %}</button>
                 {% endfor %}
             </nav>
@@ -41,11 +41,14 @@
                         </label>
                         <strong aria-live="polite" aria-atomic="true"></strong>
                         <button type="button" data-pw="clear" title="Deselect items and keep selecting">Clear selection</button>
+                        <button type="button" data-pw="expiredOnly" title="Select expired items in the visible results">Select expired</button>
                     </div>
                     <span class="pw-range-hint">Shift-click to select a range.</span>
                     <div class="pw-bulk-actions">
                         <button type="button" data-pw="move" title="Move selected items to a storage location">Move</button>
-                        <button type="button" data-pw="delete" title="Review selected items before removing them" class="pw-danger">Remove</button>
+                        <button type="button" data-pw="used">Used Up</button>
+                        <button type="button" data-pw="waste" class="pw-danger">Throw Away</button>
+                        <button type="button" data-pw="delete" title="Remove selected entries without recording waste">Remove Entry</button>
                         <button type="button" data-pw="select" title="Exit selection mode (Esc)" aria-keyshortcuts="Escape">Cancel</button>
                     </div>
                 </div>
@@ -55,6 +58,7 @@
                     {{ shell.svg_icon('pantry') }}<h3></h3><p></p><div></div>
                 </div>
             </div>
+            <div class="pw-trash" hidden></div>
             <div class="pw-ai" hidden>
                 <div class="pw-choices">
                     {{ action('cook','cooking-pot','Cook With What I Have') }}
@@ -77,6 +81,14 @@
                     {{ action('locations','settings','Manage Locations') }}
                     {{ action('history','image','Receipts & Images') }}
                 </section>
+                <section class="pw-bin">
+                    <h3>Trash <span class="pw-number" data-trash-count></span></h3>
+                    <button type="button" class="pw-drop" data-pw="trash">
+                        {{ shell.svg_icon('trash') }}
+                        <span>Drop items here</span>
+                        <span>View Trash</span>
+                    </button>
+                </section>
                 <section class="pw-cook"><h3>{{ shell.svg_icon('sparkles') }} Cook with AI</h3>
                     <p>Find recipes that use what you have and reduce waste.</p>
                     {{ action('cook','cooking-pot','Get Recipe Suggestions') }}
@@ -84,6 +96,7 @@
             </div>
         </aside>
     </div>
+    <div class="pw-undo" role="status" aria-live="polite" hidden></div>
     <template id="pwCard">
         <article class="pw-card">
             <button type="button" class="pw-open">
@@ -101,12 +114,12 @@
         <form class="pw-form">
             <label class="wide">Ingredient name<input name="ingredient_name" required autocomplete="off"></label>
             <label class="wide">Product name<input name="product_name" autocomplete="off"></label>
-            <label>Quantity<input name="quantity" type="number" min="0" step="any" value="1" required></label>
+            <label>Quantity<input name="quantity" type="number" min="0.000001" step="any" value="1" required></label>
             <label>Unit<input name="unit" placeholder="e.g. oz"></label>
             <label>Storage location<select name="storage_location"><option value="">Unset</option></select></label>
             <label>Status<select name="status">
                 <option value="available">Available</option><option value="opened">Opened</option>
-                <option value="frozen">Frozen</option><option value="used">Used</option>
+                <option value="frozen">Frozen</option>
             </select></label>
             <label>Store section<select name="store_section"><option value="">Auto</option></select></label>
             <label>Category<input name="category"></label>

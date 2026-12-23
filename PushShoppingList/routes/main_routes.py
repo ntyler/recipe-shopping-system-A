@@ -111,6 +111,8 @@ from PushShoppingList.services.item_state_service import load_item_state
 from PushShoppingList.services.item_state_service import save_item_manual_qty
 from PushShoppingList.services.item_state_service import save_item_purchase_mapping
 from PushShoppingList.services.pantry_service import pantry_items_for_view
+from PushShoppingList.services.pantry_service import separate_pantry_batch
+from PushShoppingList.services import pantry_cleanup
 from PushShoppingList.services.pantry_service import find_pantry_item, load_pantry_inventory
 from PushShoppingList.services.pantry_service import pantry_item_source_receipt, match_recipe_to_pantry
 from PushShoppingList.services.pantry_service import pantry_recipe_matches_for_view
@@ -1078,6 +1080,8 @@ def shell_context(active_public_user=None):
         "mobile_cookbooks_js_version": static_asset_version("js/mobile-cookbooks.js"),
         "pantry_css_version": static_asset_version("css/pantry-workspace.css"),
         "pantry_js_version": static_asset_version("js/pantry-workspace.js"),
+        "cleanup_css_version": static_asset_version("css/pantry-cleanup.css"),
+        "cleanup_js_version": static_asset_version("js/pantry-cleanup.js"),
         "receipts_js_version": static_asset_version("js/pantry-receipts.js"),
         "receipts_css_version": static_asset_version("css/pantry-receipts.css"),
         "settings_css_version": static_asset_version("css/settings-workspace.css"),
@@ -7163,7 +7167,8 @@ def rules_section():
 def pantry_workspace_data():
     today = request_local_calendar_date()
     rules = load_food_rules()
-    items = pantry_items_for_view(today, include_receipts=False)
+    inventory = pantry_cleanup.maintain()
+    items = pantry_items_for_view(today, include_receipts=False, inventory=inventory)
     fields = (
         "id", "ingredient_name", "product_name", "quantity", "unit", "store_section", "category",
         "storage_location", "storage_location_label", "source", "source_receipt_id", "purchased_date", "store",
@@ -7174,9 +7179,11 @@ def pantry_workspace_data():
     for item in items:
         text = " ".join((item["ingredient_name"], item["product_name"]))
         card = {key: item.get(key) for key in fields}
+        card["separate_batch"] = separate_pantry_batch(item)
         card["restriction"] = shopping_item_food_rule_status(text, rules)["marker"]
         cards.append(card)
     return {
+        **pantry_cleanup.workspace(inventory),
         "items": cards, "locations": pantry_storage_location_options_for_view(),
         "sections": pantry_store_sections_for_view(), "today": today.isoformat(),
         "messages": session.pop("pantry_messages", []),

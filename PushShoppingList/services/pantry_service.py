@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import mimetypes
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 from werkzeug.utils import secure_filename
 
 from PushShoppingList.services import pantry_receipts, storage_service
+from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services import durable_document_runtime_service as durable_runtime
 from PushShoppingList.services.image_variant_service import ensure_webp_variants
 from PushShoppingList.services.image_variant_service import local_static_image_variants
@@ -276,6 +278,19 @@ def pantry_new_artifact_write_kwargs(path_or_url):
     return {"new_artifact_paths": (path_or_url,)}
 
 
+class InventoryConflict(ValueError):
+    """A concurrent write invalidated a read/modify/write operation."""
+
+
+class PantryInventory(dict):
+    # Concurrency metadata stays out of the persisted document.
+    revision = None
+
+
+def inventory_revision(document):
+    return hashlib.sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def load_pantry_inventory(user_id=None, guest_session_id=None):
     inventory_path = pantry_inventory_path(user_id=user_id, guest_session_id=guest_session_id)
     def legacy_loader():
@@ -296,19 +311,25 @@ def load_pantry_inventory(user_id=None, guest_session_id=None):
     )
 
     if not isinstance(payload, dict):
-        return {"items": []}
+        payload = {"items": []}
 
-    return {
+    inventory = PantryInventory({
         "items": [
-            normalize_pantry_item(item)
-            for item in payload.get("items", [])
+            # Legacy records need the same ID between listing and confirming a change.
+            normalize_pantry_item(item if item.get("id") else
+                                  {**item, "id": "legacy-" + inventory_revision([index, item])[:32]})
+            for index, item in enumerate(payload.get("items", []))
             if isinstance(item, dict)
         ],
         "storage_locations": normalize_pantry_storage_locations(
             payload.get("storage_locations"),
             include_defaults=True,
         ),
-    }
+    })
+    if "cleanup" in payload:
+        inventory["cleanup"] = payload["cleanup"]
+    inventory.revision = inventory_revision(payload)
+    return inventory
 
 
 def save_pantry_inventory(
@@ -330,6 +351,22 @@ def save_pantry_inventory(
             include_defaults=True,
         ),
     }
+    if "cleanup" in payload:
+        normalized["cleanup"] = payload["cleanup"]
+    # Even slow image generation and reminder writes must not resurrect a
+    # removed batch or overwrite its recovery record.
+    with workspace_write_lock("pantry", lock_root=inventory_path.parent / ".locks", timeout_seconds=8):
+        if isinstance(payload, PantryInventory):
+            current = load_pantry_inventory(user_id, guest_session_id)
+            if payload.revision != current.revision:
+                raise InventoryConflict("The inventory changed. Refresh and review your selection.")
+        result = _write_inventory(normalized, inventory_path, user_id, guest_session_id, new_artifact_paths)
+        if isinstance(payload, PantryInventory):
+            payload.revision = inventory_revision(normalized)
+        return result
+
+
+def _write_inventory(normalized, inventory_path, user_id, guest_session_id, new_artifact_paths):
     return durable_runtime.save_json_document(
         normalized,
         lambda value: durable_runtime.atomic_write_json(inventory_path, value),
@@ -394,6 +431,8 @@ def normalize_pantry_item(item):
         ).strip(),
         "source_receipt_id": str(item.get("source_receipt_id") or item.get("receipt_id") or "").strip(),
         "source_receipt_line": str(item.get("source_receipt_line") or item.get("receipt_raw_line") or "").strip(),
+        **{key: item[key] for key in ("barcode", "product_id", "batch_id", "purchase_price",
+                                      "purchase_quantity", "purchase_unit", "currency") if key in item},
     }
 
 
@@ -915,6 +954,11 @@ def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, refe
     if merge_existing:
         for existing in payload["items"]:
             if existing.get("normalized_name") == incoming["normalized_name"]:
+                if separate_pantry_batch(existing) or separate_pantry_batch(incoming):
+                    continue
+                if any(existing.get(k) and item.get(k) and existing[k] != incoming[k]
+                       for k in ("purchased_date", "expiration_date", "barcode", "product_id")):
+                    continue
                 # New purchases must not inherit an old batch's expired or used status.
                 if (existing.get("status") == "used"
                         or pantry_item_lifecycle_status(existing, reference_date)["urgency"] == "expired"):
@@ -972,6 +1016,10 @@ def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, refe
     payload["items"].append(incoming)
     save_pantry_inventory(payload, user_id=user_id, guest_session_id=guest_session_id)
     return {"item": incoming, "created": True}
+
+
+def separate_pantry_batch(item):
+    return bool(item.get("batch_id") or item.get("source_receipt_id") or item.get("purchase_price") is not None)
 
 
 def update_pantry_item(item_id, updates, user_id=None, guest_session_id=None, suggest_dates=False):
@@ -1046,7 +1094,8 @@ def update_pantry_item_lifecycle_action(item_id, action, user_id=None, guest_ses
     today = normalize_date_value(reference_date) or today_iso()
 
     if action == "mark_used":
-        return update_pantry_item(item_id, {"status": "used"}, user_id=user_id, guest_session_id=guest_session_id)
+        from PushShoppingList.services.pantry_cleanup import remove_legacy
+        return remove_legacy([item_id], "used", user_id, guest_session_id)
 
     if action == "mark_opened":
         return update_pantry_item(
@@ -1122,17 +1171,8 @@ def delete_pantry_items(item_ids, user_id=None, guest_session_id=None):
             "error": "No pantry items were selected.",
         }
 
-    payload = load_pantry_inventory(user_id=user_id, guest_session_id=guest_session_id)
-    if not _selected_pantry_items(payload["items"], selected_ids):
-        return {
-            "ok": False,
-            "deleted_count": 0,
-            "requested_count": len(selected_ids),
-            "error": "The inventory changed. Refresh your selection.",
-        }
-    payload["items"] = [item for item in payload["items"] if item["id"] not in selected_ids]
-    save_pantry_inventory(payload, user_id=user_id, guest_session_id=guest_session_id)
-    return {"ok": True, "deleted_count": len(selected_ids), "requested_count": len(selected_ids)}
+    from PushShoppingList.services.pantry_cleanup import remove_legacy
+    return remove_legacy(selected_ids, "correction", user_id, guest_session_id)
 
 
 def delete_pantry_item(item_id, user_id=None, guest_session_id=None):
@@ -1848,9 +1888,9 @@ def receipt_candidate_review_status(candidate, reference_date=None):
     }
 
 
-def pantry_items_for_view(reference_date=None, *, include_receipts=True):
+def pantry_items_for_view(reference_date=None, *, include_receipts=True, inventory=None):
     items = sorted(
-        load_pantry_inventory()["items"],
+        (inventory if inventory is not None else load_pantry_inventory())["items"],
         key=pantry_store_section_sort_key,
     )
 
@@ -1996,6 +2036,9 @@ def send_due_pantry_reminders(user_ids=None, reference_date=None, dry_run=False)
         if not user_id or (allowed_user_ids and user_id not in allowed_user_ids):
             continue
 
+        if not dry_run:
+            from PushShoppingList.services.pantry_cleanup import maintain
+            maintain(user_id=user_id)
         for reminder in due_pantry_reminders(user_id, reference_date=reference_date):
             if dry_run:
                 skipped.append({"user_id": user_id, **reminder, "reason": "dry_run"})
