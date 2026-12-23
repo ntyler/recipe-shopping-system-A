@@ -13,10 +13,17 @@ const base = process.argv[2];
         const documents = [];
         page.setDefaultTimeout(8000);
         page.on("pageerror", error => errors.push(error.message));
-        page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+        page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text() + " " + msg.location().url); });
         await page.context().addCookies([{...cookie, url: base}]);
         await page.context().route("**/*", route => {
             const {origin, pathname} = new URL(route.request().url());
+            if (origin === base && pathname === "/api/jobs/recent") {
+                return route.fulfill({json:{ok:true, jobs:[{
+                    id:"test-activity", job_type:"upload-generated-pdf", status:"failed",
+                    current_step:"Upload failed", error:"Could not connect to storage.",
+                    created_at:"2026-12-15T21:00:00Z", finished_at:"2026-12-15T21:00:03Z"
+                }]}});
+            }
             if (origin !== base || pathname === "/static/js/firebase-auth.js")
                 return route.fulfill({contentType: "text/javascript", body: ""});
             if (pathname === "/api/device-status") return route.fulfill({json: {ok: true}});
@@ -60,6 +67,48 @@ const base = process.argv[2];
         assert.equal(await panel("privacy").count(), 0);
         assert.equal(await entry("chatgpt_models").count(), 0);
         assert.equal(await panel("profile").isVisible(), false);
+        await open("job-activity");
+        const jobs = panel("job-activity");
+        const job = jobs.locator('[data-job-id="test-activity"]');
+        await job.waitFor();
+        assert.equal(await page.locator("[data-job-activity-panel]").count(), 1);
+        assert.equal(await page.locator("#userAccountSection [data-job-activity-panel]").count(), 0);
+        assert.equal(new URL(page.url()).hash, "#jobActivitySection");
+        await jobs.locator("[data-job-activity-active-filter]").tap();
+        await jobs.getByText("No jobs match the selected filters.").waitFor();
+        await jobs.locator("[data-job-activity-active-filter]").tap();
+        await job.waitFor();
+        await jobs.locator("[data-collapse-toggle]").tap();
+        await job.waitFor({state:"hidden"});
+        await returnToMenu();
+        await open("job-activity");
+        await job.waitFor();
+        await page.reload();
+        await expectSection("job-activity");
+        for (const [width,theme] of [[320,"light"], [390,"dark"], [1024,"light"], [1440,"dark"]]) {
+            await page.setViewportSize({width,height:900});
+            await page.evaluate(mode => window.aiPantryTheme.setPreference(mode),theme);
+            await job.waitFor();
+            await frames();
+            assert.ok(await jobs.evaluate(el => el.scrollWidth <= el.clientWidth+1), "job panel at " + width);
+        }
+        await page.goto(base + "/#notificationsPage");
+        await page.locator("#notificationsPage .app-notification-action-grid").getByRole("button", {name:/Job Activity/}).click();
+        await expectSection("job-activity");
+        await page.goto(base + "/#userAccountSection");
+        await page.locator("[data-account-menu] summary").click();
+        await page.locator("[data-job-activity-open]").click();
+        await expectSection("job-activity");
+        await jobs.locator("[data-job-activity-active-filter]").click();
+        await jobs.getByText("No jobs match the selected filters.").waitFor();
+        await page.goto(base + "/#userAccountSection");
+        await page.locator("#userAccountSection").waitFor();
+        assert.ok(await jobs.isHidden());
+        await page.evaluate(() => window.openHomeRecentImport("test-activity"));
+        await expectSection("job-activity");
+        await job.getByText("Hide Details").waitFor();
+        await page.setViewportSize({width:390,height:844});
+        await returnToMenu();
         await open("security");
         assert.ok(await panel("security").locator("#accountTwoFactorPanel [data-two-factor-return-form]").isVisible());
         await page.goBack();

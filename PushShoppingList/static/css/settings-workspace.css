@@ -33,6 +33,60 @@
 }
 #settingsWorkspaceSection .settings-panel-header h3 { text-align: left; margin: 0 0 4px; }
 #settingsWorkspaceSection .settings-panel-header p { font-weight: 500; }
+
+/* Job activity now shares the narrower Settings content column. */
+#settingsWorkspaceSection #jobActivitySection {
+    margin: 0;
+    container-type: inline-size;
+    --job-activity-sticky-row-top: 0;
+    & .settings-panel-header { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: 8px; }
+    & .job-activity-toggle { display: grid; place-items: center; min-height: 38px; width: 42px; padding: 7px; }
+    & .job-activity-toggle svg { width: 18px; height: 18px; }
+    & .job-activity-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+    & .job-activity-toolbar { display: grid; grid-template-columns: repeat(4, max-content); gap: 8px; }
+    & .job-activity-toolbar button { width: auto; min-height: 36px; }
+    & :is(button,select,input[type=date]) {
+        margin: 0; border-radius: var(--app-radius-md); border: 1px solid var(--app-border-strong);
+        color: var(--app-text-strong); background: var(--app-surface); font-size: 14px;
+    }
+    & :is(select,input[type=date]) { background: var(--app-surface-soft); color-scheme: inherit; height: 36px; }
+    & :is(button,select):enabled:hover { border-color: var(--app-primary); }
+    & button:disabled { opacity: .55; }
+    & button:is(.job-activity-clear,.job-activity-cancel-all,.danger) { color: var(--app-danger); }
+    & button.is-active { color: var(--app-primary-hover); background: var(--app-primary-soft); }
+    & :is(.job-activity-filters,.job-activity-row,.job-activity-row-header) {
+        background: var(--app-surface-soft); border-color: var(--app-border); box-shadow: none;
+    }
+    & .job-activity-row-header { padding: 14px; z-index: 2; }
+    & :is(.job-activity-row-title,.job-activity-row strong,.job-activity-source) { color: var(--app-text-strong); }
+    & :is(.job-activity-empty,.job-activity-summary,.job-activity-meta,.job-activity-step,
+        .job-activity-filters span,.job-activity-timestamp span,.job-activity-worker,
+        .job-activity-model,.job-activity-stage-counts,.job-activity-status,.job-activity-source-detail,
+        .job-activity-source-empty) { color: var(--app-muted); }
+    & :is(.job-activity-duration,.job-activity-warning,.job-activity-deleted-result-summary,
+        .job-activity-cancel_requested .job-activity-status) { color: var(--app-warning); }
+    & :is(.job-activity-current-recipe,.job-activity-completed .job-activity-status,
+        .job-activity-running .job-activity-status,.job-activity-queued .job-activity-status) { color: var(--app-primary-hover); }
+    & :is(.job-activity-failed,.job-activity-cancelled) .job-activity-status {
+        color: var(--app-danger); background: var(--app-danger-soft);
+    }
+    & :is(.job-activity-links a,.job-activity-source a,.job-activity-passed-items) { color: var(--app-primary-hover); }
+    & :is(.job-activity-error,.job-activity-failures,.job-activity-source-failure,
+        .job-activity-source-failed a) { color: var(--app-danger); }
+    & :is(.job-activity-passed-items,.job-activity-failures) :where(div,span,a) { color: inherit; }
+    & :is(.job-activity-passed-card,.job-activity-failure-card) { background: var(--app-surface); }
+    & .job-activity-content { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+    @container (max-width: 610px) {
+        & .settings-panel-header h3 { font-size: 21px; }
+        & .job-activity-toolbar { grid-template-columns: repeat(2, minmax(0,1fr)); }
+        & .job-activity-toolbar button { width: 100%; min-height: 44px; padding-inline: 4px; }
+        & .job-activity-row-header { position: static; grid-template-columns: minmax(0,1fr); }
+        & .job-activity-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+        & .job-activity-actions button { flex: 1 1 105px; min-height: 44px; }
+        & .job-activity-date-filters .job-activity-filter-label { display: none; }
+        & .job-activity-item-filter-field { grid-template-columns: 44px minmax(0,1fr); }
+    }
+}
 #settingsWorkspaceSection .settings-panel:not(.settings-panel-flush) {
     grid-template-columns: minmax(0, 1fr);
     align-content: start;

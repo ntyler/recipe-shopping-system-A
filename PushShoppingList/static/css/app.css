@@ -4176,7 +4176,6 @@ body {
         }
 
         #currentRecipeUrlLogCard .recipe-url-log-toggle,
-        #jobActivitySection .job-activity-toggle,
         #screenSettingsCard .screen-settings-toggle,
         #cookbooksCard > .card-collapse-toggle,
         #rulesCard > .card-collapse-toggle,
@@ -4187,10 +4186,6 @@ body {
         }
 
         #currentRecipeUrlLogCard .recipe-url-log-toggle {
-            padding-left: 54px;
-        }
-
-        #jobActivitySection .job-activity-toggle {
             padding-left: 54px;
         }
 
@@ -4243,7 +4238,6 @@ body {
 
         #currentRecipeUrlLogCard > .recipe-url-log-header,
         #currentRecipeUrlLogCard.lazy-section-placeholder > .recipe-url-log-toggle,
-        #jobActivitySection > .job-activity-header,
         #cookbooksCard > .card-collapse-toggle,
         #rulesCard > .card-collapse-toggle,
         #rulesCard:not(.card-collapsed) .rules-toggle {
@@ -6366,8 +6360,7 @@ body {
             margin: 4px 0 14px;
         }
 
-        .user-ai-pantry-panel,
-        .user-job-activity-panel.job-activity-card {
+        .user-ai-pantry-panel {
             display: grid;
             gap: 10px;
             min-width: 0;
@@ -6378,28 +6371,24 @@ body {
             background: transparent;
         }
 
-        .user-ai-pantry-panel[hidden],
-        .user-job-activity-panel[hidden] {
+        .user-ai-pantry-panel[hidden] {
             display: none;
         }
 
-        .user-ai-pantry-divider,
-        .user-job-activity-divider {
+        .user-ai-pantry-divider {
             width: 100%;
             max-width: none;
             margin: 4px 0 14px;
         }
 
-        .user-ai-pantry-header .ai-pantry-toggle,
-        .user-job-activity-header .job-activity-toggle {
+        .user-ai-pantry-header .ai-pantry-toggle {
             flex: 1 1 auto;
             width: auto;
             min-width: 0;
             margin: 0;
         }
 
-        .user-ai-pantry-close,
-        .user-job-activity-close {
+        .user-ai-pantry-close {
             flex: 0 0 auto;
             width: auto;
             min-width: 76px;
@@ -6415,9 +6404,7 @@ body {
         }
 
         .user-ai-pantry-close:hover,
-        .user-ai-pantry-close:focus-visible,
-        .user-job-activity-close:hover,
-        .user-job-activity-close:focus-visible {
+        .user-ai-pantry-close:focus-visible {
             background: #2a3036;
             outline: none;
         }
@@ -6753,8 +6740,7 @@ body {
             grid-template-columns: minmax(0, 1fr);
         }
 
-        .user-push-panel-header,
-        .user-job-activity-header.job-activity-header {
+        .user-push-panel-header {
             display: flex;
             gap: 10px;
             align-items: center;
@@ -8318,7 +8304,6 @@ body {
 
         #currentRecipeUrlLogCard:not(.card-collapsed) > .recipe-url-log-header,
         #currentRecipeUrlLogCard.lazy-section-placeholder:not(.card-collapsed) > .recipe-url-log-toggle,
-        #jobActivitySection > .job-activity-header,
         #cookbooksCard:not(.card-collapsed) > .cookbooks-toggle,
         #rulesCard:not(.card-collapsed) .rules-toggle {
             position: sticky;
@@ -8330,7 +8315,6 @@ body {
         }
 
         #currentRecipeUrlLogCard.lazy-section-placeholder:not(.card-collapsed) > .recipe-url-log-toggle:hover,
-        #jobActivitySection > .job-activity-header:hover,
         #cookbooksCard:not(.card-collapsed) > .cookbooks-toggle:hover,
         #rulesCard:not(.card-collapsed) .rules-toggle:hover {
             background: #161b1b;
@@ -8338,7 +8322,6 @@ body {
 
         #currentRecipeUrlLogCard:not(.card-collapsed) > .recipe-url-log-header,
         #currentRecipeUrlLogCard.lazy-section-placeholder:not(.card-collapsed) > .recipe-url-log-toggle,
-        #jobActivitySection > .job-activity-header,
         #cookbooksCard:not(.card-collapsed) > .cookbooks-toggle,
         #rulesCard:not(.card-collapsed) .rules-toggle {
             border: 0;
@@ -13191,8 +13174,7 @@ body {
                 grid-column: auto;
             }
 
-            .user-push-panel-header,
-            .user-job-activity-header.job-activity-header {
+            .user-push-panel-header {
                 align-items: stretch;
                 flex-direction: column;
             }
@@ -23752,33 +23734,6 @@ img[data-deferred-src] {
             --job-activity-sticky-row-top: 56px;
         }
 
-        .job-activity-header {
-            display: flex;
-            align-items: stretch;
-            gap: 8px;
-        }
-
-        .job-activity-toggle {
-            flex-direction: column;
-            justify-content: center;
-            text-align: center;
-            gap: 3px;
-            min-height: 52px;
-            line-height: 1.2;
-        }
-
-        .job-activity-header-live {
-            display: block;
-            width: min(100%, 640px);
-            color: #bfdbfe;
-            font-size: 0.78rem;
-            font-weight: 700;
-            line-height: 1.25;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-
         .job-activity-toolbar {
             display: flex;
             gap: 10px;
@@ -24472,18 +24427,6 @@ img[data-deferred-src] {
 
             .job-activity-card {
                 --job-activity-sticky-row-top: 66px;
-            }
-
-            .job-activity-header {
-                gap: 6px;
-            }
-
-            .job-activity-toggle {
-                min-height: 62px;
-            }
-
-            .job-activity-header-live {
-                white-space: normal;
             }
 
             .job-activity-toolbar {
@@ -35978,7 +35921,6 @@ img[data-deferred-src] {
 .app-shell-body .card-collapse-toggle,
 .app-shell-body #currentRecipeUrlLogCard > .recipe-url-log-header,
 .app-shell-body #currentRecipeUrlLogCard.lazy-section-placeholder > .recipe-url-log-toggle,
-.app-shell-body #jobActivitySection > .job-activity-header,
 .app-shell-body #cookbooksCard > .card-collapse-toggle,
 .app-shell-body #rulesCard > .card-collapse-toggle,
 .app-shell-body #storeOptionsSection .store-options-title-toggle,

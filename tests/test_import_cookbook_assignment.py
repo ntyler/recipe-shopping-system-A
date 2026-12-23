@@ -304,15 +304,12 @@ def test_job_activity_section_has_clear_collapse_control():
     refresh_index = template.index("job-activity-refresh")
     clear_index = template.index("job-activity-clear")
 
-    assert 'class="job-activity-header recipe-url-log-header' in template
-    assert 'class="card-collapse-toggle recipe-url-log-toggle job-activity-toggle"' in template
-    assert 'class="cookbooks-header-title recipe-url-log-header-title"' in template
+    assert 'class="settings-panel-header"' in template
+    assert 'class="secondary job-activity-toggle"' in template
+    assert 'aria-controls="jobActivityContent"' in template
     assert 'data-collapse-toggle="job-activity"' in template
-    assert 'data-collapse-mobile-default="collapsed"' in template
-    assert "job_activity_account_panel|default(false)" in template
-    assert "user-job-activity-panel" in template
-    assert "data-job-activity-close" in template
-    assert "closeJobActivityPanel()" in template
+    assert 'data-collapse-mobile-default="expanded"' in template
+    assert 'id="jobActivityContent"' in template
     assert "card-collapse-switch" not in template
     assert refresh_index > collapse_index
     assert clear_index > refresh_index
@@ -327,7 +324,7 @@ def test_job_activity_section_has_clear_collapse_control():
     assert "clearJobActivityDateFilter()" in template
     assert '"job-activity",' in script
     assert "function openJobActivityPanel()" in script
-    assert "function closeJobActivityPanel()" in script
+    assert 'openSettingsSection("job-activity")' in script
     assert "function clearJobActivityLog" in script
     assert "function jobCanClearActivity" in script
     assert "clearButton.disabled = clearableCount === 0" in script
@@ -386,7 +383,8 @@ def test_job_activity_section_has_clear_collapse_control():
     assert ".job-activity-current-recipe" in css
     assert ".cookbook-routine-jobs-panel" in css
     assert ".cookbook-routine-job-recipe" in css
-    assert "#jobActivitySection > .job-activity-header" in css
+    settings_css = (ROOT / "PushShoppingList/static/css/settings-workspace.css").read_text(encoding="utf-8")
+    assert "#settingsWorkspaceSection #jobActivitySection" in settings_css
 
 
 def test_import_progress_wait_does_not_timeout_long_menu_jobs():

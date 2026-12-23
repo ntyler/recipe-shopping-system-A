@@ -110,7 +110,6 @@ const USER_ACCOUNT_REMEMBERED_PANEL_SELECTORS = {
     usageDashboard: "[data-usage-dashboard-panel]",
     aiPantry: "[data-ai-pantry-panel]",
     adminSupport: "[data-admin-support-panel]",
-    jobActivity: "[data-job-activity-panel]",
     twoFactor: "[data-two-factor-panel]",
     pushNotifications: "[data-push-notifications-panel]",
     deleteAccount: "[data-delete-account-panel]",
@@ -187,7 +186,6 @@ const USER_ACCOUNT_PANEL_HASH_KEYS = {
     "#aiPantryUseSoon": "aiPantry",
     "#aiPantryTrash": "aiPantry",
     "#adminSupportSection": "adminSupport",
-    "#jobActivitySection": "jobActivity",
     "#accountTwoFactorPanel": "twoFactor",
     "#accountPushNotificationsPanel": "pushNotifications",
     "#accountDeletePanel": "deleteAccount",
@@ -204,6 +202,7 @@ const SETTINGS_SECTION_TARGETS = {
     settingsSecurityPanel: "security",
     accountTwoFactorPanel: "security",
     settingsNotificationsPanel: "notifications",
+    jobActivitySection: "job-activity",
     settingsCommunicationsPanel: "notifications",
     accountPushNotificationsPanel: "notifications",
     settingsFeedbackPanel: "feedback-support",
@@ -927,7 +926,7 @@ function settingsSectionFromHash(hash = window.location.hash) {
 let contactSettingsTitle = "";
 function updateSettingsPageTitle(panel) {
     if (panel?.classList.contains("settings-contact") ||
-        ["user-management", "keyboard-shortcuts", "language", "screen-preview"].includes(panel?.dataset.settingsPanel)) {
+        ["user-management", "keyboard-shortcuts", "language", "screen-preview", "job-activity"].includes(panel?.dataset.settingsPanel)) {
         contactSettingsTitle = panel.querySelector("h3").textContent + " · AI Pantry";
         document.title = contactSettingsTitle;
     } else if (contactSettingsTitle) {
@@ -999,6 +998,10 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
     });
 
     if (activeSection === "feedback-support") window.feedbackTickets?.route(targetId);
+    if (activeSection === "job-activity") {
+        expandJobActivityContent();
+        refreshJobActivityPanel({ force: true });
+    }
     if (activeSection === "language") activePanel.dispatchEvent(new Event("preferences:show"));
     if (activeSection === "user-management") activePanel.dispatchEvent(new Event("management:show"));
     if (modelSection) {
@@ -1838,13 +1841,13 @@ async function toggleRecipeFavorite(button, event = null) {
 function openHomeRecentImport(jobId = "") {
     const normalizedJobId = String(jobId || "").trim();
     if (normalizedJobId) {
+        // A previous visit's filters could hide the job selected on Home.
+        jobActivityActiveFilterOnly = false;
+        jobActivityItemFilter = "all";
+        jobActivityDateFrom = "";
+        jobActivityDateTo = "";
         jobActivityExpandedRows.add(normalizedJobId);
     }
-    openUserAccountWorkspace({
-        targetId: "jobActivitySection",
-        updateHash: true,
-        scroll: false,
-    });
     return openJobActivityPanel();
 }
 
@@ -8925,11 +8928,6 @@ function restoreRememberedAccountPanelOpenWithOptions(options = {}) {
     panel.hidden = false;
     hideRememberedAccountPanels(panel);
 
-    if (panelKey === "jobActivity") {
-        expandJobActivityContent();
-        refreshJobActivityPanel({ force: true });
-    }
-
     // Loading shopping rows for the purchase review must not reopen the inventory.
     if (panelKey === "aiPantry" && !(panel.matches(".pw") && !panel.closest("[hidden]"))) {
         openAiPantryPanel({ targetId: "aiPantrySection", scroll: false, updateHash: false });
@@ -10204,51 +10202,7 @@ function closeSharedRecipePdfsPanel() {
 }
 
 function openJobActivityPanel() {
-    const panel = document.querySelector("[data-job-activity-panel]");
-
-    if (!panel) {
-        return false;
-    }
-
-    const accountMenu = document.querySelector("[data-account-menu]");
-    if (accountMenu) {
-        closeAccountMenuDropdown(accountMenu);
-    }
-
-    panel.hidden = false;
-    rememberAccountPanelElement(panel, true);
-    hideRememberedAccountPanels(panel);
-    expandJobActivityContent();
-    refreshJobActivityPanel({ force: true });
-
-    window.requestAnimationFrame(() => {
-        panel.scrollIntoView({ behavior: "smooth", block: "start" });
-        const firstControl = panel.querySelector("[data-job-activity-close]")
-            || panel.querySelector("[data-collapse-toggle='job-activity']")
-            || panel.querySelector("button, a, input, select, textarea");
-
-        if (firstControl) {
-            firstControl.focus({ preventScroll: true });
-        }
-    });
-
-    return false;
-}
-
-function closeJobActivityPanel() {
-    const panel = document.querySelector("[data-job-activity-panel]");
-
-    if (!panel) {
-        return false;
-    }
-
-    panel.hidden = true;
-    rememberAccountPanelElement(panel, false);
-
-    if (typeof scrollToUserAccountProfile === "function") {
-        scrollToUserAccountProfile("auto");
-    }
-
+    if (jobActivityPanel()) openSettingsSection("job-activity");
     return false;
 }
 

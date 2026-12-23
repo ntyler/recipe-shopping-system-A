@@ -451,7 +451,6 @@ def test_account_panels_remember_open_state_across_refreshes():
         "accountSettings",
         "accountNotices",
         "usageDashboard",
-        "jobActivity",
         "twoFactor",
         "pushNotifications",
         "deleteAccount",
@@ -461,7 +460,6 @@ def test_account_panels_remember_open_state_across_refreshes():
         "#userProfileEditForm",
         "[data-account-notices-panel]",
         "[data-usage-dashboard-panel]",
-        "[data-job-activity-panel]",
         "[data-two-factor-panel]",
         "[data-push-notifications-panel]",
         "[data-delete-account-panel]",
@@ -578,36 +576,27 @@ def test_account_menu_links_to_single_model_dashboard_in_settings():
     assert "[data-chatgpt-models-panel]" in firebase_script
 
 
-def test_job_activity_lives_inside_account_menu_panel():
-    index_template = (ROOT / "PushShoppingList/templates/index.html").read_text(encoding="utf-8")
-    account_template = (ROOT / "PushShoppingList/templates/sections/user_account.html").read_text(encoding="utf-8")
-    job_template = (ROOT / "PushShoppingList/templates/sections/job_activity.html").read_text(encoding="utf-8")
-    css = (ROOT / "PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
+def test_job_activity_lives_in_settings_with_account_menu_shortcut():
+    templates = ROOT / "PushShoppingList/templates"
+    account = (templates / "sections/user_account.html").read_text(encoding="utf-8")
+    settings = (templates / "sections/settings_workspace.html").read_text(encoding="utf-8")
+    navigation = (templates / "includes/settings_navigation.html").read_text(encoding="utf-8")
+    jobs = (templates / "sections/job_activity.html").read_text(encoding="utf-8")
     script = (ROOT / "PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
     firebase_script = (ROOT / "PushShoppingList/static/js/firebase-auth.js").read_text(encoding="utf-8")
 
-    assert '{% include "sections/job_activity.html" %}' not in index_template
-    assert '{% include "sections/job_activity.html" %}' in account_template
-    assert "{% set job_activity_account_panel = true %}" in account_template
-    assert 'aria-controls="jobActivitySection"' in account_template
-    assert "data-job-activity-open" in account_template
-    assert "openJobActivityPanel()" in account_template
-    assert "job_activity_account_panel|default(false)" in job_template
-    assert "user-job-activity-panel" in job_template
-    assert "user-job-activity-divider" in job_template
-    assert "data-job-activity-close" in job_template
-    assert "closeJobActivityPanel()" in job_template
-    assert "hidden{% endif %}" in job_template
-    assert "function openJobActivityPanel()" in script
-    assert "function closeJobActivityPanel()" in script
-    assert "function expandJobActivityContent()" in script
-    assert '"#jobActivitySection": "jobActivity"' in script
-    assert "refreshJobActivityPanel({ force: true })" in script
-    assert ".user-job-activity-panel.job-activity-card" in css
-    assert ".user-job-activity-panel[hidden]" in css
-    assert ".user-job-activity-header .job-activity-toggle" in css
-    assert ".user-job-activity-close" in css
-    assert "[data-job-activity-panel]" in firebase_script
+    assert "sections/job_activity.html" not in account
+    assert settings.count('include "sections/job_activity.html"') == 1
+    assert 'item("job-activity", "Job Activity", "clock", "jobActivitySection")' in navigation
+    assert 'aria-controls="jobActivitySection"' in account
+    assert "data-job-activity-open" in account
+    assert "openJobActivityPanel()" in account
+    assert 'data-settings-panel="job-activity"' in jobs
+    assert 'jobActivitySection: "job-activity"' in script
+    assert 'openSettingsSection("job-activity")' in script
+    assert 'jobActivity: "[data-job-activity-panel]"' not in script
+    assert '"#jobActivitySection": "jobActivity"' not in script
+    assert "[data-job-activity-panel]" not in firebase_script
 
 
 def test_usage_dashboard_receives_openai_usage_summary_from_route():

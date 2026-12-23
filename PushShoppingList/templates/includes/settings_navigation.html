@@ -25,6 +25,9 @@
         {{ item("usage-billing", "Usage & Billing", "billing", "settingsUsageBillingPanel") }}
         {{ item("security", "Security", "shield-check", "settingsSecurityPanel") }}
         {{ item("notifications", "Notifications", "bell", "settingsNotificationsPanel") }}
+        {% if current_user and not is_guest_demo and not app_body_class|default("") %}
+        {{ item("job-activity", "Job Activity", "clock", "jobActivitySection") }}
+        {% endif %}
         {{ item("feedback-support", "Feedback & Support", "message", "settingsFeedbackPanel") }}
         {{ item("sessions", "Sessions", "monitor", "settingsSessionsPanel") }}
 

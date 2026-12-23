@@ -159,6 +159,10 @@
                 {% endif %}
             </section>
 
+            {% if current_user and not is_guest_demo and not app_body_class|default("") %}
+                {% include "sections/job_activity.html" %}
+            {% endif %}
+
             <section id="settingsFeedbackPanel" class="settings-panel settings-contact"
                      data-settings-panel="feedback-support" aria-labelledby="settingsFeedbackTitle" hidden>
                 <div class="settings-panel-header">
