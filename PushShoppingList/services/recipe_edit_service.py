@@ -49,6 +49,7 @@ from PushShoppingList.services.cookbook_service import recipe_category_metadata_
 from PushShoppingList.services.cookbook_service import cookbook_recipe_assignment_for_url
 from PushShoppingList.services.cookbook_service import recipe_cookbook_assignments
 from PushShoppingList.services.ingredient_text_review_service import annotate_ingredients_for_food_review
+from PushShoppingList.services.recipe_choice_detection import choice_review
 from PushShoppingList.services.ingredient_option_service import migrate_ingredient_requirement
 from PushShoppingList.services.ingredient_option_service import ingredient_requirements
 from PushShoppingList.services.ingredient_option_service import migrate_recipe_ingredient_options
@@ -12017,7 +12018,10 @@ def normalize_edit_ingredients(ingredients, recipe_url=None):
         # Normalize a copy for display so legacy rows whose unknown unit was
         # moved into review metadata regain their recipe-specific unit text.
         item = migrate_ingredient_requirement(item, index)
-        repair_inline_form_choice_ingredient(item)
+        # Repair truncated imports ("OR frozen corn"), never a complete
+        # alternative that the author can choose to keep in Quick Edit.
+        if re.match(r"^or\s", str(item.get("ingredient") or "").strip(), re.I):
+            repair_inline_form_choice_ingredient(item)
         item = normalize_ingredient_unit_fields(item)
 
         store_section, master_record, store_section_result = recipe_edit_store_section_for_ingredient(
@@ -12572,6 +12576,10 @@ def sanitize_ingredients(value, existing_value=None):
             or (existing_rows[index] if index < len(existing_rows) else {})
             or {}
         )
+        # Resolving an inline choice changes the purchase identity. The old
+        # combined name's master, image and classification cannot be reused.
+        if name != existing.get("ingredient") and choice_review(existing):
+            existing = {k: existing.get(k) for k in ("id", "row_id", "recipe_ingredient_id")}
         store_section_custom = (
             truthy(item.get("store_section_custom"))
             if "store_section_custom" in item

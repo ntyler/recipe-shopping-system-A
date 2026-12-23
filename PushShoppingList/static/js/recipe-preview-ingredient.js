@@ -38,6 +38,12 @@ function readFields(form, draft) {
         if (optional !== recipeIngredientIsOptional(item)) item.section = optional ? 'optional' : 'main';
         item.optional = optional;
     }
+    if (form.dataset.keptWording === item.ingredient) {
+        item.food_review = {kind:'ingredient_choice', status:'reviewed', needs_review:false,
+            original_ingredient:item.ingredient, source:'manual'};
+    } else if (item.food_review?.kind === 'ingredient_choice' && item.food_review.status === 'reviewed') {
+        delete item.food_review;
+    }
     return canonicalRecipeIngredientAmountForSave(item);
 }
 
@@ -243,8 +249,25 @@ export function ingredientDialog(title, item, apply, {component = false, bundleN
         }
         let refreshReview;
         const update = bindIngredientPicker(form, draft, generation, () => refreshReview?.());
-        if (review) refreshReview = mountFoodReview(form, review, () => readFields(form, draft), update, component);
         const updateUnit = bindUnitPicker(form.elements.unit);
+        if (review) {
+            if (draft.food_review?.kind === 'ingredient_choice' && draft.food_review.status === 'reviewed') {
+                form.dataset.keptWording = draft.food_review.original_ingredient;
+            }
+            refreshReview = mountFoodReview(form, review, () => readFields(form, draft), option => {
+                if (option) {
+                    rename(draft, option.ingredient);
+                    if (option.ingredient_id) {
+                        draft.ingredient_id = option.ingredient_id;
+                        draft.ingredient_image_url = option.ingredient_image_url;
+                        draft.store_section = option.store_section;
+                    }
+                    for (const key of ['ingredient','quantity','unit','preparation']) form.elements[key].value = option[key] || '';
+                    updateUnit();
+                }
+                update();
+            }, component);
+        }
         const advanced = action('Advanced Edit', () => {
             closeRecipeEditRowMenus();
             openAdvanced(readFields(form, draft), advanced, next => {

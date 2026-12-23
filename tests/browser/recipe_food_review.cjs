@@ -1,7 +1,7 @@
 const {chromium} = require(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2];
-const cookie = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 (async () => {
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
     const page = await browser.newPage({viewport:{width:1440,height:900}, reducedMotion:'reduce'});
@@ -31,6 +31,79 @@ const cookie = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         await page.locator('.rl-card [data-review]').click();
         await bar.getByText('Food Review (2)').waitFor();
         assert.equal(await page.locator('.food-review-icon:focus').count(),1);
+        if (scenario) {
+            const warning = page.locator('[data-food-status=review] .food-review-icon');
+            const choices = page.locator('dialog.quick-choices[open]');
+            const group = page.locator('.recipe-preview-choice-group');
+            const head = page.locator('.recipe-preview-heading');
+            const open = async () => {
+                await warning.click();
+                await button(panel,'Split into ingredient choices').waitFor();
+                assert.equal(await panel.locator('[name=choices]:visible').count(),0);
+            };
+            await open();
+            await shot('choices');
+            if (scenario === 'keep') {
+                await button(panel,'Keep original wording').click();
+                await button(panel,'Review choices again').waitFor();
+                await button(panel,'Done').click();
+                await bar.getByText('Food Review (1)').waitFor();
+            } else {
+                await button(panel,'Suggest alternatives with AI').click();
+                await button(panel,'Add as another choice').click();
+                await choices.waitFor();
+                assert.equal(await choices.locator('.bundle-item').count(),3);
+                await button(choices,'Cancel').click();
+                await warning.waitFor();
+                assert.equal(await group.count(),0);
+                await open();
+                await panel.locator('[name=ingredient]').fill('1 tablespoon citric acid or 1 teaspoon lemon juice');
+                await button(panel,'Use lemon juice only').waitFor();
+                await button(panel,'Split into ingredient choices').click();
+                await choices.locator('[data-assessment=conflict]').waitFor();
+                assert.equal(await choices.locator('[data-choice-default]').last().isChecked(),true);
+                assert.equal(await choices.locator('[data-choice-field=unit]').last().inputValue(),'teaspoon');
+                await button(choices,'Cancel').click();
+                await page.setViewportSize({width:390,height:844});
+                await open();
+                await button(panel,'Split into ingredient choices').click();
+                await choices.locator('.food-choice-check').first().waitFor();
+                assert.equal(await choices.locator('[data-choice-label]').inputValue(),'Cooking liquid');
+                assert.deepEqual(await choices.locator('[data-choice-field=ingredient]').evaluateAll(nodes=>nodes.map(n=>n.value)),['fish broth','water']);
+                assert.equal(await choices.locator('[data-choice-default]').first().isChecked(),true);
+                assert.equal(await choices.locator('[data-choice-field=quantity]').last().inputValue(),'2');
+                assert.equal(await choices.locator('[data-choice-field=unit]').last().inputValue(),'cup');
+                await choices.locator('[data-choice-default]').last().check();
+                await shot('split-mobile');
+                assert(await choices.evaluate(el=>el.scrollWidth <= el.clientWidth+1));
+                await button(choices,'Apply choices').click();
+                await group.waitFor();
+                await bar.getByText('Food Review (1)').waitFor();
+                assert.match(await group.innerText(),/water/i);
+                await page.setViewportSize({width:1440,height:900});
+                await button(head,'Undo').click();
+                await warning.waitFor();
+                assert.equal(await group.count(),0);
+                await button(head,'Redo').click();
+                await group.waitFor();
+                await shot('group');
+            }
+            await button(head,'Save Changes').click();
+            await button(page,'Save Without PDF').click();
+            await head.locator('[data-preview-action="edit"]:visible').waitFor();
+            await page.goto(base + '/#currentRecipeUrlLogCard');
+            await page.locator('.rl-card [data-review]').click();
+            await bar.getByText('Food Review (1)').waitFor();
+            if (scenario === 'split') {
+                await group.waitFor();
+                assert.match(await group.innerText(),/water/i);
+            } else {
+                assert.equal(await group.count(),0);
+                assert.match(await page.locator('.recipe-preview-ingredients:visible').innerText(), /fish broth OR water/i);
+            }
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         await shot('desktop');
         await button(bar,'Flagged only').click();
         assert.equal(await page.locator('li[data-quick-kind=ingredient]:visible').count(),2);
@@ -45,9 +118,9 @@ const cookie = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         assert.equal(await page.locator('[data-food-status=conflict]').count(),1);
         await page.setViewportSize({width:390,height:844});
         await page.locator('[data-food-status=review] .food-review-icon').click();
-        await button(panel,'Use water').waitFor();
+        await button(panel,'Use water only').waitFor();
         await shot('mobile');
-        await button(panel,'Use water').click();
+        await button(panel,'Use water only').click();
         assert.equal(await panel.locator('[name=quantity]').inputValue(),'2');
         await button(panel,'Done').click();
         await bar.getByText('Food Review (1)').waitFor();

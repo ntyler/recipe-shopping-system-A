@@ -2066,7 +2066,7 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     .food-review-panel summary, .food-review-panel a { color: var(--app-primary-hover); cursor: pointer; font-weight: 600; }
     .food-review-panel[open] > :not(summary,[hidden],:empty) { margin-top: 10px; }
     .food-review-controls { display: flex; flex-wrap: wrap; gap: 6px; }
-    .food-review-panel .food-review-comparison { display: block; overflow-wrap: anywhere; }
+    .food-review-panel .food-review-comparison:not([hidden]) { display: block; overflow-wrap: anywhere; }
     .food-review-panel summary { scroll-margin-block-start: 12px; }
     .food-review-panel .quick-check { line-height: 1.4; }
     .food-review-panel button:disabled { opacity: .65; cursor: progress; }
@@ -2076,6 +2076,20 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     .food-review-panel small { display: block; line-height: 1.45; }
     .food-review-checks, .food-review-options { display: grid; gap: 6px; overflow-wrap: anywhere; }
     .food-review-options > div { border-top: 1px solid var(--app-border); padding-top: 8px; }
+    .food-review-split { display: grid; gap: 6px; }
+    .food-review-split strong { color: var(--app-warning, #d79421); }
+    .food-review-panel .food-review-split button { background: var(--app-primary); color: var(--app-on-primary, #091b13); }
+    .food-review-option { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .food-review-option > div { flex: 1 1 145px; }
+    .food-review-panel .food-review-option button { margin: 0; }
+    .food-review-options button + button { margin-inline-start: 5px; }
+    .quick-choices .choice-original, .quick-choices [data-bundle-check], .quick-choices .food-choice-check {
+        color: var(--app-muted); overflow-wrap: anywhere; font-size: 13px; line-height: 1.5;
+    }
+    .quick-choices .food-choice-check { display: block; padding: 0 10px 7px; }
+    .preview-edit-dialog .food-choice-check[data-assessment="conflict"] { color: var(--app-danger); }
+    .preview-edit-dialog .food-choice-check[data-assessment="review"] { color: var(--app-warning, #d79421); }
+    .preview-edit-dialog.quick-ingredient .quick-check[hidden] { display: none; }
     .food-review-options button { margin-top: 5px; max-width: 100%; overflow-wrap: anywhere; }
     .preview-edit-dialog.quick-ingredient:has(.food-review-panel[open]) { width: min(520px, 95vw); }
     @container quick-ingredients (max-width: 425px) {

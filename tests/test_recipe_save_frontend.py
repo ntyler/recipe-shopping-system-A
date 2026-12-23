@@ -9,7 +9,7 @@ def read_text(relative_path):
 
 
 def save_handler(script):
-    start = script.index("async function saveRecipeEditor(event)")
+    start = script.index("async function saveRecipeEditor(")
     end = script.index("function recipeInferOverwriteEnabled()", start)
     return script[start:end]
 

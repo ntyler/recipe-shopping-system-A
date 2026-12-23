@@ -64,7 +64,8 @@ function writeRecipeChoiceGroups(row, groups, defaultId) {
     const container = recipeIngredientSubstitutionContainer(row);
     const list = container?.querySelector('[data-ingredient-substitution-list]');
     if (!list) return;
-    defaultId = groups.some(group => group.id === defaultId) ? defaultId : groups[0]?.id;
+    // A detached split with no suitable option must wait for an explicit choice.
+    if (defaultId !== null && !groups.some(group => group.id === defaultId)) defaultId = groups[0]?.id;
     // The resolver maps legacy original:<requirement> IDs to the original
     // option. Moving that option must not transfer its identity to another.
     const original = groups.find(group => group.values.some(value => value.option_type === 'original')) || groups[0];

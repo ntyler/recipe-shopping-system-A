@@ -13,7 +13,7 @@ def profile_context():
     return household, rules, label
 
 
-def inspect_item(item, rules, household=None):
+def inspect_item(item, rules, household=None, *, structured=False):
     # Preserve the existing review of ambiguous ingredient text, including OR choices.
     from PushShoppingList.routes.main_routes import recipe_view_ingredient_food_review
     name = ingredient_option_service.ingredient_name(item)
@@ -40,12 +40,17 @@ def inspect_item(item, rules, household=None):
         if not any(issue["label"] == label for issue in issues):
             issues.append(dict(category="avoid", outcome="blocked", label=label))
     review = recipe_view_ingredient_food_review(item)
+    if structured and review.get("kind") == "ingredient_choice":
+        review = {}
     if review.get("needs_review"):
         issues.append(dict(category="choice", outcome="review",
                            label=review.get("reason") or "Check ingredient wording."))
     status = "conflict" if result["blocked_by"] else "review" if issues else "clear"
-    return dict(name=name, status=status, issues=issues, checks=checks,
-                options=[opt["ingredient"] for opt in review.get("options", []) if opt.get("ingredient")])
+    row = dict(name=name, status=status, issues=issues, checks=checks,
+               options=[opt["ingredient"] for opt in review.get("options", []) if opt.get("ingredient")])
+    if review.get("kind") == "ingredient_choice" and review.get("label"):
+        row["choice"] = review
+    return row
 
 
 def summary(recipe, rules):
@@ -53,7 +58,7 @@ def summary(recipe, rules):
     for group in ingredient_option_service.ingredient_requirements(recipe):
         option = next((o for o in group["options"] if o["is_default"]), group["options"][0])
         for item in option["items"]:
-            row = inspect_item(item, rules)
+            row = inspect_item(item, rules, structured=len(group["options"]) > 1)
             if row["status"] != "clear":
                 flagged.append(row)
     labels = [row["name"] + ": " + "; ".join(issue["label"] for issue in row["issues"]) for row in flagged]
@@ -65,7 +70,8 @@ def summary(recipe, rules):
 def preview(groups):
     household, rules, label = profile_context()
     return dict(scope=label, groups=[
-        {option["id"]: [inspect_item(item, rules, household) for item in option["items"]]
+        {option["id"]: [inspect_item(item, rules, household, structured=group["is_choice"])
+                        for item in option["items"]]
          for option in group["options"]} for group in groups])
 
 
@@ -76,33 +82,61 @@ def ai_names(name):
     response = suggest_food_review_alternatives({"ingredient": name}, ingredient_only=True)
     if not response.get("ok"):
         raise discovery.DiscoveryError("AI suggestions are unavailable. Try again or edit manually.")
-    return [option["ingredient"] for option in response["alternatives"]]
+    return response["alternatives"]
 
 
-def suggestions(item, *, ai=False, choices=()):
+def check_components(items):
+    household, rules, scope = profile_context()
+    return dict(scope=scope, rows=[inspect_item(item, rules, household, structured=True) for item in items])
+
+
+def review_choices(choice, item, rules, household):
+    """Resolve each candidate by its own name, never by the combined row's master ID."""
+    from . import recipe_edit_service as editor
+    options = choice["options"]
+    lookup = editor.recipe_edit_ingredient_master_lookup(options)
+    for option in options:
+        option["preparation"] = option["preparation"] or item.get("preparation", "")
+        option["notes"] = item.get("notes", "")
+        assessment = inspect_item(option, rules, household, structured=True)
+        master = editor.recipe_edit_master_record_for_ingredient(option, lookup)
+        if master and not master.get("multiple_matches"):
+            option["ingredient_id"] = master.get("ingredient_id") or master.get("id")
+            option["ingredient_image_url"] = master.get("image_url") or ""
+            option["store_section"] = master.get("store_section") or ""
+        option["assessment"] = assessment
+
+
+def suggestions(item, *, ai=False, choices=(), structured=False):
     from . import recipe_discovery as discovery
     from .discovery_matches import SWAPS
     household, rules, scope = profile_context()
-    row = inspect_item(item, rules, household)
+    row = inspect_item(item, rules, household, structured=structured)
     name = row["name"]
     if not name or len(name) > 180:
         raise ValueError("Enter a short ingredient name.")
-    candidates = [(option, "Recipe choice") for option in (*row["options"], *choices)]
+    if row.get("choice"):
+        review_choices(row["choice"], item, rules, household)
+    candidates = [] if row.get("choice") else [
+        (option, "Recipe choice") for option in (*row["options"], *choices)]
     candidates.extend((option, "Suggested swap") for option in SWAPS.get(name.casefold(), ()))
     message = ""
     if ai:
         try:
             names = ai_names(name)
             if isinstance(names, list):
-                candidates.extend((n, "AI suggestion") for n in names[:5] if isinstance(n, str))
+                candidates.extend((n, "AI suggestion") for n in names[:5] if isinstance(n, (str, dict)))
         except discovery.DiscoveryError as exc:
             message = str(exc)
         except Exception:
             message = "AI suggestions are unavailable. You can still edit the ingredient manually."
     seen = {name.casefold()}
+    if row.get("choice"):
+        seen.update(n.casefold() for n in row["options"])
     options = []
     for candidate, source in candidates:
-        candidate = " ".join(candidate.split())
+        detail = candidate if isinstance(candidate, dict) else {}
+        candidate = " ".join(str(detail.get("ingredient", "") if detail else candidate).split())
         if (not candidate or len(candidate) > 100 or candidate.casefold() in seen
                 or any(token in candidate.casefold() for token in ("<", ">", "://", "guaranteed", "allergy safe"))):
             continue
@@ -112,7 +146,8 @@ def suggestions(item, *, ai=False, choices=()):
         if proposed["status"] == "conflict":
             continue
         verify = proposed["issues"] + [c for c in proposed["checks"] if c["outcome"] != "preferred"]
-        options.append(dict(name=candidate, source=source, verify=[c["label"] for c in verify]))
+        options.append(dict(name=candidate, source=source, verify=[c["label"] for c in verify],
+                            reason=detail.get("reason", ""), adjustment=detail.get("adjustment", "")))
     if ai and not message and not any(opt["source"] == "AI suggestion" for opt in options):
         message = "AI found no additional alternatives that passed the rule checks. Edit manually or try again."
     options.sort(key=lambda opt: bool(opt["verify"]))

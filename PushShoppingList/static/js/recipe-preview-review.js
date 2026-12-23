@@ -29,7 +29,7 @@ export function createFoodReview(state, signal) {
     if (window.BroadcastChannel) {
         const channel = new BroadcastChannel('pantry-food-rules');
         channel.onmessage = () => {
-            const editor = document.querySelector('dialog.quick-ingredient[open]');
+            const editor = document.querySelector('dialog.quick-ingredient[open], dialog.quick-choices[open]');
             if (editor) editor.dispatchEvent(new Event('ruleschanged'));
             else if (state.projectionReady && !state.page.inert &&
                 !state.page.querySelector('.quick-inline, .step-inline-editor, .quick-nutrient-editor')) {
@@ -78,7 +78,8 @@ export function createFoodReview(state, signal) {
             icon.setAttribute('aria-label', 'Review ' + row.name + ' · ' + labels[row.status]);
             line.dataset.foodStatus = row.status;
             pencil.before(icon);
-            const caption = node('small', row.issues[0]?.label || labels[row.status], 'food-review-reason');
+            const reason = row.choice && row.status !== 'conflict' ? 'Multiple ingredient choices detected' : row.issues[0]?.label;
+            const caption = node('small', reason || labels[row.status], 'food-review-reason');
             line.querySelector('.recipe-task-text > span:nth-child(2), .recipe-preview-option-text > span:nth-child(2)')?.append(caption);
             if (selected) {
                 const position = flags.push({line,icon,row}) - 1;
@@ -154,6 +155,13 @@ function showChecks(container, row, scope, onReturn) {
     }
 }
 
+export function describeAssessment(container, row) {
+    const notes = [...row.issues, ...row.checks].map(explanation);
+    const details = node('small', notes.join(' · ') || labels[row.status], 'food-choice-check');
+    details.dataset.assessment = row.status;
+    container.append(details);
+}
+
 export function mountFoodReview(form, context, read, update, component) {
     const {state, index, row, scope, focus} = context;
     const panel = node('details', '', 'food-review-panel');
@@ -202,41 +210,99 @@ export function mountFoodReview(form, context, read, update, component) {
         }
     });
     const choices = form.elements.choices;
+    const canSplit = !!context.split && !component;
+    let hasChoice = canSplit && !!row.choice;
     function syncActions() {
         const name = form.elements.ingredient.value.trim();
         const allow = !component && working() && !!name;
         comparison.hidden = !working() || !name;
         comparison.textContent = row.name + ' → ' + name;
-        keepLabel.hidden = shop.hidden = !allow;
-        if (!allow) keep.checked = false;
+        shop.hidden = !allow;
+        keepLabel.hidden = !allow || hasChoice || !!row.choice;
+        if (keepLabel.hidden) keep.checked = false;
         if (choices) {
-            choices.disabled = keep.checked;
-            if (keep.checked) choices.checked = false;
+            choices.closest('label').hidden = hasChoice;
+            choices.disabled = keep.checked || hasChoice;
+            if (choices.disabled) choices.checked = false;
         }
     }
     keep.onchange = syncActions;
-    function display(data) {
-        const originalChoice = row.issues.find(issue => issue.category === 'choice');
-        if (originalChoice && !working() && !data.row.issues.some(issue => issue.category === 'choice')) {
-            data.row.issues.push(originalChoice);
-            if (data.row.status === 'clear') data.row.status = 'review';
+    function previewOption(option) {
+        update(option);
+        refresh();
+        title.focus({preventScroll:true});
+        title.scrollIntoView({block:'start'});
+    }
+    function split(choice, extra) {
+        const item = read();
+        if (!form.reportValidity()) return;
+        if (item.quantity && recipeEditorNumericExpressionIsMalformed(item.quantity)) {
+            status.textContent = 'Enter a valid quantity.';
+            form.elements.quantity.focus();
+            return;
         }
+        // The next dialog owns a detached draft. Cancel in either dialog
+        // leaves the original recipe row and its history untouched.
+        box.addEventListener('close', () => context.split(item, choice, extra), {once:true});
+        box.close();
+    }
+    function offerChoices(choice) {
+        const heading = node('div', '', 'food-review-split');
+        heading.append(node('strong', 'Multiple ingredient choices detected'),
+            node('span', choice.flexible
+                ? 'Do you use one option at a time, or use them together?'
+                : 'Keep all options and choose one for cooking and shopping?'),
+            button('Split into ingredient choices', () => split(choice)));
+        options.append(heading);
+        for (const option of choice.options) {
+            const card = node('div', '', 'food-review-option');
+            const info = node('div');
+            info.append(node('strong', [recipeIngredientViewAmount(option), option.ingredient].filter(Boolean).join(' ')));
+            describeAssessment(info, option.assessment);
+            const use = button('Use ' + option.ingredient + ' only', () => previewOption(option));
+            card.append(info, use);
+            options.append(card);
+        }
+        const decisions = node('div', '', 'food-review-controls');
+        if (choice.flexible) {
+            decisions.append(button('Use together', () => {
+                form.elements.ingredient.value = form.elements.ingredient.value.replace(/\band\s*\/\s*or\b/gi, 'and');
+                previewOption();
+            }));
+        }
+        decisions.append(button('Keep original wording', () => {
+            form.dataset.keptWording = form.elements.ingredient.value.trim();
+            refresh();
+        }));
+        options.append(decisions);
+    }
+    function display(data) {
+        const choice = canSplit && data.row.choice;
+        hasChoice = !!choice;
+        syncActions();
         showChecks(reasons, data.row, data.scope, () => { refreshRules = true; });
         options.replaceChildren();
+        if (choice) offerChoices(choice);
+        const kept = form.dataset.keptWording === form.elements.ingredient.value.trim();
+        if (kept) {
+            options.append(node('span', 'Original wording kept. Food rules still apply.'),
+                button('Review choices again', () => { form.dataset.keptWording = ''; refresh(); }));
+        }
         for (const alternative of data.alternatives) {
             const card = node('div');
             const use = button('Use ' + alternative.name, () => {
                 form.elements.ingredient.value = alternative.name;
-                update();
-                refresh();
-                title.focus({preventScroll:true});
-                title.scrollIntoView({block:'start'});
+                previewOption();
             });
             card.append(node('strong', alternative.name), node('small', alternative.source + ' · ' +
                 (alternative.verify.length ? 'Verify ' + alternative.verify.join(', ') : 'No matching conflict')), use);
+            if (alternative.reason) use.before(node('small', alternative.reason));
+            if (alternative.adjustment) use.before(node('small', alternative.adjustment));
+            if (choice) card.append(button('Add as another choice', () => split(choice, alternative)));
             options.append(card);
         }
-        status.textContent = data.message || (working()
+        status.textContent = data.message || (choice ? 'Review quantities and select a default before applying the split.'
+            : kept ? 'Select Done to update your draft.' : working()
             ? 'Done updates your draft. Check the quantity and any steps that mention the original ingredient.'
             : data.alternatives.length ? 'Select a suggestion to preview the change.'
             : 'No local suggestions. Enter a different ingredient above or try AI.');
@@ -252,8 +318,10 @@ export function mountFoodReview(form, context, read, update, component) {
         try {
             const response = await fetch('/api/recipe_preview/food-review', {method:'POST',
                 headers:{'Content-Type':'application/json'}, signal:token.signal,
-                body:JSON.stringify({url:state.url, ai:useAI, choices:working() ? [] : row.options,
-                    item:{ingredient:item.ingredient, preparation:item.preparation, notes:item.notes,
+                body:JSON.stringify({url:state.url, ai:useAI, structured:component, kept:form.dataset.keptWording,
+                    choices:working() || row.choice ? [] : row.options,
+                    item:{ingredient:item.ingredient, quantity:item.quantity, unit:item.unit,
+                        preparation:item.preparation, notes:item.notes,
                         original_text:item.original_text, purchasable_item:item.purchasable_item}})});
             const data = await response.json();
             if (token.signal.aborted || signal.aborted) return;
@@ -277,13 +345,13 @@ export function mountFoodReview(form, context, read, update, component) {
     }
     panel.append(title,comparison,reasons,keepLabel,shop,options,status,controls,note);
     const fields = form.querySelector('.quick-fields');
-    if (focus) fields.querySelector('[data-ingredient-hint]').after(panel);
+    if (focus || hasChoice) fields.querySelector('[data-ingredient-hint]').after(panel);
     else fields.insertBefore(panel,fields.querySelector('.quick-equipment-images'));
     showChecks(reasons,row,scope, () => { refreshRules = true; });
     syncActions();
     panel.ontoggle = () => { if (panel.open) check(); };
     form.addEventListener('input', event => {
-        if (['ingredient','preparation','notes'].includes(event.target.name)) refresh();
+        if (['ingredient','preparation','notes','unit','quantity'].includes(event.target.name)) refresh();
     });
     box.addEventListener('ruleschanged', () => {
         changed = true;

@@ -1,5 +1,6 @@
 import {action, dialog, fitDialog} from './recipe-preview-edit-controls.js';
 import {masterId, openIngredientMaster} from './recipe-preview-ingredient.js';
+import {describeAssessment} from './recipe-preview-review.js';
 import {bindUnitPicker} from './recipe-preview-unit.js';
 
 const icon = recipeEditSvgIcon;
@@ -141,13 +142,14 @@ function bindBundle(card, group) {
     card.querySelectorAll('[data-choice-component]').forEach((node, i) => bindIngredient(node, group.rows[i]));
 }
 
-function bindBundles(panel, row) {
+function bindBundles(panel, row, check) {
     const list = panel.querySelector('.bundle-list');
     function render(groups, expanded = new Set()) {
         const selected = recipeChoiceDefault(row, groups);
         list.innerHTML = groups.map((group, i) => bundleCard(group, i, groups.length, selected === group.id, expanded)).join('');
         const current = recipeChoiceGroups(row);
         [...list.children].forEach((card, i) => bindBundle(card, current[i]));
+        check?.();
     }
     panel.previewChoiceRow = row;
     render(recipeChoiceGroups(row));
@@ -179,7 +181,8 @@ function bindBundles(panel, row) {
         const option = groups[optionIndex];
         const item = option?.values[componentIndex];
         changeRecipeChoiceBundles(groups, action, optionIndex, componentIndex);
-        writeRecipeChoiceGroups(row, groups, selected);
+        const needDefault = check && !groups.some(group => group.id === selected);
+        writeRecipeChoiceGroups(row, groups, needDefault ? null : selected);
         render(groups, expanded);
 
         const position = (items, previous, index) => items.includes(previous) ? items.indexOf(previous) : Math.min(index, items.length - 1);
@@ -214,12 +217,75 @@ function validate(panel, groups, selected) {
     }
 }
 
+// Copy only editable recipe fields. In particular the combined ingredient's
+// purchase mapping, image, rule assessments and master ID are not inherited.
+function seedChoices(row, {item, choice, extra}) {
+    const groups = choice.options.map(option => newRecipeChoiceOption({
+        ingredient:option.ingredient, purchasable_item:option.ingredient,
+        quantity:option.quantity, unit:option.unit, preparation:option.preparation,
+        notes:item.notes, section:item.section, optional:item.optional,
+        ingredient_id:option.ingredient_id, ingredient_image_url:option.ingredient_image_url,
+        store_section:option.store_section, alternative_label:option.ingredient,
+    }));
+    const eligible = choice.options.map(option => option.assessment);
+    let index = eligible.findIndex(a => a.status === 'clear' && a.checks.some(c => c.outcome === 'preferred'));
+    if (index < 0) index = eligible.findIndex(a => a.status === 'clear');
+    if (extra) groups.push(newRecipeChoiceOption({ingredient:extra.name, alternative_label:extra.name,
+        quantity:item.quantity, unit:item.unit, preparation:item.preparation, notes:item.notes,
+        section:item.section, optional:item.optional}));
+    writeRecipeChoiceGroups(row, groups, groups[index]?.id ?? null);
+}
+
+function watchChoices(form, row, url) {
+    const box = form.closest('dialog');
+    const message = form.querySelector('[data-bundle-check]');
+    let timer, pending;
+    function stop() {
+        clearTimeout(timer);
+        pending?.abort();
+    }
+    async function assess() {
+        const request = pending = new AbortController();
+        const components = recipeChoiceGroups(row).flatMap(group => group.values.map(item => ({
+            ingredient:item.ingredient, preparation:item.preparation, notes:item.notes,
+            purchasable_item:item.purchasable_item,
+        })));
+        try {
+            const response = await fetch('/api/recipe_preview/food-review', {method:'POST',
+                headers:{'Content-Type':'application/json'}, signal:request.signal,
+                body:JSON.stringify({url, components})});
+            const data = await response.json();
+            if (request.signal.aborted) return;
+            if (!response.ok || !data.ok) throw Error();
+            message.textContent = data.scope + ' · Only the selected option is used for shopping.';
+            form.querySelectorAll('.bundle-item').forEach((node, i) => {
+                if (components[i].ingredient) describeAssessment(node, data.rows[i]);
+            });
+        } catch {
+            if (!request.signal.aborted) message.textContent = 'Food rules unavailable. Check again before using these ingredients.';
+        }
+    }
+    function check() {
+        stop();
+        form.querySelectorAll('.food-choice-check').forEach(el => el.remove());
+        message.textContent = 'Checking food rules…';
+        timer = setTimeout(assess, 220);
+    }
+    form.addEventListener('input', event => {
+        if (event.target.matches('[data-choice-field]')) check();
+    });
+    box.addEventListener('ruleschanged', check);
+    box.addEventListener('close', stop, {once:true});
+    return check;
+}
+
 // Stage both new and existing groups in detached canonical rows. Only Done
 // copies the finished bundles to the Quick Edit draft.
-export function choiceDialog(item, newChoice, apply) {
+export function choiceDialog(item, newChoice, apply, split, url) {
     const draftHost = document.createDocumentFragment();
     const row = item ? addRecipeIngredientRow(item, {draftHost}) : addRecipeChoiceGroup({draftHost});
-    if (newChoice) {
+    if (split) seedChoices(row, split);
+    else if (newChoice) {
         const first = newRecipeChoiceOption(newChoice);
         writeRecipeChoiceGroups(row, [first, newRecipeChoiceOption()], first.id);
     }
@@ -227,10 +293,14 @@ export function choiceDialog(item, newChoice, apply) {
     const initial = recipeChoiceGroups(row);
     if (initial[0]?.rows[0] === row) writeRecipeChoiceGroups(row, initial, recipeChoiceDefault(row, initial));
     let draft;
-    const box = dialog(item ? 'Edit Ingredient Choices' : 'Add Choice Group', `
-        <label>Choice group name<input data-choice-label autofocus value="${escapeAttribute(item ? recipeChoiceLabel(row) : '')}"
+    const title = split ? 'Split into ingredient choices' : item ? 'Edit Ingredient Choices' : 'Add Choice Group';
+    const box = dialog(title, `
+        ${split ? '<div class="choice-original">Original · ' + escapeHtml(item.original_text || item.ingredient) + '</div>' : ''}
+        <label>Choice group name<input data-choice-label autofocus value="${escapeAttribute(split?.choice.label || (item ? recipeChoiceLabel(row) : ''))}"
             placeholder="e.g. Corn"></label>
         <div class="bundle-guidance"><strong>Select one bundle</strong><span>Quantities are based on the original recipe (1×).</span></div>
+        ${split?.choice.check_amounts || split?.extra ? '<strong>Check each amount and unit before saving.</strong>' : ''}
+        ${split ? '<small role="status" data-bundle-check></small>' : ''}
         <div class="recipe-choices-view">
             <div class="bundle-list" role="group" aria-label="Ingredient bundles"></div>
             ${button('option-add', 'Add bundle', icon('plus') + 'Add bundle')}
@@ -244,7 +314,8 @@ export function choiceDialog(item, newChoice, apply) {
             const box = form.closest('dialog');
             box.classList.add('quick-choices');
             fitDialog(box);
-            bindBundles(form.querySelector('.recipe-choices-view'), row);
+            bindBundles(form.querySelector('.recipe-choices-view'), row, split ? watchChoices(form, row, url) : null);
+            if (split) form.querySelector('button[type=submit]').textContent = 'Apply choices';
             form.addEventListener('focusin', event => {
                 if (box.querySelector('#recipeIngredientMasterMenu') && !event.target.recipeIngredientDraft) closeRecipeEditRowMenus();
             });

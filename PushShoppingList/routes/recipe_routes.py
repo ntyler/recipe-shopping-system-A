@@ -4840,7 +4840,7 @@ def api_recipe_image_progress_route():
 def recipe_food_review_route():
     from PushShoppingList.services import recipe_food_review
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or not isinstance(data.get("item"), dict):
+    if not isinstance(data, dict) or not (isinstance(data.get("item"), dict) or isinstance(data.get("components"), list)):
         return jsonify(ok=False, error="Choose an ingredient to check."), 400
     ai = data.get("ai") is True
     if ai and (not active_user_id() or is_guest_session() or not current_user()):
@@ -4849,11 +4849,23 @@ def recipe_food_review_route():
     if not isinstance(url, str) or not url or not load_recipe_output(url):
         return jsonify(ok=False, error="Recipe was not found."), 404
     try:
-        fields = ("ingredient", "preparation", "notes", "purchasable_item", "original_text")
-        item = {k: v[:500] for k, v in data["item"].items() if k in fields and isinstance(v, str)}
+        fields = ("ingredient", "preparation", "notes", "purchasable_item", "original_text", "quantity", "unit")
+
+        def draft_fields(row):
+            return {k: v[:500] for k, v in row.items() if k in fields and isinstance(v, str)}
+
+        components = data.get("components")
+        if components is not None:
+            if not isinstance(components, list) or len(components) > 100 or not all(isinstance(c, dict) for c in components):
+                raise ValueError
+            return jsonify(ok=True, **recipe_food_review.check_components([draft_fields(c) for c in components]))
+        item = draft_fields(data["item"])
+        if data.get("kept") == item.get("ingredient") and item.get("ingredient"):
+            item["food_review"] = dict(status="reviewed", kind="ingredient_choice", original_ingredient=data["kept"])
         options = data.get("choices")
         names = [v for v in options[:8] if isinstance(v, str)] if isinstance(options, list) else []
-        return jsonify(ok=True, **recipe_food_review.suggestions(item, ai=ai, choices=names))
+        return jsonify(ok=True, **recipe_food_review.suggestions(
+            item, ai=ai, choices=names, structured=data.get("structured") is True))
     except ValueError:
         return jsonify(ok=False, error="Could not check this ingredient. Check its name and your profile."), 400
 

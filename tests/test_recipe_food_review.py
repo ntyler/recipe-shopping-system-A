@@ -125,3 +125,48 @@ def test_review_ai_is_opt_in_and_receives_no_private_context(reviewed, monkeypat
     monkeypatch.delenv("OPENAI_API_KEY")
     fallback = reviewed.post(path, json=payload).json
     assert fallback["message"] and fallback["alternatives"] and len(calls) == 1
+
+
+@pytest.mark.parametrize("scenario", ["keep", "split"])
+def test_choice_decision_browser(rules_app, reviewed, monkeypatch, scenario):
+    from PushShoppingList.services.ingredient_option_service import ingredient_requirements
+    monkeypatch.setattr(review, "ai_names", lambda name: ["lemon juice", "citric acid"])
+    cookie = reviewed.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "recipe_food_review.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "name": cookie.key, "value": cookie.value, "scenario": scenario,
+    })
+    assert result["errors"] == []
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output(URL)
+        item = saved["ingredients"][1]
+        assert item["original_text"] == "2 cups fish broth OR water"
+        assert review.summary(saved, review.profile_context()[1])["count"] == 1
+        if scenario == "keep":
+            assert item["ingredient"] == "fish broth OR water"
+            assert item["food_review"]["status"] == "reviewed"
+            return
+        group = ingredient_requirements(saved)[1]
+        assert len(group["options"]) == 2
+        assert [o["items"][0]["ingredient"] for o in group["options"]] == ["fish broth", "water"]
+        assert group["options"][1]["id"] == group["default_option_id"]
+        assert "Certified organic" not in json.dumps(item)
+    result = reviewed.post("/api/recipe_preview", json={"url": URL, "options": {"scale": 2}}).get_json()
+    assert [r["ingredient"] for r in result["recipe"]["ingredients"]] == ["cilantro", "water", "citric acid"]
+    assert float(result["recipe"]["ingredients"][1]["quantity"]) == 4
+
+
+def test_authored_choices_retain_conflicts_and_independent_master_matches(reviewed, monkeypatch):
+    monkeypatch.setattr(edit, "recipe_edit_ingredient_master_lookup", lambda options: {
+        "by_normalized_name": {"water": {"id": 321, "name": "Water"}}})
+    item = {"ingredient": "citric acid OR water", "ingredient_id": 999, "quantity": "2", "unit": "cup",
+            "notes": "For the sauce", "preparation": "chilled"}
+    response = reviewed.post("/api/recipe_preview/food-review", json={"url": URL, "item": item}).json
+    first, second = response["row"]["choice"]["options"]
+    assert first["assessment"]["status"] == "conflict" and "ingredient_id" not in first
+    assert second["assessment"]["status"] == "clear" and second["ingredient_id"] == 321
+    assert all(option["notes"] == "For the sauce" and option["preparation"] == "chilled"
+               and option["quantity"] == "2" and option["unit"] == "cup" for option in (first, second))
+    assert response["alternatives"] == []
+    assert not edit.sanitize_ingredients([{"ingredient": "water"}], [item])[0]["ingredient_id"]

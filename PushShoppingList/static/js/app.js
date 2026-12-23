@@ -59748,6 +59748,10 @@ function updateRecipeIngredientFoodRuleWarning(row) {
 }
 
 function ingredientChoiceReviewFromRow(row) {
+    if (row.querySelector('[data-substitution-option-row]')) return null;
+    const review = parseRecipeIngredientFoodReview(row);
+    if (review?.kind === 'ingredient_choice' && review.status === 'reviewed'
+        && review.original_ingredient === recipeIngredientDirectField(row, 'ingredient')?.value.trim()) return null;
     const ingredientTextReview = ingredientTextReviewFromRow(row);
 
     if (

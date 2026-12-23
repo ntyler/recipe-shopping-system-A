@@ -227,15 +227,28 @@ function editableIngredient(row, item = collectRecipeIngredientRows()[rows('ingr
     return next;
 }
 
-function editChoices(original, refresh, newChoice) {
+function editChoices(original, refresh, newChoice, split) {
     const index = original ? rows('ingredient').indexOf(original) : -1;
-    const item = original && collectRecipeIngredientRows()[index];
+    const item = split?.item || (original && collectRecipeIngredientRows()[index]);
     return choiceDialog(item, newChoice, async (label, groups, defaultId) => {
-        const row = original ? editableIngredient(original, {...item, requirement_label:label})
+        // The heading is a requirement, never a purchasable master ingredient.
+        const value = split ? {
+            id:item.id, row_id:item.row_id, recipe_ingredient_id:item.recipe_ingredient_id,
+            section:item.section, optional:item.optional, inferred:item.inferred,
+            ingredient:label, requirement_label:label, source_text:label,
+            original_text:item.original_text || item.source_text ||
+                [item.quantity, item.unit, item.ingredient].filter(Boolean).join(' '),
+            preparation:item.preparation, notes:item.notes,
+        } : {...item, requirement_label:label};
+        if (split) {
+            updateStepReferences('ingredient', recipeIngredientDirectField(original,'ingredient').value, label, original);
+        }
+        const row = original ? editableIngredient(original, value)
             : addRecipeIngredientRow({ingredient:label, requirement_label:label, source_text:label},
                 {deferChoiceInitialization:true});
+        if (split) integratedRecipePreview.quick.images.delete(row);
         writeRecipeChoiceGroups(row, groups, defaultId);
-        await refresh();
+        await refresh(split ? 'Split into ingredient choices' : undefined);
         if (document.activeElement === document.body) {
             const page = byId('recipePreviewPage');
             const target = original
@@ -244,7 +257,7 @@ function editChoices(original, refresh, newChoice) {
                 : page.querySelector('[data-add-choice]');
             target?.focus({preventScroll:true});
         }
-    });
+    }, split, integratedRecipePreview.url);
 }
 
 function updateStepReferences(kind, previous, next, sourceRow) {
@@ -270,6 +283,7 @@ function editIngredient(row, refresh) {
     const item = row ? collectRecipeIngredientRows()[rows('ingredient').indexOf(row)] : {};
     const original = {...item};
     const review = integratedRecipePreview.quick.foodReview.context(row);
+    if (review) review.split = (item, choice, extra) => editChoices(row, refresh, null, {item, choice, extra});
     if (row?.dataset.imageSource) item.ingredient_image_source = row.dataset.imageSource;
     return ingredientDialog(row ? 'Edit ingredient' : 'Add ingredient', item, data => {
         if (data.keepOriginal && row) {
