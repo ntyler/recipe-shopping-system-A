@@ -1,6 +1,6 @@
 const {chromium} = require(process.argv[1]);
 const assert = require("node:assert/strict");
-const {cookies, screens} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const {cookies, screens, sameAccount} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const base = process.argv[2];
 
 (async () => {
@@ -64,6 +64,11 @@ const base = process.argv[2];
     try {
         const agent = await login("user-a");
         page = agent;
+        if (sameAccount) {
+            await require("./notification_roles.cjs")({page, base, count, snap, header});
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         await count(agent, 2);
         const menu = "#notificationPopover";
         await agent.locator("#notificationBell").click();

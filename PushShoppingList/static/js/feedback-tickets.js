@@ -436,7 +436,10 @@
             const response = await fetch(form.getAttribute("action"), {method:"POST", headers, body:data});
             const result = await response.json();
             if (!result.ok) error.textContent = result.errors.join(" ");
-            else if (form.isConnected) await openTicket(form.closest("article").dataset.ticket, current, true);
+            else {
+                document.dispatchEvent(new Event("notifications:changed"));
+                if (form.isConnected) await openTicket(form.closest("article").dataset.ticket, current, true);
+            }
         } catch {
             error.textContent = "Could not save changes. Please try again.";
         } finally {
@@ -445,6 +448,8 @@
         }
     });
     desk.addEventListener("ticket-saved", event => {
+        // The opposite role may belong to this account, even on the same ticket.
+        document.dispatchEvent(new Event("notifications:changed"));
         if (event.target === create) {
             const {feedback_id, row, admin_row} = event.detail;
             for (const list of lists) {

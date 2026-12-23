@@ -239,6 +239,7 @@ def normalize_timeline(timeline, status, timestamp):
             "actorPrivateEmail": actor_private_email,
             "actorPublicEmail": actor_public_email,
             "actorType": actor_type,
+            **({"recipientView": "admin"} if entry.get("recipientView") == "admin" else {}),
             **({"assignedTo": str(entry["assignedTo"])} if entry.get("assignedTo") else {}),
         })
 
@@ -318,6 +319,7 @@ def normalize_notifications(notifications, ticket_id="", fallback=""):
             "message": str(notification.get("message") or "").strip(),
             "created_at": str(notification.get("created_at") or fallback or now_iso()),
             "read_at": str(notification.get("read_at") or "").strip(),
+            **({"recipient_view": "mine"} if notification.get("recipient_view") == "mine" else {}),
         })
 
     return normalized
@@ -365,12 +367,16 @@ def support_agents():
     }
 
 
-def capture_staff_mutes(payload, item, topic, *, recipient=None):
-    """Freeze opt-outs at event creation, so re-enabling never backfills missed alerts.
+def record_staff_event(payload, item, topic, *, customer=None, recipient=None):
+    """Freeze the customer's dual role and staff opt-outs when the event occurs.
 
     Zero is ticket creation. Other keys refer to the append-only timeline, not
     the individual agent's cursor (which also accounts for private assignments).
     """
+    # Only new customer actions by an active admin can reach their own queue.
+    # Neither old tickets nor later promotions should create historical alerts.
+    if customer and is_feedback_admin(customer) and customer["user_id"] == item["user"]["user_id"]:
+        item["timeline"][-1]["recipientView"] = "admin"
     position = 0 if topic == "new_tickets" else len(item["timeline"])
     for uid, muted in payload.get("notification_mutes", {}).items():
         if topic in muted and (recipient is None or uid == recipient):
@@ -378,16 +384,17 @@ def capture_staff_mutes(payload, item, topic, *, recipient=None):
 
 
 def staff_inbox(item, user_id):
-    """Keep prior cursor slots for self-authored and muted events."""
+    """Retain cursor slots for muted and legacy self-authored events."""
     muted = set(item.get("staff_muted", {}).get(user_id, []))
     own = item["user"]["user_id"] == user_id
-    inbox = [(item["created_at"], "" if own or 0 in muted else "new_tickets")]
+    legacy_own = own and item["timeline"][0].get("recipientView") != "admin"
+    inbox = [(item["created_at"], "" if legacy_own or 0 in muted else "new_tickets")]
     for position, entry in enumerate(item["timeline"], 1):
         event = entry["event"]
         if entry["actorType"] == "user" and event in {"User Comment Added", "Reopened"}:
             author = entry.get("actorUid") or item["user"]["user_id"]
             topic = "customer_replies" if event == "User Comment Added" else "reopened"
-            if author == user_id:
+            if author == user_id and entry.get("recipientView") != "admin":
                 topic = ""
         elif (event == "Assignment Changed" and entry.get("assignedTo") == user_id
               and entry["actorUid"] != user_id):
@@ -410,8 +417,11 @@ def notify_ticket_owner(payload, item, actor_id, timestamp):
     owner = item["user"]["user_id"]
     # One public action may also update the status. The final public timeline
     # entry (reply or resolution if present) determines the notification.
-    topic = customer_notice_topic(item["timeline"][-1]["event"])
-    if actor_id != owner and topic not in payload.get("notification_mutes", {}).get(owner, []):
+    entry = item["timeline"][-1]
+    if entry["actorType"] != "support" or entry["actorUid"] != actor_id:
+        return
+    topic = customer_notice_topic(entry["event"])
+    if owner and topic not in payload.get("notification_mutes", {}).get(owner, []):
         verb = "replied to" if topic == "support_replies" else "updated"
         append_user_notification(item, f"Support {verb} {display_feedback_id(item['feedback_id'])}.", timestamp)
 
@@ -688,7 +698,8 @@ def user_notifications_for_feedback(item, current_user):
     return [
         notification
         for notification in item.get("notifications", [])
-        if notification.get("user_id") == user_id and notification["created_at"] not in self_updates
+        if notification.get("user_id") == user_id
+        and (notification.get("recipient_view") == "mine" or notification["created_at"] not in self_updates)
     ]
 
 
@@ -757,7 +768,7 @@ def create_feedback(user, form, files):
         "notifications": [],
         "comments": [],
     }
-    capture_staff_mutes(payload, record, "new_tickets")
+    record_staff_event(payload, record, "new_tickets", customer=user)
     payload["feedback"].append(record)
     result = save_with_attachments(payload, record, files, "user", record["attachments"])
     if not result["ok"]:
@@ -832,7 +843,7 @@ def update_feedback_as_admin(admin_user, feedback_id, form, files):
             append_timeline_event(item, "Assignment Changed", admin_user, "support", timestamp)
             item["timeline"][-1]["assignedTo"] = agent_id
             if agent_id and agent_id != admin_user["user_id"]:
-                capture_staff_mutes(payload, item, "assignments", recipient=agent_id)
+                record_staff_event(payload, item, "assignments", recipient=agent_id)
         if priority != item["priority"]:
             item["priority"] = priority
             append_timeline_event(item, "Priority Changed", admin_user, "support", timestamp)
@@ -894,6 +905,7 @@ def append_timeline_event(item, event, actor_user, actor_type, timestamp=None, s
 def append_user_notification(item, message, timestamp=None):
     item.setdefault("notifications", []).append({
         "notification_id": uuid.uuid4().hex,
+        "recipient_view": "mine",
         "user_id": item.get("user", {}).get("user_id", ""),
         "message": str(message or "").strip(),
         "created_at": timestamp or now_iso(),
@@ -987,7 +999,7 @@ def add_feedback_comment(user, feedback_id, comment_text, files=None):
     if author_type == "support":
         notify_ticket_owner(payload, item, user_id, timestamp)
     else:
-        capture_staff_mutes(payload, item, "customer_replies")
+        record_staff_event(payload, item, "customer_replies", customer=user)
 
     item["updated_at"] = item["staff_updated_at"] = timestamp
     actor = "admin" if author_type == "support" else "user"
@@ -996,7 +1008,7 @@ def add_feedback_comment(user, feedback_id, comment_text, files=None):
         return result
     if author_type == "support":
         public_notification(item, "support_update_added")
-    return {"ok": True, "feedback": feedback_view(item, user, include_user=user_is_admin)}
+    return {"ok": True, "feedback": feedback_view(item, user, include_user=author_type == "support")}
 
 
 @serialize_update
@@ -1016,7 +1028,7 @@ def reopen_feedback_ticket(user, feedback_id):
 
     timestamp = now_iso()
     change_status(item, "Reopened", user, "user", timestamp)
-    capture_staff_mutes(payload, item, "reopened")
+    record_staff_event(payload, item, "reopened", customer=user)
     item["updated_at"] = item["staff_updated_at"] = timestamp
     save_feedback_payload(payload)
     public_notification(item, "ticket_reopened")

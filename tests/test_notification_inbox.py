@@ -1,6 +1,6 @@
 """In-app notifications share the existing ticket store and read positions."""
 from PushShoppingList.services import feedback_service as tickets
-from test_feedback_threads import desk, latest, post, sign_in, BASE
+from test_feedback_threads import desk, latest, post, sign_in, submit_guided, BASE
 
 
 API = "/api/notifications"
@@ -79,22 +79,133 @@ def test_agent_individual_reads_assignments_and_late_replies(desk):
     assert inbox(client)["unread_count"] == 1
 
 
-def test_admin_owner_does_not_receive_own_updates(desk):
+def submit_admin_ticket(client):
+    # The desk fixture starts with one unrelated legacy ticket.
+    tickets.save_feedback_payload({"feedback": []})
+    sign_in(client, "admin-1")
+    assert submit_guided(client).json["feedback_id"] == "FB-1001"
+
+
+def test_one_account_opposite_roles_and_snapshot_reads(desk):
+    client, _ = desk
+    submit_admin_ticket(client)
+    first = inbox(client)
+    assert [(e["view"], e["topic"]) for e in first["items"]] == [("admin", "new_tickets")]
+    assert post(client, "mark-read", view="admin", through="1").json["ok"]
+    assert inbox(client)["unread_count"] == 0
+
+    assert post(client, "admin", action="reply", support_comment="Please retry", view="mine").json["ok"]
+    reply = inbox(client)
+    assert reply["unread_count"] == 1
+    assert reply["items"][0]["topic"] == "support_replies"
+    assert reply["unread_tickets"] == {"mine": {"FB-1001": latest()["updated_at"]}, "admin": {}}
+    through = latest()["notifications"][-1]["notification_id"]
+    assert "data-unread" not in client.get(BASE + "thread?view=admin").json["html"]
+    assert "data-unread" in client.get(BASE + "thread?view=mine").json["html"]
+    assert post(client, "mark-read", view="admin", through="1").json["ok"]
+    assert inbox(client)["unread_ids"] == reply["unread_ids"]
+    assert post(client, "admin", action="note", support_comment="Private note").json["ok"]
+    assert "Private note" not in client.get(BASE + "thread?view=mine").json["html"]
+    assert inbox(client)["total"] == 2
+
+    assert post(client, "comment", commentText="Still broken", view="admin").json["ok"]
+    both = inbox(client)
+    assert both["unread_count"] == 2 and set(both["views"]) == {"admin", "mine"}
+    assert both["items"][0]["topic"] == "customer_replies"
+    assert both["items"][0]["view"] == "admin"
+    assert len(set(both["unread_ids"])) == 2
+    assert post(client, "mark-read", view="mine", through=through).json["ok"]
+    assert inbox(client)["unread_ids"] == [both["items"][0]["id"]]
+    assert post(client, "mark-read", view="admin", through="2").json["ok"]
+    assert inbox(client)["unread_count"] == 0
+
+    assert post(client, "admin", action="details", status="In Progress").json["ok"]
+    assert post(client, "admin", action="details", status="Resolved", resolution_notes="Fixed").json["ok"]
+    assert post(client, "reopen").json["ok"]
+    assert submit_guided(client, subject="Another question").json["ok"]
+    data = inbox(client, "&state=unread")
+    assert [(e["view"], e["topic"]) for e in data["items"]] == [
+        ("admin", "new_tickets"), ("admin", "reopened"),
+        ("mine", "resolutions"), ("mine", "ticket_status"),
+    ]
+    assert mark(client, data, [data["items"][2]["id"]]).json["ok"]
+    with client.session_transaction() as session:
+        session.clear()
+    sign_in(client, "admin-1")
+    remaining = inbox(client)
+    assert remaining["unread_count"] == 3
+    assert mark(client, remaining).json["ok"]
+    assert inbox(client)["unread_count"] == 0
+    sign_in(client, "admin-2")
+    assert inbox(client)["unread_count"] == 4
+
+
+def test_legacy_own_actions_remain_suppressed_on_an_existing_ticket(desk):
     client, _ = desk
     payload = tickets.load_feedback_payload()
-    payload["feedback"][0]["user"]["user_id"] = "admin-1"
+    ticket = payload["feedback"][0]
+    ticket["user"]["user_id"] = "admin-1"
+    ticket["timeline"][0]["actorUid"] = "admin-1"
+    notice = ticket["notifications"][0]
+    notice["user_id"] = "admin-1"
+    for role, event in [("user", "User Comment Added"), ("support", "Support Update Added")]:
+        ticket["timeline"].append(dict(ticket["timeline"][0], event=event, actorType=role,
+                                       timestamp=notice["created_at"]))
     tickets.save_feedback_payload(payload)
     sign_in(client, "admin-1")
-    assert post(client, "admin", action="reply", support_comment="Own reply").json["ok"]
     assert inbox(client)["total"] == 0
-    sign_in(client, "admin-2")
-    assert post(client, "admin", action="details", status="Resolved").json["ok"]
-    sign_in(client, "admin-1")
+    assert post(client, "admin", action="reply", support_comment="Current reply").json["ok"]
+    assert post(client, "comment", commentText="Current question").json["ok"]
+    assert inbox(client)["total"] == 2
+    assert post(client, "mark-read", view="admin", through="2").json["ok"]
+    assert inbox(client)["unread_count"] == 2
+    assert post(client, "mark-read", view="admin", through="3").json["ok"]
+    assert inbox(client, "&state=unread")["items"][0]["view"] == "mine"
+    assert mark(client, inbox(client)).json["ok"]
+    assert latest()["notifications"][0] == notice
+    assert inbox(client)["total"] == 2
+
+
+def test_role_metadata_cannot_grant_admin_access_or_backfill_after_promotion(desk):
+    client, _ = desk
+    tickets.save_feedback_payload({"feedback": []})
+    assert submit_guided(client, view="admin", recipientView="admin").json["ok"]
+    assert post(client, "comment", commentText="From customer", recipientView="admin").json["ok"]
+    assert inbox(client)["total"] == 0
+
+    users = tickets.accounts.load_users()
+    owner = next(u for u in users["users"] if u["user_id"] == "user-1")
+    owner["admin_access_enabled"] = True
+    tickets.accounts.save_users(users)
+    assert inbox(client)["total"] == 0
+    assert post(client, "comment", commentText="Now in both roles").json["ok"]
+    queue = inbox(client)
+    assert [e["topic"] for e in queue["items"]] == ["customer_replies"]
+    assert post(client, "admin", action="reply", support_comment="Customer-visible").json["ok"]
+
+    owner["admin_access_enabled"] = False
+    tickets.accounts.save_users(users)
     assert inbox(client)["views"] == ["mine"]
-    assert post(client, "reopen").json["ok"]
+    assert client.get(BASE + "thread?view=admin").status_code == 404
+    assert post(client, "mark-read", view="admin", through="3").status_code == 422
+    assert mark(client, queue).status_code == 404
     assert inbox(client)["unread_count"] == 1
+
+
+def test_admin_owner_mutes_are_independent_and_self_assignment_stays_silent(desk):
+    client, _ = desk
+    submit_admin_ticket(client)
+    assert save_preferences(client, support_replies=False, reopened=False, new_tickets=False).json["ok"]
+    assert post(client, "admin", action="details", assigned_to="admin-1").json["ok"]
+    assert post(client, "admin", action="reply", support_comment="No alert").json["ok"]
+    assert post(client, "comment", commentText="Please help").json["ok"]
+    assert post(client, "admin", action="details", status="Resolved").json["ok"]
+    assert post(client, "reopen").json["ok"]
+    assert submit_guided(client, subject="Another issue").json["ok"]
+    assert save_preferences(client, support_replies=True, reopened=True, new_tickets=True).json["ok"]
+    assert [e["topic"] for e in inbox(client)["items"]] == ["resolutions", "customer_replies", "new_tickets"]
     sign_in(client, "admin-2")
-    assert inbox(client)["items"][0]["title"] == "Customer reopened ticket"
+    assert inbox(client)["unread_count"] == 4
 
 
 def test_legacy_staff_positions_and_dual_roles_stay_independent(desk):
@@ -205,8 +316,6 @@ def test_muting_only_affects_future_notices_and_leaves_delivery_hooks_alone(desk
 
 
 def test_staff_opt_out_preserves_cursor_positions_and_other_agents_inbox(desk):
-    from test_feedback_threads import submit_guided
-
     client, _ = desk
     sign_in(client, "admin-2")
     first = inbox(client)

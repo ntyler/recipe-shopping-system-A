@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from PushShoppingList.services import feedback_service as feedback
 from PushShoppingList.services import user_account_service as accounts
 from test_ingredient_image_lightbox import run_browser
@@ -73,7 +75,8 @@ def test_notification_and_feedback_settings(rules_app, tmp_path, monkeypatch):
     assert len(submitted["attachments"]) == 2
 
 
-def test_notification_bell_and_center(rules_app, tmp_path, monkeypatch):
+@pytest.mark.parametrize("same_account", [False, True], ids=["separate", "dual-role"])
+def test_notification_bell_and_center(rules_app, tmp_path, monkeypatch, same_account):
     monkeypatch.setattr(feedback, "FEEDBACK_FILE", tmp_path / "feedback.json")
     monkeypatch.setattr(feedback, "FEEDBACK_UPLOAD_DIR", tmp_path / "uploads")
     monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
@@ -86,14 +89,15 @@ def test_notification_bell_and_center(rules_app, tmp_path, monkeypatch):
             session["user_id"] = user
         cookie = client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
         cookies[user] = {"name": cookie.key, "value": cookie.value}
-    for subject in ["Shopping list quantities", "Filter recipes by cooking time"]:
-        assert feedback.create_feedback(accounts.find_user_by_id("user-b"), {
-            "feedback_type": "Feature Request", "subject": subject,
-            "description": "It would help when planning weekday meals.",
-        }, {})["ok"]
+    if not same_account:
+        for subject in ["Shopping list quantities", "Filter recipes by cooking time"]:
+            assert feedback.create_feedback(accounts.find_user_by_id("user-b"), {
+                "feedback_type": "Feature Request", "subject": subject,
+                "description": "It would help when planning weekday meals.",
+            }, {})["ok"]
     scenario = Path(__file__).with_name("browser") / "notification_inbox.cjs"
     report = run_browser(rules_app, f"require({json.dumps(str(scenario.resolve()))})", {
-        "cookies": cookies, "screens": os.getenv("SETTINGS_CONTACT_QA"),
+        "cookies": cookies, "sameAccount": same_account, "screens": os.getenv("SETTINGS_CONTACT_QA"),
     })
     assert report["errors"] == []
     assert all(n["read_at"] for item in feedback.load_feedback_payload()["feedback"]
