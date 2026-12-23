@@ -1,22 +1,47 @@
 {% import "includes/app_shell_macros.html" as shell %}
-<aside class="app-sidebar-promo" aria-label="AI Pantry Pro">
+{% set membership = current_user.membership if current_user else none %}
+{% set plan_id = membership.plan_id if membership else none %}
+{% set action = "Manage Plan" if plan_id == "pro" else "Compare Plans" if plan_id == "plus" else "View Plans" %}
+<aside class="app-sidebar-promo" aria-label="AI Pantry plans">
     <div class="app-sidebar-promo-icon" aria-hidden="true">{{ shell.sidebar_svg_icon("billing") }}</div>
     <div class="app-sidebar-promo-copy">
-        <strong>AI Pantry Pro</strong>
-        <span>Unlock more from your pantry.</span>
-        <ul aria-label="Plan benefits">
-            <li>More imports</li>
-            <li>Advanced AI tools</li>
-            <li>Faster processing</li>
-        </ul>
+        {% if plan_id == "free" %}
+            <strong>AI Pantry Plus</strong>
+            <ul>
+                <li>More recipe imports</li>
+                <li>AI meal planning{% if "planning" in membership.planned %} (planned){% endif %}</li>
+                <li>More pantry scans{% if "scans" in membership.planned %} (planned){% endif %}</li>
+            </ul>
+        {% elif plan_id == "plus" %}
+            <strong>Upgrade to Pro</strong>
+            <ul>
+                <li>Bulk recipe imports</li>
+                <li>Advanced automation{% if "automation" in membership.planned %} (planned){% endif %}</li>
+                <li>Higher monthly allowances</li>
+            </ul>
+        {% elif plan_id == "pro" %}
+            <strong>AI Pantry Pro</strong>
+            <span>Current membership</span>
+            {% if openai_usage_dashboard is defined %}
+                <span>Estimated remaining this month</span>
+                <span>{{ shell.allowance_remaining(openai_usage_dashboard, "monthly_recipe_import_count", membership.imports) }} imports
+                    {% if "scans" not in membership.planned %} · {{ shell.allowance_remaining(openai_usage_dashboard, "monthly_pantry_scan_count", membership.scans) }} scans{% endif %}
+                </span>
+            {% else %}
+                <span>View allowances in Usage &amp; Billing.</span>
+            {% endif %}
+        {% else %}
+            <strong>Explore AI Pantry Plans</strong>
+            <span>Compare features and monthly allowances.</span>
+        {% endif %}
     </div>
     <a class="app-sidebar-promo-action"
-       href="{{ '#accountUsageDashboardPanel' if in_shell else home_href ~ '#accountUsageDashboardPanel' }}"
-       aria-label="View AI Pantry Pro plans"
-       title="View Plans"
+       href="{{ '#subscriptionPlans' if in_shell else home_href ~ '#subscriptionPlans' }}"
+       aria-label="{{ action }}"
+       title="{{ action }}"
        data-app-mobile-drawer-close
-       {% if in_shell %}data-app-plan-link data-app-nav-action="usage-dashboard" data-app-nav-target="accountUsageDashboardPanel"{% endif %}>
-        <span class="app-sidebar-promo-action-label">View Plans</span>
+       {% if in_shell %}data-app-plan-link data-app-nav-action="settings-section" data-app-nav-target="subscriptionPlans"{% endif %}>
+        <span class="app-sidebar-promo-action-label">{{ action }}</span>
         <span class="app-sidebar-promo-action-icon" aria-hidden="true">{{ shell.sidebar_svg_icon("billing") }}</span>
     </a>
 </aside>

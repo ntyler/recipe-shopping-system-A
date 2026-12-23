@@ -39,8 +39,9 @@ def test_index_uses_phase_one_app_shell_without_removing_existing_controls():
         assert f'class="app-nav-section-title">{old_heading}</div>' not in navigation
     assert "app-sidebar-promo" in plan_promo
     assert "AI Pantry Pro" in plan_promo
-    assert "Unlock more from your pantry." in plan_promo
-    assert 'data-app-plan-link data-app-nav-action="usage-dashboard"' in plan_promo
+    assert "Explore AI Pantry Plans" in plan_promo
+    assert 'data-app-plan-link data-app-nav-action="settings-section" data-app-nav-target="subscriptionPlans"' in plan_promo
+    assert "accountUsageDashboardPanel" not in plan_promo
     assert 'data-app-global-search' in header
     assert '<div class="app-header-search">' in header
     assert "app-global-search-icon" in header
@@ -376,7 +377,8 @@ def test_home_and_recipe_editor_reuse_the_single_app_header_and_account_control(
 
     assert "{% macro account_control(" in macros
     assert "current_user.display_name" in macros
-    assert "Pro Plan" in macros
+    assert "current_user.membership.label" in macros
+    assert "Pro Plan" not in macros
     assert '{% extends "layouts/app_layout.html" %}' in home
     assert '{% extends "layouts/app_layout.html" %}' in recipe_editor
     assert layout.count('{% include "includes/app_header.html" %}') == 1
@@ -418,7 +420,7 @@ def test_header_profile_control_renders_accessible_grouped_dropdown_and_interact
     assert "{% if current_user.is_admin and not is_guest_demo %}" in menu_markup
     assert "current_user.email" in menu_markup
     assert "current_user.display_name" in menu_markup
-    assert "Pro Plan" in menu_markup
+    assert menu_markup.count("current_user.membership.label") == 2
     assert 'data-firebase-sign-out-form' in menu_markup
     assert "url_for('account_bp.sign_out_route')" in menu_markup
 

@@ -185,6 +185,7 @@ from PushShoppingList.services.openai_model_health import DEFAULT_STRATEGY, STRA
 from PushShoppingList.services.openai_model_service import update_openai_model_settings_for_admin
 from PushShoppingList.services.openai_throttle_service import throttled_chat_completion
 from PushShoppingList.services.openai_usage_service import openai_usage_dashboard_for_user
+from PushShoppingList.services.subscription_service import plan_catalog
 from PushShoppingList.services.openai_usage_service import record_openai_usage
 from PushShoppingList.services.menu_store_service import menu_pdf_logs_by_cookbook
 from PushShoppingList.services.menu_store_service import load_menu_store, menu_pdf_logs_for_cookbook
@@ -403,6 +404,7 @@ def shared_page_context(active_public_user=None):
         "message": "",
         "feedback_dashboard": feedback_dashboard_for_user(active_public_user, summary_only=True),
         "openai_usage_dashboard": openai_usage_dashboard,
+        "subscription_catalog": plan_catalog(),
         "chatgpt_models_dashboard": chatgpt_models_dashboard,
         "model_panel_css_version": static_asset_version("css/model-health.css"),
         "model_panel_js_version": static_asset_version("js/openai-models.js"),

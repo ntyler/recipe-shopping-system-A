@@ -34,6 +34,7 @@ from PushShoppingList.services.two_factor_service import verify_backup_code
 from PushShoppingList.services.two_factor_service import verify_totp_code
 from PushShoppingList.services.storage_service import USER_DATA_DIR
 from PushShoppingList.services.storage_service import safe_user_id
+from PushShoppingList.services.subscription_service import membership_for_user
 from PushShoppingList.services.user_workspace_seed_service import seed_new_user_rule_workspace
 
 
@@ -874,7 +875,11 @@ def current_user():
 
 
 def current_public_user():
-    return public_user(current_user())
+    user = current_user()
+    viewer = public_user(user)
+    if viewer:
+        viewer["membership"] = membership_for_user(user)
+    return viewer
 
 
 def find_user_by_id(user_id):

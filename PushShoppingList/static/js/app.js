@@ -193,6 +193,7 @@ const SETTINGS_SECTION_TARGETS = {
     settingsProfilePanel: "profile",
     userAccountSection: "profile",
     userProfileEditForm: "profile",
+    subscriptionPlans: "plans",
     settingsUsageBillingPanel: "usage-billing",
     accountUsageDashboardPanel: "usage-billing",
     settingsSecurityPanel: "security",
@@ -923,7 +924,7 @@ function settingsSectionFromHash(hash = window.location.hash) {
 let contactSettingsTitle = "";
 function updateSettingsPageTitle(panel) {
     if (panel?.classList.contains("settings-contact") ||
-        ["user-management", "admin-support", "keyboard-shortcuts", "language", "screen-preview", "job-activity"].includes(panel?.dataset.settingsPanel)) {
+        ["plans", "user-management", "admin-support", "keyboard-shortcuts", "language", "screen-preview", "job-activity"].includes(panel?.dataset.settingsPanel)) {
         contactSettingsTitle = panel.querySelector("h3").textContent + " · AI Pantry";
         document.title = contactSettingsTitle;
     } else if (contactSettingsTitle) {
@@ -8733,6 +8734,12 @@ function applyOpenAiUsageDashboard(dashboard) {
         }
     });
 
+    document.querySelectorAll("[data-allowance-metric]").forEach(element => {
+        const count = dashboard[element.dataset.allowanceMetric];
+        if (Number.isFinite(count)) {
+            element.textContent = formatOpenAiUsageNumber(Math.max(0, Number(element.dataset.limit) - count));
+        }
+    });
     setOpenAiUsageBudgetState(dashboard);
     setOpenAiUsagePricingNote(dashboard);
     setOpenAiUsageEmptyState(dashboard);

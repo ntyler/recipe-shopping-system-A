@@ -56,6 +56,9 @@
                 {% endif %}
             </section>
 
+            {% set membership = current_user.membership if current_user else none %}
+            {% include "sections/subscription_plans.html" %}
+
             <section id="settingsUsageBillingPanel"
                      class="settings-panel"
                      data-settings-panel="usage-billing"
@@ -64,7 +67,7 @@
                 <div class="settings-panel-header">
                     <div>
                         <h3>Usage &amp; Billing</h3>
-                        <p>Plan, AI usage, limits, and estimated AI cost.</p>
+                        <p>Membership, monthly activity and estimated AI cost.</p>
                     </div>
                     {% if current_user %}
                         <button type="button"
@@ -74,9 +77,27 @@
                         </button>
                     {% endif %}
                 </div>
+                <div class="membership-summary">
+                    <div>
+                        <strong>{{ membership.label if membership else "No confirmed membership" }}</strong>
+                        {% if membership %}
+                            <p>Estimated remaining this month ·
+                                {{ shell.allowance_remaining(openai_usage, "monthly_recipe_import_count", membership.imports) }} of {{ membership.imports }} imports ·
+                                {% if "scans" in membership.planned %}
+                                    {{ membership.scans }} monthly pantry scans (planned)
+                                {% else %}
+                                    {{ shell.allowance_remaining(openai_usage, "monthly_pantry_scan_count", membership.scans) }} of {{ membership.scans }} pantry scans
+                                {% endif %}
+                            </p>
+                            <p>Based on recorded activity. Allowances reset on the first of each month (UTC). Limits are inactive.</p>
+                        {% endif %}
+                    </div>
+                    <a href="#subscriptionPlans" data-app-nav-link data-app-nav-action="settings-section"
+                       data-app-nav-target="subscriptionPlans">Plans &amp; Membership {{ shell.svg_icon("chevron-right") }}</a>
+                </div>
                 <div class="settings-summary-grid">
                     <article>
-                        <span>Current Plan</span>
+                        <span>API workspace</span>
                         <strong>{{ openai_usage.plan_label or "Personal Workspace" }}</strong>
                     </article>
                     <article>

@@ -1,0 +1,152 @@
+#subscriptionPlans {
+    container-type: inline-size;
+    max-width: 1240px;
+    gap: 20px;
+    color: var(--app-text);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.45;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+
+    & :is(h3,h4,p,ul) { margin: 0; padding: 0; text-align: left; }
+    & h3, & h4 { color: var(--app-text-strong); letter-spacing: -.025em; line-height: 1.25; }
+    & h3 { font-size: clamp(23px, 3.3cqi, 29px); margin-bottom: 5px; }
+    & h4 { font-size: 19px; }
+    & p { font-size: 14px; color: var(--app-muted); }
+    & :is(.plans-heading,.plan-title,.plan-options,.plan-frequency) {
+        display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+    }
+    & .plans-heading { justify-content: space-between; }
+    & .plan-action {
+        display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+        min-width: 0; width: auto; margin: 0; padding: 8px 14px; min-height: 40px;
+        text-decoration: none; white-space: normal; cursor: pointer;
+        border-radius: var(--app-radius-md); border: 1px solid var(--app-border-strong);
+        background: var(--app-surface); color: var(--app-text-strong);
+        font: inherit; font-weight: 700; box-shadow: none;
+    }
+    & .plan-action:hover { border-color: var(--app-primary); color: var(--app-primary-hover); }
+    & :is(button,a,input,summary,th):focus-visible { outline: 2px solid var(--app-focus); outline-offset: 2px; }
+    & .plan-preview-note {
+        display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--app-muted);
+    }
+    & .plan-preview-note strong { color: var(--app-text-strong); }
+    & .app-icon-svg { width: 17px; height: 17px; flex: none; vertical-align: middle; }
+    & .plan-cards { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px; }
+    & :is(.plan-card,.plan-estimator) {
+        min-width: 0; border: 1px solid var(--app-border-strong); border-radius: var(--app-radius-lg);
+        background: var(--app-surface); padding: clamp(16px, 2cqi, 24px);
+    }
+    & .plan-card {
+        display: grid; grid-template-rows: subgrid; grid-row: span 6;
+        row-gap: 12px; align-items: start;
+    }
+    & .plan-title { gap: 6px; }
+    & .plan-card h4 { font-size: 23px; margin-right: 3px; }
+    & .plan-tag, & small {
+        font-size: 12px; font-weight: 700; border-radius: 6px;
+        background: var(--app-primary-soft); color: var(--app-primary-hover); padding: 3px 7px;
+    }
+    & small, & .plan-current {
+        display: inline-block; background: var(--app-surface-muted); color: var(--app-muted);
+        padding: 1px 6px; font-size: 12px; font-weight: 600;
+    }
+    & .plan-price { color: var(--app-text-strong); font-size: 17px; align-self: center; }
+    & [data-plan="free"] .plan-price { font-size: 25px; }
+    & .plan-benefits { list-style: none; display: grid; gap: 8px; margin-bottom: 6px; }
+    & .plan-benefits li { display: flex; align-items: flex-start; gap: 8px; }
+    & .plan-benefits svg { margin-top: 2px; }
+    & .plan-benefits svg, & td svg, & .plan-allowances b { color: var(--app-primary-hover); }
+    & .plan-allowances {
+        display: grid; gap: 5px; border-top: 1px solid var(--app-border);
+        padding-top: 14px; margin-bottom: 4px;
+    }
+    & .plan-allowances span { color: var(--app-muted); font-size: 13px; }
+    & .plan-allowances b { display: inline-block; min-width: 2em; font-size: 16px; }
+    & .plan-recommended { border-color: var(--app-primary); box-shadow: inset 0 0 0 1px var(--app-primary); }
+    & .plan-recommended .plan-action {
+        border-color: var(--app-primary); background: var(--app-primary); color: var(--app-on-primary, #071b12);
+    }
+    & .plan-recommended .plan-action:hover { background: var(--app-primary-hover); }
+    & [data-best-fit] { background: color-mix(in srgb, var(--app-primary-soft) 36%, var(--app-surface)); }
+    & [data-best-fit] .plan-allowances span::after { content: " · Best fit"; font-weight: 700; color: var(--app-primary-hover); }
+    & .plan-estimator { display: grid; gap: 16px; }
+    & .plan-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+    & .plan-sliders > div {
+        display: grid; grid-template-columns: minmax(0, 1fr) 82px;
+        gap: 6px 10px; align-items: center; min-width: 0;
+    }
+    & label { margin: 0; font: inherit; color: var(--app-text); letter-spacing: normal; text-transform: none; }
+    & input { margin: 0; accent-color: var(--app-primary); }
+    & input[type=number] {
+        min-width: 0; width: 100%; padding: 5px 6px; height: 36px;
+        color: var(--app-text-strong); background: var(--app-surface);
+        border: 1px solid var(--app-border-strong); border-radius: var(--app-radius-md);
+        text-align: center; font-size: 15px; font-weight: 650;
+    }
+    & input[type=range] {
+        grid-column: 1 / -1; display: block; width: 100%; height: 24px; padding: 0; cursor: pointer;
+        appearance: auto; background: transparent; box-shadow: none; border: 0;
+    }
+    & :is(.plan-options,.plan-frequency) { gap: 8px 26px; }
+    & :is(.plan-options,.plan-frequency) label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+    & :is(input[type=checkbox],input[type=radio]) { width: 17px; height: 17px; flex: none; cursor: pointer; }
+    & .plan-result { border-top: 1px solid var(--app-border); padding-top: 14px; }
+    & .plan-result strong { color: var(--app-primary-hover); }
+    & .plan-comparison { scroll-margin-top: 20px; }
+    & .plan-comparison > p { margin: 6px 0 16px; }
+    & table { width: 100%; min-width: 0; table-layout: fixed; border-collapse: collapse; }
+    & :is(th,td) {
+        border: 0; border-bottom: 1px solid var(--app-border); background: transparent;
+        padding: 12px; font: inherit; color: var(--app-text); text-align: center;
+        white-space: normal; text-transform: none; letter-spacing: normal;
+    }
+    & thead th, & td { font-weight: 700; }
+    & td svg { display: inline-block; }
+    & thead th { position: sticky; top: 0; z-index: 1; background: var(--app-surface); }
+    & th:first-child { text-align: left; }
+    & thead th:first-child { width: 43%; }
+    & th[scope=rowgroup] { font-weight: 700; background: var(--app-surface-muted); color: var(--app-text-strong); }
+    & .plan-selected { background: var(--app-primary-soft); }
+    & summary { cursor: pointer; }
+    & details p { font-size: 13px; margin-top: 5px; }
+    @container (min-width: 560px) and (max-width: 745px) {
+        & .plan-cards { gap: 9px; }
+        & .plan-card { padding: 13px 10px; font-size: 13px; }
+        & .plan-card p { font-size: 13px; }
+        & .plan-card h4 { font-size: 20px; }
+        & .plan-tag { font-size: 11px; padding: 3px 5px; }
+        & .plan-price { font-size: 15px; }
+        & .plan-benefits li { gap: 4px; }
+        & .plan-allowances span { font-size: 12px; }
+        & .plan-sliders { gap: 12px; }
+    }
+    @container (max-width: 559px) {
+        & .plan-cards, & .plan-sliders { grid-template-columns: minmax(0,1fr); gap: 12px; }
+        & .plan-card { grid-row: auto; grid-template-rows: auto; row-gap: 9px; }
+        & .plan-allowances { display: flex; gap: 4px 14px; flex-wrap: wrap; }
+        & .plan-allowances span { width: 100%; }
+        & .plan-allowances b { min-width: auto; }
+        & .plan-options { display: grid; gap: 0; }
+        & :is(.plan-action,input[type=range],.plan-options label,.plan-frequency label) { min-height: 44px; }
+        & input[type=number] { height: 44px; font-size: 16px; }
+        & :is(th,td) { padding: 10px 3px; font-size: 13px; overflow-wrap: anywhere; }
+        & thead th:first-child { width: 48%; }
+        & th[scope=rowgroup] { padding: 10px 7px; }
+    }
+}
+.membership-summary {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 12px; color: var(--app-text-strong); font-size: 14px;
+}
+.membership-summary p { margin: 5px 0 0; color: var(--app-muted); font-size: 13px; }
+.membership-summary a { display: inline-flex; align-items: center; gap: 5px; color: var(--app-primary-hover); font-weight: 650; }
+.membership-summary svg { width: 16px; height: 16px; }
+@media (max-width: 900px) {
+    #settingsWorkspaceSection #subscriptionPlans {
+        padding: 0; gap: 14px; border: 0; background: transparent;
+    }
+    #subscriptionPlans .plan-allowances { gap: 4px 10px; }
+    #subscriptionPlans .plan-action { min-height: 44px; }
+}

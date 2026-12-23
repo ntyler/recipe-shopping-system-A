@@ -570,6 +570,10 @@
     </span>
 {%- endmacro %}
 
+{% macro allowance_remaining(usage, metric, limit) -%}
+    <span data-allowance-metric="{{ metric }}" data-limit="{{ limit }}">{{ [0, limit - usage[metric]]|max if usage[metric] is number else "—" }}</span>
+{%- endmacro %}
+
 {% macro model_health_badge() -%}
     <span class="model-nav-badge" data-model-badge aria-hidden="true" hidden></span>
 {%- endmacro %}
@@ -591,7 +595,7 @@
         {{ account_avatar(current_user, is_guest_demo) }}
         <span class="app-account-label">
             <strong>{{ current_user.display_name }}</strong>
-            <small>Pro Plan</small>
+            <small>{{ current_user.membership.label if current_user.membership else "My account" }}</small>
         </span>
         <span class="app-profile-menu-trigger-chevron" aria-hidden="true">{{ svg_icon("chevron-down") }}</span>
     </button>
@@ -606,7 +610,7 @@
             {{ account_avatar(current_user, is_guest_demo) }}
             <div class="app-profile-menu-identity-copy">
                 <strong>{{ current_user.display_name }}</strong>
-                <span>Pro Plan</span>
+                {% if current_user.membership %}<span>{{ current_user.membership.label }}</span>{% endif %}
                 <small>{{ current_user.email }}</small>
             </div>
         </div>

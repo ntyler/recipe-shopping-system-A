@@ -1,0 +1,140 @@
+{% set catalog = subscription_catalog %}
+{% macro usage_link(label) -%}
+    <a class="plan-action" href="#settingsUsageBillingPanel" data-app-nav-link
+       data-app-nav-action="settings-section" data-app-nav-target="settingsUsageBillingPanel">
+        {{ label }} {{ shell.svg_icon("chevron-right") }}
+    </a>
+{%- endmacro %}
+<section id="subscriptionPlans" class="settings-panel settings-panel-flush"
+         aria-labelledby="plansTitle" data-settings-panel="plans" hidden>
+    <div class="plans-heading">
+        <div>
+            <h3 id="plansTitle">Choose Your AI Pantry Plan</h3>
+            <p>From everyday shopping to advanced meal planning, find the plan that fits your kitchen.</p>
+        </div>
+        {{ usage_link("Usage & Billing") }}
+    </div>
+    <div class="plan-preview-note">
+        {{ shell.svg_icon("billing") }}
+        <span><strong>Plan preview.</strong> No change to your access or billing.
+            Proposed allowances reset on the first of each month (UTC).</span>
+    </div>
+    {% if catalog.show_frequency %}
+        <fieldset class="plan-frequency">
+            <legend>Billing frequency</legend>
+            <label><input type="radio" name="planFrequency" value="monthly" checked> Monthly</label>
+            <label><input type="radio" name="planFrequency" value="annual"> Annual</label>
+        </fieldset>
+    {% endif %}
+    <div class="plan-cards">
+        {% for card in catalog.cards %}
+            {% set plan = card.plan %}
+            {% set current = membership and membership.plan_id == plan.id %}
+            <article class="plan-card{% if plan.recommended %} plan-recommended{% endif %}"
+                     data-plan="{{ plan.id }}" data-name="{{ plan.name }}"
+                     data-imports="{{ plan.imports }}" data-scans="{{ plan.scans }}"
+                     data-features="{{ card.included|join(' ') }}">
+                <div class="plan-title">
+                    <h4>{{ plan.name }}</h4>
+                    {% if plan.recommended %}<span class="plan-tag">Recommended</span>{% endif %}
+                    {% if current %}<span class="plan-tag plan-current">Current plan</span>{% endif %}
+                </div>
+                <p>{{ plan.description }}</p>
+                <div class="plan-price">
+                    <strong data-price="monthly">{{ card.monthly }}{% if plan.monthly_cents %} / month{% endif %}</strong>
+                    {% if catalog.show_frequency %}
+                        <strong data-price="annual" hidden>{{ card.annual }}{% if plan.annual_cents %} / year{% endif %}</strong>
+                    {% endif %}
+                </div>
+                <ul class="plan-benefits">
+                    {% if not loop.first %}<li>{{ shell.svg_icon("check") }} Everything in {{ loop.previtem.plan.name }}</li>{% endif %}
+                    {% for feature in card.highlights %}
+                        <li>{{ shell.svg_icon("check") }}<span>{{ feature.label }}{% if feature.planned %} <small>Planned</small>{% endif %}</span></li>
+                    {% endfor %}
+                </ul>
+                <div class="plan-allowances">
+                    <span>Monthly allowance</span>
+                    <div><b>{{ plan.imports }}</b> recipe imports</div>
+                    <div><b>{{ plan.scans }}</b> pantry scans{% if catalog.features.scans.planned %} <small>Planned</small>{% endif %}</div>
+                </div>
+                {% if current %}
+                    {{ usage_link("View my usage") }}
+                {% else %}
+                    <button type="button" class="plan-action" data-compare-plan="{{ plan.id }}"
+                            aria-controls="plansTable">Compare {{ plan.name }}</button>
+                {% endif %}
+            </article>
+        {% endfor %}
+    </div>
+
+    <section class="plan-estimator" aria-labelledby="planFitTitle">
+        <h4 id="planFitTitle">Which plan is right for you?</h4>
+        <div class="plan-sliders">
+            {% for key, label, initial in [("imports", "Recipe imports per month", 20), ("scans", "Pantry scans per month", 8)] %}
+                {% set maximum = catalog.cards|map(attribute="plan." ~ key)|max %}
+                <div>
+                    <label for="plan-{{ key }}">{{ label }}{% if catalog.features[key].planned %} <small>Planned</small>{% endif %}</label>
+                    <input id="plan-{{ key }}" data-amount="{{ key }}" type="number" min="0" step="1"
+                           inputmode="numeric" value="{{ initial }}" required>
+                    <input type="range" aria-label="{{ label }}" min="0" max="{{ maximum + (maximum // 4) }}"
+                           data-slider="{{ key }}" value="{{ initial }}">
+                </div>
+            {% endfor %}
+        </div>
+        <div class="plan-options">
+            {% for key in ("planning", "bulk", "automation") %}
+                {% set option = catalog.features[key] %}
+                <label><input type="checkbox" data-need="{{ key }}" data-label="{{ option.label }}">
+                    <span>{{ option.label }}{% if option.planned %} <small>Planned</small>{% endif %}</span>
+                </label>
+            {% endfor %}
+        </div>
+        <div class="plan-result" role="status" aria-atomic="true">
+            <strong data-fit-name></strong> <span data-fit-reason></span>
+        </div>
+    </section>
+
+    <section class="plan-comparison" aria-labelledby="comparePlansTitle">
+        <h4 id="comparePlansTitle">Compare All Features</h4>
+        <p>Each recipe in a batch counts as one import. Features labeled “Planned” are not yet available.</p>
+        <table id="plansTable" aria-labelledby="comparePlansTitle">
+            <thead>
+                <tr>
+                    <th scope="col">Feature</th>
+                    {% for card in catalog.cards %}
+                        <th scope="col" tabindex="-1" data-column="{{ card.plan.id }}">{{ card.plan.name }}</th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            {% for category, features in catalog.groups.items() %}
+                <tbody>
+                    <tr><th scope="rowgroup" colspan="{{ catalog.cards|length + 1 }}">{{ category }}</th></tr>
+                    {% for feature in features %}
+                        <tr>
+                            <th scope="row">
+                                {% if feature.detail %}
+                                    <details><summary>{{ feature.label }}{% if feature.planned %} <small>Planned</small>{% endif %}</summary>
+                                        <p>{{ feature.detail }}</p>
+                                    </details>
+                                {% else %}
+                                    {{ feature.label }}
+                                {% endif %}
+                            </th>
+                            {% for card in catalog.cards %}
+                                <td data-column="{{ card.plan.id }}">
+                                    {% if feature.id in ("imports", "scans") %}
+                                        {{ card.plan[feature.id] }}
+                                    {% elif feature.id in card.included %}
+                                        <span role="img" aria-label="Included">{{ shell.svg_icon("check") }}</span>
+                                    {% else %}
+                                        <span role="img" aria-label="Not included">—</span>
+                                    {% endif %}
+                                </td>
+                            {% endfor %}
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            {% endfor %}
+        </table>
+    </section>
+</section>
