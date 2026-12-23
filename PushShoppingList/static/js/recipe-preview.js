@@ -330,6 +330,18 @@ function bindRecipePreviewAiTools(state) {
     };
 }
 
+async function reviewRecipeFoodRules(action) {
+    if (!integratedRecipePreview) await openIntegratedRecipePreview();
+    const state = integratedRecipePreview;
+    if (!state?.aiTools?.ready()) return;
+    if (state.quick) return state.quick.foodReview.recheck(action);
+    // Entering Quick Edit already requests a review of the current draft.
+    const {startQuickEdit} = await import('./recipe-preview-edit.js');
+    if (state !== integratedRecipePreview || state.quick) return;
+    await startQuickEdit(state);
+    if (state === integratedRecipePreview && state.projectionReady) state.quick?.foodReview.show(action);
+}
+
 async function openIntegratedRecipePreview({history = true} = {}) {
     if (integratedRecipePreview) return;
     const form = document.getElementById('recipeEditForm');
@@ -545,7 +557,10 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
     try {
         // Keep the displayed mode and print options consistent until this request wins.
         const payload = recipePreviewRequest(state);
-        if (state.quick) payload.include_food_review = true;
+        if (state.quick && !updateNutrition) {
+            state.quick.foodReview.beforeProjection();
+            payload.include_food_review = true;
+        }
         if (nutritionMode) payload.options.nutrition_mode = nutritionMode;
         const response = await fetch('/api/recipe_preview', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload), signal: state.abort.signal});
         const data = await response.json();
@@ -563,7 +578,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         // reader may have kept scrolling during a save or preview request.
         restoreReading = state.beginQuickRender?.() || state.captureReading?.();
         state.model = data.recipe;
-        state.foodReview = data.food_review;
+        state.quick?.foodReview.receive(data.food_review);
         state.publication = data.pdf_publication;
         setPreviewPdfLink(state, state.publication?.public_url);
         const temporary = state.page.querySelector('[data-preview-action="preview-pdf"]');
@@ -586,6 +601,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
             card.querySelector('.recipe-preview-nutrition-yield').textContent = 'Could not update nutrition. Please try again.';
         } else {
             restoreReading ??= state.beginQuickRender?.();
+            state.quick?.foodReview.failedProjection();
             recipePreviewStatus(error.message, true);
         }
     } finally {
@@ -635,7 +651,7 @@ function applyNutritionGroups(summary, rows) {
 // A newly created group needs Detailed view, but the user's saved Combined
 // preference still applies to exports and after leaving Quick Edit.
 function recipePreviewCombined(state) {
-    return state.options.combine_ingredients && !state.quick?.detailedForChoice;
+    return state.options.combine_ingredients && !state.quick?.detailedForChoice && !state.quick?.foodReview.detailed;
 }
 
 function renderIntegratedRecipePreview(state) {
@@ -1121,7 +1137,10 @@ async function handleRecipePreviewClick(event) {
     if (button.dataset.ingredientView && state.projectionReady) {
         const combined = button.dataset.ingredientView === 'combined';
         if (combined === recipePreviewCombined(state)) return;
-        if (state.quick) delete state.quick.detailedForChoice;
+        if (state.quick) {
+            delete state.quick.detailedForChoice;
+            state.quick.foodReview.resetView();
+        }
         const changed = combined !== state.options.combine_ingredients;
         state.options.combine_ingredients = combined;
         syncRecipePreviewIngredientView(state);

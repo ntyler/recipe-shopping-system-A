@@ -58,6 +58,18 @@ function recipeAiToolExplanation(action, scope) {
             summary: "Suggests sections, times, temperatures and links to ingredients and equipment.",
             detail: "Fills gaps by default. Review before applying. Instruction text stays intact.",
         };
+    case "recheck":
+        return {
+            impact: "Read only", usage: noUsage,
+            summary: "Review all recipe ingredients and alternative choices against your currently selected food profiles.",
+            detail: "This does not use your AI allowance. Review results appear under Ingredients in Quick Edit.",
+        };
+    case "alternatives":
+        return {
+            impact: "Review first", usage,
+            summary: "Find potential ingredient replacements based on your active food rules.",
+            detail: "Suggestions require your approval and may use your AI allowance. Choose a flagged ingredient before requesting AI suggestions.",
+        };
     case "report":
         return {
             impact: "Read only", usage: noUsage,

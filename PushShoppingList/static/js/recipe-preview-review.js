@@ -1,3 +1,5 @@
+import {dialog} from './recipe-preview-edit-controls.js';
+
 // Food review belongs to a projection, never to a saved recipe or PDF.
 function node(tag, text, className) {
     const el = document.createElement(tag);
@@ -21,125 +23,420 @@ function explanation(issue) {
     return actions[issue.outcome] + ' · ' + detail.filter(Boolean).join(' · ');
 }
 
-export function createFoodReview(state, signal) {
-    const contexts = new WeakMap();
-    let revealedId;
-    let reviewing = !!state.openFoodReview, focusFirst = reviewing, only = false, current = 0;
-    delete state.openFoodReview;
+// Each component is a single occurrence, even if several people or rules match.
+// The server owns rule matching. Label checks stay distinct from conflicts.
+function reviewKind(row, selected) {
+    if (row.status === 'conflict') return selected ? 'selected' : 'alternative';
+    if (row.status === 'review') return 'review';
+    return row.checks.some(check => check.outcome !== 'preferred') ? 'verify' : 'clear';
+}
 
-    if (window.BroadcastChannel) {
-        const channel = new BroadcastChannel('pantry-food-rules');
-        channel.onmessage = () => {
-            const editor = document.querySelector('dialog.quick-ingredient[open], dialog.quick-choices[open]');
-            if (editor) editor.dispatchEvent(new Event('ruleschanged'));
-            else if (state.projectionReady && !state.page.inert &&
-                !state.page.querySelector('.quick-inline, .step-inline-editor, .quick-nutrient-editor')) {
-                refreshIntegratedRecipePreview();
+const categories = {
+    selected:'Selected conflicts', alternative:'Alternative conflicts',
+    review:'Needs review', verify:'Verification required',
+};
+const warningIcon = '<svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v4m0 3v.2"/></svg>';
+
+function reviewEntries(groups, data) {
+    if (!data?.scope || data.error || groups.length !== data.groups?.length) return null;
+    const entries = [];
+    for (const [index, group] of groups.entries()) {
+        for (const option of group.options) {
+            const results = data.groups[index]?.[option.id];
+            if (!Array.isArray(results) || results.length !== option.items.length) return null;
+            const selected = option.id === group.selected_option_id;
+            for (const [component, row] of results.entries()) {
+                if (!row || !labels[row.status] || !Array.isArray(row.checks) || !Array.isArray(row.issues)) return null;
+                entries.push({index, group, option, component, selected, row, kind:reviewKind(row, selected)});
             }
-        };
-        signal.addEventListener('abort', () => channel.close(), {once:true});
+        }
+    }
+    return entries;
+}
+
+function reviewExplanation(entry) {
+    const {row, kind} = entry;
+    if (kind === 'verify') return 'Verify · ' + row.checks.find(check => check.outcome !== 'preferred').label;
+    if (kind === 'review' && row.choice) return 'Multiple ingredient choices detected';
+    return row.issues[0]?.label || labels[row.status];
+}
+
+function addBadge(target, issues) {
+    if (!issues.length || !target) return;
+    const conflicts = issues.filter(entry => entry.row.status === 'conflict');
+    const count = conflicts.length || issues.length;
+    const alternative = (conflicts.length ? conflicts : issues).every(entry => !entry.selected);
+    const what = conflicts.length ? (alternative ? 'alternative conflict' : 'conflict') : 'check';
+    const badge = node('span', count + ' ' + what + (count === 1 ? '' : 's'), 'food-review-badge');
+    badge.dataset.severity = conflicts.length ? 'conflict' : 'review';
+    badge.title = issues.map(entry => entry.row.name + ' · ' + reviewExplanation(entry)).join('\n');
+    target.append(badge);
+}
+
+export function createFoodReview(state, signal) {
+    const {page} = state;
+    let contexts = new WeakMap();
+    let focusFirst = !!state.openFoodReview;
+    delete state.openFoodReview;
+    let entries = [], flags = [], scope, checkedAt, stale = false, pending, debounce, messageTimer;
+    let filter = '', current = 0, revealedId, detailed = false, dirty = false;
+    let bar, list, section;
+    const matches = entry => !filter || filter === 'all' || filter === entry.kind;
+    const visible = () => flags.filter(matches);
+
+    function beforeProjection() {
+        pending?.abort();
+        pending = null;
+        clearTimeout(debounce);
+        dirty = false;
     }
 
-    function decorate(section, list) {
-        section.querySelector('.food-review-bar')?.remove();
-        const data = state.foodReview;
-        const bar = node('div', '', 'food-review-bar');
-        const ul = section.querySelector(':scope > ul');
-        if (!ul) return;
-        if (!data?.groups) {
-            bar.append(node('span', data?.error || 'Food rules unavailable.'),
-                button('Retry', () => refreshIntegratedRecipePreview()));
-            ul.before(bar);
+    function receive(data) {
+        const rows = reviewEntries(state.model.ingredient_groups, data);
+        stale = !rows;
+        // An old projection may now point at different ingredients. Keep only
+        // its summary, never attach its warnings to new or reordered rows.
+        entries = rows || [];
+        if (!rows) return;
+        scope = data.scope;
+        checkedAt = new Date();
+        flags = rows.filter(entry => entry.kind !== 'clear');
+        current = 0;
+    }
+
+    function failedProjection() {
+        stale = true;
+        if (bar?.isConnected) renderBar();
+    }
+
+    // A manual check and a profile change only update review decorations.
+    // Never replace editor fields, draft selections, checkboxes or history.
+    async function recheck(action) {
+        if (signal.aborted) return;
+        if (!state.projectionReady) { dirty = true; return; }
+        beforeProjection();
+        const request = pending = new AbortController();
+        const previousEntries = entries;
+        if (action) {
+            bar.querySelector('[role=status]').textContent = 'Checking ingredients against ' + (scope || 'your food rules') + '…';
+        }
+        bar.setAttribute('aria-busy', 'true');
+        try {
+            const response = await fetch('/api/recipe_preview', {
+                method:'POST', headers:{'Content-Type':'application/json'}, signal:request.signal,
+                body:JSON.stringify({...recipePreviewRequest(state), include_food_review:true}),
+            });
+            const data = await response.json();
+            if (request.signal.aborted) return;
+            if (!response.ok || !data.ok) throw Error();
+            receive(data.food_review);
+        } catch {
+            if (request.signal.aborted) return;
+            stale = true;
+        }
+        pending = null;
+        const restore = state.beginQuickRender?.();
+        const focused = document.activeElement;
+        const previous = previousEntries.findIndex(entry => entry.icon === focused);
+        const control = bar.contains(focused) && (focused.getAttribute('aria-label') || focused.textContent);
+        if (!stale) decorate(section, list);
+        else renderBar();
+        restore?.();
+        if (action) show(action);
+        // The draft is unchanged, so the same component may have a new icon,
+        // or just its pencil if the last warning was resolved.
+        if (control || previous >= 0) {
+            const target = control
+                ? [...bar.querySelectorAll('button,select')].find(el => (el.getAttribute('aria-label') || el.textContent) === control)
+                : entries[previous]?.icon || entries[previous]?.line?.querySelector(':scope > .quick-row-tools > button');
+            (target || bar.querySelector('button')).focus({preventScroll:true});
+        }
+    }
+
+    function rulesChanged() {
+        page.ownerDocument.querySelectorAll('dialog.quick-ingredient[open], dialog.quick-choices[open]')
+            .forEach(editor => editor.dispatchEvent(new Event('ruleschanged')));
+        pending?.abort();
+        dirty = true;
+        clearTimeout(debounce);
+        debounce = setTimeout(() => recheck(), 120);
+    }
+    if (window.BroadcastChannel) {
+        const channel = new BroadcastChannel('pantry-food-rules');
+        channel.onmessage = rulesChanged;
+        signal.addEventListener('abort', () => channel.close(), {once:true});
+    }
+    window.addEventListener('pantry-food-rules', rulesChanged, {signal});
+    signal.addEventListener('abort', () => {
+        beforeProjection();
+        clearTimeout(messageTimer);
+    }, {once:true});
+
+    function ensureDetailed() {
+        if (recipePreviewCombined(state)) {
+            detailed = true;
+            syncRecipePreviewIngredientView(state);
+        }
+    }
+
+    function reveal(entry) {
+        const parent = entry?.line?.closest('.recipe-preview-choice-group');
+        if (parent) parent.querySelector('details').open = true;
+    }
+
+    function jump(index) {
+        const results = visible();
+        if (!results.length) return;
+        ensureDetailed();
+        current = (index + results.length) % results.length;
+        const entry = results[current];
+        reveal(entry);
+        entry.icon?.focus({preventScroll:true});
+        entry.line?.scrollIntoView({block:'center', behavior:'instant'});
+    }
+
+    function show(action) {
+        if (!bar?.isConnected) return;
+        if (!stale) {
+            if (filter) {
+                filter = '';
+                revealedId = null;
+                applyFilter();
+                renderBar();
+            }
+            if (flags.length) ensureDetailed();
+            flags.forEach(reveal);
+        }
+        bar.scrollIntoView({block:'start', behavior:'instant'});
+        if (stale) return;
+        if (action === 'alternatives' && flags.length) {
+            chooseAlternative();
             return;
         }
+        const count = kind => flags.filter(entry => entry.kind === kind).length;
+        const plural = n => n === 1 ? ' conflict' : ' conflicts';
+        const selected = count('selected'), alternative = count('alternative');
+        const message = flags.length
+            ? 'Checked · ' + selected + ' selected' + plural(selected) + ' · ' +
+                alternative + ' alternative' + plural(alternative) + ' · ' + (count('review') + count('verify')) + ' to check'
+            : 'No food rule conflicts detected for ' + scope + '.';
+        const status = bar.querySelector('[role=status]');
+        status.textContent = message;
+        clearTimeout(messageTimer);
+        messageTimer = setTimeout(() => { if (!pending) status.textContent = ''; }, 4500);
+    }
 
-        const flags = [];
+    function chooseAlternative() {
+        const box = dialog('Suggest Ingredient Alternatives',
+            '<p>Choose an ingredient to request AI suggestions. Only its name is sent. This uses your AI allowance.</p>',
+            () => {}, form => {
+                form.querySelector('[type=submit]').remove();
+                const fields = form.querySelector('.quick-fields');
+                for (const entry of flags) {
+                    const choice = button('', () => {
+                        // A profile update may have invalidated this list while it was open.
+                        if (stale || dirty || pending || !flags.includes(entry) || !entry.line?.isConnected) {
+                            fields.replaceChildren(node('p','Food review changed. Close this window and check the latest results.'));
+                            return;
+                        }
+                        box.close();
+                        jump(flags.indexOf(entry));
+                        entry.open(true);
+                    });
+                    choice.className = 'food-review-candidate';
+                    choice.append(node('strong', entry.row.name + (entry.selected ? '' : ' · Alternative')),
+                        node('small', scope + ' · ' + reviewExplanation(entry)));
+                    fields.append(choice);
+                }
+            });
+    }
+
+    function applyFilter() {
+        const results = visible();
+        const ul = section.querySelector(':scope > ul');
+        for (const li of ul.children) {
+            const created = revealedId && li.querySelector('details[data-preview-choice]')?.dataset.previewChoice === revealedId;
+            li.classList.toggle('food-review-hidden', !!filter && !created && !results.some(entry => li.contains(entry.line)));
+        }
+        for (const entry of entries) {
+            if (!entry.group.is_choice || !entry.line) continue;
+            // A collapsed group displays the selected list outside its option.
+            const option = entry.line.closest('.recipe-preview-choice-option')
+                || entry.line.closest('.recipe-preview-choice-group')?.querySelector('.recipe-preview-choice-option[data-selected=true]');
+            const hide = filter && entry.group.requirement_id !== revealedId && !results.includes(entry);
+            entry.line.classList.toggle('food-review-hidden', !!hide);
+            option?.classList.toggle('food-review-hidden', !!hide && !results.some(result => result.option === entry.option));
+        }
+    }
+
+    function selectFilter(value) {
+        revealedId = null;
+        filter = value;
+        current = 0;
+        if (filter) ensureDetailed();
+        applyFilter();
+        if (filter) visible().forEach(reveal);
+        renderBar();
+        bar.querySelector(filter ? 'select' : '[aria-pressed]')?.focus({preventScroll:true});
+    }
+
+    function renderBar() {
+        const title = node('div', '', 'food-review-title');
+        const heading = node('strong', 'Food Review' + (flags.length ? ' (' + flags.length + ')' : ''));
+        heading.insertAdjacentHTML('afterbegin', recipeEditSvgIcon('shield-check'));
+        const retry = () => state.projectionReady ? recheck('recheck') : refreshIntegratedRecipePreview();
+        const refresh = button('', retry);
+        refresh.innerHTML = '<svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>';
+        refresh.title = 'Recheck Food Rules';
+        refresh.setAttribute('aria-label',refresh.title);
+        title.append(heading, node('span', scope || 'Not checked'), refresh);
+        const status = node('div', '', 'food-review-status');
+        status.setAttribute('role','status');
+        bar.replaceChildren(title);
+        bar.setAttribute('aria-busy', String(!!pending));
+        bar.classList.toggle('is-stale', stale);
+        if (stale) {
+            filter = '';
+            revealedId = null;
+            section.querySelectorAll('.food-review-hidden').forEach(el => el.classList.remove('food-review-hidden'));
+            status.append(checkedAt ? 'Results outdated. ' : 'Not checked. ', 'Couldn’t check food rules. ',
+                button('Retry', retry));
+        }
+        if (flags.length) {
+            const grid = node('div', '', 'food-review-counts');
+            for (const [kind,label] of Object.entries(categories)) {
+                const count = flags.filter(entry => entry.kind === kind).length;
+                const cell = node('div');
+                cell.dataset.kind = count ? kind : 'none';
+                cell.append(node('b', String(count)), count === 1 ? label.replace('conflicts', 'conflict') : label);
+                grid.append(cell);
+            }
+            bar.append(grid);
+        } else if (!stale) {
+            bar.append(node('div','No remaining food review flags','food-review-clear'));
+        }
+        bar.append(status);
+        if (checkedAt) {
+            const footer = node('div', '', 'food-review-footer');
+            const time = node('time','Last checked ' + checkedAt.toLocaleTimeString());
+            time.dateTime = checkedAt.toISOString();
+            time.title = checkedAt.toLocaleString();
+            footer.append(time);
+            if (!stale && (flags.length || filter)) {
+                const toggle = button('Flagged only', () => selectFilter(filter ? '' : 'all'));
+                toggle.setAttribute('aria-pressed', String(!!filter));
+                footer.append(toggle);
+            }
+            bar.append(footer);
+        }
+        if (stale) return;
+        const controls = node('div', '', 'food-review-navigation');
+        if (filter) {
+            const select = node('select');
+            select.setAttribute('aria-label','Filter flagged ingredients');
+            for (const [kind,label] of Object.entries({all:'All flagged ingredients', ...categories})) {
+                select.add(new Option(label, kind, false, kind === filter));
+            }
+            select.onchange = () => selectFilter(select.value);
+            controls.append(select);
+            if (!visible().length && !revealedId) controls.append(node('small', 'No matches'));
+        }
+        if (visible().length > 1) {
+            controls.append(button('Previous', () => jump(current-1)), button('Next', () => jump(current+1)));
+        } else if (visible().length === 1) controls.append(button('View item', () => jump(0)));
+        if (controls.childNodes.length) {
+            if (filter) bar.append(controls);
+            else bar.querySelector('.food-review-footer').append(...controls.childNodes);
+        }
+    }
+
+    function decorate(container, rows) {
+        section = container;
+        list = rows;
+        contexts = new WeakMap();
+        section.querySelectorAll('.food-review-bar,.food-review-icon,.food-review-reason,.food-review-badge')
+            .forEach(el => el.remove());
+        section.querySelectorAll('[data-food-status]').forEach(el => delete el.dataset.foodStatus);
+        const ul = section.querySelector(':scope > ul');
+        if (!ul) return;
+        bar = node('div','','food-review-bar');
+        bar.style.scrollMarginTop = (page.querySelector('.recipe-preview-heading').offsetHeight + 12) + 'px';
+        ul.before(bar);
+        if (dirty) {
+            clearTimeout(debounce);
+            debounce = setTimeout(() => recheck(), 120);
+        }
+        if (!entries.length) {
+            renderBar();
+            return;
+        }
+        const byComponent = new Map(entries.map(entry => {
+            entry.line = entry.icon = null;
+            return [JSON.stringify([entry.index, entry.option.id, entry.component]), entry];
+        }));
         for (const line of ul.querySelectorAll('[data-quick-kind="ingredient"],[data-quick-kind="component"]')) {
             if (line.matches('.recipe-preview-choice-group')) continue;
             const index = Number(line.closest('[data-quick-index]').dataset.quickIndex);
             const group = state.model.ingredient_groups[index];
             const id = line.closest('.recipe-preview-choice-option')?.querySelector('input[type=radio]')?.value
                 || group.selected_option_id;
-            const row = data.groups[index]?.[id]?.[Number(line.dataset.quickComponent || 0)];
+            const entry = byComponent.get(JSON.stringify([index,id,Number(line.dataset.quickComponent || 0)]));
             const pencil = line.querySelector(':scope > .quick-row-tools > button');
-            if (!row || !pencil) continue;
-            const ctx = {state, row, index, scope:data.scope, focus:false};
+            if (!entry || !pencil) continue;
+            const {row, kind} = entry;
+            const ctx = {state, row, index, scope, focus:false};
             contexts.set(line.dataset.quickKind === 'component' ? line : list[index], ctx);
-            if (row.status === 'clear') continue;
-            const selected = id === group.selected_option_id;
-            const icon = button('', event => {
-                event.stopPropagation();
+            entry.line = line;
+            if (kind === 'clear') continue;
+            entry.open = ai => {
                 ctx.focus = true;
+                ctx.ai = ai;
                 pencil.click();
-                ctx.focus = false;
+                ctx.focus = ctx.ai = false;
+            };
+            const icon = entry.icon = button('', event => {
+                event.stopPropagation();
+                entry.open(false);
             });
             icon.className = 'quick-action food-review-icon';
-            icon.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 10v4m0 3v.2"/></svg>';
-            icon.title = row.issues.map(explanation).join('\n');
-            icon.setAttribute('aria-label', 'Review ' + row.name + ' · ' + labels[row.status]);
-            line.dataset.foodStatus = row.status;
+            icon.innerHTML = warningIcon;
+            icon.title = [...row.issues, ...row.checks].map(explanation).join('\n');
+            icon.setAttribute('aria-label', 'Review ' + row.name + ' · ' + categories[kind] + ' · ' + scope);
+            icon.onfocus = () => { current = visible().indexOf(entry); };
+            line.dataset.foodStatus = kind === 'verify' ? 'verify' : row.status;
             pencil.before(icon);
-            const reason = row.choice && row.status !== 'conflict' ? 'Multiple ingredient choices detected' : row.issues[0]?.label;
-            const caption = node('small', reason || labels[row.status], 'food-review-reason');
+            const caption = node('small',reviewExplanation(entry),'food-review-reason');
             line.querySelector('.recipe-task-text > span:nth-child(2), .recipe-preview-option-text > span:nth-child(2)')?.append(caption);
-            if (selected) {
-                const position = flags.push({line,icon,row}) - 1;
-                icon.onfocus = () => { current = position; };
-                if (focusFirst) {
-                    const details = line.closest('details');
-                    if (details) details.open = true;
-                }
+        }
+        for (const group of ul.querySelectorAll('.recipe-preview-choice-group')) {
+            const issues = flags.filter(entry => entry.index === Number(group.dataset.quickIndex));
+            addBadge(group.querySelector('.recipe-preview-choice-count'), issues);
+            for (const label of group.querySelectorAll('.recipe-preview-option-heading')) {
+                const id = label.querySelector('input').value;
+                addBadge(label, issues.filter(entry => entry.option.id === id));
             }
         }
-        if (!flags.length && !reviewing) return;
-        reviewing = true;
-        current = Math.min(current, Math.max(0, flags.length - 1));
-        const conflict = flags.filter(f => f.row.status === 'conflict').length;
-        const summary = node('strong', flags.length
-            ? 'Food Review (' + flags.length + ')'
-            : 'No remaining food review flags');
-        summary.setAttribute('role','status');
-        bar.append(summary, node('span', data.scope + (flags.length
-            ? ' · ' + conflict + (conflict === 1 ? ' conflict' : ' conflicts') + ' · ' + (flags.length-conflict) + ' to check' : '')));
-        ul.before(bar);
-        const revealed = revealedId && ul.querySelector(`details[data-preview-choice="${CSS.escape(revealedId)}"]`);
-        if (!flags.length && !revealed) { only = false; return; }
-        const filter = button('Flagged only', () => {
+        if (revealedId && !state.model.ingredient_groups.some(group => group.is_choice && group.requirement_id === revealedId)) {
             revealedId = null;
-            only = !only;
-            applyFilter();
-            if (!flags.length) filter.remove();
-        });
-        function applyFilter() {
-            filter.setAttribute('aria-pressed', String(only));
-            for (const li of ul.children) {
-                // Keep a resolved split visible for inspection without counting it as a flag.
-                const showChoice = revealedId && li.contains(revealed);
-                li.classList.toggle('food-review-hidden', only && !showChoice && !flags.some(flag => li.contains(flag.line)));
-            }
+            if (!flags.length) filter = '';
         }
-        function jump(index) {
-            current = (index + flags.length) % flags.length;
-            const {line,icon} = flags[current];
-            for (let parent = line.parentElement; parent && parent !== ul; parent = parent.parentElement) {
-                if (parent.matches('details')) parent.open = true;
-            }
-            icon.focus({preventScroll:true});
-            line.scrollIntoView({block:'center', behavior:'instant'});
-        }
-        if (flags.length > 1) {
-            bar.append(button('Previous', () => jump(current-1)), button('Next', () => jump(current+1)));
-        }
-        bar.append(filter);
+        if (!flags.some(matches) && !revealedId) filter = '';
+        renderBar();
         applyFilter();
-        if (focusFirst) {
+        if (focusFirst && flags.length && !stale) {
             focusFirst = false;
+            const target = bar;
+            const index = flags.findIndex(entry => entry.kind !== 'verify');
             requestAnimationFrame(() => {
-                if (!signal.aborted && bar.isConnected) jump(0);
+                if (!signal.aborted && target.isConnected) jump(Math.max(index, 0));
             });
         }
     }
-    return {decorate, reveal(id) { revealedId = only ? id : null; }, context:source => contexts.get(source)};
+
+    return {decorate, receive, beforeProjection, failedProjection, recheck, show,
+        get detailed() { return detailed; },
+        resetView() { detailed = false; filter = ''; revealedId = null; },
+        reveal(id) { revealedId = filter ? id : null; }, context:source => contexts.get(source)};
 }
 
 function showChecks(container, row, scope, onReturn) {
@@ -173,6 +470,7 @@ export function describeAssessment(container, row) {
 
 export function mountFoodReview(form, context, read, update, component) {
     const {state, index, row, scope, focus} = context;
+    let suggest = context.ai;
     const panel = node('details', '', 'food-review-panel');
     panel.open = focus || row.status !== 'clear';
     const title = node('summary', 'Food review & alternatives');
@@ -189,13 +487,14 @@ export function mountFoodReview(form, context, read, update, component) {
     const box = form.closest('dialog');
     const controller = new AbortController();
     const {signal} = controller;
-    let request, timer, refreshRules = false, changed = false;
+    let request, timer, refreshRules = false;
     const working = () => form.elements.ingredient.value.trim().toLowerCase() !== row.name.toLowerCase();
     const keep = node('input');
     keep.type = 'checkbox';
     keep.name = 'keepOriginal';
     const keepLabel = node('label', '', 'quick-check');
-    keepLabel.append(keep, 'Keep original as default and add this as an alternative');
+    keepLabel.append(keep, component ? 'Add as another choice and keep the original bundle'
+        : 'Keep original as default and add this as an alternative');
     const shop = button('Use for shopping list only', async () => {
         const item = read();
         if (!item.ingredient || !working() || !form.reportValidity()) return;
@@ -223,10 +522,10 @@ export function mountFoodReview(form, context, read, update, component) {
     let hasChoice = canSplit && !!row.choice;
     function syncActions() {
         const name = form.elements.ingredient.value.trim();
-        const allow = !component && working() && !!name;
+        const allow = working() && !!name;
         comparison.hidden = !working() || !name;
         comparison.textContent = row.name + ' → ' + name;
-        shop.hidden = !allow;
+        shop.hidden = component || !allow;
         keepLabel.hidden = !allow || hasChoice || !!row.choice;
         if (keepLabel.hidden) keep.checked = false;
         if (choices) {
@@ -299,15 +598,18 @@ export function mountFoodReview(form, context, read, update, component) {
         }
         for (const alternative of data.alternatives) {
             const card = node('div');
-            const use = button('Use ' + alternative.name, () => {
+            const preview = add => {
                 form.elements.ingredient.value = alternative.name;
+                keep.checked = add;
                 previewOption();
-            });
+            };
+            const use = button('Use ' + alternative.name, () => preview(false));
             card.append(node('strong', alternative.name), node('small', alternative.source + ' · ' +
                 (alternative.verify.length ? 'Verify ' + alternative.verify.join(', ') : 'No matching conflict')), use);
             if (alternative.reason) use.before(node('small', alternative.reason));
             if (alternative.adjustment) use.before(node('small', alternative.adjustment));
             if (choice) card.append(button('Add as another choice', () => split(choice, alternative)));
+            else if (!row.choice) card.append(button('Add as another choice', () => preview(true)));
             options.append(card);
         }
         status.textContent = data.message || (choice ? 'Review quantities and select a default before applying the split.'
@@ -315,6 +617,7 @@ export function mountFoodReview(form, context, read, update, component) {
             ? 'Done updates your draft. Check the quantity and any steps that mention the original ingredient.'
             : data.alternatives.length ? 'Select a suggestion to preview the change.'
             : 'No local suggestions. Enter a different ingredient above or try AI.');
+        if (working() && keep.checked) status.textContent = 'Done adds a choice and keeps your existing default.';
     }
     async function check(useAI = false) {
         clearTimeout(timer);
@@ -358,18 +661,22 @@ export function mountFoodReview(form, context, read, update, component) {
     else fields.insertBefore(panel,fields.querySelector('.quick-equipment-images'));
     showChecks(reasons,row,scope, () => { refreshRules = true; });
     syncActions();
-    panel.ontoggle = () => { if (panel.open) check(); };
+    panel.ontoggle = () => {
+        if (panel.open) check(suggest);
+        suggest = false;
+    };
     form.addEventListener('input', event => {
         if (['ingredient','preparation','notes','unit','quantity'].includes(event.target.name)) refresh();
     });
     box.addEventListener('ruleschanged', () => {
-        changed = true;
         refreshRules = false;
+        options.replaceChildren();
+        reasons.replaceChildren();
         check();
     }, {signal});
     window.addEventListener('focus', () => {
         if (refreshRules) {
-            changed = true;
+            context.state.quick?.foodReview.recheck();
             refreshRules = false;
             check();
         }
@@ -378,7 +685,6 @@ export function mountFoodReview(form, context, read, update, component) {
         controller.abort();
         request?.abort();
         clearTimeout(timer);
-        if (changed && state.quick && state.projectionReady) refreshIntegratedRecipePreview();
     }, {once:true});
     if (focus) requestAnimationFrame(() => {
         if (!box.open) return;

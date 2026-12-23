@@ -49372,6 +49372,7 @@ function recipeEditSvgIcon(name) {
         scale: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M12 4v16"></path><path d="M5 7h14"></path><path d="m5 7-3 7h6L5 7Z"></path><path d="m19 7-3 7h6l-3-7Z"></path><path d="M8 20h8"></path></svg>',
         pot: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M5 10h14l-1 9H6l-1-9Z"></path><path d="M3 10h18"></path><path d="M9 6c-1-1-1-2 0-3"></path><path d="M14 7c1-1 1-2 0-3"></path></svg>',
         notes: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"></rect><path d="M8 8h8"></path><path d="M8 12h8"></path><path d="M8 16h5"></path></svg>',
+        "shield-check": '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6Z M8 12l3 3 5-6"/></svg>',
         sparkles: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3Z"></path><path d="m19 14 .8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14Z"></path><path d="m5 15 .6 1.4L7 17l-1.4.6L5 19l-.6-1.4L3 17l1.4-.6L5 15Z"></path></svg>',
         info: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6"></path><path d="M12 7h.01"></path></svg>',
         chart: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M5 20V10"></path><path d="M10 20V4"></path><path d="M15 20v-7"></path><path d="M20 20V7"></path></svg>',

@@ -7,7 +7,7 @@ from flask import session
 from PushShoppingList.services import recipe_edit_service as edit, recipe_food_review as review
 from test_ingredient_image_lightbox import run_browser
 from test_mobile_recipes import recipe_client
-from test_rules_editor import rules_app
+from test_rules_editor import data_dir, rules_app
 
 URL = "https://example.com/dish0"
 
@@ -128,8 +128,13 @@ def test_review_ai_is_opt_in_and_receives_no_private_context(reviewed, monkeypat
 
 
 @pytest.mark.parametrize("scenario", ["keep", "split", "legacy", "last-flag"])
-def test_choice_decision_browser(rules_app, reviewed, monkeypatch, scenario):
+def test_choice_decision_browser(rules_app, reviewed, monkeypatch, scenario, tmp_path):
     from PushShoppingList.services.ingredient_option_service import ingredient_requirements
+    # These scenarios exercise clearing the last flag. The general browser
+    # scenario below separately covers the fixture's organic label requirement.
+    path = data_dir(tmp_path) / "food_rules.json"
+    rules = json.loads(path.read_text())
+    path.write_text(json.dumps({**rules, "require": []}))
     monkeypatch.setattr(review, "ai_names", lambda name: ["lemon juice", "citric acid"])
     if scenario == "last-flag":
         with rules_app.test_request_context("/"):
@@ -188,6 +193,56 @@ def test_choice_decision_browser(rules_app, reviewed, monkeypatch, scenario):
     result = reviewed.post("/api/recipe_preview", json={"url": URL, "options": {"scale": 2}}).get_json()
     assert [r["ingredient"] for r in result["recipe"]["ingredients"]] == ["cilantro", "water", "citric acid"]
     assert float(result["recipe"]["ingredients"][1]["quantity"]) == 4
+
+
+def test_recipe_profile_recheck_and_alternatives_browser(rules_app, reviewed, monkeypatch, tmp_path):
+    from test_personal_profiles import change
+
+    # Two matching rules on a single ingredient must count only once.
+    path = data_dir(tmp_path) / "food_rules.json"
+    path.write_text(json.dumps({"avoid": [
+        {"label": "No gluten", "terms": ["gluten"]},
+        {"label": "Avoid wheat products", "terms": ["gluten", "wheat"]},
+    ]}))
+    change(reviewed, "create", name="Alex")
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = edit.load_recipe_output(URL)
+        recipe["ingredients"] = [
+            {"ingredient": "fish fillets", "quantity": "2", "unit": "piece"},
+            {"ingredient": "scallions", "quantity": "1/4", "unit": "cup"},
+            {"ingredient": "2 cups fish broth or water + gluten",
+             "recipe_ingredient_id": "liquid", "requirement_label": "Cooking liquid",
+             "default_option_id": "broth", "substitutions": [
+                 dict(ingredient="fish broth", alternative_id="broth", option_type="original",
+                      alternative_label="Fish broth", quantity="2", unit="cup"),
+                 dict(ingredient="water", alternative_id="mix", option_type="recipe_choice",
+                      alternative_label="Water + gluten", quantity="2", unit="cup"),
+                 dict(ingredient="gluten", alternative_id="mix", option_type="recipe_choice",
+                      alternative_label="Water + gluten", quantity="2", unit="cup"),
+             ]},
+        ]
+        edit.save_recipe_output(URL, recipe)
+        before = edit.load_recipe_output(URL)
+
+    calls = []
+
+    def suggest(name):
+        calls.append(name)
+        return ["wheat flour", "cornstarch"]
+
+    monkeypatch.setattr(review, "ai_names", suggest)
+    cookie = reviewed.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "recipe_food_review.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "name": cookie.key, "value": cookie.value, "scenario": "profiles",
+    })
+    assert result["errors"] == []
+    assert result["warnings"] == []
+    assert calls == ["gluten"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert edit.load_recipe_output(URL) == before
 
 
 def test_authored_choices_retain_conflicts_and_independent_master_matches(reviewed, monkeypatch):

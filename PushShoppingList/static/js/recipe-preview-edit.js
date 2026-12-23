@@ -355,7 +355,7 @@ function finishBundleChecks(orders, saved) {
     }
 }
 
-function bundleComponentEditor(group, kind, prefix, orders, update) {
+function bundleComponentEditor(group, kind, prefix, orders, update, addOption) {
     const values = group.values;
     const label = values.find(value => value.alternative_label)?.alternative_label || '';
     const order = orders.get(prefix) || {size:values.length, next:values.length, positions:values.map((_, i) => i)};
@@ -367,8 +367,17 @@ function bundleComponentEditor(group, kind, prefix, orders, update) {
     };
     const edit = (component, node) => {
         const adding = component === values.length;
-        const item = canonicalRecipeIngredientAmountForSave(values[component] || {});
-        ingredientDialog(adding ? 'Add ingredient to ' + kind : `Edit ${kind} ingredient`, item, () => {
+        const item = canonicalRecipeIngredientAmountForSave({...values[component]});
+        ingredientDialog(adding ? 'Add ingredient to ' + kind : `Edit ${kind} ingredient`, item, data => {
+            if (data.keepOriginal && !adding) {
+                // Replace just this component in a new option. Keep the other
+                // components, the existing option and the default unchanged.
+                const id = nextRecipeIngredientAlternativeId();
+                const copies = values.map((value, i) => ({...(i === component ? item : value),
+                    alternative_label:'', option_type:'recipe_choice'}));
+                addOption({id, values:copies});
+                return;
+            }
             item.alternative_label = label;
             values[component] = item;
             if (adding) updateItems(component);
@@ -419,7 +428,11 @@ function decorateBundles(line, row, refresh, url, orders) {
         const index = groups.indexOf(group);
         const values = group.values;
         const prefix = recipePreviewIngredientTaskKey(url, radio.dataset.previewRequirement, id, '');
-        const {bind, label, add} = bundleComponentEditor(group, kind, prefix, orders, component => update(index, component));
+        const {bind, label, add} = bundleComponentEditor(group, kind, prefix, orders,
+            component => update(index, component), option => {
+                groups.push(option);
+                update(groups.length - 1);
+            });
         const rename = () => dialog('Rename ' + kind, nameInput(index, label), data => {
             values.forEach(value => value.alternative_label = data.bundle.trim());
             update(index);
@@ -819,6 +832,10 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             await refresh();
             const target = page.querySelector(`[data-quick-index="${index}"][data-quick-component="${component}"]`);
             target?.querySelector('.quick-row-tools button')?.focus({preventScroll:true});
+        }, option => {
+            groups.push(option);
+            writeRecipeChoiceGroups(editableIngredient(row), groups, recipeChoiceDefault(row, groups) || selected.id);
+            refresh('Add ingredient alternative');
         });
     }
 

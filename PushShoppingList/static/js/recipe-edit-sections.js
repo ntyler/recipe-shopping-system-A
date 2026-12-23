@@ -18,6 +18,8 @@ function initRecipeEditAiTools() {
             ["ingredients", "basket", "Regenerate Ingredients"],
             ["description", "document", "Regenerate Description"],
             ["steps", "sparkles", "Auto-Fill Step Details"],
+            ["recheck", "shield-check", "Recheck Food Rules"],
+            ["alternatives", "sparkles", "Suggest Ingredient Alternatives"],
             ["report", "chart", "AI Quality Report"],
             ["settings", "settings", "Advanced AI Settings"],
         ];
@@ -35,6 +37,7 @@ function initRecipeEditAiTools() {
                     <div id="recipeAiToolActions" role="menu" aria-labelledby="recipeEditAiToolsButton"
                          aria-describedby="recipeAiHelpHint">
                         ${tools.map(([action, icon, label]) => `
+                            ${action === "recheck" ? '<div role="presentation" class="recipe-ai-section">Food Rules</div>' : ''}
                             ${action === "report" ? '<div role="separator"></div>' : ''}
                             <button type="button" role="menuitem" tabindex="-1" data-ai-tool="${action}">
                                 ${recipeEditSvgIcon(icon)}
@@ -44,6 +47,7 @@ function initRecipeEditAiTools() {
                     </div>
                     <div role="group" aria-label="AI tool help">
                         ${tools.map(([action, , label]) => `
+                            ${action === "recheck" ? '<div class="recipe-ai-section" aria-hidden="true"></div>' : ''}
                             ${action === "report" ? '<div class="recipe-ai-divider"></div>' : ''}
                             <button type="button" tabindex="-1" data-ai-help="${action}" data-label="${label}"
                                     aria-label="About ${label}" aria-controls="recipeAiToolHelp"
@@ -104,6 +108,9 @@ function initRecipeEditAiTools() {
         const action = item.dataset.aiTool;
         const previewTools = recipeAiPreview();
         if (previewTools && !previewTools.ready()) return;
+        if (action === "recheck" || action === "alternatives") {
+            return reviewRecipeFoodRules(action);
+        }
         if (action === "settings") {
             if (previewTools) return previewTools.settings();
             setRecipeEditActiveTab("recipeinformation");

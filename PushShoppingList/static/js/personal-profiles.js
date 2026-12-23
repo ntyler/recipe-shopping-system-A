@@ -78,6 +78,12 @@
         }
         if (editing && payload.action==="edit") return refreshPicker();
         dialog.close();
+        // A full reload would discard unsaved recipe and Quick Edit changes.
+        if (document.getElementById("recipePreviewPage") || document.body.dataset.recipeEditPage === "true") {
+            if (!window.BroadcastChannel) window.dispatchEvent(new Event("pantry-food-rules"));
+            heading(await request(null,"?header=1"));
+            return;
+        }
         location.reload();
     }
     async function preview(payload) {
