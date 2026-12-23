@@ -29,7 +29,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
                     counts:{missing:1,outdated:0,invalid:0,private:0,review:1,new_public:1}}});
             }
             assert.ok(payload.id);
-            if (!payload.approval) return route.fulfill({json:{confirmation:{approval:"reviewed"}}});
+            if (payload.action === "review") return route.fulfill({json:{confirmation:{approval:"reviewed"}}});
             assert.equal(payload.approval,"reviewed");
             ++uploads;
             return route.fulfill({json:{ok:true,public_url:"https://example.com/public.pdf"}});

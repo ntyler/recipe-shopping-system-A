@@ -733,6 +733,10 @@ def menu_deferred_enrichment_enabled(payload, total):
     return int(total or 0) > menu_inline_enrichment_max_items()
 
 
+def _published_recipe_pdf_url(result):
+    return result.get("public_url") or result.get("pdf_public_url") or result.get("generated_cloudflare_pdf_url")
+
+
 def menu_generated_pdfs_enabled(payload, total=None):
     payload = payload if isinstance(payload, dict) else {}
     for key in ("run_generated_pdfs", "generate_recipe_pdfs", "run_recipe_pdfs"):
@@ -3138,7 +3142,10 @@ def run_menu_deferred_enrichment_job(job_id, payload):
                 pdf_result = {"ok": False, "error": str(exc)}
             if pdf_result.get("ok"):
                 pdfs_completed += 1
-                pdf_ready_urls.append(recipe_url)
+                if _published_recipe_pdf_url(pdf_result):
+                    uploads_completed += 1
+                else:
+                    pdf_ready_urls.append(recipe_url)
             else:
                 failed_items += 1
                 error = pdf_result.get("error") or "Unable to create recipe PDF."
@@ -3157,6 +3164,7 @@ def run_menu_deferred_enrichment_job(job_id, payload):
                         "nutrition_completed": nutrition_completed,
                         "categories_completed": categories_completed,
                         "pdfs_completed": pdfs_completed,
+                        "pdf_uploads_completed": uploads_completed,
                         "failed_items": failed_items,
                         "failed_recipe_items": failed_recipe_items,
                     },
@@ -3435,7 +3443,10 @@ def run_menu_deferred_heavy_tasks_job(job_id, payload):
             pdf_result = {"ok": False, "error": str(exc)}
         if pdf_result.get("ok"):
             pdfs_completed += 1
-            pdf_ready_urls.append(recipe_url)
+            if _published_recipe_pdf_url(pdf_result):
+                uploads_completed += 1
+            else:
+                pdf_ready_urls.append(recipe_url)
         else:
             failed_items += 1
             append_job_warning(job_id, f"{recipe_url}: {pdf_result.get('error') or 'Unable to create recipe PDF.'}")
@@ -3452,6 +3463,7 @@ def run_menu_deferred_heavy_tasks_job(job_id, payload):
                 "total_items": total,
                 "nutrition_completed": nutrition_completed,
                 "pdfs_completed": pdfs_completed,
+                "pdf_uploads_completed": uploads_completed,
                 "failed_items": failed_items,
                 **cookbook_recipe_progress_payload(
                     "pdf",
@@ -3464,22 +3476,6 @@ def run_menu_deferred_heavy_tasks_job(job_id, payload):
                 ),
             },
         )
-
-    update_job_progress(
-        job_id,
-        current_step="Uploading PDFs",
-        progress_percent=72,
-        completed_items=pdfs_completed,
-        failed_items=failed_items,
-        result_payload={
-            **nutrition_model_info,
-            "stage": "Uploading PDFs",
-            "nutrition_completed": nutrition_completed,
-            "pdfs_completed": pdfs_completed,
-            "pdf_uploads_completed": 0,
-            "failed_items": failed_items,
-        },
-    )
 
     upload_total = max(1, len(pdf_ready_urls))
     for index, recipe_url in enumerate(pdf_ready_urls):
@@ -4871,7 +4867,7 @@ def run_create_recipe_pdf_job(job_id, payload):
     if not result.get("ok"):
         return fail_job(job_id, result.get("error") or "Unable to create recipe PDF.", result_payload=result)
 
-    if payload.get("upload_to_cloudflare"):
+    if payload.get("upload_to_cloudflare") and not _published_recipe_pdf_url(result):
         update_job_progress(job_id, current_step="Uploading PDF to Cloudflare", progress_percent=75)
         with workspace_write_lock("recipe-pdfs"):
             upload_result = upload_recipe_pdf_to_cloudflare(recipe_url, pdf_kind="generated_recipe")
@@ -4882,7 +4878,7 @@ def run_create_recipe_pdf_job(job_id, payload):
             append_job_warning(job_id, upload_result.get("error") or "Cloudflare upload failed.")
 
     links = []
-    public_url = result.get("pdf_public_url") or result.get("generated_cloudflare_pdf_url")
+    public_url = _published_recipe_pdf_url(result)
     if public_url:
         links.append({"label": "Open PDF", "url": public_url})
     result["links"] = links

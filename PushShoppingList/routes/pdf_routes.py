@@ -381,9 +381,11 @@ def publish_pdf():
     if not same_origin() or not management.valid_token(request.headers.get("X-CSRF-Token")):
         return jsonify(error="Refresh your recipe to continue."), 403
     payload = request.get_json(silent=True)
-    if not isinstance(payload, dict) or set(payload) - {"url", "id", "approval", "plan", "preference"} or not all(
+    if not isinstance(payload, dict) or set(payload) - {"url", "id", "approval", "plan", "preference", "action"} or not all(
             isinstance(value, str) for value in payload.values()):
         return jsonify(error="Use a saved recipe or a library document."), 400
+    if "action" in payload and (payload["action"] != "review" or set(payload) != {"action", "id"}):
+        return jsonify(error="Select one document to review."), 400
     if "plan" in payload and (not is_admin_user(user) or payload["plan"] not in ("missing", "outdated")):
         return jsonify(error="This library operation is unavailable."), 403
     owner = user["user_id"]
@@ -400,7 +402,8 @@ def publish_pdf():
             publication.preference(user, payload.get("id"), payload["preference"] == "private")
             return jsonify(ok=True)
         result = publication.execute(user, url=payload.get("url", ""), key=payload.get("id", ""),
-                                     approval=payload.get("approval", ""), interactive=True)
+                                     approval=payload.get("approval", ""), interactive=True,
+                                     review=payload.get("action") == "review")
         if "confirmation" in result:
             return jsonify(result)
         return jsonify(ok=True, cached=result["cached"], public_url=result["public_url"])

@@ -94,7 +94,7 @@
                 if (running || busy) return;
                 if (!window.recipePublication) return notify("Reload the page to open the saved PDF.");
                 if (dialog.open) dialog.close();
-                window.recipePublication.open({id:row.id}, csrf, notify, {local:row.local ? row.view : ""});
+                window.recipePublication.open({id:row.id}, csrf, notify);
             };
         }
         return anchor;
@@ -619,7 +619,7 @@
     function publish(row) {
         if (generated(row)) {
             return guard(async () => {
-                const data = await window.recipePublication.request({id:row.id}, csrf);
+                const data = await window.recipePublication.request({id:row.id, action:"review"}, csrf);
                 if (!data.confirmation) throw new Error("This link changed. Refresh the library.");
                 show("Create public link?",row);
                 body.append(node("p",data.confirmation.existing_export

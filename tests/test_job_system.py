@@ -410,6 +410,7 @@ def test_pdf_cleanup_marks_completed_job_result_without_reordering_history(
     ("payload_extra", "expected_kwargs"),
     [
         ({"overwrite_r2": True}, {"overwrite_r2": True}),
+        ({"upload_to_cloudflare": True}, {}),
         ({}, {}),
     ],
 )
@@ -438,6 +439,8 @@ def test_create_recipe_pdf_job_forwards_explicit_overwrite_and_preserves_default
         }
 
     monkeypatch.setattr(recipe_routes, "create_recipe_pdf_from_url", fake_create_recipe_pdf_from_url)
+    monkeypatch.setattr(recipe_routes, "upload_recipe_pdf_to_cloudflare",
+                        lambda *a, **kw: pytest.fail("The creation step already published the PDF"))
     monkeypatch.setattr(job_tasks, "workspace_write_lock", lambda _name: nullcontext())
 
     finished = job_tasks.run_create_recipe_pdf_job(job["id"], payload)
@@ -445,6 +448,32 @@ def test_create_recipe_pdf_job_forwards_explicit_overwrite_and_preserves_default
     assert finished["status"] == "completed"
     assert finished["result_payload"]["ok"] is True
     assert calls == [(recipe_url, expected_kwargs)]
+    assert finished["result_payload"]["links"] == [
+        {"label": "Open PDF", "url": "https://cdn.example.com/corn-spoon-bread.pdf"}]
+
+
+def test_menu_job_counts_published_recipes_without_uploading_again(monkeypatch, tmp_path):
+    configure_job_paths(monkeypatch, tmp_path)
+    urls = ["https://example.com/menu/a", "https://example.com/menu/b"]
+    calls = []
+
+    def generate(url):
+        calls.append(url)
+        return {"ok": True, "public_url": url + ".pdf"}
+
+    monkeypatch.setattr(recipe_edit_service, "generate_editable_recipe_pdf_file", generate)
+    monkeypatch.setattr(recipe_edit_service, "upload_recipe_pdf_to_cloudflare",
+                        lambda *a, **kw: pytest.fail("The menu PDF was already published"))
+    monkeypatch.setattr(job_tasks, "workspace_write_lock", lambda _name: nullcontext())
+    monkeypatch.setattr(job_tasks, "cookbook_recipe_display_name", lambda url: url)
+    job = job_service.create_job("menu-deferred-heavy-tasks", user_id="owner", total_items=2,
+                                 input_payload={"recipe_urls": urls, "run_generated_pdfs": True,
+                                                "run_nutrition": False, "run_categories": False})
+    finished = job_tasks.run_menu_deferred_enrichment_job(job["id"], job["input_payload"])
+    assert finished["status"] == "completed"
+    assert calls == urls
+    result = finished["result_payload"]
+    assert result["pdf_uploads_completed"] == result["pdfs_created"] == 2
 
 
 def test_create_recipe_pdf_helper_forwards_explicit_r2_overwrite(monkeypatch):

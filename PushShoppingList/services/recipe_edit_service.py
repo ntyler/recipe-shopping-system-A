@@ -6840,7 +6840,10 @@ def upload_all_recipe_pdfs_to_cloudflare(url):
             pdf_path = recipe_source_edits.uploaded_path(recipe, pdf_path) or pdf_path
         if not pdf_path.exists():
             if pdf_kind == PDF_KIND_GENERATED_RECIPE:
-                generate_editable_recipe_pdf_file(url)
+                generated = generate_editable_recipe_pdf_file(url)
+                if active_user_id():
+                    results[pdf_kind] = generated
+                    continue
             elif not recipe.get("source_upload_id") and is_web_source_url(url):
                 generate_source_url_pdf_file(url)
 
@@ -6995,7 +6998,7 @@ def generate_editable_recipe_pdf_file(url, pdf_kind=PDF_KIND_GENERATED_RECIPE):
 
     if active_user_id() and pdf_kind == PDF_KIND_GENERATED_RECIPE:
         from PushShoppingList.services.pdf_publication_service import background
-        return background(url, local_only=True)
+        return background(url)
     recipe_data = load_recipe_output(url, equipment_consumer="pdf_export")
 
     if not recipe_data:

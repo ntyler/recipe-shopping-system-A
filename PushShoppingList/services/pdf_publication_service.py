@@ -77,7 +77,7 @@ def preference(user, key, private):
         if not saved or saved.get("generated_pdf_detached"):
             raise Conflict("The saved recipe is unavailable.")
         edit.save_recipe_output(pdf["recipe_url"], {**saved, "generated_pdf_private": private})
-        atomic_write_json(journal(user, pdf), {"status": "local", "auto": False})
+        atomic_write_json(journal(user, pdf), {"status": "local"})
 
 
 def verified_preview_link(user, url):
@@ -286,29 +286,22 @@ def record_verified(user, pdf, result, *, expected=None):
     })
 
 
-def publish(user, pdf, saved, path, *, local_only=False, force=False):
+def publish(user, pdf, saved, path, *, force=False):
     entry = record(user, pdf)
     registered = bool(pdf["r2_object_key"])
     target = pdf["r2_object_key"] or repairs.publication_key(user, pdf)
     public = health.public_destination(target)
     remote = {**pdf, "r2_object_key": target, "r2_public_url": public}
     pending = {"status": "pending", "started": shares.now_iso(), "layout": LAYOUT}
-    pending["auto"] = not pdf["local_available"] or bool(entry.get("auto"))
     log = journal(user, pdf)
-    library.ensure_independent(user, remote, local=True, cloud=not local_only)
+    library.ensure_independent(user, remote, local=True, cloud=True)
     atomic_write_json(log, pending)
     try:
         local = stage_local(user, pdf, saved, path, entry, force=force)
         pending.update(revision=edit.recipe_pdf_revision(saved), sha256=local["sha256"])
-        if local_only:
-            pending["status"] = "local"
-            atomic_write_json(log, pending)
-            return {"ok": True, "success": True, "pdf_available": True, "pdf_local_available": True,
-                    "pdf_kind": GENERATED, "pdf_path": str(path), "generated_pdf_path": str(path),
-                    "url": pdf["recipe_url"], "public_url": "", "cloud_status": "local"}
+        atomic_write_json(log, pending)
         if not public or not r2.has_required_r2_config():
             raise Conflict("Cloudflare is not configured. The verified local PDF is available.")
-        atomic_write_json(log, pending)
         _fresh(user, pdf, saved)
         if repairs.shared_elsewhere(target, user):
             raise Conflict("Another workspace references this cloud file. Review the destination.")
@@ -361,7 +354,8 @@ def publish(user, pdf, saved, path, *, local_only=False, force=False):
         raise
 
 
-def execute(user, *, url="", key="", approval="", local_only=False, interactive=False, force=False):
+def execute(user, *, url="", key="", approval="", review=False, interactive=False, force=False):
+    """Publish on creation or Open PDF. Only the manual sharing dialog requests a preview."""
     with workspace_write_lock("pdf-publication", timeout_seconds=2):
         state = trash.load(user)
         items = library.documents(user, state)
@@ -370,24 +364,23 @@ def execute(user, *, url="", key="", approval="", local_only=False, interactive=
         pdf, saved, path = source(user, url, state, items, allow_archive=interactive)
         if key and health.identity(user, pdf) != key:
             raise Conflict("The generated document changed. Refresh your library.")
+        if review:
+            if pdf["r2_public_url"]:
+                raise Conflict("This PDF already has a public link. Refresh the library.")
+            return {"confirmation": proposal(user, pdf)}
         if approval:
             try:
                 if signer().loads(approval, max_age=900) != signature(user, pdf):
                     raise BadSignature("Changed")
             except BadSignature:
                 raise Conflict("The publication preview expired or changed. Review it again.")
-        elif not local_only and not pdf["r2_public_url"]:
-            if interactive:
-                return {"confirmation": proposal(user, pdf)}
-            if pdf["local_available"] and not record(user, pdf).get("auto"):
-                raise Conflict("This PDF is local only. Confirm permanent sharing in Recipe PDFs.")
-        return publish(user, pdf, saved, path, local_only=local_only, force=force)
+        return publish(user, pdf, saved, path, force=force)
 
 
-def background(url, *, local_only=False, force=False):
+def background(url, *, force=False):
     """Compatibility response for the editor, menu and cookbook workers."""
     try:
-        return execute({"user_id": storage.active_user_id()}, url=url, local_only=local_only, force=force)
+        return execute({"user_id": storage.active_user_id()}, url=url, force=force)
     except (Conflict, repairs.RepairStopped) as exc:
         message = str(exc)
     except Exception:

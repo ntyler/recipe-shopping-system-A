@@ -78,7 +78,7 @@ def test_menu_stub_rejects_unrelated_or_incomplete_export(tmp_path, text):
         path, MENU_STUB, require_recipe_evidence=True, allow_menu_archive=True)["ok"]
 
 
-def test_confirm_existing_menu_export_once(library, rules_app, monkeypatch):
+def test_open_menu_export_publishes_once_without_prompt(library, rules_app, monkeypatch):
     data = one_page_text_pdf(MENU_TEXT)
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
@@ -87,14 +87,14 @@ def test_confirm_existing_menu_export_once(library, rules_app, monkeypatch):
         edit.save_recipe_output(MENU_URL, {**MENU_STUB, "generated_pdf_path": str(path)})
         assert not publication.background(MENU_URL)["ok"]
         assert not extract.validate_generated_recipe_pdf(path, MENU_STUB, require_recipe_evidence=True)["ok"]
-    proposal = post(library, url=MENU_URL).json["confirmation"]
+    item = row_for(library, MENU_STUB["recipe_title"])["id"]
+    proposal = post(library, id=item, action="review").json["confirmation"]
     assert proposal["existing_export"] and proposal["new_public"]
     assert all(item["id"] != proposal["id"] for item in post(library, plan="missing").json["items"])
     payload = {"id": proposal["id"], "approval": proposal["approval"]}
     path.write_bytes(one_page_text_pdf(MENU_TEXT.replace("10 minutes", "20 minutes")))
     assert post(library, **payload).status_code == 409
     path.write_bytes(data)
-    payload["approval"] = post(library, id=proposal["id"]).json["confirmation"]["approval"]
     uploads = []
 
     def upload(file, **kwargs):
@@ -107,8 +107,9 @@ def test_confirm_existing_menu_export_once(library, rules_app, monkeypatch):
     monkeypatch.setattr(r2, "upload_pdf", upload)
     monkeypatch.setattr(r2, "read_pdf_object_bytes", lambda *a, **kw: {"ok": True, "bytes": data})
     public_stub(monkeypatch, 200, lambda: data)
-    first = post(library, **payload)
+    first = post(library, id=item)
     assert first.status_code == 200, first.json
+    assert "confirmation" not in first.json and first.json["public_url"].startswith(BASE)
     again = post(library, url=MENU_URL)
     assert again.json["cached"] and again.json["public_url"] == first.json["public_url"]
     assert len(uploads) == 1 and path.read_bytes() == data
@@ -218,16 +219,15 @@ def test_first_publication(damaged, library, monkeypatch, rules_app, existing):
         token = library.post("/pdfs/share", json={"pdf_filename": row["filename"], "storage": "workspace"}).json["token"]
         plan = post(library, plan="missing").json
         assert plan["counts"]["new_public"] == 1, plan
-        assert post(library, id=row["id"]).json["confirmation"]["new_public"]
+        assert post(library, id=row["id"], action="review").json["confirmation"]["new_public"]
         payload = {"id":row["id"], "approval":plan["items"][0]["approval"]}
     else:
         damaged.unlink()
         with rules_app.test_request_context("/"):
             session["user_id"] = "user-a"
             edit.save_recipe_output(URL, RECIPE.copy())
-        proposal = post(library, url=URL).json["confirmation"]
         assert not damaged.exists()
-        payload = {"url":URL, "id":proposal["id"], "approval":proposal["approval"]}
+        payload = {"url": URL}
     assert post(library, url=URL, approval="tampered").status_code == 409
     heads = iter([{"ok": True, "exists": False},
                   {"ok": True, "exists": True, "etag": "published", "size_bytes": len(GOOD)}])
@@ -240,6 +240,7 @@ def test_first_publication(damaged, library, monkeypatch, rules_app, existing):
     public_stub(monkeypatch, 200, lambda: GOOD)
     response = post(library, **payload)
     assert response.status_code == 200, response.json
+    assert "confirmation" not in response.json and response.json["public_url"].startswith(BASE)
     assert "pdf_path" not in response.json
     if existing:
         assert rules_app.test_client().get("/share/pdf/" + token).data == GOOD
@@ -259,13 +260,11 @@ def test_invalid_public_response_retries_without_overwriting_twice(damaged, libr
     assert result.json["cached"] and cloud["uploads"] == 1
 
 
-def test_worker_generates_local_then_publishes_once(damaged, library, rules_app, monkeypatch):
+def test_worker_publishes_on_creation_and_reuses_saved_link(damaged, library, rules_app, monkeypatch):
     damaged.unlink()
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         edit.save_recipe_output(URL, RECIPE.copy())
-        result = edit.generate_editable_recipe_pdf_file(URL)
-        assert result["ok"] and damaged.read_bytes() == GOOD
         state = {"data": None, "uploads": 0}
         def head(key):
             if not state["uploads"]:
@@ -279,8 +278,12 @@ def test_worker_generates_local_then_publishes_once(damaged, library, rules_app,
         monkeypatch.setattr(r2, "upload_pdf", upload)
         monkeypatch.setattr(r2, "read_pdf_object_bytes", lambda *a, **kw: {"ok":True, "bytes":state["data"]})
         public_stub(monkeypatch, 200, lambda:state["data"])
+        created = edit.generate_editable_recipe_pdf_file(URL)
+        assert created["ok"] and damaged.read_bytes() == GOOD
+        assert created["public_url"].startswith(BASE) and state["uploads"] == 1
+        assert publication.verified_preview_link(checks.USER, URL) == created["public_url"]
         result = edit.upload_recipe_pdf_to_cloudflare(URL, health.GENERATED)
-        assert result["ok"] and result["public_url"].startswith(BASE), result
+        assert result["cached"] and result["public_url"] == created["public_url"], result
         again = edit.create_editable_recipe_pdf(URL)
         assert again["cached"] and state["uploads"] == 1
     assert row_for(library)["cloud_state"] == "synced"
@@ -321,9 +324,11 @@ def test_private_and_approval_boundaries(damaged, library):
     assert post(library, id=item, preference="private").json["ok"]
     assert row_for(library)["cloud_state"] == "private"
     assert post(library, id=item).status_code == 409
+    assert post(library, url=URL).status_code == 409
     assert post(library, plan="missing").json["counts"]["private"] == 1
     assert post(library, id=item, preference="manual").json["ok"]
-    assert post(library, id=item).json["confirmation"]["new_public"]
+    assert post(library, id=item, action="review").json["confirmation"]["new_public"]
+    assert post(library, id=item, action="unknown").status_code == 400
 
 
 def test_same_name_distinct_recipes_and_originals(library, rules_app, monkeypatch):
@@ -375,30 +380,23 @@ def test_same_name_distinct_recipes_and_originals(library, rules_app, monkeypatc
     assert not next(r for r in rows if r["recipe"] == other)["public_url"]
 
 
-def test_preview_publication_popup(monkeypatch, tmp_path):
+def test_preview_opens_permanent_link_without_confirmation(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         page.setDefaultTimeout(7000);
         const payloads = [];
         await page.route(base + '/pdfs/publication', route => {
             assert(route.request().headers()['x-csrf-token']);
             payloads.push(route.request().postDataJSON());
-            if (payloads.length === 1 || payloads.length === 2)
-                return route.fulfill({json:{confirmation:{id:'saved',title:'Corn Spoon Bread',approval:'mock'}}});
             return route.fulfill({json:{ok:true,public_url:'https://public.example.com/test.pdf'}});
         });
         await page.context().route('https://public.example.com/test.pdf',
             route => route.fulfill({contentType:'text/plain',body:'Mock publication'}));
         await preview.getByRole('button',{name:'Preview PDF',exact:true}).waitFor();
         const open = preview.getByRole('button',{name:'Open PDF',exact:true});
-        const [cancel] = await Promise.all([page.waitForEvent('popup'),open.click()]);
-        await cancel.getByRole('button',{name:'Cancel'}).click();
-        await preview.locator('.recipe-pdf-status').filter({hasText:'cancelled'}).waitFor();
-        assert.equal(payloads.length,1);
         const [tab] = await Promise.all([page.waitForEvent('popup'),open.click()]);
-        await tab.getByRole('button',{name:'Publish PDF'}).click();
         await tab.waitForURL('https://public.example.com/test.pdf',{timeout:7000});
+        assert.equal(payloads.length,1);
         assert.deepEqual(Object.keys(payloads[0]),['url']);
-        assert.deepEqual(payloads[2],{url:payloads[0].url,id:'saved',approval:'mock'});
         assert.equal(await tab.evaluate(()=>window.opener),null);
         await tab.close();
         assert.equal(saves,0);

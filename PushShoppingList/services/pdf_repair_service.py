@@ -118,7 +118,7 @@ def operations(pdf, result):
         return []
     if health.kind(pdf) == health.GENERATED:
         saved = health.recipe(pdf)
-        # Archived menu exports can only be published after a single-file review.
+        # Only a direct open or sharing action can publish an archived menu export.
         if fix_cloud and local.get("menu_archive"):
             return []
         if (not saved or saved.get("generated_pdf_detached") or generated_reference_conflict(saved, pdf)
