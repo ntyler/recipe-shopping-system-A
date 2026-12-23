@@ -367,6 +367,7 @@ def rules_asset_versions():
         "dietary_organizer_js_version": static_asset_version("js/dietary-organizer.js"),
         "dietary_organizer_css_version": static_asset_version("css/dietary-organizer.css"),
         "dietary_dashboard_js_version": static_asset_version("js/dietary-dashboard.js"),
+        "rule_quality_js_version": static_asset_version("js/rule-quality.js"),
         "rule_workspace_js_version": static_asset_version("js/rule-workspace.js"),
         "rule_workspace_css_version": static_asset_version("css/rule-workspace.css"),
         "dietary_table_js_version": static_asset_version("js/dietary-table.js"),

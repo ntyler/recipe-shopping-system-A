@@ -380,6 +380,12 @@ function createRuleCompletion({state,insights,choices,scopeInfo,selected,titles}
     function build(r) {
         const row=info(r), f=insights.facts(row), output=[];
         const add=(...args)=>output.push(suggest(r,...args));
+        if (enabled.has("terms") || enabled.has("types")) {
+            ruleQuality.checkClaims(row,(_level,title,text,fix)=>{
+                const change=fix?` Consider replacing “${fix.term}” with “${fix.base}” in the rule editor.`:"";
+                add("claim",title,text+change);
+            });
+        }
         if (enabled.has("conflicts")) for (const kind of ["conflict","duplicate"]) {
             if (row[kind].length) add(kind,"Potential "+kind,row[kind].map(other=>other.label).join(", ")+" · Review individually.");
         }

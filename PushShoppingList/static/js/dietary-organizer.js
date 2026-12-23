@@ -260,6 +260,7 @@ function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, can
             if (settings.categories && !edits.has(r.id) && idea?.category !== r.key &&
                     !linked(meta.profiles,r.id).some(sensitive))
                 add(r,`Consider ${title(idea.category)}. ${categories[idea.category][2]}`);
+            if (settings.conflict) ruleQuality.checkClaims(r,(_level,_title,text)=>add(r,text));
             if (settings.conflict && r.key === "review" && r.terms.some(t=>norm(t).endsWith(" free")))
                 add(r,"Review flags products claiming to be free of this ingredient. Choose Required only if the claim must be present.");
             for (const other of records) {

@@ -50,6 +50,7 @@ function createConditionLinks({draft,library,choices,dialog,find,page,error,titl
                     ${unified?Object.entries(complete.scopes).map(([key,[name,test]])=>choice(key,name,rows.filter(test).length)).join(""):""}</select></label>
                 <div data-al-picks class="al-picks">${rows.map(r=>`<label class="hc-check">
                     <input type="checkbox" value="${r.id}" ${picked.has(r.id)?"checked":""}>${esc(r.label || "New rule")} · ${esc(titles[r.key])}</label>`).join("")}</div>
+                ${unified && !combined?'<section class="rq-scope" data-rq-scope></section>':""}
                 ${unified?complete.settings():`<section><strong>Free library check</strong>
                 <p>Compare matching terms with published recommendations and verified ingredient matches. Review any links before adding them to your private draft.</p>
                 <p>Optional AI review has a separate cost and sharing preview. A food rule cannot establish a diagnosis.</p></section>`}
@@ -77,6 +78,7 @@ function createConditionLinks({draft,library,choices,dialog,find,page,error,titl
                 scope=find("[data-al-scope]").value;
                 find("[data-al-picks]").hidden=scope!=="selected";
                 find('[value="selected"]').textContent="Selected rules ("+picked.size+")";
+                if (unified && !combined) scopeInfo.quality.review(find("[data-rq-scope]"),scoped(),dialog,state);
                 const n=scoped().length, submit=find("button[type=submit]");
                 submit.disabled=!n || !complete.enabled.size;
                 submit.textContent=(unified?"Review Rules":"Find Matches")+" ("+n+")";
@@ -131,7 +133,8 @@ function createConditionLinks({draft,library,choices,dialog,find,page,error,titl
                 stale=total!==snapshot.length;
                 results=data.results.map(v=>{
                     const info=scopeInfo.byId.get(v.id);
-                    const warning=info.conflict.length?"Conflicting food rules":info.duplicate.length?"Duplicate rule":
+                    const local=unified && !combined && scopeInfo.quality.findings(info)[0];
+                    const warning=local?local.title:info.conflict.length?"Conflicting food rules":info.duplicate.length?"Duplicate rule":
                         !info.active?"Inactive rule":"";
                     return {...v,row:state.entries[v.id],links:existing(v.id),warning,matches:[]};
                 });

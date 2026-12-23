@@ -126,6 +126,27 @@ def api_save_food_rules_route():
     })
 
 
+@product_bp.post("/api/food_rules/test")
+def test_food_rule_preview():
+    """Evaluate a single draft rule against sample text without loading or saving a profile."""
+    from PushShoppingList.services.product_food_checks import CATEGORIES, evaluate_product
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Enter a rule and sample text."), 400
+    key, terms, text = data.get("key"), data.get("terms"), data.get("text")
+    if (key not in CATEGORIES or not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000
+            or not isinstance(terms, list) or not 1 <= len(terms) <= 100
+            or any(not isinstance(t, str) or not 1 <= len(t.strip()) <= 160 for t in terms)):
+        return jsonify(ok=False, error="Check the rule type, matching terms and sample length."), 400
+    rule = {"label": "Sample", "terms": [t.strip() for t in terms]}
+    result = evaluate_product({"ingredients": [text.strip()]}, {key: [rule]})
+    check = result["checks"][0]
+    response = jsonify(ok=True, outcome=check["outcome"], term=check["term"], source=check["source"])
+    response.cache_control.no_store = True
+    return response
+
+
 @product_bp.route("/api/food_rules/organize", methods=["POST"])
 def api_organize_food_rules():
     try:

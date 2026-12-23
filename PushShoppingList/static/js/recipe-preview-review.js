@@ -58,7 +58,9 @@ function reviewExplanation(entry) {
     const {row, kind} = entry;
     if (kind === 'shopping') return 'Shopping requirement';
     if (kind === 'review' && row.choice) return 'Multiple ingredient choices detected';
-    return row.issues[0]?.label || labels[row.status];
+    const blocked = row.issues.find(issue => issue.outcome === 'blocked');
+    if (blocked?.term) return 'Avoid · Matched “' + blocked.term + '”';
+    return blocked?.label || row.issues[0]?.label || labels[row.status];
 }
 
 function addBadge(target, issues) {

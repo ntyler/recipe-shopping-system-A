@@ -622,3 +622,45 @@
     #rulesCard .dp-private.fr-compact :is(.fr-options,.fr-actions,.fr-pills,.fr-row) button { min-height: 44px; }
     #rulesCard .dp-private.fr-compact .fr-match-terms .fr-term-list button { min-height: 44px; min-width: min(40px,45%); }
 }
+
+/* Keep quality feedback in the same row and editor as the matching terms. */
+#rulesCard .dp-private.fr-compact {
+    & div.fr-food { display: flex; align-items: center; gap: 4px; }
+    & .fr-food textarea { min-width: 0; flex: 1; }
+    & .rq-slot:empty { display: none; }
+    & [data-rq-level=warning] { --rq-color: var(--app-warning); }
+    & [data-rq-level=conflict] { --rq-color: var(--app-danger); }
+    & [data-rq-level=hint] { --rq-color: var(--fr-blue); }
+    & .fr-food button.rq-icon {
+        display: grid;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        color: var(--rq-color);
+        background: color-mix(in srgb,var(--rq-color) 9%,transparent);
+        border: 1px solid transparent;
+        border-radius: 7px;
+    }
+    & .fr-food button.rq-icon:hover { border-color: currentColor; }
+    & .rq-tools { grid-column: 1/-1; min-width: 0; }
+    & .rq-scope, & .rq-tools { color: var(--app-text); overflow-wrap: anywhere; line-height: 1.5; }
+    & .rq-note {
+        background: color-mix(in srgb,var(--rq-color) 7%,var(--app-surface));
+        border-inline-start: 3px solid var(--rq-color);
+        padding: 9px 12px;
+        border-radius: 4px;
+        margin: 6px 0;
+    }
+    & .rq-note strong { color: var(--rq-color); }
+    & .fr-edit .rq-actions { justify-content: start; gap: 6px; margin: 8px 0; }
+    & .rq-actions button { font-size: var(--fr-detail); padding-inline: 8px; }
+    & .rq-actions [data-rq=fix] { color: var(--fr-accent); border-color: currentColor; }
+    & .rq-test summary, & .rq-scope summary { color: var(--fr-accent); cursor: pointer; font-weight: 600; padding-block: 6px; }
+    & .rq-test input { margin-top: 3px; }
+    & .rq-test output { display: block; font-weight: 600; margin-block: 6px; }
+    & .rq-test output[data-outcome=blocked] { color: var(--app-danger); }
+    & .rq-tools small, & .rq-scope small { display: block; color: var(--fr-secondary); }
+    & .rq-scope details { padding-block: 4px; }
+    & .rq-scope { max-height: 22rem; overflow: auto; }
+}

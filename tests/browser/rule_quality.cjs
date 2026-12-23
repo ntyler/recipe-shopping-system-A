@@ -1,0 +1,151 @@
+const {chromium} = require(process.argv[1]);
+const assert = require('node:assert/strict');
+const base = process.argv[2];
+const cookie = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+
+(async () => {
+    const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
+    const context = await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'});
+    const errors = [];
+    context.setDefaultTimeout(9500);
+    context.on('page', tab => tab.on('pageerror',error => errors.push(error.stack)));
+    await context.addCookies([{...cookie,url:base}]);
+    await context.route('**/*', route => {
+        const {origin,pathname} = new URL(route.request().url());
+        if (origin !== base || pathname === '/static/js/firebase-auth.js')
+            return route.fulfill({contentType:'text/javascript',body:''});
+        if (pathname === '/api/device-status') return route.fulfill({json:{ok:true}});
+        return route.continue();
+    });
+    const page = await context.newPage(), rules = await context.newPage();
+    const button = (root,name) => root.getByRole('button',{name,exact:true});
+    const shot = async (tab,name) => {
+        if (process.env.RECIPE_SCREENSHOTS) await tab.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/qa-'+name+'.png'});
+    };
+    try {
+        await page.goto(base+'/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview');
+        const bar = page.locator('.food-review-bar'), head = page.locator('.recipe-preview-heading');
+        await button(head,'Quick Edit').click();
+        await page.getByText('Food Review (1)',{exact:true}).waitFor();
+        await button(page.locator('.quick-ingredient-actions'),'Add ingredient').click();
+        const ingredient = page.locator('dialog.quick-ingredient[open]');
+        await ingredient.locator('[name=ingredient]').fill('gluten');
+        await ingredient.locator('[name=quantity]').fill('1');
+        await ingredient.locator('[name=unit]').fill('cup');
+        await button(ingredient,'Done').click();
+        const dirty = head.locator('[data-recipe-save-state][data-state=dirty]');
+        await dirty.waitFor();
+        const snapshot = () => page.evaluate(()=>recipeEditorCurrentSaveSnapshot());
+        const unsaved = await snapshot();
+        const conflict = page.locator('li[data-food-status=conflict]');
+        assert.equal(await conflict.count(),0);
+
+        const posts = [];
+        rules.on('request',request=>{
+            if (request.method()==='POST') posts.push(new URL(request.url()).pathname);
+        });
+        await rules.goto(base+'/sections/rules?edit_person=me&viewer_user_id=user-a');
+        const root = rules.locator('.dp-private.fr-compact');
+        const warning = root.locator('.rq-icon');
+        const form = root.locator('dialog[open] .fr-edit');
+        const command = name => root.locator(`[data-table-action="${name}"]`).click();
+        await warning.waitFor();
+        await rules.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
+        await warning.click();
+        await button(form,'Dismiss suggestion').click();
+        await button(form,'Cancel').click();
+        await warning.click();
+        await button(form,'Edit manually').click();
+        const term = rules.locator('.fr-term-editor:popover-open');
+        assert.equal(await term.locator('textarea').inputValue(),'gluten-free');
+        await button(term,'Cancel').click();
+        await button(form,'Keep existing rule').click();
+        assert.equal(await warning.count(),0);
+        await rules.reload();
+        await warning.waitFor();
+
+        // Test live feedback before adding a new rule, including changing the category.
+        await root.locator('[data-fr=new]').click();
+        const add = root.locator('#frNew form');
+        await add.locator('[name=label]').fill('Dairy-free');
+        await add.locator('[name=terms]').fill('dairy-free');
+        await add.locator('[name=key]').selectOption('avoid');
+        await add.getByText('Potentially reversed rule').waitFor();
+        await add.locator('[name=key]').selectOption('require');
+        assert.equal(await add.locator('.rq-note').count(),0);
+        await add.locator('[name=key]').selectOption('avoid');
+        await button(add,'Add to draft').click();
+        await command('save');
+        const confirm=root.locator('.fd-confirm[open]');
+        await confirm.getByText(/Keep .*Dairy-free/).waitFor();
+        await button(confirm,'Back').click();
+        await command('undo');
+        await root.locator('[data-view=attention]').click();
+        assert.equal(await root.locator('.fr-record').count(),1);
+        await warning.click();
+        await form.getByText('Potentially reversed rule',{exact:true}).waitFor();
+        const sample = form.locator('.rq-test input'), output = form.locator('.rq-test output');
+        await form.getByText('Test this rule',{exact:true}).click();
+        await sample.fill('gluten');
+        await output.filter({hasText:'No direct match'}).waitFor();
+        await shot(rules,'desktop');
+        await rules.setViewportSize({width:390,height:844});
+        await output.evaluate(el=>el.scrollIntoView({block:'center'}));
+        await shot(rules,'mobile');
+        assert(await form.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await button(form,'Apply suggested correction').click();
+        await output.filter({hasText:'Avoid match'}).waitFor();
+        await sample.fill('gluten-free flour');
+        await output.filter({hasText:'No direct match'}).waitFor();
+        await button(form,'Cancel').click();
+        await rules.setViewportSize({width:1440,height:900});
+        assert.equal(await warning.count(),1);
+        await root.locator('[data-view=all]').click();
+
+        await root.locator('[data-fr=review]').click();
+        const local = rules.locator('.rq-scope');
+        await local.getByText('Potentially reversed rule',{exact:true}).waitFor();
+        await shot(rules,'review');
+        await rules.locator('[data-al-scope]').selectOption('selected');
+        assert.equal(await local.locator('details').count(),0);
+        await rules.locator('[data-al-scope]').selectOption('all');
+        assert(!posts.some(p=>p.startsWith('/api/food_rules') && p!=='/api/food_rules/test'));
+        await button(local,'Review rule').click();
+        await button(form,'Apply suggested correction').click();
+        await form.locator('.rq-test summary').click();
+        await sample.fill('wheat gluten');
+        await output.filter({hasText:'Avoid match'}).waitFor();
+        await shot(rules,'corrected');
+        await button(form,'Apply to draft').click();
+        await warning.waitFor({state:'detached'});
+        await command('undo');
+        await warning.waitFor();
+        await command('redo');
+        await warning.waitFor({state:'detached'});
+        assert.equal(await conflict.count(),0);
+        await command('save');
+        await root.locator('.fd-draft').waitFor({state:'hidden'});
+        await dirty.waitFor();
+        await conflict.filter({hasText:/gluten/i}).waitFor();
+        await button(head,'AI Tools').click();
+        await page.locator('#recipeEditAiToolsMenu').getByRole('menuitem',{name:'Recheck Food Rules'}).click();
+        await bar.locator('[role=status]').filter({hasText:'Checked'}).waitFor();
+        assert.deepEqual(await bar.locator('.food-review-counts b').allTextContents(),['1','0','1','0']);
+        await page.getByText('Food Review (2)',{exact:true}).waitFor();
+        assert.equal(await conflict.count(),1);
+        assert.equal(await conflict.locator('.food-review-reason').textContent(),'Avoid · Matched “gluten”');
+        assert.deepEqual(await snapshot(),unsaved);
+        await dirty.waitFor();
+        await page.setViewportSize({width:1740,height:970});
+        await shot(page,'recipe');
+        assert.equal(posts.filter(p=>p==='/api/food_rules').length,1);
+        console.log(JSON.stringify({errors}));
+    } catch (e) {
+        await shot(rules,'rules-error');
+        await shot(page,'recipe-error');
+        console.error(errors);
+        throw e;
+    } finally {
+        await browser.close();
+    }
+})().catch(error=>{console.error(error);process.exitCode=1;});

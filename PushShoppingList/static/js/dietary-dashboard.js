@@ -102,7 +102,7 @@ function dietaryDashboardModel(data) {
             conflict:r=>r.conflict.length, duplicate:r=>r.duplicate.length
         };
         const health = createHealthConditions({root,draft,data,signal,healthView,render,titles,
-            ruleScope:()=>({filtered:filterRules().map(row=>row.id),byId}),
+            ruleScope:()=>({filtered:filterRules().map(row=>row.id),byId,quality:workspace.quality}),
             askCondition(condition,master) {
                 tool(find(".fd-tools [data-ask]"),"ask",null,{condition,master});
             },
@@ -478,6 +478,11 @@ function dietaryDashboardModel(data) {
             const approvals = pending.map(p=>"Save “"+p.name+"” and its rule assignments in my private settings.")
                 .concat(conditions.map(c=>`Save “${c.name}” and ${plural(c.links.length,"rule link")} in my private settings.`),
                     eligibility.map(describe));
+            for (const r of rules) {
+                if (!r.active || !changes.has(r.id)) continue;
+                const risk=workspace.quality.findings(r).find(n=>n.fix);
+                if (risk) approvals.push(`Keep “${r.label}” as written. ${risk.text}`);
+            }
             if (decisions) approvals.push("Save my private Auto-Link suggestion preferences.");
             if (notes) approvals.push("Save changes to my private rule reasons.");
             if (approvals.length && !await approve(approvals)) return;
