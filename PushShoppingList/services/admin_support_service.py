@@ -396,9 +396,16 @@ def record_expired_guest_demo_cleanup(admin_user, cleanup_result):
         "target_email": "",
         "targetUserEmail": "",
         "deleted_count": deleted_count,
+        "category": cleanup_result.get("category", "expired"),
+        "processed": cleanup_result.get("processed_count", deleted_count),
+        "skipped_count": cleanup_result.get("protected_count", 0),
+        "review_count": cleanup_result.get("review_count", 0),
+        "failed_count": cleanup_result.get("failure_count", 0),
+        "retry_count": len(cleanup_result.get("retryable_failures", ())),
+        **cleanup_result.get("deleted_counts", {}),
         "ok": bool(cleanup_result.get("ok")),
         "guest_session_ids": guest_session_ids,
-        "reason": f"Deleted {deleted_count} expired guest demo session{'s' if deleted_count != 1 else ''}.",
+        "reason": f"Guest cleanup completed for {deleted_count} identities.",
     }
     return append_audit_entry(entry)
 
@@ -541,6 +548,8 @@ _GUEST_CLEANUP_BLOCKERS = {
     "non_atomic_database_layout": "Cleanup requires guest sessions and recipes to use the same database.",
     "job_candidate_discovery_failed": "Check that the jobs database is available and readable.",
     "candidate_preview_failed": "A guest session failed its safety check. Review guest data before retrying.",
+    "scope_changed": "The cleanup scope changed. Preview the current data and confirm again.",
+    "preview_required": "Preview this cleanup before confirming it.",
     "invalid_guest_expiration": "A guest session has an invalid expiration date. Correct it before retrying.",
 }
 
@@ -564,6 +573,8 @@ def delete_expired_guest_demo_sessions_for_admin(
     dry_run=True,
     authorized=False,
     approval="",
+    category="expired",
+    expected_scope=None,
     db_path=None,
     recipe_db_path=None,
     jobs_db_path=None,
@@ -584,7 +595,7 @@ def delete_expired_guest_demo_sessions_for_admin(
     try:
         if db_path is None:
             db_path = guest_session_service.guest_session_db_path()
-        if guest_session_service.guest_session_backend_mode() not in {"db_preferred", "db_only"}:
+        if not guest_cleanup_uses_database():
             if not application_data_service.application_schema_available(db_path):
                 return _guest_cleanup_blocked(
                     "guest_migration_unavailable",
@@ -598,8 +609,14 @@ def delete_expired_guest_demo_sessions_for_admin(
     except Exception:
         return _guest_cleanup_blocked("guest_storage_unavailable", dry_run=dry_run)
 
+    if category not in guest_purge_service.BATCH_APPROVALS:
+        return _guest_cleanup_blocked("preview_required", dry_run=dry_run)
+    if not dry_run and not expected_scope:
+        return _guest_cleanup_blocked("preview_required", dry_run=False)
     try:
         result = guest_purge_service.purge_expired_guest_batch(
+            category=category,
+            expected_scope=expected_scope,
             dry_run=bool(dry_run),
             authorized=bool(authorized),
             approval=approval,
@@ -634,8 +651,8 @@ def delete_expired_guest_demo_sessions_for_admin(
             "deleted_count": 0,
             "guest_session_ids": [],
             "message": (
-                f"Previewed {eligible_count} expired or orphaned guest session"
-                f"{'s' if eligible_count != 1 else ''}; no data was deleted."
+                f"Previewed cleanup for {eligible_count} guest{'s' if eligible_count != 1 else ''}. "
+                "No data was deleted."
             ),
         }
 
@@ -665,7 +682,7 @@ def delete_expired_guest_demo_sessions_for_admin(
         "deleted_count": deleted_count,
         "guest_session_ids": result.get("guest_session_ids", []),
         "audit_entry": audit_entry_for_render(audit_entry) if audit_entry else None,
-        "message": f"Deleted {deleted_count} expired guest demo session{'s' if deleted_count != 1 else ''}.",
+        "message": f"Cleanup complete. Removed data for {deleted_count} guest{'s' if deleted_count != 1 else ''}.",
     }
 
 
@@ -674,12 +691,35 @@ def guest_cleanup_status_for_admin(admin_user):
     try:
         preview = delete_expired_guest_demo_sessions_for_admin(admin_user, dry_run=True)
         if preview.get("ok"):
-            return {"eligible_count": int(preview["eligible_count"]), "blocker": None}
+            return {
+                "eligible_count": int(preview["eligible_count"]), "blocker": None,
+                "groups": preview.get("groups", {}), "review_count": preview.get("review_count", 0),
+                "retry_ids": set(preview.get("discovery", {}).get("retryable_ids", ())),
+            }
         reason = preview["errors"][0]
     except Exception:
         # Unavailable guest storage must not take down the other maintenance tools.
         reason = "Could not preview guest cleanup. Check guest storage and refresh."
     return {"eligible_count": None, "blocker": reason}
+
+
+def guest_cleanup_uses_database():
+    return guest_session_service.guest_session_backend_mode() in {"db_preferred", "db_only"}
+
+
+def guest_storage_summary():
+    """Describe storage independently from eligibility, including file-only installs."""
+    mode = guest_session_service.guest_session_backend_mode()
+    return {"db_preferred": "Database preferred", "db_only": "Database only",
+            "shadow": "File and database (shadow)"}.get(mode, "File storage (JSON)")
+
+
+def scan_guest_orphans():
+    # Inventory only. Even a positive match cannot enable file-mode deletion.
+    registry = guest_session_service.load_guest_sessions()["guest_sessions"]
+    known = {item["id"] for item in registry}
+    database = guest_session_service.guest_session_db_path()
+    return guest_purge_service.orphan_inventory(database, known)
 
 
 MAINTENANCE_ACTIONS = {
@@ -714,6 +754,9 @@ def maintenance_history(actor):
             continue
         group, label = MAINTENANCE_ACTIONS[action]
         info = audit_entry_for_render(entry)
+        if group == "guests":
+            label = {"expired": "Expired guest cleanup", "orphaned": "Orphaned guest cleanup",
+                     "retry": "Guest cleanup retry"}.get(entry.get("category"), label)
         events.append({
             "group": group, "label": label, "when": info["timestamp_label"],
             "actor": info["admin_email"] if owner else info["admin_public_email"],
@@ -721,6 +764,11 @@ def maintenance_history(actor):
             "unlinked": entry.get("unlinked_pdf_count"),
             "counts": [f"{entry[key]} {title}" for key, title in (
                 ("unlinked_pdf_count", "unlinked"), ("deleted_count", "deleted"),
-                ("failed_count", "failed"), ("skipped_count", "skipped")) if key in entry],
+                ("failed_count", "failed"), ("skipped_count", "skipped"),
+                ("processed", "processed"), ("review_count", "requiring review"),
+                ("retry_count", "to retry"), ("files_deleted", "files removed"),
+                ("local_bytes_deleted", "local bytes reclaimed"), ("jobs_deleted", "jobs removed"),
+                ("recipe_rows_deleted", "recipe rows removed"),
+                ("application_rows_deleted", "application rows removed")) if key in entry],
         })
     return events

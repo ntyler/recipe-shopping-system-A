@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import sqlite3
@@ -1698,7 +1699,7 @@ def guest_jobs_for_cleanup(guest_session_id, db_path=None):
     return [row_to_job(row) for row in rows]
 
 
-def preview_guest_jobs_cleanup(guest_session_id, db_path=None):
+def preview_guest_jobs_cleanup(guest_session_id, db_path=None, *, include_manifest=False):
     """Count guest jobs through a read-only connection without installing schema."""
     guest_session_id = str(guest_session_id or "").strip()
     resolved_path = Path(db_path) if db_path is not None else Path(JOBS_DB_PATH)
@@ -1746,10 +1747,22 @@ def preview_guest_jobs_cleanup(guest_session_id, db_path=None):
             """,
             (guest_session_id,),
         ).fetchone()
+        manifest = {}
+        if include_manifest:
+            rows = connection.execute(
+                "SELECT id, user_id, status FROM jobs WHERE guest_session_id = ? ORDER BY id",
+                (guest_session_id,),
+            ).fetchall()
+            if any(item["user_id"] for item in rows):
+                return {"ok": False, "code": "conflicting_job_owner"}
+            manifest["jobs_sha256"] = hashlib.sha256(
+                json.dumps([tuple(item) for item in rows]).encode()
+            ).hexdigest()
         return {
             "ok": True,
             "dry_run": True,
             "code": "preview_complete",
+            **manifest,
             "job_count": int(row["job_count"] or 0),
             "active_job_count": int(row["active_job_count"] or 0),
         }

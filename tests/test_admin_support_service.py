@@ -375,7 +375,7 @@ def test_admin_delete_expired_guest_demo_sessions_delegates_only_to_purge_saga(
         admin_user(),
         dry_run=False,
         authorized=True,
-        approval=support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
+        expected_scope="reviewed", approval=support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
     )
 
     assert result["ok"] is True
@@ -422,7 +422,7 @@ def test_admin_guest_cleanup_missing_schema_fails_without_legacy_deletion(
         admin_user(),
         dry_run=False,
         authorized=True,
-        approval=support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
+        expected_scope="reviewed", approval=support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
         db_path=missing_database,
         recipe_db_path=missing_database,
         jobs_db_path=tmp_path / "missing" / "jobs.sqlite3",
@@ -457,18 +457,18 @@ def test_guest_preview_failure_blocks_stale_cleanup_form(monkeypatch, tmp_path):
             session["user_id"] = "admin"
             session["admin_csrf"] = "test-token"
         page = client.get("/sections/admin-support").get_data(as_text=True)
-        assert "1 expired" in page
+        assert "Expired guests</dt><dd>1" in page
         assert "recipe tables have changed" in page
         assert "delete-expired-guest-demos" not in page
         assert "private-id" not in page
 
         response = client.post("/account/admin-support/delete-expired-guest-demos", data={
             "approval": support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
-            "csrf_token": "test-token",
+            "csrf_token": "test-token", "category": "expired",
         })
-        assert response.status_code == 302
+        assert response.status_code == 409
+        assert "Preview" in response.json["error"]
         page = client.get("/sections/admin-support").get_data(as_text=True)
-        assert "No sessions were deleted." in page
         assert "private-id" not in page
         assert not support.load_audit_entries()
 
@@ -488,7 +488,7 @@ def test_admin_cleanup_incomplete_reports_actual_outcome(monkeypatch, tmp_path):
     })
     result = support.delete_expired_guest_demo_sessions_for_admin(
         admin_user(), dry_run=False, authorized=True,
-        approval=support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
+        expected_scope="reviewed", approval=support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
     )
     assert "2 deleted, 1 available to retry, 1 needing review" in result["errors"][0]
     assert support.load_audit_entries()[0]["ok"] is False
@@ -500,6 +500,9 @@ def test_admin_cleanup_route_forwards_explicit_batch_approval(monkeypatch, tmp_p
     captured = {}
 
     def fake_admin_cleanup(user, **kwargs):
+        if kwargs.get("dry_run"):
+            return {"ok": True, "counts": {}, "eligible_count": 1, "protected_count": 2,
+                    "review_count": 0, "scope_sha256": "test-scope"}
         captured["user"] = user
         captured.update(kwargs)
         return {"ok": True, "message": "Cleanup complete."}
@@ -517,9 +520,13 @@ def test_admin_cleanup_route_forwards_explicit_batch_approval(monkeypatch, tmp_p
         assert client.post("/account/admin-support/delete-expired-guest-demos",
                            data={"approval": "PURGE ALL EXPIRED GUEST DATA"}).status_code == 403
         assert not captured
+        preview = client.post("/account/admin-support/preview-guest-cleanup",
+                              data={"category": "expired", "csrf_token": "test-token"})
+        assert preview.status_code == 200
         response = client.post(
             "/account/admin-support/delete-expired-guest-demos",
-            data={"approval": "PURGE ALL EXPIRED GUEST DATA", "csrf_token": "test-token"},
+            data={"approval": "PURGE ALL EXPIRED GUEST DATA", "csrf_token": "test-token",
+                  "category": "expired", "review": preview.json["token"]},
         )
 
     assert response.status_code == 302
@@ -618,8 +625,8 @@ def test_admin_support_route_renders_device_status_filter(monkeypatch, tmp_path)
             session["user_id"] = "admin"
 
         blocked = client.get("/sections/admin-support").get_data(as_text=True)
-        assert "1 active · 1 expired" in blocked
-        assert "eligible for cleanup" not in blocked.lower()
+        assert "Active guests</dt><dd>1" in blocked and "Expired guests</dt><dd>1" in blocked
+        assert "Eligible for cleanup</dt><dd>—" in blocked
         assert "Cleanup blocked" in blocked
         assert "guest database tables" in blocked
         assert "delete-expired-guest-demos" not in blocked
@@ -628,7 +635,9 @@ def test_admin_support_route_renders_device_status_filter(monkeypatch, tmp_path)
 
         monkeypatch.setenv(guest_session_service.GUEST_SESSION_BACKEND_ENV, "db_preferred")
         monkeypatch.setattr(support.guest_purge_service, "preview_expired_guest_purge_batch",
-                            lambda **kw: {"ok": True, "eligible_count": 1})
+                            lambda **kw: {"ok": True, "eligible_count": 1,
+                                "groups": {"expired": {"eligible_count": 1, "counts": {
+                                    "files": 1, "application_rows": 1, "recipe_rows": 2, "local_bytes": 12}}}})
         maintenance = client.get("/sections/admin-support").get_data(as_text=True)
         with client.session_transaction() as session:
             assert 'name="csrf_token" value="' + session["admin_csrf"] + '"' in maintenance
@@ -644,9 +653,9 @@ def test_admin_support_route_renders_device_status_filter(monkeypatch, tmp_path)
     assert 'data-device-status-filter' not in maintenance
     assert 'Delete Expired Guest Demos' not in html
     assert 'action="/account/admin-support/delete-expired-guest-demos"' in maintenance
-    assert "Delete Expired Guest Demos (1)" in maintenance
-    assert "Delete 1 expired guest demo session? This cannot be undone." in maintenance
-    assert "Type PURGE ALL EXPIRED GUEST DATA" in maintenance
+    assert "Delete Expired Guest Demos" in maintenance
+    assert "Preview Cleanup" in maintenance
+    assert "PURGE ALL EXPIRED GUEST DATA" in maintenance
     assert 'name="approval"' in maintenance
     assert 'value="group:guest-demo"' in html
     assert "Guest Demo accounts (2)" in html

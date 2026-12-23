@@ -22250,10 +22250,114 @@ async function refreshMaintenanceSummary(full = false) {
     }
 }
 
+function closeGuestReview(form) {
+    form.reset();
+    form.hidden = true;
+    form.elements.review.value = "";
+    form.querySelector("[type=submit]").disabled = true;
+}
+
+function reportGuestCleanup(element, message, failed = false) {
+    if (!element) return;
+    element.hidden = !message;
+    element.classList.toggle("um-danger", failed);
+    element.textContent = message;
+}
+
+async function reviewGuestCleanup(button) {
+    const area = button.closest("[data-tool=guests]");
+    const group = button.closest("[data-guest-group]");
+    const status = group.querySelector("[data-guest-feedback]");
+    const scan = button.hasAttribute("data-guest-scan");
+    const category = scan ? "scan" : group.dataset.guestGroup;
+    const csrf = button.closest("#adminSupportContent").dataset.token;
+    if (area.hasAttribute("aria-busy")) return;
+    area.setAttribute("aria-busy", "true");
+    area.querySelectorAll("form").forEach(closeGuestReview);
+    area.querySelectorAll("[data-guest-feedback],[data-guest-result]").forEach(el => reportGuestCleanup(el, ""));
+    const units = (count, noun, plural = noun + "s") => count.toLocaleString() + " " + (count === 1 ? noun : plural);
+    reportGuestCleanup(status, "Checking guest records and ownership…");
+    try {
+        const response = await fetch(area.dataset.guestPreviewUrl, {
+            method: "POST", body: new URLSearchParams({csrf_token: csrf, category}),
+        });
+        const data = await response.json();
+        if (!area.isConnected) return;
+        if (!response.ok) return reportGuestCleanup(status, data.error, true);
+        if (scan) {
+            const inventory = data.inventory;
+            const counter = area.querySelector("[data-orphan-count]");
+            if (inventory.estimate) counter.textContent = String(inventory.unmatched);
+            reportGuestCleanup(status, units(inventory.unmatched, "unmatched guest identity", "unmatched guest identities") +
+                (inventory.estimate ? " across recipes and jobs. " : " eligible for cleanup. ") +
+                units(inventory.excluded, inventory.estimate ? "unverified folder" : "item for manual review") +
+                " excluded. This scan is read-only.");
+            return;
+        }
+        const form = group.querySelector("form");
+        const c = data.counts;
+        form.querySelector("[data-guest-impact]").textContent =
+            "Permanently remove data for " + units(data.count, "guest") + " including " +
+            units(c.application_rows, "application row") + ", " + units(c.recipe_rows, "recipe row") + ", " +
+            units(c.jobs, "job") + " and " + units(c.files, "file") + " (" + c.remote_files + " in cloud storage). " +
+            "Estimated local storage reclaimed is " + units(c.local_bytes, "byte") + ".";
+        form.querySelector("[data-guest-exclusions]").textContent =
+            "Cleanup excludes registered accounts, " + units(data.protected, "unexpired guest") + ", " +
+            units(c.shared_files, "shared file") + " and " + units(data.review, "item needing review") +
+            ". This preview expires in 10 minutes.";
+        form.elements.review.value = data.token;
+        form.hidden = false;
+        reportGuestCleanup(status, "");
+        form.querySelector("h4").focus();
+    } catch {
+        reportGuestCleanup(status, "Could not preview cleanup. Refresh and check your access.", true);
+    } finally {
+        area.removeAttribute("aria-busy");
+    }
+}
+
+document.getElementById("adminSupportSection")?.addEventListener("input", event => {
+    const input = event.target.closest("[data-phrase]");
+    if (input) input.form.querySelector("[type=submit]").disabled = input.value !== input.dataset.phrase;
+});
+
+document.getElementById("adminSupportSection")?.addEventListener("submit", async event => {
+    const form = event.target.closest("[data-guest-group] form");
+    if (!form) return;
+    event.preventDefault();
+    const area = form.closest("[data-tool=guests]");
+    const submit = form.querySelector("[type=submit]");
+    if (area.hasAttribute("aria-busy") || submit.disabled || !form.elements.review.value) return;
+    if (!window.confirm(submit.textContent + "? This cannot be undone.")) return;
+    const body = new FormData(form);
+    area.setAttribute("aria-busy", "true");
+    closeGuestReview(form);
+    reportGuestCleanup(area.querySelector("[data-guest-result]"), "Cleaning up the reviewed guest data…");
+    let message = "Could not verify the result. Check the Maintenance Log before retrying.";
+    let failed = true;
+    try {
+        const response = await fetch(form.action, {method: "POST", body, headers: {Accept:"application/json"}});
+        const data = await response.json();
+        failed = !response.ok;
+        message = data.error || data.message || message;
+    } catch {
+        // A disconnected browser cannot know whether the operation completed.
+    } finally {
+        area.removeAttribute("aria-busy");
+        await refreshMaintenanceSummary(true);
+        reportGuestCleanup(document.querySelector("#adminSupportContent [data-guest-result]"), message, failed);
+    }
+});
+
 document.getElementById("adminSupportSection")?.addEventListener("click", event => {
     const button = event.target.closest("button");
     if (!button) return;
-    if (button.dataset.openTool) {
+    if (button.matches("[data-guest-preview],[data-guest-scan]")) {
+        reviewGuestCleanup(button);
+    } else if (button.hasAttribute("data-guest-cancel")) {
+        closeGuestReview(button.form);
+        button.closest("[data-guest-group]").querySelector("[data-guest-preview]").focus();
+    } else if (button.dataset.openTool) {
         const panel = button.closest("#adminSupportContent");
         showMaintenanceTool(panel, button.dataset.openTool);
         if (button.closest(".um-overview")) panel.querySelector(".um-tabs [aria-pressed=true]").focus();

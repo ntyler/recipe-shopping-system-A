@@ -1059,6 +1059,18 @@ def _validate_transaction(
     }
 
 
+def verify_guest_session_migration(preview: GuestSessionMigrationPreview, *, source_path=None, db_path=None):
+    """Recheck every migrated identity and its coverage against a frozen registry."""
+    prepared = _scan_unchanged_source(preview, guest_sessions_source_path(source_path), clock=None)
+    with application_data.existing_application_read_connection(guest_session_migration_db_path(db_path)) as connection:
+        if connection is None:
+            raise GuestSessionMigrationIntegrityError("The guest database is missing.")
+        connection.execute("BEGIN")
+        if connection.execute("SELECT COUNT(*) FROM guest_sessions").fetchone()[0] != len(prepared):
+            raise GuestSessionMigrationIntegrityError("The database session count changed.")
+        return _validate_transaction(connection, prepared, preview)
+
+
 def apply_guest_session_migration(
     preview: GuestSessionMigrationPreview,
     *,
@@ -1332,4 +1344,5 @@ __all__ = [
     "guest_session_migration_db_path",
     "guest_sessions_source_path",
     "preview_guest_session_migration",
+    "verify_guest_session_migration",
 ]

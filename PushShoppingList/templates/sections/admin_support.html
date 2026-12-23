@@ -1,7 +1,8 @@
 {% from "includes/app_shell_macros.html" import svg_icon %}
 <div id="adminSupportContent" data-token="{{ csrf_token }}">
     {% for error in errors %}<p role="alert" class="um-danger">{{ error }}</p>{% endfor %}
-    {% set expired_guest_demo_count = cleanup.eligible_count %}
+    {% set groups = cleanup.get("groups", {}) %}
+    {% set eligible = groups.values()|sum(attribute="eligible_count") if groups else cleanup.eligible_count %}
     {% set pdf = latest.get("pdf") %}
     {% set images = latest.get("images") %}
     {% set tools = [
@@ -10,7 +11,7 @@
         ("images", "Image Generation", "Last image test", "image",
          ("Passed" if images.ok else "Failed") if images else "Not tested"),
         ("guests", "Guest Sessions", "Guest cleanup" if cleanup.blocker else "Eligible for cleanup",
-         "users", "Blocked" if cleanup.blocker else expired_guest_demo_count),
+         "users", "Blocked" if cleanup.blocker else eligible),
         ("log", "Maintenance Log", "Recorded actions", "clock", history|length)
     ] %}
     <div class="um-summary">
@@ -94,41 +95,8 @@
         <div class="pdf-share-status" data-local-title-image-status aria-live="polite"></div>
     </div>
 
-    <div data-tool="guests" hidden>
-        <h4>Guest sessions</h4>
-        {% if active_guests is none %}
-        <p>Session counts are unavailable.</p>
-        {% else %}
-        <p>{{ active_guests }} active · {{ expired_guests }} expired{% if not cleanup.blocker %} · {{ expired_guest_demo_count }} eligible for cleanup{% endif %}</p>
-        {% endif %}
-        {% if cleanup.blocker %}
-        <div role="status" class="guest-cleanup-blocker">
-            <strong>Cleanup blocked</strong>
-            <p>{{ cleanup.blocker }}</p>
-        </div>
-        {% else %}
-        <p>Cleanup permanently removes eligible expired or orphaned guest data. Active demos and registered accounts are excluded.</p>
-        <form class="admin-device-status-cleanup-form"
-              method="POST"
-              action="{{ url_for('account_bp.delete_expired_guest_demos_route') }}"
-              onsubmit="return confirm('Delete {{ expired_guest_demo_count }} expired guest demo session{% if expired_guest_demo_count != 1 %}s{% endif %}? This cannot be undone.');">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <label class="admin-device-status-cleanup-approval">
-                <span>Type {{ approval_phrase }}</span>
-                <input type="text"
-                       name="approval"
-                       required
-                       autocomplete="off"
-                       spellcheck="false"
-                       {% if expired_guest_demo_count < 1 %}disabled{% endif %}>
-            </label>
-            <button type="submit"
-                    class="pdf-share-action-btn danger admin-device-status-cleanup-btn"
-                    {% if expired_guest_demo_count < 1 %}disabled{% endif %}>
-                Delete Expired Guest Demos ({{ expired_guest_demo_count }})
-            </button>
-        </form>
-        {% endif %}
+    <div data-tool="guests" hidden data-guest-preview-url="{{ url_for('account_bp.preview_guest_cleanup_route') }}">
+        {% include "sections/guest_cleanup.html" %}
     </div>
     <div data-tool="log" class="um-events" hidden>
         {% for event in history %}

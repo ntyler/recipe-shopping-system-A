@@ -169,7 +169,7 @@ const { screens } = JSON.parse(fs.readFileSync(0, "utf8"));
                 if (key === "guests") {
                     assert.equal(await support.locator(".um-summary [data-open-tool=guests] strong").innerText(), "Blocked");
                     const guestPanel = await support.locator("[data-tool=guests]").innerText();
-                    assert.match(guestPanel, /1 expired/);
+                    assert.match(guestPanel, /Expired guests\s+1/);
                     assert.match(guestPanel, /guest database tables/);
                     assert.equal(await support.locator("form[action*=delete-expired-guest-demos]").count(), 0);
                 }

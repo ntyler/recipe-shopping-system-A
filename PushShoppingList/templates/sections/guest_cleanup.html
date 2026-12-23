@@ -1,0 +1,82 @@
+{% set orphan = groups.get("orphaned", {}) %}
+{% set retry = groups.get("retry", {}) %}
+<div class="guest-heading">
+    <h4>Guest sessions</h4>
+    <span>{{ backend }} · <strong class="{{ 'um-warning' if cleanup.blocker else 'um-ok' }}">{{ "Cleanup blocked" if cleanup.blocker else "Verified" }}</strong></span>
+</div>
+{% if active_guests is none %}<p>Session counts are unavailable.</p>{% endif %}
+<dl class="guest-metrics">
+    {% for label, value in [
+        ("Active guests", active_guests), ("Expired guests", expired_guests),
+        ("Orphaned data", orphan.get("eligible_count")), ("Eligible for cleanup", eligible),
+        ("Failed or interrupted", retry.get("eligible_count"))
+    ] %}
+    <div><dt>{{ label }}</dt><dd{% if label == "Orphaned data" %} data-orphan-count{% endif %}>{{ value if value is not none else "—" }}</dd></div>
+    {% endfor %}
+</dl>
+{% if inactive_guests %}
+<p>{{ inactive_guests }} inactive or undated guest session{{ "s" if inactive_guests != 1 }} excluded until expiration is confirmed.</p>
+{% endif %}
+{% if cleanup.blocker %}
+<div role="status" class="guest-cleanup-blocker">
+    <strong>Setup required</strong>
+    <p>{{ cleanup.blocker }}</p>
+    {% if backend == "File storage (JSON)" %}<p>You can still scan for orphaned data. The estimate does not authorize deletion.</p>{% endif %}
+</div>
+{% elif cleanup.review_count %}
+<p class="guest-cleanup-blocker">{{ cleanup.review_count }} {{ "item needs" if cleanup.review_count == 1 else "items need" }} manual review. Cleanup skips anything without verified ownership and a safe way to remove it.</p>
+{% endif %}
+{% for key, title, preview, action in [
+    ("expired", "Expired guest sessions", "Preview Cleanup", "Delete Expired Guest Demos"),
+    ("orphaned", "Orphaned guest data", "Preview Orphaned Data", "Clean Up Orphaned Data"),
+    ("retry", "Failed or interrupted cleanup", "Preview Retry", "Retry Cleanup")
+] %}
+{% set group = groups.get(key) %}
+{% if key != "retry" or (group and group.eligible_count) %}
+<section class="guest-group" data-guest-group="{{ key }}">
+    <div class="guest-heading">
+        <div>
+            <h4>{{ title }}</h4>
+            {% if key == "expired" %}
+            <p>Oldest expiration {{ oldest or "—" }} · Last successful cleanup {{ last_cleanup or "—" }}</p>
+            {% elif key == "orphaned" %}
+            <p>Guest-owned records with no matching session. A folder name alone cannot establish ownership.</p>
+            {% else %}
+            <p>Resume unfinished steps from earlier cleanups. These guests are counted separately.</p>
+            {% endif %}
+        </div>
+        <div class="guest-actions">
+            {% if key == "orphaned" %}
+            <button type="button" class="pdf-share-action-btn" data-guest-scan>Scan for Orphaned Data</button>
+            {% endif %}
+            {% if group and group.eligible_count %}
+            <button type="button" class="pdf-share-action-btn" data-guest-preview>{{ preview }}</button>
+            {% endif %}
+        </div>
+    </div>
+    {% if group %}
+    {% set rows = group.counts.application_rows + group.counts.recipe_rows %}
+    <small>{{ group.eligible_count }} eligible · {{ rows }} database row{{ "s" if rows != 1 }} · {{ group.counts.files }} file{{ "s" if group.counts.files != 1 }} · {{ group.counts.local_bytes|filesizeformat }} local</small>
+    {% endif %}
+    <p data-guest-feedback role="status" hidden></p>
+    {% if group and group.eligible_count %}
+    <form hidden method="post" action="{{ url_for('account_bp.delete_expired_guest_demos_route') }}">
+        <h4 tabindex="-1">Review permanent cleanup</h4>
+        <p data-guest-impact></p>
+        <p data-guest-exclusions></p>
+        <input type="hidden" name="category" value="{{ key }}">
+        <input type="hidden" name="review">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Type <strong>{{ approvals[key] }}</strong> to confirm
+            <input name="approval" autocomplete="off" spellcheck="false" required data-phrase="{{ approvals[key] }}">
+        </label>
+        <div class="guest-actions">
+            <button type="button" class="pdf-share-action-btn" data-guest-cancel>Cancel</button>
+            <button disabled type="submit" class="pdf-share-action-btn danger">{{ action }}</button>
+        </div>
+    </form>
+    {% endif %}
+</section>
+{% endif %}
+{% endfor %}
+<p data-guest-result role="status" hidden></p>

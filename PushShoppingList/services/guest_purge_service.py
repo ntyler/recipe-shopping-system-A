@@ -35,6 +35,11 @@ from PushShoppingList.services import recipe_master_data_service
 
 GUEST_PURGE_APPROVAL_PHRASE = "PURGE EXPIRED GUEST DATA"
 GUEST_PURGE_BATCH_APPROVAL_PHRASE = "PURGE ALL EXPIRED GUEST DATA"
+BATCH_APPROVALS = {
+    "expired": GUEST_PURGE_BATCH_APPROVAL_PHRASE,
+    "orphaned": "PURGE ORPHANED GUEST DATA",
+    "retry": "RETRY INTERRUPTED GUEST CLEANUP",
+}
 GUEST_PURGE_LEASE_SECONDS = 300
 
 RUN_RUNNING = "running"
@@ -203,6 +208,14 @@ def _latest_run(connection, guest_session_id: str):
 
 
 def _workspace_for_guest(connection, guest_session_id: str):
+    # An old browser session key or a case variant can point at another
+    # guest's live workspace. Neither is evidence of an orphan.
+    if connection.execute(
+        """SELECT 1 FROM guest_sessions
+           WHERE id <> ? AND (session_id = ? COLLATE NOCASE OR id = ? COLLATE NOCASE)""",
+        (guest_session_id, guest_session_id, guest_session_id),
+    ).fetchone():
+        raise GuestPurgePhaseError("ambiguous_guest_identity")
     session_row = connection.execute(
         "SELECT * FROM guest_sessions WHERE id = ?", (guest_session_id,)
     ).fetchone()
@@ -308,6 +321,18 @@ def _artifact_rows(connection, workspace_id: str) -> list:
     ]
 
 
+def _application_digest(connection, workspace_id):
+    digest = hashlib.sha256()
+    for table in ("workspaces", "accounts", "guest_sessions", "durable_documents",
+                  "application_source_coverage", "share_links", "artifacts"):
+        key = "id" if table == "workspaces" else "workspace_id"
+        rows = connection.execute(f"SELECT * FROM {table} WHERE {key} = ?", (workspace_id,))
+        digest.update(table.encode())
+        for item in sorted(hashlib.sha256(repr(tuple(row)).encode()).digest() for row in rows):
+            digest.update(item)
+    return digest.hexdigest()
+
+
 def _eligibility(
     session_row,
     workspace_row,
@@ -399,6 +424,12 @@ def preview_guest_purge(
             application_counts = _application_counts(
                 connection, guest_session_id, workspace_id
             )
+            if application_counts["accounts"] or connection.execute(
+                "SELECT 1 FROM share_links WHERE workspace_id = ? AND created_by_account_id IS NOT NULL",
+                (workspace_id,),
+            ).fetchone():
+                raise GuestPurgePhaseError("conflicting_account_owner")
+            app_digest = _application_digest(connection, workspace_id)
             session_snapshot = dict(session_row) if session_row is not None else None
             run_snapshot = dict(latest_run) if latest_run is not None else None
     except (sqlite3.Error, GuestPurgeError) as exc:
@@ -427,20 +458,55 @@ def preview_guest_purge(
     jobs_preview = job_service.preview_guest_jobs_cleanup(
         guest_session_id,
         db_path=_resolved_jobs_path(jobs_db_path),
+        include_manifest=True,
     )
     workspace_preview = guest_file_cleanup_service.preview_guest_workspace_cleanup(
         guest_session_id,
         base_dir=guest_base_dir,
+        include_manifest=True,
     )
+    for check in (jobs_preview, workspace_preview):
+        if not check.get("ok"):
+            return {"ok": False, "applied": False, "dry_run": True, "code": check["code"]}
+    if session_snapshot and (_parse_timestamp(session_snapshot["expires_at"]) or now) > now and run_snapshot:
+        return {"ok": False, "applied": False, "dry_run": True, "code": "unexpired_retry"}
+    # On retry, database rows may already be gone. The persisted targets
+    # still describe pending artifacts and must be part of the reviewed scope.
+    pending = []
+    if run_snapshot:
+        pending = [row for row in _load_targets(app_path, run_snapshot["id"], "artifact")
+                   if row["status"] != TARGET_COMPLETED]
+    external_files = external_bytes = remote_files = shared_files = 0
+    file_targets = artifacts if not run_snapshot else [
+        {**_json_mapping(row["metadata_json"]), "exact_path": row["exact_path"],
+         "expected_sha256": row["expected_sha256"]}
+        for row in pending
+    ]
+    root = (guest_file_cleanup_service.guest_workspace_base(guest_base_dir) / guest_session_id).resolve()
+    for target in file_targets:
+        if target["storage_backend"] == "local" and target["exact_path"]:
+            path = Path(target["exact_path"])
+            if target.get("exclusive_owner") and (
+                not path.is_absolute() or path.is_symlink() or _is_reparse_point(path)
+                or (path.exists() and (not path.is_file() or _sha256_file(path) != target["expected_sha256"]))
+            ):
+                return {"ok": False, "applied": False, "dry_run": True, "code": "unverified_local_artifact"}
+            if root in path.resolve().parents:
+                if not target.get("exclusive_owner"):
+                    return {"ok": False, "applied": False, "dry_run": True, "code": "shared_workspace_file"}
+            elif target.get("exclusive_owner") and path.is_file():
+                external_files += 1
+                external_bytes += path.stat().st_size
+        elif target.get("exclusive_owner") and target["storage_backend"] == "r2":
+            remote_files += 1
+        if not target.get("exclusive_owner"):
+            shared_files += 1
     eligible, eligibility_reason = _eligibility(
         session_snapshot,
         workspace_row,
         int(recipe_preview.get("total_rows") or 0),
         len(artifacts),
-        bool(
-            int(jobs_preview.get("job_count") or 0)
-            or workspace_preview.get("exists")
-        ),
+        bool(jobs_preview.get("job_count")),
         tombstone_row,
         run_snapshot,
         now,
@@ -454,12 +520,23 @@ def preview_guest_purge(
         "active_jobs": int(jobs_preview.get("active_job_count") or 0),
         "workspace_files": int(workspace_preview.get("file_count") or 0),
         "workspace_bytes": int(workspace_preview.get("size_bytes") or 0),
+        "external_files": external_files,
+        "external_bytes": external_bytes,
+        "remote_files": remote_files,
+        "shared_files": shared_files,
     }
     manifest_material = {
         "guest_session_id": guest_session_id,
         "workspace_id": workspace_id,
         "application_counts": application_counts,
         "recipe_counts": recipe_preview.get("counts", {}),
+        "recipe_rows": recipe_preview["rows_sha256"],
+        "application_rows": app_digest,
+        "external_file_count": external_files,
+        "external_file_bytes": external_bytes,
+        "pending_artifacts": pending,
+        "roots": [str(app_path.resolve()), str(_resolved_jobs_path(jobs_db_path).resolve()), str(root)],
+        "category": eligibility_reason,
         "jobs": jobs_preview,
         "workspace": {
             key: workspace_preview.get(key)
@@ -470,6 +547,7 @@ def preview_guest_purge(
                 "file_count",
                 "directory_count",
                 "size_bytes",
+                "inventory_sha256",
             )
         },
         "artifacts": artifacts,
@@ -490,6 +568,7 @@ def preview_guest_purge(
         "recipe_database_path": str(recipe_path),
         "jobs_database_path": str(_resolved_jobs_path(jobs_db_path)),
         "manifest_sha256": manifest_sha256,
+        "app_digest": app_digest,
         "counts": counts,
         "application_counts": application_counts,
         "recipe": recipe_preview,
@@ -665,6 +744,10 @@ def _fence_guest(preview: dict, claim_token: str, at_time: datetime):
                         "An active or unexpired guest cannot be purged."
                     )
 
+            if _application_digest(connection, workspace_id) != preview["app_digest"]:
+                raise GuestPurgePhaseError("scope_changed")
+            if not guest_recipe_cleanup_service.matches_reviewed_owner(connection, preview["recipe"]):
+                raise GuestPurgePhaseError("scope_changed")
             run_id = str(run["id"]) if run is not None else uuid.uuid4().hex
             summary = _json_mapping(run["summary_json"]) if run is not None else {}
             artifacts = _artifact_rows(connection, workspace_id)
@@ -1046,7 +1129,7 @@ def _execute_database_phase(
     run = _load_run(db_path, run_id) or {}
     summary = _json_mapping(run.get("summary_json"))
     if summary.get("database_cleanup_complete"):
-        return summary.get("database_counts", {})
+        return {}  # Earlier attempts already committed these row deletions.
     if Path(db_path).resolve() != Path(recipe_db_path).resolve():
         raise GuestPurgePhaseError("non_atomic_database_layout")
 
@@ -1348,7 +1431,7 @@ def _execute_artifact_targets(
     artifact_deleters=None,
     failure_injector=None,
 ):
-    completed = 0
+    completed = files = local_bytes = 0
     for target in _load_targets(db_path, run_id, "artifact"):
         if target["status"] == TARGET_COMPLETED:
             continue
@@ -1371,11 +1454,16 @@ def _execute_artifact_targets(
                 result = {"ok": True, "metadata_only": True}
             else:
                 deleter = _artifact_deleter_for(target, artifact_deleters)
+                path = Path(target["exact_path"])
+                size = path.stat().st_size if metadata.get("storage_backend") == "local" and path.is_file() else 0
                 result = deleter(target)
                 if result is False or (
                     isinstance(result, Mapping) and not result.get("ok", False)
                 ):
                     raise GuestPurgePhaseError("artifact_delete_failed")
+                if not isinstance(result, Mapping) or not result.get("no_op"):
+                    files += 1
+                    local_bytes += size
             _run_failure_injector(
                 failure_injector,
                 "after_artifact_cleanup",
@@ -1401,7 +1489,7 @@ def _execute_artifact_targets(
             raise GuestPurgePhaseError("artifact_delete_failed") from exc
         _set_target_state(db_path, target["id"], claim_token, TARGET_COMPLETED)
         completed += 1
-    return completed
+    return completed, files, local_bytes
 
 
 def _execute_workspace_target(
@@ -1416,7 +1504,7 @@ def _execute_workspace_target(
     _renew_lease(db_path, guest_session_id, claim_token)
     targets = _load_targets(db_path, run_id, "workspace")
     if not targets or targets[0]["status"] == TARGET_COMPLETED:
-        return 0
+        return 0, 0, 0
     target = targets[0]
     _set_target_state(
         db_path,
@@ -1445,7 +1533,7 @@ def _execute_workspace_target(
         )
         raise GuestPurgePhaseError(code)
     _set_target_state(db_path, target["id"], claim_token, TARGET_COMPLETED)
-    return int(not result.get("no_op", False))
+    return int(not result.get("no_op", False)), result["file_count"], result["size_bytes"]
 
 
 def _finalize_run(
@@ -1523,6 +1611,7 @@ def purge_expired_guest(
     artifact_deleters=None,
     rq_canceller=None,
     failure_injector=None,
+    expected_manifest=None,
 ) -> dict:
     """Preview or apply an exact, retryable expired-guest purge.
 
@@ -1568,6 +1657,8 @@ def purge_expired_guest(
             "retryable": False,
             "code": "non_atomic_database_layout",
         }
+    if expected_manifest is not None and preview["manifest_sha256"] != expected_manifest:
+        return {"ok": False, "applied": False, "dry_run": False, "code": "scope_changed"}
     existing = preview.get("existing_run") or {}
     if existing.get("status") == RUN_SUCCEEDED:
         return {
@@ -1593,6 +1684,7 @@ def purge_expired_guest(
     lease_name = ""
     run_id = ""
     started = _utc_now()
+    completion_counts = {}
     try:
         run, lease_name, already_complete = _fence_guest(
             preview, claim_token, at_time
@@ -1627,6 +1719,7 @@ def purge_expired_guest(
             rq_canceller=rq_canceller,
             failure_injector=failure_injector,
         )
+        completion_counts["jobs_deleted"] = jobs_deleted
         database_counts = _execute_database_phase(
             db_path=preview["application_database_path"],
             recipe_db_path=preview["recipe_database_path"],
@@ -1636,7 +1729,9 @@ def purge_expired_guest(
             workspace_id=preview["workspace_id"],
             failure_injector=failure_injector,
         )
-        artifacts_deleted = _execute_artifact_targets(
+        completion_counts["recipe_rows_deleted"] = int(database_counts.get("recipe_rows") or 0)
+        completion_counts["application_rows_deleted"] = int(database_counts.get("application_rows_before") or 0)
+        artifacts_deleted, artifact_files, artifact_bytes = _execute_artifact_targets(
             db_path=preview["application_database_path"],
             run_id=run_id,
             claim_token=claim_token,
@@ -1644,7 +1739,10 @@ def purge_expired_guest(
             artifact_deleters=artifact_deleters,
             failure_injector=failure_injector,
         )
-        workspace_deleted = _execute_workspace_target(
+        completion_counts["artifacts_completed"] = artifacts_deleted
+        completion_counts["files_deleted"] = artifact_files
+        completion_counts["local_bytes_deleted"] = artifact_bytes
+        workspace_deleted, workspace_files, workspace_bytes = _execute_workspace_target(
             db_path=preview["application_database_path"],
             run_id=run_id,
             claim_token=claim_token,
@@ -1652,6 +1750,9 @@ def purge_expired_guest(
             guest_base_dir=guest_base_dir,
             failure_injector=failure_injector,
         )
+        completion_counts["workspace_deleted"] = workspace_deleted
+        completion_counts["files_deleted"] += workspace_files
+        completion_counts["local_bytes_deleted"] += workspace_bytes
         final_run = _finalize_run(
             preview["application_database_path"],
             run_id,
@@ -1660,15 +1761,6 @@ def purge_expired_guest(
             failure_injector=failure_injector,
         )
         duration_ms = int((_utc_now() - started).total_seconds() * 1000)
-        completion_counts = {
-            "jobs_deleted": jobs_deleted,
-            "artifacts_completed": artifacts_deleted,
-            "workspace_deleted": workspace_deleted,
-            "recipe_rows_deleted": int(database_counts.get("recipe_rows") or 0),
-            "application_rows_deleted": int(
-                database_counts.get("application_rows_before") or 0
-            ),
-        }
         maintenance_log_service.emit_maintenance_event(
             event="guest_purge",
             run_id=run_id,
@@ -1712,7 +1804,7 @@ def purge_expired_guest(
             phase="failed",
             mode="apply",
             outcome="failed",
-            counts={},
+            counts=completion_counts,
             duration_ms=int((_utc_now() - started).total_seconds() * 1000),
             workspace_id=preview.get("workspace_id", ""),
             source_sha256=preview.get("manifest_sha256", ""),
@@ -1722,7 +1814,8 @@ def purge_expired_guest(
             "ok": False,
             "dry_run": False,
             "applied": bool(run_id),
-            "retryable": True,
+            "counts": completion_counts,
+            "retryable": bool(run_id),
             "code": error_code,
             "run_id": run_id,
         }
@@ -1812,6 +1905,20 @@ def _job_guest_owner_ids(jobs_db_path) -> set:
             connection.close()
 
 
+def orphan_inventory(db_path, known, *, jobs_db_path=None, guest_base_dir=None):
+    """A pre-migration estimate only. File names alone never authorize deletion."""
+    recipe = _recipe_guest_owner_ids(db_path)
+    jobs = _job_guest_owner_ids(_resolved_jobs_path(jobs_db_path))
+    root = guest_file_cleanup_service.guest_workspace_base(guest_base_dir)
+    folders = {item.name for item in root.iterdir() if item.is_dir()} if root.is_dir() else set()
+    return {
+        "unmatched": len((recipe | jobs) - known),
+        "recipe_owners": len(recipe - known),
+        "job_owners": len(jobs - known),
+        "unverified_directories": len(folders - known - recipe - jobs),
+    }
+
+
 def discover_guest_purge_candidates(
     *,
     db_path=None,
@@ -1836,6 +1943,7 @@ def discover_guest_purge_candidates(
             ):
                 raise GuestPurgePhaseError("application_schema_unavailable")
             candidates = set()
+            protected_ids = set()
             expired_ids = set()
             retryable_ids = set()
             tombstoned_ids = set()
@@ -1848,6 +1956,8 @@ def discover_guest_purge_candidates(
                     raise GuestPurgePhaseError("invalid_guest_expiration")
                 if expiration <= now:
                     expired_ids.add(str(row["id"]))
+                else:
+                    protected_ids.add(str(row["id"]))
             retryable_ids.update(
                 str(row["guest_session_id"])
                 for row in connection.execute(
@@ -1901,6 +2011,7 @@ def discover_guest_purge_candidates(
             "code": "candidate_discovery_complete",
             "candidate_ids": sorted(candidates),
             "expired_ids": sorted(expired_ids),
+            "protected_ids": sorted(protected_ids),
             "retryable_ids": sorted(retryable_ids),
             "tombstoned_ids": sorted(tombstoned_ids),
             "orphan_workspace_ids": sorted(orphan_workspace_ids),
@@ -1922,15 +2033,28 @@ def discover_guest_purge_candidates(
         }
 
 
+def _batch_totals(items):
+    counts = {key: sum(item["counts"][key] for item in items) for key in (
+        "recipe_rows", "application_rows", "jobs", "artifact_records", "workspace_files",
+        "workspace_bytes", "external_files", "external_bytes", "remote_files", "shared_files",
+    )}
+    counts["files"] = counts["workspace_files"] + counts["external_files"] + counts["remote_files"]
+    counts["local_bytes"] = counts["workspace_bytes"] + counts["external_bytes"]
+    return counts
+
+
 def preview_expired_guest_purge_batch(
     *,
+    category="expired",
     db_path=None,
     recipe_db_path=None,
     jobs_db_path=None,
     guest_base_dir=None,
     at_time: Optional[datetime] = None,
 ) -> dict:
-    """Preview every safely discoverable expired/orphan guest purge."""
+    """Inventory all identities but authorize just one disjoint group."""
+    if category not in BATCH_APPROVALS:
+        raise ValueError("Unknown guest cleanup category.")
 
     discovery = discover_guest_purge_candidates(
         db_path=db_path,
@@ -1947,6 +2071,10 @@ def preview_expired_guest_purge_batch(
             "discovery": discovery,
         }
     previews = []
+    # A directory alone cannot prove guest ownership.
+    root = guest_file_cleanup_service.guest_workspace_base(guest_base_dir)
+    known = set(discovery["candidate_ids"]) | set(discovery["protected_ids"])
+    review = {entry.name for entry in root.iterdir() if entry.name not in known} if root.is_dir() else set()
     for guest_session_id in discovery["candidate_ids"]:
         item = preview_guest_purge(
             guest_session_id,
@@ -1957,6 +2085,13 @@ def preview_expired_guest_purge_batch(
             at_time=at_time,
         )
         if not item.get("ok"):
+            if item.get("code") in {
+                "unsafe_workspace", "shared_workspace_file", "conflicting_account_owner", "ambiguous_guest_identity",
+                "conflicting_job_owner", "unexpired_retry", "recipe_cross_owner_reference", "unverified_local_artifact",
+                "guest_not_eligible", "invalid_guest_session_id",
+            }:
+                review.add(guest_session_id)
+                continue
             return {
                 "ok": False,
                 "dry_run": True,
@@ -1967,32 +2102,33 @@ def preview_expired_guest_purge_batch(
                 "discovery": discovery,
             }
         previews.append(item)
-    eligible = [item for item in previews if item.get("eligible")]
+    groups = {key: [] for key in BATCH_APPROVALS}
+    for item in previews:
+        reason = item["eligibility_reason"]
+        if reason == "retry_tombstone":
+            reason = "retry"
+        if item["eligible"] and reason in groups:
+            groups[reason].append(item)
+    eligible = groups[category]
+    scope = [(item["guest_session_id"], item["manifest_sha256"]) for item in eligible]
+    totals = {key: {"eligible_count": len(items), "counts": _batch_totals(items)}
+              for key, items in groups.items()}
     return {
         "ok": True,
         "dry_run": True,
         "applied": False,
         "code": "batch_preview_complete",
+        "category": category,
+        "groups": totals,
+        "review_count": len(review),
+        "protected_count": len(discovery["protected_ids"]),
+        "scope_sha256": hashlib.sha256(_canonical_json([category, scope]).encode()).hexdigest(),
         "candidate_count": len(previews),
         "eligible_count": len(eligible),
         "candidate_ids": [item["guest_session_id"] for item in previews],
         "eligible_ids": [item["guest_session_id"] for item in eligible],
-        "skipped_ids": [
-            item["guest_session_id"] for item in previews if not item.get("eligible")
-        ],
-        "counts": {
-            "recipe_rows": sum(int(item["counts"].get("recipe_rows") or 0) for item in eligible),
-            "application_rows": sum(
-                int(item["counts"].get("application_rows") or 0) for item in eligible
-            ),
-            "jobs": sum(int(item["counts"].get("jobs") or 0) for item in eligible),
-            "artifact_records": sum(
-                int(item["counts"].get("artifact_records") or 0) for item in eligible
-            ),
-            "workspace_files": sum(
-                int(item["counts"].get("workspace_files") or 0) for item in eligible
-            ),
-        },
+        "skipped_ids": [item["guest_session_id"] for item in previews if not item["eligible"]],
+        "counts": totals[category]["counts"],
         "previews": previews,
         "discovery": discovery,
     }
@@ -2000,6 +2136,8 @@ def preview_expired_guest_purge_batch(
 
 def purge_expired_guest_batch(
     *,
+    category="expired",
+    expected_scope=None,
     dry_run: bool = True,
     authorized: bool = False,
     approval: str = "",
@@ -2015,6 +2153,7 @@ def purge_expired_guest_batch(
     """Preview or apply all eligible guest purges, aggregating failures."""
 
     preview = preview_expired_guest_purge_batch(
+        category=category,
         db_path=db_path,
         recipe_db_path=recipe_db_path,
         jobs_db_path=jobs_db_path,
@@ -2023,12 +2162,17 @@ def purge_expired_guest_batch(
     )
     if dry_run or not preview.get("ok"):
         return preview if dry_run else {**preview, "dry_run": False}
-    if not authorized or approval != GUEST_PURGE_BATCH_APPROVAL_PHRASE:
+    if not authorized or approval != BATCH_APPROVALS[category]:
         raise GuestPurgeApprovalError(
             "Batch guest purge requires explicit authorization and the exact approval phrase."
         )
 
+    if expected_scope is not None and preview["scope_sha256"] != expected_scope:
+        return {"ok": False, "applied": False, "dry_run": False, "code": "scope_changed"}
+
+    reviewed = {item["guest_session_id"]: item for item in preview["previews"]}
     succeeded = []
+    deleted_counts = {}
     already_complete = []
     retryable_failures = []
     terminal_failures = []
@@ -2038,6 +2182,7 @@ def purge_expired_guest_batch(
             dry_run=False,
             authorized=True,
             approval=GUEST_PURGE_APPROVAL_PHRASE,
+            expected_manifest=reviewed[guest_session_id]["manifest_sha256"],
             db_path=db_path,
             recipe_db_path=recipe_db_path,
             jobs_db_path=jobs_db_path,
@@ -2052,6 +2197,9 @@ def purge_expired_guest_batch(
             "code": str(result.get("code") or "guest_purge_failed"),
             "run_id": str(result.get("run_id") or ""),
         }
+        if result.get("applied"):
+            for key, count in result.get("counts", {}).items():
+                deleted_counts[key] = deleted_counts.get(key, 0) + count
         if result.get("ok"):
             if result.get("no_op"):
                 already_complete.append(item)
@@ -2061,6 +2209,8 @@ def purge_expired_guest_batch(
             retryable_failures.append(item)
         else:
             terminal_failures.append(item)
+        if item["code"] in {"scope_changed", "purge_already_claimed"}:
+            break
     failures = retryable_failures + terminal_failures
     return {
         "ok": not failures,
@@ -2068,6 +2218,11 @@ def purge_expired_guest_batch(
         "applied": True,
         "no_op": not succeeded and not failures,
         "code": "batch_purge_complete" if not failures else "batch_purge_incomplete",
+        "category": category,
+        "deleted_counts": deleted_counts,
+        "processed_count": len(succeeded) + len(already_complete) + len(failures),
+        "protected_count": preview["protected_count"],
+        "review_count": preview["review_count"],
         "candidate_count": preview["candidate_count"],
         "eligible_count": preview["eligible_count"],
         "deleted_count": len(succeeded),
@@ -2081,6 +2236,8 @@ def purge_expired_guest_batch(
 
 
 __all__ = [
+    "BATCH_APPROVALS",
+    "orphan_inventory",
     "GUEST_PURGE_BATCH_APPROVAL_PHRASE",
     "GUEST_PURGE_APPROVAL_PHRASE",
     "GuestPurgeApprovalError",

@@ -249,7 +249,8 @@ from PushShoppingList.services.user_account_service import load_users
 from PushShoppingList.services.user_account_service import public_two_factor_recovery_user
 from PushShoppingList.services.user_account_service import user_display_name
 from PushShoppingList.services import admin_support_service as admin_support
-from PushShoppingList.services.device_status_service import guest_session_lookup, guest_expiry_context
+from PushShoppingList.services import device_status_service as device_status
+from PushShoppingList.services.guest_session_service import guest_session_is_valid
 from PushShoppingList.services.user_management_service import csrf_token as admin_csrf_token
 from PushShoppingList.services.admin_support_service import support_access_notices_for_user
 from PushShoppingList.services.device_status_service import device_status_summary
@@ -6994,18 +6995,31 @@ def admin_support_section():
     history = admin_support.maintenance_history(actor)
     latest = {item["group"]: item for item in reversed(history)}
     cleanup = admin_support.guest_cleanup_status_for_admin(actor)
+    oldest = None
+    inactive = 0
+    backend = "Unavailable"
     try:
-        guests = [guest_expiry_context(row) for row in guest_session_lookup().values()]
-        active = sum(not row["guest_session_expired"] for row in guests)
-        expired = len(guests) - active
+        backend = admin_support.guest_storage_summary()
+        retrying = cleanup.pop("retry_ids", set())
+        guests = [row for key, row in device_status.guest_session_lookup().items() if key not in retrying]
+        now = device_status.current_utc()
+        active = sum(guest_session_is_valid(row, at_time=now) for row in guests)
+        dates = (device_status.parse_status_datetime(row.get("expires_at")) for row in guests)
+        expired_dates = [date for date in dates if date is not None and date <= now]
+        expired = len(expired_dates)
+        inactive = len(guests) - active - expired
+        if expired_dates:
+            oldest = admin_support.display_datetime(min(expired_dates).isoformat())
     except GuestSessionStorageError:
         active = expired = None
         if not cleanup["blocker"]:
             cleanup = {"eligible_count": None, "blocker": "Check guest storage and refresh to verify session counts."}
     return render_template(
         "sections/admin_support.html", history=history, latest=latest,
-        active_guests=active, expired_guests=expired, cleanup=cleanup,
-        approval_phrase=admin_support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
+        active_guests=active, expired_guests=expired, inactive_guests=inactive, cleanup=cleanup,
+        backend=backend, oldest=oldest,
+        last_cleanup=next((e["when"] for e in history if e["group"] == "guests" and e["ok"]), None),
+        approvals=admin_support.guest_purge_service.BATCH_APPROVALS,
         csrf_token=admin_csrf_token(), errors=session.pop("admin_support_errors", []),
     ), {"Cache-Control": "private, no-store"}
 

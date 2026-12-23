@@ -4,6 +4,8 @@ import secrets
 from datetime import datetime
 from datetime import timedelta
 
+from itsdangerous import BadData, URLSafeTimedSerializer
+
 from flask import Blueprint
 from flask import current_app
 from flask import flash
@@ -34,6 +36,7 @@ from PushShoppingList.services.sms_service import password_reset_sms_configured
 from PushShoppingList.services.sms_service import send_password_reset_sms
 from PushShoppingList.services.sms_service import send_phone_verification_sms
 from PushShoppingList.services.admin_support_service import open_admin_support_record
+from PushShoppingList.services import admin_support_service as support
 from PushShoppingList.services.admin_support_service import active_admin
 from PushShoppingList.services import user_management_service as management
 from PushShoppingList.services import interface_preferences_service as preferences
@@ -812,6 +815,48 @@ def update_admin_access_route():
     return redirect(url_for("main_bp.index", _anchor="settingsUserManagementPanel"))
 
 
+def _guest_review_signer(actor, category):
+    # Bind the redacted scope to this administrator, session and category.
+    salt = f"guest-review-v1/{actor['user_id']}/{management.csrf_token()}/{category}"
+    return URLSafeTimedSerializer(current_app.secret_key, salt=salt)
+
+
+@account_bp.post("/account/admin-support/preview-guest-cleanup")
+def preview_guest_cleanup_route():
+    actor = current_public_user()
+    if not active_admin(actor) or not management.valid_token(request.form.get("csrf_token")):
+        return management_response(403, error="Refresh System Maintenance and check your access.")
+    category = request.form.get("category", "")
+    try:
+        if category == "scan":
+            if not support.guest_cleanup_uses_database():
+                scan = support.scan_guest_orphans()
+                return management_response(inventory={
+                    "estimate": True, "unmatched": scan["unmatched"], "excluded": scan["unverified_directories"],
+                })
+            result = delete_expired_guest_demo_sessions_for_admin(actor, dry_run=True, category="orphaned")
+            if not result.get("ok"):
+                return management_response(409, error=result["errors"][0])
+            return management_response(inventory={
+                "estimate": False, "unmatched": result["eligible_count"], "excluded": result["review_count"],
+            })
+        if category not in support.guest_purge_service.BATCH_APPROVALS:
+            return management_response(400, error="Select a cleanup category.")
+        result = delete_expired_guest_demo_sessions_for_admin(actor, dry_run=True, category=category)
+        if not result.get("ok"):
+            return management_response(409, error=result["errors"][0])
+        count = result["eligible_count"]
+        if not count:
+            return management_response(409, error="There is no eligible data in this group. Refresh the page.")
+        return management_response(
+            count=count, counts=result["counts"], protected=result["protected_count"],
+            review=result["review_count"],
+            token=_guest_review_signer(actor, category).dumps(result["scope_sha256"]),
+        )
+    except Exception:
+        return management_response(503, error="Could not verify guest storage. Refresh and try again.")
+
+
 @account_bp.route("/account/admin-support/delete-expired-guest-demos", methods=["POST"])
 def delete_expired_guest_demos_route():
     admin_user = current_public_user()
@@ -824,12 +869,28 @@ def delete_expired_guest_demos_route():
     if not management.valid_token(request.form.get("csrf_token")):
         return management_response(403, error="Refresh System Maintenance before trying again.")
 
-    result = delete_expired_guest_demo_sessions_for_admin(
-        admin_user,
-        dry_run=False,
-        authorized=True,
-        approval=request.form.get("approval", ""),
-    )
+    category = request.form.get("category", "")
+    if category not in support.guest_purge_service.BATCH_APPROVALS:
+        return management_response(400, error="Select a cleanup category.")
+    try:
+        scope = _guest_review_signer(admin_user, category).loads(request.form.get("review", ""), max_age=600)
+    except BadData:
+        return management_response(409, error="This review is missing or expired. Preview the cleanup again.")
+    if request.form.get("approval") != support.guest_purge_service.BATCH_APPROVALS[category]:
+        return management_response(400, error="Type the exact confirmation phrase shown in the preview.")
+
+    try:
+        result = delete_expired_guest_demo_sessions_for_admin(
+            admin_user, dry_run=False, authorized=True, category=category,
+            expected_scope=scope, approval=request.form["approval"],
+        )
+    except Exception:
+        return management_response(503, error="Could not confirm the outcome. Refresh and check the Maintenance Log.")
+
+    if request.accept_mimetypes.best == "application/json":
+        if not result.get("ok"):
+            return management_response(409, error=result["errors"][0])
+        return management_response(message=result["message"])
 
     if result.get("ok"):
         session.pop("admin_support_errors", None)

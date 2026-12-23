@@ -933,7 +933,8 @@ def test_admin_cleanup_requires_authoritative_storage_and_rechecks_coverage(
 
     _mark_guest_registry_covered(db)
     before = _file_sha256(db)
-    assert support.guest_cleanup_status_for_admin(actor) == {"eligible_count": 1, "blocker": None}
+    assert support.guest_cleanup_status_for_admin(actor)["eligible_count"] == 1
+    scope = support.delete_expired_guest_demo_sessions_for_admin(actor)["scope_sha256"]
     for mode in ("json", "legacy", "shadow"):
         monkeypatch.setenv(guests.GUEST_SESSION_BACKEND_ENV, mode)
         assert support.guest_cleanup_status_for_admin(actor)["eligible_count"] is None
@@ -944,18 +945,18 @@ def test_admin_cleanup_requires_authoritative_storage_and_rechecks_coverage(
         assert blocked["code"] == "guest_storage_file"
 
     monkeypatch.setenv(guests.GUEST_SESSION_BACKEND_ENV, "db_only")
-    unapproved = support.delete_expired_guest_demo_sessions_for_admin(actor, dry_run=False, authorized=True)
+    unapproved = support.delete_expired_guest_demo_sessions_for_admin(actor, dry_run=False, authorized=True, expected_scope=scope)
     assert unapproved["code"] == "approval_required"
     assert _file_sha256(db) == before
     assert not support.load_audit_entries()
 
     approved = support.delete_expired_guest_demo_sessions_for_admin(
-        actor, dry_run=False, authorized=True, approval=purge.GUEST_PURGE_BATCH_APPROVAL_PHRASE
+        actor, dry_run=False, authorized=True, expected_scope=scope, approval=purge.GUEST_PURGE_BATCH_APPROVAL_PHRASE
     )
     assert approved["ok"] and approved["guest_session_ids"] == [TARGET_GUEST]
     assert not purge_environment["target_workspace"].exists()
     assert purge_environment["other_workspace"].exists()
-    assert support.guest_cleanup_status_for_admin(actor) == {"eligible_count": 0, "blocker": None}
+    assert support.guest_cleanup_status_for_admin(actor)["eligible_count"] == 0
     assert len(support.load_audit_entries()) == 1
 
 
@@ -1029,6 +1030,23 @@ def test_batch_requires_completed_guest_migration_without_deleting_legacy_data(
     assert environment["target_artifact"].exists()
 
 
+def test_changed_external_artifact_requires_review_before_any_deletion(purge_environment):
+    env = purge_environment
+    _mark_guest_registry_covered(env["app_db"])
+    opts = dict(db_path=env["app_db"], jobs_db_path=env["jobs_db"], guest_base_dir=env["guest_root"],
+                at_time=datetime(2026, 8, 14, tzinfo=timezone.utc))
+    review = purge.purge_expired_guest_batch(**opts)
+    env["target_artifact"].write_bytes(b"edited pdf")
+    current = purge.purge_expired_guest_batch(**opts)
+    assert current["review_count"] == 1 and not current["eligible_ids"]
+    result = purge.purge_expired_guest_batch(**opts, dry_run=False, authorized=True,
+                                             approval=purge.BATCH_APPROVALS["expired"],
+                                             expected_scope=review["scope_sha256"])
+    assert result["code"] == "scope_changed"
+    assert env["target_workspace"].exists() and env["target_artifact"].exists()
+    assert job_service.get_job("target-job")
+
+
 def test_batch_aggregates_retryable_failure_and_next_run_resumes(
     purge_environment,
 ):
@@ -1054,6 +1072,8 @@ def test_batch_aggregates_retryable_failure_and_next_run_resumes(
 
     assert first["ok"] is False
     assert first["code"] == "batch_purge_incomplete"
+    assert first["deleted_counts"]["recipe_rows_deleted"] > 0
+    assert first["deleted_counts"]["jobs_deleted"] == 1
     assert first["deleted_count"] == 0
     assert first["retryable_failures"] == [{
         "guest_session_id": TARGET_GUEST,
@@ -1064,9 +1084,10 @@ def test_batch_aggregates_retryable_failure_and_next_run_resumes(
     assert environment["target_artifact"].exists()
 
     second = purge.purge_expired_guest_batch(
+        category="retry",
         dry_run=False,
         authorized=True,
-        approval=purge.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
+        approval=purge.BATCH_APPROVALS["retry"],
         db_path=environment["app_db"],
         jobs_db_path=environment["jobs_db"],
         guest_base_dir=environment["guest_root"],
@@ -1075,6 +1096,8 @@ def test_batch_aggregates_retryable_failure_and_next_run_resumes(
 
     assert second["ok"] is True
     assert second["deleted_count"] == 1
+    assert second["deleted_counts"]["recipe_rows_deleted"] == 0
+    assert second["deleted_counts"]["jobs_deleted"] == 0
     assert second["guest_session_ids"] == [TARGET_GUEST]
     assert not environment["target_artifact"].exists()
 

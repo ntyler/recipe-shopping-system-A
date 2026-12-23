@@ -9,6 +9,7 @@ Ownership in the existing recipe-master schema is represented by the exact
 trimmed, normalized, or interpreted as paths here.
 """
 
+import hashlib
 import sqlite3
 from pathlib import Path
 
@@ -439,6 +440,29 @@ def _owner_counts(connection, owner_scope, schema_details):
     return counts
 
 
+def owner_row_digest(connection, owner_scope, counts):
+    """Bind approval to the guest-owned rows even when counts stay the same."""
+    digest = hashlib.sha256()
+    for table, count in sorted(counts.items()):
+        if count:
+            rows = connection.execute(
+                f"SELECT * FROM {_quote_identifier(table)} WHERE {_ownership_where(table)}", (owner_scope,)
+            )
+            digest.update(table.encode())
+            for item in sorted(hashlib.sha256(repr(tuple(row)).encode()).digest() for row in rows):
+                digest.update(item)
+    return digest.hexdigest()
+
+
+def matches_reviewed_owner(connection, preview):
+    """Revalidate the reviewed recipe scope inside the guest write transaction."""
+    owner = preview["owner_scope"]
+    schema = validate_guest_recipe_cleanup_manifest(connection)
+    validate_guest_recipe_owner_isolation(connection, owner, schema)
+    counts = _owner_counts(connection, owner, schema)
+    return counts == preview["counts"] and owner_row_digest(connection, owner, counts) == preview["rows_sha256"]
+
+
 def _base_result(action, guest_session_id, owner_scope, db_path):
     return {
         "ok": False,
@@ -493,6 +517,7 @@ def preview_guest_recipe_cleanup(guest_session_id, *, db_path=None):
             "ok": True,
             "code": "preview_complete",
             "schema": schema,
+            "rows_sha256": owner_row_digest(connection, owner_scope, counts),
             "counts": counts,
             "total_rows": sum(counts.values()),
         })

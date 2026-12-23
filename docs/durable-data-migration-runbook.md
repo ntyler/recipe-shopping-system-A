@@ -189,6 +189,9 @@ Validate the apply result and database counts:
 
 ### 3. Guest sessions and expiration
 
+See the [guest storage rollout guide](guest-storage-rollout.md) for the
+guest-only preview, backup, verification, cutover and recovery procedure.
+
 Supply the guest migration's backup callback so it creates and re-verifies a
 byte-identical registry backup. The source is rechecked after the write lock is
 held. Existing session IDs, guest IDs, `created_at`, `used_at`, `expires_at`,
