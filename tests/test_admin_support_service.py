@@ -24,6 +24,8 @@ def configure_admin_support(monkeypatch, tmp_path):
         "GUEST_SESSIONS_FILE",
         tmp_path / "guest_sessions.json",
     )
+    monkeypatch.setenv(guest_session_service.GUEST_SESSION_BACKEND_ENV, "json")
+    monkeypatch.setattr(guest_session_service, "GUEST_SESSION_DB_PATH", tmp_path / "application.sqlite3")
     monkeypatch.setattr(guest_session_service, "GUEST_DATA_DIR", tmp_path / "guest_data")
     monkeypatch.setattr(job_service, "JOBS_DB_PATH", tmp_path / "jobs.sqlite3")
     monkeypatch.setattr(support, "USER_DATA_DIR", tmp_path / "user_data")
@@ -351,6 +353,8 @@ def test_admin_delete_expired_guest_demo_sessions_delegates_only_to_purge_saga(
 
     captured = {}
 
+    monkeypatch.setenv(guest_session_service.GUEST_SESSION_BACKEND_ENV, "db_preferred")
+
     def batch_purge(**kwargs):
         captured.update(kwargs)
         return {
@@ -377,6 +381,7 @@ def test_admin_delete_expired_guest_demo_sessions_delegates_only_to_purge_saga(
     assert result["ok"] is True
     assert result["deleted_count"] == 1
     assert result["guest_session_ids"] == ["expired-guest"]
+    assert captured["db_path"] == guest_session_service.GUEST_SESSION_DB_PATH
     assert captured["dry_run"] is False
     assert captured["authorized"] is True
     assert captured["approval"] == support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE
@@ -427,9 +432,66 @@ def test_admin_guest_cleanup_missing_schema_fails_without_legacy_deletion(
     assert result["ok"] is False
     assert result["applied"] is False
     assert result["code"] == "guest_migration_unavailable"
+    assert "guest database tables" in result["errors"][0]
+    assert "No sessions were deleted" in result["errors"][0]
+    assert not missing_database.exists()
     assert expired_file.read_text(encoding="utf-8") == "must survive"
     assert guest_session_service.load_guest_sessions()["guest_sessions"][0]["id"] == "expired-guest"
     assert not missing_database.exists()
+
+
+def test_guest_preview_failure_blocks_stale_cleanup_form(monkeypatch, tmp_path):
+    configure_admin_support(monkeypatch, tmp_path)
+    accounts.save_users({"users": [admin_user()]})
+    guest_session_service.save_guest_sessions({"guest_sessions": [
+        {"id": "private-id", "expires_at": "2020-01-01T00:00:00Z", "is_active": False}
+    ]})
+    monkeypatch.setenv(guest_session_service.GUEST_SESSION_BACKEND_ENV, "db_preferred")
+    failed = {
+        "ok": False, "applied": False, "code": "candidate_preview_failed",
+        "candidate_code": "recipe_manifest_drift", "failed_guest_session_id": "private-id",
+    }
+    monkeypatch.setattr(support.guest_purge_service, "preview_expired_guest_purge_batch", lambda **kw: failed)
+    with create_app().test_client() as client:
+        with client.session_transaction() as session:
+            session["user_id"] = "admin"
+            session["admin_csrf"] = "test-token"
+        page = client.get("/sections/admin-support").get_data(as_text=True)
+        assert "1 expired" in page
+        assert "recipe tables have changed" in page
+        assert "delete-expired-guest-demos" not in page
+        assert "private-id" not in page
+
+        response = client.post("/account/admin-support/delete-expired-guest-demos", data={
+            "approval": support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
+            "csrf_token": "test-token",
+        })
+        assert response.status_code == 302
+        page = client.get("/sections/admin-support").get_data(as_text=True)
+        assert "No sessions were deleted." in page
+        assert "private-id" not in page
+        assert not support.load_audit_entries()
+
+        guest_session_service.GUEST_SESSIONS_FILE.write_text("{", encoding="utf-8")
+        page = client.get("/sections/admin-support").get_data(as_text=True)
+        assert "Session counts are unavailable" in page
+        assert "PDF Maintenance" in page
+        assert "delete-expired-guest-demos" not in page
+
+
+def test_admin_cleanup_incomplete_reports_actual_outcome(monkeypatch, tmp_path):
+    configure_admin_support(monkeypatch, tmp_path)
+    monkeypatch.setenv(guest_session_service.GUEST_SESSION_BACKEND_ENV, "db_only")
+    monkeypatch.setattr(support.guest_purge_service, "purge_expired_guest_batch", lambda **kw: {
+        "ok": False, "applied": True, "deleted_count": 2,
+        "retryable_failures": [{}], "terminal_failures": [{}],
+    })
+    result = support.delete_expired_guest_demo_sessions_for_admin(
+        admin_user(), dry_run=False, authorized=True,
+        approval=support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
+    )
+    assert "2 deleted, 1 available to retry, 1 needing review" in result["errors"][0]
+    assert support.load_audit_entries()[0]["ok"] is False
 
 
 def test_admin_cleanup_route_forwards_explicit_batch_approval(monkeypatch, tmp_path):
@@ -555,7 +617,21 @@ def test_admin_support_route_renders_device_status_filter(monkeypatch, tmp_path)
         with client.session_transaction() as session:
             session["user_id"] = "admin"
 
+        blocked = client.get("/sections/admin-support").get_data(as_text=True)
+        assert "1 active · 1 expired" in blocked
+        assert "eligible for cleanup" not in blocked.lower()
+        assert "Cleanup blocked" in blocked
+        assert "guest database tables" in blocked
+        assert "delete-expired-guest-demos" not in blocked
+        assert not guest_session_service.GUEST_SESSION_DB_PATH.exists()
+        assert not support.load_audit_entries()
+
+        monkeypatch.setenv(guest_session_service.GUEST_SESSION_BACKEND_ENV, "db_preferred")
+        monkeypatch.setattr(support.guest_purge_service, "preview_expired_guest_purge_batch",
+                            lambda **kw: {"ok": True, "eligible_count": 1})
         maintenance = client.get("/sections/admin-support").get_data(as_text=True)
+        with client.session_transaction() as session:
+            assert 'name="csrf_token" value="' + session["admin_csrf"] + '"' in maintenance
         page = client.get("/sections/user-devices")
         html = page.data.decode("utf-8")
 

@@ -166,6 +166,13 @@ const { screens } = JSON.parse(fs.readFileSync(0, "utf8"));
                 await support.locator(".um-tabs [data-open-tool=" + key + "]").click();
                 await support.locator("[data-tool=" + key + "]").waitFor();
                 assert.ok(await support.evaluate(el => el.scrollWidth <= el.clientWidth+1), key + " width " + width);
+                if (key === "guests") {
+                    assert.equal(await support.locator(".um-summary [data-open-tool=guests] strong").innerText(), "Blocked");
+                    const guestPanel = await support.locator("[data-tool=guests]").innerText();
+                    assert.match(guestPanel, /1 expired/);
+                    assert.match(guestPanel, /guest database tables/);
+                    assert.equal(await support.locator("form[action*=delete-expired-guest-demos]").count(), 0);
+                }
                 if (width === 390 || width === 1440) await shot(key + "-" + width);
             }
         }

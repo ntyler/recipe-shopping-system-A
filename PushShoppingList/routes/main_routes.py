@@ -51,7 +51,7 @@ from PushShoppingList.services.food_rules_service import load_food_rules
 from PushShoppingList.services.food_rules_service import shopping_item_food_rule_status
 from PushShoppingList.services.food_rules_service import shopping_rules
 from PushShoppingList.services.feedback_service import feedback_dashboard_for_user
-from PushShoppingList.services.guest_session_service import is_guest_session
+from PushShoppingList.services.guest_session_service import GuestSessionStorageError, is_guest_session
 from PushShoppingList.services.cookbook_service import cookbook_view
 from PushShoppingList.services.cookbook_service import apply_menu_store_metadata_to_recipe
 from PushShoppingList.services.cookbook_service import merged_cookbook_menu_section_choices
@@ -6993,12 +6993,18 @@ def admin_support_section():
         return "", 204
     history = admin_support.maintenance_history(actor)
     latest = {item["group"]: item for item in reversed(history)}
-    guests = [guest_expiry_context(row) for row in guest_session_lookup().values()]
-    active = sum(not row["guest_session_expired"] for row in guests)
+    cleanup = admin_support.guest_cleanup_status_for_admin(actor)
+    try:
+        guests = [guest_expiry_context(row) for row in guest_session_lookup().values()]
+        active = sum(not row["guest_session_expired"] for row in guests)
+        expired = len(guests) - active
+    except GuestSessionStorageError:
+        active = expired = None
+        if not cleanup["blocker"]:
+            cleanup = {"eligible_count": None, "blocker": "Check guest storage and refresh to verify session counts."}
     return render_template(
         "sections/admin_support.html", history=history, latest=latest,
-        active_guests=active, expired_guests=len(guests) - active,
-        expired_guest_demo_count=admin_support.expired_guest_purge_candidate_count_for_admin(),
+        active_guests=active, expired_guests=expired, cleanup=cleanup,
         approval_phrase=admin_support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
         csrf_token=admin_csrf_token(), errors=session.pop("admin_support_errors", []),
     ), {"Cache-Control": "private, no-store"}

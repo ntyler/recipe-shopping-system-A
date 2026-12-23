@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PushShoppingList.services.email_service import send_admin_support_access_email
-from PushShoppingList.services.guest_session_service import expired_guest_session_count
+from PushShoppingList.services import application_data_service
 from PushShoppingList.services import guest_session_service
 from PushShoppingList.services import user_account_service as accounts
 from PushShoppingList.services import guest_purge_service
@@ -525,6 +525,39 @@ def _change_grant(admin_user, target_user_id, enabled, reason):
     }
 
 
+_GUEST_CLEANUP_BLOCKERS = {
+    "guest_migration_unavailable": (
+        "The guest database tables or migration records are unavailable. "
+        "Check the application database setup and verify the guest session migration."
+    ),
+    "guest_migration_incomplete": (
+        "The database does not cover all guest sessions. Complete and verify the guest session migration."
+    ),
+    "guest_storage_file": (
+        "Guest sessions still use file storage. Verify the migration and switch guest storage to the database."
+    ),
+    "application_schema_unavailable": "Check that the application database tables are installed and up to date.",
+    "recipe_manifest_drift": "The recipe tables have changed. Review the recipe cleanup rules before retrying.",
+    "non_atomic_database_layout": "Cleanup requires guest sessions and recipes to use the same database.",
+    "job_candidate_discovery_failed": "Check that the jobs database is available and readable.",
+    "candidate_preview_failed": "A guest session failed its safety check. Review guest data before retrying.",
+    "invalid_guest_expiration": "A guest session has an invalid expiration date. Correct it before retrying.",
+}
+
+
+def _guest_cleanup_blocked(code, *, dry_run, reason=None):
+    reason = reason or _GUEST_CLEANUP_BLOCKERS.get(
+        code, "Could not verify which guest data can be removed. Check guest storage and refresh."
+    )
+    return {
+        "ok": False,
+        "dry_run": dry_run,
+        "applied": False,
+        "code": code,
+        "errors": [reason if dry_run else f"{reason} No sessions were deleted."],
+    }
+
+
 def delete_expired_guest_demo_sessions_for_admin(
     admin_user,
     *,
@@ -545,6 +578,25 @@ def delete_expired_guest_demo_sessions_for_admin(
             "ok": False,
             "errors": ["Admin access is required."],
         }
+
+    # A covered database can still be a shadow copy. Never purge it while
+    # new sessions are being written to the file registry.
+    try:
+        if db_path is None:
+            db_path = guest_session_service.guest_session_db_path()
+        if guest_session_service.guest_session_backend_mode() not in {"db_preferred", "db_only"}:
+            if not application_data_service.application_schema_available(db_path):
+                return _guest_cleanup_blocked(
+                    "guest_migration_unavailable",
+                    dry_run=dry_run,
+                    reason=(
+                        "Guest sessions are stored in a file. To enable cleanup, set up the guest database tables, "
+                        "migrate and verify the sessions, then switch to database storage."
+                    ),
+                )
+            return _guest_cleanup_blocked("guest_storage_file", dry_run=dry_run)
+    except Exception:
+        return _guest_cleanup_blocked("guest_storage_unavailable", dry_run=dry_run)
 
     try:
         result = guest_purge_service.purge_expired_guest_batch(
@@ -569,14 +621,13 @@ def delete_expired_guest_demo_sessions_for_admin(
             "errors": ["Type the exact guest purge approval phrase."],
         }
 
+    if not result.get("ok") and not result.get("applied"):
+        code = result.get("code")
+        if code == "candidate_preview_failed" and result.get("candidate_code") in _GUEST_CLEANUP_BLOCKERS:
+            code = result["candidate_code"]
+        return _guest_cleanup_blocked(code, dry_run=dry_run)
+
     if dry_run:
-        if not result.get("ok"):
-            return {
-                **result,
-                "errors": [
-                    "Guest cleanup is unavailable until the database schema and guest migration are complete."
-                ],
-            }
         eligible_count = int(result.get("eligible_count") or 0)
         return {
             **result,
@@ -596,18 +647,15 @@ def delete_expired_guest_demo_sessions_for_admin(
     deleted_count = int(result.get("deleted_count") or 0)
     if not result.get("ok"):
         retryable_count = len(result.get("retryable_failures") or [])
+        terminal_count = len(result.get("terminal_failures") or [])
         return {
             **result,
             "deleted_count": deleted_count,
             "guest_session_ids": result.get("guest_session_ids", []),
             "audit_entry": audit_entry_for_render(audit_entry) if audit_entry else None,
             "errors": [
-                (
-                    f"Guest cleanup is incomplete; {retryable_count} purge"
-                    f"{'s' if retryable_count != 1 else ''} can be retried."
-                )
-                if retryable_count
-                else "Guest cleanup failed safely without using legacy deletion."
+                f"Guest cleanup incomplete. {deleted_count} deleted, "
+                f"{retryable_count} available to retry, {terminal_count} needing review."
             ],
         }
     return {
@@ -621,29 +669,17 @@ def delete_expired_guest_demo_sessions_for_admin(
     }
 
 
-def expired_guest_purge_candidate_count_for_admin():
-    """Include retryable/orphan candidates after the database becomes authoritative."""
-
+def guest_cleanup_status_for_admin(admin_user):
+    """Expose only counts and safe guidance, never candidate IDs or storage details."""
     try:
-        legacy_count = expired_guest_session_count()
-    except Exception:
-        legacy_count = 0
-    try:
-        if guest_session_service.guest_session_backend_mode() not in {
-            "db_preferred",
-            "db_only",
-        }:
-            return legacy_count
-        database = guest_session_service.guest_session_db_path()
-        preview = guest_purge_service.preview_expired_guest_purge_batch(
-            db_path=database,
-            recipe_db_path=database,
-        )
+        preview = delete_expired_guest_demo_sessions_for_admin(admin_user, dry_run=True)
         if preview.get("ok"):
-            return int(preview.get("eligible_count") or 0)
+            return {"eligible_count": int(preview["eligible_count"]), "blocker": None}
+        reason = preview["errors"][0]
     except Exception:
-        pass
-    return legacy_count
+        # Unavailable guest storage must not take down the other maintenance tools.
+        reason = "Could not preview guest cleanup. Check guest storage and refresh."
+    return {"eligible_count": None, "blocker": reason}
 
 
 MAINTENANCE_ACTIONS = {

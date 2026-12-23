@@ -1,6 +1,7 @@
 {% from "includes/app_shell_macros.html" import svg_icon %}
 <div id="adminSupportContent" data-token="{{ csrf_token }}">
     {% for error in errors %}<p role="alert" class="um-danger">{{ error }}</p>{% endfor %}
+    {% set expired_guest_demo_count = cleanup.eligible_count %}
     {% set pdf = latest.get("pdf") %}
     {% set images = latest.get("images") %}
     {% set tools = [
@@ -8,7 +9,8 @@
          pdf.unlinked if pdf and pdf.ok and pdf.unlinked is not none else ("Scan failed" if pdf else "Not checked")),
         ("images", "Image Generation", "Last image test", "image",
          ("Passed" if images.ok else "Failed") if images else "Not tested"),
-        ("guests", "Guest Sessions", "Eligible for cleanup", "users", expired_guest_demo_count),
+        ("guests", "Guest Sessions", "Guest cleanup" if cleanup.blocker else "Eligible for cleanup",
+         "users", "Blocked" if cleanup.blocker else expired_guest_demo_count),
         ("log", "Maintenance Log", "Recorded actions", "clock", history|length)
     ] %}
     <div class="um-summary">
@@ -31,7 +33,8 @@
             <span>{{ title }}<small>{{ {
                 "pdf": "Find Cloudflare PDFs that no longer link to a recipe.",
                 "images": "Check whether ComfyUI can generate a recipe image.",
-                "guests": "Review active and expired demos before cleanup."
+                "guests": "Cleanup blocked. Review guest storage requirements." if cleanup.blocker
+                          else "Review active and expired demos before cleanup."
             }[key] }}</small></span>
             <small>{{ latest[key].when if key in latest else "No activity yet" }}</small>
             {{ svg_icon("chevron-right") }}
@@ -93,7 +96,17 @@
 
     <div data-tool="guests" hidden>
         <h4>Guest sessions</h4>
-        <p>{{ active_guests }} active · {{ expired_guests }} expired · {{ expired_guest_demo_count }} eligible for cleanup</p>
+        {% if active_guests is none %}
+        <p>Session counts are unavailable.</p>
+        {% else %}
+        <p>{{ active_guests }} active · {{ expired_guests }} expired{% if not cleanup.blocker %} · {{ expired_guest_demo_count }} eligible for cleanup{% endif %}</p>
+        {% endif %}
+        {% if cleanup.blocker %}
+        <div role="status" class="guest-cleanup-blocker">
+            <strong>Cleanup blocked</strong>
+            <p>{{ cleanup.blocker }}</p>
+        </div>
+        {% else %}
         <p>Cleanup permanently removes eligible expired or orphaned guest data. Active demos and registered accounts are excluded.</p>
         <form class="admin-device-status-cleanup-form"
               method="POST"
@@ -115,6 +128,7 @@
                 Delete Expired Guest Demos ({{ expired_guest_demo_count }})
             </button>
         </form>
+        {% endif %}
     </div>
     <div data-tool="log" class="um-events" hidden>
         {% for event in history %}

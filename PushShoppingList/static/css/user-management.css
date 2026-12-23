@@ -308,6 +308,11 @@
     & .um-overview .um-link { padding-inline: 0; }
     & [data-tool] { overflow-wrap: anywhere; }
     & [data-tool=guests] { padding: 20px; background: var(--app-surface-soft); border: var(--line); border-radius: 12px; }
+    & .guest-cleanup-blocker {
+        padding: 4px 14px; border-left: 3px solid var(--gold); line-height: 1.5;
+        & strong { color: var(--gold); }
+        & p:last-child { margin: 3px 0 0; }
+    }
     & [data-tool=guests] h4 { color: var(--app-text-strong); margin: 0; }
     & [data-tool=guests] p { margin: 10px 0; color: var(--app-muted); }
     & .admin-device-status-cleanup-form { margin-top: 20px; display: flex; justify-content: start; gap: 12px; }

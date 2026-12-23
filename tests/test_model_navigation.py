@@ -16,6 +16,12 @@ from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_
 @pytest.fixture
 def nav_app(monkeypatch, tmp_path):
     configure_guest_demo_paths(monkeypatch, tmp_path)
+    monkeypatch.setenv("SHOPPING_APP_GUEST_SESSION_BACKEND", "json")
+    (tmp_path / "guest_sessions.json").write_text(
+        '{"guest_sessions":[{"id":"expired-demo","expires_at":"2020-01-01T00:00:00Z","is_active":false}]}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("PushShoppingList.services.guest_session_service.GUEST_SESSION_DB_PATH", tmp_path / "guest.sqlite3")
     monkeypatch.setattr("PushShoppingList.services.admin_support_service.ADMIN_SUPPORT_AUDIT_FILE", tmp_path / "audit.json")
     monkeypatch.setattr("PushShoppingList.services.feedback_service.FEEDBACK_FILE", tmp_path / "feedback.json")
     configure_recipe_save_storage(monkeypatch, tmp_path)

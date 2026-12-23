@@ -182,7 +182,7 @@ def test_legacy_support_and_admin_link(rules_app, directory):
     page = owner.get("/sections/admin-support").get_data(as_text=True)
     with owner.session_transaction() as session:
         csrf = session["admin_csrf"]
-    assert 'name="csrf_token" value="' + csrf + '"' in page
+    assert 'data-token="' + csrf + '"' in page
     assert "settingsUserManagementPanel" in page
     assert 'name="admin_access_action"' not in page
     assert owner.post("/account/admin-support", data={

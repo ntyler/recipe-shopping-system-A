@@ -912,6 +912,53 @@ def test_future_active_guest_is_rejected_without_fencing(purge_environment):
     assert job_service.get_job("unrelated-job") is not None
 
 
+def test_admin_cleanup_requires_authoritative_storage_and_rechecks_coverage(
+    purge_environment, monkeypatch, tmp_path
+):
+    from PushShoppingList.services import admin_support_service as support
+    from PushShoppingList.services import guest_session_service as guests
+    from PushShoppingList.services import storage_service, user_account_service
+
+    actor = {"user_id": "admin", "email": "admin@example.com"}
+    db = purge_environment["app_db"]
+    monkeypatch.setattr(user_account_service, "ADMIN_EMAIL", actor["email"])
+    monkeypatch.setattr(support, "ADMIN_SUPPORT_AUDIT_FILE", tmp_path / "audit.json")
+    monkeypatch.setattr(purge, "_utc_now", lambda: datetime(2026, 8, 14, tzinfo=timezone.utc))
+    monkeypatch.setattr(guests, "GUEST_SESSION_DB_PATH", db)
+    monkeypatch.setattr(storage_service, "GUEST_DATA_DIR", purge_environment["guest_root"])
+    monkeypatch.setenv(guests.GUEST_SESSION_BACKEND_ENV, "db_preferred")
+    status = support.guest_cleanup_status_for_admin(actor)
+    assert status["eligible_count"] is None
+    assert "migration" in status["blocker"]
+
+    _mark_guest_registry_covered(db)
+    before = _file_sha256(db)
+    assert support.guest_cleanup_status_for_admin(actor) == {"eligible_count": 1, "blocker": None}
+    for mode in ("json", "legacy", "shadow"):
+        monkeypatch.setenv(guests.GUEST_SESSION_BACKEND_ENV, mode)
+        assert support.guest_cleanup_status_for_admin(actor)["eligible_count"] is None
+        blocked = support.delete_expired_guest_demo_sessions_for_admin(
+            actor, dry_run=False, authorized=True, approval=purge.GUEST_PURGE_BATCH_APPROVAL_PHRASE
+        )
+        assert not blocked["applied"]
+        assert blocked["code"] == "guest_storage_file"
+
+    monkeypatch.setenv(guests.GUEST_SESSION_BACKEND_ENV, "db_only")
+    unapproved = support.delete_expired_guest_demo_sessions_for_admin(actor, dry_run=False, authorized=True)
+    assert unapproved["code"] == "approval_required"
+    assert _file_sha256(db) == before
+    assert not support.load_audit_entries()
+
+    approved = support.delete_expired_guest_demo_sessions_for_admin(
+        actor, dry_run=False, authorized=True, approval=purge.GUEST_PURGE_BATCH_APPROVAL_PHRASE
+    )
+    assert approved["ok"] and approved["guest_session_ids"] == [TARGET_GUEST]
+    assert not purge_environment["target_workspace"].exists()
+    assert purge_environment["other_workspace"].exists()
+    assert support.guest_cleanup_status_for_admin(actor) == {"eligible_count": 0, "blocker": None}
+    assert len(support.load_audit_entries()) == 1
+
+
 def test_batch_preview_apply_and_rerun_are_safe_and_idempotent(purge_environment):
     environment = purge_environment
     _mark_guest_registry_covered(environment["app_db"])

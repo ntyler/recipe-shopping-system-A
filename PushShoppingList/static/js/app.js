@@ -22233,7 +22233,10 @@ async function refreshMaintenanceSummary(full = false) {
         if (full) {
             panel.replaceChildren(...next.children);
         } else {
-            // Preserve current scan results, selections, status messages and approval input.
+            // Preserve typed approval only while the counts, readiness and token still match.
+            const guests = panel.querySelector("[data-tool=guests]");
+            const updated = next.querySelector("[data-tool=guests]");
+            if (guests.innerHTML !== updated.innerHTML) guests.replaceWith(updated);
             for (const selector of [".um-summary", "[data-tool=overview]", "[data-tool=log]"]) {
                 panel.querySelector(selector).replaceWith(next.querySelector(selector));
             }
