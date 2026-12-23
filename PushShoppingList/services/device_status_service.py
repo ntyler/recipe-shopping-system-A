@@ -1,16 +1,23 @@
 import json
+import math
 import os
+import re
 import uuid
 from datetime import datetime
 from datetime import timezone
+from functools import lru_cache
 from pathlib import Path
 
+from PushShoppingList.services.admin_support_service import registered_account
+from PushShoppingList.services.durable_document_runtime_service import atomic_write_json
+from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services.storage_service import GUEST_DATA_DIR
 from PushShoppingList.services.storage_service import PACKAGE_DIR
 from PushShoppingList.services.storage_service import USER_DATA_DIR
 from PushShoppingList.services.storage_service import safe_user_id
 from PushShoppingList.services.guest_session_service import load_guest_sessions
 from PushShoppingList.services.user_account_service import display_datetime
+from PushShoppingList.services.user_account_service import account_email_verified, account_status
 from PushShoppingList.services.user_account_service import load_users
 from PushShoppingList.services.user_account_service import user_display_name
 
@@ -41,7 +48,7 @@ def clamp_float(value):
     except (TypeError, ValueError):
         return 0.0
 
-    if number < 0:
+    if not math.isfinite(number) or number < 0:
         return 0.0
 
     return round(number, 2)
@@ -60,7 +67,15 @@ def parse_status_datetime(value):
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=timezone.utc)
 
-    return parsed.astimezone(timezone.utc)
+    try:
+        return parsed.astimezone(timezone.utc)
+    except OverflowError:
+        return None
+
+
+def utc_stamp(value):
+    parsed = parse_status_datetime(value)
+    return parsed.isoformat().replace("+00:00", "Z") if parsed else ""
 
 
 def minutes_since_status_datetime(value, reference_time=None):
@@ -78,19 +93,19 @@ def minutes_since_status_datetime(value, reference_time=None):
     return round(max(0.0, minutes), 1)
 
 
-def device_activity_key(last_active_at, is_stale=False, reference_time=None):
+def device_activity_key(last_active_at, reference_time=None):
     inactive_minutes = minutes_since_status_datetime(
         last_active_at,
         reference_time=reference_time,
     )
     if inactive_minutes is None:
-        return "inactive" if is_stale else "active"
+        return "unknown"
 
     return "active" if inactive_minutes < DEVICE_STATUS_ACTIVE_MINUTES else "inactive"
 
 
 def device_activity_label(activity_key):
-    return "Recently active" if activity_key == "active" else "Inactive"
+    return {"active": "Recently active", "inactive": "Inactive"}.get(activity_key, "Unknown")
 
 
 def device_status_events_path(user_id="", guest_session_id=""):
@@ -134,36 +149,43 @@ def device_status_write_suppressed(session_user_id="", guest_session_id=""):
     return tenant in configured
 
 
-def load_device_status_events(user_id="", guest_session_id=""):
-    path = device_status_events_path(user_id=user_id, guest_session_id=guest_session_id)
-    if not path.exists():
-        return []
-
+def _read_history(path):
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return []
-
+    except FileNotFoundError:
+        return [], {}
     entries = payload.get("entries", []) if isinstance(payload, dict) else payload
-    return [
-        entry
-        for entry in entries
-        if isinstance(entry, dict) and entry.get("device_id")
-    ]
+    observations = payload.get("first_seen_by_device", {}) if isinstance(payload, dict) else {}
+    if not isinstance(entries, list) or not isinstance(observations, dict):
+        raise ValueError("Invalid device history")
+    return [row for row in entries if isinstance(row, dict) and row.get("device_id")], observations
 
 
-def save_device_status_events(entries, user_id="", guest_session_id=""):
+def load_device_status_events(user_id="", guest_session_id=""):
     path = device_status_events_path(user_id=user_id, guest_session_id=guest_session_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({"entries": entries[-DEVICE_STATUS_MAX_EVENTS:]}, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    return _read_history(path)[0]
+
+
+def save_device_status_events(entries, user_id="", guest_session_id="", *, observations=None):
+    path = device_status_events_path(user_id=user_id, guest_session_id=guest_session_id)
+    history = {"entries": entries[-DEVICE_STATUS_MAX_EVENTS:]}
+    if observations:
+        history["first_seen_by_device"] = dict(list(observations.items())[-DEVICE_STATUS_MAX_EVENTS:])
+    atomic_write_json(path, history)
+
+
+def first_observation(entry):
+    """Legacy reports prove only that the browser had been seen by that date."""
+    recorded = parse_status_datetime(entry.get("first_seen_at"))
+    if recorded:
+        return recorded, bool(entry.get("first_seen_inferred"))
+    return (parse_status_datetime(entry.get("created_at")) or
+            parse_status_datetime(entry.get("timestamp"))), True
 
 
 def normalize_device_status_event(payload, request_user_agent="", session_user_id="", guest_session_id=""):
     payload = payload if isinstance(payload, dict) else {}
-    user_id = clamp_string(session_user_id or payload.get("user_id"), 120)
+    user_id = clamp_string(session_user_id, 120)
     device_id = clamp_string(payload.get("device_id"), 120) or uuid.uuid4().hex
     timestamp = clamp_string(payload.get("timestamp"), 80) or now_iso()
     user_agent = clamp_string(payload.get("user_agent") or request_user_agent, 500)
@@ -173,7 +195,7 @@ def normalize_device_status_event(payload, request_user_agent="", session_user_i
         "user_id": user_id,
         "guest_session_id": clamp_string(guest_session_id, 120),
         "device_id": device_id,
-        "route": clamp_string(payload.get("route"), 300),
+        "route": report_route(clamp_string(payload.get("route"), 300)),
         "stale_reason": clamp_string(payload.get("stale_reason"), 120),
         "is_stale": bool(payload.get("is_stale", True)),
         "timestamp": timestamp,
@@ -198,16 +220,26 @@ def record_device_status_event(payload, request_user_agent="", session_user_id="
         session_user_id=session_user_id,
         guest_session_id=guest_session_id,
     )
-    entries = load_device_status_events(
-        user_id=event.get("user_id"),
-        guest_session_id=event.get("guest_session_id"),
-    )
-    entries.append(event)
-    save_device_status_events(
-        entries,
-        user_id=event.get("user_id"),
-        guest_session_id=event.get("guest_session_id"),
-    )
+    scope = {"user_id": event["user_id"], "guest_session_id": event["guest_session_id"]}
+    path = device_status_events_path(**scope)
+    # Carry the server's first observation through log rotation, inside the same
+    # workspace and retention boundary. A guest purge removes it with the log.
+    with workspace_write_lock(path.name, timeout_seconds=5, lock_root=path.parent):
+        entries, observations = _read_history(path)
+        # A busy browser can push a quieter one out of the rolling event log.
+        # Retain only first-seen metadata for the most recent browser IDs.
+        device = event["device_id"]
+        saved = observations.pop(device, {})
+        if not isinstance(saved, dict) or not parse_status_datetime(saved.get("first_seen_at")):
+            previous = [row for row in entries if row.get("device_id") == device]
+            known = [first_observation(row) for row in previous]
+            first, inferred = min((item for item in known if item[0]), default=(None, bool(previous)))
+            saved = {"first_seen_at": utc_stamp(first) or event["created_at"], "first_seen_inferred": inferred}
+        event["first_seen_at"] = saved["first_seen_at"]
+        event["first_seen_inferred"] = bool(saved.get("first_seen_inferred"))
+        observations[device] = saved
+        entries.append(event)
+        save_device_status_events(entries, observations=observations, **scope)
     return event
 
 
@@ -220,48 +252,51 @@ def record_device_stale_event(payload, request_user_agent="", session_user_id=""
     )
 
 
-def device_label_from_user_agent(user_agent):
+def device_description(user_agent):
     ua = str(user_agent or "")
-    browser = "Browser"
-    platform = "Device"
-
-    browser_patterns = [
-        ("Edg/", "Edge"),
-        ("OPR/", "Opera"),
-        ("Chrome/", "Chrome"),
-        ("Firefox/", "Firefox"),
-        ("Safari/", "Safari"),
-    ]
-    platform_patterns = [
-        ("Windows", "Windows"),
-        ("Android", "Android"),
-        ("iPhone", "iPhone"),
-        ("iPad", "iPad"),
-        ("Mac OS X", "Mac"),
-        ("Linux", "Linux"),
-    ]
-
-    for needle, label in browser_patterns:
-        if needle in ua:
-            browser = label
+    browser, version = "Unknown", ""
+    for token, name in (("Edg(?:A|iOS)?", "Edge"), ("OPR", "Opera"),
+                        ("Firefox|FxiOS", "Firefox"), ("Chrome|CriOS", "Chrome"),
+                        ("Version", "Safari"), ("Safari", "Safari")):
+        match = re.search(r"(?:" + token + r")/([\d.]+)", ua)
+        if match:
+            browser, version = name, match.group(1) if token != "Safari" else ""
             break
+    platform = next((label for token, label in (
+        ("Windows", "Windows"), ("Android", "Android"), ("iPhone", "iPhone"),
+        ("iPad", "iPad"), ("Mac OS X", "macOS"), ("CrOS", "ChromeOS"), ("Linux", "Linux")
+    ) if token in ua), "Unknown")
+    if platform == "iPad" or ("Android" in ua and "Mobile" not in ua):
+        kind = "Tablet"
+    elif "Mobile" in ua or platform == "iPhone":
+        kind = "Mobile"
+    else:
+        kind = "Desktop" if platform != "Unknown" else "Unknown"
+    label = f"{browser} on {platform}" if platform != "Unknown" else browser
+    return {"device_label": label if label != "Unknown" else "Unknown device", "browser": browser,
+            "version": version, "platform": platform, "kind": kind}
 
-    for needle, label in platform_patterns:
-        if needle in ua:
-            platform = label
-            break
 
-    return f"{browser} on {platform}"
+def report_route(value):
+    # Older clients included the query string and arbitrary fragments.
+    path, _, anchor = str(value or "").partition("#")
+    path = path.partition("?")[0]
+    if not re.fullmatch(r"/[\w/-]*", path) or re.search(r"[\w-]{24,}", path):
+        return ""
+    return path + ("#" + anchor if re.fullmatch(r"[a-zA-Z][\w-]{0,60}(?:Section|Panel|Page|Header)", anchor) else "")
 
 
 def account_identity_lookup():
     lookup = {}
     for user in load_users().get("users", []):
         user_id = str(user.get("user_id") or "").strip()
-        if not user_id:
+        if not user_id or not registered_account(user):
             continue
 
         lookup[user_id] = {
+            "account_created_at": utc_stamp(user.get("created_at")),
+            "account_verified": account_email_verified(user),
+            "account_status": account_status(user),
             "account_email": str(user.get("email") or "").strip(),
             "account_display_name": user_display_name(user),
         }
@@ -298,7 +333,7 @@ def device_status_filter_key(event):
     user_id = str(event.get("user_id") or "").strip()
     guest_session_id = str(event.get("guest_session_id") or "").strip()
 
-    if event.get("account_email") and user_id:
+    if event.get("account_type") == "registered" and user_id:
         return f"account:{user_id}"
 
     if user_id:
@@ -328,120 +363,12 @@ def device_status_filter_label(event):
         demo_status = ""
         if event.get("guest_session_expired") is True:
             demo_status = " expired"
-        elif event.get("guest_session_expires_at") or event.get("guest_session_active"):
+        elif event.get("guest_session_active"):
             demo_status = " Active"
 
         return f"Guest Demo{demo_status} {short_device_identity(guest_session_id)}"
 
     return "Unlinked Browser"
-
-
-def device_status_group_key(event):
-    if str(event.get("guest_session_id") or "").strip():
-        return "group:guest-demo"
-
-    if str(event.get("user_id") or "").strip() or str(event.get("account_email") or "").strip():
-        return "group:active-account"
-
-    return "group:unlinked-browser"
-
-
-def device_status_group_keys(event):
-    keys = [device_status_group_key(event)]
-    if str(event.get("guest_session_id") or "").strip():
-        if event.get("guest_session_expired") is True:
-            keys.append("group:guest-demo-expired")
-        elif event.get("guest_session_expires_at") or event.get("guest_session_active"):
-            keys.append("group:guest-demo-active")
-
-    return keys
-
-
-def device_status_group_keys_value(event):
-    return " ".join(device_status_group_keys(event))
-
-
-def device_identity_score(event):
-    event = event if isinstance(event, dict) else {}
-
-    if event.get("account_email") and event.get("user_id"):
-        return 4
-
-    if event.get("user_id"):
-        return 3
-
-    if event.get("guest_session_id"):
-        return 2
-
-    return 0
-
-
-def device_event_sort_key(event):
-    return str(event.get("timestamp") or event.get("created_at") or "")
-
-
-def stronger_device_identity(candidate, current):
-    candidate_score = device_identity_score(candidate)
-    current_score = device_identity_score(current or {})
-
-    if candidate_score != current_score:
-        return candidate_score > current_score
-
-    return device_event_sort_key(candidate) > device_event_sort_key(current or {})
-
-
-def device_identity_lookup(events):
-    lookup = {}
-
-    for event in events if isinstance(events, list) else []:
-        device_id = str(event.get("device_id") or "").strip()
-        if not device_id or device_identity_score(event) <= 0:
-            continue
-
-        if stronger_device_identity(event, lookup.get(device_id)):
-            lookup[device_id] = event
-
-    return lookup
-
-
-def apply_device_identity_match(event, identity_event):
-    if device_identity_score(event) > 0 or device_identity_score(identity_event) <= 0:
-        return event
-
-    matched = dict(event)
-    matched["matched_identity_from_device"] = True
-    matched["user_id"] = str(identity_event.get("user_id") or "")
-    matched["guest_session_id"] = str(identity_event.get("guest_session_id") or "")
-    matched["account_email"] = str(identity_event.get("account_email") or "")
-    matched["account_display_name"] = str(identity_event.get("account_display_name") or "")
-
-    for key in (
-        "guest_session_expires_at",
-        "guest_session_expires_label",
-        "guest_session_active",
-        "guest_session_expired",
-        "guest_session_remaining_label",
-    ):
-        if key in identity_event:
-            matched[key] = identity_event.get(key)
-
-    matched["device_filter_key"] = device_status_filter_key(matched)
-    matched["device_filter_label"] = device_status_filter_label(matched)
-    matched["device_status_group_key"] = device_status_group_key(matched)
-    matched["device_status_group_keys"] = device_status_group_keys_value(matched)
-    return matched
-
-
-def device_status_summary_key(event):
-    device_id = str(event.get("device_id") or "").strip()
-    if device_id and device_id != "guest-session":
-        return device_id
-
-    return "|".join([
-        event.get("user_id") or event.get("guest_session_id") or "anonymous",
-        device_id,
-        event.get("route") or "",
-    ])
 
 
 def device_status_filter_options(events):
@@ -462,237 +389,219 @@ def device_status_filter_options(events):
     return sorted(options, key=lambda option: option.get("label", "").lower())
 
 
-def device_status_account_type_filter_options(events):
-    group_labels = [
-        ("group:guest-demo", "Guest Demo accounts"),
-        ("group:guest-demo-active", "Non Expired Guest Demo accounts"),
-        ("group:guest-demo-expired", "Expired Guest Demo accounts"),
-        ("group:active-account", "Active accounts"),
-    ]
-    group_counts = {key: 0 for key, _label in group_labels}
-
-    for event in events if isinstance(events, list) else []:
-        for group_key in set(device_status_group_keys(event)):
-            if group_key in group_counts:
-                group_counts[group_key] += 1
-
-    guest_demo_count = group_counts.get("group:guest-demo", 0)
-    guest_demo_subgroups = {"group:guest-demo-active", "group:guest-demo-expired"}
-
-    return [
-        {"key": key, "label": f"{label} ({group_counts[key]})"}
-        for key, label in group_labels
-        if group_counts.get(key) or (guest_demo_count and key in guest_demo_subgroups)
-    ]
-
-
 def guest_expiry_context(guest_record):
     if not isinstance(guest_record, dict):
         return {}
-
-    expires_at = str(guest_record.get("expires_at") or "").strip()
-    expires_datetime = parse_status_datetime(expires_at)
-    reference_time = current_utc()
-    remaining_seconds = 0
-    if expires_datetime:
-        remaining_seconds = max(0, int((expires_datetime - reference_time).total_seconds()))
-
-    hours = remaining_seconds // 3600
-    minutes = (remaining_seconds % 3600) // 60
-    active = bool(guest_record.get("is_active"))
-    expired = not active or not expires_datetime or expires_datetime <= reference_time
+    expires_at = utc_stamp(guest_record.get("expires_at"))
+    expires = parse_status_datetime(expires_at)
+    active = guest_record.get("is_active")
+    ended = utc_stamp(guest_record.get("ended_at"))
+    now = current_utc()
+    expired = bool(ended or active is False or (expires and expires <= now))
+    remaining = max(0, int((expires - now).total_seconds())) if expires and not expired else 0
     return {
+        "guest_session_created_at": utc_stamp(guest_record.get("created_at")),
+        "guest_session_ended_at": ended,
         "guest_session_expires_at": expires_at,
-        "guest_session_expires_label": display_datetime(expires_at) or expires_at,
-        "guest_session_active": active,
+        "guest_session_expires_label": display_datetime(expires_at),
+        "guest_session_active": bool(active and expires and not expired),
         "guest_session_expired": expired,
-        "guest_session_remaining_label": f"{hours:02d}:{minutes:02d}",
+        "guest_session_remaining_label": f"{remaining // 3600:02d}:{remaining % 3600 // 60:02d}",
     }
 
 
-def device_status_event_for_render(entry, account_lookup=None, guest_lookup=None):
-    timestamp = str(entry.get("timestamp") or entry.get("created_at") or "")
-    last_active_at = str(entry.get("last_active_at") or "")
-    user_id = str(entry.get("user_id") or "")
-    guest_session_id = str(entry.get("guest_session_id") or "")
-    account = (account_lookup or {}).get(user_id, {})
-    guest_context = guest_expiry_context((guest_lookup or {}).get(guest_session_id))
-    is_stale = bool(entry.get("is_stale"))
-    current_minutes_inactive = minutes_since_status_datetime(last_active_at)
-    activity_key = device_activity_key(last_active_at, is_stale=is_stale)
+def device_status_event_for_render(entry, account_lookup, guest_lookup):
+    guest_id = entry.get("guest_session_id", "")
+    user_id = entry.get("user_id", "")
+    account = account_lookup.get(user_id, {}) if not guest_id else {}
+    guest = guest_expiry_context(guest_lookup.get(guest_id))
+    activity = utc_stamp(entry.get("last_active_at"))
+    key = device_activity_key(activity)
+    report = utc_stamp(entry.get("timestamp")) or utc_stamp(entry.get("created_at"))
+    agent = clamp_string(entry.get("user_agent"))
+    inactivity = minutes_since_status_datetime(activity)
     event = {
-        "event_id": str(entry.get("event_id") or ""),
-        "user_id": user_id,
-        "guest_session_id": guest_session_id,
-        "device_id": str(entry.get("device_id") or ""),
-        "route": str(entry.get("route") or ""),
-        "stale_reason": str(entry.get("stale_reason") or "stale"),
-        "is_stale": is_stale,
-        "activity_key": activity_key,
-        "activity_label": device_activity_label(activity_key),
-        "account_email": str(account.get("account_email") or ""),
-        "account_display_name": str(account.get("account_display_name") or ""),
-        "timestamp": timestamp,
-        "timestamp_label": display_datetime(timestamp) or timestamp,
-        "last_active_at": last_active_at,
-        "last_active_label": display_datetime(last_active_at) or last_active_at or "Unknown",
-        "minutes_inactive": current_minutes_inactive if current_minutes_inactive is not None else entry.get("minutes_inactive", 0),
-        "minutes_hidden": entry.get("minutes_hidden", 0),
-        "user_agent": str(entry.get("user_agent") or ""),
-        "device_label": device_label_from_user_agent(entry.get("user_agent")),
-        "matched_identity_from_device": bool(entry.get("matched_identity_from_device")),
-        **guest_context,
+        "user_id": user_id if account else "",
+        "account_email": "", "account_display_name": "",
+        "guest_session_id": guest_id,
+        "device_id": entry.get("device_id", ""),
+        "account_type": "guest" if guest_id else "registered" if account else "unlinked",
+        "route": report_route(entry.get("route")),
+        "stale_reason": clamp_string(entry.get("stale_reason"), 120),
+        "is_stale": bool(entry.get("is_stale")),
+        "activity_key": key,
+        "activity_label": device_activity_label(key),
+        "timestamp": report, "timestamp_label": display_datetime(report),
+        "last_active_at": activity,
+        "minutes_inactive": inactivity if inactivity is not None else entry.get("minutes_inactive"),
+        "minutes_hidden": entry.get("minutes_hidden"),
+        "user_agent": agent,
+        "first_seen_at": entry.get("first_seen_at", ""),
+        "first_seen_inferred": entry.get("first_seen_inferred", False),
+        "matched_identity_from_device": False,
+        **device_description(agent), **account, **guest,
     }
+    event["guest_state"] = ("expired" if guest.get("guest_session_expired") else
+                            "active" if guest.get("guest_session_active") else "")
     event["device_filter_key"] = device_status_filter_key(event)
     event["device_filter_label"] = device_status_filter_label(event)
-    event["device_status_group_key"] = device_status_group_key(event)
-    event["device_status_group_keys"] = device_status_group_keys_value(event)
     return event
 
 
 def iter_status_event_files():
-    roots = [
-        (USER_DATA_DIR, "user"),
-        (GUEST_DATA_DIR, "guest"),
-    ]
-
-    for root, scope in roots:
-        if not root.exists():
-            continue
-
-        try:
-            paths = root.glob(f"*/{DEVICE_STATUS_EVENTS_FILE}")
-        except OSError:
-            continue
-
-        for path in paths:
+    for root, scope in ((USER_DATA_DIR, "user"), (GUEST_DATA_DIR, "guest")):
+        for path in root.glob(f"*/{DEVICE_STATUS_EVENTS_FILE}"):
             yield path, scope
-
-    fallback = device_status_events_path()
-    if fallback.exists():
-        yield fallback, "anonymous"
+    yield device_status_events_path(), "anonymous"
 
 
-def load_events_from_file(path, scope):
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return []
-
-    entries = payload.get("entries", []) if isinstance(payload, dict) else payload
-    rendered = []
-    for entry in entries:
-        if not isinstance(entry, dict):
+@lru_cache(maxsize=512)
+def _file_summary(path, scope, modified, size, inode):
+    """Cache only the latest report and first observation per browser in each file."""
+    entries, observations = _read_history(path)
+    latest, first = {}, {}
+    for device, item in observations.items():
+        if isinstance(item, dict) and parse_status_datetime(item.get("first_seen_at")):
+            first[device] = first_observation(item)
+    for row in entries:
+        device = clamp_string(row.get("device_id"), 120)
+        if not device:
             continue
-
-        event = dict(entry)
-        event["storage_scope"] = scope
-        if scope == "user" and not event.get("user_id"):
-            event["user_id"] = path.parent.name
-        if scope == "guest" and not event.get("guest_session_id"):
-            event["guest_session_id"] = path.parent.name
-        rendered.append(event)
-
-    return rendered
-
-
-def recent_device_status_events(limit=20, account_lookup=None, guest_lookup=None):
-    events = []
-    for path, scope in iter_status_event_files():
-        events.extend(load_events_from_file(path, scope))
-
-    events = sorted(
-        events,
-        key=lambda entry: str(entry.get("timestamp") or entry.get("created_at") or ""),
-        reverse=True,
-    )
-    return [
-        device_status_event_for_render(
-            entry,
-            account_lookup=account_lookup,
-            guest_lookup=guest_lookup,
-        )
-        for entry in events[:limit]
-    ]
-
-
-def guest_session_expiration_events(guest_lookup=None, represented_guest_ids=None):
-    represented_guest_ids = set(represented_guest_ids or [])
-    reference_time = current_utc()
-    rendered = []
-
-    for session_id, record in (guest_lookup or {}).items():
-        if session_id in represented_guest_ids or not isinstance(record, dict):
+        observed = first_observation(row)
+        if observed[0] and (device not in first or observed < first[device]):
+            first[device] = observed
+        received = parse_status_datetime(row.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc)
+        when = (parse_status_datetime(row.get("timestamp")) or received, received, modified)
+        if device in latest and latest[device][0] > when:
             continue
-
-        expires_at = str(record.get("expires_at") or "").strip()
-        expires_datetime = parse_status_datetime(expires_at)
-        is_active = bool(record.get("is_active"))
-        if is_active and expires_datetime and expires_datetime > reference_time:
-            continue
-
-        timestamp = str(
-            record.get("ended_at")
-            or expires_at
-            or record.get("used_at")
-            or record.get("created_at")
-            or now_iso()
-        )
-        last_active_at = str(record.get("used_at") or record.get("created_at") or expires_at)
-        rendered.append(device_status_event_for_render(
-            {
-                "event_id": f"guest-expired-{session_id}",
-                "guest_session_id": session_id,
-                "device_id": "guest-session",
-                "route": "/guest/expired",
-                "stale_reason": "guest-demo-expired",
-                "is_stale": True,
-                "timestamp": timestamp,
-                "last_active_at": last_active_at,
-                "minutes_inactive": 0,
-                "minutes_hidden": 0,
-                "user_agent": "Guest demo session expired after 24 hours.",
-            },
-            guest_lookup=guest_lookup,
-        ))
-
-    return sorted(
-        rendered,
-        key=lambda event: str(event.get("timestamp") or event.get("created_at") or ""),
-        reverse=True,
-    )
+        # The storage scope, never a bare ID in an anonymous payload, establishes identity.
+        item = dict(row, device_id=device, user_id="", guest_session_id="")
+        if scope == "user" and (row.get("user_id") or path.parent.name) == path.parent.name:
+            item["user_id"] = path.parent.name
+        elif scope == "guest":
+            item["guest_session_id"] = path.parent.name
+        latest[device] = when, item
+    return latest, first
 
 
-def device_status_summary(limit=20):
-    latest_by_device = {}
-    account_lookup = account_identity_lookup()
+def device_status_summary(limit=None):
+    accounts = account_identity_lookup()
     guests = guest_session_lookup()
-    events = recent_device_status_events(
-        limit=DEVICE_STATUS_MAX_EVENTS,
-        account_lookup=account_lookup,
-        guest_lookup=guests,
-    )
-    represented_guest_ids = {
-        str(event.get("guest_session_id") or "").strip()
-        for event in events
-        if str(event.get("guest_session_id") or "").strip()
+    latest, first, owners = {}, {}, {}
+    for path, scope in iter_status_event_files():
+        try:
+            stat = path.stat()
+            reports, observations = _file_summary(path, scope, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        except (OSError, ValueError):
+            continue
+        for device, observation in observations.items():
+            if device not in first or observation < first[device]:
+                first[device] = observation
+        for device, (when, row) in reports.items():
+            if row["user_id"] or row["guest_session_id"]:
+                owners.setdefault(device, set()).add((row["user_id"], row["guest_session_id"]))
+            if device not in latest or when >= latest[device][0]:
+                latest[device] = when, row
+
+    results, represented = [], set()
+    for device, (_, row) in latest.items():
+        seen, inferred = first.get(device, (None, False))
+        event = device_status_event_for_render(dict(row, first_seen_at=utc_stamp(seen),
+                                                    first_seen_inferred=inferred), accounts, guests)
+        if event["guest_session_id"]:
+            represented.add(event["guest_session_id"])
+        # Prior use of a browser is context, never proof of who is using it now.
+        if event["account_type"] == "unlinked" and owners.get(device):
+            identities = owners[device]
+            if len(identities) == 1:
+                uid, _ = next(iter(identities))
+                if uid in accounts:
+                    event["previous_account"] = accounts[uid]["account_display_name"]
+            else:
+                event["shared_browser"] = True
+        results.append(event)
+
+    # A guest session can exist without a heartbeat, or outlive the last device
+    # that used it. Do not manufacture a device ID or a report time for it.
+    for guest_id, guest in guests.items():
+        if guest_id not in represented:
+            results.append(device_status_event_for_render({
+                "guest_session_id": guest_id, "last_active_at": guest.get("used_at"),
+            }, accounts, guests))
+    results.sort(key=lambda event: (event["timestamp"], event["device_id"], event["guest_session_id"]), reverse=True)
+    return results[:limit]
+
+
+def device_report_page(records, params):
+    """Filter the full retained directory, then send only the requested page."""
+    guests = {row["guest_session_id"]: row.get("guest_state") for row in records if row.get("guest_session_id")}
+    counts = {
+        "all": len(records),
+        "devices": sum(bool(row.get("device_id")) for row in records),
+        "active": sum(row.get("activity_key") == "active" for row in records),
+        "inactive": sum(row.get("activity_key") == "inactive" for row in records),
+        "registered": sum(row.get("account_type") == "registered" for row in records),
+        "guest": len(guests),
+        "expired": sum(state == "expired" for state in guests.values()),
+        "unlinked": sum(row.get("account_type") == "unlinked" for row in records),
     }
-    events.extend(guest_session_expiration_events(
-        guest_lookup=guests,
-        represented_guest_ids=represented_guest_ids,
-    ))
-    events = sorted(
-        events,
-        key=lambda event: str(event.get("timestamp") or event.get("created_at") or ""),
-        reverse=True,
-    )
-    identity_by_device = device_identity_lookup(events)
+    query = str(params.get("q", "")).strip().casefold()[:250]
+    terms = ("device_label", "kind", "device_id", "guest_session_id", "account_email",
+             "account_display_name", "account_type", "browser", "platform")
+    criteria = {"account": "device_filter_key", "type": "account_type",
+                "activity": "activity_key", "guest": "guest_state"}
+    selected = {field: params[name] for name, field in criteria.items() if params.get(name)}
+    if selected.get("guest_state") == "all":
+        del selected["guest_state"]
+        selected["account_type"] = "guest"
+    bounds = [(key, parse_status_datetime(params.get(key + "_from")),
+               parse_status_datetime(params.get(key + "_until")))
+              for key in ("first_seen_at", "last_active_at")]
 
-    for event in events:
-        device_id = str(event.get("device_id") or "").strip()
-        event = apply_device_identity_match(event, identity_by_device.get(device_id))
-        device_key = device_status_summary_key(event)
-        if device_key not in latest_by_device:
-            latest_by_device[device_key] = event
+    def matches(row):
+        if params.get("devices") and not row.get("device_id"):
+            return False
+        if any(row.get(key) != value for key, value in selected.items()):
+            return False
+        if query and query not in " ".join(str(row.get(k) or "") for k in terms).casefold():
+            return False
+        for key, start, stop in bounds:
+            if start or stop:
+                at = parse_status_datetime(row.get(key))
+                if not at or (start and at < start) or (stop and at >= stop):
+                    return False
+        return True
 
-    return list(latest_by_device.values())[:limit]
+    rows = [row for row in records if matches(row)]
+    order = params.get("sort", "active_desc")
+    if order == "account":
+        rows.sort(key=lambda r: (r.get("account_display_name") or r.get("account_email") or
+                                 r.get("guest_session_id") or "Unlinked browser").casefold())
+    elif order == "device":
+        rows.sort(key=lambda r: r["device_label"].casefold())
+    elif order == "status":
+        rows.sort(key=lambda r: "Expired" if r.get("guest_state") == "expired" else r["activity_label"])
+    else:
+        key = "first_seen_at" if order in {"first_asc", "first_desc"} else "last_active_at"
+        direction = 1 if order in {"first_asc", "active_asc"} else -1
+
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+        def by_time(row):
+            at = parse_status_datetime(row.get(key))
+            return (at is None, direction * (at - epoch).total_seconds() if at else 0)
+
+        rows.sort(key=by_time)
+
+    size = int(params["size"]) if params.get("size") in ("10", "25", "50", "100") else 25
+    pages = max(1, (len(rows) + size - 1) // size)
+    try:
+        page = min(pages, max(1, int(params.get("page", 1))))
+    except (TypeError, ValueError):
+        page = 1
+    start = (page - 1) * size
+    return {
+        "events": rows[start:start + size], "counts": counts, "filters": device_status_filter_options(records),
+        "total": len(rows), "start": start + 1 if rows else 0, "stop": min(len(rows), start + size),
+        "page": page, "pages": pages, "size": size,
+    }

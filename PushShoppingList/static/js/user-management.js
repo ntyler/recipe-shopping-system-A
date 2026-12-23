@@ -283,28 +283,173 @@
         all("[data-key]").forEach(el => { el.value = ""; });
         showFilters(false);
     }
-    async function loadDevices() {
+    const deviceField = selector => devices.querySelector(selector);
+    const chips = {
+        devices:["devices","1"], active:["activity","active"], inactive:["activity","inactive"],
+        registered:["type","registered"], guest:["type","guest"], expired:["guest","expired"],
+        unlinked:["type","unlinked"]
+    };
+    let searchTimer, deviceTimer;
+    function formatDeviceTimes() {
+        const relative = new Intl.RelativeTimeFormat(undefined, {numeric:"auto"});
+        for (const time of devices.querySelectorAll("time[datetime]")) {
+            const value = new Date(time.dateTime);
+            const exact = date(time.dateTime, "Unknown");
+            time.title = exact;
+            time.textContent = exact;
+            if (time.dataset.format === "date") {
+                time.textContent = window.interfaceFormats?.date(value) ?? value.toLocaleDateString();
+            } else if (time.dataset.format === "relative") {
+                const minutes = Math.floor((Date.now() - value) / 60000);
+                if (minutes >= 0) time.textContent = minutes < 1 ? "Just now" : minutes < 60 ?
+                    relative.format(-minutes, "minute") : minutes < 1440 ?
+                    relative.format(-Math.floor(minutes / 60), "hour") : relative.format(-Math.floor(minutes / 1440), "day");
+            }
+        }
+    }
+    function deviceQuery(nextPage) {
+        const params = new URLSearchParams();
+        const controls = deviceField("[data-device-controls]");
+        if (!controls) return params;
+        for (const [key, value] of new FormData(controls)) {
+            if (!value) continue;
+            if (key.endsWith("_from") || key.endsWith("_until")) {
+                const midnight = new Date(value + "T00:00:00");
+                if (key.endsWith("_until")) midnight.setDate(midnight.getDate() + 1);
+                if (Number.isFinite(+midnight)) params.set(key, midnight.toISOString());
+            } else params.set(key, value);
+        }
+        params.set("page", nextPage ?? deviceField("[data-device-results]").dataset.currentPage);
+        params.set("size", deviceField("[data-device-size]").value);
+        return params;
+    }
+    function markDeviceFilters(params) {
+        const keys = [...params.keys()].filter(k => !["page","size","sort"].includes(k));
+        const active = keys.length ? Object.entries(chips).find(([, [field, value]]) =>
+            keys.length === 1 && params.get(field) === value)?.[0] : "all";
+        for (const chip of devices.querySelectorAll("[data-device-chip]")) {
+            chip.setAttribute("aria-pressed", String(chip.dataset.deviceChip === active));
+        }
+        deviceField("[data-device-refine] span").textContent = keys.filter(key => key !== "q").length || "";
+        deviceField("[data-reset-devices]").hidden = !keys.length;
+    }
+    async function loadDevices(nextPage, moveFocus = false) {
+        clearTimeout(searchTimer);
+        clearTimeout(deviceTimer);
         deviceRequest?.abort();
         const controller = new AbortController();
         deviceRequest = controller;
-        const selectedFilters = [...devices.querySelectorAll("select")].map(field => field.value);
-        devices.textContent = "Loading device reports…";
+        const params = deviceQuery(nextPage);
+        const url = new URL(devices.dataset.url, location.href);
+        url.search = params;
+        devices.setAttribute("aria-busy", "true");
+        if (!deviceField("[data-device-reports]")) devices.textContent = "Loading device reports…";
         try {
-            const response = await fetch(devices.dataset.url, {cache:"no-store", signal:controller.signal});
-            if (!response.ok) throw new Error();
+            const response = await fetch(url, {cache:"no-store", signal:controller.signal});
+            if (!response.ok || response.redirected) throw new Error();
             const reports = new DOMParser().parseFromString(await response.text(), "text/html").querySelector("[data-device-reports]");
             if (!reports) throw new Error();
             if (controller.signal.aborted) return;
-            devices.replaceChildren(reports);
-            reports.querySelectorAll("select").forEach((select, i) => {
-                if ([...select.options].some(opt => opt.value === selectedFilters[i])) select.value = selectedFilters[i];
-            });
-            initDeviceStatusFilters(reports);
+            if (deviceField("[data-device-controls]")) {
+                // Keep the input and its selection intact during live search.
+                const accountFilter = deviceField("[data-device-status-filter]");
+                const previous = accountFilter.value;
+                accountFilter.replaceChildren(...reports.querySelector("[data-device-status-filter]").children);
+                if (previous && ![...accountFilter.options].some(o => o.value === previous)) {
+                    accountFilter.add(new Option("Unavailable account", previous));
+                }
+                accountFilter.value = previous;
+                for (const chip of reports.querySelectorAll("[data-device-chip]")) {
+                    deviceField('[data-device-chip="' + chip.dataset.deviceChip + '"] strong').textContent = chip.querySelector("strong").textContent;
+                }
+                deviceField("[data-device-status-filter-count]").textContent = reports.querySelector("[data-device-status-filter-count]").textContent;
+                deviceField("[data-device-results]").replaceWith(reports.querySelector("[data-device-results]"));
+            } else devices.replaceChildren(reports);
+            markDeviceFilters(params);
+            formatDeviceTimes();
             initGuestCountdowns();
+            if (moveFocus) {
+                const count = deviceField("[data-device-status-filter-count]");
+                count.tabIndex = -1;
+                count.focus({preventScroll:true});
+                count.scrollIntoView({block:"center"});
+            }
+            const expiry = [...devices.querySelectorAll("[data-guest-countdown]")]
+                .map(item => Date.parse(item.dataset.guestExpiresAt) - Date.now()).filter(ms => ms > 0);
+            if (expiry.length && Math.min(...expiry) < 2147482000) deviceTimer = setTimeout(() => {
+                if (!root.hidden && !devices.hidden) loadDevices();
+            }, Math.min(...expiry) + 1000);
         } catch {
             if (!controller.signal.aborted) devices.textContent = "Device reports unavailable. Refresh to try again.";
+        } finally {
+            if (!controller.signal.aborted) devices.removeAttribute("aria-busy");
         }
     }
+    devices.addEventListener("input", event => {
+        if (event.target.name !== "q") return;
+        clearTimeout(searchTimer);
+        deviceRequest?.abort();
+        searchTimer = setTimeout(() => loadDevices(1), 240);
+    });
+    devices.addEventListener("submit", event => {
+        event.preventDefault();
+        loadDevices(1);
+    });
+    devices.addEventListener("change", event => {
+        const target = event.target;
+        if (target.name === "q") return;
+        const fields = deviceField("[data-device-controls]").elements;
+        if (target.name === "guest" && target.value) fields.type.value = "";
+        if (target.name === "type") fields.guest.value = "";
+        loadDevices(1, target.hasAttribute("data-device-size"));
+    });
+    devices.addEventListener("click", async event => {
+        const btn = event.target.closest("button");
+        if (!btn) return;
+        if (btn.hasAttribute("data-manage-guests")) {
+            await openSettingsSection("admin-support");
+            const panel = document.getElementById("adminSupportContent");
+            if (panel && !panel.closest("[hidden]")) {
+                showMaintenanceTool(panel, "guests");
+                panel.querySelector('.um-tabs [data-open-tool="guests"]')?.focus();
+            }
+        } else if (btn.hasAttribute("data-device-refine")) {
+            const box = deviceField("#deviceFilters");
+            box.hidden = !box.hidden;
+            btn.setAttribute("aria-expanded", String(!box.hidden));
+        } else if (btn.dataset.deviceChip || btn.hasAttribute("data-reset-devices")) {
+            const controls = deviceField("[data-device-controls]");
+            const order = controls.elements.sort.value;
+            controls.reset();
+            controls.elements.devices.value = "";
+            controls.elements.sort.value = order;
+            const filter = chips[btn.dataset.deviceChip];
+            if (filter) controls.elements[filter[0]].value = filter[1];
+            loadDevices(1);
+        } else if (btn.dataset.devicePage) {
+            loadDevices(btn.dataset.devicePage, true);
+        } else if (btn.hasAttribute("data-device-expand")) {
+            const detail = document.getElementById(btn.getAttribute("aria-controls"));
+            detail.hidden = !detail.hidden;
+            btn.setAttribute("aria-expanded", String(!detail.hidden));
+        } else if (btn.hasAttribute("data-copy-id")) {
+            try {
+                await navigator.clipboard.writeText(btn.previousElementSibling.textContent);
+                btn.textContent = "Copied";
+            } catch {
+                btn.textContent = "Copy failed";
+            }
+            setTimeout(() => { btn.textContent = "Copy"; }, 2000);
+        }
+    });
+    document.getElementById("adminSupportSection")?.addEventListener("click", async event => {
+        if (!event.target.closest("[data-view-devices]")) return;
+        await openSettingsSection("user-management");
+        if (!root.hidden) {
+            choose("devices");
+            find('[data-view="devices"]').focus();
+        }
+    });
     const lookup = find("[data-account-search]");
     function filterAccounts() {
         const query = lookup.value.trim().toLowerCase();
@@ -338,8 +483,14 @@
         support.hidden = view !== "support";
         if (!support.hidden) filterAccounts();
         devices.hidden = !reports;
-        find(".um-toolbar").hidden = find("[data-count]").parentElement.hidden = results.hidden = reports;
-        if (reports) loadDevices();
+        find("[data-directory] > .um-toolbar").hidden = find("[data-count]").parentElement.hidden = results.hidden = reports;
+        if (reports && !loading) loadDevices();
+        if (!reports) {
+            clearTimeout(searchTimer);
+            clearTimeout(deviceTimer);
+            deviceRequest?.abort();
+            devices.removeAttribute("aria-busy");
+        }
         search.placeholder = events ? "Search activity" : "Search name or email";
         search.setAttribute("aria-label", search.placeholder);
         render();
@@ -378,7 +529,7 @@
         refine.querySelector("span").textContent = keys.length || "";
         find("[data-clear]").hidden = !query && !keys.length;
         if (view === "devices") {
-            find(".um-pages").hidden = true;
+            find("[data-directory] > .um-pages").hidden = true;
             return;
         }
         const events = view === "events" || view === "support";
@@ -399,7 +550,7 @@
             " of " + rows.length + (events ? " event" : " user") + (rows.length === 1 ? "" : "s");
         results.replaceChildren(!slice.length ? element("p", events ? "No matching activity." : "No matching users.") :
             events ? eventList(slice) : userTable(slice));
-        const pages = find(".um-pages");
+        const pages = find("[data-directory] > .um-pages");
         pages.hidden = rows.length <= size;
         pages.firstElementChild.disabled = !page;
         pages.lastElementChild.disabled = start + size >= rows.length;

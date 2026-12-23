@@ -2,6 +2,7 @@
 {% set retry = groups.get("retry", {}) %}
 <div class="guest-heading">
     <h4>Guest sessions</h4>
+    <button type="button" class="um-link" data-view-devices>View Device Status</button>
     <span>{{ backend }} · <strong class="{{ 'um-warning' if cleanup.blocker else 'um-ok' }}">{{ "Cleanup blocked" if cleanup.blocker else "Verified" }}</strong></span>
 </div>
 {% if active_guests is none %}<p>Session counts are unavailable.</p>{% endif %}

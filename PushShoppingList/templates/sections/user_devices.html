@@ -1,99 +1,203 @@
-<div class="admin-device-status" data-device-reports>
-    {% if events %}
-    <p>Expand a device or guest session to see its latest report.</p>
-    {% else %}
-    <p>No devices have reported yet.</p>
-    {% endif %}
-    <div class="um-filters admin-device-status-filter">
-        <label class="admin-device-status-filter-field admin-device-status-account-field">
-            <span>Account / Device</span>
-            <select data-device-status-filter>
-                <option value="all">All devices</option>
-                {% for option in filters|default([]) %}
-                    <option value="{{ option.key }}">{{ option.label }}</option>
-                {% endfor %}
-            </select>
-        </label>
-        <label class="admin-device-status-filter-field admin-device-status-type-field">
-            <span>Account Type</span>
-            <select data-device-status-account-type-filter>
-                <option value="all">All accounts</option>
-                {% for option in types|default([]) %}
-                    <option value="{{ option.key }}">{{ option.label }}</option>
-                {% endfor %}
-            </select>
-        </label>
-        <label class="admin-device-status-filter-field admin-device-status-activity-field">
-            <span>Status</span>
-            <select data-device-status-activity-filter>
-                <option value="all">All statuses</option>
-                <option value="active">Recently active</option>
-                <option value="inactive">Inactive</option>
-            </select>
-        </label>
+{% from "includes/app_shell_macros.html" import svg_icon %}
+{% macro moment(value, style='exact') %}
+{% if value %}<time datetime="{{ value }}" data-format="{{ style }}">{{ value }}</time>{% else %}Unknown{% endif %}
+{% endmacro %}
+{% macro identifier(title, value) %}
+{% if value %}
+<dt>{{ title }}</dt>
+<dd><code>{{ value }}</code><button type="button" class="um-link" data-copy-id aria-label="Copy {{ title }}">Copy</button></dd>
+{% endif %}
+{% endmacro %}
+
+<div data-device-reports>
+    <div class="um-device-heading">
+        <h4>Devices &amp; guest sessions</h4>
+        <button type="button" class="um-link" data-manage-guests>Manage Guest Sessions {{ svg_icon('chevron-right') }}</button>
     </div>
-    <div class="um-between"><span data-device-status-filter-count role="status">{{ events|length }} shown</span>
-        <button type="button" data-reset-devices>Clear filters</button>
-    </div>
-    <ol class="admin-device-status-list um-events" data-device-status-list>
-        {% for event in events %}
-            <li data-device-status-row
-                data-device-status-filter-key="{{ event.device_filter_key }}"
-                data-device-status-group-key="{{ event.device_status_group_key }}"
-                data-device-status-group-keys="{{ event.device_status_group_keys }}"
-                data-device-status-activity-key="{{ event.activity_key }}">
-                <details>
-                    <summary>
-                        <strong>{{ event.device_label }}</strong>
-                        <span>{{ event.account_email or ("Guest demo" if event.guest_session_id else "Unlinked browser") }}</span>
-                        <span class="{{ 'um-ok' if event.activity_key == 'active' else '' }}">{{ event.activity_label }}</span>
-                        <small>Last report {{ event.timestamp_label }}</small>
-                    </summary>
-                    <div class="admin-support-audit-meta">
-                        {{ event.stale_reason }} - {{ event.route or "Route unavailable" }}
-                    </div>
-                    <div class="admin-device-status-meta">
-                        <span class="admin-device-status-activity admin-device-status-activity-{{ event.activity_key }}">
-                            Status {{ event.activity_label }}
-                        </span>
-                        <span>Last active {{ event.last_active_label }}</span>
-                        {% if event.account_email %}
-                            <span>Account {{ event.account_display_name or event.account_email }}{% if event.account_display_name %} - {{ event.account_email }}{% endif %}</span>
-                            <span>User ID {{ event.user_id }}</span>
-                        {% elif event.guest_session_id %}
-                            <span>Guest Demo {{ event.guest_session_id }}</span>
-                            {% if event.guest_session_expires_at %}
-                                {% if event.guest_session_expired %}
-                                    <span class="admin-device-status-guest-expiry admin-device-status-guest-expired">
-                                        Demo expired{% if event.guest_session_expires_label %} {{ event.guest_session_expires_label }}{% endif %}
-                                    </span>
-                                {% else %}
-                                    <span class="admin-device-status-guest-expiry admin-device-status-guest-active"
-                                          data-guest-expiry-chip>
-                                        <span data-guest-expiry-label>Demo Active</span>
-                                        <strong data-guest-countdown
-                                                data-guest-expires-at="{{ event.guest_session_expires_at }}">
-                                            {{ event.guest_session_remaining_label }}
-                                        </strong>
-                                    </span>
-                                {% endif %}
-                            {% endif %}
-                        {% else %}
-                            <span>Unlinked browser session</span>
-                        {% endif %}
-                        {% if event.matched_identity_from_device %}
-                            <span class="admin-device-status-unlinked-match">Unlinked heartbeat matched by device ID</span>
-                        {% endif %}
-                        <span>Device {{ event.device_id }}</span>
-                        <span>Inactive {{ event.minutes_inactive }}m</span>
-                        <span>Hidden {{ event.minutes_hidden }}m</span>
-                    </div>
-                    <div class="admin-device-status-agent">{{ event.user_agent }}</div>
-                </details>
-            </li>
+    <div class="um-device-chips" role="group" aria-label="Device overview">
+        {% for key, label in [('all','All'), ('devices','Total devices'), ('active','Recently active'),
+                               ('inactive','Inactive'), ('registered','Registered'), ('guest','Guest sessions'),
+                               ('expired','Expired guests'), ('unlinked','Unlinked browsers')] %}
+        <button type="button" data-device-chip="{{ key }}" aria-pressed="{{ 'true' if key == 'all' else 'false' }}">{{ label }} <strong>{{ counts[key] }}</strong></button>
         {% endfor %}
-    </ol>
-    <div class="admin-device-status-empty" data-device-status-empty hidden>
-        {% if events %}No device status events match this filter.{% endif %}
+    </div>
+    <form data-device-controls role="search" aria-label="Device directory">
+        <input type="hidden" name="devices">
+        <div class="um-toolbar">
+            <label class="um-search">{{ svg_icon('search') }}
+                <input type="search" name="q" maxlength="250" aria-label="Search devices and accounts"
+                       placeholder="Search devices or accounts" title="Search by name, email, browser, OS or ID" autocomplete="off">
+            </label>
+            <button type="button" data-device-refine aria-expanded="false" aria-controls="deviceFilters">{{ svg_icon('filter') }} Filters <span></span></button>
+            <select name="sort" aria-label="Sort devices">
+                <option value="active_desc">Last active ↓</option><option value="active_asc">Last active ↑</option>
+                <option value="first_desc">First seen ↓</option><option value="first_asc">First seen ↑</option>
+                <option value="account">Account A–Z</option><option value="device">Device A–Z</option>
+                <option value="status">Status</option>
+            </select>
+        </div>
+        <div id="deviceFilters" class="um-filters" hidden>
+            <label>Account / device<select name="account" data-device-status-filter>
+                <option value="">All accounts</option>
+                {% for option in filters %}<option value="{{ option.key }}">{{ option.label }}</option>{% endfor %}
+            </select></label>
+            <label>Account type<select name="type" data-device-status-account-type-filter>
+                <option value="">All account types</option><option value="registered">Registered</option>
+                <option value="guest">Guest</option><option value="unlinked">Unlinked</option>
+            </select></label>
+            <label>Activity<select name="activity" data-device-status-activity-filter>
+                <option value="">All activity</option><option value="active">Recently active</option>
+                <option value="inactive">Inactive</option><option value="unknown">Unknown</option>
+            </select></label>
+            <label>Guest session<select name="guest">
+                <option value="">Any session</option><option value="all">All guest sessions</option>
+                <option value="active">Active guests</option><option value="expired">Expired guests</option>
+            </select></label>
+            {% for key, label in [('first_seen_at','First seen'), ('last_active_at','Last active')] %}
+            <label>{{ label }} from<input type="date" name="{{ key }}_from"></label>
+            <label>{{ label }} through<input type="date" name="{{ key }}_until"></label>
+            {% endfor %}
+        </div>
+        <div class="um-between">
+            <span data-device-status-filter-count role="status">Showing {{ (start|string ~ '–' ~ stop|string) if total else '0' }} of {{ total }} devices and sessions</span>
+            <button type="button" class="um-link" data-reset-devices>Clear filters</button>
+        </div>
+    </form>
+    <div data-device-results data-current-page="{{ page }}">
+        {% if events %}
+        <table class="um-devices" aria-label="Devices and guest sessions">
+            <thead><tr>
+                {% for name in ['Device','Account','Account type','First seen','Last active','Status','Actions'] %}
+                <th scope="col">{{ name }}</th>
+                {% endfor %}
+            </tr></thead>
+            {% for event in events %}
+            {% set guest = event.guest_session_id %}
+            {% set registered = event.account_type == 'registered' %}
+            {% set expired = event.guest_state == 'expired' %}
+            {% set guest_label = 'Guest · ' ~ guest[:8] if guest else '' %}
+            {% set label = event.device_label if event.device_id else 'Guest session' %}
+            {% set who = (event.account_display_name or event.account_email) if registered else (guest_label or 'Unlinked browser') %}
+            <tbody>
+                <tr data-device-status-row data-device-status-activity-key="{{ event.activity_key }}">
+                    <td>
+                        <div class="um-person">
+                            <span class="um-avatar">
+                                {% if not event.device_id %}{{ svg_icon('users') }}
+                                {% elif event.kind in ['Tablet','Mobile'] %}
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="{{ 4 if event.kind == 'Tablet' else 6 }}" y="2" width="{{ 16 if event.kind == 'Tablet' else 12 }}" height="20" rx="2"/><path d="M11 18h2"/></svg>
+                                {% else %}{{ svg_icon('monitor') }}{% endif %}
+                            </span>
+                            <div><strong>{{ label }}</strong>
+                            <small>{{ 'ID …' ~ event.device_id[-6:] if event.device_id else 'No current device report' }}</small></div>
+                        </div>
+                    </td>
+                    <td data-label="Account"><strong>{{ who }}</strong>
+                        {% if registered and event.account_email and event.account_email != who %}
+                        {% set email = event.account_email.partition('@') %}
+                        <small>{{ email[0] }}<wbr>{{ email[1] }}{{ email[2] }}</small>
+                        {% endif %}
+                    </td>
+                    <td data-label="Account type"><span class="um-badge" data-type="{{ event.account_type }}">{{ event.account_type|default('unlinked')|capitalize }}</span></td>
+                    <td data-label="First seen">{{ moment(event.first_seen_at, 'date') }}
+                        {% if event.first_seen_inferred %}<small title="Earliest retained report">Estimated</small>{% endif %}
+                    </td>
+                    <td data-label="Last active">{{ moment(event.last_active_at, 'relative') }}</td>
+                    <td data-label="Status">
+                        {% if expired %}<span class="um-state um-danger">Expired</span><small>{{ event.activity_label if event.activity_key != 'unknown' else 'Activity unknown' }}</small>
+                        {% else %}<span class="um-state {{ 'um-ok' if event.activity_key == 'active' else '' }}">{{ event.activity_label }}</span>{% endif %}
+                        {% if guest and not expired %}<small>{{ 'Active guest' if event.guest_session_active else 'Expiry unknown' }}</small>{% endif %}
+                    </td>
+                    <td>
+                        <button type="button" class="um-more" data-device-expand aria-label="Details for {{ label }}, {{ who }}"
+                                aria-expanded="false" aria-controls="deviceDetails{{ loop.index }}">{{ svg_icon('chevron-down') }}</button>
+                    </td>
+                </tr>
+                <tr id="deviceDetails{{ loop.index }}" class="um-device-details" hidden>
+                    <td colspan="7">
+                        <div class="um-device-grid">
+                            <section>
+                                <h5>Device information</h5>
+                                <dl>
+                                    {% if event.device_id %}
+                                    <dt>Device type</dt><dd>{{ event.kind }}</dd>
+                                    <dt>Browser</dt><dd>{{ event.browser }} {{ event.version }}</dd>
+                                    <dt>Operating system</dt><dd>{{ event.platform }}</dd>
+                                    {{ identifier('Device ID', event.device_id) }}
+                                    <dt>First seen</dt><dd>{{ moment(event.first_seen_at) }}{% if event.first_seen_inferred %}<small>Estimated from retained reports</small>{% endif %}</dd>
+                                    {% endif %}
+                                    <dt>Last report</dt><dd>{{ moment(event.timestamp) }}</dd>
+                                </dl>
+                            </section>
+                            <section>
+                                <h5>Account information</h5>
+                                <dl>
+                                    <dt>Account type</dt><dd>{{ event.account_type|default('unlinked')|capitalize }}</dd>
+                                    {% if registered %}
+                                    <dt>Name</dt><dd>{{ who }}</dd>
+                                    <dt>Email</dt><dd>{{ event.account_email or 'Unknown' }}</dd>
+                                    <dt>Account created on</dt><dd>{{ moment(event.account_created_at) }}</dd>
+                                    {{ identifier('User ID', event.user_id) }}
+                                    <dt>Account status</dt><dd>{{ event.account_status|replace('_', ' ')|capitalize }}</dd>
+                                    <dt>Email verified</dt><dd>{{ 'Yes' if event.account_verified else 'No' }}</dd>
+                                    {% endif %}
+                                    <dt>Association</dt><dd>{{ 'Account report' if registered else 'Guest session' if guest else 'Unlinked browser' }}</dd>
+                                </dl>
+                            </section>
+                            <section>
+                                <h5>Session information</h5>
+                                <dl>
+                                    {% if guest %}<dt>Session created on</dt><dd>{{ moment(event.guest_session_created_at) }}</dd>{% endif %}
+                                    <dt>Last active</dt><dd>{{ moment(event.last_active_at) }}</dd>
+                                    <dt>Activity</dt><dd>{{ event.activity_label }}</dd>
+                                    {% for name, minutes in [('Inactive',event.minutes_inactive), ('Hidden',event.minutes_hidden)] %}
+                                    {% if minutes is number %}<dt>{{ name }}</dt><dd>{{ minutes|round(1) }} min</dd>{% endif %}
+                                    {% endfor %}
+                                    {% if guest %}
+                                    <dt>Expires on</dt><dd>{{ moment(event.guest_session_expires_at) }}</dd>
+                                    {% if event.guest_session_ended_at %}<dt>Ended on</dt><dd>{{ moment(event.guest_session_ended_at) }}</dd>{% endif %}
+                                    <dt>Guest status</dt><dd>
+                                        {% if event.guest_session_active %}
+                                        <span data-guest-expiry-chip class="admin-device-status-guest-active">
+                                            <span data-guest-expiry-label>Demo Active</span>
+                                            <strong data-guest-countdown data-guest-expires-at="{{ event.guest_session_expires_at }}">{{ event.guest_session_remaining_label }}</strong>
+                                        </span>
+                                        {% elif expired %}<span class="admin-device-status-guest-expired">Demo expired</span>
+                                        {% else %}Unknown{% endif %}
+                                    </dd>
+                                    {% endif %}
+                                </dl>
+                            </section>
+                            <details>
+                                <summary>Technical diagnostics</summary>
+                                <dl>
+                                    {{ identifier('Guest session ID', guest) }}
+                                    {% if event.device_id %}
+                                    <dt>Last route</dt><dd>{{ event.route or 'Unavailable' }}</dd>
+                                    <dt>Report reason</dt><dd>{{ event.stale_reason or 'Unknown' }}</dd>
+                                    <dt>User agent</dt><dd>{{ event.user_agent or 'Unknown' }}</dd>
+                                    {% endif %}
+                                    {% if event.previous_account %}<dt>Previous association</dt><dd>{{ event.previous_account }} previously used this browser ID. Current user unknown.</dd>
+                                    {% elif event.shared_browser %}<dt>Previous association</dt><dd>Multiple identities used this browser ID. Current user unknown.</dd>{% endif %}
+                                </dl>
+                            </details>
+                        </div>
+                    </td>
+                </tr>
+            </tbody>
+            {% endfor %}
+        </table>
+        {% else %}
+        <p data-device-status-empty>{{ 'No devices or sessions match these filters.' if counts.all else 'No devices or sessions have been recorded.' }}</p>
+        {% endif %}
+        <div class="um-pages">
+            <label>Rows per page <select data-device-size>
+                {% for n in [10,25,50,100] %}<option value="{{ n }}" {% if size == n %}selected{% endif %}>{{ n }}</option>{% endfor %}
+            </select></label>
+            <button type="button" data-device-page="{{ page - 1 }}" {% if page == 1 %}disabled{% endif %}>‹ Previous</button>
+            <span>{{ page }} / {{ pages }}</span>
+            <button type="button" data-device-page="{{ page + 1 }}" {% if page >= pages %}disabled{% endif %}>Next ›</button>
+        </div>
+        <small class="um-device-note">Each device shows its latest retained report. Guest sessions without a current device report appear separately. Guest counts use unique sessions.</small>
     </div>
 </div>

@@ -225,15 +225,13 @@ def test_device_status_summary_includes_matching_account_email(monkeypatch, tmp_
     assert events[0]["minutes_inactive"] == 90.0
 
     options = device_status.device_status_filter_options(events)
-    account_type_options = device_status.device_status_account_type_filter_options(events)
+    assert events[0]["account_type"] == "registered"
+    assert events[0]["account_created_at"] == "2026-06-03T12:00:00Z"
+    assert device_status.device_report_page(events, {})["counts"]["registered"] == 1
 
     assert options == [{
         "key": "account:customer",
         "label": "Customer Account - customer@example.com",
-    }]
-    assert account_type_options == [{
-        "key": "group:active-account",
-        "label": "Active accounts (1)",
     }]
 
 
@@ -297,28 +295,13 @@ def test_device_status_summary_marks_guest_demo_expiration(monkeypatch, tmp_path
     assert events["expired-guest"]["device_filter_label"] == "Guest Demo expired expired-guest"
 
 
-def test_device_status_account_type_filter_shows_zero_non_expired_guest_demo_option():
-    options = device_status.device_status_account_type_filter_options([
-        {
-            "guest_session_id": "expired-guest",
-            "guest_session_expired": True,
-        },
-    ])
-
-    assert options == [
-        {
-            "key": "group:guest-demo",
-            "label": "Guest Demo accounts (1)",
-        },
-        {
-            "key": "group:guest-demo-active",
-            "label": "Non Expired Guest Demo accounts (0)",
-        },
-        {
-            "key": "group:guest-demo-expired",
-            "label": "Expired Guest Demo accounts (1)",
-        },
-    ]
+def test_expired_guest_filter_is_independent_of_device_activity():
+    rows = [{"guest_session_id": "expired-guest", "account_type": "guest",
+             "activity_key": "active", "guest_state": "expired"}]
+    page = device_status.device_report_page(rows, {"guest": "active"})
+    assert page["total"] == 0
+    assert page["counts"]["expired"] == 1
+    assert device_status.device_report_page(rows, {"guest": "expired", "activity": "active"})["total"] == 1
 
 
 def test_admin_delete_expired_guest_demo_sessions_delegates_only_to_purge_saga(
@@ -647,7 +630,7 @@ def test_admin_support_route_renders_device_status_filter(monkeypatch, tmp_path)
     assert 'data-device-status-filter' in html
     assert 'data-device-status-account-type-filter' in html
     assert 'data-device-status-activity-filter' in html
-    assert '<option value="all">All accounts</option>' in html
+    assert '<option value="">All accounts</option>' in html
     assert '<option value="active">Recently active</option>' in html
     assert '<option value="inactive">Inactive</option>' in html
     assert 'data-device-status-filter' not in maintenance
@@ -657,35 +640,31 @@ def test_admin_support_route_renders_device_status_filter(monkeypatch, tmp_path)
     assert "Preview Cleanup" in maintenance
     assert "PURGE ALL EXPIRED GUEST DATA" in maintenance
     assert 'name="approval"' in maintenance
-    assert 'value="group:guest-demo"' in html
-    assert "Guest Demo accounts (2)" in html
-    assert 'value="group:guest-demo-active"' in html
-    assert "Non Expired Guest Demo accounts (1)" in html
-    assert 'value="group:guest-demo-expired"' in html
-    assert "Expired Guest Demo accounts (1)" in html
-    assert 'value="group:active-account"' in html
-    assert "Active accounts (2)" in html
-    assert "Unlinked browsers" not in html
+    assert 'value="guest">Guest' in html
+    assert "Guest sessions <strong>2</strong>" in html
+    assert 'value="active">Active guests' in html
+    assert 'value="expired">Expired guests' in html
+    assert "Expired guests <strong>1</strong>" in html
+    assert "Registered <strong>2</strong>" in html
+    assert "Unlinked browsers <strong>1</strong>" in html
+    assert "Total devices <strong>5</strong>" in html
+    assert "Active accounts" not in html
+    assert "View Device Status" in maintenance and "Manage Guest Sessions" in html
     assert 'value="account:customer"' in html
     assert "Customer Account - customer@example.com" in html
     assert 'value="anonymous"' in html
-    assert 'data-device-status-filter-key="account:customer"' in html
-    assert 'data-device-status-filter-key="anonymous"' in html
-    assert 'data-device-status-filter-key="guest:active-guest"' in html
-    assert 'data-device-status-filter-key="guest:expired-guest"' in html
-    assert 'data-device-status-group-key="group:guest-demo"' in html
-    assert 'data-device-status-group-key="group:active-account"' in html
-    assert 'data-device-status-group-key="group:unlinked-browser"' in html
-    assert 'data-device-status-group-keys="group:guest-demo group:guest-demo-active"' in html
-    assert 'data-device-status-group-keys="group:guest-demo group:guest-demo-expired"' in html
-    assert 'data-device-status-group-keys="group:active-account"' in html
-    assert 'data-device-status-group-keys="group:unlinked-browser"' in html
+    assert 'value="guest:active-guest"' in html
+    assert 'value="guest:expired-guest"' in html
+    assert 'data-type="registered"' in html
+    assert 'data-type="guest"' in html
+    assert 'data-type="unlinked"' in html
     assert 'data-device-status-activity-key="active"' in html
     assert 'data-device-status-activity-key="inactive"' in html
-    assert "admin-device-status-activity-active" in html
-    assert "admin-device-status-activity-inactive" in html
-    assert "Status Recently active" in html
-    assert "Status Inactive" in html
+    assert "Recently active" in html
+    assert "Inactive" in html
+    assert 'data-device-expand' in html and 'aria-controls="deviceDetails1"' in html
+    assert "Account created on" in html and "First seen" in html
+    assert "private-" not in html and "firebase-customer-secret" not in html
 
 
 def test_admin_support_route_labels_guest_demo_expiration(monkeypatch, tmp_path):
@@ -743,14 +722,14 @@ def test_admin_support_route_labels_guest_demo_expiration(monkeypatch, tmp_path)
         html = page.data.decode("utf-8")
 
     assert page.status_code == 200
-    assert "Guest Demo active-guest" in html
+    assert "<code>active-guest</code>" in html
     assert "Guest Demo Active active-guest" in html
     assert "Demo Active" in html
     assert 'data-guest-expiry-chip' in html
     assert "admin-device-status-guest-active" in html
-    assert "Guest Demo expired-guest" in html
+    assert "<code>expired-guest</code>" in html
     assert "Guest Demo expired expired-guest" in html
-    assert "Demo expired Jul 4, 2026 2:00 AM UTC" in html
+    assert "Demo expired" in html and 'datetime="2026-07-04T02:00:00Z"' in html
     assert "admin-device-status-guest-expired" in html
     assert "Demo deletes in" not in html
 
@@ -839,7 +818,7 @@ def test_device_status_route_ignores_stale_session_and_anonymous_payload_user_id
     assert events[0]["device_filter_label"] == "Unlinked Browser"
 
 
-def test_device_status_summary_matches_unlinked_ping_to_known_same_device(monkeypatch, tmp_path):
+def test_device_status_summary_keeps_prior_device_match_separate_from_current_user(monkeypatch, tmp_path):
     configure_admin_support(monkeypatch, tmp_path)
     configure_device_status(monkeypatch, tmp_path)
     monkeypatch.setattr(
@@ -876,11 +855,11 @@ def test_device_status_summary_matches_unlinked_ping_to_known_same_device(monkey
 
     assert len(events) == 1
     assert events[0]["device_id"] == "same-browser"
-    assert events[0]["user_id"] == "customer"
-    assert events[0]["account_email"] == "customer@example.com"
+    assert events[0]["user_id"] == "" and events[0]["account_email"] == ""
+    assert events[0]["account_type"] == "unlinked"
     assert events[0]["stale_reason"] == "active-heartbeat"
-    assert events[0]["matched_identity_from_device"] is True
-    assert events[0]["device_filter_key"] == "account:customer"
+    assert events[0]["previous_account"] == "Customer Account"
+    assert events[0]["device_filter_key"] == "anonymous"
     assert events[0]["activity_label"] == "Recently active"
 
 
@@ -925,40 +904,21 @@ def test_admin_support_route_labels_unlinked_same_device_heartbeat(monkeypatch, 
         html = page.data.decode("utf-8")
 
     assert page.status_code == 200
-    assert "Last report Jul 4, 2026 3:29 AM UTC" in html
-    assert "Account Customer Account - customer@example.com" in html
-    assert "Unlinked heartbeat matched by device ID" in html
-    assert "Unlinked browser session" not in html
+    assert 'datetime="2026-07-04T03:29:00Z"' in html
+    assert "Customer Account previously used this browser ID" in html
+    assert "customer@example.com" not in html
+    assert 'data-type="unlinked"' in html
 
 
-def test_device_status_filter_hides_non_matching_rows():
+def test_device_status_heartbeats_and_countdowns():
     script = Path("PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
-    css = Path("PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
 
-    assert 'row.classList.toggle("admin-device-status-row-hidden", !matches)' in script
     assert 'const DEVICE_STATUS_ACTIVE_SEND_INTERVAL_MS = 5 * 60 * 1000;' in script
     assert 'postDeviceStatusPayload("/api/device-status", buildDeviceActivePayload(reason));' in script
     assert 'sendDeviceActiveReport("active-heartbeat", { force: true });' in script
     assert 'markDeviceUserActivity({ reportActive: true })' in script
     assert 'expiryChip.classList.toggle("admin-device-status-guest-active", isActive);' in script
     assert 'label.textContent = isActive ? "Demo Active" : "Demo expired";' in script
-    assert 'const accountTypeFilter = panel.querySelector("[data-device-status-account-type-filter]");' in script
-    assert 'const selectedType = accountTypeFilter ? accountTypeFilter.value || "all" : "all";' in script
-    assert 'const selectedActivity = activityFilter ? activityFilter.value || "all" : "all";' in script
-    assert 'const matchesAccount = selectedKey === "all" || row.dataset.deviceStatusFilterKey === selectedKey;' in script
-    assert "const matchesType = selectedType === \"all\" || groupKeys.includes(selectedType);" in script
-    assert 'const matchesActivity = selectedActivity === "all" || row.dataset.deviceStatusActivityKey === selectedActivity;' in script
-    assert "const matches = matchesAccount && matchesType && matchesActivity;" in script
-    assert 'const hasActiveFilter = selectedKey !== "all" || selectedType !== "all" || selectedActivity !== "all";' in script
-    assert 'accountTypeFilter.addEventListener("change", applyFilter);' in script
-    assert 'activityFilter.addEventListener("change", applyFilter);' in script
-    assert ".admin-device-status-list [data-device-status-row][hidden]" in css
-    assert ".admin-device-status-list [data-device-status-row].admin-device-status-row-hidden" in css
-    assert ".admin-device-status-meta .admin-device-status-activity-active" in css
-    assert ".admin-device-status-meta .admin-device-status-activity-inactive" in css
-    assert ".admin-device-status-meta .admin-device-status-guest-active" in css
-    assert ".admin-device-status-meta .admin-device-status-guest-expired" in css
-    assert "display: none !important;" in css
 
 
 def test_delegated_admin_cannot_manage_admin_access(monkeypatch, tmp_path):

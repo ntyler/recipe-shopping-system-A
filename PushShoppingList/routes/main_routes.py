@@ -254,8 +254,6 @@ from PushShoppingList.services.guest_session_service import guest_session_is_val
 from PushShoppingList.services.user_management_service import csrf_token as admin_csrf_token
 from PushShoppingList.services.admin_support_service import support_access_notices_for_user
 from PushShoppingList.services.device_status_service import device_status_summary
-from PushShoppingList.services.device_status_service import device_status_account_type_filter_options
-from PushShoppingList.services.device_status_service import device_status_filter_options
 from PushShoppingList.services.device_status_service import record_device_status_event
 
 main_bp = Blueprint("main_bp", __name__)
@@ -7007,10 +7005,8 @@ def current_recipes_section():
 def user_devices_section():
     if not admin_support.active_admin(current_public_user()):
         abort(403)
-    events = device_status_summary()
-    return render_template("sections/user_devices.html", events=events,
-                           filters=device_status_filter_options(events),
-                           types=device_status_account_type_filter_options(events)), {
+    page = device_status.device_report_page(device_status_summary(), request.args)
+    return render_template("sections/user_devices.html", **page), {
         "Cache-Control": "private, no-store",
     }
 

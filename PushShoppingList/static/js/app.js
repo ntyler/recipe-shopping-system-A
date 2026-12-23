@@ -7717,7 +7717,8 @@ function minutesSince(timestamp, fallback = 0) {
 }
 
 function shoppingRouteForDeviceStatus() {
-    return `${window.location.pathname || "/"}${window.location.search || ""}${window.location.hash || ""}`;
+    const section = /^#[a-zA-Z][\w-]{0,60}(?:Section|Panel|Page|Header)$/.test(location.hash);
+    return (location.pathname || "/") + (section ? location.hash : "");
 }
 
 function markDeviceUserActivity(options = {}) {
@@ -8135,7 +8136,6 @@ function afterDynamicMarkupLoaded(options = {}) {
     updatePantryNameQuestionNav();
     bindPantryReceiptConfidenceToggle(options.root || document);
     bindPantryReceiptDateWarnings(options.root || document);
-    initDeviceStatusFilters(options.root || document);
     initDeferredImages(options.root || document);
     decorateRecipeCoverImages();
     applyKnownRecipeImageProgressItems();
@@ -8515,6 +8515,10 @@ function updateGuestCountdownElement(element) {
 
 function initGuestCountdowns() {
     const countdowns = Array.from(document.querySelectorAll("[data-guest-countdown]"));
+    if (window.guestCountdownTimer) {
+        window.clearInterval(window.guestCountdownTimer);
+        window.guestCountdownTimer = null;
+    }
     if (!countdowns.length) {
         return;
     }
@@ -8522,7 +8526,7 @@ function initGuestCountdowns() {
     const tick = () => {
         let hasActiveCountdown = false;
         countdowns.forEach(element => {
-            hasActiveCountdown = updateGuestCountdownElement(element) || hasActiveCountdown;
+            if (element.isConnected) hasActiveCountdown = updateGuestCountdownElement(element) || hasActiveCountdown;
         });
 
         if (!hasActiveCountdown && window.guestCountdownTimer) {
@@ -8533,9 +8537,6 @@ function initGuestCountdowns() {
 
     tick();
 
-    if (window.guestCountdownTimer) {
-        window.clearInterval(window.guestCountdownTimer);
-    }
     window.guestCountdownTimer = window.setInterval(tick, 1000);
 }
 
@@ -10057,75 +10058,6 @@ function closeAiPantryPanel() {
     return false;
 }
 
-function initDeviceStatusFilters(scope = document) {
-    const root = scope && scope.querySelectorAll ? scope : document;
-    const panels = [
-        ...(root.matches && root.matches(".admin-device-status") ? [root] : []),
-        ...root.querySelectorAll(".admin-device-status"),
-    ];
-
-    panels.forEach(panel => {
-        if (panel.dataset.deviceStatusFilterBound === "1") {
-            return;
-        }
-
-        const accountFilter = panel.querySelector("[data-device-status-filter]");
-        const accountTypeFilter = panel.querySelector("[data-device-status-account-type-filter]");
-        const activityFilter = panel.querySelector("[data-device-status-activity-filter]");
-        const rows = panel ? [...panel.querySelectorAll("[data-device-status-row]")] : [];
-        const count = panel ? panel.querySelector("[data-device-status-filter-count]") : null;
-        const empty = panel ? panel.querySelector("[data-device-status-empty]") : null;
-
-        const applyFilter = () => {
-            const selectedKey = accountFilter ? accountFilter.value || "all" : "all";
-            const selectedType = accountTypeFilter ? accountTypeFilter.value || "all" : "all";
-            const selectedActivity = activityFilter ? activityFilter.value || "all" : "all";
-            let visibleCount = 0;
-
-            rows.forEach(row => {
-                const groupKeys = String(row.dataset.deviceStatusGroupKeys || row.dataset.deviceStatusGroupKey || "")
-                    .split(/\s+/)
-                    .filter(Boolean);
-                const matchesAccount = selectedKey === "all" || row.dataset.deviceStatusFilterKey === selectedKey;
-                const matchesType = selectedType === "all" || groupKeys.includes(selectedType);
-                const matchesActivity = selectedActivity === "all" || row.dataset.deviceStatusActivityKey === selectedActivity;
-                const matches = matchesAccount && matchesType && matchesActivity;
-                row.hidden = !matches;
-                row.classList.toggle("admin-device-status-row-hidden", !matches);
-                if (matches) {
-                    visibleCount += 1;
-                }
-            });
-
-            if (count) {
-                const hasActiveFilter = selectedKey !== "all" || selectedType !== "all" || selectedActivity !== "all";
-                count.textContent = !hasActiveFilter
-                    ? `${rows.length} shown`
-                    : `${visibleCount} of ${rows.length} shown`;
-            }
-
-            if (empty) {
-                empty.hidden = visibleCount > 0;
-            }
-        };
-
-        panel.querySelector("[data-reset-devices]")?.addEventListener("click", () => {
-            for (const field of [accountFilter, accountTypeFilter, activityFilter]) field.value = "all";
-            applyFilter();
-        });
-        panel.dataset.deviceStatusFilterBound = "1";
-        if (accountFilter) {
-            accountFilter.addEventListener("change", applyFilter);
-        }
-        if (accountTypeFilter) {
-            accountTypeFilter.addEventListener("change", applyFilter);
-        }
-        if (activityFilter) {
-            activityFilter.addEventListener("change", applyFilter);
-        }
-        applyFilter();
-    });
-}
 
 function openSharedRecipePdfsPanel() {
     openAppPage("recipesPage", {targetId: "recipePdfs"});
@@ -69533,7 +69465,6 @@ document.addEventListener("DOMContentLoaded", function () {
         ["bindFirebaseAuthInfo", bindFirebaseAuthInfo],
         ["bindPasswordSafetyInfo", bindPasswordSafetyInfo],
         ["restoreRememberedAccountPanelOpen", restoreRememberedAccountPanelOpen],
-        ["initDeviceStatusFilters", initDeviceStatusFilters],
         ["initGuestCountdowns", initGuestCountdowns],
         ["bindGuestAuthChoices", bindGuestAuthChoices],
         ["initPhoneCountryInputs", initPhoneCountryInputs],
