@@ -75,7 +75,6 @@
         const bulk = find(".pw-bulk");
         const selectButton = find(".pw-tools [data-pw=select]");
         const checkAll = find("[data-visible]");
-        const output = find(".pw-output");
         const prefix = scope();
         const setting = key => safeStorageGet(localStorage, prefix + key);
         const remember = (key, value) => safeStorageSet(localStorage, prefix + key, value);
@@ -90,7 +89,7 @@
         let anchorId = null;
         let press = null, heldButton = null;
         const collapsed = new Set();
-        let modalVersion = 0, loadVersion = 0, cookVersion = 0, dirty = false, saving = false;
+        let modalVersion = 0, loadVersion = 0, dirty = false, saving = false;
         const cards = new Map();
         let disposeReceipts;
 
@@ -127,7 +126,6 @@
                 selected.clear();
                 if (loc && !data.locations.some(l => l.value === loc)) loc = "";
                 render();
-                if (tab === "ai" && !root.closest("[hidden]")) cook(tool);
                 return true;
             } catch (err) {
                 error(err.message);
@@ -789,26 +787,8 @@
             }
         }
 
-        async function cook(key) {
-            const version = ++cookVersion;
-            tool = key;
-            for (const el of find(".pw-choices").children) el.setAttribute("aria-pressed",String(el.dataset.pw === key));
-            output.replaceChildren(node("p","Loading cooking tools…"));
-            try {
-                const html = await get(key === "suggestions" ? "soon" : key);
-                if (version !== cookVersion || tab !== "ai") return;
-                output.innerHTML = html;
-                for (const form of output.querySelectorAll("form[action]")) {
-                    form.onsubmit = event => {
-                        event.preventDefault();
-                        submit(form.getAttribute("action"),new FormData(form));
-                    };
-                }
-            } catch (err) {
-                if (version === cookVersion) output.replaceChildren(node("p",err.message),btn("Try again",() => cook(key)));
-            }
-        }
         function navigate(key, push = true) {
+            const launch = ["cook", "feeling", "missing", "suggestions"].includes(key);
             if (key === "ai") key = tool || "cook";
             if (push) appShellUpdateHash(paths[key]);
             const next = ["all","soon","expired","trash"].includes(key) ? key : "ai";
@@ -821,7 +801,10 @@
             }
             tab = next;
             render();
-            if (tab === "ai") cook(key);
+            if (tab === "ai") {
+                tool = key;
+                if (launch) openRecipeDiscovery({preset: key});
+            }
             scroller.scrollTop = 0;
         }
         function more() {

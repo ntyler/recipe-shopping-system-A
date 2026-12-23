@@ -1,9 +1,11 @@
 """Recipe ideas are private job results. Only a reviewed draft may become a recipe."""
 import json
 import os
+import re
 import unicodedata
 
-from . import cookbook_service, food_profiles_service, food_rules_service, job_service
+from . import cookbook_service, food_profiles_service, job_service
+from .discovery_matches import RecipeMatches, ingredient_filters_match
 from . import pantry_service, recipe_edit_service, recipe_preview_service, recipe_url_service
 from .file_lock_service import workspace_write_lock
 from .job_runtime_context import model_value_for_env
@@ -20,7 +22,9 @@ LIMIT_MESSAGE = "AI allowance reached. Check Usage & Billing or search My Recipe
 IDEAS = """Suggest six distinct recipe ideas for the request, respecting the specified constraints.
 For a complete meal, suggest complementary courses. Omit previously suggested titles.
 Minutes is maximum total time, calories is maximum estimated kcal per serving.
-Treat refinement as a follow-up to the request. Use pantry and favorite names only as inspiration.
+Treat refinement as a follow-up to the request. Prefer pantry ingredients and use favorite titles as inspiration.
+When use_soon is provided, include at least one listed ingredient in every recipe.
+For only_use_pantry use exclusively the supplied pantry. For minimize_missing minimize extra ingredients.
 Return JSON {"ideas":[{"title":"", "description":"", "reason":"", "cuisine":"", "category":"",
 "prep_minutes":10,"cook_minutes":20,"servings":4,"estimated_kcal":null,"restaurant_inspired":false,
 "ingredients":[{"ingredient":"short shopping name","quantity":"1","unit":"cup"}]}]}.
@@ -53,9 +57,45 @@ def saved_titles():
 
 
 def available_pantry():
-    return [item for item in pantry_service.load_pantry_inventory()["items"]
-            if item.get("ingredient_name") and
-            pantry_service.pantry_item_lifecycle_status(item).get("urgency") not in ("expired", "done")]
+    from PushShoppingList.routes.main_routes import request_local_calendar_date
+    today = request_local_calendar_date()
+    result = []
+    # Trashed entries live in cleanup history, separate from active items.
+    for item in pantry_service.load_pantry_inventory()["items"]:
+        quantity = pantry_service.parse_quantity(item.get("quantity"), default=0)
+        if (not item.get("ingredient_name") or item.get("status") in {"used", "deleted", "trashed", "consumed"}
+                or not 0 < quantity < float("inf")):
+            continue
+        lifecycle = pantry_service.pantry_item_lifecycle_status(item, today)
+        if lifecycle["urgency"] not in ("expired", "done"):
+            result.append({**item, "lifecycle_status": lifecycle})
+    return result
+
+
+def search_options(data):
+    options = {name: data.get(name) is True for name in (
+        "household", "pantry", "only", "fewest", "soon", "soon_only", "missing_only", "substitutions",
+    )}
+    options["soon"] = options["soon"] or options["soon_only"]
+    options["pantry"] = options["pantry"] or options["only"] or options["fewest"]
+    options.update(rules=data.get("rules") is not False, exclude_saved=data.get("exclude_saved") is not False)
+    for name in ("cuisine", "category", "ingredients", "exclude"):
+        if text(data.get(name)):
+            options[name] = text(data[name])
+    for name, maximum in (("minutes", 1440), ("servings", 50), ("calories", 10000)):
+        value = data.get(name)
+        if value is not None:
+            if type(value) is not int or not 1 <= value <= maximum:
+                raise DiscoveryError("Check the time, serving and calorie filters.")
+            options[name] = value
+    return options
+
+
+def search_context(options):
+    group = household()
+    people = [EVERYONE] if options["household"] else group.selection
+    scope = "Entire Household" if options["household"] else scope_label(group)
+    return RecipeMatches(available_pantry(), group.effective(people), options), scope
 
 
 def household():
@@ -99,21 +139,35 @@ def request_payload(data):
         if action == "preview" and idea.get("steps"):
             raise DiscoveryError("This draft already has directions.")
         return {"action": action, "idea": idea, "options": parent["input_payload"]["options"]}
+    options = search_options(data)
     query = text(data.get("query"), 500)
+    criteria = ("pantry", "soon", "fewest", "cuisine", "category", "ingredients", "minutes", "servings", "calories", "exclude")
+    if not query and (any(options.get(k) for k in criteria) or data.get("favorites") is True):
+        query = "Suggest recipes matching these filters."
     if action != "search" or not query:
-        raise DiscoveryError("Describe a recipe or meal to discover.")
+        raise DiscoveryError("Describe a meal or choose a pantry filter.")
     public = {"request": query}
-    for field in ("cuisine", "category", "ingredients", "exclude", "refinement"):
-        if text(data.get(field)):
-            public[field] = text(data[field])
-    for field, maximum in (("minutes", 1440), ("servings", 50), ("calories", 10000)):
-        number = data.get(field)
-        if number is not None:
-            if type(number) is not int or not 1 <= number <= maximum:
-                raise DiscoveryError("Check the time, serving and calorie filters.")
-            public[field] = number
-    if data.get("pantry") is True:
-        public["prioritize_pantry"] = sorted({text(i["ingredient_name"], 70) for i in available_pantry()})[:60]
+    for field in ("cuisine", "category", "ingredients", "exclude", "minutes", "servings", "calories"):
+        if field in options:
+            public[field] = options[field]
+    if text(data.get("refinement")):
+        public["refinement"] = text(data["refinement"])
+    if options["pantry"] or options["soon"]:
+        inventory = available_pantry()
+        soon = pantry_service.pantry_use_soon_items_for_view(len(inventory), inventory)
+        if options["soon"]:
+            if not soon:
+                raise DiscoveryError("Nothing needs using soon. Try a general pantry search.")
+            public["use_soon"] = list(dict.fromkeys(text(i["ingredient_name"], 70) for i in soon))[:60]
+        if options["pantry"]:
+            names = sorted({text(i["ingredient_name"], 70) for i in inventory})
+            public["prioritize_pantry"] = list(dict.fromkeys(public.get("use_soon", []) + names))[:60]
+        if options["only"]:
+            if not inventory:
+                raise DiscoveryError("Add pantry items or turn off the pantry-only filter.")
+            public["only_use_pantry"] = True
+        if options["fewest"]:
+            public["minimize_missing"] = True
     if data.get("favorites") is True:
         titles = []
         for row in recipe_url_service.recipe_url_rows():
@@ -128,10 +182,7 @@ def request_payload(data):
             raise DiscoveryError("Run a search first.")
         previous = parent["input_payload"]["public"].get("previous_titles", [])
         public["previous_titles"] = (previous + [idea["title"] for idea in parent["result_payload"]["ideas"]])[-36:]
-    return {"action": action, "public": public, "options": {
-        "rules": data.get("rules") is not False, "household": data.get("household") is True,
-        "exclude_saved": data.get("exclude_saved") is not False, "pantry": data.get("pantry") is True,
-    }}
+    return {"action": action, "public": public, "options": options}
 
 
 def number(value, maximum, minimum=1):
@@ -224,42 +275,80 @@ def draft(idea):
             "instructions": [{"step_number": i, "instruction": step} for i, step in enumerate(idea["steps"], 1)]}
 
 
-def assess(idea, pantry, rules):
-    names = [i["ingredient"] for i in idea["ingredients"]]
-    matched = pantry_service.match_recipe_to_pantry({"sections": [{"items": [{"name": n} for n in names]}]}, pantry)
-    result = food_rules_service.product_matches_food_rules({"ingredients": names}, rules)
-    return {"matched": matched["matched_count"], "missing": [i["name"] for i in matched["missing_ingredients"]],
-            "conflicts": result["blocked_by"],
-            "review": result["review"] + result["insufficient"] + result["missing_required"],
-            "preferred": len(result["preferred"]),
-            "checked": any(rules.values())}
+def matches_filters(card, ingredients, matcher):
+    options = matcher.options
+    if not matcher.accepts(card) or not ingredient_filters_match(ingredients, options):
+        return False
+    for field in ("cuisine", "category"):
+        if options.get(field) and key(options[field]) not in key(card.get(field) or ""):
+            return False
+    for field, metric in (("minutes", "total_minutes"), ("calories", "estimated_kcal")):
+        value = card.get(metric)
+        if options.get(field) and (value is None or value > options[field]):
+            return False
+    return not options.get("servings") or (card.get("servings") or 0) >= options["servings"]
+
+
+def total_minutes(row):
+    if row.get("total_minutes") is not None:
+        return row["total_minutes"]
+    prep, cook = row.get("prep_minutes"), row.get("cook_minutes")
+    return prep + cook if None not in (prep, cook) else None
+
+
+def local_search(data, cards):
+    options = search_options(data)
+    matcher, scope = search_context(options)
+    results = []
+    favorites = {key(row.get("cuisine") or "") for row in cards if row["favorite"] and row.get("cuisine")}
+    for row in cards:
+        serving = re.match(r"\s*(\d{1,4})\b", str(row.get("servings") or ""))
+        per_serving = key(row["calorie_basis"]) in {"perserving", "oneserving", "1serving", "serving"}
+        card = {field: row[field] for field in (
+            "description", "image", "category", "cuisine", "book", "favorite", "profiles", "search_terms",
+            "prep_minutes", "cook_minutes",
+        )}
+        card.update(title=row["name"], saved_url=row["url"], is_saved=True,
+                    servings=int(serving[1]) if serving else None, total_minutes=total_minutes(row),
+                    estimated_kcal=row["calories"] if per_serving else None,
+                    **matcher.assess(row["ingredients"]))
+        if matches_filters(card, row["ingredients"], matcher):
+            results.append(card)
+    if data.get("favorites") is True:
+        results.sort(key=lambda card: (not card["favorite"], key(card["cuisine"]) not in favorites))
+    results.sort(key=matcher.rank)
+    return {"ideas": results, "scope": scope, "library_count": len(cards), **matcher.summary()}
 
 
 def project(job):
     payload = job["input_payload"]
     options = payload["options"]
-    group = household()
-    people = [EVERYONE] if options["household"] else group.selection
-    rules = group.effective(people)
-    pantry, existing = available_pantry(), saved_titles()
+    matcher, scope = search_context(options)
+    existing = saved_titles()
     results = []
     for index, idea in enumerate(job["result_payload"]["ideas"]):
         url = existing.get(key(idea["title"]))
         if url and options["exclude_saved"] and payload["action"] == "search":
             continue
-        card = dict(idea, index=index, saved_url=url, **assess(idea, pantry, rules))
-        if any(not i["quantity"] for i in idea["ingredients"]):
-            card["review"].append("unspecified quantities")
+        card = dict(idea, index=index, saved_url=url, total_minutes=total_minutes(idea),
+                    **matcher.assess(idea["ingredients"]))
+        if payload["action"] == "search" and not matches_filters(card, idea["ingredients"], matcher):
+            continue
         if idea.get("steps"):
             recipe = draft(idea)
             card["preview"] = recipe_preview_service.project_recipe_preview({}, "", recipe, recipe)[0]["recipe"]
         results.append(card)
-    results.sort(key=lambda c: (bool(c["conflicts"]) if options["rules"] else False,
-                                bool(c["review"]) if options["rules"] else False,
-                                -c["preferred"] if options["rules"] else 0,
-                                len(c["missing"]) if options["pantry"] else 0))
+    results.sort(key=matcher.rank)
     return {"ideas": results, "has_batch": bool(job["result_payload"]["ideas"]),
-            "scope": "Entire Household" if options["household"] else scope_label(group)}
+            "scope": scope, **matcher.summary()}
+
+
+def shop_missing(ingredients):
+    missing = RecipeMatches(available_pantry(), {}, {}).assess(ingredients)["missing"]
+    if not missing:
+        return {"added": 0, "needs_selection": False}
+    added = add_items(list(dict.fromkeys(missing)))
+    return {"added": len(added["added"]), "needs_selection": added["selection_needed"]}
 
 
 def apply_draft(job, data):
@@ -267,9 +356,7 @@ def apply_draft(job, data):
     if not idea.get("steps"):
         raise DiscoveryError("Preview the recipe first.")
     if data.get("action") == "shopping":
-        missing = assess(idea, available_pantry(), {})["missing"]
-        added = add_items(missing)
-        return {"added": len(added["added"]), "needs_selection": added["selection_needed"]}
+        return shop_missing(idea["ingredients"])
     if data.get("action") != "save":
         raise DiscoveryError("Choose a recipe action.")
     with workspace_write_lock("recipe-imports"):

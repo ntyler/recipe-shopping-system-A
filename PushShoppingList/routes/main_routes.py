@@ -6900,7 +6900,7 @@ def recipe_search_terms(saved, record, ingredient_record, assignment):
     return " ".join(terms)[:5000]
 
 
-def mobile_recipe_cards(cookbook=None, menu_store=None):
+def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only_url=None):
     """Read the current workspace's collection without building the full editors."""
     index = {} if cookbook else cookbook_recipe_index()
     ingredients = load_recipe_ingredients()
@@ -6908,6 +6908,8 @@ def mobile_recipe_cards(cookbook=None, menu_store=None):
     rows = cookbook["recipes"] if cookbook else recipe_url_rows()
     for row in rows:
         url = row["url"]
+        if only_url is not None and url != only_url:
+            continue
         key = normalize_recipe_url_key(url)
         saved = load_recipe_output_metadata(url) or {}
         record = index.get("records_by_key", {}).get(key, {})
@@ -6956,6 +6958,33 @@ def mobile_recipe_cards(cookbook=None, menu_store=None):
             "image": cover.get("card_url") or cover.get("thumb_url") or cover.get("src"),
             "srcset": cover.get("srcset"),
         })
+        if discovery:
+            # Internal only. Never expose the stored recipe, notes or raw
+            # ingredient records through the public cards response.
+            meta = ingredients.get(key) or {}
+            source = meta.get("shopping_preview_recipe") or saved
+            if not isinstance(source, dict) or not source.get("ingredients"):
+                source = saved if saved.get("ingredients") else meta
+            rows_for_matching = []
+            for raw in source.get("ingredients") or []:
+                item = raw if isinstance(raw, dict) else {"ingredient": raw}
+                if not (item.get("ingredient") or item.get("name")):
+                    continue
+                mapping = purchase_mapping_for_recipe_ingredient(item)
+                rows_for_matching.append({
+                    **item, "purchasable_item": mapping["purchasable_item"],
+                    "purchase_group": mapping["purchase_group"],
+                    "quantity": recipe_base_ingredient_quantity(item, source),
+                    "unit": recipe_base_ingredient_unit(item, source),
+                })
+            cards[-1].update(
+                ingredients=rows_for_matching, servings=recipe_base_servings(source),
+                prep_minutes=duration_minutes(source.get("prep_time")),
+                cook_minutes=duration_minutes(source.get("cook_time")),
+                total_minutes=duration_minutes(source.get("total_time")),
+                description=clean_display_text(saved.get("description"))[:260],
+                calorie_basis=recipe_view_nutrition_summary(saved.get("nutrition"))["serving_basis"],
+            )
         if cookbook:
             cards[-1].update(mobile_menu_item_fields(record, saved))
     return cards

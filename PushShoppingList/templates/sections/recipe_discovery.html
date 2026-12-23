@@ -6,30 +6,39 @@
     </header>
     <div class="rd-scroll">
         <form id="rdForm">
-            <div class="rd-modes" role="group" aria-label="Search mode">
+            <div class="rd-modes" role="group" aria-label="Recipe source">
                 <button type="button" data-rd="local" aria-pressed="false">My Recipes</button>
-                <button type="button" aria-pressed="true" data-rd="focus">✦ Discover with AI</button>
+                <button type="button" data-rd="focus" aria-pressed="true">✦ Discover with AI</button>
+                <button type="button" data-rd="both" aria-pressed="false">Both</button>
             </div>
+            <p class="rd-notice" data-notice></p>
             <label class="rd-prompt">What would you like to cook?
-                <textarea name="query" rows="2" maxlength="500" placeholder="Try Peruvian food or a quick dinner with chicken" required></textarea>
+                <textarea name="query" rows="2" maxlength="500" placeholder="Try Peruvian food or a quick dinner with chicken"></textarea>
             </label>
             <div class="rd-chips" role="group" aria-label="Ideas to try">
-                {% for name, idea in [
-                     ("Peruvian food", "Explore Peruvian food"),
-                     ("Use my pantry", "What can I make with what I have?"),
-                     ("Under 30 min", "Easy weeknight dinners under 30 minutes"),
-                     ("Like my favorites", "Suggest recipes similar to my favorites"),
-                     ("Plan a meal", "Plan a complete meal with complementary courses"),
-                     ("Healthy ideas", "Balanced meals with plenty of vegetables")] %}
-                <button type="button" data-idea="{{ idea }}">{{ name }}</button>
+                {% for key, name in [
+                    ("pantry", "Use my pantry"), ("soon", "Use expiring items"), ("fewest", "Fewest missing"),
+                    ("fast", "Under 30 min"), ("favorites", "Like my favorites"), ("peruvian", "Peruvian food"),
+                    ("healthy", "Healthy ideas"), ("cuisines", "Explore cuisines"), ("meal", "Plan a meal"),
+                    ("surprise", "Surprise me")
+                ] %}
+                <button type="button" data-idea="{{ key }}" aria-pressed="false">{{ name }}</button>
                 {% endfor %}
             </div>
             <fieldset class="rd-options">
                 <legend>Personalize results</legend>
-                <label><input type="checkbox" name="rules" checked>Apply dietary restrictions</label>
-                <small data-scope></small>
+                <div>
+                    <label><input type="checkbox" name="rules" checked>Apply dietary restrictions</label>
+                    <small data-scope></small>
+                </div>
                 <label><input type="checkbox" name="pantry">Prioritize pantry ingredients</label>
-                <label><input type="checkbox" name="exclude_saved" checked>Exclude recipes I already have</label>
+                <label><input type="checkbox" name="soon">Prioritize ingredients expiring soon</label>
+                <label><input type="checkbox" name="only">Only use ingredients I already have</label>
+                <label><input type="checkbox" name="exclude_saved" checked>Exclude recipes I already have (AI only)</label>
+                <label><input type="checkbox" name="substitutions">Allow ingredient substitutions</label>
+                <label hidden><input type="checkbox" name="soon_only">Require a use-soon ingredient</label>
+                <label hidden><input type="checkbox" name="missing_only">Show only recipes with missing items</label>
+                <input name="fewest" type="checkbox" hidden>
             </fieldset>
             <details class="rd-more">
                 <summary>More filters</summary>
@@ -37,7 +46,7 @@
                     <label>Cuisine<input name="cuisine" maxlength="80" placeholder="Any cuisine"></label>
                     <label>Meal type<input name="category" maxlength="80" placeholder="Any meal"></label>
                     <label>Max minutes<input name="minutes" type="number" min="1" max="1440" placeholder="Any time"></label>
-                    <label>Servings<input name="servings" type="number" min="1" max="50" placeholder="Any number"></label>
+                    <label>Minimum servings<input name="servings" type="number" min="1" max="50" placeholder="Any number"></label>
                     <label>Max kcal per serving<input name="calories" type="number" min="1" max="10000" placeholder="Any calories"></label>
                     <label>Include ingredients<input name="ingredients" maxlength="160" placeholder="Potatoes, lime"></label>
                     <label>Leave out<input name="exclude" maxlength="160" placeholder="Ingredients to avoid"></label>
@@ -45,17 +54,38 @@
                 <label><input type="checkbox" name="household">Check rules for the entire household</label>
                 <label><input type="checkbox" name="favorites">Use favorite recipe titles</label>
             </details>
-            <p class="rd-notice">OpenAI receives your prompt and filters. Pantry names and favorite titles are shared only when selected. Rules are checked locally. Searches and previews use your AI allowance.</p>
+            <details data-prompt hidden>
+                <summary>Build a prompt to copy</summary>
+                <p class="rd-notice">Review the prompt here before copying. This uses no AI allowance.</p>
+                <div class="rd-actions">
+                    <button type="button" data-rd="build">Build prompt</button>
+                    <button type="button" data-rd="copy" hidden>Copy prompt</button>
+                </div>
+                <textarea rows="5" aria-label="Cooking prompt" readonly hidden></textarea>
+            </details>
         </form>
         <section id="rdResults" hidden>
             <div class="rd-result-heading"><h3 data-query></h3><button type="button" data-rd="edit">Edit search</button></div>
-            <form id="rdRefine">
+            <p data-guidance class="rd-notice"></p>
+            <div data-saved class="rd-grid"></div>
+            <button type="button" data-rd="moreSaved" hidden>Show more saved recipes</button>
+            <div data-empty hidden>
+                <h4></h4><p class="rd-notice"></p>
+                <div class="rd-actions">
+                    <button type="button" data-rd="general">Search all pantry items</button>
+                    <button type="button" data-rd="useSoon">View use-soon items</button>
+                </div>
+            </div>
+            <div data-extend hidden>
+                <p class="rd-notice"></p>
+                <button class="rd-primary" type="button" data-rd="extend">✦ Discover with AI</button>
+            </div>
+            <form id="rdRefine" hidden>
                 <input name="refinement" maxlength="160" aria-label="Refine this search" placeholder="Try “make it vegetarian”" required>
                 <button>Refine</button>
             </form>
-            <p data-guidance class="rd-notice"></p>
-            <div data-saved></div>
-            <div class="rd-grid"></div>
+            <p class="rd-notice" data-ai-empty hidden>No new AI ideas matched these filters. Try refining your search.</p>
+            <div data-generated class="rd-grid"></div>
             <details data-conflicts hidden>
                 <summary>Review potential conflicts</summary>
                 <div class="rd-grid"></div>

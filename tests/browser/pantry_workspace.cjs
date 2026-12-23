@@ -78,6 +78,22 @@ const base = process.argv[2];
         await command("close");
         await tap("[data-tab=ai]");
         await root.locator("#aiPantryCookWithWhatIHave").waitFor();
+        const discovery = page.locator("#recipeDiscovery");
+        const submissions = [];
+        page.on("request", req => {
+            if (req.method() === "POST" && req.url().includes("recipe-discovery"))
+                submissions.push(req.postDataJSON().action);
+        });
+        await command("suggestions");
+        await discovery.getByText("No saved recipes use these items").waitFor();
+        await discovery.getByText("Use soon · Limes").waitFor();
+        await discovery.getByText("Find AI recipes using these items", {exact:false}).waitFor();
+        assert.equal(await discovery.locator(".rd-scroll").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        if (process.env.RULES_QA) await page.screenshot({path:process.env.RULES_QA + "/use-soon.png"});
+        await discovery.locator("[data-rd=useSoon]").tap();
+        await cards.filter({hasText:"Limes"}).waitFor();
+        assert.equal(await cards.count(), 1);
+        assert.deepEqual(submissions, ["local"]);
         console.log(JSON.stringify({errors}));
     } finally {
         await browser.close();

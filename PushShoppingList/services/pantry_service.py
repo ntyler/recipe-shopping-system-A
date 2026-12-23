@@ -2719,28 +2719,66 @@ def receipt_history_for_view(limit=8):
     return sorted(receipts, key=lambda receipt: str(receipt.get("created_at") or ""), reverse=True)[:limit]
 
 
-def match_recipe_to_pantry(recipe, pantry_items):
-    ingredients = recipe_ingredients_for_matching(recipe)
-    pantry_names = {
+def _comparable_amount(item):
+    """Only compare explicit quantities with known, compatible units."""
+    from .ingredient_unit_service import UNIT_ALIAS_TO_NAME
+    from .recipe_quantity_service import parse_quantity_fraction
+
+    raw_unit = str(item.get("unit") or "").strip().casefold().rstrip(".")
+    unit = UNIT_ALIAS_TO_NAME.get(raw_unit)
+    if not unit:
+        return None, None
+    try:
+        amount = parse_quantity_fraction(item.get("quantity"))
+    except (ValueError, ZeroDivisionError):
+        return None, None
+    if not amount or amount <= 0:
+        return None, None
+    base, factor = {"kilogram": ("gram", 1000), "liter": ("milliliter", 1000),
+                    "pound": ("ounce", 16)}.get(unit.casefold(), (unit.casefold(), 1))
+    return base, amount * factor
+
+
+def pantry_stock(items):
+    """Index once per search. Each recipe gets its own remaining quantities."""
+    stock = {}
+    for item in items:
+        name = item.get("normalized_name") or normalize_ingredient_name(item.get("ingredient_name"))
+        if name:
+            unit, amount = _comparable_amount(item)
+            amounts = stock.setdefault(name, {})
+            amounts[unit] = amounts.get(unit, 0) + (amount or 0)
+    return stock
+
+
+def match_recipe_to_pantry(recipe, pantry_items, *, stock=None):
+    ingredients = recipe_ingredients_for_matching(recipe, include_amounts=stock is not None)
+    pantry_names = stock if stock is not None else {
         item.get("normalized_name") or normalize_ingredient_name(item.get("ingredient_name"))
         for item in pantry_items
     }
-    pantry_names.discard("")
-    matched = []
-    missing = []
-
+    matched, missing = [], []
+    remaining = {}
     for ingredient in ingredients:
-        candidate_names = [
-            normalize_ingredient_name(ingredient.get("name")),
-            normalize_ingredient_name(ingredient.get("purchasable_item")),
-            normalize_ingredient_name(ingredient.get("purchase_group")),
-        ]
-        is_match = any(candidate and candidate in pantry_names for candidate in candidate_names)
-
-        if is_match:
-            matched.append(ingredient)
-        else:
+        candidates = (normalize_ingredient_name(ingredient.get(field))
+                      for field in ("name", "purchasable_item", "purchase_group"))
+        found = next((name for name in candidates if name and name in pantry_names), None)
+        if not found:
             missing.append(ingredient)
+            continue
+        if stock is not None:
+            ingredient["pantry_key"] = found
+            unit, amount = _comparable_amount(ingredient)
+            amounts = stock[found]
+            ingredient["name_only"] = not unit or unit not in amounts or len(amounts) > 1
+            if not ingredient["name_only"]:
+                left = remaining.get((found, unit), amounts[unit]) - amount
+                remaining[found, unit] = left
+                if left < 0:
+                    ingredient["short"] = True
+                    missing.append(ingredient)
+                    continue
+        matched.append(ingredient)
 
     total = len(ingredients)
     match_percentage = round((len(matched) / total) * 100) if total else 0
@@ -2760,7 +2798,7 @@ def match_recipe_to_pantry(recipe, pantry_items):
     }
 
 
-def recipe_ingredients_for_matching(recipe):
+def recipe_ingredients_for_matching(recipe, *, include_amounts=False):
     ingredients = []
     sections = recipe.get("sections") or []
     # Recipe views key ingredient lists by store section. Older saved previews
@@ -2782,6 +2820,8 @@ def recipe_ingredients_for_matching(recipe):
                 "purchase_group": item.get("purchase_group") or "",
             })
 
+            if include_amounts:
+                ingredients[-1].update(quantity=item.get("quantity"), unit=item.get("unit"))
     return ingredients
 
 

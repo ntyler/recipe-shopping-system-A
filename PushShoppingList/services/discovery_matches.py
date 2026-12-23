@@ -1,0 +1,132 @@
+"""Local recipe assessment shared by the saved collection and private AI drafts."""
+import re
+
+from . import food_rules_service, ingredient_option_service, pantry_service as pantry
+
+# Suggestions only. Recipe-specific alternatives take precedence. Never apply
+# a swap to a saved recipe, a shopping list, or a strict availability check.
+SWAPS = {
+    "lemon juice": ("lime juice",), "lime juice": ("lemon juice",),
+    "parsley": ("cilantro", "chives"), "cilantro": ("parsley",),
+    "sour cream": ("plain greek yogurt",), "plain greek yogurt": ("sour cream",),
+    "vegetable broth": ("vegetable stock",), "chicken broth": ("chicken stock", "vegetable broth"),
+    "green onion": ("chives",), "chives": ("green onion",),
+    "canola oil": ("vegetable oil",), "vegetable oil": ("canola oil",),
+}
+
+
+def _name(item):
+    return str(item.get("ingredient") or item.get("name") or "").strip()
+
+
+def _key(item):
+    return item.get("normalized_name") or pantry.normalize_ingredient_name(item.get("ingredient_name"))
+
+
+def _rules(names, rules):
+    result = food_rules_service.product_matches_food_rules({"ingredients": names}, rules)
+    return result["blocked_by"], result["review"] + result["insufficient"] + result["missing_required"]
+
+
+def _alternatives(item):
+    if any(item.get(k) for k in ("substitutions", "substitution_options", "substitutionOptions",
+                                 "alternatives", "alternative_options", "alternativeOptions")):
+        for group in ingredient_option_service.grouped_substitution_rows(item):
+            # Do not present one component of a multi-ingredient replacement as a complete swap.
+            if len(group["rows"]) == 1:
+                yield _name(group["rows"][0])
+    yield from SWAPS.get(_name(item).casefold(), ())
+
+
+class RecipeMatches:
+    def __init__(self, inventory, rules, options):
+        self.options = options
+        self.rules = rules
+        self.stock = pantry.pantry_stock(inventory)
+        self.names = {_key(item): item["ingredient_name"] for item in inventory}
+        self.soon = {_key(item): item["ingredient_name"]
+                     for item in pantry.pantry_use_soon_items_for_view(len(inventory), inventory) if _key(item)}
+
+    def summary(self):
+        return {"pantry_count": len(self.stock), "soon_count": len(self.soon),
+                "soon_items": list(self.soon.values())[:5]}
+
+    def substitutions(self, items, missing):
+        suggestions = []
+        for item in items:
+            name = _name(item)
+            if name not in missing:
+                continue
+            for swap in _alternatives(item):
+                actual = self.names.get(pantry.normalize_ingredient_name(swap))
+                if not actual or actual.casefold() == name.casefold():
+                    continue
+                if any(term in actual.casefold() for term in _terms(self.options.get("exclude"))):
+                    continue
+                # Check the replacement and the revised ingredient list, even
+                # when the user has disabled rule-based result ordering.
+                conflicts, review = _rules([actual], self.rules)
+                revised = [actual if other is item else _name(other) for other in items]
+                blocked, warnings = _rules(revised, self.rules)
+                if not conflicts and not blocked and not review and not warnings:
+                    suggestions.append({"instead_of": name, "use": actual})
+                    break
+        return suggestions
+
+    def assess(self, ingredients):
+        items = [item for item in ingredients if _name(item)]
+        required = [dict(item, name=_name(item)) for item in items if not item.get("optional")]
+        match = pantry.match_recipe_to_pantry({"sections": [{"items": required}]}, [], stock=self.stock)
+        have = match["matched_ingredients"]
+        lack = match["missing_ingredients"]
+        missing = [item["name"] for item in lack]
+        names = [_name(item) for item in items]
+        result = food_rules_service.product_matches_food_rules({"ingredients": names}, self.rules)
+        review = result["review"] + result["insufficient"] + result["missing_required"]
+        if not required:
+            review.append("ingredient list unavailable")
+        elif any(not item.get("quantity") for item in required):
+            review.append("unspecified quantities")
+        return {
+            "matched": len(have), "total": len(required), "percentage": match["match_percentage"] if required else None,
+            "available": [item["name"] for item in have], "missing": missing,
+            "short": [item["name"] for item in lack if item.get("short")],
+            "name_only": [item["name"] for item in have if item.get("name_only")],
+            "soon": list(dict.fromkeys(self.soon[i["pantry_key"]] for i in have + lack
+                                       if i.get("pantry_key") in self.soon)),
+            "swaps": self.substitutions(items, missing) if self.options.get("substitutions") else [],
+            "conflicts": result["blocked_by"], "review": review, "preferred": len(result["preferred"]),
+            "checked": any(self.rules.values()),
+        }
+
+    def accepts(self, card):
+        opts = self.options
+        if opts.get("only") and (not card["total"] or card["missing"]):
+            return False
+        if opts.get("soon_only") and not card["soon"]:
+            return False
+        if opts.get("missing_only") and not card["missing"]:
+            return False
+        return True
+
+    def rank(self, card):
+        opts = self.options
+        diet = (bool(card["conflicts"]),) if opts.get("rules") else ()
+        priority = (-len(card["soon"]),) if opts.get("soon") else ()
+        missing = (len(card["missing"]),) if opts.get("fewest") else ()
+        coverage = (-card["percentage"], -card["matched"]) if opts.get("pantry") and card["total"] else ()
+        preference = (bool(card["review"]), -card["preferred"]) if opts.get("rules") else ()
+        return diet + (not card["total"],) + priority + missing + coverage + preference
+
+
+def _terms(value):
+    return [term.strip().casefold() for term in re.split("[,;]", value or "") if term.strip()]
+
+
+def ingredient_filters_match(items, options):
+    names = [_name(item).casefold() for item in items]
+
+    def matches(term):
+        return any(re.search(r"(?<!\w)" + re.escape(term) + r"s?(?!\w)", name) for name in names)
+    return (all(matches(term) for term in _terms(options.get("ingredients")))
+            and not any(matches(term) for term in _terms(options.get("exclude"))))
