@@ -1183,7 +1183,8 @@ window.masterEditor.mount(function () {
     function ingredientText(value) { return String(value || '').trim().replace(/\s+/g, ' '); }
     function ingredientKey(value) { return ingredientText(value).toLowerCase(); }
     function ingredientDraftSignature(values) {
-        return JSON.stringify({...values, name: ingredientText(values.name), aliases: values.aliases.map(ingredientText).sort()});
+        return JSON.stringify({...values, name: ingredientText(values.name), aliases: values.aliases.map(ingredientText).sort(),
+            food_relationships:relationshipSignature(values.food_relationships)});
     }
     function validateIngredientDraft(values, registry, recordId, sections) {
         const errors = {aliases: {}};
@@ -1215,6 +1216,54 @@ window.masterEditor.mount(function () {
     // comparing a live picker, validation message or mobile toggle to raw HTML.
     const ingredientMarkup = new WeakMap(ingredientRows().map(row => [row, row.outerHTML]));
     function ingredientAliases(row) { return Array.from(row.querySelectorAll('[data-ingredient-alias]'), chip => chip.dataset.ingredientAlias); }
+    function relationshipSignature(rows) {
+        return JSON.stringify(rows || [], ['kind','target','evidence','verified','retains','source']);
+    }
+    function relationshipValues() {
+        return Array.from(ingredientEditorControl('relationships').children, fieldset => {
+            const field = key => fieldset.querySelector('[name="' + key + '"]');
+            const verified = field('verified').checked;
+            return {kind:field('kind').value, target:field('target').value.trim(),
+                evidence:field('evidence').value.trim(), verified, retains:field('retains').checked,
+                source:verified && fieldset.dataset.source === 'ai' ? 'user' : fieldset.dataset.source};
+        });
+    }
+    function addRelationship(edge = {}) {
+        const fieldset = document.createElement('fieldset');
+        fieldset.dataset.source = edge.source || 'user';
+        fieldset.innerHTML = `<legend>Food relationship</legend>
+            <select name="kind" aria-label="Relationship">
+                <option value="contains">Contains</option><option value="derived_from">Derived from</option>
+                <option value="may_contain">May contain</option><option value="cross_contact">Cross-contact risk</option>
+                <option value="naturally_free_from">Naturally free from</option>
+                <option value="verified_free_from">Free from</option><option value="unknown">Unknown</option>
+            </select>
+            <label>Ingredient or substance<input type="text" name="target" maxlength="160"></label>
+            <label>Source or label details<input type="text" name="evidence" maxlength="300"></label>
+            <label><input type="checkbox" name="retains"> Processing retains the substance</label>
+            <label><input type="checkbox" name="verified"> I verified this relationship</label>
+            <button type="button" class="secondary">Remove relationship</button>`;
+        const field = key => fieldset.querySelector('[name="' + key + '"]');
+        if (edge.source === 'ai') fieldset.querySelector('legend').textContent = 'AI suggestion · Verify before use';
+        field('kind').value = edge.kind || 'contains';
+        field('target').value = edge.target || '';
+        field('evidence').value = edge.evidence || '';
+        field('verified').checked = !!edge.verified;
+        field('retains').checked = !!edge.retains;
+        function update() {
+            field('retains').parentElement.hidden = field('kind').value !== 'derived_from';
+            field('verified').parentElement.hidden = field('kind').value === 'unknown';
+        }
+        update();
+        fieldset.addEventListener('input', event => {
+            if (event.target !== field('verified')) field('verified').checked = false;
+            if (event.target === field('kind')) field('retains').checked = false;
+            update();
+        });
+        fieldset.querySelector('button').onclick = () => { fieldset.remove(); syncIngredientRowControls(); };
+        ingredientEditorControl('relationships').append(fieldset);
+        return field('target');
+    }
     function ingredientRowValues(row) {
         if (row === ingredientEditingRow) {
             const name = ingredientText(row.querySelector('[data-ingredient-row-name]').value);
@@ -1222,6 +1271,7 @@ window.masterEditor.mount(function () {
                 name, normalized_name: name === row.ingredientOriginal.name ? row.ingredientOriginal.normalized_name : ingredientKey(name),
                 store_section: row.querySelector('[data-ingredient-row-section]').value,
                 aliases: [...ingredientEditorAliases].sort(), image_url: ingredientImageUrl,
+                food_relationships: relationshipValues(),
             };
         }
         return {
@@ -1427,6 +1477,8 @@ window.masterEditor.mount(function () {
             ingredientEditingRow.querySelector('[data-ingredient-row-section]').value = values.store_section;
         }
         ingredientEditorAliases = [...values.aliases]; ingredientEditorControl('alias-input').value = '';
+        ingredientEditorControl('relationships').replaceChildren();
+        (values.food_relationships || []).forEach(addRelationship);
         ingredientImageUrl = values.image_url || ''; ingredientImageChange = null;
         document.querySelector('[data-ingredient-image-file]').value = '';
         ingredientImageStatus = '';
@@ -1447,7 +1499,8 @@ window.masterEditor.mount(function () {
             const imageChange = ingredientImageChange;
             const record = context.record;
             row.ingredientOriginal = {name: record.name, normalized_name: record.normalized_name, store_section: record.store_section, aliases: record.aliases.slice().sort(), image_url: record.image_url};
-            fillIngredientEditor(dirty ? draft : row.ingredientOriginal);
+            row.ingredientOriginal.food_relationships = record.food_relationships || [];
+            fillIngredientEditor(dirty ? {...draft, food_relationships:record.food_relationships} : row.ingredientOriginal);
             ingredientEditorControl('alias-input').value = pendingAlias; ingredientImageChange = imageChange;
             ingredientStatus('', false, row);
         } catch (error) {
@@ -1536,6 +1589,8 @@ window.masterEditor.mount(function () {
         if (!addIngredientAlias()) return;
         const form = document.getElementById('ingredientAliasManager'), restoreScroll = captureIngredientScroll(row);
         const values = ingredientRowValues(row), payload = {...values, redirect_url: window.location.href};
+        if (relationshipSignature(values.food_relationships) === relationshipSignature(row.ingredientOriginal.food_relationships))
+            delete payload.food_relationships;
         delete payload.image_url; if (ingredientImageChange) payload.image = ingredientImageChange;
         if (ingredientOrderChange) payload.order = ingredientOrderChange;
         ingredientMutationPending = true; ingredientSaving = true; row.classList.add('is-saving');
@@ -1556,6 +1611,7 @@ window.masterEditor.mount(function () {
                 console.debug('Unable to notify other tabs about the ingredient change.', error);
             }
             row.ingredientOriginal = {name: record.name, normalized_name: record.normalized_name, store_section: record.store_section, aliases: record.aliases.slice().sort(), image_url: record.image_url};
+            row.ingredientOriginal.food_relationships = record.food_relationships || [];
             // Keep the saved values authoritative even if the follow-up table request fails.
             for (const key of ['name', 'normalized_name', 'store_section']) row.querySelector(`[name="${key}"]`).value = record[key];
             row.dataset.recordName = record.name; row.dataset.imageSrc = record.image_url;
@@ -1721,6 +1777,11 @@ window.masterEditor.mount(function () {
             ingredientStatus('', false, ingredientEditingRow); syncIngredientRowControls();
         });
         ingredientEditorControl('alias-add').addEventListener('click', () => { addIngredientAlias(); ingredientEditorControl('alias-input').focus({preventScroll: true}); });
+        ingredientEditorControl('add-relationship').addEventListener('click', () => {
+            const input = addRelationship();
+            syncIngredientRowControls();
+            input.focus();
+        });
         ingredientEditorControl('close-aliases').addEventListener('click', () => { closeIngredientAliases(); syncIngredientRowControls(); });
         ingredientEditorControl('retry').addEventListener('click', () => loadIngredientEditor(ingredientEditingRow, ++ingredientEditorToken));
         document.querySelector('[data-ingredient-image-file]').addEventListener('change', event => { if (event.target.files[0]) void prepareIngredientImage(event.target.files[0]); });

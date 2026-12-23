@@ -19,7 +19,8 @@ const labels = {conflict:'Rule conflict', review:'Needs review', clear:'No confl
 const actions = {blocked:'Avoid', review:'Review', unknown:'Verify', missing:'Verify', preferred:'Prefer'};
 function explanation(issue, scope) {
     if (issue.category === 'choice') return issue.label;
-    const detail = [issue.label, issue.term && 'Matched “' + issue.term + '”', issue.profiles !== scope && issue.profiles];
+    const detail = [issue.label, issue.chain?.join(' → ') || (issue.term && 'Matched “' + issue.term + '”'),
+        issue.profiles !== scope && issue.profiles];
     return actions[issue.outcome] + ' · ' + detail.filter(Boolean).join(' · ');
 }
 
@@ -48,7 +49,11 @@ function reviewEntries(groups, data) {
             const selected = option.id === group.selected_option_id;
             for (const [component, row] of results.entries()) {
                 if (!row || !labels[row.status] || !Array.isArray(row.checks) || !Array.isArray(row.issues)) return null;
-                entries.push({index, group, option, component, selected, row, kind:reviewKind(row, selected)});
+                const entry = {index, group, option, component, selected, row, kind:reviewKind(row, selected)};
+                entries.push(entry);
+                for (const nested of row.nested_alternatives || []) {
+                    entries.push({...entry, parent:entry, row:nested, selected:false, kind:reviewKind(nested, false)});
+                }
             }
         }
     }
@@ -60,6 +65,11 @@ function reviewExplanation(entry) {
     if (kind === 'shopping') return 'Shopping requirement';
     if (kind === 'review' && row.choice) return 'Multiple ingredient choices detected';
     const blocked = row.issues.find(issue => issue.outcome === 'blocked');
+    if (blocked?.chain?.length > 1) {
+        const name = row.name.toLowerCase() === blocked.chain[0].toLowerCase() ? '' : row.name + ' · ';
+        return name + blocked.chain.slice(1).join(' → ') + ' · ' + blocked.label;
+    }
+    if (!blocked && row.issues[0]?.chain) return explanation(row.issues[0]);
     if (blocked?.term) return 'Avoid · Matched “' + blocked.term + '”';
     return blocked?.label || row.issues[0]?.label || labels[row.status];
 }
@@ -295,6 +305,9 @@ export function createFoodReview(state, signal) {
         signal.addEventListener('abort', () => channel.close(), {once:true});
     }
     window.addEventListener('pantry-food-rules', rulesChanged, {signal});
+    window.addEventListener('storage', event => {
+        if (event.key === 'ingredient-master-data-version') rulesChanged();
+    }, {signal});
     signal.addEventListener('abort', () => {
         beforeProjection();
         clearTimeout(messageTimer);
@@ -425,6 +438,8 @@ export function createFoodReview(state, signal) {
         });
         icon.className = 'food-choice-warning';
         icon.dataset.kind = kind;
+        if (parent.matches('.recipe-preview-choice-option') && findings.some(e => e.row.status === 'conflict'))
+            icon.dataset.confirmed = 'true';
         icon.innerHTML = info ? recipeEditSvgIcon('info') : warningIcon;
         icon.setAttribute('aria-label', 'Show ' + title + ' · ' + description);
         const showTip = () => {
@@ -490,7 +505,7 @@ export function createFoodReview(state, signal) {
             if (!entry.group.is_choice || !entry.line) continue;
             const option = entry.line.closest('.recipe-preview-choice-option')
                 || entry.line.closest('.recipe-preview-bundle')?.querySelector('.recipe-preview-choice-option[data-selected="true"]');
-            const hide = filter && entry.group.requirement_id !== revealedId && !results.includes(entry);
+            const hide = filter && entry.group.requirement_id !== revealedId && !results.some(r => r.line === entry.line);
             entry.line.classList.toggle('food-review-hidden', !!hide);
             option?.classList.toggle('food-review-hidden', !!hide && !results.some(result => result.option === entry.option));
         }
@@ -537,6 +552,40 @@ export function createFoodReview(state, signal) {
         return panel;
     }
 
+    function renderFindings(count) {
+        const panel = node('div', '', 'food-review-findings');
+        const owners = new Map();
+        const alternatives = new Set();
+        if (count) panel.append(node('strong', count + ' ingredient conflict' + (count === 1 ? '' : 's') + ' detected'));
+        for (const entry of flags) {
+            const {row, group, selected} = entry;
+            const item = node('div');
+            item.dataset.finding = findingKind(entry);
+            item.append(node('strong', (selected ? '' : findingLabel(entry) + ' · ') + row.name));
+            for (const issue of row.issues) {
+                const chain = issue.chain?.join(' → ');
+                if (issue.outcome === 'blocked') {
+                    if (chain) item.append(node('div', chain));
+                    item.append(node('div', 'Violates active ' + issue.label + ' rule'));
+                } else item.append(node('div', explanation(issue,scope)));
+                for (const [id,name] of Object.entries(issue.owners || {})) owners.set(id,name);
+            }
+            if (row.location) item.append(node('small','Location · ' + row.location));
+            panel.append(item);
+            if (selected && group.is_choice) {
+                for (const option of group.options) {
+                    if (option.id === group.selected_option_id || !option.items.length) continue;
+                    if (!entries.some(e => e.option === option && e.row.status !== 'clear')) {
+                        alternatives.add(option.label === 'Original' ? option.items.map(i => i.ingredient).join(' + ') : option.label);
+                    }
+                }
+            }
+        }
+        if (alternatives.size) panel.append(node('div','Potentially compatible · ' + [...alternatives].join(', ')));
+        appendRuleLinks(panel, owners);
+        bar.append(panel);
+    }
+
     function renderBar() {
         const title = node('div', '', 'food-review-title');
         const heading = node('strong', 'Food Review' + (flags.length ? ' (' + flags.length + ')' : ''));
@@ -573,6 +622,7 @@ export function createFoodReview(state, signal) {
                 grid.append(cell);
             }
             bar.append(grid);
+            if (!stale && flags.length) renderFindings(totals.selected);
         }
         if (!flags.length && !stale) {
             bar.append(hasRules === true ? node('div','No ingredient conflicts or unresolved reviews.','food-review-clear')
@@ -637,7 +687,7 @@ export function createFoodReview(state, signal) {
             renderBar();
             return;
         }
-        const byComponent = new Map(entries.map(entry => {
+        const byComponent = new Map(entries.filter(entry => !entry.parent).map(entry => {
             entry.line = entry.icon = null;
             return [JSON.stringify([entry.group.requirement_id, entry.option.id, entry.component]), entry];
         }));
@@ -646,15 +696,17 @@ export function createFoodReview(state, signal) {
             const {previewRequirementId, previewOptionId, previewComponent} = line.dataset;
             const entry = byComponent.get(JSON.stringify([previewRequirementId,previewOptionId,Number(previewComponent)]));
             if (!entry) continue;
-            const {row, kind, index} = entry;
+            const {row, index} = entry;
+            const kind = row.nested_alternatives?.length && entry.kind === 'clear' ? 'alternative' : entry.kind;
             entry.line = line;
             const pencil = line.querySelector(':scope > .quick-row-tools > button');
             const ctx = {state, row, index, scope, focus:false};
             if (pencil) contexts.set(line.dataset.quickKind === 'component' ? line : list[index], ctx);
             if (kind === 'clear') continue;
             if (kind !== 'shopping') {
-                line.dataset.foodStatus = row.status;
-                const caption = node('small',reviewExplanation(entry),'food-review-reason');
+                line.dataset.foodStatus = kind === 'alternative' && row.status === 'clear' ? 'review' : row.status;
+                const caption = node('small', kind === 'alternative' && row.status === 'clear'
+                    ? 'Nested alternative needs review' : reviewExplanation(entry),'food-review-reason');
                 line.querySelector('.recipe-task-text > span:nth-child(2), .recipe-preview-option-text > span:nth-child(2)')?.append(caption);
             }
             if (!pencil) {
@@ -688,6 +740,9 @@ export function createFoodReview(state, signal) {
             icon.onfocus = () => { current = visible().indexOf(entry); };
             pencil.before(icon);
         }
+        for (const entry of entries) {
+            if (entry.parent) Object.assign(entry, {line:entry.parent.line, icon:entry.parent.icon, open:entry.parent.open});
+        }
         if (revealedId && !state.model.ingredient_groups.some(group => group.is_choice && group.requirement_id === revealedId)) {
             revealedId = null;
             if (!flags.length) filter = '';
@@ -717,6 +772,7 @@ function showChecks(container, row, scope, onReturn) {
     const owners = new Map();
     for (const issue of [...row.issues, ...row.checks]) {
         container.append(node('div', explanation(issue)));
+        if (issue.provenance) container.append(node('small',issue.provenance));
         for (const [id,name] of Object.entries(issue.owners || {})) owners.set(id,name);
     }
     appendRuleLinks(container, owners, onReturn);
@@ -909,7 +965,8 @@ export function mountFoodReview(form, context, read, update, component) {
                 headers:{'Content-Type':'application/json'}, signal:token.signal,
                 body:JSON.stringify({url:state.url, ai:useAI, structured:component, kept:form.dataset.keptWording,
                     choices:working() || row.choice ? [] : row.options,
-                    item:{ingredient:item.ingredient, quantity:item.quantity, unit:item.unit,
+                    item:{...recipeIngredientComposition(item), ingredient_id:item.ingredient_id,
+                        ingredient:item.ingredient, quantity:item.quantity, unit:item.unit,
                         preparation:item.preparation, notes:item.notes,
                         original_text:item.original_text, purchasable_item:item.purchasable_item}})});
             const data = await response.json();

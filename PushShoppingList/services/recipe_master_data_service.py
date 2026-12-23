@@ -1825,6 +1825,7 @@ def ensure_recipe_master_schema(connection=None):
         )
     ingredient_columns = recipe_master_column_names(connection, "ingredients")
     ingredient_column_definitions = {
+        "food_relationships_json": "TEXT NOT NULL DEFAULT '[]'",
         "store_section": "TEXT NOT NULL DEFAULT 'MISC'",
         "canonical_ingredient": "TEXT NOT NULL DEFAULT ''",
         "form": "TEXT NOT NULL DEFAULT ''",
@@ -6623,7 +6624,14 @@ def update_ingredient_master_record(
     aliases=None,
     image=None,
     order=None,
+    food_relationships=None,
 ):
+    from .ingredient_relationships import read_relationships, validate_relationships
+    if food_relationships is not None:
+        try:
+            food_relationships = validate_relationships(food_relationships, admin=allow_other_users)
+        except ValueError as exc:
+            return {"ok": False, "status": 400, "error": str(exc)}
     try:
         ingredient_id = int(ingredient_id or 0)
     except (TypeError, ValueError):
@@ -6663,7 +6671,7 @@ def update_ingredient_master_record(
 
         row = connection.execute(
             f"""
-            SELECT id, user_id, name, normalized_name, store_section, image_url, image_path
+            SELECT id, user_id, name, normalized_name, store_section, image_url, image_path, food_relationships_json
               FROM ingredients
              WHERE id = ?
                {user_clause}
@@ -6750,6 +6758,24 @@ def update_ingredient_master_record(
             if conflict:
                 message = f'The alias "{requested_aliases[alias_key]}" belongs to another ingredient.'
                 return {"ok": False, "status": 409, "error": message, "errors": {"aliases": message}}
+        previous_relationships = read_relationships(row["food_relationships_json"])
+        if food_relationships is None:
+            food_relationships = previous_relationships
+        else:
+            # Resolve the target within the record owner's catalog, never from a supplied ID.
+            for edge in food_relationships:
+                if edge["kind"] not in ("contains", "derived_from", "may_contain", "cross_contact"):
+                    continue
+                key = normalized_master_name(edge["target"])
+                target = connection.execute("""
+                    SELECT id FROM ingredients WHERE user_id=? AND normalized_name=?
+                    UNION ALL SELECT ingredient_id FROM ingredient_aliases WHERE user_id=? AND normalized_alias=?
+                    LIMIT 1""", (row["user_id"], key, row["user_id"], key)).fetchone()
+                if target:
+                    edge["target_id"] = target[0]
+        if food_relationships != previous_relationships:
+            connection.execute("UPDATE ingredients SET food_relationships_json=? WHERE id=? AND user_id=?",
+                               (json.dumps(food_relationships), row["id"], row["user_id"]))
         if alias_conflict:
             connection.execute(
                 """
@@ -6771,6 +6797,7 @@ def update_ingredient_master_record(
             or previous["normalized_name"] != normalized_name
             or previous["store_section"] != section
             or existing_aliases != requested_aliases
+            or food_relationships != previous_relationships
         )
         section_changed = previous["store_section"] != section
         image_values = {key: clean_text((image if image is not None else row)[key])
@@ -6841,6 +6868,7 @@ def update_ingredient_master_record(
             "store_section": section,
             "previous": previous,
             "aliases": [requested_aliases[key] for key in sorted(requested_aliases)],
+            "food_relationships": food_relationships,
             "sort_order": saved["sort_order"],
             "updated_at": saved["updated_at"],
             "image_url": image_values["image_url"],
@@ -7343,7 +7371,7 @@ def merge_ingredient_master_records(
         rows = connection.execute(
             """
             SELECT id, user_id, name, normalized_name, store_section,
-                   image_url, image_path, created_at, updated_at
+                   image_url, image_path, created_at, updated_at, food_relationships_json
               FROM ingredients
              WHERE id IN (?, ?)
             """,
@@ -7364,6 +7392,14 @@ def merge_ingredient_master_records(
 
         source_snapshot = dict(source)
         target_snapshot = dict(target)
+        from .ingredient_relationships import read_relationships
+        merged_relationships = read_relationships(target["food_relationships_json"])
+        for edge in read_relationships(source["food_relationships_json"]):
+            if edge not in merged_relationships:
+                # A product-specific exception must be checked against the merged record.
+                if edge["kind"] in ("verified_free_from", "naturally_free_from"):
+                    edge["verified"] = False
+                merged_relationships.append(edge)
         source_alias_rows = connection.execute(
             """
             SELECT id, user_id, ingredient_id, alias_name, normalized_alias,
@@ -7536,6 +7572,7 @@ def merge_ingredient_master_records(
                SET store_section = ?,
                    image_url = ?,
                    image_path = ?,
+                   food_relationships_json = ?,
                    updated_at = ?
              WHERE id = ?
                AND user_id = ?
@@ -7544,6 +7581,7 @@ def merge_ingredient_master_records(
                 merged_section,
                 merged_image_url,
                 merged_image_path,
+                json.dumps(merged_relationships),
                 now,
                 target_ingredient_id,
                 source["user_id"],
@@ -7575,7 +7613,7 @@ def merge_ingredient_master_records(
         merged_target = connection.execute(
             """
             SELECT id, user_id, name, normalized_name, store_section,
-                   image_url, image_path, created_at, updated_at
+                   image_url, image_path, created_at, updated_at, food_relationships_json
               FROM ingredients
              WHERE id = ? AND user_id = ?
             """,
@@ -7703,6 +7741,10 @@ def undo_last_ingredient_master_merge(user_id=None, expected_merge_id=None):
             """,
             tuple(source.get(field) for field in INGREDIENT_MERGE_RESTORE_FIELDS),
         )
+        for previous in (source, target):
+            if "food_relationships_json" in previous:
+                connection.execute("UPDATE ingredients SET food_relationships_json=? WHERE id=? AND user_id=?",
+                                   (previous["food_relationships_json"], previous["id"], scoped_user_id))
         connection.execute(
             """
             UPDATE ingredients

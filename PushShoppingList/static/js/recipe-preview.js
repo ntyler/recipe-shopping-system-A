@@ -536,6 +536,7 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     state.hidden.forEach(({node, hidden, inert}) => { node.hidden = hidden; node.inert = inert; });
     state.page.remove();
     document.body.classList.remove('recipe-preview-active');
+    scheduleEditorFoodReview();
     document.title = state.title;
     document.getElementById('appContent').scrollTop = state.scroll;
     if (state.contentLabel === null) document.getElementById('appContent').removeAttribute('aria-label');

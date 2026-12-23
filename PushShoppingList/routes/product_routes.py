@@ -126,6 +126,22 @@ def api_save_food_rules_route():
     })
 
 
+@product_bp.post("/api/food_rules/ingredients")
+def check_draft_ingredients():
+    """Batch the full editor's unsaved components, including new recipes with no URL."""
+    from PushShoppingList.services.recipe_food_review import check_components
+    data = request.get_json(silent=True)
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list) or len(items) > 1000 or not all(isinstance(i, dict) for i in items):
+        return jsonify(ok=False, error="Choose up to 1000 ingredients."), 400
+    try:
+        response = jsonify(ok=True, **check_components(items))
+    except (ValueError, TypeError, RecursionError):
+        return jsonify(ok=False, error="Check ingredient names and nested choices."), 400
+    response.cache_control.no_store = True
+    return response
+
+
 @product_bp.post("/api/food_rules/test")
 def test_food_rule_preview():
     """Evaluate a single draft rule against sample text without loading or saving a profile."""

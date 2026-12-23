@@ -103,6 +103,14 @@ const base = process.argv[2];
         await cards.first().getByText("Preview recipe").tap();
         await dialog.getByText("Slice the potatoes.", {exact:true}).waitFor();
         await capture("preview");
+        // Existing pages and the preview must be checked again without regenerating ideas.
+        const submissions = submitted.length;
+        const projected = page.waitForResponse(r => r.request().method() === "GET" &&
+            r.url().includes("/api/recipe-discovery/") && r.ok());
+        await page.evaluate(() => window.dispatchEvent(new Event("pantry-food-rules")));
+        await projected;
+        await dialog.locator('[data-review] .rd-tags span:last-child').filter({hasText:/No conflicts found/}).waitFor();
+        assert.equal(submitted.length, submissions);
         await action("back").tap();
         await cards.first().waitFor();
         await dialog.locator("[name=refinement]").fill("make it vegetarian");

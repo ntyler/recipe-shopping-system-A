@@ -815,8 +815,7 @@ def pantry_context():
     )
     pantry_items = pantry_items_for_view(request_local_calendar_date())
     for item in pantry_items:
-        text = " ".join(str(item.get(k) or "") for k in ("ingredient_name", "product_name", "ingredients"))
-        item["restriction_marker"] = shopping_item_food_rule_status(text, recipe_context["food_rules"])["marker"]
+        item["restriction_marker"] = shopping_item_food_rule_status(item, recipe_context["food_rules"])["marker"]
     pantry_storage_locations = pantry_storage_location_options_for_view()
     pantry_receipt_review = receipt_review(session.get("pantry_receipt_review", {}))
 
@@ -3502,6 +3501,7 @@ def update_ingredient_master_record_route(ingredient_id):
         payload.get("store_section"),
         allow_other_users=allow_other_users,
         aliases=payload.get("aliases") if request.is_json else None,
+        food_relationships=payload.get("food_relationships") if request.is_json else None,
         image=image,
         order=payload.get("order") if request.is_json else None,
     )
@@ -7121,10 +7121,9 @@ def pantry_workspace_data():
     )
     cards = []
     for item in items:
-        text = " ".join((item["ingredient_name"], item["product_name"]))
         card = {key: item.get(key) for key in fields}
         card["separate_batch"] = separate_pantry_batch(item)
-        card["restriction"] = shopping_item_food_rule_status(text, rules)["marker"]
+        card["restriction"] = shopping_item_food_rule_status(item, rules)["marker"]
         cards.append(card)
     return {
         **pantry_cleanup.workspace(inventory),

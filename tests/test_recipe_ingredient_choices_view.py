@@ -407,6 +407,7 @@ function recipeIngredientTypeOptions() { return ''; }
 function recipeIngredientInferredValue() { return 'false'; }
 function canonicalizeRecipeIngredientUnitControl() { return true; }
 """
+    harness += app_function("recipeIngredientComposition")
     harness += app_function("recipeIngredientSubstitutionOptionRowHtml")
     harness += app_function("fieldValuesFromRow")
     harness += r"""

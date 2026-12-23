@@ -315,15 +315,14 @@ def annotate_product_food_rules(product, rules=None):
 
 
 def shopping_item_food_rule_status(item_name, rules=None):
-    text = str(item_name or "").lower()
     rules = rules if rules is not None else shopping_rules()
-    blocked_by, review = [], []
-    for category in ("avoid", "review"):
-        for rule in rules.get(category, []):
-            hits = [hit for t in rule["terms"] if (hit := food_match(text, t))]
-            if hits:
-                target = blocked_by if category == "avoid" and any(not h.possible for h in hits) else review
-                target.append(rule["label"])
+    if isinstance(item_name, dict) and item_name.get("ingredient_name"):
+        item_name = dict(item_name, ingredient=item_name["ingredient_name"],
+                         purchasable_item=item_name.get("product_name") or item_name.get("purchasable_item"))
+    # Shopping rows have no product certifications or nutrition panel yet.
+    checks = evaluate_product({"ingredients": [item_name]}, {k: rules.get(k, []) for k in ("avoid", "review")})
+    blocked_by = checks["blocked_by"]
+    review = checks["review"] + checks["insufficient"]
     status = {
         "ok": not blocked_by,
         "needs_review": bool(blocked_by or review),

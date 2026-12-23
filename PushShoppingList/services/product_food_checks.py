@@ -3,7 +3,7 @@ import math
 import operator
 import re
 
-from PushShoppingList.services import allergen_mapping as allergens
+from PushShoppingList.services import ingredient_relationships as relationships
 
 CATEGORIES = ("require", "avoid", "review", "prefer")
 MASS_MG = {"g": 1000, "mg": 1, "mcg": .001, "µg": .001, "μg": .001}
@@ -55,11 +55,33 @@ def term_matches(text, term):
 
 def food_match(text, term):
     """Expand food exclusions and review rules only. Keep other filters literal."""
-    key = allergens.topic(str(term or ""))
-    if key:
-        return allergens.match(text, key)
-    if term_matches(text, term):
-        return allergens.Hit(term, False)
+    hit = relationships.assess(text, term, term_matches)
+    if hit and hit.state not in ("verified_compatible", "no_identified_conflict"):
+        return hit
+
+
+def _sources(product):
+    for key, source in SOURCES.items():
+        value = product.get(key)
+        if key == "ingredients" and isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict) and any(k in item for k in (
+                        "ingredient", "name", "ingredient_id", "master_ingredient_id", "options",
+                        *relationships.COMPOSITION_FIELDS)):
+                    yield source, item
+                else:
+                    for text in _strings(item):
+                        yield source, text
+        else:
+            for text in _strings(value):
+                yield source, text
+
+
+def _label(value):
+    if isinstance(value, str):
+        return value
+    return " ".join(str(value[k]) for k in ("ingredient", "name", "original_text", "preparation",
+                                             "purchasable_item", "notes") if value.get(k))
 
 
 def _number(value):
@@ -118,11 +140,12 @@ def conflicting_terms(rules):
 
 def evaluate_product(product, rules):
     product = product if isinstance(product, dict) else {"name": str(product or "")}
-    sources = [(source, text) for key, source in SOURCES.items() for text in _strings(product.get(key))]
+    sources = list(_sources(product))
+    verified = {_words(s) for s in _strings(product.get("verified_attributes"))}
     if product.get("is_organic") is True:
         sources.append(("Organic attribute", "organic"))
     has_ingredients = any(
-        source.startswith("Ingredient") and _words(text) not in
+        source.startswith("Ingredient") and _words(_label(text)) not in
         ("n/a", "none", "unknown", "not available", "unavailable", "see package", "see label")
         for source, text in sources
     )
@@ -134,15 +157,16 @@ def evaluate_product(product, rules):
             label = rule["label"]
             unknown = False
             source = term = ""
-            possible = None
+            evidence = None
+            evidence_source = ""
             for candidate in rule["terms"]:
                 limit = LIMIT.fullmatch(candidate.lower())
                 if limit:
-                    met, evidence = _nutrient(product, limit)
+                    met, nutrient_source = _nutrient(product, limit)
                     unknown |= met is None
                     if met is None:
                         continue
-                    source = evidence
+                    source = nutrient_source
                     if met:
                         term = candidate
                         break
@@ -151,38 +175,47 @@ def evaluate_product(product, rules):
                 else:
                     for name, value in sources:
                         if category in ("avoid", "review"):
-                            hit = food_match(value, candidate)
-                            if hit and hit.possible:
-                                possible = possible or (hit.term, name)
-                            elif hit:
+                            hit = relationships.assess(value, candidate, term_matches)
+                            if hit and (not evidence or relationships.RANK[hit.state] > relationships.RANK[evidence.state]):
+                                evidence, evidence_source = hit, name
+                            if hit and not hit.possible:
                                 term, source = hit.term, name
                                 break
-                        elif term_matches(value, candidate):
+                        elif term_matches(_label(value), candidate):
                             term, source = candidate, name
                             break
                     if term:
                         break
                     unknown |= not has_ingredients
+            if category in ("avoid", "review") and not term and len(rule["terms"]) == 1:
+                target = _words(rule["terms"][0])
+                if target + " free" in verified:
+                    evidence = relationships.Evidence(target, "verified_compatible",
+                                                       ("Verified free from " + target.title(),), "Product attributes")
+                    unknown = False
             if term:
                 outcome = matches[category]
                 if category != "require":
                     result[{"avoid": "blocked_by", "review": "review", "prefer": "preferred"}[category]].append(label)
-            elif possible:
-                term, source = possible
+            elif evidence and evidence.state in ("potential_conflict", "cross_contact"):
+                term, source = evidence.term, evidence_source
                 source += " · Possible allergen, check label"
                 outcome = "review"
                 result["review"].append(label)
             else:
                 if category == "require":
                     result["missing_required"].append(label)
-                if unknown:
+                if unknown or (evidence and evidence.state == "unknown"):
                     result["insufficient"].append(label)
                     outcome, source = "unknown", "Incomplete label or per-serving information"
                 else:
                     outcome = "missing" if category == "require" else "no_match"
                     source = source or "No match in available product information"
-            result["checks"].append({"category": category, "label": label, "outcome": outcome,
-                                     "term": term, "source": source})
+            check = {"category": category, "label": label, "outcome": outcome,
+                     "term": term, "source": source}
+            if evidence:
+                check.update(state=evidence.state, chain=evidence.chain, provenance=evidence.provenance)
+            result["checks"].append(check)
     for label in conflicting_terms(rules):
         result["blocked_by"].append("Rule conflict · " + label)
     result["ok"] = not (result["missing_required"] or result["blocked_by"])

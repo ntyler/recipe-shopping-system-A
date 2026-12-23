@@ -189,6 +189,30 @@ def number(value, maximum, minimum=1):
     return value if type(value) is int and minimum <= value <= maximum else None
 
 
+def suggested_composition(item, depth=0):
+    """Keep proposed names for screening, never model-supplied IDs or verification."""
+    result = {}
+    if item.get("composition_status") in ("unknown", "unverified"):
+        result["composition_status"] = "unverified"
+    children = item.get("sub_ingredients") or item.get("ingredients") or item.get("components")
+    if not children:
+        return result
+    if depth >= 12 or not isinstance(children, list):
+        return {"composition_status": "unverified"}
+    nested = []
+    for child in children[:40]:
+        if isinstance(child, dict):
+            name = text(child.get("ingredient") or child.get("name"))
+            if name:
+                nested.append({"ingredient": name, **suggested_composition(child, depth + 1)})
+        elif text(child):
+            nested.append(text(child))
+    if len(nested) != len(children):
+        result["composition_status"] = "unverified"
+    result["sub_ingredients"] = nested
+    return result
+
+
 def clean_idea(raw):
     if not isinstance(raw, dict) or not key(text(raw.get("title"))):
         return None
@@ -200,8 +224,10 @@ def clean_idea(raw):
         if not isinstance(item, dict) or not text(item.get("ingredient")):
             return None
         qty = item.get("quantity")
-        ingredients.append({"ingredient": text(item["ingredient"]), "unit": text(item.get("unit"), 32),
-                            "quantity": text(str(qty) if type(qty) in (int, float) else qty, 32)})
+        ingredient = {"ingredient": text(item["ingredient"]), "unit": text(item.get("unit"), 32),
+                      "quantity": text(str(qty) if type(qty) in (int, float) else qty, 32)}
+        ingredient.update(suggested_composition(item))
+        ingredients.append(ingredient)
     return {**{k: text(raw.get(k), 260 if k in ("description", "reason") else 100)
                for k in ("title", "description", "reason", "category", "cuisine")},
             "ingredients": ingredients, "servings": number(raw.get("servings"), 50),

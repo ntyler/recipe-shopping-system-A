@@ -62,6 +62,114 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         await page.goto(base + '/#currentRecipeUrlLogCard');
         await page.locator('.rl-card').first().waitFor();
         await page.evaluate(() => window.aiPantryTheme.setPreference('dark'));
+        if (scenario === 'wheat') {
+            const warnings = [];
+            page.on('console', msg => {
+                if (['error','warning'].includes(msg.type())) warnings.push(msg.text());
+            });
+            const address = base + '/recipe/edit?viewer_user_id=user-a&url=' +
+                encodeURIComponent('https://example.com/dish0') + '#recipe-preview';
+            await page.goto(address);
+            const head = page.locator('.recipe-preview-heading');
+            const group = page.locator('.recipe-preview-choice-group');
+            const row = group.locator('li[data-preview-component]').filter({hasText:/Wheat/i});
+            const showShield = async () => {
+                await page.mouse.move(1,1);
+                await shield.evaluate(el => {
+                    el.closest('.recipe-preview-section-heading').scrollIntoView({block:'start'});
+                    document.querySelector('#appContent').scrollTop -= document.querySelector('.recipe-preview-heading').offsetHeight+12;
+                });
+            };
+            await shield.click();
+            assert.equal(page.url(),address);
+            assert(await page.title());
+            await group.locator('details:not([open]) summary').first().click();
+            await showShield();
+            await shot('wheat-' + await shield.getAttribute('data-status'));
+            await status('conflict',1,true);
+            assert.equal(await row.getAttribute('data-food-status'),'conflict');
+            assert.match(await bar.innerText(), /1 ingredient conflict detected/i);
+            assert.match(await bar.innerText(), /Cooking liquid → Fish broth → Wheat/);
+            assert.match(await bar.innerText(), /Contains Gluten/i);
+            assert.match(await bar.innerText(), /No Gluten/);
+            await group.locator('[data-selected=true] .food-choice-warning[data-kind=selected]').waitFor();
+            await button(head,'Quick Edit').click();
+            await page.locator('.is-quick-editing .food-review-toggle[data-status=conflict]').waitFor();
+            if (!await row.isVisible()) await group.locator('summary').first().click();
+            await group.locator('[value=water]').check();
+            await status('alternative',1,true);
+            await group.locator('[data-selected=false] .food-choice-warning[data-kind=alternative]').waitFor();
+            await showShield();
+            await shot('wheat-alternative');
+            assert.deepEqual(await bar.locator('.food-review-counts b').allTextContents(),['0','1','0','0']);
+            await group.locator('[value=broth]').check();
+            await status('conflict',1,true);
+            page.once('dialog', dialog => dialog.accept());
+            await row.getByRole('button',{name:/Delete .*ingredient/i}).click();
+            await status('clear',0,true);
+            await button(head,'Undo').click();
+            await status('conflict',1,true);
+            await button(head,'Redo').click();
+            await status('clear',0,true);
+            const removed = page.waitForRequest(req => req.url().endsWith('/api/recipe_preview'));
+            await button(bar,'Recheck Food Rules').click();
+            const draft = (await removed).postDataJSON().recipe.ingredients;
+            assert(!draft[0].substitutions.some(item => item.ingredient === 'Wheat'));
+            await bar.locator('[role=status]').filter({hasText:'Checked'}).waitFor();
+            await status('clear',0,true);
+            await group.locator('[data-selected=true]').getByRole('button',{name:/Add ingredient to (option|bundle)/}).click();
+            await panel.locator('[name=ingredient]').fill('Wheat');
+            await panel.locator('[name=quantity]').fill('1');
+            await button(panel,'Done').click();
+            await status('conflict',1,true);
+            const request = page.waitForRequest(req => req.url().endsWith('/api/recipe_preview'));
+            await button(bar,'Recheck Food Rules').click();
+            assert.match(JSON.stringify((await request).postDataJSON().recipe.ingredients),/Wheat/);
+            await bar.locator('[role=status]').filter({hasText:'Checked'}).waitFor();
+            await status('conflict',1,true);
+            await page.evaluate(() => window.aiPantryTheme.setPreference('light'));
+            await page.setViewportSize({width:390,height:844});
+            await showShield();
+            assert(await bar.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+            await shot('wheat-mobile');
+            // A canonical correction in a separate tab must recheck this unsaved recipe in place.
+            const other = await context.newPage();
+            other.on('pageerror', error => errors.push(error.stack));
+            other.setDefaultTimeout(8000);
+            await other.goto(base + '/admin/master-data/ingredients?search=Fish%20broth');
+            const master = other.locator('[data-ingredient-master-row]').first();
+            await master.locator('[data-ingredient-row-alias]').click();
+            const editor = other.locator('#ingredientAliasManager');
+            await editor.getByText('Food relationships',{exact:true}).click();
+            await button(editor,'Add relationship').click();
+            await editor.locator('[name=target]').fill('Wheat');
+            await editor.locator('[name=evidence]').fill('Test package label');
+            await editor.locator('[name=verified]').check();
+            await button(editor,'Close aliases').click();
+            await master.locator('[data-ingredient-row-save]').click();
+            await page.locator('.food-review-count').filter({hasText:'2'}).waitFor();
+            await status('conflict',2,true);
+            assert.equal(await group.locator('[value=broth]').isChecked(),true);
+            assert.equal(await head.locator('[data-recipe-save-state][data-state=dirty]').count(),1);
+            await other.close();
+            // Independently exercise the full editor's canonical Choices rows.
+            const full = await context.newPage();
+            full.on('pageerror', error => errors.push(error.stack));
+            full.setDefaultTimeout(10000);
+            await full.goto(address);
+            await button(full.locator('.recipe-preview-heading'),'Back to Editor').click();
+            await full.locator('[data-recipe-edit-tab=ingredients]').click();
+            await full.evaluate(() => setRecipeEditIngredientView('choices',{persist:false}));
+            const choices = full.locator('#recipeEditIngredientViewChoices .recipe-choice-group');
+            await choices.locator('[data-choice-finding=conflict]').filter({hasText:'No Gluten'}).first().waitFor();
+            assert.equal(await choices.locator('[data-choice-finding=conflict]').count(),2);
+            await choices.getByRole('radio',{name:'Use Water as default'}).check();
+            await choices.locator('[data-choice-finding=alternative]').first().waitFor();
+            assert.equal(await choices.locator('[data-choice-finding=conflict]').count(),0);
+            await full.close();
+            console.log(JSON.stringify({errors,warnings,base}));
+            return;
+        }
         if (scenario === 'reminders') {
             const address = base + '/recipe/edit?viewer_user_id=user-a&url=' +
                 encodeURIComponent('https://example.com/dish0') + '#recipe-preview';

@@ -356,7 +356,7 @@ window.recipeLibrary = (() => {
             target.hash = "recipe-preview";
             review.href = target.href;
             review.textContent = "Food Review (" + row.review + ")";
-            review.dataset.conflict = String(!!(row.conflicts || row.alternative_conflicts));
+            review.dataset.conflict = String(!!row.conflicts);
             review.title = row.alternative_conflicts
                 ? row.conflicts + " selected conflicts · " + row.alternative_conflicts + " alternative conflicts"
                 : "Review ingredients in Quick Edit";
@@ -651,6 +651,10 @@ window.recipeLibrary = (() => {
         const channel = new BroadcastChannel("pantry-food-rules");
         channel.onmessage = invalidate;
     }
+    window.addEventListener('pantry-food-rules', invalidate);
+    window.addEventListener('storage', event => {
+        if (event.key === 'ingredient-master-data-version') invalidate();
+    });
     window.addEventListener("pageshow", event => {
         if (!event.persisted || !root) return;
         safeStorageSet(sessionStorage,sessionKey,"");

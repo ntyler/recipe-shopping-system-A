@@ -240,7 +240,7 @@ def _commit_shopping(inventory, operation, replacements, now):
                 key = " ".join(name.lower().split())
                 if not name or "\n" in name or name.startswith("==="):
                     raise ValueError("Use a valid shopping item name.")
-                check = shopping_item_food_rule_status(name + " " + item["product_name"], rules)
+                check = shopping_item_food_rule_status(item, rules)
                 if check["needs_review"]:
                     warnings.append(f"{name} skipped for food rule review.")
                     continue

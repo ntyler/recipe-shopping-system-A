@@ -12354,6 +12354,11 @@ async function saveFoodRestrictions(event) {
 
         await refreshStoreMarkup({ cacheBust: true });
         showRecipeQuantityUpdatedMessage("", "", "", "Food restrictions saved.");
+        if (window.BroadcastChannel) {
+            const channel = new BroadcastChannel("pantry-food-rules");
+            channel.postMessage("changed");
+            channel.close();
+        } else notifyFoodRuleChange();
     } catch (err) {
         console.warn("Unable to save food restrictions.", err);
         setFoodRestrictionsStatus(err.message || "Unable to save food restrictions.", true);
@@ -24419,6 +24424,7 @@ const RECIPE_EDIT_INGREDIENT_MASTER_VERSION_STORAGE_KEY = "ingredient-master-dat
 window.addEventListener("storage", event => {
     if (event && event.key === RECIPE_EDIT_INGREDIENT_MASTER_VERSION_STORAGE_KEY) {
         recipeEditIngredientMasterCache.clear();
+        scheduleEditorFoodReview();
     }
 });
 const RECIPE_EDIT_MENU_SECTION_FIELD_NAME = "menu_section";
@@ -53361,6 +53367,11 @@ function handleRecipeIngredientThumbnailError(image) {
     }
 }
 
+function recipeIngredientComposition(item) {
+    const fields = ['sub_ingredients','subingredients','components','ingredients','ingredient_groups','composition_status'];
+    return Object.fromEntries(fields.filter(key => item[key] != null).map(key => [key,item[key]]));
+}
+
 function recipeIngredientSubstitutionOptionRowHtml(option = {}, index = 0, group = {}) {
     const baseQuantity = option.base_quantity !== undefined && option.base_quantity !== null
         ? option.base_quantity
@@ -53386,6 +53397,7 @@ function recipeIngredientSubstitutionOptionRowHtml(option = {}, index = 0, group
     return `
         <div class="recipe-edit-substitution-option-row recipe-edit-ingredient-row${componentIndex ? " is-alternative-component" : " is-alternative-start"}"
              data-substitution-option-row
+             data-composition="${escapeAttribute(JSON.stringify({ingredient:option.ingredient, ...recipeIngredientComposition(option)}))}"
              data-ingredient-match-details="${escapeAttribute(matchDetails)}"
              data-alternative-group-index="${escapeAttribute(String(groupIndex))}"
              data-alternative-component-index="${escapeAttribute(String(componentIndex))}">
@@ -54552,6 +54564,7 @@ function addRecipeIngredientRow(item = {}, options = {}) {
         kind: "ingredient-group",
     });
     const ingredientTextReview = normalizeRecipeIngredientFoodReviewState(item.food_review || null);
+    row.dataset.composition = JSON.stringify({ingredient:item.ingredient, ...recipeIngredientComposition(item)});
     if (ingredientTextReview) {
         row.dataset.ingredientTextReview = JSON.stringify(ingredientTextReview);
         row.dataset.ingredientTextReviewKey = ingredientTextReview.text_key || ingredientTextReviewKeyFromItem(item);
@@ -59685,33 +59698,22 @@ function currentRecipeEditScaleMultiplier() {
 }
 
 function bindRecipeIngredientFoodRuleWarning(row) {
-    row.querySelectorAll('[data-field="ingredient"], [data-field="original_text"], [data-field="purchasable_item"], [data-field="preparation"]').forEach(input => {
-        input.addEventListener("input", () => updateRecipeIngredientFoodRuleWarning(row));
+    row.addEventListener('input', event => {
+        if (['ingredient','original_text','purchasable_item','preparation','notes'].includes(event.target.dataset.field))
+            updateRecipeIngredientFoodRuleWarning(row);
     });
 }
 
-function updateRecipeIngredientFoodRuleWarning(row) {
+function updateRecipeIngredientFoodRuleWarning(row, findings = null) {
     const marker = row.querySelector(".recipe-edit-food-warning");
 
     if (!marker) {
         return;
     }
 
-    const ingredientInput = row.querySelector('[data-field="ingredient"]');
-    const originalTextInput = row.querySelector('[data-field="original_text"]');
-    const preparationInput = row.querySelector('[data-field="preparation"]');
-    const text = [
-        ingredientInput ? ingredientInput.value : "",
-        originalTextInput ? originalTextInput.value : "",
-        preparationInput ? preparationInput.value : "",
-    ].join(" ").toLowerCase();
-    // The group heading describes all alternatives. Only the chosen ingredients apply.
-    const groups = row.querySelector("[data-substitution-option-row]") ? recipeChoiceGroups(row) : [];
-    const selectedId = groups.length && recipeChoiceDefault(row, groups);
-    const selected = groups.find(group => group.id === selectedId);
-    const ruleText = groups.length ? (selected?.values || []).map(item =>
-        [item.ingredient, item.preparation].filter(Boolean).join(" ")).join(" ").toLowerCase() : text;
-    const blockedBy = recipeFoodRuleIssues(ruleText);
+    if (findings === null && row.isConnected) scheduleEditorFoodReview();
+    const blockedBy = [...new Set((findings || []).flatMap(f => f.issues.map(issue => issue.label)))];
+    marker.dataset.restriction = findings?.some(f => f.status === 'conflict') ? 'conflict' : 'review';
     const ingredientChoiceReview = ingredientChoiceReviewFromRow(row);
     const ingredientTextReview = ingredientTextReviewFromRow(row);
     const reviewState = String(row.dataset.foodReviewState || "").trim().toLowerCase();
@@ -59750,7 +59752,8 @@ function updateRecipeIngredientFoodRuleWarning(row) {
     if (blockedBy.length) {
         marker.hidden = false;
         marker.textContent = "Review Match";
-        marker.title = `Food rule review: ${blockedBy.join("; ")}`;
+        marker.title = findings.flatMap(f => f.issues.map(issue =>
+            [f.name, issue.label, issue.chain?.join(' → ')].filter(Boolean).join(' · '))).join('\n');
         marker.dataset.reviewKind = "food_rule";
         marker.dataset.blockedBy = JSON.stringify(blockedBy);
         marker.tabIndex = 0;
@@ -60263,7 +60266,7 @@ async function reapplyFoodRulesForRecipeIngredients(button) {
         }
         setRecipeEditStatus("Re-applying food rules to ingredients...");
         await refreshRecipeEditFoodRules();
-        rows.forEach(row => updateRecipeIngredientFoodRuleWarning(row));
+        await checkEditorFoodReview();
         const flagged = recipeIngredientFoodRuleMarkerCount(rows);
         setRecipeEditStatus(
             `Food rules reapplied to ${rows.length} ingredient${rows.length === 1 ? "" : "s"}. ${flagged} need review.`
@@ -60410,7 +60413,7 @@ async function reapplyFoodRulesForIngredient(button) {
         }
         setRecipeEditStatus("Re-applying food rules to ingredient...");
         await refreshRecipeEditFoodRules();
-        updateRecipeIngredientFoodRuleWarning(row);
+        await checkEditorFoodReview();
         const flagged = recipeIngredientFoodRuleMarkerCount([row]);
         setRecipeEditStatus(flagged ? "Food rules reapplied. This ingredient needs review." : "Food rules reapplied. No food-rule review needed.");
     } catch (err) {
@@ -60426,32 +60429,79 @@ async function reapplyFoodRulesForIngredient(button) {
     return false;
 }
 
-function recipeFoodRuleIssues(text) {
-    const rules = recipeEditFoodRules && Array.isArray(recipeEditFoodRules.avoid)
-        ? recipeEditFoodRules.avoid
-        : [];
-
-    return rules
-        .filter(rule => {
-            const terms = Array.isArray(rule.terms) ? rule.terms : [];
-            return terms.some(term => recipeFoodRuleTermMatches(text, term));
-        })
-        .map(rule => rule.label)
-        .filter(Boolean);
+let editorReviewTimer, editorReviewRequest;
+function scheduleEditorFoodReview() {
+    clearTimeout(editorReviewTimer);
+    editorReviewRequest?.abort();
+    if (!document.getElementById('recipeEditForm') || document.body.classList.contains('recipe-preview-active')) return;
+    editorReviewTimer = setTimeout(() => checkEditorFoodReview().catch(() => {
+        setRecipeEditStatus('Food rules unavailable. Recheck Food Rules to retry.', true);
+    }), 180);
 }
 
-function recipeFoodRuleTermMatches(text, term) {
-    const value = String(term || "").trim().toLowerCase();
-
-    if (!value) {
-        return false;
+async function checkEditorFoodReview() {
+    clearTimeout(editorReviewTimer);
+    editorReviewRequest?.abort();
+    if (document.body.classList.contains('recipe-preview-active')) return;
+    const controller = editorReviewRequest = new AbortController();
+    const rows = recipeEditIngredientRows();
+    const items = [], locations = [];
+    for (const [index,row] of rows.entries()) {
+        const groups = recipeChoiceGroups(row);
+        const selected = groups.length ? recipeChoiceDefault(row, groups) : '';
+        if (!groups.length) groups.push({id:'',values:[fieldValuesFromRow(row)]});
+        for (const [option,group] of groups.entries()) {
+            for (const [component,item] of group.values.entries()) {
+                if (!item.ingredient && !item.original_text) continue;
+                const {ingredient,ingredient_id,original_text,purchasable_item,preparation,notes} = item;
+                items.push({ingredient,ingredient_id,original_text,purchasable_item,preparation,notes,
+                    ...recipeIngredientComposition(item)});
+                locations.push({index,option,component,selected:group.id === selected});
+            }
+        }
     }
-
-    if (/^[a-z0-9]+$/.test(value)) {
-        return new RegExp(`\\b${escapeRegExp(value)}\\b`).test(text);
+    if (!items.length) return;
+    try {
+        const response = await fetch('/api/food_rules/ingredients', {method:'POST',signal:controller.signal,
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({items})});
+        const data = await response.json();
+        if (controller.signal.aborted || document.body.classList.contains('recipe-preview-active')) return;
+        if (!response.ok || !data.ok || data.rows?.length !== items.length) throw Error('Could not review ingredients.');
+        const selected = rows.map(() => []);
+        const panel = document.getElementById('recipeEditIngredientViewChoices');
+        panel?.querySelectorAll('[data-choice-finding]').forEach(el => el.remove());
+        data.rows.forEach((result, i) => {
+            if (result.status === 'clear') return;
+            const loc = locations[i];
+            if (loc.selected) selected[loc.index].push(result);
+            const group = panel?.querySelector(`[data-choice-row="${loc.index}"]`);
+            const bundle = group?.querySelector(`[data-choice-option="${loc.option}"] .recipe-choice-components`);
+            const line = bundle?.children[loc.component] || group?.querySelector('.recipe-choice-ingredient');
+            if (!line) return;
+            const note = document.createElement('small');
+            note.dataset.choiceFinding = loc.selected ? result.status : 'alternative';
+            note.textContent = (loc.selected ? '' : 'Alternative · ') + result.issues.map(issue =>
+                [issue.label, issue.chain?.join(' → ')].filter(Boolean).join(' · ')).join(', ');
+            (line.querySelector('.choice-field-ingredient, div:last-child') || line).append(note);
+        });
+        rows.forEach((row,i) => updateRecipeIngredientFoodRuleWarning(row,selected[i]));
+    } catch (error) {
+        if (!controller.signal.aborted) throw error;
     }
-
-    return text.includes(value);
+}
+// Fallback for browsers without BroadcastChannel. Publish only a timestamp.
+function notifyFoodRuleChange() {
+    window.dispatchEvent(new Event('pantry-food-rules'));
+    try { localStorage.setItem('pantry-food-rules-version', String(Date.now())); }
+    catch { /* Storage can be disabled. Same-page listeners have already run. */ }
+}
+window.addEventListener('storage', event => {
+    if (event.key === 'pantry-food-rules-version') window.dispatchEvent(new Event('pantry-food-rules'));
+});
+window.addEventListener('pantry-food-rules', scheduleEditorFoodReview);
+if (window.BroadcastChannel) {
+    const channel = new BroadcastChannel('pantry-food-rules');
+    channel.onmessage = scheduleEditorFoodReview;
 }
 
 function escapeRegExp(value) {
@@ -64287,6 +64337,10 @@ function fieldValuesFromRow(row) {
         item[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value.trim();
     });
 
+    if (row.dataset?.composition) {
+        const {ingredient, ...composition} = JSON.parse(row.dataset.composition);
+        if (ingredient === item.ingredient) Object.assign(item, composition);
+    }
     if (unitInput && !unitIsValid) {
         item.unit = String(unitInput.value || "").trim();
         item.unit_id = "";

@@ -181,6 +181,12 @@ def _source_requirements(kind, record, meals, state):
                 continue
             item_id = _digest(mapping["purchase_group_key"])[:24]
             row = rows.setdefault(item_id, {"id": item_id, "name": name, "quantities": [], "amount_unspecified": False})
+            # Keep composition in the private contribution ledger, independent of the
+            # purchase-group display name. Re-evaluate it with the destination's rules.
+            evidence = {k: ingredient[k] for k in ("ingredient_id", "ingredient", "name", "sub_ingredients",
+                        "subingredients", "ingredients", "components", "ingredient_groups", "composition_status",
+                        "original_text", "preparation", "notes") if ingredient.get(k)}
+            row.setdefault("components", []).append(evidence)
             # Snapshots are normalized on capture. Older records can carry an
             # explicit base amount, but must never inherit a newer live scale.
             quantity = ingredient.get("base_quantity") if ingredient.get("base_quantity") not in (None, "") else ingredient.get("quantity")
@@ -197,7 +203,7 @@ def _source_requirements(kind, record, meals, state):
         "people": sorted({p["member_id"] for meal in meals for p in meal.get("member_portions") or []}),
         "date_from": min(meal["date"] for meal in meals), "date_to": max(meal["date"] for meal in meals),
         "items": [{"id": row["id"], "name": row["name"], "quantity": _quantity_sum(row["quantities"]),
-                   "amount_unspecified": row["amount_unspecified"]} for row in rows.values()],
+                   "amount_unspecified": row["amount_unspecified"], "components": row["components"]} for row in rows.values()],
     }
 
 
@@ -205,18 +211,16 @@ def _review_people(contributions):
     from PushShoppingList.services.personal_profiles import Household
     from PushShoppingList.services.food_profiles_service import read_document
     document = read_document()
-    if "_household" not in document:
-        return []
     household = Household(document)
     messages = []
     for source in contributions:
-        recipients = source.get("people") or household.expand(household.selection)
+        recipients = (source.get("people") if "_household" in document else None) or household.expand(household.selection)
         for pid in recipients:
             if pid == household.planner_id:
                 pid = "me"
             rules = household.effective([pid])
             for item in source["items"]:
-                marker = food.shopping_item_food_rule_status(item["name"], rules)["marker"]
+                marker = food.shopping_item_food_rule_status(item, rules)["marker"]
                 if marker:
                     messages.append(f"{source['recipe_name']} · {household.names([pid])} · {item['name']} · {marker}")
     return list(dict.fromkeys(messages))
@@ -277,8 +281,13 @@ def _list_detail(record):
     items = _aggregate(record.get("contributions", []))
     checked = record.get("checked", {})
     rules = food.load_food_rules(list_id=record["id"])
+    composition = {}
+    for source in record.get("contributions", []):
+        for row in source.get("items", []):
+            composition.setdefault(row["id"], []).extend(row.get("components", []))
     for item in items:
-        marker = food.shopping_item_food_rule_status(item["name"], rules)["marker"]
+        marker = food.shopping_item_food_rule_status(
+            {"ingredient": item["name"], "components": composition.get(item["id"], [])}, rules)["marker"]
         if marker:
             item["rule_warning"] = marker
         item["checked"] = checked.get(item["id"]) is True

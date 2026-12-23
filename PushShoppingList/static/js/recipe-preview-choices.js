@@ -255,6 +255,7 @@ function watchChoices(form, row, url) {
     async function assess() {
         const request = pending = new AbortController();
         const components = recipeChoiceGroups(row).flatMap(group => group.values.map(item => ({
+            ...recipeIngredientComposition(item), ingredient_id:item.ingredient_id,
             ingredient:item.ingredient, preparation:item.preparation, notes:item.notes,
             purchasable_item:item.purchasable_item,
         })));

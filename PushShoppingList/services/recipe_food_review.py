@@ -1,7 +1,7 @@
 """Ingredient-level review. Keep profile information out of recipe data and exports."""
 import re
 
-from . import food_profiles_service, ingredient_option_service, product_food_checks
+from . import food_profiles_service, ingredient_option_service, ingredient_relationships, product_food_checks
 from .personal_profiles import Household, EVERYONE
 
 
@@ -37,10 +37,7 @@ def inspect_item(item, rules, household=None, *, structured=False):
     # Preserve the existing review of ambiguous ingredient text, including OR choices.
     from PushShoppingList.routes.main_routes import recipe_view_ingredient_food_review
     name = ingredient_option_service.ingredient_name(item)
-    text = " ".join(dict.fromkeys(str(value).strip() for value in (
-        name, item.get("purchasable_item"), item.get("original_text"), item.get("preparation"),
-        item.get("notes")) if value))
-    result = product_food_checks.evaluate_product({"ingredients": [text]}, rules)
+    result = product_food_checks.evaluate_product({"ingredients": [item]}, rules)
     issues, checks = [], []
     ordered = (rule for key in product_food_checks.CATEGORIES for rule in rules.get(key, []))
     for hit, rule in zip(result["checks"], ordered):
@@ -66,21 +63,64 @@ def inspect_item(item, rules, household=None, *, structured=False):
         issues.append(dict(category="choice", outcome="review",
                            label=review.get("reason") or "Check ingredient wording."))
     status = "conflict" if result["blocked_by"] else "review" if issues else "clear"
-    row = dict(name=name, status=status, issues=issues, checks=checks,
+    state = "no_identified_conflict"
+    if status == "conflict":
+        state = "confirmed_conflict"
+    elif issues:
+        state = next((s for s in ("cross_contact", "potential_conflict")
+                      if any(issue.get("state") == s for issue in issues)), "unknown")
+    elif result["checks"] and all(c.get("state") == "verified_compatible" for c in result["checks"]):
+        state = "verified_compatible"
+    row = dict(name=name, status=status, state=state, issues=issues, checks=checks,
                options=[opt["ingredient"] for opt in review.get("options", []) if opt.get("ingredient")])
     if review.get("kind") == "ingredient_choice" and review.get("options"):
         row["choice"] = review
     return row
 
 
+def _nested_alternatives(item, rules, household, path, depth=0):
+    if depth >= 24:
+        return
+    for selected, label, child in ingredient_relationships.child_groups(item):
+        if isinstance(child, str):
+            child = {"ingredient": child}
+        if not isinstance(child, dict):
+            continue
+        child_path = [*path, label, ingredient_option_service.ingredient_name(child)]
+        if not selected:
+            row = inspect_item(child, rules, household, structured=True)
+            if row["status"] != "clear":
+                yield dict(row, location=" → ".join(filter(None, child_path)))
+        yield from _nested_alternatives(child, rules, household, child_path, depth + 1)
+
+
+def _component(item, group, option, rules, household=None, *, alternatives=True):
+    choice = len(group["options"]) > 1
+    row = inspect_item(item, rules, household, structured=choice)
+    path = [group.get("requirement_label") or group.get("source_text"), option.get("label")] if choice else []
+    path.append(row["name"])
+    row["location"] = " → ".join(filter(None, path))
+    if alternatives:
+        row["nested_alternatives"] = list(_nested_alternatives(item, rules, household, path))
+    return row
+
+
 def summary(recipe, rules, *, include_alternatives=False):
     flagged = []
     alternative_conflicts = 0
-    for group in ingredient_option_service.ingredient_requirements(recipe):
-        selected = next((o for o in group["options"] if o["is_default"]), group["options"][0])
+    data = recipe if isinstance(recipe, dict) else {}
+    selections = ingredient_option_service.normalize_selection_map(data.get("ingredient_option_selections"))
+    groups = ingredient_option_service.ingredient_requirements(recipe)
+    if "ingredients" not in data and data.get("ingredient_groups"):
+        groups = data["ingredient_groups"]
+    for group in groups:
+        selected = ingredient_option_service.selected_option(group, selections.get(group.get("id")))
         for option in group["options"] if include_alternatives else [selected]:
             for item in option["items"]:
-                row = inspect_item(item, rules, structured=len(group["options"]) > 1)
+                row = _component(item, group, option, rules, alternatives=include_alternatives)
+                for nested in row.get("nested_alternatives", ()):
+                    flagged.append(nested)
+                    alternative_conflicts += nested["status"] == "conflict"
                 if row["status"] != "clear":
                     flagged.append(row)
                     if option is not selected and row["status"] == "conflict":
@@ -95,7 +135,7 @@ def summary(recipe, rules, *, include_alternatives=False):
 def preview(groups):
     household, rules, label = profile_context()
     return dict(scope=label, has_active_rules=any(rules.values()), groups=[
-        {option["id"]: [inspect_item(item, rules, household, structured=group["is_choice"])
+        {option["id"]: [_component(item, group, option, rules, household)
                         for item in option["items"]]
          for option in group["options"]} for group in groups])
 
@@ -170,7 +210,8 @@ def suggestions(item, *, ai=False, choices=(), structured=False):
             continue
         seen.add(candidate.casefold())
         proposed = inspect_item({"ingredient": candidate, "preparation": item.get("preparation"),
-                                 "notes": item.get("notes")}, rules, household)
+                                 "notes": item.get("notes"), **discovery.suggested_composition(detail)},
+                                rules, household)
         if proposed["status"] == "conflict":
             continue
         verify = proposed["issues"] + [c for c in proposed["checks"] if c["outcome"] != "preferred"]

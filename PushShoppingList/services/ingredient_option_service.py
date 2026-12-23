@@ -13,6 +13,8 @@ from copy import deepcopy
 
 
 OPTION_TYPES = {"original", "recipe_choice", "substitution", "custom"}
+SUBSTITUTION_FIELDS = ("substitutions", "substitution_options", "substitutionOptions",
+                       "alternatives", "alternative_options", "alternativeOptions")
 CANONICAL_INGREDIENT_OPTION_ALIASES = {
     "recipe_ingredient_id": ("recipeIngredientId", "ingredient_requirement_id", "ingredientRequirementId"),
     "row_id": ("rowId",),
@@ -211,14 +213,7 @@ def substitution_rows(item):
     item = canonical_ingredient_option_aliases(item) if isinstance(item, dict) else {}
     value = next((
         candidate
-        for candidate in (
-            item.get("substitutions"),
-            item.get("substitution_options"),
-            item.get("substitutionOptions"),
-            item.get("alternatives"),
-            item.get("alternative_options"),
-            item.get("alternativeOptions"),
-        )
+        for candidate in (item.get(field) for field in SUBSTITUTION_FIELDS)
         if usable_substitution_value(candidate)
     ), [])
     if isinstance(value, str):
@@ -405,8 +400,19 @@ def grouped_substitution_rows(item, index=0):
     return groups
 
 
-def option_item(item):
-    return {
+def selected_option(group, selection=None):
+    """Honor an explicit selection, falling back to the authored default."""
+    bundles = group["options"]
+    for key in (selection, group.get("selected_option_id"), group.get("default_option_id")):
+        if key:
+            for bundle in bundles:
+                if bundle.get("id") == key:
+                    return bundle
+    return next((bundle for bundle in bundles if bundle.get("is_default")), bundles[0])
+
+
+def option_item(item, *, nested=False):
+    result = {
         key: deepcopy(value)
         for key, value in (item if isinstance(item, dict) else {"ingredient": item}).items()
         if key not in {
@@ -417,6 +423,12 @@ def option_item(item):
         }
         and key not in GROUP_ONLY_ITEM_FIELDS
     }
+    if nested and isinstance(item, dict) and any(item.get(k) for k in SUBSTITUTION_FIELDS):
+        # A component can itself be a requirement. Keep its children when stripping
+        # the outer bundle metadata, without treating the heading as label evidence.
+        result["ingredient_groups"] = [ingredient_requirement(item)]
+        result["is_choice_container"] = True
+    return result
 
 
 def ingredient_requirement(item, index=0):
@@ -468,7 +480,7 @@ def ingredient_requirement(item, index=0):
             "option_type": group["option_type"],
             "is_default": default_option_id == group["id"],
             "sort_order": group["sort_order"],
-            "items": [option_item(row) for row in group["rows"]],
+            "items": [option_item(row, nested=True) for row in group["rows"]],
         })
 
     return {

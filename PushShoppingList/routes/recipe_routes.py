@@ -893,6 +893,7 @@ def _menu_recipe_has_content(value):
 
 
 def _menu_recipe_food_review_status(recipe_result):
+    from PushShoppingList.services.discovery_matches import selected_for_matching
     ingredients = recipe_result.get("ingredients") if isinstance(recipe_result.get("ingredients"), list) else []
     matched_rules = []
 
@@ -901,14 +902,11 @@ def _menu_recipe_food_review_status(recipe_result):
     except Exception:
         rules = None
 
-    for ingredient in ingredients:
-        text = _menu_recipe_text_value(ingredient)
-        if not text:
-            continue
-
-        status = shopping_item_food_rule_status(text, rules)
+    for ingredient in selected_for_matching(ingredients)[0]:
+        status = shopping_item_food_rule_status(ingredient, rules)
         if status.get("needs_review"):
             matched_rules.extend(status.get("blocked_by") or [])
+            matched_rules.extend(status.get("review") or [])
             matched_rules.extend(status.get("missing_required") or [])
 
     unique_rules = sorted({str(rule) for rule in matched_rules if str(rule).strip()})
@@ -4598,6 +4596,9 @@ def api_recipe_regenerate_ingredients_route():
         preview_only=bool(data.get("preview_only")),
         user_id=active_user_id(),
     )
+    if result.get("ok") and result.get("ingredients"):
+        from PushShoppingList.services.recipe_food_review import summary
+        result["food_rule_status"] = summary(result, load_food_rules(), include_alternatives=True)
     status = 200 if result.get("ok") else 400
     return jsonify(with_openai_usage_dashboard(result)), status
 
@@ -4857,7 +4858,12 @@ def recipe_food_review_route():
         fields = ("ingredient", "preparation", "notes", "purchasable_item", "original_text", "quantity", "unit")
 
         def draft_fields(row):
-            return {k: v[:500] for k, v in row.items() if k in fields and isinstance(v, str)}
+            from PushShoppingList.services.ingredient_relationships import COMPOSITION_FIELDS
+            result = {k: v[:500] for k, v in row.items() if k in fields and isinstance(v, str)}
+            for key in ("ingredient_id", "master_ingredient_id", *COMPOSITION_FIELDS):
+                if key in row:
+                    result[key] = row[key]
+            return result
 
         components = data.get("components")
         if components is not None:
@@ -4871,7 +4877,7 @@ def recipe_food_review_route():
         names = [v for v in options[:8] if isinstance(v, str)] if isinstance(options, list) else []
         return jsonify(ok=True, **recipe_food_review.suggestions(
             item, ai=ai, choices=names, structured=data.get("structured") is True))
-    except ValueError:
+    except (ValueError, TypeError, RecursionError):
         return jsonify(ok=False, error="Could not check this ingredient. Check its name and your profile."), 400
 
 

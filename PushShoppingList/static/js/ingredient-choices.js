@@ -115,6 +115,7 @@ function writeRecipeChoiceGroups(row, groups, defaultId) {
     updateRecipeIngredientSummary(row);
     updateRecipeIngredientRowIndexes();
     updateRecipeEditorDirtyState();
+    globalThis.scheduleEditorFoodReview?.();
 }
 
 function recipeChoiceButton(action, label, content, disabled = false) {
@@ -261,6 +262,7 @@ function renderRecipeIngredientChoicesView() {
         panel.onclick = handleRecipeChoiceAction;
         panel.oninput = handleRecipeChoiceInput;
         panel.onchange = handleRecipeChoiceSelection;
+        globalThis.scheduleEditorFoodReview?.();
     } finally {
         recipeChoicesRendering = false;
     }
@@ -300,6 +302,11 @@ function handleRecipeChoiceInput(event) {
         if (field === 'optional') recipeChoiceSetField(component, 'section', input.checked ? 'optional' : 'main');
         if (field === 'ingredient') {
             // An edited identity must not retain a stale master-data purchase mapping.
+            const original = recipeIngredientDirectField(component, 'original_text')?.value;
+            if (original && !recipeIngredientDirectField(component, 'source_text')?.value) {
+                recipeChoiceSetField(component, 'source_text', original);
+            }
+            recipeChoiceSetField(component, 'original_text', '');
             ['purchasable_item', 'parsed_name', 'normalized_name', 'master_normalized_name'].forEach(key => recipeChoiceSetField(component, key, input.value));
             ['ingredient_id', 'canonical_ingredient', 'purchase_group', 'ingredient_image_url', 'ingredient_image_generated_at', 'ingredient_image_prompt'].forEach(key => recipeChoiceSetField(component, key, ''));
             input.closest('[data-choice-component]').querySelector('.recipe-choice-image img')?.remove();
@@ -315,6 +322,7 @@ function handleRecipeChoiceInput(event) {
         }
     }
     if (row.isConnected !== false) {
+        globalThis.scheduleEditorFoodReview?.();
         if (input.dataset.choiceField && fieldValuesFromRow(row).choice_label_mode === 'auto') {
             const label = recipeChoiceLabel(row);
             recipeChoiceSetField(row, 'requirement_label', label);

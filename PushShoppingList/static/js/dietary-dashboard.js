@@ -521,7 +521,7 @@ function dietaryDashboardModel(data) {
                 const channel = new BroadcastChannel("pantry-food-rules");
                 channel.postMessage("changed");
                 channel.close();
-            }
+            } else notifyFoodRuleChange();
             if (data.edit_person) {
                 if (window.frameElement) window.frameElement.dispatchEvent(new Event("profile-rules-saved"));
                 else location.reload();

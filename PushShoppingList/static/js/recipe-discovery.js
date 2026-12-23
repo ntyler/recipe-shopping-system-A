@@ -63,6 +63,7 @@ function initRecipeDiscovery(dialog) {
     const endpoint = "/api/recipe-discovery";
     let view = "form", settings = {books: []}, lastSearch, detail, currentRequest;
     let pages = [], scroll = 0, lastFocus, mode = "focus", localPage;
+    let rulesChanged = false;
     const prompts = {
         peruvian: "Explore Peruvian food", healthy: "Healthy ideas", cuisines: "Explore cuisines",
         meal: "Plan a meal", surprise: "Surprise me",
@@ -149,6 +150,7 @@ function initRecipeDiscovery(dialog) {
             if (currentRequest === request) {
                 currentRequest = null;
                 controls();
+                if (rulesChanged) refreshFoodRules();
             }
         }
     }
@@ -252,7 +254,7 @@ function initRecipeDiscovery(dialog) {
         return data;
     }
 
-    function startResults(payload, local) {
+    function renderResults(payload, local) {
         lastSearch = payload;
         localPage = local;
         pages = [];
@@ -262,8 +264,12 @@ function initRecipeDiscovery(dialog) {
         conflicts.open = false;
         savedLimit = 6;
         if (local) for (const item of local.ideas) renderCard(item, local);
-        show("results");
         updateResults();
+    }
+
+    function startResults(payload, local) {
+        renderResults(payload, local);
+        show("results");
     }
 
     function search(payload) {
@@ -463,11 +469,15 @@ function initRecipeDiscovery(dialog) {
         fields.query.focus();
     }
 
+    function showReview(data) {
+        get("[data-review]").innerHTML = badges(data.ideas[0]) + '<p class="rd-notice">Checked for ' + esc(data.scope) +
+            '. Review AI-generated quantities, steps and labels before cooking.</p>';
+    }
+
     function showDetail(data) {
         detail = data;
         const item = detail.ideas[0];
-        get("[data-review]").innerHTML = badges(item) + '<p class="rd-notice">Checked for ' + esc(data.scope) +
-            '. Review AI-generated quantities, steps and labels before cooking.</p>';
+        showReview(data);
         const card = get(".recipe-preview-card");
         card.innerHTML = recipePreviewCardHtml({...item.preview, combined_ingredients: null});
         card.querySelectorAll("[data-preview-image], .recipe-preview-rating, .recipe-preview-assignment, .recipe-preview-equipment, " +
@@ -527,6 +537,48 @@ function initRecipeDiscovery(dialog) {
         }
         updateScope();
     }
+
+    // Re-project existing jobs, never start a new AI request or reset the save form.
+    function refreshFoodRules() {
+        rulesChanged = false;
+        if (!dialog.open) return;
+        if (currentRequest) {
+            rulesChanged = true;
+            return;
+        }
+        if (view === "form") return loadSettings();
+        const y = scroller.scrollTop;
+        const limit = savedLimit;
+        const expanded = conflicts.open;
+        dialog.querySelectorAll(".rd-tags span:last-child").forEach(el => el.textContent = "Recheck needed");
+        run("Checking food rules…", async () => {
+            const [local, restored, current] = await Promise.all([
+                localPage ? savedMatches(lastSearch) : null,
+                Promise.all(pages.map(page => api("/" + page.job))),
+                view === "preview" ? api("/" + detail.job) : null,
+                loadSettings(),
+            ]);
+            if (!dialog.open || rulesChanged) return;
+            renderResults(lastSearch, local);
+            savedLimit = limit;
+            restored.forEach(addResults);
+            updateResults();
+            conflicts.open = expanded;
+            if (current) {
+                detail = current;
+                showReview(current);
+            }
+            scroller.scrollTop = y;
+        });
+    }
+    if (window.BroadcastChannel) {
+        const channel = new BroadcastChannel("pantry-food-rules");
+        channel.onmessage = refreshFoodRules;
+    }
+    window.addEventListener("pantry-food-rules", refreshFoodRules);
+    window.addEventListener("storage", event => {
+        if (event.key === "ingredient-master-data-version") refreshFoodRules();
+    });
 
     // On phones the keyboard can shrink the visual viewport without changing 100dvh.
     function fitViewport() {

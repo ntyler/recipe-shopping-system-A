@@ -16293,6 +16293,15 @@ body {
     color: #ffd65c;
 }
 
+.recipe-edit-food-warning[data-restriction=conflict], [data-choice-finding=conflict] {
+    color: var(--app-danger);
+    border-color: currentColor;
+    background: var(--app-surface-soft);
+}
+[data-choice-finding] { display: block; overflow-wrap: anywhere; }
+[data-choice-finding=alternative], [data-choice-finding=review] { color: var(--app-warning, #d79421); }
+.recipe-choice-option:has([data-choice-finding=conflict]) { border-color: var(--app-danger); }
+
 .recipe-edit-choice-review {
     margin-top: 12px;
     padding: 10px;
@@ -64798,6 +64807,14 @@ body.recipe-edit-standalone-page :is(
     color: var(--app-text-strong);
     font: inherit;
 }
+.ingredient-composition { font-size: 12px; color: var(--app-text); }
+.ingredient-composition summary { cursor: pointer; font-weight: 600; }
+.ingredient-composition fieldset {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0;
+    padding: 10px; border: 1px solid var(--app-border); border-radius: 8px; margin: 8px 0;
+}
+.ingredient-composition :is(input[type=text],select) { display: block; width: 100%; box-sizing: border-box; }
+.ingredient-composition label[hidden] { display: none; }
 
 :is(
     .unit-master-page,

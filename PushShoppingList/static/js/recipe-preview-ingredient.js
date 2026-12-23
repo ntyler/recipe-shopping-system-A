@@ -14,7 +14,7 @@ function rename(item, name) {
     if (item.ingredient === name) return;
     // Keep the imported wording as provenance, separate from the new match.
     if (item.original_text && !item.source_text) item.source_text = item.original_text;
-    for (const key of [...Object.keys(recipeIngredientMatchSnapshot(item)), 'ingredient_id', 'original_text',
+    for (const key of [...Object.keys(recipeIngredientComposition(item)), ...Object.keys(recipeIngredientMatchSnapshot(item)), 'ingredient_id', 'original_text',
         'master_ingredient_id', 'canonical_ingredient', 'form', 'purchase_group', 'ingredient_image_url',
         'ingredient_image_generated_at', 'ingredient_image_prompt', 'ingredient_image_source', 'food_review', 'confidence']) {
         delete item[key];

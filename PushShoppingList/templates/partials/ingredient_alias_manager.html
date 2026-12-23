@@ -6,6 +6,12 @@
         <p class="unit-master-editor-permissions">Use the row’s Save or Cancel for all alias changes.</p>
     </div></header>
     {{ accepted_alias_editor('ingredient-editor', 'ingredientEditorAlias', 160, 'For example, sweet potatoes') }}
+    <details class="ingredient-composition">
+        <summary>Food relationships</summary>
+        <p>Record ingredients and label evidence separately from aliases. Exceptions apply to this whole record. Use a distinct name for a specific product.</p>
+        <div data-ingredient-editor-relationships></div>
+        <button type="button" class="secondary" data-ingredient-editor-add-relationship>Add relationship</button>
+    </details>
     <footer>
         <div class="unit-master-editor-feedback" data-ingredient-editor-feedback role="status" aria-live="polite" hidden></div>
         <button type="button" class="secondary" data-ingredient-editor-retry hidden>Retry loading</button>

@@ -51,6 +51,7 @@ from PushShoppingList.services.cookbook_service import recipe_cookbook_assignmen
 from PushShoppingList.services.ingredient_text_review_service import annotate_ingredients_for_food_review
 from PushShoppingList.services.recipe_choice_detection import choice_review
 from PushShoppingList.services.ingredient_option_service import migrate_ingredient_requirement
+from PushShoppingList.services.ingredient_relationships import COMPOSITION_FIELDS
 from PushShoppingList.services.ingredient_option_service import ingredient_requirements
 from PushShoppingList.services.ingredient_option_service import migrate_recipe_ingredient_options
 from PushShoppingList.services.ingredient_option_service import original_option_id
@@ -12399,6 +12400,11 @@ def normalize_ingredient_substitutions(value, existing_value=None, parent_item=N
             # Merge before extraction normalization: omitted authoring fields
             # retain their prior values, while explicitly blank values clear.
             merged_option = {**existing, **option}
+            if (option.get("ingredient") and instruction_match_text_key(option["ingredient"])
+                    != instruction_match_text_key(existing.get("ingredient"))):
+                for field in COMPOSITION_FIELDS:
+                    if field not in option:
+                        merged_option.pop(field, None)
             if "quantity" in option and not str(option.get("quantity") or "").strip():
                 for field in ("quantity", "recipe_qty", "base_quantity"):
                     merged_option[field] = ""
@@ -12849,6 +12855,11 @@ def sanitize_ingredients(value, existing_value=None):
             "ingredient_image_generated_at": ingredient_image_generated_at,
             "ingredient_image_prompt": ingredient_image_prompt,
         }
+        for field in COMPOSITION_FIELDS:
+            if field in item:
+                row[field] = deepcopy(item[field])
+            elif name == existing.get("ingredient") and field in existing:
+                row[field] = deepcopy(existing[field])
         label_mode = item.get("choice_label_mode", existing.get("choice_label_mode"))
         if substitutions and label_mode in ("auto", "custom"):
             row["choice_label_mode"] = label_mode
