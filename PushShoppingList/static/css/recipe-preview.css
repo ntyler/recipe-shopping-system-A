@@ -1664,6 +1664,18 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     --choice-inset: clamp(10px, calc((var(--dialog-height) - 830px) / 2), 12vh);
     margin-block: var(--choice-inset) auto;
 }
+.quick-choices .choice-naming {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px 10px;
+}
+.quick-choices .choice-naming label { min-width: 0; }
+.quick-choices .choice-naming .choice-original { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.quick-choices .choice-naming [hidden] { display: none; }
+.quick-choices button[data-restore-choice] {
+    border: 1px solid var(--app-border); color: var(--bundle-accent); background: transparent;
+    min-height: 38px; border-radius: 6px; padding-inline: 12px;
+}
+.quick-choices button[data-restore-choice]:enabled { color: var(--app-primary); }
+.quick-choices button[data-restore-choice]:disabled { color: var(--app-muted); cursor: default; }
 .quick-choices > form { max-height: calc(var(--dialog-height) - var(--choice-inset) - 10px); }
 .quick-choices .bundle-guidance {
     display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;

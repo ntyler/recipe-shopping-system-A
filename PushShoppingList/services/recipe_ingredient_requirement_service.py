@@ -253,9 +253,11 @@ def _requirement_metadata(item, *, explicit_original, malformed):
     metadata = {
         key: deepcopy(value)
         for key, value in item.items()
-        if key not in REQUIREMENT_RELATIONAL_FIELDS
-        and key not in ITEM_RELATIONAL_FIELDS
-        and key not in GROUP_ONLY_ITEM_FIELDS
+        if key == "choice_label_mode" or (
+            key not in REQUIREMENT_RELATIONAL_FIELDS
+            and key not in ITEM_RELATIONAL_FIELDS
+            and key not in GROUP_ONLY_ITEM_FIELDS
+        )
     }
     legacy_reserved_metadata = deepcopy(metadata.get(INTERNAL_METADATA_KEY))
     metadata[INTERNAL_METADATA_KEY] = {
@@ -721,7 +723,10 @@ def legacy_ingredients_from_requirements(requirements):
         else:
             parent = deepcopy(legacy_parent) if legacy_parent else {}
             parent.update(deepcopy(req_metadata))
-            parent["ingredient"] = clean_text(requirement.get("label"))
+            # A separate display label may change while step references still
+            # use the parent ingredient's original name.
+            if not legacy_parent.get("requirement_label") or not parent.get("ingredient"):
+                parent["ingredient"] = clean_text(requirement.get("label"))
             substitution_options = options
         if "legacy_reserved_metadata" in compatibility:
             parent[INTERNAL_METADATA_KEY] = deepcopy(
@@ -735,6 +740,8 @@ def legacy_ingredients_from_requirements(requirements):
         ):
             parent["requirement_label"] = requirement_label
 
+        if req_metadata.get("choice_label_mode") in ("auto", "custom"):
+            parent["choice_label_mode"] = req_metadata["choice_label_mode"]
         if "recipe_ingredient_id" in legacy_parent:
             parent["recipe_ingredient_id"] = req_id
         else:

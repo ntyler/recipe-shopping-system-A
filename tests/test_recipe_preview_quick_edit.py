@@ -2980,7 +2980,7 @@ def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path)
         await render('Cancel', preview.locator('.recipe-preview-heading'));
         assert.equal(await snapshot(), draft);
         assert.doesNotMatch(await inline.innerText(), /ground cumin|frozen/);
-        assert.match(await inline.innerText(), /2\s*cup\s*corn\s*fresh/);
+        assert.match(await inline.innerText(), /2\s*cups\s*corn\s*fresh/);
         assert.match(await inline.innerText(), /onion\s*Optional/);
         await inline.locator('.recipe-task-text').nth(1).press('Space');
         assert(await parent.evaluate(el => el.indeterminate));
@@ -2998,7 +2998,7 @@ def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path)
         assert.equal(await inline.locator('input:checked').count(), 0);
 
         await render('3x');
-        assert.match(await inline.innerText(), /3\s*cup\s*corn/);
+        assert.match(await inline.innerText(), /3\s*cups\s*corn/);
         await summary.click();
         const response = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
         await corn.locator('[data-preview-choice-option]').last().check();
@@ -3877,8 +3877,8 @@ BUNDLES = r"""
         await butter.locator('summary').click();
         const first = bundle(0), second = bundle(1);
         const original = await first.locator('input[type=radio]').inputValue();
-        assert(await first.getByRole('button', {name:'Delete bundle', exact:true}).isDisabled());
-        assert(await first.getByRole('button', {name:'Delete bundle ingredient'}).isDisabled());
+        assert(await first.getByRole('button', {name:'Delete option', exact:true}).isDisabled());
+        assert(await first.getByRole('button', {name:'Delete option ingredient'}).isDisabled());
         await first.locator('.recipe-task-text').click();
         assert.equal(await dialog.locator('[name=quantity]').inputValue(), '1/2');
         await fill('quantity', '3/4');
@@ -3886,11 +3886,11 @@ BUNDLES = r"""
         assert.equal(await snapshot(), draft);
         assert.equal(await first.locator('.recipe-task-check').isChecked(), false);
         await first.locator('.recipe-task-check').check();
-        await render('Move bundle down', first);
+        await render('Move option down', first);
         assert(await checked(second));
         assert(await second.locator('.recipe-task-check').isChecked());
         assert.equal(await second.locator('input[type=radio]').inputValue(), original);
-        await click('Add bundle', butter);
+        await click('Add option', butter);
         await fill('bundle', 'Trial');
         await fill('ingredient', '   ');
         await click('Done', dialog);
@@ -3901,9 +3901,9 @@ BUNDLES = r"""
         assert.match(await bundle(2).innerText(), /Trial/);
         await select(bundle(2));
         page.once('dialog', d => d.dismiss());
-        await click('Delete bundle', bundle(2));
+        await click('Delete option', bundle(2));
         assert(await checked(bundle(2)));
-        await remove('Delete bundle', bundle(2));
+        await remove('Delete option', bundle(2));
         assert(await checked(first));
         assert.equal(await butter.locator('.recipe-preview-option-selected').count(), 1);
         assert(await butter.locator('details[open]').isVisible());
@@ -3915,13 +3915,13 @@ BUNDLES = r"""
         assert(await first.locator('.recipe-task-check').isChecked());
 
         await render('Quick Edit');
-        await click('Edit bundle ingredient', first);
+        await click('Edit option ingredient', first);
         await fill('quantity','1/4');
         await done();
-        await click('Rename bundle', second);
+        await click('Rename option', second);
         await fill('bundle', 'Baking blend');
         await done();
-        await click('Add ingredient to bundle', second);
+        await click('Add ingredient to option', second);
         await fill('ingredient', 'egg');
         await fill('quantity', '4');
         await fill('preparation', 'beaten');

@@ -49,6 +49,7 @@ CANONICAL_INGREDIENT_OPTION_ALIASES = {
     "section": ("ingredientType",),
 }
 GROUP_ONLY_ITEM_FIELDS = {
+    "choice_label_mode",
     "substitutions",
     "substitution_options",
     "substitutionOptions",
@@ -473,6 +474,8 @@ def ingredient_requirement(item, index=0):
     return {
         "id": req_id,
         "label": clean_text(item.get("requirement_label") or ingredient_name(item)),
+        "requirement_label": clean_text(item.get("requirement_label")),
+        "choice_label_mode": clean_text(item.get("choice_label_mode")),
         "source_text": clean_text(item.get("source_text") or item.get("original_text")),
         "default_option_id": default_option_id or None,
         "selection_required": (

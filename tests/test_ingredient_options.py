@@ -1836,7 +1836,7 @@ def test_group_parent_uses_one_persistent_selected_option_source_block():
     assert "function ensureRecipeIngredientSelectedChoiceGroupHeader" in script
     assert "groupLabel.textContent = presentation.parentLabel;" in substitution_state
     assert "groupTitle.value = choiceTitle;" in substitution_state
-    assert "groupTitle.dataset.ingredientChoiceSourceTitle = choiceTitle;" in substitution_state
+    assert "groupTitle.dataset.ingredientChoiceSourceTitle = automatic ? recipeChoiceLabel(row) : choiceTitle;" in substitution_state
     assert "document.activeElement !== groupTitle" in substitution_state
     assert "groupHelper.textContent = presentation.helperText;" in substitution_state
     assert "groupStatus.textContent = presentation.statusText;" in substitution_state
@@ -3041,13 +3041,15 @@ def test_selected_choice_header_shows_option_state_without_losing_editable_sourc
     assert "selectionLabel: recipeIngredientOptionTypeLabel(isDefaultOption)" in selection
     assert "groupLabel.textContent = presentation.parentLabel;" in state
     assert "groupTitle.value = choiceTitle;" in state
-    assert "groupTitle.dataset.ingredientChoiceSourceTitle = choiceTitle;" in state
+    assert "groupTitle.dataset.ingredientChoiceSourceTitle = automatic ? recipeChoiceLabel(row) : choiceTitle;" in state
     assert "parentValues.source_text || parentValues.original_text" in state
     assert "`${presentation.parentLabel}: ${choiceTitle} (${selectedDetails})`" in state
     assert "groupHelper.textContent = presentation.helperText;" in state
     assert "groupStatus.textContent = presentation.statusText;" in state
     assert "input.dataset.ingredientChoiceSourceTitle ?? input.value" in title_editor
     assert "input.value = sourceTitle;" in title_editor
+    assert 'recipeIngredientDirectField(row, "requirement_label")' in title_editor
+    assert 'recipeIngredientDirectField(row, "source_text")' not in title_editor
     assert "input.dataset.ingredientChoiceSourceTitle = nextValue;" in title_editor
 
 

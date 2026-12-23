@@ -14815,7 +14815,7 @@ function promptShoppingIngredientOptions(requirements = []) {
             legend.textContent = requirement.label || `Ingredient choice ${requirementIndex + 1}`;
             fieldset.appendChild(legend);
 
-            if (requirement.source_text) {
+            if (requirement.source_text && requirement.source_text.trim().toLowerCase() !== legend.textContent.trim().toLowerCase()) {
                 const source = document.createElement("p");
                 source.textContent = requirement.source_text;
                 fieldset.appendChild(source);
@@ -32065,7 +32065,8 @@ function syncRecipeIngredientColumnViewOptionContext(entry) {
         selectionState: showsOptionContext ? entry.optionLabel : "",
         selectionDetails: showsOptionContext
             ? String(
-                fieldValuesFromRow(entry.parentRow).source_text
+                fieldValuesFromRow(entry.parentRow).requirement_label
+                || fieldValuesFromRow(entry.parentRow).source_text
                 || fieldValuesFromRow(entry.parentRow).original_text
                 || "",
             ).trim()
@@ -34889,6 +34890,7 @@ function recipeIngredientRecipeViewStripAmount(text, values = {}) {
 function recipeIngredientRecipeViewName(values = {}, hasChoices = false) {
     const ingredient = String(values.ingredient || "").trim();
     if (hasChoices) {
+        if (values.requirement_label) return values.requirement_label;
         const sourceText = String(values.source_text || values.original_text || "").trim();
         return recipeIngredientRecipeViewStripAmount(sourceText, values) || ingredient;
     }
@@ -38370,7 +38372,8 @@ function updateRecipeIngredientAlternativeComponentSummary(optionRow) {
             : "",
         selectionDetails: showsOptionContext
             ? String(
-                fieldValuesFromRow(groupedEntry.parentRow).source_text
+                fieldValuesFromRow(groupedEntry.parentRow).requirement_label
+                || fieldValuesFromRow(groupedEntry.parentRow).source_text
                 || fieldValuesFromRow(groupedEntry.parentRow).original_text
                 || "",
             ).trim()
@@ -38652,13 +38655,16 @@ function bindRecipeIngredientChoiceTitleEditor(row, input) {
     input.addEventListener("focus", () => {
         const sourceTitle = input.dataset.ingredientChoiceSourceTitle ?? input.value;
         input.dataset.ingredientChoiceTitleStartValue = sourceTitle;
+        input.dataset.startMode = recipeIngredientDirectField(row, "choice_label_mode")?.value || "";
+        input.dataset.startLabel = recipeIngredientDirectField(row, "requirement_label")?.value || "";
         input.value = sourceTitle;
         input.title = sourceTitle;
         resizeRecipeIngredientChoiceTitleInput(input);
     });
     input.addEventListener("input", () => {
-        const sourceField = recipeIngredientDirectField(row, "source_text");
-        if (sourceField) sourceField.value = input.value;
+        const labelField = recipeIngredientDirectField(row, "requirement_label");
+        if (labelField) labelField.value = input.value;
+        recipeChoiceSetField(row, "choice_label_mode", "custom");
         input.dataset.ingredientChoiceSourceTitle = input.value;
         input.title = input.value;
         resizeRecipeIngredientChoiceTitleInput(input);
@@ -38673,20 +38679,23 @@ function bindRecipeIngredientChoiceTitleEditor(row, input) {
         if (event.key === "Escape") {
             event.preventDefault();
             const startValue = input.dataset.ingredientChoiceTitleStartValue ?? input.value;
-            const sourceField = recipeIngredientDirectField(row, "source_text");
+            const labelField = recipeIngredientDirectField(row, "requirement_label");
             input.value = startValue;
             input.dataset.ingredientChoiceSourceTitle = startValue;
-            if (sourceField) sourceField.value = startValue;
+            if (labelField) labelField.value = input.dataset.startLabel;
+            recipeChoiceSetField(row, "choice_label_mode", input.dataset.startMode);
             input.blur();
         }
     });
     input.addEventListener("blur", () => {
-        const sourceField = recipeIngredientDirectField(row, "source_text");
+        const labelField = recipeIngredientDirectField(row, "requirement_label");
         const nextValue = input.value.trim();
         input.value = nextValue;
         input.dataset.ingredientChoiceSourceTitle = nextValue;
         input.title = nextValue;
-        if (sourceField) sourceField.value = nextValue;
+        if (labelField && nextValue !== input.dataset.ingredientChoiceTitleStartValue) {
+            labelField.value = nextValue;
+        }
         delete input.dataset.ingredientChoiceTitleStartValue;
         resizeRecipeIngredientChoiceTitleInput(input);
         updateRecipeIngredientSubstitutionState(row, input);
@@ -39605,6 +39614,7 @@ function recipeIngredientModalOptionSelection(row, summary) {
         : "";
     const groupTitle = String(
         draftTitle
+        || originalValues.requirement_label
         || originalValues.source_text
         || originalValues.original_text
         || originalValues.ingredient
@@ -54497,6 +54507,7 @@ function addRecipeIngredientRow(item = {}, options = {}) {
         <input type="hidden" data-original-option-id value="${escapeAttribute(originalOptionId)}">
         <input type="hidden" data-field="original_is_default" value="${escapeAttribute(originalIsDefault ? "true" : "false")}">
         <input type="hidden" data-field="selection_required" value="${escapeAttribute(selectionRequired ? "true" : "false")}">
+        <input type="hidden" data-field="choice_label_mode" value="${escapeAttribute(item.choice_label_mode || "")}">
         <input type="hidden" data-field="requirement_label" value="${escapeAttribute(item.requirement_label || "")}">
         <input type="hidden" data-field="ingredient_id" value="${escapeAttribute(item.ingredient_id || item.master_ingredient_id || "")}">
         <input type="hidden" data-field="base_quantity" value="${escapeAttribute(baseQuantity || "")}">
@@ -57376,7 +57387,9 @@ function updateRecipeIngredientSubstitutionState(row, control = null) {
     const originalRecipeText = String(
         parentValues.source_text || parentValues.original_text || "",
     ).trim();
-    const choiceTitle = originalRecipeText || ingredientName;
+    const automatic = presentation.hasGroup && parentValues.choice_label_mode === "auto";
+    const choiceTitle = automatic ? recipeChoiceLabel(row, false)
+        : parentValues.requirement_label || originalRecipeText || ingredientName;
     const hasSelectedChoice = Boolean(selectedChoice?.values?.length);
     const showsSelectedChoiceGroup = Boolean(presentation.hasGroup);
     const selectedChoiceGroupHeader = showsSelectedChoiceGroup
@@ -57411,7 +57424,7 @@ function updateRecipeIngredientSubstitutionState(row, control = null) {
         }
         if (groupTitle) {
             if (document.activeElement !== groupTitle) {
-                groupTitle.dataset.ingredientChoiceSourceTitle = choiceTitle;
+                groupTitle.dataset.ingredientChoiceSourceTitle = automatic ? recipeChoiceLabel(row) : choiceTitle;
                 groupTitle.value = choiceTitle;
                 resizeRecipeIngredientChoiceTitleInput(groupTitle);
             }
@@ -59683,7 +59696,13 @@ function updateRecipeIngredientFoodRuleWarning(row) {
         originalTextInput ? originalTextInput.value : "",
         preparationInput ? preparationInput.value : "",
     ].join(" ").toLowerCase();
-    const blockedBy = recipeFoodRuleIssues(text);
+    // The group heading describes all alternatives. Only the chosen ingredients apply.
+    const groups = row.querySelector("[data-substitution-option-row]") ? recipeChoiceGroups(row) : [];
+    const selectedId = groups.length && recipeChoiceDefault(row, groups);
+    const selected = groups.find(group => group.id === selectedId);
+    const ruleText = groups.length ? (selected?.values || []).map(item =>
+        [item.ingredient, item.preparation].filter(Boolean).join(" ")).join(" ").toLowerCase() : text;
+    const blockedBy = recipeFoodRuleIssues(ruleText);
     const ingredientChoiceReview = ingredientChoiceReviewFromRow(row);
     const ingredientTextReview = ingredientTextReviewFromRow(row);
     const reviewState = String(row.dataset.foodReviewState || "").trim().toLowerCase();
@@ -63569,6 +63588,7 @@ function normalizeRecipeEditorSnapshot(recipe) {
         cook_time: String(recipe.cook_time || "").trim(),
         scaling: normalizeRecipeScalingSnapshot(recipe.scaling || {}),
         ingredients: (recipe.ingredients || []).map(item => ({
+            choice_label_mode: String(item.choice_label_mode || ""),
             requirement_label: String(item.requirement_label || "").trim(),
             default_option_id: String(item.default_option_id || "").trim(),
             ingredient: String(item.ingredient || "").trim(),
@@ -64124,6 +64144,10 @@ function collectRecipeIngredientRows() {
             Object.assign(item, recipeIngredientMatchSnapshot(recipeIngredientMatchItemFromRow(row, item)));
             const foodReview = recipeIngredientFoodReviewPayload(row);
             item.substitutions = collectRecipeIngredientSubstitutionRows(row);
+            if (item.choice_label_mode === "auto" && item.substitutions.length) {
+                item.requirement_label = recipeChoiceLabel(row);
+            }
+            if (!item.choice_label_mode || !item.substitutions.length) delete item.choice_label_mode;
             delete item.substitutions_text;
 
             canonicalRecipeIngredientAmountForSave(item);

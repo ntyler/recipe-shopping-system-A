@@ -127,10 +127,24 @@ def test_review_ai_is_opt_in_and_receives_no_private_context(reviewed, monkeypat
     assert fallback["message"] and fallback["alternatives"] and len(calls) == 1
 
 
-@pytest.mark.parametrize("scenario", ["keep", "split"])
+@pytest.mark.parametrize("scenario", ["keep", "split", "legacy"])
 def test_choice_decision_browser(rules_app, reviewed, monkeypatch, scenario):
     from PushShoppingList.services.ingredient_option_service import ingredient_requirements
     monkeypatch.setattr(review, "ai_names", lambda name: ["lemon juice", "citric acid"])
+    if scenario == "legacy":
+        with rules_app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            recipe = edit.load_recipe_output(URL)
+            recipe["ingredients"][1] = {
+                "ingredient": "Cooking liquid", "source_text": "Cooking liquid",
+                "requirement_label": "Cooking liquid", "original_text": "2 cups fish broth OR water",
+                "recipe_ingredient_id": "liquid", "default_option_id": "water",
+                "substitutions": [
+                    dict(ingredient="fish broth", alternative_id="broth", option_type="original", quantity="2", unit="cup"),
+                    dict(ingredient="water", alternative_id="water", option_type="recipe_choice", quantity="2", unit="cup"),
+                ],
+            }
+            edit.save_recipe_output(URL, recipe)
     cookie = reviewed.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).with_name("browser") / "recipe_food_review.cjs"
     result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
@@ -147,6 +161,16 @@ def test_choice_decision_browser(rules_app, reviewed, monkeypatch, scenario):
             assert item["ingredient"] == "fish broth OR water"
             assert item["food_review"]["status"] == "reviewed"
             return
+        if scenario == "legacy":
+            assert item["source_text"] == "Cooking liquid"
+            assert item["requirement_label"] == "Soup base for 2"
+            assert item["choice_label_mode"] == "custom"
+            assert item["recipe_ingredient_id"] == "liquid"
+            assert item["default_option_id"] == "water"
+        else:
+            assert item["source_text"] == item["original_text"]
+            assert item["requirement_label"] == "2 cups fish broth or water"
+            assert item["choice_label_mode"] == "auto"
         group = ingredient_requirements(saved)[1]
         assert len(group["options"]) == 2
         assert [o["items"][0]["ingredient"] for o in group["options"]] == ["fish broth", "water"]

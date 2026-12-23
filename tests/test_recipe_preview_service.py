@@ -351,6 +351,52 @@ def test_preview_retains_original_corn_requirement_as_heading_not_duplicate_ingr
     assert recipe == original
 
 
+@pytest.mark.parametrize("text,scale,expected", [
+    ("2 cups Fish broth OR water", 1, "2 cups fish broth or water"),
+    ("2 cups Fish broth OR water", 2, "4 cups fish broth or water"),
+    ("2 cups Fish broth OR water", 0.5, "1 cup fish broth or water"),
+    ("1 cup fresh OR frozen corn", 1, "1 cup fresh or frozen corn"),
+    ("2 tablespoons butter OR olive oil", 1, "2 tablespoons butter or olive oil"),
+    ("1 tablespoon fresh basil OR 1 teaspoon dried basil", 2, "2 tablespoons fresh basil or 2 teaspoons dried basil"),
+    ("Chicken, turkey, OR ground beef", 1, "Chicken, turkey, or ground beef"),
+    ("1/2 cup Dijon mustard OR Kewpie mayonnaise", 1, "1/2 cup Dijon mustard or Kewpie mayonnaise"),
+])
+def test_automatic_choice_title_in_shared_print_and_preview_renderer(recipe, text, scale, expected):
+    from PushShoppingList.services.recipe_choice_detection import choice_review
+
+    options = choice_review({"ingredient": text})["options"]
+    recipe["ingredients"][1] = {
+        "ingredient": text, "source_text": text, "original_text": text,
+        "requirement_label": "Old heading", "choice_label_mode": "auto",
+        "recipe_ingredient_id": "choice", "default_option_id": "item-1",
+        "substitutions": [
+            dict(item, alternative_id=f"item-{i}", option_type="recipe_choice" if i else "original")
+            for i, item in enumerate(options)
+        ],
+    }
+    original = deepcopy(recipe)
+    view = preview.build_recipe_preview({"url": URL, "options": {"scale": scale}})["recipe"]
+    card = shared_preview_card(view)
+    assert card.select_one(".recipe-preview-choice-title").text == expected
+    assert card.select_one(".recipe-preview-choice-count").text == f"{len(options)} options"
+    assert view["ingredient_groups"][1]["source_text"] == text
+    assert view["ingredients"][1]["ingredient"] == options[1]["ingredient"]
+    assert recipe == original
+
+
+@pytest.mark.parametrize("mode", ["custom", ""])
+def test_custom_and_legacy_choice_names_are_literal_and_independent_of_selection(recipe, mode):
+    choice = recipe["ingredients"][1]
+    choice.update(source_text="1/2 cup butter or oil", requirement_label="Cooking liquid for 2",
+                  choice_label_mode=mode)
+    view = preview.build_recipe_preview({"url": URL, "options": {"scale": 2},
+                                         "ingredient_option_selections": {"butter-choice": "simple"}})["recipe"]
+    card = shared_preview_card(view)
+    assert card.select_one(".recipe-preview-choice-title").text == "Cooking liquid for 2"
+    assert card.select_one(".recipe-preview-choice-count").text == "2 bundles"
+    assert view["ingredient_groups"][1]["source_text"] == "1/2 cup butter or oil"
+
+
 def test_missing_required_default_is_reported_not_silently_dropped(recipe):
     recipe["ingredients"][1]["default_option_id"] = "invalid"
     with pytest.raises(preview.RecipePreviewError) as error:

@@ -293,6 +293,8 @@ def test_explicit_original_round_trip_preserves_parent_and_component_provenance(
     source_ingredient = {
         "recipe_ingredient_id": "requirement-corn-blend",
         "ingredient": "fresh corn blend",
+        "choice_label_mode": "auto",
+        "requirement_label": "1 cup fresh corn + onion or 1 cup frozen corn",
         "quantity": "1",
         "unit": "cup",
         "preparation": "fresh",

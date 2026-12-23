@@ -60,14 +60,74 @@ function recipePreviewIngredientTaskKey(url, requirementId, optionId, index) {
     return `ingredient|${url}|${requirementId}|${optionId || ''}|${index}`;
 }
 
+// One formatter for Quick Edit (base amounts), advanced editing, preview and
+// PDF (already scaled amounts). Never interpret numbers inside a custom name.
+function recipeChoiceAmount(item) {
+    const quantity = String(item.quantity ?? '').trim();
+    const unit = String(item.unit || '').trim();
+    if (!quantity) return unit;
+    const forms = {
+        cup:'cups', tablespoon:'tablespoons', teaspoon:'teaspoons', pint:'pints', quart:'quarts',
+        gallon:'gallons', ounce:'ounces', pound:'pounds', gram:'grams', kilogram:'kilograms',
+        liter:'liters', milliliter:'milliliters', clove:'cloves', piece:'pieces', can:'cans',
+        package:'packages', leaf:'leaves', slice:'slices', pinch:'pinches', dash:'dashes',
+    };
+    const key = unit.toLowerCase();
+    const singular = Object.keys(forms).find(name => key === name || key === forms[name]);
+    if (!singular) return [quantity, unit].filter(Boolean).join(' ');
+    const [n, d] = quantity.split('/').map(Number);
+    const plural = d ? n > d || quantity.includes(' ') : parseFloat(quantity) > 1;
+    return quantity + ' ' + (plural ? forms[singular] : singular);
+}
+
+function recipeAutomaticChoiceLabel(options) {
+    const clean = value => String(value || '').trim().replace(/\s+/g, ' ');
+    const join = values => values.length > 2
+        ? values.slice(0, -1).join(', ') + ', or ' + values.at(-1)
+        : values.join(' or ');
+    const groups = options.map(option => option.items.map(item => {
+        const amount = recipeChoiceAmount(item);
+        let name = clean(item.ingredient);
+        // Normalize common sentence capitals without lowercasing brands, acronyms
+        // or names such as Dijon mustard and Parmesan.
+        if (amount) {
+            name = name.replace(/^(?:of )?(Fish|Water|Butter|Milk|Oil|Chicken|Beef|Vegetable|Broth|Stock|Fresh|Frozen|Dried|Canned|Salt|Pepper)\b/, word => word.toLowerCase());
+            name = name.replace(/^(fish|chicken|beef|vegetable) (Broth|Stock)$/, word => word.toLowerCase());
+        }
+        let prep = clean(item.preparation);
+        if (prep && name.toLowerCase().includes(prep.toLowerCase())) prep = '';
+        if (/^(fresh|frozen|dried|canned|raw|cooked)$/i.test(prep)) {
+            name = prep + ' ' + name;
+            prep = '';
+        }
+        return {amount, name, prep};
+    }).filter(item => item.name)).filter(group => group.length);
+    if (!groups.length) return '';
+    const first = groups[0][0];
+    if (groups.every(g => g.length === 1 && g[0].amount === first.amount && g[0].prep === first.prep)) {
+        const names = groups.map(g => g[0].name);
+        const forms = names.map(n => n.match(/^(fresh|frozen|dried|canned|raw|cooked) (.+)$/i));
+        const wording = forms.every(m => m && m[2] === forms[0][2])
+            ? join(forms.map(m => m[1])) + ' ' + forms[0][2] : join(names);
+        return [first.amount, wording].filter(Boolean).join(' ') + (first.prep ? ', ' + first.prep : '');
+    }
+    return join(groups.map(group => group.map(({amount, name, prep}) =>
+        [amount, name].filter(Boolean).join(' ') + (prep ? ', ' + prep : '')).join(' + ')));
+}
+
+function recipePreviewChoiceName(group) {
+    const automatic = group.choice_label_mode === 'auto' && recipeAutomaticChoiceLabel(group.options);
+    return automatic || group.requirement_label || group.source_text || recipeAutomaticChoiceLabel(group.options);
+}
+
 function recipePreviewTotalsHtml(recipe, ingredientRow) {
     const esc = recipePreviewEscapeHtml;
     const origins = new Map();
     for (const group of recipe.ingredient_groups) {
         if (!group.is_choice) continue;
         const selected = group.options.find(o => o.id === group.selected_option_id);
-        const name = selected?.label && selected.label !== 'Original' ? selected.label : group.source_text;
-        origins.set(group.requirement_id, `${name} bundle`);
+        const name = selected?.label && selected.label !== 'Original' ? selected.label : recipePreviewChoiceName(group);
+        origins.set(group.requirement_id, `${name} ${selected?.items.length > 1 ? 'bundle' : 'option'}`);
     }
     return recipe.combined_ingredients.map(total => {
         const first = total.sources[0].index;
@@ -102,7 +162,9 @@ function recipePreviewTotalsHtml(recipe, ingredientRow) {
 }
 
 function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), combined = false) {
-    const ingredientRow = (item, index, active = true, origin = '') => {
+    const ingredientRow = (item, index, active = true, origin = '', choice = false) => {
+        const amount = choice ? recipeChoiceAmount(item) : [item.quantity, item.unit]
+            .filter(value => value != null && String(value).trim() !== '').join(' ');
         const key = recipePreviewIngredientTaskKey(url, item.requirement_id || index, item.option_id, item.component_index ?? index);
         const notes = [...new Set([item.preparation,item.notes].filter(Boolean))].join(' · ');
         const typeKey = item.ingredient_type_key || String(item.section || item.ingredient_type || (item.optional ? 'optional' : 'main')).trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
@@ -112,22 +174,24 @@ function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), 
         const buyAs = item.buy_as_label ? `<small class="recipe-preview-buy-as">(Buy as: ${recipePreviewEscapeHtml(item.buy_as_label)})</small>` : '';
         const source = origin ? `<small class="recipe-total-source">${recipePreviewEscapeHtml(origin)}</small>` : '';
         const sourceIndex = combined ? ` data-preview-source-index="${index}"` : '';
-        return `<li${sourceIndex} data-preview-requirement-id="${recipePreviewEscapeAttribute(item.requirement_id || '')}" class="${active ? 'recipe-task-row' : 'recipe-preview-option-item'}" data-preview-ingredient-type="${recipePreviewEscapeAttribute(typeKey)}">${active ? `<input type="checkbox" class="recipe-task-check" aria-label="Mark ${recipePreviewEscapeAttribute(item.ingredient)} as prepared" data-task-key="${recipePreviewEscapeAttribute(key)}">` : ''}<div class="${active ? 'recipe-task-text' : 'recipe-preview-option-text'}"><span class="recipe-preview-amount">${recipePreviewEscapeHtml([item.quantity,item.unit].filter(value => value != null && String(value).trim() !== '').join(' '))}</span><span>${recipePreviewEscapeHtml(item.ingredient)}${buyAs}${typeBadge}${notes ? `<small>${recipePreviewEscapeHtml(notes)}</small>` : ''}</span>${source}</div></li>`;
+        return `<li${sourceIndex} data-preview-requirement-id="${recipePreviewEscapeAttribute(item.requirement_id || '')}" class="${active ? 'recipe-task-row' : 'recipe-preview-option-item'}" data-preview-ingredient-type="${recipePreviewEscapeAttribute(typeKey)}">${active ? `<input type="checkbox" class="recipe-task-check" aria-label="Mark ${recipePreviewEscapeAttribute(item.ingredient)} as prepared" data-task-key="${recipePreviewEscapeAttribute(key)}">` : ''}<div class="${active ? 'recipe-task-text' : 'recipe-preview-option-text'}"><span class="recipe-preview-amount">${recipePreviewEscapeHtml(amount)}</span><span>${recipePreviewEscapeHtml(item.ingredient)}${buyAs}${typeBadge}${notes ? `<small>${recipePreviewEscapeHtml(notes)}</small>` : ''}</span>${source}</div></li>`;
     };
     if (combined && recipe.combined_ingredients) return recipePreviewTotalsHtml(recipe, ingredientRow);
     return (recipe.ingredient_groups || []).map(group => {
         const rows = group.items.map(ingredientRow).join('');
         if (!group.is_choice) return rows;
+        const title = recipePreviewChoiceName(group);
+        const kind = group.options.some(o => o.items.length > 1) ? 'bundle' : 'option';
         const options = group.options.map((option, index) => {
             const selected = option.id === group.selected_option_id;
             // The resolver supplies a generated label for unnamed options.
             const named = option.label && option.label !== 'Original' && option.label !== option.items.map(item => item.ingredient).join(' + ');
-            const label = named ? option.label : `Bundle ${index + 1}`;
-            return `<div class="recipe-preview-choice-option" data-selected="${selected}"><label class="recipe-preview-option-heading" title="Choose this bundle as the recipe default"><input type="radio" name="preview-choice-${recipePreviewEscapeAttribute(group.requirement_id)}" value="${recipePreviewEscapeAttribute(option.id)}" data-preview-choice-option data-preview-requirement="${recipePreviewEscapeAttribute(group.requirement_id)}" ${selected ? 'checked' : ''}><span>${recipePreviewEscapeHtml(label)}</span>${option.is_default ? '<small class="recipe-preview-option-selected">Default</small>' : ''}</label><ul>${option.items.map((item, itemIndex) => ingredientRow(item, itemIndex, selected)).join('')}</ul></div>`;
+            const label = named ? option.label : option.items.length === 1 ? option.items[0].ingredient : `Bundle ${index + 1}`;
+            return `<div class="recipe-preview-choice-option" data-selected="${selected}"><label class="recipe-preview-option-heading" title="Choose this ${kind} as the recipe default"><input type="radio" name="preview-choice-${recipePreviewEscapeAttribute(group.requirement_id)}" value="${recipePreviewEscapeAttribute(option.id)}" data-preview-choice-option data-preview-requirement="${recipePreviewEscapeAttribute(group.requirement_id)}" ${selected ? 'checked' : ''}><span>${recipePreviewEscapeHtml(label)}</span>${option.is_default ? '<small class="recipe-preview-option-selected">Default</small>' : ''}</label><ul>${option.items.map((item, itemIndex) => ingredientRow(item, itemIndex, selected, '', true)).join('')}</ul></div>`;
         }).join('');
-        return `<li class="recipe-preview-choice-group"><input type="checkbox" data-preview-choice-check aria-label="Mark all selected ingredients for ${recipePreviewEscapeAttribute(group.source_text)} as prepared"><details data-preview-choice="${recipePreviewEscapeAttribute(group.requirement_id)}" ${expandedChoices.has(group.requirement_id) ? 'open' : ''}>
-            <summary title="Expand to compare bundles and choose one bundle."><span class="recipe-preview-choice-title">${recipePreviewEscapeHtml(group.source_text)}</span><span class="recipe-preview-choice-count">${group.options.length} bundles</span><span class="recipe-preview-choice-chevron" aria-hidden="true">›</span></summary>
-            <div class="recipe-preview-choice-options" role="radiogroup" aria-label="Choose one bundle for ${recipePreviewEscapeAttribute(group.source_text)}">${options}</div></details></li>`;
+        return `<li class="recipe-preview-choice-group"><input type="checkbox" data-preview-choice-check aria-label="Mark all selected ingredients for ${recipePreviewEscapeAttribute(title)} as prepared"><details data-preview-choice="${recipePreviewEscapeAttribute(group.requirement_id)}" ${expandedChoices.has(group.requirement_id) ? 'open' : ''}>
+            <summary title="Expand to compare ${kind}s and choose one."><span class="recipe-preview-choice-title">${recipePreviewEscapeHtml(title)}</span><span class="recipe-preview-choice-count">${group.options.length} ${kind}s</span><span class="recipe-preview-choice-chevron" aria-hidden="true">›</span></summary>
+            <div class="recipe-preview-choice-options" role="radiogroup" aria-label="Choose one ${kind} for ${recipePreviewEscapeAttribute(title)}">${options}</div></details></li>`;
     }).join('') || '<li>No ingredients specified.</li>';
 }
 

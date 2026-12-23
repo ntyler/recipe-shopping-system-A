@@ -48,7 +48,7 @@ def inspect_item(item, rules, household=None, *, structured=False):
     status = "conflict" if result["blocked_by"] else "review" if issues else "clear"
     row = dict(name=name, status=status, issues=issues, checks=checks,
                options=[opt["ingredient"] for opt in review.get("options", []) if opt.get("ingredient")])
-    if review.get("kind") == "ingredient_choice" and review.get("label"):
+    if review.get("kind") == "ingredient_choice" and review.get("options"):
         row["choice"] = review
     return row
 

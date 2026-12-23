@@ -51,11 +51,6 @@ def _expand_names(options):
             name = option["ingredient"]
             if re.fullmatch(r"(corn|flour|flower)( tortillas?)?", name, re.I):
                 option["ingredient"] = re.sub("flower", "flour", name.split()[0], flags=re.I) + " tortilla"
-    if all(re.search(r"\b(broth|water|stock|milk|juice)\b", o["ingredient"], re.I) for o in options):
-        return "Cooking liquid"
-    if noun and all(o["ingredient"].endswith(" " + noun) for o in options):
-        return noun.capitalize()
-    return "Ingredient choice"
 
 
 def _detect(text, source, item):
@@ -77,7 +72,7 @@ def _detect(text, source, item):
     if any(not re.search(r"[^\W\d_]", o["ingredient"]) or _PREP.fullmatch(o["ingredient"])
            or re.match(r"^(?:more|less|until|as needed|to taste)\b", o["ingredient"], re.I) for o in options):
         return {}
-    label = _expand_names(options)
+    _expand_names(options)
     first = options[0]
     if not first["quantity"]:
         first["quantity"] = str(item.get("base_quantity") or item.get("quantity") or "")
@@ -97,7 +92,7 @@ def _detect(text, source, item):
     return dict(needs_review=True, kind="ingredient_choice", source=source, options=options,
                 reason=("Use one or both: " if flexible else "Pick one option: ") + names + ".",
                 prompt="Pick one option", allow_create_ingredient=flexible, flexible=flexible,
-                label=label, check_amounts=any(not opt["quantity"] for opt in options))
+                check_amounts=any(not opt["quantity"] for opt in options))
 
 
 def _restore_measures(review, original):

@@ -230,21 +230,20 @@ function editableIngredient(row, item = collectRecipeIngredientRows()[rows('ingr
 function editChoices(original, refresh, newChoice, split) {
     const index = original ? rows('ingredient').indexOf(original) : -1;
     const item = split?.item || (original && collectRecipeIngredientRows()[index]);
-    return choiceDialog(item, newChoice, async (label, groups, defaultId) => {
+    return choiceDialog(item, newChoice, async (label, groups, defaultId, mode, originalText) => {
         // The heading is a requirement, never a purchasable master ingredient.
         const value = split ? {
             id:item.id, row_id:item.row_id, recipe_ingredient_id:item.recipe_ingredient_id,
             section:item.section, optional:item.optional, inferred:item.inferred,
-            ingredient:label, requirement_label:label, source_text:label,
-            original_text:item.original_text || item.source_text ||
-                [item.quantity, item.unit, item.ingredient].filter(Boolean).join(' '),
+            ingredient:label, requirement_label:label, choice_label_mode:mode,
+            source_text:item.source_text || originalText, original_text:originalText,
             preparation:item.preparation, notes:item.notes,
-        } : {...item, requirement_label:label};
+        } : {...item, requirement_label:label, choice_label_mode:mode};
         if (split) {
             updateStepReferences('ingredient', recipeIngredientDirectField(original,'ingredient').value, label, original);
         }
         const row = original ? editableIngredient(original, value)
-            : addRecipeIngredientRow({ingredient:label, requirement_label:label, source_text:label},
+            : addRecipeIngredientRow({ingredient:label, requirement_label:label, choice_label_mode:mode, source_text:label},
                 {deferChoiceInitialization:true});
         if (split) integratedRecipePreview.quick.images.delete(row);
         writeRecipeChoiceGroups(row, groups, defaultId);
@@ -311,21 +310,21 @@ function moveActions(name, index, count, move) {
     });
 }
 
-function bundleTools(items, index, isBundle, edit, update, defaultId) {
-    const name = isBundle ? 'bundle' : 'bundle ingredient';
+function bundleTools(items, index, kind, isBundle, edit, update, defaultId) {
+    const name = isBundle ? kind : kind + ' ingredient';
     const strip = document.createElement('div');
     strip.className = 'quick-row-tools';
     const remove = action('Delete ' + name, () => {
         const message = isBundle && items[index].id === defaultId
-            ? 'Delete this default bundle? The first remaining bundle will become the default.'
+            ? `Delete this default ${kind}? The first remaining ${kind} will become the default.`
             : `Delete this ${name}?`;
         if (!window.confirm(message)) return;
         items.splice(index, 1);
         update(Math.min(index, items.length - 1));
     }, 'trash');
     remove.disabled = items.length <= (isBundle ? 2 : 1);
-    if (remove.disabled) remove.title = isBundle ? 'Keep at least two bundles' : 'Keep at least one ingredient in the bundle';
-    strip.append(action(isBundle ? 'Rename bundle' : 'Edit bundle ingredient', edit, 'edit'),
+    if (remove.disabled) remove.title = isBundle ? `Keep at least two ${kind}s` : 'Keep at least one ingredient in the ' + kind;
+    strip.append(action(isBundle ? 'Rename ' + kind : 'Edit ' + name, edit, 'edit'),
         ...moveActions(name, index, items.length, delta => {
             const next = index + delta;
             [items[index], items[next]] = [items[next], items[index]];
@@ -347,7 +346,7 @@ function finishBundleChecks(orders, saved) {
     }
 }
 
-function bundleComponentEditor(group, prefix, orders, update) {
+function bundleComponentEditor(group, kind, prefix, orders, update) {
     const values = group.values;
     const label = values.find(value => value.alternative_label)?.alternative_label || '';
     const order = orders.get(prefix) || {size:values.length, next:values.length, positions:values.map((_, i) => i)};
@@ -360,7 +359,7 @@ function bundleComponentEditor(group, prefix, orders, update) {
     const edit = (component, node) => {
         const adding = component === values.length;
         const item = canonicalRecipeIngredientAmountForSave(values[component] || {});
-        ingredientDialog(adding ? 'Add ingredient to bundle' : 'Edit bundle ingredient', item, () => {
+        ingredientDialog(adding ? 'Add ingredient to ' + kind : `Edit ${kind} ingredient`, item, () => {
             item.alternative_label = label;
             values[component] = item;
             if (adding) updateItems(component);
@@ -374,9 +373,9 @@ function bundleComponentEditor(group, prefix, orders, update) {
         const check = node.querySelector('.recipe-task-check');
         if (check) check.dataset.taskKey = prefix + order.positions[component];
         const copy = node.querySelector('.recipe-task-text, .recipe-preview-option-text');
-        copy.title = 'Edit bundle ingredient';
+        copy.title = `Edit ${kind} ingredient`;
         copy.onclick = () => edit(component, node);
-        node.append(bundleTools(values, component, false, () => edit(component, node), updateItems));
+        node.append(bundleTools(values, component, kind, false, () => edit(component, node), updateItems));
     }
     return {bind, label, add: () => edit(values.length)};
 }
@@ -388,7 +387,9 @@ function decorateBundles(line, row, refresh, url, orders) {
     const options = line.querySelector('.recipe-preview-choice-options');
     const defaultId = recipeChoiceDefault(row, groups) || options.querySelector(':checked')?.value;
     const page = line.closest('#recipePreviewPage');
-    const nameInput = (index, label = '') => input('Bundle name', 'bundle', label, `placeholder="Bundle ${index + 1}"`);
+    const kind = recipeChoiceKind(groups);
+    const noun = kind === 'bundle' ? 'Bundle' : 'Option';
+    const nameInput = (index, label = '') => input(noun + ' name', 'bundle', label, `placeholder="${noun} ${index + 1}"`);
     async function update(index, component) {
         if (!row.isConnected) return;
         writeRecipeChoiceGroups(editableIngredient(row), groups, defaultId);
@@ -409,8 +410,8 @@ function decorateBundles(line, row, refresh, url, orders) {
         const index = groups.indexOf(group);
         const values = group.values;
         const prefix = recipePreviewIngredientTaskKey(url, radio.dataset.previewRequirement, id, '');
-        const {bind, label, add} = bundleComponentEditor(group, prefix, orders, component => update(index, component));
-        const rename = () => dialog('Rename bundle', nameInput(index, label), data => {
+        const {bind, label, add} = bundleComponentEditor(group, kind, prefix, orders, component => update(index, component));
+        const rename = () => dialog('Rename ' + kind, nameInput(index, label), data => {
             values.forEach(value => value.alternative_label = data.bundle.trim());
             update(index);
         });
@@ -418,20 +419,20 @@ function decorateBundles(line, row, refresh, url, orders) {
         const header = document.createElement('div');
         header.className = 'quick-bundle-heading';
         heading.before(header);
-        header.append(heading, bundleTools(groups, index, true, rename, update, defaultId));
+        header.append(heading, bundleTools(groups, index, kind, true, rename, update, defaultId));
 
         option.querySelectorAll('li').forEach(bind);
-        option.append(action('Add ingredient to bundle', add, 'plus', 'Add Ingredient'));
+        option.append(action('Add ingredient to ' + kind, add, 'plus', 'Add Ingredient'));
     });
 
-    options.after(action('Add bundle', () => {
+    options.after(action('Add ' + kind, () => {
         const item = {};
-        ingredientDialog('Add bundle', item, data => {
+        ingredientDialog('Add ' + kind, item, data => {
             item.alternative_label = data.bundle.trim();
             groups.push({id:nextRecipeIngredientAlternativeId(), values:[item]});
             update(groups.length - 1);
         }, {component:true, bundleName:nameInput(groups.length)});
-    }, 'plus', 'Add Bundle'));
+    }, 'plus', 'Add ' + noun));
 }
 
 export {rows as editorRows};
@@ -776,7 +777,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             || groups[group.options.findIndex(option => option.id === id)];
         if (!selected) return;
         const prefix = recipePreviewIngredientTaskKey(state.url, group.requirement_id, id, '');
-        return bundleComponentEditor(selected, prefix, bundleChecks, async component => {
+        return bundleComponentEditor(selected, recipeChoiceKind(groups), prefix, bundleChecks, async component => {
             if (!row.isConnected) return;
             const defaultId = recipeChoiceDefault(row, groups) || selected.id;
             writeRecipeChoiceGroups(editableIngredient(row), groups, defaultId);

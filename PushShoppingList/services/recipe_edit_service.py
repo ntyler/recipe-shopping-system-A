@@ -12058,6 +12058,7 @@ def normalize_edit_ingredients(ingredients, recipe_url=None):
             "original_text": item.get("original_text") or "",
             "source_text": item.get("source_text") or item.get("original_text") or "",
             "requirement_label": item.get("requirement_label") or "",
+            "choice_label_mode": item.get("choice_label_mode") or "",
             "default_option_id": item.get("default_option_id") or "",
             "original_option_id": original_option_id(item, index),
             "original_is_default": truthy(item.get("original_is_default")),
@@ -12820,6 +12821,9 @@ def sanitize_ingredients(value, existing_value=None):
             "ingredient_image_generated_at": ingredient_image_generated_at,
             "ingredient_image_prompt": ingredient_image_prompt,
         }
+        label_mode = item.get("choice_label_mode", existing.get("choice_label_mode"))
+        if substitutions and label_mode in ("auto", "custom"):
+            row["choice_label_mode"] = label_mode
         if "unit" in item and not row["unit"] and not row["unit_review_required"]:
             row.update(unit_id="", unit_raw="", base_unit="", unit_review_value="", unit_custom=False)
         normalize_ingredient_unit_fields(row)

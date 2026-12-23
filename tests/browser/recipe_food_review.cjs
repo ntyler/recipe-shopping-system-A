@@ -29,7 +29,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         await page.locator('[data-quick="review"]').click();
         assert.equal(await page.locator('.rl-card').count(),1);
         await page.locator('.rl-card [data-review]').click();
-        await bar.getByText('Food Review (2)').waitFor();
+        await bar.getByText(scenario === 'legacy' ? 'Food Review (1)' : 'Food Review (2)').waitFor();
         assert.equal(await page.locator('.food-review-icon:focus').count(),1);
         if (scenario) {
             const warning = page.locator('[data-food-status=review] .food-review-icon');
@@ -41,14 +41,31 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await button(panel,'Split into ingredient choices').waitFor();
                 assert.equal(await panel.locator('[name=choices]:visible').count(),0);
             };
-            await open();
-            await shot('choices');
+            if (scenario === 'legacy') {
+                const title = group.locator('.recipe-preview-choice-title');
+                const label = choices.locator('[data-choice-label]');
+                const restore = button(choices,'Restore original wording');
+                assert.equal(await title.innerText(),'Cooking liquid');
+                await button(group,'Edit ingredient').click();
+                assert.equal(await label.inputValue(),'Cooking liquid');
+                await restore.click();
+                assert.equal(await label.inputValue(),'2 cups fish broth or water');
+                await button(choices,'Done').click();
+                await group.getByText('2 cups fish broth or water',{exact:true}).waitFor();
+                await button(group,'Edit ingredient').click();
+                await label.fill('Soup base for 2');
+                await button(choices,'Done').click();
+                await group.getByText('Soup base for 2',{exact:true}).waitFor();
+            } else {
+                await open();
+                await shot('choices');
+            }
             if (scenario === 'keep') {
                 await button(panel,'Keep original wording').click();
                 await button(panel,'Review choices again').waitFor();
                 await button(panel,'Done').click();
                 await bar.getByText('Food Review (1)').waitFor();
-            } else {
+            } else if (scenario === 'split') {
                 await button(panel,'Suggest alternatives with AI').click();
                 await button(panel,'Add as another choice').click();
                 await choices.waitFor();
@@ -68,7 +85,24 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await open();
                 await button(panel,'Split into ingredient choices').click();
                 await choices.locator('.food-choice-check').first().waitFor();
-                assert.equal(await choices.locator('[data-choice-label]').inputValue(),'Cooking liquid');
+                const label = choices.locator('[data-choice-label]');
+                const restore = button(choices,'Restore original wording');
+                assert.equal(await label.inputValue(),'2 cups fish broth or water');
+                assert(await restore.isDisabled());
+                await button(choices,'Add option').waitFor();
+                await label.fill('Cooking liquid');
+                assert.match(await choices.locator('.choice-original').innerText(), /2 cups fish broth OR water/);
+                await choices.locator('[data-choice-default]').last().check();
+                assert.equal(await label.inputValue(),'Cooking liquid');
+                await restore.click();
+                assert.equal(await label.inputValue(),'2 cups fish broth or water');
+                await choices.locator('[data-choice-default]').first().check();
+                await choices.locator('.bundle-summary').first().click();
+                const amount = choices.locator('[data-choice-field=quantity]').first();
+                await amount.fill('1');
+                assert.equal(await label.inputValue(),'1 cup fish broth or 2 cups water');
+                await amount.fill('2');
+                await choices.locator('.bundle-summary').first().click();
                 assert.deepEqual(await choices.locator('[data-choice-field=ingredient]').evaluateAll(nodes=>nodes.map(n=>n.value)),['fish broth','water']);
                 assert.equal(await choices.locator('[data-choice-default]').first().isChecked(),true);
                 assert.equal(await choices.locator('[data-choice-field=quantity]').last().inputValue(),'2');
@@ -86,7 +120,14 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 assert.equal(await group.count(),0);
                 await button(head,'Redo').click();
                 await group.waitFor();
+                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'2 cups fish broth or water');
                 await shot('group');
+                await button(group,'Edit ingredient').click();
+                assert.equal(await label.inputValue(),'2 cups fish broth or water');
+                await label.fill('Soup base for 2');
+                await shot('custom-heading');
+                await button(choices,'Cancel').click();
+                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'2 cups fish broth or water');
             }
             await button(head,'Save Changes').click();
             await button(page,'Save Without PDF').click();
@@ -94,9 +135,30 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await page.goto(base + '/#currentRecipeUrlLogCard');
             await page.locator('.rl-card [data-review]').click();
             await bar.getByText('Food Review (1)').waitFor();
-            if (scenario === 'split') {
+            if (scenario === 'legacy') {
+                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Soup base for 2');
+                await button(group,'Edit ingredient').click();
+                assert.equal(await choices.locator('[data-choice-label]').inputValue(),'Soup base for 2');
+                await button(choices,'Restore original wording').click();
+                assert.equal(await choices.locator('[data-choice-label]').inputValue(),'2 cups fish broth or water');
+                await button(choices,'Cancel').click();
+                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Soup base for 2');
+            } else if (scenario === 'split') {
                 await group.waitFor();
-                assert.match(await group.innerText(),/water/i);
+                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'2 cups fish broth or water');
+                assert.equal(await group.locator('.recipe-preview-choice-count').innerText(),'2 options');
+                await button(head,'Back to Editor').click();
+                await page.locator('[data-recipe-edit-tab=ingredients]').click();
+                await page.evaluate(() => setRecipeEditIngredientView('choices',{persist:false}));
+                const article = page.locator('#recipeEditIngredientViewChoices .recipe-choice-group');
+                await button(article,'Edit choice group').click();
+                const name = article.locator('[data-choice-label]');
+                assert.equal(await name.inputValue(),'2 cups fish broth or water');
+                await name.fill('Soup liquid');
+                await button(article,'Restore original wording').click();
+                assert.equal(await name.inputValue(),'2 cups fish broth or water');
+                assert.equal(await page.evaluate(() => collectRecipeIngredientRows()[1].original_text),
+                    '2 cups fish broth OR water');
             } else {
                 assert.equal(await group.count(),0);
                 assert.match(await page.locator('.recipe-preview-ingredients:visible').innerText(), /fish broth OR water/i);

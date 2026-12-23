@@ -22,9 +22,22 @@ function recipeChoiceGroups(row) {
     return groups;
 }
 
-function recipeChoiceLabel(row) {
+function recipeChoiceKind(groups) {
+    return groups.some(group => group.values.length > 1) ? 'bundle' : 'option';
+}
+
+function recipeChoiceGeneratedLabel(groups, base = true) {
+    return recipeAutomaticChoiceLabel(groups.map(group => ({
+        items: group.values.map(item => base ? {
+            ...item, quantity: item.base_quantity ?? item.quantity, unit: item.base_unit ?? item.unit,
+        } : item),
+    })));
+}
+
+function recipeChoiceLabel(row, base = true) {
     const value = fieldValuesFromRow(row);
-    return value.requirement_label || value.source_text || value.original_text
+    const automatic = value.choice_label_mode === 'auto' && recipeChoiceGeneratedLabel(recipeChoiceGroups(row), base);
+    return automatic || value.requirement_label || value.source_text || value.original_text
         || [recipeIngredientRecipeViewAmount(value), value.ingredient, value.preparation].filter(Boolean).join(' ');
 }
 
@@ -72,7 +85,12 @@ function writeRecipeChoiceGroups(row, groups, defaultId) {
     const originalId = row.querySelector('[data-original-option-id]');
     if (originalId && original) originalId.value = original.id;
     const source = recipeIngredientDirectField(row, 'source_text');
-    if (source && !source.value) source.value = recipeChoiceLabel(row);
+    if (source && !source.value && !row.recipeChoicesNew) {
+        source.value = recipeIngredientDirectField(row, 'original_text')?.value || recipeChoiceLabel(row);
+    }
+    if (recipeIngredientDirectField(row, 'choice_label_mode')?.value === 'auto') {
+        recipeChoiceSetField(row, 'requirement_label', recipeChoiceGeneratedLabel(groups));
+    }
     recipeChoiceSetField(row, 'default_option_id', defaultId);
     recipeChoiceSetField(row, 'selection_required', false);
     recipeChoiceSetField(row, 'original_is_default', false);
@@ -217,22 +235,27 @@ function renderRecipeIngredientChoicesView() {
             <section class="recipe-choices-section">
                 <header>
                     <span class="recipe-choices-symbol">&#8644;</span>
-                    <div><h4>Ingredient Choices <span>(${choices.length})</span></h4><p>Choose one option per group. Only the selected bundle goes to your shopping list.</p></div>
+                    <div><h4>Ingredient Choices <span>(${choices.length})</span></h4><p>Choose one option per group. Only the selected option goes to your shopping list.</p></div>
                     ${ingredientSectionLayoutToggle('choices', 'Ingredient choices', panel.dataset.choicesLayout)}
                 </header>
                 <div class="recipe-choices-groups">${choices.map((row, groupIndex) => {
                 const groups = recipeChoiceGroups(row);
                 const selected = recipeChoiceDefault(row, groups);
                 const editing = Boolean(row.recipeChoicesEditing);
-                const label = recipeChoiceLabel(row);
-                return `<article class="recipe-choice-group${editing ? ' is-editing' : ''}" data-choice-row="${rows.indexOf(row)}"><div class="recipe-choice-group-heading"><span class="recipe-choice-number">${groupIndex + 1}</span><div class="recipe-choice-group-title">${editing ? `<label>Source requirement or label<input data-choice-label aria-label="Source requirement or label" value="${escapeAttribute(label)}" placeholder="e.g. 1/2 cup butter (melted)"></label>` : `<h5>${escapeHtml(label || 'Untitled choice group')}</h5>`}<span>Choose 1${editing ? ' · Quantities below are for the original recipe (1×).' : ''}</span></div><div class="recipe-choice-tools">${recipeChoiceMoveButtons('group', 'choice group', groupIndex, choices.length)}${recipeChoiceButton('group-edit', editing ? 'Done editing group' : 'Edit choice group', editing ? 'Done' : 'Edit')}${recipeChoiceButton('group-remove', 'Remove choice group', recipeEditSvgIcon('trash'))}</div></div>
+                const label = recipeChoiceLabel(row, editing);
+                const kind = recipeChoiceKind(groups);
+                const noun = kind === 'bundle' ? 'Bundle' : 'Option';
+                const restore = editing && !row.recipeChoicesNew
+                    ? recipeChoiceButton('group-restore', 'Restore original wording', 'Restore',
+                        fieldValuesFromRow(row).choice_label_mode === 'auto') : '';
+                return `<article class="recipe-choice-group${editing ? ' is-editing' : ''}" data-choice-row="${rows.indexOf(row)}"><div class="recipe-choice-group-heading"><span class="recipe-choice-number">${groupIndex + 1}</span><div class="recipe-choice-group-title">${editing ? `<label>Choice group name<input data-choice-label aria-label="Choice group name" value="${escapeAttribute(label)}" placeholder="e.g. 1/2 cup butter (melted)"></label>${restore}` : `<h5>${escapeHtml(label || 'Untitled choice group')}</h5>`}<span>Choose 1${editing ? ' · Quantities below are for the original recipe (1×).' : ''}</span></div><div class="recipe-choice-tools">${recipeChoiceMoveButtons('group', 'choice group', groupIndex, choices.length)}${recipeChoiceButton('group-edit', editing ? 'Done editing group' : 'Edit choice group', editing ? 'Done' : 'Edit')}${recipeChoiceButton('group-remove', 'Remove choice group', recipeEditSvgIcon('trash'))}</div></div>
                     <div class="recipe-choice-options" role="radiogroup" aria-label="${escapeAttribute(label || 'Ingredient choice')}">${groups.map((group, optionIndex) => {
                         const isDefault = selected === group.id;
-                        const name = group.values[0]?.alternative_label || `Option ${optionIndex + 1}`;
-                        return `<div class="recipe-choice-option${isDefault ? ' is-default' : ''}" data-choice-option="${optionIndex}"><div class="recipe-choice-option-heading"><label class="recipe-choice-select"><input type="radio" name="choice-default-${rows.indexOf(row)}" data-choice-default aria-label="Use ${escapeAttribute(name)} as default" ${isDefault ? 'checked' : ''}><span>${escapeHtml(name)}</span>${isDefault ? '<span class="recipe-choice-default-badge">Default</span>' : ''}</label>${editing ? `<div class="recipe-choice-tools">${recipeChoiceMoveButtons('option', 'option', optionIndex, groups.length)}${recipeChoiceButton('option-remove', 'Remove option', recipeEditSvgIcon('trash'), groups.length <= 2)}</div>` : ''}</div>
-                        ${editing ? `<label class="recipe-choice-option-name">Option label<input data-choice-option-label aria-label="Option label" placeholder="Option ${optionIndex + 1}" value="${escapeAttribute(group.values[0]?.alternative_label || '')}"></label>` : ''}
-                        <div class="recipe-choice-components">${group.values.map((value, index) => recipeChoiceIngredient(value, editing, index, group.values.length)).join('')}</div>${editing ? recipeChoiceButton('component-add', 'Add ingredient to option', '+ Add ingredient') : ''}</div>`;
-                    }).join('')}</div>${editing ? `<div class="recipe-choice-group-footer"><span>Each option is a bundle. Leave unknown quantities blank.</span>${recipeChoiceButton('option-add', 'Add option', '+ Add option')}</div>` : ''}</article>`;
+                        const name = group.values[0]?.alternative_label || `${noun} ${optionIndex + 1}`;
+                        return `<div class="recipe-choice-option${isDefault ? ' is-default' : ''}" data-choice-option="${optionIndex}"><div class="recipe-choice-option-heading"><label class="recipe-choice-select"><input type="radio" name="choice-default-${rows.indexOf(row)}" data-choice-default aria-label="Use ${escapeAttribute(name)} as default" ${isDefault ? 'checked' : ''}><span>${escapeHtml(name)}</span>${isDefault ? '<span class="recipe-choice-default-badge">Default</span>' : ''}</label>${editing ? `<div class="recipe-choice-tools">${recipeChoiceMoveButtons('option', kind, optionIndex, groups.length)}${recipeChoiceButton('option-remove', 'Remove ' + kind, recipeEditSvgIcon('trash'), groups.length <= 2)}</div>` : ''}</div>
+                        ${editing ? `<label class="recipe-choice-option-name">${noun} label<input data-choice-option-label aria-label="${noun} label" placeholder="${noun} ${optionIndex + 1}" value="${escapeAttribute(group.values[0]?.alternative_label || '')}"></label>` : ''}
+                        <div class="recipe-choice-components">${group.values.map((value, index) => recipeChoiceIngredient(value, editing, index, group.values.length)).join('')}</div>${editing ? recipeChoiceButton('component-add', 'Add ingredient to ' + kind, '+ Add ingredient') : ''}</div>`;
+                    }).join('')}</div>${editing ? `<div class="recipe-choice-group-footer"><span>Leave unknown quantities blank.</span>${recipeChoiceButton('option-add', 'Add ' + kind, '+ Add ' + kind)}</div>` : ''}</article>`;
             }).join('') || '<p class="recipe-choices-empty">No choices yet. Use “Add choice group” or turn a standard ingredient into a choice.</p>'}</div></section>`;
 
         panel.onclick = handleRecipeChoiceAction;
@@ -263,6 +286,9 @@ function handleRecipeChoiceInput(event) {
         groups = recipeChoiceGroups(row);
     }
     if (input.hasAttribute('data-choice-label')) {
+        const restore = input.closest('[data-choice-row]')?.querySelector('[data-choice-action=group-restore]');
+        if (restore) restore.disabled = false;
+        recipeChoiceSetField(row, 'choice_label_mode', 'custom');
         recipeChoiceSetField(row, 'requirement_label', input.value);
         if (row.recipeChoicesNew) recipeChoiceSetField(row, 'ingredient', input.value);
     } else if (input.hasAttribute('data-choice-option-label')) {
@@ -288,7 +314,14 @@ function handleRecipeChoiceInput(event) {
             applyRecipeScaleToIngredientRow(component, currentRecipeEditScaleMultiplier());
         }
     }
-    if (row.isConnected !== false) updateRecipeEditorDirtyState();
+    if (row.isConnected !== false) {
+        if (input.dataset.choiceField && fieldValuesFromRow(row).choice_label_mode === 'auto') {
+            const label = recipeChoiceLabel(row);
+            recipeChoiceSetField(row, 'requirement_label', label);
+            input.closest('[data-choice-row]').querySelector('[data-choice-label]').value = label;
+        }
+        updateRecipeEditorDirtyState();
+    }
 }
 
 function handleRecipeChoiceSelection(event) {
@@ -352,6 +385,10 @@ function handleRecipeChoiceAction(event) {
         const edits = panel.querySelectorAll('[data-choice-action="standard-edit"]');
         (edits[index] || edits[index - 1] || document.querySelector('.recipe-edit-add-ingredient-button'))?.focus({preventScroll: true});
         return;
+    } else if (action === 'group-restore') {
+        recipeChoiceSetField(row, 'choice_label_mode', 'auto');
+        recipeChoiceSetField(row, 'requirement_label', recipeChoiceGeneratedLabel(groups));
+        updateRecipeIngredientSummary(row);
     } else if (action === 'group-edit') {
         row.recipeChoicesEditing = !row.recipeChoicesEditing;
         if (!row.recipeChoicesEditing) {

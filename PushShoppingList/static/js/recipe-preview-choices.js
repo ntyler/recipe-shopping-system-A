@@ -34,24 +34,25 @@ function ingredientRow(item, index, count, bundleIndex, expanded) {
     </div>`;
 }
 
-function bundleCard(group, index, count, selected, expanded) {
+function bundleCard(group, index, count, selected, expanded, kind) {
     const name = group.values[0].alternative_label || '';
-    const placeholder = `Bundle ${index + 1}`;
+    const noun = kind === 'bundle' ? 'Bundle' : 'Option';
+    const placeholder = `${noun} ${index + 1}`;
     const size = group.values.length;
     return `<section class="recipe-choice-option${selected ? ' is-default' : ''}" data-choice-option="${index}">
         <div class="bundle-heading">
             <label class="bundle-select"><input type="radio" name="choice-default" data-choice-default
                 aria-label="Use ${escapeAttribute(name || placeholder)} as default" ${selected ? 'checked' : ''}></label>
             <div class="bundle-identity">
-                <button type="button" class="bundle-name" ${name ? '' : 'hidden'} title="Edit bundle name">
+                <button type="button" class="bundle-name" ${name ? '' : 'hidden'} title="Edit ${kind} name">
                     <span>${escapeHtml(name || placeholder)}</span>${icon('edit')}
                 </button>
-                <input data-choice-option-label aria-label="Bundle name" value="${escapeAttribute(name)}"
+                <input data-choice-option-label aria-label="${noun} name" value="${escapeAttribute(name)}"
                     placeholder="${placeholder}" ${name ? 'hidden' : ''}>
                 <div class="bundle-meta"><span class="recipe-choice-default-badge" ${selected ? '' : 'hidden'}>Default</span>
                     ${size} ${size === 1 ? 'ingredient' : 'ingredients'}</div>
             </div>
-            ${tools('option', 'bundle', index, count)}
+            ${tools('option', kind, index, count)}
         </div>
         ${group.values.map((item, i) => ingredientRow(item, i, size, index, expanded.has(item) || !item.ingredient?.trim())).join('')}
         ${button('component-add', 'Add ingredient', icon('plus') + 'Add ingredient')}
@@ -100,6 +101,7 @@ function bindIngredient(node, component) {
             field.value = fields.ingredient;
             summary.querySelector('.recipe-choice-image').outerHTML = recipeChoiceImage(fields, true);
             update();
+            node.dispatchEvent(new Event('input', {bubbles:true}));
         },
     };
     bindRecipeIngredientMasterPicker(field);
@@ -142,11 +144,17 @@ function bindBundle(card, group) {
     card.querySelectorAll('[data-choice-component]').forEach((node, i) => bindIngredient(node, group.rows[i]));
 }
 
-function bindBundles(panel, row, check) {
+function bindBundles(panel, row, check, updateName) {
     const list = panel.querySelector('.bundle-list');
     function render(groups, expanded = new Set()) {
         const selected = recipeChoiceDefault(row, groups);
-        list.innerHTML = groups.map((group, i) => bundleCard(group, i, groups.length, selected === group.id, expanded)).join('');
+        const kind = recipeChoiceKind(groups);
+        panel.closest('form').querySelector('.bundle-guidance strong').textContent = 'Select one ' + kind;
+        list.setAttribute('aria-label', 'Ingredient ' + kind + 's');
+        panel.querySelector('[data-choice-action=option-add]').outerHTML =
+            button('option-add', 'Add ' + kind, icon('plus') + 'Add ' + kind);
+        list.innerHTML = groups.map((group, i) => bundleCard(group, i, groups.length, selected === group.id, expanded, kind)).join('');
+        updateName();
         const current = recipeChoiceGroups(row);
         [...list.children].forEach((card, i) => bindBundle(card, current[i]));
         check?.();
@@ -204,7 +212,7 @@ function validate(panel, groups, selected) {
     }
     if (groups.length < 2 || !selected) {
         panel.querySelector('[data-choice-default]')?.focus();
-        return 'Choose a default from at least two bundles.';
+        return 'Choose a default from at least two ' + recipeChoiceKind(groups) + 's.';
     }
     for (const control of panel.querySelectorAll('[data-choice-field]')) {
         const key = control.dataset.choiceField;
@@ -292,38 +300,63 @@ export function choiceDialog(item, newChoice, apply, split, url) {
     // Materialize legacy originals before binding inputs to individual rows.
     const initial = recipeChoiceGroups(row);
     if (initial[0]?.rows[0] === row) writeRecipeChoiceGroups(row, initial, recipeChoiceDefault(row, initial));
+    const original = item?.original_text || item?.source_text || (split
+        ? [recipeChoiceAmount(item), item.ingredient, item.preparation].filter(Boolean).join(' ') : '');
+    let mode = split ? 'auto' : item?.choice_label_mode || '';
+    const label = split ? recipeChoiceGeneratedLabel(initial) : item ? recipeChoiceLabel(row) : '';
     let draft;
     const title = split ? 'Split into ingredient choices' : item ? 'Edit Ingredient Choices' : 'Add Choice Group';
     const box = dialog(title, `
-        ${split ? '<div class="choice-original">Original · ' + escapeHtml(item.original_text || item.ingredient) + '</div>' : ''}
-        <label>Choice group name<input data-choice-label autofocus value="${escapeAttribute(split?.choice.label || (item ? recipeChoiceLabel(row) : ''))}"
-            placeholder="e.g. Corn"></label>
-        <div class="bundle-guidance"><strong>Select one bundle</strong><span>Quantities are based on the original recipe (1×).</span></div>
+        <div class="choice-naming">
+            <label>Choice group name<input data-choice-label autofocus value="${escapeAttribute(label)}"
+                placeholder="e.g. Fresh or frozen corn"></label>
+            <button type="button" data-restore-choice aria-label="Restore original wording" title="Restore original wording">Restore</button>
+            <small class="choice-original">Original recipe wording · ${escapeHtml(original)}</small>
+        </div>
+        <div class="bundle-guidance"><strong></strong><span>Quantities are based on the original recipe (1×).</span></div>
         ${split?.choice.check_amounts || split?.extra ? '<strong>Check each amount and unit before saving.</strong>' : ''}
         ${split ? '<small role="status" data-bundle-check></small>' : ''}
         <div class="recipe-choices-view">
-            <div class="bundle-list" role="group" aria-label="Ingredient bundles"></div>
-            ${button('option-add', 'Add bundle', icon('plus') + 'Add bundle')}
+            <div class="bundle-list" role="group"></div>
+            ${button('option-add', 'Add option')}
         </div>`, (_, form) => {
             const groups = recipeChoiceGroups(row);
             const selected = recipeChoiceDefault(row, groups);
             const error = validate(form, groups, selected);
             if (error) return error;
-            draft = {label:form.querySelector('[data-choice-label]').value.trim(), groups, selected};
+            draft = {label:form.querySelector('[data-choice-label]').value.trim(), groups, selected, mode};
         }, form => {
             const box = form.closest('dialog');
             box.classList.add('quick-choices');
             fitDialog(box);
-            bindBundles(form.querySelector('.recipe-choices-view'), row, split ? watchChoices(form, row, url) : null);
+            const field = form.querySelector('[data-choice-label]');
+            const restore = form.querySelector('[data-restore-choice]');
+            const hint = form.querySelector('.choice-original');
+            const updateName = () => {
+                if (mode === 'auto') field.value = recipeChoiceGeneratedLabel(recipeChoiceGroups(row));
+                restore.hidden = !item;
+                restore.disabled = mode === 'auto';
+                hint.hidden = !original || original.trim().toLowerCase() === field.value.trim().toLowerCase();
+            };
+            restore.onclick = () => {
+                mode = 'auto';
+                updateName();
+                field.focus();
+            };
+            bindBundles(form.querySelector('.recipe-choices-view'), row, split ? watchChoices(form, row, url) : null, updateName);
             if (split) form.querySelector('button[type=submit]').textContent = 'Apply choices';
             form.addEventListener('focusin', event => {
                 if (box.querySelector('#recipeIngredientMasterMenu') && !event.target.recipeIngredientDraft) closeRecipeEditRowMenus();
             });
-            form.oninput = () => { form.querySelector('[role=alert]').textContent = ''; };
+            form.oninput = event => {
+                form.querySelector('[role=alert]').textContent = '';
+                if (event.target === field) mode = 'custom';
+                updateName();
+            };
         });
     box.addEventListener('close', () => {
         if (box.querySelector('#recipeIngredientMasterMenu')) closeRecipeEditRowMenus();
-        if (draft) apply(draft.label, draft.groups, draft.selected);
+        if (draft) apply(draft.label, draft.groups, draft.selected, draft.mode, original);
     }, {once:true, capture:true});
     return box;
 }

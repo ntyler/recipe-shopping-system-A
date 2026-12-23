@@ -165,6 +165,8 @@ def preview_ingredient_groups(recipe, rows, selected, scale, type_registry=None)
     return [{"requirement_id": requirement["id"],
              "is_choice": len(requirement["options"]) > 1,
              "source_text": requirement["source_text"] or requirement["label"],
+             "requirement_label": requirement.get("requirement_label", ""),
+             "choice_label_mode": requirement.get("choice_label_mode", ""),
              "selected_option_id": selected[requirement["id"]],
              "options": [{"id": option["id"], "label": option["label"],
                           "is_default": option["id"] == requirement["default_option_id"],
