@@ -11,7 +11,7 @@ const { screens } = JSON.parse(fs.readFileSync(0, "utf8"));
         });
         page.setDefaultTimeout(6000);
         page.on("pageerror", e => errors.push(e.message));
-        page.on("console", m => { if (["warning","error"].includes(m.type())) errors.push(m.text().slice(0,160)); });
+        page.on("console", m => { if (["warning","error"].includes(m.type())) errors.push(m.location().url + " " + m.text().slice(0,160)); });
         await page.route("**/*", route => {
             const request = route.request();
             const {origin, pathname} = new URL(request.url());
@@ -20,7 +20,7 @@ const { screens } = JSON.parse(fs.readFileSync(0, "utf8"));
             if (origin !== base) return route.fulfill({status:200,body:""});
             if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
             if (request.method() !== "GET") {
-                if (pathname.includes("model") || pathname.includes("openai")) writes.push(pathname);
+                if (pathname.includes("model") || pathname.includes("openai") || pathname.includes("admin-support")) writes.push(pathname);
                 return route.fulfill({json:{ok:true}});
             }
             return route.continue();
@@ -126,10 +126,44 @@ const { screens } = JSON.parse(fs.readFileSync(0, "utf8"));
         await confirmPanel();
         await page.goto(base + "/#chatGptModelsSection");
         await confirmPanel();
+        assert.equal(await page.locator("#adminSupportContent[data-lazy-loaded='1']").count(), 0);
         await pauseForMenu();
         await menu.getByText("Admin Support", {exact:true}).click();
-        await page.locator("#adminSupportSection").waitFor();
+        const support = page.locator('[data-settings-panel="admin-support"]');
+        const supportEntry = page.locator('[data-settings-nav-button][data-settings-section="admin-support"]');
+        const record = support.locator('input[name="support_reason"]');
+        await record.waitFor();
+        assert.equal(await supportEntry.getAttribute("aria-current"), "page");
+        assert.equal(await page.locator("#userAccountSection #adminSupportSection").count(), 0);
+        assert.equal(new URL(page.url()).hash, "#adminSupportSection");
         assert.ok(!page.url().includes("account_panel="));
+        await support.locator("[data-device-status-activity-filter]").selectOption("inactive");
+        await support.locator("[data-device-status-empty]").waitFor();
+        await support.locator("[data-device-status-activity-filter]").selectOption("all");
+        await support.locator("[data-device-status-row]").waitFor();
+        await support.getByRole("button", {name:"User Management"}).click();
+        await page.locator("#settingsUserManagementPanel").waitFor();
+        await supportEntry.click();
+        await record.waitFor();
+        await page.goto(base + "/#userAccountSection");
+        await page.locator("[data-account-menu] summary").click();
+        await page.locator('[data-account-menu] [aria-controls="adminSupportSection"]').click();
+        await record.waitFor();
+        assert.ok(await page.locator("#userAccountSection").isHidden());
+        await page.reload();
+        await record.waitFor();
+        for (const [width,theme] of [[1920,"dark"],[1440,"dark"],[1024,"light"],[390,"dark"],[320,"light"]]) {
+            await page.setViewportSize({width,height:900});
+            await page.evaluate(mode => window.aiPantryTheme.setPreference(mode),theme);
+            await record.waitFor();
+            await shot("admin-support-" + width);
+            assert.ok(await support.evaluate(el => el.scrollWidth <= el.clientWidth+1), "Admin Support width " + width);
+        }
+        await page.locator("[data-settings-back]").tap();
+        await supportEntry.tap();
+        await record.waitFor();
+        await support.locator("[data-device-status-filter]").scrollIntoViewIfNeeded();
+        await shot("admin-support-device");
 
         await page.setViewportSize({width:390,height:844});
         await page.goto(base + "/#settingsWorkspaceSection");

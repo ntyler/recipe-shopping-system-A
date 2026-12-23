@@ -7013,7 +7013,6 @@ def admin_support_section():
     return render_template(
         "sections/admin_support.html",
         **admin_support_context(active_public_user),
-        admin_support_account_panel=True,
     )
 
 

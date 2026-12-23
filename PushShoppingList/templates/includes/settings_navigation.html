@@ -42,6 +42,9 @@
         {% if current_user.account_status == "active" %}
         <div class="settings-category-group-label">Administration</div>
         {{ item("user-management", "User Management", "users", "settingsUserManagementPanel") }}
+        {% if current_user.account_status == "active" and not app_body_class|default("") %}
+        {{ item("admin-support", "Admin Support", "shield-check", "adminSupportSection") }}
+        {% endif %}
         {{ item("screen-preview", "Screen Preview Tools", "monitor", "settingsScreenPreviewPanel") }}
         {% endif %}
         <div class="settings-category-group-label">Artificial Intelligence</div>

@@ -19840,10 +19840,6 @@ body {
     max-width: 980px;
 }
 
-.user-admin-support-panel[hidden] {
-    display: none;
-}
-
 .chatgpt-models-card {
     display: grid;
     gap: 16px;
@@ -19887,7 +19883,6 @@ body {
     margin: 4px 0 0;
 }
 
-.admin-support-header,
 .admin-support-selected-header,
 .admin-support-audit-header,
 .admin-support-audit-top,
@@ -19898,7 +19893,6 @@ body {
     gap: 12px;
 }
 
-.admin-support-header h2,
 .admin-support-selected-header h3,
 .admin-support-audit-header h3,
 .chatgpt-models-header h3 {
@@ -19906,7 +19900,6 @@ body {
     text-align: left;
 }
 
-.admin-support-header p,
 .chatgpt-models-header p {
     margin: 4px 0 0;
     color: #d7ddd9;
@@ -19922,15 +19915,6 @@ body {
     flex-wrap: wrap;
 }
 
-.admin-support-header-actions {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-
-.admin-support-count,
 .admin-support-role,
 .chatgpt-models-count {
     display: inline-flex;
@@ -20745,22 +20729,6 @@ body {
     font-size: 11px;
     font-weight: 700;
     line-height: 1.35;
-}
-
-.admin-support-card .user-admin-support-close {
-    min-height: 38px;
-    margin: 0;
-    border: 1px solid #3f4b58;
-    border-radius: 7px;
-    background: #23282d;
-    color: #e2e8f0;
-    font-weight: 800;
-}
-
-.admin-support-card .user-admin-support-close:hover,
-.admin-support-card .user-admin-support-close:focus-visible {
-    background: #2a3036;
-    outline: none;
 }
 
 .feedback-support-card {
@@ -23423,7 +23391,6 @@ body {
 }
 
 @media (max-width: 760px) {
-    .admin-support-header,
     .admin-support-selected-header,
     .admin-support-audit-top,
     .chatgpt-models-header {
@@ -23431,7 +23398,6 @@ body {
         flex-direction: column;
     }
 
-    .admin-support-count,
     .admin-support-role,
     .chatgpt-models-count {
         align-self: flex-start;
@@ -23446,10 +23412,6 @@ body {
     .chatgpt-model-toolbar-actions {
         flex-direction: column;
         align-items: stretch;
-    }
-
-    .admin-support-header-actions {
-        justify-content: flex-start;
     }
 
     .admin-access-actions {

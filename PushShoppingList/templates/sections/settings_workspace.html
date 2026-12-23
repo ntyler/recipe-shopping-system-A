@@ -176,6 +176,25 @@
 
             {% if current_user and current_user.is_admin and current_user.account_status == "active" and not is_guest_demo %}
                 {% include "sections/user_management.html" %}
+                {% if not app_body_class|default("") %}
+                <section id="adminSupportSection" class="settings-panel"
+                         data-settings-panel="admin-support" aria-labelledby="adminSupportTitle" hidden>
+                    <div class="settings-panel-header">
+                        <div>
+                            <h3 id="adminSupportTitle">Admin Support</h3>
+                            <p>Read-only user account checks are logged.</p>
+                        </div>
+                    </div>
+                    <div id="adminSupportContent" class="lazy-section-placeholder"
+                         data-lazy-section="admin-support"
+                         data-lazy-url="{{ url_for('main_bp.admin_support_section') }}"
+                         aria-busy="false" hidden>
+                        <div class="lazy-section-status" data-lazy-section-status role="status"></div>
+                        <button type="button" class="secondary"
+                                onclick="return openSettingsSection('admin-support')">Retry</button>
+                    </div>
+                </section>
+                {% endif %}
             {% endif %}
 
             <section id="settingsSessionsPanel"

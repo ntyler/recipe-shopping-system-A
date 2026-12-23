@@ -1,30 +1,6 @@
 {% set admin_support = admin_support_dashboard|default({}) %}
-{% set admin_support_account_panel = admin_support_account_panel|default(false) %}
 {% if admin_support.is_admin %}
-<section id="adminSupportSection"
-         class="{% if not admin_support_account_panel %}recipe-card {% endif %}admin-support-card{% if admin_support_account_panel %} user-admin-support-panel{% endif %}"
-         {% if admin_support_account_panel %}data-admin-support-panel hidden{% endif %}>
-    {% if admin_support_account_panel %}
-        <div class="app-section-divider recipe-entry-section-divider user-admin-support-divider" aria-hidden="true"></div>
-    {% endif %}
-    <div class="admin-support-header">
-        <div>
-            <h2>Admin Support</h2>
-            <p>Read-only user account checks are logged.</p>
-        </div>
-        <div class="admin-support-header-actions">
-            <span class="admin-support-count">{{ admin_support.users|length }} accounts</span>
-            {% if admin_support_account_panel %}
-                <button type="button"
-                        class="secondary user-push-panel-close user-admin-support-close"
-                        data-admin-support-close
-                        onclick="return closeAdminSupportPanel()">
-                    Close
-                </button>
-            {% endif %}
-        </div>
-    </div>
-
+<div id="adminSupportContent" class="admin-support-card">
     {% if admin_support.errors %}
         <div class="admin-support-messages" aria-live="polite">
             {% for error in admin_support.errors %}
@@ -102,7 +78,7 @@
           action="{{ url_for('account_bp.open_admin_support_record_route') }}">
         <input type="hidden" name="csrf_token" value="{{ admin_support.csrf_token }}">
         <label>
-            <span>Account</span>
+            <span>Account ({{ admin_support.users|length }})</span>
             <select name="target_user_id" required>
                 <option value="">Choose account</option>
                 {% for user in admin_support.users %}
@@ -350,5 +326,5 @@
             </div>
         </div>
     {% endif %}
-</section>
+</div>
 {% endif %}

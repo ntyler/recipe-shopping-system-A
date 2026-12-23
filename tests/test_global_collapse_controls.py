@@ -149,7 +149,9 @@ def test_auth_collapse_still_allows_manual_lazy_section_open():
     assert 'onclick="loadLazySection(\'current-recipes\', { focus: true }); return false;"' in workspace_template
     assert 'onclick="loadLazySection(\'cookbooks\', { focus: true }); return false;"' in workspace_template
     assert 'await loadLazySection("pantry", { focus: false, userInitiated: true });' in script
-    assert 'await loadLazySection("admin-support", { focus: false, userInitiated: true });' in script
+    settings_load = script[script.index("async function openSettingsSection("):script.index("function openWorkspacePanel(")]
+    assert '"admin-support": "admin-support"' in script.split("const SETTINGS_SECTION_LAZY_SECTIONS = {")[1].split("};")[0]
+    assert "await loadLazySection(lazySection," in settings_load and "userInitiated: true" in settings_load
     assert 'loadLazySection("shared-recipe-pdfs"' not in script
     assert 'sharedRecipePdfsSection: "recipesPage"' in script
     assert 'await window.recipePdfs.open()' in script

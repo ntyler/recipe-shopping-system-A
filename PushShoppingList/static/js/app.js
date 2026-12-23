@@ -109,7 +109,6 @@ const USER_ACCOUNT_REMEMBERED_PANEL_SELECTORS = {
     accountNotices: "[data-account-notices-panel]",
     usageDashboard: "[data-usage-dashboard-panel]",
     aiPantry: "[data-ai-pantry-panel]",
-    adminSupport: "[data-admin-support-panel]",
     twoFactor: "[data-two-factor-panel]",
     pushNotifications: "[data-push-notifications-panel]",
     deleteAccount: "[data-delete-account-panel]",
@@ -147,7 +146,6 @@ const AUTH_COLLAPSE_CONTENT_KEYS = [
     "screen-settings",
 ];
 const LAZY_SECTION_COLLAPSE_KEYS = {
-    "admin-support": "admin-support",
     pantry: "ai-pantry",
     "current-recipes": "recipe-url-log",
     cookbooks: "cookbooks",
@@ -161,7 +159,6 @@ const COLLAPSE_KEY_LAZY_SECTIONS = Object.entries(LAZY_SECTION_COLLAPSE_KEYS)
         return lookup;
     }, {});
 const HEAVY_STARTUP_COLLAPSE_KEYS = new Set([
-    "admin-support",
     "recipe-url-log",
     "cookbooks",
     "rules",
@@ -185,7 +182,6 @@ const USER_ACCOUNT_PANEL_HASH_KEYS = {
     "#aiPantryUploadReceipt": "aiPantry",
     "#aiPantryUseSoon": "aiPantry",
     "#aiPantryTrash": "aiPantry",
-    "#adminSupportSection": "adminSupport",
     "#accountTwoFactorPanel": "twoFactor",
     "#accountPushNotificationsPanel": "pushNotifications",
     "#accountDeletePanel": "deleteAccount",
@@ -207,6 +203,7 @@ const SETTINGS_SECTION_TARGETS = {
     accountPushNotificationsPanel: "notifications",
     settingsFeedbackPanel: "feedback-support",
     settingsUserManagementPanel: "user-management",
+    adminSupportSection: "admin-support",
     feedbackSupportSection: "feedback-support",
     settingsSessionsPanel: "sessions",
     settingsFamilyMembersPanel: "family-members",
@@ -230,6 +227,7 @@ const SETTINGS_SECTION_TARGETS = {
     settingsDangerZonePanel: "danger-zone",
 };
 const SETTINGS_SECTION_LAZY_SECTIONS = {
+    "admin-support": "admin-support",
     "rules-automation": "rules",
     "stores-shopping": "store-options",
 };
@@ -389,7 +387,6 @@ function lazySectionFromTargetId(targetId) {
     }
 
     const sectionsByTargetId = {
-        adminSupportSection: "admin-support",
         aiPantryAddItems: "pantry",
         aiPantryCookWhatImFeeling: "pantry",
         aiPantryCookWithWhatIHave: "pantry",
@@ -926,7 +923,7 @@ function settingsSectionFromHash(hash = window.location.hash) {
 let contactSettingsTitle = "";
 function updateSettingsPageTitle(panel) {
     if (panel?.classList.contains("settings-contact") ||
-        ["user-management", "keyboard-shortcuts", "language", "screen-preview", "job-activity"].includes(panel?.dataset.settingsPanel)) {
+        ["user-management", "admin-support", "keyboard-shortcuts", "language", "screen-preview", "job-activity"].includes(panel?.dataset.settingsPanel)) {
         contactSettingsTitle = panel.querySelector("h3").textContent + " · AI Pantry";
         document.title = contactSettingsTitle;
     } else if (contactSettingsTitle) {
@@ -1099,11 +1096,6 @@ async function openHashTargetWorkspace(hash = window.location.hash, options = {}
             targetId = "settingsProfilePanel";
         }
         if (modelQuery || targetId === "chatGptModelsSection") appShellUpdateHash(targetId, true);
-        if (targetId === "adminSupportSection" && document.getElementById(targetId)) {
-            openUserAccountWorkspace({updateHash: false, scroll: false});
-            await openAdminSupportPanel();
-            return true;
-        }
         if (targetId === "appPageHeader" || (!targetId && options.scroll)) {
             openHomeWorkspace({updateHash: false});
             appShellSetActiveLink(appShellPrimaryNavigationLinks().find(link => link.dataset.appNavAction === "home"));
@@ -1277,11 +1269,6 @@ async function activateAppShellNavLink(link, options = {}) {
             scroll: false,
         });
         return toggleUsageDashboardPanel(true);
-    }
-
-    if (action === "admin-support") {
-        appShellUpdateHash("adminSupportSection");
-        return openHashTargetWorkspace();
     }
 
     if (action === "account-workspace") {
@@ -8084,7 +8071,7 @@ function initDeferredImages(scope = document) {
 }
 
 const LAZY_SECTION_ROOT_SELECTORS = {
-    "admin-support": "#adminSupportSection",
+    "admin-support": "#adminSupportContent",
     pantry: "#aiPantrySection",
     "current-recipes": "#currentRecipeUrlLogCard",
     cookbooks: "#cookbooksCard",
@@ -8274,6 +8261,10 @@ async function loadLazySection(sectionName, options = {}) {
                 sectionName === "rules" ? loadWorkspaceAssets("rulesWorkspaceAssets") : null,
             ]);
             if (response.status === 204) {
+                if (sectionName === "admin-support") {
+                    setLazySectionStatus(placeholder, "Admin access is required to view this section.", true);
+                    return null;
+                }
                 placeholder.remove();
                 return null;
             }
@@ -8931,16 +8922,6 @@ function restoreRememberedAccountPanelOpenWithOptions(options = {}) {
     // Loading shopping rows for the purchase review must not reopen the inventory.
     if (panelKey === "aiPantry" && !(panel.matches(".pw") && !panel.closest("[hidden]"))) {
         openAiPantryPanel({ targetId: "aiPantrySection", scroll: false, updateHash: false });
-    }
-
-    if (panelKey === "adminSupport") {
-        loadLazySection("admin-support", { focus: false }).then(() => {
-            const adminPanel = document.querySelector("[data-admin-support-panel]");
-            if (adminPanel) {
-                adminPanel.hidden = false;
-                rememberAccountPanelElement(adminPanel, true);
-            }
-        });
     }
 
     const accountMenu = document.querySelector("[data-account-menu]");
@@ -10054,62 +10035,6 @@ async function openAiPantryPanel(options = {}) {
 
 function closeAiPantryPanel() {
     const panel = document.querySelector("[data-ai-pantry-panel]");
-
-    if (!panel) {
-        return false;
-    }
-
-    panel.hidden = true;
-    rememberAccountPanelElement(panel, false);
-
-    if (typeof scrollToUserAccountProfile === "function") {
-        scrollToUserAccountProfile("auto");
-    }
-
-    return false;
-}
-
-async function openAdminSupportPanel() {
-    const panel = document.querySelector("[data-admin-support-panel]");
-
-    if (!panel) {
-        return false;
-    }
-
-    const accountMenu = document.querySelector("[data-account-menu]");
-    if (accountMenu) {
-        closeAccountMenuDropdown(accountMenu);
-    }
-
-    panel.hidden = false;
-    rememberAccountPanelElement(panel, true);
-    hideRememberedAccountPanels(panel);
-
-    if (panel.dataset.lazySection === "admin-support" && panel.dataset.lazyLoaded !== "1") {
-        await loadLazySection("admin-support", { focus: false, userInitiated: true });
-    }
-
-    const activePanel = document.querySelector("[data-admin-support-panel]") || panel;
-    activePanel.hidden = false;
-    rememberAccountPanelElement(activePanel, true);
-    hideRememberedAccountPanels(activePanel);
-
-    window.requestAnimationFrame(() => {
-        const loadedPanel = document.querySelector("[data-admin-support-panel]") || activePanel;
-        loadedPanel.scrollIntoView({ behavior: "smooth", block: "start" });
-        const firstControl = loadedPanel.querySelector("[data-admin-support-close]")
-            || loadedPanel.querySelector("button, input, select, textarea");
-
-        if (firstControl) {
-            firstControl.focus({ preventScroll: true });
-        }
-    });
-
-    return false;
-}
-
-function closeAdminSupportPanel() {
-    const panel = document.querySelector("[data-admin-support-panel]");
 
     if (!panel) {
         return false;

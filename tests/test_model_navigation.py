@@ -63,8 +63,12 @@ def test_model_access(nav_app, monkeypatch, identity):
     assert html.count("data-model-nav") == (3 if admin else 0)
     assert html.count('id="chatGptModelsSection"') == int(admin)
     assert ('id="appProfileMenuAdminLabel"' in html) == admin
+    assert ('data-settings-section="admin-support"' in html) == admin
+    assert ('data-settings-panel="admin-support"' in html) == admin
+    assert ('data-lazy-section="admin-support"' in html) == admin
     assert ("data-model-health" in html) == admin
     if not admin:
+        assert client.get("/sections/admin-support").status_code == (401 if identity == "anonymous" else 204)
         assert "OPENAI_STEP_IMAGE_MODEL" not in html
         denied = client.post("/admin/chatgpt-models", data={"action": "check_health"})
         assert denied.status_code in {302, 401, 403}
@@ -78,7 +82,12 @@ def test_missing_and_expired_cache_never_fetch_on_navigation(nav_app, monkeypatc
     assert 'data-unverified="1"' in client.get("/?account_panel=chatgpt_models").get_data(as_text=True)
 
 
-def test_model_navigation(nav_app):
+def test_model_navigation(nav_app, monkeypatch):
+    monkeypatch.setattr("PushShoppingList.routes.main_routes.device_status_summary", lambda: [{
+        "device_label": "Test browser", "device_id": "fixture",
+        "device_filter_key": "fixture", "activity_key": "active", "activity_label": "Recently active",
+        "timestamp_label": "Today", "last_active_label": "Today", "minutes_inactive": 0, "minutes_hidden": 0,
+    }])
     scenario = Path(__file__).with_name("browser") / "model_navigation.cjs"
     report = run_browser(nav_app, scenario.read_text(encoding="utf-8"), {"screens": os.getenv("MODEL_QA")})
     assert report["errors"] == []

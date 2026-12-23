@@ -92,7 +92,7 @@ html[data-app-resolved-theme="light"] :is(
     .master-data-merge-source small, .master-data-merge-selection small,
     .master-data-merge-option-copy span, .master-data-merge-option-usage,
     .master-data-merge-empty, .master-data-merge-explanation,
-    .admin-support-header p, .admin-support-form label span,
+    .admin-support-form label span,
     .admin-device-status-filter label span, .admin-device-status-filter-count,
     .admin-device-status-filter [data-device-status-filter-count], .admin-device-status-empty,
     .admin-support-selected-header span:not(.admin-support-role),
@@ -211,7 +211,6 @@ html[data-app-resolved-theme="light"] :is(
     .master-data-undo-dialog-footer button, .master-data-reference-dialog-close,
     .master-data-reference-dialog-footer button, .master-data-merge-close,
     .master-data-merge-footer button, .master-data-mobile-reference-footer button,
-    .admin-support-card .user-admin-support-close,
     .feedback-support-card .user-push-panel-close, .feedback-secondary-btn,
     .feedback-collapse-all-btn, .user-account-form .feedback-collapse-all-btn
 ) {
@@ -230,7 +229,6 @@ html[data-app-resolved-theme="light"] :is(
     .master-data-duplicate-scan-actions button.master-data-undo-merge,
     .master-data-duplicate-status .master-data-duplicate-status-undo,
     .master-data-ai-second-opinion button, .master-data-mobile-reference-footer button,
-    .admin-support-card .user-admin-support-close,
     .feedback-support-card .user-push-panel-close, .feedback-secondary-btn,
     .feedback-collapse-all-btn, .user-account-form .feedback-collapse-all-btn
 ):is(:hover, :focus-visible):not(:disabled) {
@@ -258,7 +256,7 @@ html[data-app-resolved-theme="light"] :is(
     .master-data-reference-column.is-suggested .master-data-reference-column-header,
     .master-data-reference-survivor, .master-data-reference-matches .is-buy-as,
     .master-data-merge-selection, .master-data-merge-selection.is-complete,
-    .admin-support-count, .admin-support-role,
+    .admin-support-role,
     .admin-device-status-meta .admin-device-status-activity-active,
     .admin-device-status-meta .admin-device-status-guest-active,
     .feedback-message.success, .feedback-unread-total, .feedback-unread-badge,

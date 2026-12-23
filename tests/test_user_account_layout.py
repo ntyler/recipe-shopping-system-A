@@ -763,7 +763,13 @@ def test_admin_support_view_is_admin_only_reasoned_and_audited():
     css = (ROOT / "PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
 
     assert "admin_support_dashboard.is_admin" in index_template
-    assert 'id="adminSupportSection"' in support_template
+    settings_template = (ROOT / "PushShoppingList/templates/sections/settings_workspace.html").read_text(encoding="utf-8")
+    assert 'id="adminSupportSection"' in settings_template
+    assert 'data-settings-panel="admin-support"' in settings_template
+    assert 'data-lazy-section="admin-support"' in settings_template
+    assert 'id="adminSupportSection"' not in account_template
+    assert "openSettingsSection('admin-support')" in account_template
+    assert 'id="adminSupportContent"' in support_template
     assert "Admin Access" in support_template
     assert "update_admin_access_route" in route
     assert "update_account_admin_access" in route
