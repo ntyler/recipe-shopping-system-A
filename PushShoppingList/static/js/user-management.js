@@ -18,6 +18,10 @@
     const reason = form.querySelector("textarea");
     const submit = form.querySelector("[type=submit]");
     const error = find("[data-error]");
+    const devices = find("[data-devices]");
+    const support = find("[data-support]");
+    const account = support.querySelector("select");
+    let deviceRequest, destination;
     const size = 10;
     let data, selected, action, loading, saving;
     let view = "all", page = 0;
@@ -96,24 +100,46 @@
         if (actions.matches(":popover-open")) actions.hidePopover();
         window.feedbackTickets.showFor(user, kind);
     }
+    function facts(entries) {
+        const list = element("dl");
+        for (const [key, value] of entries) list.append(element("dt", key), element("dd", value));
+        return list;
+    }
     function showRecord(user, detail) {
         const body = find("[data-record]");
+        find("#recordTitle").textContent = destination === "support" ? "Support record" : "Account details";
         body.replaceChildren(person(user), roles(user));
         if (detail.notice_failed) body.append(element("p", "The account notice email could not be sent.", "um-warning"));
-        const list = element("dl");
+        const {account, membership, usage, devices} = detail;
         const fields = [
+            ["Username", account.username || "Not set"],
             ["User ID", user.id], ["Sign-in provider", detail.provider || "Unknown"],
             ["Account status", user.status.replaceAll("_"," ")], ["Email verified", user.verified ? "Yes" : "No"],
             ["Verified on", date(user.verified_at, "Not recorded")],
             ["Verification requested", date(user.requested_at, "Not recorded")],
+            ["Phone verified", account.phone_verified ? "Yes" : "No"],
+            ["Notifications", account.notifications_enabled ? "Enabled" : "Disabled"],
+            ["Backup codes remaining", account.two_factor_backup_codes_remaining],
             ["2FA", user.mfa ? "Enabled" : "Disabled"], ["Created", date(user.created)],
             ["Last sign-in", date(user.login, "Never recorded")]
         ];
         if (data.owner && user.sources.includes("Granted Admin")) {
             fields.push(["Granted by", user.grantor || "Unknown"], ["Granted on", date(user.granted)]);
         }
-        for (const [key, value] of fields) list.append(element("dt", key), element("dd", value));
-        body.append(list, element("h5", "Support tickets"));
+        const history = element("h5", data.owner ? "Access history" : "Account reviews");
+        const sessions = element("h5", "Device status");
+        const activity = element("h5", "Membership & usage");
+        const sections = {activity, sessions, history};
+        const jump = heading => {
+            heading.tabIndex = -1;
+            heading.focus({preventScroll:true});
+            heading.scrollIntoView({block:"start"});
+        };
+        const links = element("div", undefined, "um-jumps");
+        for (const section of Object.values(sections)) {
+            links.append(button(section.textContent, () => jump(section), "um-link"));
+        }
+        body.append(links, facts(fields), element("h5", "Support tickets"));
         if (user.submitted === null) {
             body.append(element("p", "Ticket counts are unavailable."));
         } else {
@@ -123,17 +149,42 @@
                 body.append(link);
             }
         }
-        body.append(element("h5", data.owner ? "Access history" : "Account reviews"), eventList(detail.history));
+        const workspace = account.workspace;
+        body.append(activity, facts([
+            ["Membership", membership?.label || (membership === null ? "No confirmed plan" : "Unavailable")],
+            ["Workspace", workspace.workspace_exists ? "Found" : "Not found"],
+            ["Recipe files", workspace.saved_recipe_files], ["Uploaded files", workspace.uploaded_files],
+        ]));
+        if (usage) {
+            body.append(element("p", "Recorded activity · " + usage.month), facts([
+                ["Recipe imports", usage.imports], ["Pantry scans", usage.scans], ["API requests", usage.requests],
+            ]));
+        } else body.append(element("p", "Usage is unavailable."));
+        body.append(sessions);
+        if (!devices?.length) body.append(element("p", devices ? "No recent device reports." : "Device reports unavailable."));
+        for (const device of devices || []) {
+            body.append(facts([
+                [device.device_label, device.activity_label], ["Last active", date(device.last_active_at)],
+                ["Last report", date(device.timestamp)],
+            ]));
+            if (device.matched_identity_from_device) body.append(element("small", "Matched by device ID"));
+        }
+        body.append(history, eventList(detail.history));
         drawer.showModal();
+        drawer.scrollTop = 0;
+        if (sections[destination]) jump(sections[destination]);
     }
     const titles = {review:"View details", grant:"Grant admin access", revoke:"Revoke admin access", resend:"Resend verification email"};
-    function promptFor(user, kind) {
+    function promptFor(user, kind, section = "") {
+        destination = section;
         if (actions.matches(":popover-open")) actions.hidePopover();
         selected = user;
         action = kind;
         form.reset();
         error.textContent = "";
-        find("#confirmTitle").textContent = titles[kind];
+        find("#confirmTitle").textContent = {
+            support:"Open support record", sessions:"View devices", activity:"Membership & usage",
+        }[section] || titles[kind];
         find("[data-person]").replaceChildren(person(user), roles(user));
         const warning = find("[data-warning]");
         if (kind === "resend") {
@@ -158,6 +209,9 @@
     function menu(user, anchor) {
         if (actions.matches(":popover-open")) actions.hidePopover();
         actions.replaceChildren(button(titles.review, () => promptFor(user,"review")));
+        for (const [label, section] of [["Open support record", "support"], ["View devices", "sessions"], ["Membership & usage", "activity"]]) {
+            actions.append(button(label, () => promptFor(user, "review", section)));
+        }
         if (user.can_resend) actions.append(button(titles.resend, () => promptFor(user,"resend")));
         if (user.submitted !== null) actions.append(
             button("Submitted tickets (" + user.submitted + ")", () => tickets(user,"submitted")),
@@ -229,15 +283,64 @@
         all("[data-key]").forEach(el => { el.value = ""; });
         showFilters(false);
     }
+    async function loadDevices() {
+        deviceRequest?.abort();
+        const controller = new AbortController();
+        deviceRequest = controller;
+        const selectedFilters = [...devices.querySelectorAll("select")].map(field => field.value);
+        devices.textContent = "Loading device reports…";
+        try {
+            const response = await fetch(devices.dataset.url, {cache:"no-store", signal:controller.signal});
+            if (!response.ok) throw new Error();
+            const reports = new DOMParser().parseFromString(await response.text(), "text/html").querySelector("[data-device-reports]");
+            if (!reports) throw new Error();
+            if (controller.signal.aborted) return;
+            devices.replaceChildren(reports);
+            reports.querySelectorAll("select").forEach((select, i) => {
+                if ([...select.options].some(opt => opt.value === selectedFilters[i])) select.value = selectedFilters[i];
+            });
+            initDeviceStatusFilters(reports);
+            initGuestCountdowns();
+        } catch {
+            if (!controller.signal.aborted) devices.textContent = "Device reports unavailable. Refresh to try again.";
+        }
+    }
+    const lookup = find("[data-account-search]");
+    function filterAccounts() {
+        const query = lookup.value.trim().toLowerCase();
+        const previous = account.value;
+        const matches = data.users.filter(user => (user.name + " " + user.email).toLowerCase().includes(query));
+        account.length = 1;
+        account.options[0].text = matches.length ? "Choose account" : "No matching accounts";
+        for (const user of matches.sort((a,b) => a.name.localeCompare(b.name))) {
+            account.add(new Option(user.name + " · " + user.email, user.id, false, user.id === previous));
+        }
+        if (query && matches.length === 1) account.selectedIndex = 1;
+        support.querySelector("button").disabled = !matches.length;
+    }
+    lookup.oninput = filterAccounts;
+    support.querySelector("form").onsubmit = event => {
+        event.preventDefault();
+        const user = data.users.find(item => item.id === account.value);
+        if (user) promptFor(user, "review", "support");
+    };
     function choose(key) {
         message.textContent = "";
         reset();
         view = ["active","inactive","pending"].includes(key) ? "all" : key;
         if (key !== view) find('[data-key="state"]').value = key;
         find('[data-key="sources"] option[value="User"]').disabled = view === "admins";
-        sort.hidden = find("[data-users]").hidden = find(".um-key").hidden = view === "events";
-        find("[data-events]").hidden = view !== "events";
-        search.placeholder = view === "events" ? "Search activity" : "Search name or email";
+        const events = view === "events" || view === "support";
+        const reports = view === "devices";
+        sort.hidden = find("[data-users]").hidden = find(".um-key").hidden = events || reports;
+        find("[data-events]").hidden = !events;
+        find('[data-key="action"]').closest("label").hidden = view === "support";
+        support.hidden = view !== "support";
+        if (!support.hidden) filterAccounts();
+        devices.hidden = !reports;
+        find(".um-toolbar").hidden = find("[data-count]").parentElement.hidden = results.hidden = reports;
+        if (reports) loadDevices();
+        search.placeholder = events ? "Search activity" : "Search name or email";
         search.setAttribute("aria-label", search.placeholder);
         render();
     }
@@ -274,8 +377,13 @@
         }
         refine.querySelector("span").textContent = keys.length || "";
         find("[data-clear]").hidden = !query && !keys.length;
-        const events = view === "events";
+        if (view === "devices") {
+            find(".um-pages").hidden = true;
+            return;
+        }
+        const events = view === "events" || view === "support";
         const rows = events ? data.events.filter(e =>
+            (view !== "support" || e.action === "Account reviewed") &&
             (!rules.actor || rules.actor === e.actor) && (!rules.action || rules.action === e.action) &&
             (!rules.from || day(e.at) >= rules.from) && (!rules.through || day(e.at) <= rules.through) &&
             [e.actor,e.target,e.action,e.reason].join(" ").toLowerCase().includes(query)
@@ -323,13 +431,32 @@
                 select.value = value;
                 if (select.selectedIndex < 0) select.value = "";
             }
+            if (view === "support") filterAccounts();
+            if (view === "devices") loadDevices();
+            else devices.replaceChildren();
             window.feedbackTickets?.updateAgents(data.users);
             render();
             directory.hidden = false;
-            message.textContent = note;
+            message.textContent = [note, ...(data.errors || [])].filter(Boolean).join(" ");
+            if (data.previous && !root.hidden) {
+                const previous = data.previous;
+                const user = data.users.find(item => item.id === previous.user_id);
+                destination = "";
+                if (user && previous.workspace) showRecord(user, {
+                    account:previous, provider:previous.provider_label, history:data.events.filter(item => item.target === user.email),
+                });
+                else if (user) {
+                    search.value = user.email;
+                    render();
+                }
+            }
         } catch {
             directory.hidden = true;
             data = null;
+            account.length = 1;
+            lookup.value = "";
+            deviceRequest?.abort();
+            devices.replaceChildren();
             results.replaceChildren();
             message.textContent = (note ? note + " " : "") + "Unable to load accounts. Check your access and refresh.";
         } finally {
@@ -364,6 +491,7 @@
             form.querySelectorAll("button,textarea").forEach(el => el.disabled = false);
         }
     };
+    drawer.onclose = () => find("[data-record]").replaceChildren();
     all("[data-close]").forEach(btn => btn.onclick = () => btn.closest("dialog").close());
     all("[data-summary],[data-view]").forEach(btn => btn.onclick = () => choose(btn.dataset.summary || btn.dataset.view));
     refine.onclick = () => showFilters(filters.hidden);

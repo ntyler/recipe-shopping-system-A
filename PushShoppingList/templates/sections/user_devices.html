@@ -1,0 +1,99 @@
+<div class="admin-device-status" data-device-reports>
+    {% if events %}
+    <p>Expand a device or guest session to see its latest report.</p>
+    {% else %}
+    <p>No devices have reported yet.</p>
+    {% endif %}
+    <div class="um-filters admin-device-status-filter">
+        <label class="admin-device-status-filter-field admin-device-status-account-field">
+            <span>Account / Device</span>
+            <select data-device-status-filter>
+                <option value="all">All devices</option>
+                {% for option in filters|default([]) %}
+                    <option value="{{ option.key }}">{{ option.label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="admin-device-status-filter-field admin-device-status-type-field">
+            <span>Account Type</span>
+            <select data-device-status-account-type-filter>
+                <option value="all">All accounts</option>
+                {% for option in types|default([]) %}
+                    <option value="{{ option.key }}">{{ option.label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="admin-device-status-filter-field admin-device-status-activity-field">
+            <span>Status</span>
+            <select data-device-status-activity-filter>
+                <option value="all">All statuses</option>
+                <option value="active">Recently active</option>
+                <option value="inactive">Inactive</option>
+            </select>
+        </label>
+    </div>
+    <div class="um-between"><span data-device-status-filter-count role="status">{{ events|length }} shown</span>
+        <button type="button" data-reset-devices>Clear filters</button>
+    </div>
+    <ol class="admin-device-status-list um-events" data-device-status-list>
+        {% for event in events %}
+            <li data-device-status-row
+                data-device-status-filter-key="{{ event.device_filter_key }}"
+                data-device-status-group-key="{{ event.device_status_group_key }}"
+                data-device-status-group-keys="{{ event.device_status_group_keys }}"
+                data-device-status-activity-key="{{ event.activity_key }}">
+                <details>
+                    <summary>
+                        <strong>{{ event.device_label }}</strong>
+                        <span>{{ event.account_email or ("Guest demo" if event.guest_session_id else "Unlinked browser") }}</span>
+                        <span class="{{ 'um-ok' if event.activity_key == 'active' else '' }}">{{ event.activity_label }}</span>
+                        <small>Last report {{ event.timestamp_label }}</small>
+                    </summary>
+                    <div class="admin-support-audit-meta">
+                        {{ event.stale_reason }} - {{ event.route or "Route unavailable" }}
+                    </div>
+                    <div class="admin-device-status-meta">
+                        <span class="admin-device-status-activity admin-device-status-activity-{{ event.activity_key }}">
+                            Status {{ event.activity_label }}
+                        </span>
+                        <span>Last active {{ event.last_active_label }}</span>
+                        {% if event.account_email %}
+                            <span>Account {{ event.account_display_name or event.account_email }}{% if event.account_display_name %} - {{ event.account_email }}{% endif %}</span>
+                            <span>User ID {{ event.user_id }}</span>
+                        {% elif event.guest_session_id %}
+                            <span>Guest Demo {{ event.guest_session_id }}</span>
+                            {% if event.guest_session_expires_at %}
+                                {% if event.guest_session_expired %}
+                                    <span class="admin-device-status-guest-expiry admin-device-status-guest-expired">
+                                        Demo expired{% if event.guest_session_expires_label %} {{ event.guest_session_expires_label }}{% endif %}
+                                    </span>
+                                {% else %}
+                                    <span class="admin-device-status-guest-expiry admin-device-status-guest-active"
+                                          data-guest-expiry-chip>
+                                        <span data-guest-expiry-label>Demo Active</span>
+                                        <strong data-guest-countdown
+                                                data-guest-expires-at="{{ event.guest_session_expires_at }}">
+                                            {{ event.guest_session_remaining_label }}
+                                        </strong>
+                                    </span>
+                                {% endif %}
+                            {% endif %}
+                        {% else %}
+                            <span>Unlinked browser session</span>
+                        {% endif %}
+                        {% if event.matched_identity_from_device %}
+                            <span class="admin-device-status-unlinked-match">Unlinked heartbeat matched by device ID</span>
+                        {% endif %}
+                        <span>Device {{ event.device_id }}</span>
+                        <span>Inactive {{ event.minutes_inactive }}m</span>
+                        <span>Hidden {{ event.minutes_hidden }}m</span>
+                    </div>
+                    <div class="admin-device-status-agent">{{ event.user_agent }}</div>
+                </details>
+            </li>
+        {% endfor %}
+    </ol>
+    <div class="admin-device-status-empty" data-device-status-empty hidden>
+        {% if events %}No device status events match this filter.{% endif %}
+    </div>
+</div>

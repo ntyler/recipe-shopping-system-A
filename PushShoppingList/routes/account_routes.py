@@ -50,7 +50,6 @@ from PushShoppingList.services.user_account_service import delete_account_with_t
 from PushShoppingList.services.user_account_service import disable_two_factor
 from PushShoppingList.services.user_account_service import enable_two_factor
 from PushShoppingList.services.user_account_service import regenerate_two_factor_backup_codes
-from PushShoppingList.services.user_account_service import is_admin_user
 from PushShoppingList.services.user_account_service import request_account_delete
 from PushShoppingList.services.user_account_service import request_password_reset
 from PushShoppingList.services.user_account_service import request_phone_verification
@@ -694,7 +693,14 @@ def user_management():
     if not active_admin(actor):
         return management_response(403, error="Administrator access is required.")
     if request.method == "GET":
-        return management_response(csrf=management.csrf_token(), **management.directory(actor))
+        directory = management.directory(actor)
+        # A form submitted from a page opened before the migration has already
+        # been audited. Return that snapshot once without triggering a second review.
+        previous = session.pop("admin_support_selected_user", None)
+        if previous:
+            directory["previous"] = previous
+        directory["errors"] = session.pop("admin_support_errors", [])
+        return management_response(csrf=management.csrf_token(), **directory)
     if not management.valid_token(request.headers.get("X-CSRF-Token")):
         return management_response(403, error="Refresh User Management before trying again.")
     body = request.get_json(silent=True)
@@ -720,6 +726,7 @@ def user_management():
     notice = result.get("email_notice") or {}
     return management_response(
         provider=result["selected_user"]["provider_label"],
+        **management.review_summary(result["selected_user"]),
         notice_failed=bool(notice.get("configured") and not notice.get("ok")),
         history=management.activity(can_manage_admin_access(actor), target=uid),
     )
@@ -735,7 +742,7 @@ def open_admin_support_record_route():
         return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
 
     if not management.valid_token(request.form.get("csrf_token")):
-        return management_response(403, error="Refresh Admin Support before trying again.")
+        return management_response(403, error="Refresh User Management before trying again.")
     reason = request.form.get("support_reason", "")
     result = open_admin_support_record(
         admin_user,
@@ -761,7 +768,7 @@ def open_admin_support_record_route():
         )
         session.pop("admin_support_selected_user", None)
 
-    return redirect(url_for("main_bp.index", _anchor="adminSupportSection"))
+    return redirect(url_for("main_bp.index", _anchor="settingsUserManagementPanel"))
 
 
 @account_bp.route("/account/admin-access", methods=["POST"])
@@ -778,7 +785,7 @@ def update_admin_access_route():
     action = str(request.form.get("admin_access_action") or "").strip().lower()
     if action not in {"grant", "revoke"}:
         session["admin_support_errors"] = ["Choose whether to grant or revoke admin access."]
-        return redirect(url_for("main_bp.index", _anchor="adminSupportSection"))
+        return redirect(url_for("main_bp.index", _anchor="settingsUserManagementPanel"))
 
     result = update_account_admin_access(
         admin_user,
@@ -802,17 +809,20 @@ def update_admin_access_route():
         for error in session["admin_support_errors"]:
             flash(error, "error")
 
-    return redirect(url_for("main_bp.index", _anchor="adminSupportSection"))
+    return redirect(url_for("main_bp.index", _anchor="settingsUserManagementPanel"))
 
 
 @account_bp.route("/account/admin-support/delete-expired-guest-demos", methods=["POST"])
 def delete_expired_guest_demos_route():
     admin_user = current_public_user()
 
-    if not is_admin_user(admin_user):
+    if not active_admin(admin_user):
         clear_admin_support_session()
         flash("Admin access is required.", "error")
         return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
+
+    if not management.valid_token(request.form.get("csrf_token")):
+        return management_response(403, error="Refresh System Maintenance before trying again.")
 
     result = delete_expired_guest_demo_sessions_for_admin(
         admin_user,

@@ -776,17 +776,20 @@ def test_admin_support_view_is_admin_only_reasoned_and_audited():
     assert 'id="adminSupportSection"' not in account_template
     assert "openSettingsSection('admin-support')" in account_template
     assert 'id="adminSupportContent"' in support_template
-    assert "Admin Access" in support_template
+    directory = (ROOT / "PushShoppingList/templates/sections/user_management.html").read_text(encoding="utf-8")
+    assert "Support Records" in directory and "Device Status" in directory
+    assert "Maintenance Log" in support_template and "System Maintenance" in settings_template
+    assert 'name="target_user_id"' not in support_template
     assert "update_admin_access_route" in route
     assert "update_account_admin_access" in route
     assert 'name="admin_access_action"' not in support_template
     assert "settingsUserManagementPanel" in support_template
     assert 'name="csrf_token"' in support_template
-    assert "Recent Admin Access Changes" in support_template
-    assert 'name="support_reason"' in support_template
+    assert "Activity Log" in directory
+    assert 'name="support_reason"' in directory and 'name="support_reason"' not in support_template
     assert "required" in support_template
     assert "open_admin_support_record_route" in route
-    assert "is_admin_user(admin_user)" in route
+    assert "if not active_admin(admin_user)" in route
     assert "record_support_access" in service
     assert '"actorUid":' in service
     assert '"actorPrivateEmail":' in service
@@ -807,7 +810,7 @@ def test_admin_support_view_is_admin_only_reasoned_and_audited():
     assert "admin_support_history" in account_template
     assert "notice.actorPublicEmail" in account_template
     assert "notice.admin_email" not in account_template
-    assert "entry.actorPrivateEmail" in support_template
+    assert "actorPrivateEmail" not in support_template and "actorPrivateEmail" not in directory
     assert ".user-account-access-notices" in css
     assert ".user-account-notices-divider" in css
     assert ".user-account-access-notices[hidden]" in css

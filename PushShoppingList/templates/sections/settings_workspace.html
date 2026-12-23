@@ -210,10 +210,15 @@
                          data-settings-panel="admin-support" aria-labelledby="adminSupportTitle" hidden>
                     <div class="settings-panel-header">
                         <div>
-                            <h3 id="adminSupportTitle">Admin Support</h3>
-                            <p>Read-only user account checks are logged.</p>
+                            <h3 id="adminSupportTitle">System Maintenance</h3>
+                            <p>Check PDF storage, test image generation, and clean up expired guest sessions.</p>
                         </div>
+                        <button type="button" data-refresh aria-label="Refresh" title="Refresh">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 15-3l2 4M3 14l2 4a8.5 8.5 0 0 0 15-3"/></svg>
+                            <span>Refresh</span>
+                        </button>
                     </div>
+                    <div data-message role="status"></div>
                     <div id="adminSupportContent" class="lazy-section-placeholder"
                          data-lazy-section="admin-support"
                          data-lazy-url="{{ url_for('main_bp.admin_support_section') }}"

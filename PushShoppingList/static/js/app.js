@@ -10109,6 +10109,10 @@ function initDeviceStatusFilters(scope = document) {
             }
         };
 
+        panel.querySelector("[data-reset-devices]")?.addEventListener("click", () => {
+            for (const field of [accountFilter, accountTypeFilter, activityFilter]) field.value = "all";
+            applyFilter();
+        });
         panel.dataset.deviceStatusFilterBound = "1";
         if (accountFilter) {
             accountFilter.addEventListener("change", applyFilter);
@@ -22195,6 +22199,68 @@ function setLocalTitleImageStatus(message, isError = false) {
     status.classList.toggle("error", Boolean(isError));
 }
 
+// The original Settings anchor remains a valid bookmark for System Maintenance.
+function showMaintenanceTool(panel, key) {
+    panel.querySelectorAll("[data-tool]").forEach(section => {
+        section.hidden = section.dataset.tool !== key;
+    });
+    panel.querySelectorAll("[data-open-tool][aria-pressed]").forEach(button => {
+        button.setAttribute("aria-pressed", String(button.dataset.openTool === key));
+    });
+}
+
+let maintenanceRefresh;
+async function refreshMaintenanceSummary(full = false) {
+    const panel = document.getElementById("adminSupportContent");
+    if (!panel?.dataset.lazyLoaded) return;
+    const refresh = document.querySelector("#adminSupportSection [data-refresh]");
+    const status = document.querySelector("#adminSupportSection [data-message]");
+    maintenanceRefresh?.abort();
+    const request = new AbortController();
+    maintenanceRefresh = request;
+    refresh.disabled = true;
+    status.textContent = "Refreshing maintenance activity…";
+    try {
+        const response = await fetch(panel.dataset.lazyUrl, {cache:"no-store", signal:request.signal});
+        const next = response.ok && firstRenderableElementFromHtml(await response.text(), "admin-support");
+        if (maintenanceRefresh !== request) return;
+        if (!next) {
+            if ([204, 401, 403].includes(response.status) || response.redirected) panel.replaceChildren();
+            throw new Error();
+        }
+        const key = panel.querySelector("[data-tool]:not([hidden])")?.dataset.tool || "overview";
+        panel.dataset.token = next.dataset.token;
+        if (full) {
+            panel.replaceChildren(...next.children);
+        } else {
+            // Preserve current scan results, selections, status messages and approval input.
+            for (const selector of [".um-summary", "[data-tool=overview]", "[data-tool=log]"]) {
+                panel.querySelector(selector).replaceWith(next.querySelector(selector));
+            }
+        }
+        showMaintenanceTool(panel, key);
+        status.textContent = "";
+    } catch {
+        if (maintenanceRefresh === request) status.textContent = "Could not refresh maintenance activity. Check your access and retry.";
+    } finally {
+        if (maintenanceRefresh === request) refresh.disabled = false;
+    }
+}
+
+document.getElementById("adminSupportSection")?.addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.openTool) {
+        const panel = button.closest("#adminSupportContent");
+        showMaintenanceTool(panel, button.dataset.openTool);
+        if (button.closest(".um-overview")) panel.querySelector(".um-tabs [aria-pressed=true]").focus();
+    } else if (button.hasAttribute("data-refresh")) {
+        const panel = document.getElementById("adminSupportContent");
+        if (panel?.dataset.lazyLoaded) refreshMaintenanceSummary(true);
+        else openSettingsSection("admin-support");
+    }
+});
+
 async function testLocalTitleImageGeneration(button) {
     const originalText = button ? button.textContent : "";
 
@@ -22210,6 +22276,7 @@ async function testLocalTitleImageGeneration(button) {
             headers: {
                 "Content-Type": "application/json",
                 "X-Requested-With": "fetch",
+                "X-CSRF-Token": button.closest("#adminSupportContent").dataset.token,
             },
             body: JSON.stringify({
                 prompt: "A realistic cookbook photo of tomato soup with basil, natural window light, no text.",
@@ -22233,6 +22300,7 @@ async function testLocalTitleImageGeneration(button) {
         console.warn("Unable to test local title image generation.", err);
         setLocalTitleImageStatus(err.message || "Local image generation failed.", true);
     } finally {
+        refreshMaintenanceSummary();
         if (button && button.isConnected) {
             button.disabled = false;
             button.textContent = originalText || "Test Local Image Generation";
@@ -22429,6 +22497,9 @@ function renderCloudflareOrphanPdfs(data) {
             pdf.reason || "No matching PDF reference was found in app records.",
             "pdf-orphan-reason"
         );
+        for (const cell of row.cells) {
+            cell.dataset.label = headRow.cells[cell.cellIndex].textContent;
+        }
         body.appendChild(row);
     });
     table.appendChild(body);
@@ -22450,6 +22521,7 @@ async function checkCloudflareOrphanPdfs(button) {
             method: "GET",
             headers: {
                 "X-Requested-With": "fetch",
+                "X-CSRF-Token": button.closest("#adminSupportContent").dataset.token,
             },
         });
         const data = await response.json();
@@ -22467,6 +22539,7 @@ async function checkCloudflareOrphanPdfs(button) {
         console.warn("Unable to check Cloudflare unlinked PDFs.", err);
         setCloudflareOrphanPdfStatus(err.message || "Unable to check Cloudflare PDFs.", true);
     } finally {
+        refreshMaintenanceSummary();
         if (button && button.isConnected) {
             button.disabled = false;
             button.textContent = originalText || "Check Unlinked PDFs";
@@ -22503,6 +22576,7 @@ async function deleteSelectedCloudflareUnlinkedPdfs(button) {
             headers: {
                 "Content-Type": "application/json",
                 "X-Requested-With": "fetch",
+                "X-CSRF-Token": button.closest("#adminSupportContent").dataset.token,
             },
             body: JSON.stringify({
                 object_keys: keys,
@@ -22534,6 +22608,7 @@ async function deleteSelectedCloudflareUnlinkedPdfs(button) {
         console.warn("Unable to delete selected Cloudflare unlinked PDFs.", err);
         setCloudflareOrphanPdfStatus(err.message || "Unable to delete selected unlinked PDFs.", true);
     } finally {
+        refreshMaintenanceSummary();
         if (button && button.isConnected) {
             button.textContent = originalText || "Delete Selected Unlinked PDFs";
         }
@@ -22557,6 +22632,7 @@ async function checkAndDeleteAllCloudflareUnlinkedPdfs(button) {
             method: "GET",
             headers: {
                 "X-Requested-With": "fetch",
+                "X-CSRF-Token": button.closest("#adminSupportContent").dataset.token,
             },
         });
         const scanData = await scanResponse.json();
@@ -22590,6 +22666,7 @@ async function checkAndDeleteAllCloudflareUnlinkedPdfs(button) {
             headers: {
                 "Content-Type": "application/json",
                 "X-Requested-With": "fetch",
+                "X-CSRF-Token": button.closest("#adminSupportContent").dataset.token,
             },
             body: JSON.stringify({
                 object_keys: keys,
@@ -22621,6 +22698,7 @@ async function checkAndDeleteAllCloudflareUnlinkedPdfs(button) {
         console.warn("Unable to check and delete all Cloudflare unlinked PDFs.", err);
         setCloudflareOrphanPdfStatus(err.message || "Unable to delete all unlinked PDFs.", true);
     } finally {
+        refreshMaintenanceSummary();
         if (button && button.isConnected) {
             button.disabled = false;
             button.textContent = originalText || "Check and Delete All Unlinked PDFs";

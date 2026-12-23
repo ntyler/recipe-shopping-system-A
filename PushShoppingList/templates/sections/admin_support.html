@@ -1,19 +1,51 @@
-{% set admin_support = admin_support_dashboard|default({}) %}
-{% if admin_support.is_admin %}
-<div id="adminSupportContent" class="admin-support-card">
-    {% if admin_support.errors %}
-        <div class="admin-support-messages" aria-live="polite">
-            {% for error in admin_support.errors %}
-                <div class="admin-support-message error">{{ error }}</div>
-            {% endfor %}
-        </div>
-    {% endif %}
-
-    <div class="admin-support-audit pdf-orphan-admin" data-cloudflare-orphan-pdf-admin>
+{% from "includes/app_shell_macros.html" import svg_icon %}
+<div id="adminSupportContent" data-token="{{ csrf_token }}">
+    {% for error in errors %}<p role="alert" class="um-danger">{{ error }}</p>{% endfor %}
+    {% set pdf = latest.get("pdf") %}
+    {% set images = latest.get("images") %}
+    {% set tools = [
+        ("pdf", "PDF Maintenance", "Unlinked PDFs", "clipboard-checklist",
+         pdf.unlinked if pdf and pdf.ok and pdf.unlinked is not none else ("Scan failed" if pdf else "Not checked")),
+        ("images", "Image Generation", "Last image test", "image",
+         ("Passed" if images.ok else "Failed") if images else "Not tested"),
+        ("guests", "Guest Sessions", "Eligible for cleanup", "users", expired_guest_demo_count),
+        ("log", "Maintenance Log", "Recorded actions", "clock", history|length)
+    ] %}
+    <div class="um-summary">
+        {% for key, title, label, icon, value in tools %}
+        <button type="button" data-open-tool="{{ key }}" aria-pressed="false">
+            {{ svg_icon(icon) }}<span>{{ label }}</span><strong>{{ value }}</strong>
+        </button>
+        {% endfor %}
+    </div>
+    <div class="um-tabs" role="group" aria-label="Maintenance views">
+        <button type="button" data-open-tool="overview" aria-pressed="true">Overview</button>
+        {% for key, title, label, icon, value in tools %}
+        <button type="button" data-open-tool="{{ key }}" aria-pressed="false">{{ title }}</button>
+        {% endfor %}
+    </div>
+    <div data-tool="overview" class="um-overview">
+        {% for key, title, label, icon, value in tools[:3] %}
+        <button type="button" data-open-tool="{{ key }}">
+            {{ svg_icon(icon) }}
+            <span>{{ title }}<small>{{ {
+                "pdf": "Find Cloudflare PDFs that no longer link to a recipe.",
+                "images": "Check whether ComfyUI can generate a recipe image.",
+                "guests": "Review active and expired demos before cleanup."
+            }[key] }}</small></span>
+            <small>{{ latest[key].when if key in latest else "No activity yet" }}</small>
+            {{ svg_icon("chevron-right") }}
+        </button>
+        {% endfor %}
+        <p>For account reviews and device status, open
+            <button type="button" class="um-link" onclick="return openSettingsSection('user-management', {targetId:'settingsUserManagementPanel'})">User Management</button>.
+        </p>
+    </div>
+    <div class="admin-support-audit pdf-orphan-admin" data-tool="pdf" hidden data-cloudflare-orphan-pdf-admin>
         <div class="pdf-orphan-admin-main">
             <h3>PDF Maintenance</h3>
             <div class="pdf-share-meta" data-cloudflare-orphan-pdf-summary>
-                <span>Unlinked PDFs found: not checked</span>
+                <span>Run a scan to review unlinked Cloudflare PDFs.</span>
             </div>
         </div>
         <div class="pdf-orphan-actions">
@@ -42,11 +74,11 @@
         <div class="pdf-orphan-list" data-cloudflare-orphan-pdf-list hidden></div>
     </div>
 
-    <div class="admin-support-audit local-title-image-admin" data-local-title-image-admin>
+    <div class="admin-support-audit local-title-image-admin" data-tool="images" hidden data-local-title-image-admin>
         <div class="pdf-orphan-admin-main">
-            <h3>Local Title Images</h3>
+            <h3>Local title images</h3>
             <div class="pdf-share-meta">
-                <span>ComfyUI local generation check</span>
+                <span>Generate a sample image with ComfyUI to check the local service.</span>
             </div>
         </div>
         <div class="pdf-orphan-actions">
@@ -59,272 +91,43 @@
         <div class="pdf-share-status" data-local-title-image-status aria-live="polite"></div>
     </div>
 
-    {% set selected_user = admin_support.selected_user %}
-    <div class="admin-support-audit">
-        <div class="admin-support-audit-header">
-            <div>
-                <h3>Admin Access</h3>
-                <p>Review user accounts and administrator access in Settings.</p>
-            </div>
-            <button type="button" class="admin-support-submit-btn"
-                    onclick="return openSettingsSection('user-management', {targetId:'settingsUserManagementPanel'})">
-                User Management
+    <div data-tool="guests" hidden>
+        <h4>Guest sessions</h4>
+        <p>{{ active_guests }} active · {{ expired_guests }} expired · {{ expired_guest_demo_count }} eligible for cleanup</p>
+        <p>Cleanup permanently removes eligible expired or orphaned guest data. Active demos and registered accounts are excluded.</p>
+        <form class="admin-device-status-cleanup-form"
+              method="POST"
+              action="{{ url_for('account_bp.delete_expired_guest_demos_route') }}"
+              onsubmit="return confirm('Delete {{ expired_guest_demo_count }} expired guest demo session{% if expired_guest_demo_count != 1 %}s{% endif %}? This cannot be undone.');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <label class="admin-device-status-cleanup-approval">
+                <span>Type {{ approval_phrase }}</span>
+                <input type="text"
+                       name="approval"
+                       required
+                       autocomplete="off"
+                       spellcheck="false"
+                       {% if expired_guest_demo_count < 1 %}disabled{% endif %}>
+            </label>
+            <button type="submit"
+                    class="pdf-share-action-btn danger admin-device-status-cleanup-btn"
+                    {% if expired_guest_demo_count < 1 %}disabled{% endif %}>
+                Delete Expired Guest Demos ({{ expired_guest_demo_count }})
             </button>
-        </div>
+        </form>
     </div>
-
-    <form class="admin-support-form"
-          method="POST"
-          action="{{ url_for('account_bp.open_admin_support_record_route') }}">
-        <input type="hidden" name="csrf_token" value="{{ admin_support.csrf_token }}">
-        <label>
-            <span>Account ({{ admin_support.users|length }})</span>
-            <select name="target_user_id" required>
-                <option value="">Choose account</option>
-                {% for user in admin_support.users %}
-                    <option value="{{ user.user_id }}"
-                            {% if selected_user and selected_user.user_id == user.user_id %}selected{% endif %}>
-                        {{ user.display_name or user.email }} - {{ user.email }}
-                    </option>
-                {% endfor %}
-            </select>
-        </label>
-        <label class="admin-support-reason-field">
-            <span>Reason</span>
-            <input type="text"
-                   name="support_reason"
-                   value="{{ admin_support.reason }}"
-                   maxlength="300"
-                   required>
-        </label>
-        <button type="submit" class="admin-support-submit-btn">Open Support Record</button>
-    </form>
-
-    {% if selected_user %}
-        <div class="admin-support-selected">
-            <div class="admin-support-selected-header">
-                <div>
-                    <h3>{{ selected_user.display_name or selected_user.email }}</h3>
-                    <span>{{ selected_user.email }}</span>
-                </div>
-                <span class="admin-support-role">{{ selected_user.role }}</span>
-            </div>
-
-            <dl class="admin-support-detail-grid">
-                <div>
-                    <dt>Admin Access</dt>
-                    <dd>{{ selected_user.admin_access_label }}</dd>
-                </div>
-                <div>
-                    <dt>Username</dt>
-                    <dd>{{ selected_user.username or "Not set" }}</dd>
-                </div>
-                <div>
-                    <dt>Provider</dt>
-                    <dd>{{ selected_user.provider_label or selected_user.auth_provider }}</dd>
-                </div>
-                <div>
-                    <dt>Status</dt>
-                    <dd>{{ selected_user.account_status }}</dd>
-                </div>
-                <div>
-                    <dt>Email Verified</dt>
-                    <dd>{{ "Yes" if selected_user.email_verified else "No" }}</dd>
-                </div>
-                <div>
-                    <dt>Phone Verified</dt>
-                    <dd>{{ "Yes" if selected_user.phone_verified else "No" }}</dd>
-                </div>
-                <div>
-                    <dt>Two-Factor</dt>
-                    <dd>{{ "Enabled" if selected_user.two_factor_enabled else "Disabled" }}</dd>
-                </div>
-                <div>
-                    <dt>Backup Codes</dt>
-                    <dd>{{ selected_user.two_factor_backup_codes_remaining }}</dd>
-                </div>
-                <div>
-                    <dt>Notifications</dt>
-                    <dd>{{ "Enabled" if selected_user.notifications_enabled else "Disabled" }}</dd>
-                </div>
-                <div>
-                    <dt>Created</dt>
-                    <dd>{{ selected_user.created_at_label or "Unknown" }}</dd>
-                </div>
-                <div>
-                    <dt>Last Sign-In</dt>
-                    <dd>{{ selected_user.last_sign_in_at_label or "Unknown" }}</dd>
-                </div>
-                <div>
-                    <dt>Workspace</dt>
-                    <dd>{{ "Found" if selected_user.workspace.workspace_exists else "Not found" }}</dd>
-                </div>
-                <div>
-                    <dt>Recipe Files</dt>
-                    <dd>{{ selected_user.workspace.saved_recipe_files }}</dd>
-                </div>
-                <div>
-                    <dt>Uploaded Files</dt>
-                    <dd>{{ selected_user.workspace.uploaded_files }}</dd>
-                </div>
-            </dl>
-        </div>
-    {% endif %}
-
-    {% if admin_support.recent_admin_access %}
-        <div class="admin-support-audit admin-access-audit">
-            <div class="admin-support-audit-header">
-                <h3>Recent Admin Access Changes</h3>
-            </div>
-            <ol class="admin-support-audit-list">
-                {% for entry in admin_support.recent_admin_access %}
-                    <li>
-                        <div class="admin-support-audit-top">
-                            <strong>{{ entry.target_email }}</strong>
-                            <span>{{ entry.timestamp_label }}</span>
-                        </div>
-                        <div class="admin-support-audit-meta">
-                            {{ entry.admin_access_action }} by {{ entry.actorPrivateEmail or entry.admin_email }}
-                        </div>
-                    </li>
-                {% endfor %}
-            </ol>
-        </div>
-    {% endif %}
-
-    {% if admin_support.recent_audit %}
-        <div class="admin-support-audit">
-            <div class="admin-support-audit-header">
-                <h3>Recent Support Access</h3>
-            </div>
-            <ol class="admin-support-audit-list">
-                {% for entry in admin_support.recent_audit %}
-                    <li>
-                        <div class="admin-support-audit-top">
-                            <strong>{{ entry.target_email }}</strong>
-                            <span>{{ entry.timestamp_label }}</span>
-                        </div>
-                        <div class="admin-support-audit-meta">
-                            {{ entry.actorPrivateEmail or entry.admin_email }} - {{ entry.reason }}
-                        </div>
-                    </li>
-                {% endfor %}
-            </ol>
-        </div>
-    {% endif %}
-
-    {% if admin_support.device_status_events %}
-        {% set expired_guest_demo_count = admin_support.expired_guest_demo_count|default(0)|int %}
-        <div class="admin-support-audit admin-device-status">
-            <div class="admin-support-audit-header admin-device-status-header">
-                <h3>Device Status</h3>
-                <form class="admin-device-status-cleanup-form"
-                      method="POST"
-                      action="{{ url_for('account_bp.delete_expired_guest_demos_route') }}"
-                      onsubmit="return confirm('Delete {{ expired_guest_demo_count }} expired guest demo session{% if expired_guest_demo_count != 1 %}s{% endif %}? This cannot be undone.');">
-                    <label class="admin-device-status-cleanup-approval">
-                        <span>Type {{ admin_support.guest_purge_approval_phrase }}</span>
-                        <input type="text"
-                               name="approval"
-                               required
-                               autocomplete="off"
-                               spellcheck="false"
-                               {% if expired_guest_demo_count < 1 %}disabled{% endif %}>
-                    </label>
-                    <button type="submit"
-                            class="pdf-share-action-btn danger admin-device-status-cleanup-btn"
-                            {% if expired_guest_demo_count < 1 %}disabled{% endif %}>
-                        Delete Expired Guest Demos ({{ expired_guest_demo_count }})
-                    </button>
-                </form>
-            </div>
-            <div class="admin-device-status-filter">
-                <label class="admin-device-status-filter-field admin-device-status-account-field">
-                    <span>Account / Device</span>
-                    <select data-device-status-filter>
-                        <option value="all">All devices</option>
-                        {% for option in admin_support.device_status_filter_options|default([]) %}
-                            <option value="{{ option.key }}">{{ option.label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-                <label class="admin-device-status-filter-field admin-device-status-type-field">
-                    <span>Account Type</span>
-                    <select data-device-status-account-type-filter>
-                        <option value="all">All accounts</option>
-                        {% for option in admin_support.device_status_account_type_filter_options|default([]) %}
-                            <option value="{{ option.key }}">{{ option.label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-                <label class="admin-device-status-filter-field admin-device-status-activity-field">
-                    <span>Status</span>
-                    <select data-device-status-activity-filter>
-                        <option value="all">All statuses</option>
-                        <option value="active">Recently active</option>
-                        <option value="inactive">Inactive</option>
-                    </select>
-                </label>
-                <span data-device-status-filter-count>{{ admin_support.device_status_events|length }} shown</span>
-            </div>
-            <ol class="admin-support-audit-list admin-device-status-list" data-device-status-list>
-                {% for event in admin_support.device_status_events %}
-                    <li data-device-status-row
-                        data-device-status-filter-key="{{ event.device_filter_key }}"
-                        data-device-status-group-key="{{ event.device_status_group_key }}"
-                        data-device-status-group-keys="{{ event.device_status_group_keys }}"
-                        data-device-status-activity-key="{{ event.activity_key }}">
-                        <div class="admin-support-audit-top">
-                            <strong>{{ event.device_label }}</strong>
-                            <span>Last report {{ event.timestamp_label }}</span>
-                        </div>
-                        <div class="admin-support-audit-meta">
-                            {{ event.stale_reason }} - {{ event.route or "Route unavailable" }}
-                        </div>
-                        <div class="admin-device-status-meta">
-                            <span class="admin-device-status-activity admin-device-status-activity-{{ event.activity_key }}">
-                                Status {{ event.activity_label }}
-                            </span>
-                            <span>Last active {{ event.last_active_label }}</span>
-                            {% if event.account_email %}
-                                <span>Account {{ event.account_display_name or event.account_email }}{% if event.account_display_name %} - {{ event.account_email }}{% endif %}</span>
-                                <span>User ID {{ event.user_id }}</span>
-                            {% elif event.guest_session_id %}
-                                <span>Guest Demo {{ event.guest_session_id }}</span>
-                                {% if event.guest_session_expires_at %}
-                                    {% if event.guest_session_expired %}
-                                        <span class="admin-device-status-guest-expiry admin-device-status-guest-expired">
-                                            Demo expired{% if event.guest_session_expires_label %} {{ event.guest_session_expires_label }}{% endif %}
-                                        </span>
-                                    {% else %}
-                                        <span class="admin-device-status-guest-expiry admin-device-status-guest-active"
-                                              data-guest-expiry-chip>
-                                            <span data-guest-expiry-label>Demo Active</span>
-                                            <strong data-guest-countdown
-                                                    data-guest-expires-at="{{ event.guest_session_expires_at }}">
-                                                {{ event.guest_session_remaining_label }}
-                                            </strong>
-                                        </span>
-                                    {% endif %}
-                                {% endif %}
-                            {% else %}
-                                <span>Unlinked browser session</span>
-                            {% endif %}
-                            {% if event.matched_identity_from_device %}
-                                <span class="admin-device-status-unlinked-match">Unlinked heartbeat matched by device ID</span>
-                            {% endif %}
-                            <span>Device {{ event.device_id }}</span>
-                            <span>Inactive {{ event.minutes_inactive }}m</span>
-                            <span>Hidden {{ event.minutes_hidden }}m</span>
-                        </div>
-                        <div class="admin-device-status-agent">{{ event.user_agent }}</div>
-                    </li>
-                {% endfor %}
-            </ol>
-            <div class="admin-device-status-empty" data-device-status-empty hidden>
-                No device status events match this filter.
-            </div>
-        </div>
-    {% endif %}
+    <div data-tool="log" class="um-events" hidden>
+        {% for event in history %}
+        <details>
+            <summary>
+                <strong>{{ event.label }}</strong>
+                <span class="{{ 'um-danger' if event.ok == false else 'um-ok' }}">
+                    {{ "Recorded" if event.ok is none else ("Succeeded" if event.ok else "Failed") }}
+                </span>
+                <small>{{ event.when }}</small>
+            </summary>
+            <p>{{ event.actor or "Unknown administrator" }}{% if event.counts %} · {{ event.counts|join(" · ") }}{% endif %}</p>
+        </details>
+        {% else %}<p>No maintenance activity recorded yet.</p>{% endfor %}
+    </div>
 </div>
-{% endif %}

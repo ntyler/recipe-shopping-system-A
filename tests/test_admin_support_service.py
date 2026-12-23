@@ -451,9 +451,13 @@ def test_admin_cleanup_route_forwards_explicit_batch_approval(monkeypatch, tmp_p
     with app.test_client() as client:
         with client.session_transaction() as session:
             session["user_id"] = "admin"
+            session["admin_csrf"] = "test-token"
+        assert client.post("/account/admin-support/delete-expired-guest-demos",
+                           data={"approval": "PURGE ALL EXPIRED GUEST DATA"}).status_code == 403
+        assert not captured
         response = client.post(
             "/account/admin-support/delete-expired-guest-demos",
-            data={"approval": "PURGE ALL EXPIRED GUEST DATA"},
+            data={"approval": "PURGE ALL EXPIRED GUEST DATA", "csrf_token": "test-token"},
         )
 
     assert response.status_code == 302
@@ -551,7 +555,8 @@ def test_admin_support_route_renders_device_status_filter(monkeypatch, tmp_path)
         with client.session_transaction() as session:
             session["user_id"] = "admin"
 
-        page = client.get("/sections/admin-support")
+        maintenance = client.get("/sections/admin-support").get_data(as_text=True)
+        page = client.get("/sections/user-devices")
         html = page.data.decode("utf-8")
 
     assert 'data-device-status-filter' in html
@@ -560,11 +565,13 @@ def test_admin_support_route_renders_device_status_filter(monkeypatch, tmp_path)
     assert '<option value="all">All accounts</option>' in html
     assert '<option value="active">Recently active</option>' in html
     assert '<option value="inactive">Inactive</option>' in html
-    assert 'action="/account/admin-support/delete-expired-guest-demos"' in html
-    assert "Delete Expired Guest Demos (1)" in html
-    assert "Delete 1 expired guest demo session? This cannot be undone." in html
-    assert "Type PURGE ALL EXPIRED GUEST DATA" in html
-    assert 'name="approval"' in html
+    assert 'data-device-status-filter' not in maintenance
+    assert 'Delete Expired Guest Demos' not in html
+    assert 'action="/account/admin-support/delete-expired-guest-demos"' in maintenance
+    assert "Delete Expired Guest Demos (1)" in maintenance
+    assert "Delete 1 expired guest demo session? This cannot be undone." in maintenance
+    assert "Type PURGE ALL EXPIRED GUEST DATA" in maintenance
+    assert 'name="approval"' in maintenance
     assert 'value="group:guest-demo"' in html
     assert "Guest Demo accounts (2)" in html
     assert 'value="group:guest-demo-active"' in html
@@ -647,7 +654,7 @@ def test_admin_support_route_labels_guest_demo_expiration(monkeypatch, tmp_path)
         with client.session_transaction() as session:
             session["user_id"] = "admin"
 
-        page = client.get("/sections/admin-support")
+        page = client.get("/sections/user-devices")
         html = page.data.decode("utf-8")
 
     assert page.status_code == 200
@@ -829,7 +836,7 @@ def test_admin_support_route_labels_unlinked_same_device_heartbeat(monkeypatch, 
         with client.session_transaction() as session:
             session["user_id"] = "admin"
 
-        page = client.get("/sections/admin-support")
+        page = client.get("/sections/user-devices")
         html = page.data.decode("utf-8")
 
     assert page.status_code == 200
@@ -1019,7 +1026,7 @@ def test_admin_support_route_stores_only_sanitized_record(monkeypatch, tmp_path)
         )
 
         assert response.status_code == 302
-        assert response.headers["Location"].endswith("/#adminSupportSection")
+        assert response.headers["Location"].endswith("/#settingsUserManagementPanel")
 
         with client.session_transaction() as session:
             selected = session["admin_support_selected_user"]
@@ -1052,7 +1059,7 @@ def test_admin_access_route_updates_account_and_keeps_selected_user(monkeypatch,
         )
 
         assert response.status_code == 302
-        assert response.headers["Location"].endswith("/#adminSupportSection")
+        assert response.headers["Location"].endswith("/#settingsUserManagementPanel")
 
         with client.session_transaction() as session:
             selected = session["admin_support_selected_user"]
@@ -1131,11 +1138,11 @@ def test_admin_support_internal_audit_can_show_private_actor_email(monkeypatch, 
         )
         assert response.status_code == 302
 
-        page = client.get("/sections/admin-support")
-        html = page.data.decode("utf-8")
+        event = client.get("/account/user-management").json["events"][0]
 
-    assert "Recent Support Access" in html
-    assert "admin@example.com - checking verification state" in html
+    assert event["action"] == "Account reviewed"
+    assert event["actor"] == "admin@example.com"
+    assert event["reason"] == "checking verification state"
 
 
 def test_admin_support_route_reports_configured_email_failure(monkeypatch, tmp_path):
@@ -1248,4 +1255,5 @@ def test_admin_support_access_email_explains_visible_and_hidden_data(monkeypatch
     assert "admin@example.com" not in body
     assert "Reason: checking verification state" in body
     assert "account status, sign-in metadata, security settings, and workspace counts" in body
+    assert "membership, monthly usage totals, recent device activity" in body
     assert "passwords, two-factor secrets, backup code values, home address, store passwords" in body

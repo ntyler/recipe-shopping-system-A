@@ -300,14 +300,29 @@ def _mark_guest_registry_covered(db_path):
             guest_migration.REGISTRY_WORKSPACE_EXTERNAL_ID,
             connection=connection,
         )
+        # The registry marker must identify both migrated sessions and match
+        # the per-workspace source coverage checked by database_coverage_status.
+        rows = connection.execute("SELECT id, workspace_id FROM guest_sessions").fetchall()
+        summary = {
+            "record_count": len(rows),
+            "schema_version": guest_migration.MIGRATION_SCHEMA_VERSION,
+            "identity_refs": [guest_migration._identity_ref(row["id"]) for row in rows],
+        }
         application_data.record_application_migration_run(
             guest_migration.SOURCE_KIND,
             "succeeded",
             run_id=run_id,
             source_sha256=source_sha256,
-            summary={"record_count": 2},
+            summary=summary,
             connection=connection,
         )
+        for row in rows:
+            digest = hashlib.sha256(row["id"].encode()).hexdigest()
+            connection.execute("UPDATE guest_sessions SET source_sha256 = ? WHERE id = ?", (digest, row["id"]))
+            application_data.upsert_source_coverage(
+                row["workspace_id"], guest_migration.MIGRATION_DOMAIN, guest_migration.SOURCE_KIND,
+                digest, migration_run_id=run_id, status="covered", connection=connection,
+            )
         application_data.upsert_source_coverage(
             guest_migration.REGISTRY_WORKSPACE_ID,
             guest_migration.MIGRATION_DOMAIN,
@@ -315,7 +330,7 @@ def _mark_guest_registry_covered(db_path):
             source_sha256,
             migration_run_id=run_id,
             status="covered",
-            summary={"record_count": 2},
+            summary=summary,
             connection=connection,
         )
 

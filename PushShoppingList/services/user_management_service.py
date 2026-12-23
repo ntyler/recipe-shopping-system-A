@@ -9,6 +9,9 @@ from PushShoppingList.services import admin_support_service as support
 from PushShoppingList.services import feedback_service as feedback
 from PushShoppingList.services import email_verification_service as verification
 from PushShoppingList.services import user_account_service as accounts
+from PushShoppingList.services import openai_usage_service as usage
+from PushShoppingList.services import subscription_service as subscriptions
+from PushShoppingList.services import device_status_service as devices
 
 
 def csrf_token():
@@ -56,6 +59,39 @@ def activity(owner, target=None):
             "after": entry.get("current_access", []) if owner else [],
         })
     return sorted(events, key=lambda event: event["at"], reverse=True)
+
+
+def review_summary(selected):
+    """Only called after a successful, audited review. Never open the actor's workspace."""
+    uid = selected["user_id"]
+    summary = {
+        "account": selected,
+        "membership": subscriptions.membership_for_user(accounts.find_user_by_id(uid)),
+        "usage": None, "devices": None,
+    }
+    try:
+        # The normal dashboard creates a workspace on first access. Support must be read-only.
+        path = support.USER_DATA_DIR / support.safe_user_id(uid) / "openai_usage.json"
+        records = usage.load_openai_usage_payload(path, user_id=uid)["records"]
+        month = usage.current_month_key()
+        recent = [item for item in records if item.get("month") == month]
+        counts = usage.openai_activity_counts(recent)
+        summary["usage"] = {
+            "month": month, "imports": counts["recipe_imports"], "scans": counts["pantry_scans"],
+            "requests": sum(item.get("recordType") != usage.APP_ACTIVITY_RECORD_TYPE for item in recent),
+        }
+    except (OSError, RuntimeError, ValueError, TypeError):
+        pass  # An unavailable ledger is different from zero activity.
+    try:
+        summary["devices"] = [
+            {key: event.get(key) for key in ("device_label", "activity_label", "last_active_at",
+                                             "timestamp", "matched_identity_from_device")}
+            for event in devices.device_status_summary(limit=devices.DEVICE_STATUS_MAX_EVENTS)
+            if event.get("user_id") == uid and not event.get("guest_session_id")
+        ]
+    except (OSError, RuntimeError, ValueError, TypeError):
+        pass
+    return summary
 
 
 def directory(actor):

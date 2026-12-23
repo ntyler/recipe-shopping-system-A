@@ -441,7 +441,7 @@ def test_header_profile_control_renders_accessible_grouped_dropdown_and_interact
         "What&rsquo;s New",
         "ADMINISTRATION",
         "AI Model Management",
-        "Admin Support",
+        "System Maintenance",
         "Sign Out",
     )
     for label in expected_labels:

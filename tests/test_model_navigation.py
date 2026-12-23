@@ -16,6 +16,8 @@ from test_recipe_save_backend import RECIPE_SAVE_TEST_USER_ID, configure_recipe_
 @pytest.fixture
 def nav_app(monkeypatch, tmp_path):
     configure_guest_demo_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr("PushShoppingList.services.admin_support_service.ADMIN_SUPPORT_AUDIT_FILE", tmp_path / "audit.json")
+    monkeypatch.setattr("PushShoppingList.services.feedback_service.FEEDBACK_FILE", tmp_path / "feedback.json")
     configure_recipe_save_storage(monkeypatch, tmp_path)
     configure_model_files(monkeypatch, tmp_path, [
         "gpt-5.5", "gpt-5.4-mini", "gpt-4o-mini", "gpt-image-2.6-flare", "gpt-image-2.5-flare",
@@ -69,6 +71,7 @@ def test_model_access(nav_app, monkeypatch, identity):
     assert ("data-model-health" in html) == admin
     if not admin:
         assert client.get("/sections/admin-support").status_code == (401 if identity == "anonymous" else 204)
+        assert client.get("/sections/user-devices", headers={"Accept":"application/json"}).status_code == (401 if identity == "anonymous" else 403)
         assert "OPENAI_STEP_IMAGE_MODEL" not in html
         denied = client.post("/admin/chatgpt-models", data={"action": "check_health"})
         assert denied.status_code in {302, 401, 403}
@@ -88,6 +91,10 @@ def test_model_navigation(nav_app, monkeypatch):
         "device_filter_key": "fixture", "activity_key": "active", "activity_label": "Recently active",
         "timestamp_label": "Today", "last_active_label": "Today", "minutes_inactive": 0, "minutes_hidden": 0,
     }])
+    monkeypatch.setattr("PushShoppingList.routes.pdf_routes.scan_unlinked_cloudflare_pdfs", lambda: {
+        "ok": True, "unlinked_pdf_count": 1, "total_cloudflare_pdfs": 4,
+        "unlinked_pdfs": [{"filename": "fixture.pdf", "object_key": "recipe-pdfs/fixture.pdf"}],
+    })
     scenario = Path(__file__).with_name("browser") / "model_navigation.cjs"
     report = run_browser(nav_app, scenario.read_text(encoding="utf-8"), {"screens": os.getenv("MODEL_QA")})
     assert report["errors"] == []

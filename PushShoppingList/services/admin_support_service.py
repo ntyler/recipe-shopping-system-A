@@ -396,6 +396,7 @@ def record_expired_guest_demo_cleanup(admin_user, cleanup_result):
         "target_email": "",
         "targetUserEmail": "",
         "deleted_count": deleted_count,
+        "ok": bool(cleanup_result.get("ok")),
         "guest_session_ids": guest_session_ids,
         "reason": f"Deleted {deleted_count} expired guest demo session{'s' if deleted_count != 1 else ''}.",
     }
@@ -645,22 +646,45 @@ def expired_guest_purge_candidate_count_for_admin():
     return legacy_count
 
 
-def admin_support_dashboard_for_user(admin_user, selected_user=None, errors=None, reason=""):
-    is_admin = active_admin(admin_user)
-    can_manage_access = is_admin and can_manage_admin_access(admin_user)
-    return {
-        "is_admin": is_admin,
-        "can_manage_admin_access": can_manage_access,
-        "users": support_users() if is_admin else [],
-        "selected_user": selected_user if is_admin and isinstance(selected_user, dict) else None,
-        "errors": errors if is_admin and isinstance(errors, list) else [],
-        "reason": normalize_reason(reason) if is_admin else "",
-        "recent_audit": recent_support_audit_entries() if is_admin else [],
-        "recent_admin_access": recent_admin_access_audit_entries() if can_manage_access else [],
-        "expired_guest_demo_count": (
-            expired_guest_purge_candidate_count_for_admin() if is_admin else 0
-        ),
-        "guest_purge_approval_phrase": (
-            guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE if is_admin else ""
-        ),
-    }
+MAINTENANCE_ACTIONS = {
+    "scan_unlinked_pdfs": ("pdf", "Unlinked PDF scan"),
+    "delete_unlinked_pdfs": ("pdf", "Unlinked PDF deletion"),
+    "test_local_image": ("images", "Local image test"),
+    GUEST_DEMO_CLEANUP_AUDIT_ACTION: ("guests", "Guest cleanup"),
+}
+
+
+def record_maintenance(actor, action, result):
+    """Store counts and outcomes only. Never retain prompts, filenames, URLs or provider errors."""
+    if action not in MAINTENANCE_ACTIONS or not active_admin(actor):
+        raise PermissionError()
+    append_audit_entry({
+        "audit_id": uuid.uuid4().hex, "timestamp": now_iso(), "action": action,
+        "admin_user_id": actor["user_id"], "admin_email": actor.get("email", ""),
+        "ok": bool(result.get("ok")),
+        **{key: int(result[key]) for key in ("unlinked_pdf_count", "deleted_count", "failed_count", "skipped_count")
+           if result.get(key) is not None},
+    })
+
+
+def maintenance_history(actor):
+    if not active_admin(actor):
+        raise PermissionError()
+    owner = can_manage_admin_access(actor)
+    events = []
+    for entry in reversed(load_audit_entries(strict=True)):
+        action = entry.get("action")
+        if action not in MAINTENANCE_ACTIONS:
+            continue
+        group, label = MAINTENANCE_ACTIONS[action]
+        info = audit_entry_for_render(entry)
+        events.append({
+            "group": group, "label": label, "when": info["timestamp_label"],
+            "actor": info["admin_email"] if owner else info["admin_public_email"],
+            "ok": entry.get("ok"),
+            "unlinked": entry.get("unlinked_pdf_count"),
+            "counts": [f"{entry[key]} {title}" for key, title in (
+                ("unlinked_pdf_count", "unlinked"), ("deleted_count", "deleted"),
+                ("failed_count", "failed"), ("skipped_count", "skipped")) if key in entry],
+        })
+    return events

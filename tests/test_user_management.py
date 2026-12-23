@@ -21,6 +21,11 @@ def directory(rules_app, tmp_path, monkeypatch):
     monkeypatch.setattr(feedback, "queue_support_notification", lambda *args: None)
     monkeypatch.setattr(support, "ADMIN_SUPPORT_AUDIT_FILE", tmp_path / "audit.json")
     monkeypatch.setattr(support, "USER_DATA_DIR", tmp_path / "user_data")
+    monkeypatch.setattr("PushShoppingList.services.device_status_service.device_status_summary", lambda **_: [
+        {"device_label": "Edge on Windows", "activity_label": "Recently active", "user_id": "user-b",
+         "timestamp": "2026-07-20T10:00:00Z", "last_active_at": "2026-07-20T10:00:00Z", "user_agent": "private-agent"},
+        {"device_label": "private-device", "user_id": "user-a"},
+    ])
     notices = []
     monkeypatch.setattr(support, "send_admin_support_access_email", lambda target, *_: notices.append(target["user_id"]))
     monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
@@ -45,6 +50,9 @@ def directory(rules_app, tmp_path, monkeypatch):
             "account_status": "pending_email_verification" if uid == "inactive" else "inactive" if uid == "blocked" else "active",
             "is_guest_demo": uid == "demo", "admin_access_enabled": uid in {"both", "granted", "blocked"},
         })
+    next(user for user in users if user["user_id"] == "user-b")["membership"] = {
+        "plan_id": "plus", "status": "active", "private": "private-billing",
+    }
     accounts.save_users({"users": users})
     feedback.save_feedback_payload({"feedback": [
         {"feedback_id": "FB-1001", "subject": "Import issue", "user": {"user_id": "user-b"},
@@ -111,6 +119,10 @@ def test_permissions_and_history(rules_app, directory):
         assert post(client, data["csrf"], "revoke", "granted").status_code == 403
     detail = post(client, data["csrf"], "review", "user-b", "Check email verification")
     assert len(detail.json["history"]) == 1
+    assert detail.json["membership"]["label"] == "Plus Plan"
+    assert detail.json["usage"]["requests"] == 0
+    assert [d["device_label"] for d in detail.json["devices"]] == ["Edge on Windows"]
+    assert "devices" not in rows["user-b"] and "membership" not in rows["user-b"]
     assert "private-" not in detail.get_data(as_text=True)
     assert directory == ["user-b"]
     assert post(owner, token, "revoke", "user-b").status_code == 200
@@ -124,6 +136,29 @@ def test_permissions_and_history(rules_app, directory):
     assert [e["action"] for e in events] == ["Admin revoked"] * 3 + ["Account reviewed", "Admin granted"]
     assert events[1]["after"] == ["Configured Admin"]
     assert events[-1]["before"] == ["User"] and events[-1]["reason"] == "Support rotation"
+
+
+def test_review_uses_only_target_monthly_totals(rules_app, directory):
+    owner = signed_in(rules_app, "user-a")
+    token = owner.get(URL).json["csrf"]
+    target = support.USER_DATA_DIR / "user-b"
+    target.mkdir(parents=True, exist_ok=True)
+    ledger = target / "openai_usage.json"
+    original = json.dumps({"records": [
+        {"feature": "pantry-photo", "metadata": {"source": "private-location"}},
+        {"feature": "pantry-photo", "month": "2001-01"},
+    ]})
+    ledger.write_text(original)
+    response = post(owner, token, "review", "user-b")
+    assert response.json["usage"]["scans"] == 1
+    assert response.json["usage"]["requests"] == 1
+    assert "private-location" not in response.get_data(as_text=True)
+    assert ledger.read_text() == original
+    assert not (support.USER_DATA_DIR / "ella").exists()
+    empty = post(owner, token, "review", "ella")
+    assert empty.json["membership"] is None and empty.json["usage"]["requests"] == 0
+    assert not (support.USER_DATA_DIR / "ella").exists()
+    assert directory == ["user-b", "ella"]
 
 
 def test_audit_write_failure(rules_app, directory, monkeypatch):
@@ -153,6 +188,8 @@ def test_legacy_support_and_admin_link(rules_app, directory):
     assert owner.post("/account/admin-support", data={
         "target_user_id": "user-b", "support_reason": "Review ticket", "csrf_token": csrf,
     }).status_code == 302
+    assert owner.get(URL).json["previous"]["user_id"] == "user-b"
+    assert "previous" not in owner.get(URL).json
     assert directory == ["user-b"]
 
 
@@ -168,5 +205,5 @@ def test_directory_browser(rules_app, directory):
     })
     assert report["errors"] == []
     assert report["flashes"] == 0
-    assert directory == ["user-b"]
+    assert directory == ["user-b"] * 3
     assert not accounts.is_admin_user(accounts.find_user_by_id("user-b"))

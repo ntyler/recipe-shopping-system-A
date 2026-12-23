@@ -12,6 +12,7 @@ from PushShoppingList.services import pdf_trash_service as trash
 from PushShoppingList.services import pdf_health_service as health
 from PushShoppingList.services import pdf_repair_service as repairs
 from PushShoppingList.services import pdf_share_service as shares
+from PushShoppingList.services import admin_support_service as support
 from PushShoppingList.services import user_management_service as management
 
 from flask import Blueprint
@@ -72,7 +73,7 @@ def require_pdf_admin():
             "error": "Sign in to manage PDF storage.",
         }), 401
 
-    if not is_admin_user(user):
+    if not support.active_admin(user):
         return jsonify({
             "ok": False,
             "success": False,
@@ -584,6 +585,8 @@ def cloudflare_unlinked_pdf_scan_response():
         return account_response
 
     result = scan_unlinked_cloudflare_pdfs()
+    if management.valid_token(request.headers.get("X-CSRF-Token")):
+        support.record_maintenance(account_response, "scan_unlinked_pdfs", result)
     return jsonify(result), 200 if result.get("ok") else 400
 
 
@@ -611,7 +614,10 @@ def cloudflare_unlinked_pdf_delete_response():
     if not isinstance(account_response, dict):
         return account_response
 
+    if not management.valid_token(request.headers.get("X-CSRF-Token")):
+        return jsonify(ok=False, error="Refresh System Maintenance before deleting PDFs."), 403
     result = delete_unlinked_cloudflare_pdfs(selected_cloudflare_pdf_object_keys_from_request())
+    support.record_maintenance(account_response, "delete_unlinked_pdfs", result)
     return jsonify(result), 200 if result.get("ok") else 400
 
 

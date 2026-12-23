@@ -35,51 +35,18 @@
 #settingsWorkspaceSection .settings-panel-header p { font-weight: 500; }
 
 #adminSupportSection {
-    container-type: inline-size;
     & .lazy-section-status:not(.lazy-section-error) + button { display: none; }
     & .lazy-section-error { color: var(--app-danger); }
-    & .admin-support-card {
-        max-width: none; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere;
-    }
-    & :is(.admin-support-audit,.admin-support-selected,.admin-support-form) {
-        background: var(--app-surface-soft); border-color: var(--app-border); min-width: 0;
-    }
     & :is(.pdf-orphan-admin,.local-title-image-admin) {
-        margin: 0; grid-template-columns: minmax(180px, 1fr) auto; align-items: center;
+        background: var(--app-surface-soft); border-color: var(--app-border); min-width: 0;
+        margin: 0; grid-template-columns: minmax(0,1fr); align-items: center;
     }
-    & :is(h3,p,button) { margin: 0; }
-    & :is(.pdf-orphan-admin-main h3,.admin-support-audit-header h3) { color: var(--app-text-strong); font-size: 16px; }
-    & :is(.pdf-share-meta,.admin-support-audit-header p) { margin-top: 4px; color: var(--app-muted); font-size: 14px; }
-    & .admin-support-audit-header { align-items: center; flex-wrap: wrap; }
-    & .admin-support-form { grid-template-columns: minmax(0,1fr) minmax(0,1.35fr) auto; }
-    & .pdf-share-status:empty { display: none; }
-    & .admin-device-status-cleanup-form { gap: 10px; align-items: end; flex-wrap: wrap; }
-    & .admin-device-status-cleanup-approval { display: grid; gap: 6px; font-size: 13px; }
-    & .admin-device-status-filter {
-        display: grid; grid-template-columns: minmax(0,2fr) minmax(0,1.2fr) minmax(0,1fr) auto;
-    }
-    & .admin-device-status-filter label { min-width: 0; }
-    & :is(button,input,select) { min-height: 38px; border-radius: var(--app-radius-md); font-size: 14px; }
-    & :is(input,select) {
-        color: var(--app-text-strong); background: var(--app-surface); max-width: 100%; min-width: 0;
-        padding: 6px 10px; border: 1px solid var(--app-border-strong);
-    }
-    & button { width: auto; height: auto; white-space: normal; padding: 7px 12px; }
-    & button:not(.danger) { color: var(--app-text-strong); background: var(--app-surface); border: 1px solid var(--app-border-strong); }
-    & button:not(.danger):hover { border-color: var(--app-primary); }
-    & button.danger { background: var(--app-danger-soft); color: var(--app-danger); border-color: var(--app-danger); }
-    & button:disabled { opacity: .55; }
-    & .admin-support-form .admin-support-submit-btn { background: var(--app-primary); color: var(--app-on-primary, #071b12); }
-    @container (max-width: 940px) {
-        & .pdf-orphan-admin { grid-template-columns: minmax(0,1fr); }
-        & .pdf-orphan-admin .pdf-orphan-actions { display: grid; grid-template-columns: 1fr 1.45fr 1.3fr; }
-        & .pdf-orphan-actions button { min-width: 0; padding-inline: 8px; }
-    }
+    & .pdf-orphan-admin-main h3 { color: var(--app-text-strong); font-size: 16px; }
+    & .pdf-share-meta { margin-top: 4px; color: var(--app-muted); font-size: 14px; }
+    & .pdf-orphan-actions { display: flex; justify-content: start; flex-wrap: wrap; gap: 10px; }
+    & .pdf-orphan-actions button { white-space: normal; }
     @container (max-width: 575px) {
-        & :is(.pdf-orphan-admin .pdf-orphan-actions,.local-title-image-admin,.admin-support-form,.admin-device-status-filter,
-            .admin-support-detail-grid,.admin-support-detail-grid div) { grid-template-columns: minmax(0, 1fr); }
-        & :is(.admin-support-audit-header,.admin-device-status-cleanup-form) { flex-direction: column; align-items: stretch; }
-        & :is(button,.admin-device-status-filter label) { width: 100%; min-width: 0; min-height: 44px; }
+        & .pdf-orphan-actions { flex-direction: column; align-items: stretch; }
     }
 }
 

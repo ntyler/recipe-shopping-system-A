@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from PushShoppingList.services import admin_support_service, user_management_service
 from flask import Blueprint
 from flask import abort
 from flask import current_app
@@ -4757,12 +4758,14 @@ def api_remove_recipe_cover_image_route():
 
 @recipe_bp.route("/api/recipe_cover_image/test-local", methods=["POST"])
 def api_test_local_recipe_cover_image_route():
-    if not is_admin_user(current_user()):
+    actor = current_user()
+    if not admin_support_service.active_admin(actor) or not user_management_service.valid_token(request.headers.get("X-CSRF-Token")):
         return jsonify({"ok": False, "error": "Admin access required."}), 403
 
     data = request.get_json(silent=True) or {}
     prompt = str(data.get("prompt") or "").strip()
     result = test_local_title_image_generation(prompt=prompt)
+    admin_support_service.record_maintenance(actor, "test_local_image", result)
     status = 200 if result.get("ok") else 503
 
     return jsonify(result), status

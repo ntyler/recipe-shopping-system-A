@@ -27,7 +27,19 @@
         <div class="um-tabs" role="group" aria-label="Directory views">
             <button type="button" data-view="all">All Users <span></span></button>
             <button type="button" data-view="admins">Administrators <span></span></button>
+            <button type="button" data-view="support">Support Records</button>
+            <button type="button" data-view="devices">Device Status</button>
             <button type="button" data-view="events">Activity Log</button>
+        </div>
+        <div data-devices data-url="{{ url_for('main_bp.user_devices_section') }}" hidden></div>
+        <div data-support hidden>
+            <form class="um-support-form">
+                <label>Find account<input type="search" placeholder="Name or email" data-account-search></label>
+                <label>Account<select required name="target_user_id"><option value="">Choose account</option></select></label>
+                <button type="submit" class="um-primary">Open Support Record</button>
+            </form>
+            <p>Account reviews are read-only. You’ll be asked for a reason, which the account holder can see.</p>
+            <h4>Recent support access</h4>
         </div>
         <div class="um-toolbar">
             <label class="um-search">{{ svg_icon("search") }}<input type="search" aria-label="Search name or email" placeholder="Search name or email" data-search></label>
@@ -71,7 +83,7 @@
             <div class="um-between"><h4 id="confirmTitle"></h4><button type="button" data-close aria-label="Close">×</button></div>
             <div data-person></div>
             <p data-warning></p>
-            <label>Reason <textarea required maxlength="300" autofocus rows="3"></textarea></label>
+            <label>Reason <textarea name="support_reason" required maxlength="300" autofocus rows="3"></textarea></label>
             <p data-error role="alert"></p>
             <div class="um-end"><button type="button" data-close>Cancel</button><button type="submit" class="um-primary"></button></div>
         </form>

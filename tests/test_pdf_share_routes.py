@@ -4,6 +4,7 @@ from app import app
 import PushShoppingList.app as app_module
 from PushShoppingList.routes import pdf_routes
 from PushShoppingList.routes import recipe_routes
+from PushShoppingList.services import admin_support_service
 from PushShoppingList.services import pdf_share_service
 from PushShoppingList.services import request_security_service
 
@@ -218,19 +219,28 @@ def test_cloudflare_unlinked_pdf_routes_scan_for_admin_and_delete_selected(monke
     )
 
     with app.test_client() as client:
-        scan_response = client.get("/pdfs/cloudflare_unlinked", headers={"X-Requested-With": "fetch"})
-        alias_response = client.get("/pdfs/cloudflare_orphans", headers={"X-Requested-With": "fetch"})
+        monkeypatch.setattr(admin_support_service, "ADMIN_SUPPORT_AUDIT_FILE", tmp_path / "audit.json")
+        with client.session_transaction() as state:
+            state["admin_csrf"] = "test-token"
+        headers = {"X-Requested-With": "fetch", "X-CSRF-Token": "test-token"}
+        assert client.post("/pdfs/cloudflare_unlinked/delete", json={}).status_code == 403
+        scan_response = client.get("/pdfs/cloudflare_unlinked", headers=headers)
+        alias_response = client.get("/pdfs/cloudflare_orphans", headers=headers)
         delete_response = client.post(
             "/pdfs/cloudflare_unlinked/delete",
             json={"object_keys": ["recipe-pdfs/unlinked.pdf"]},
-            headers={"X-Requested-With": "fetch"},
+            headers=headers,
         )
         alias_delete_response = client.post(
             "/pdfs/cloudflare_orphans/delete",
             json={"object_keys": ["recipe-pdfs/legacy-alias.pdf"]},
-            headers={"X-Requested-With": "fetch"},
+            headers=headers,
         )
 
+    history = admin_support_service.maintenance_history(admin_user)
+    assert [event["group"] for event in history] == ["pdf"] * 4
+    assert history[0]["unlinked"] == 0 and "1 deleted" in history[0]["counts"]
+    assert "unlinked.pdf" not in (tmp_path / "audit.json").read_text()
     assert scan_response.status_code == 200
     assert scan_response.get_json()["unlinked_pdfs"][0]["object_key"] == "recipe-pdfs/unlinked.pdf"
     assert alias_response.status_code == 200

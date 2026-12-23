@@ -248,7 +248,8 @@ from PushShoppingList.services import health_reference_policy as reference_polic
 from PushShoppingList.services.user_account_service import load_users
 from PushShoppingList.services.user_account_service import public_two_factor_recovery_user
 from PushShoppingList.services.user_account_service import user_display_name
-from PushShoppingList.services.admin_support_service import admin_support_dashboard_for_user
+from PushShoppingList.services import admin_support_service as admin_support
+from PushShoppingList.services.device_status_service import guest_session_lookup, guest_expiry_context
 from PushShoppingList.services.user_management_service import csrf_token as admin_csrf_token
 from PushShoppingList.services.admin_support_service import support_access_notices_for_user
 from PushShoppingList.services.device_status_service import device_status_summary
@@ -409,17 +410,7 @@ def shared_page_context(active_public_user=None):
         "model_panel_css_version": static_asset_version("css/model-health.css"),
         "model_panel_js_version": static_asset_version("js/openai-models.js"),
         "feedback_messages": session.pop("feedback_messages", []),
-        "admin_support_dashboard": {
-            "is_admin": is_admin_user(active_public_user),
-            "users": [],
-            "recent_audit": [],
-            "device_status_events": [],
-            "device_status_filter_options": [],
-            "device_status_account_type_filter_options": [],
-            "selected_user": None,
-            "errors": [],
-            "reason": session.get("admin_support_reason", ""),
-        },
+        "admin_support_dashboard": {"is_admin": admin_support.active_admin(active_public_user)},
         "admin_support_notices": admin_support_notices,
         "admin_support_history": admin_support_history,
         "password_reset_token": request.args.get("reset_token", ""),
@@ -1135,30 +1126,6 @@ def shell_context(active_public_user=None):
         "family_members_css_version": static_asset_version("css/family-members.css"),
         "family_members_js_version": static_asset_version("js/family-members.js"),
         "alias_js": static_asset_version("js/master-data-alias-editor.js"),
-    }
-
-
-def admin_support_context(active_public_user=None):
-    active_public_user = active_public_user or current_public_user()
-    dashboard = admin_support_dashboard_for_user(
-        active_public_user,
-        selected_user=session.get("admin_support_selected_user"),
-        errors=session.pop("admin_support_errors", []),
-        reason=session.get("admin_support_reason", ""),
-    )
-    if dashboard.get("is_admin"):
-        dashboard["csrf_token"] = admin_csrf_token()
-        dashboard["device_status_events"] = device_status_summary()
-        dashboard["device_status_filter_options"] = device_status_filter_options(
-            dashboard["device_status_events"]
-        )
-        dashboard["device_status_account_type_filter_options"] = device_status_account_type_filter_options(
-            dashboard["device_status_events"]
-        )
-
-    return {
-        **shared_page_context(active_public_user),
-        "admin_support_dashboard": dashboard,
     }
 
 
@@ -7006,16 +6973,35 @@ def current_recipes_section():
     )
 
 
+@main_bp.route("/sections/user-devices")
+def user_devices_section():
+    if not admin_support.active_admin(current_public_user()):
+        abort(403)
+    events = device_status_summary()
+    return render_template("sections/user_devices.html", events=events,
+                           filters=device_status_filter_options(events),
+                           types=device_status_account_type_filter_options(events)), {
+        "Cache-Control": "private, no-store",
+    }
+
+
 @main_bp.route("/sections/admin-support")
 def admin_support_section():
-    active_public_user = current_public_user()
-    if not is_admin_user(active_public_user):
+    # Retain the existing lazy URL and hash for bookmarks. Only load system tools here.
+    actor = current_public_user()
+    if not admin_support.active_admin(actor):
         return "", 204
-
+    history = admin_support.maintenance_history(actor)
+    latest = {item["group"]: item for item in reversed(history)}
+    guests = [guest_expiry_context(row) for row in guest_session_lookup().values()]
+    active = sum(not row["guest_session_expired"] for row in guests)
     return render_template(
-        "sections/admin_support.html",
-        **admin_support_context(active_public_user),
-    )
+        "sections/admin_support.html", history=history, latest=latest,
+        active_guests=active, expired_guests=len(guests) - active,
+        expired_guest_demo_count=admin_support.expired_guest_purge_candidate_count_for_admin(),
+        approval_phrase=admin_support.guest_purge_service.GUEST_PURGE_BATCH_APPROVAL_PHRASE,
+        csrf_token=admin_csrf_token(), errors=session.pop("admin_support_errors", []),
+    ), {"Cache-Control": "private, no-store"}
 
 
 @main_bp.route("/sections/shared-recipe-pdfs")

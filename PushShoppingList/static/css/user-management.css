@@ -1,5 +1,5 @@
 /* Use the available settings column, including when both sidebars are open. */
-#settingsWorkspaceSection #settingsUserManagementPanel {
+#settingsWorkspaceSection :is(#settingsUserManagementPanel, #adminSupportSection) {
     --line: 1px solid var(--app-border);
     --green: color-mix(in srgb, var(--app-primary) 74%, var(--app-text-strong));
     --gold: color-mix(in srgb, #edae31 67%, var(--app-text-strong));
@@ -172,7 +172,7 @@
     & dialog p { color: var(--app-text); text-align: left; margin: 15px 0; }
     & dialog textarea { width: 100%; resize: vertical; font-weight: 400; }
     & dialog [aria-label="Close"] { width: 42px; font-size: 24px; line-height: 1; padding: 0; border: none; }
-    & dialog .um-primary { background: var(--app-primary); color: var(--app-on-primary); border-color: transparent; }
+    & .um-primary { background: var(--app-primary); color: var(--app-on-primary); border-color: transparent; }
     & dialog .um-revoke { background: #b8293b; color: white; }
     & .um-danger, & [data-error] { color: var(--red); }
     & [data-drawer] { height: 100dvh; max-height: 100dvh; width: min(100vw,490px); max-width: 100vw; margin: 0 0 0 auto; border-radius: 0; padding-bottom: max(30px,env(safe-area-inset-bottom)); }
@@ -182,7 +182,7 @@
     & .um-ticket { width: 100%; justify-content: space-between; margin-top: 6px; }
 }
 @container accounts (min-width: 686px) and (max-width: 1000px) {
-    #settingsWorkspaceSection #settingsUserManagementPanel {
+    #settingsWorkspaceSection :is(#settingsUserManagementPanel, #adminSupportSection) {
         & .um-summary { gap: 8px; }
         & .um-summary button { padding: 12px 10px; gap: 5px 8px; font-size: 13px; }
         & .um-summary svg { width: 19px; height: 19px; grid-row: auto; }
@@ -199,18 +199,16 @@
 }
 @container accounts (max-width: 685px) {
     #settingsWorkspaceSection #settingsUserManagementPanel {
-        & .um-summary { gap: 8px; }
-        & .um-summary button { padding: 12px; gap: 5px 10px; }
         & :is(table,tbody) { display: block; border: 0; border-radius: 0; }
         & thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
         & tbody tr {
             display: grid;
-            grid-template-columns: repeat(3,minmax(0,1fr));
+            grid-template-columns: repeat(2,minmax(0,1fr));
             position: relative;
             gap: 12px;
             border: var(--line);
             border-radius: 12px;
-            padding: 16px;
+            padding: 12px;
             margin-bottom: 12px;
         }
         & tbody td { display: block; border: none; padding: 0; }
@@ -223,6 +221,11 @@
             margin-bottom: 4px;
         }
         & tbody td:last-child { position: absolute; top: 10px; right: 9px; width: auto; }
+    }
+
+    #settingsWorkspaceSection :is(#settingsUserManagementPanel, #adminSupportSection) {
+        & .um-summary { gap: 8px; }
+        & .um-summary button { padding: 12px; gap: 5px 10px; }
         & .um-link { padding: 0; min-height: auto; }
         & .settings-panel-header { position: relative; }
         & .settings-panel-header h3 { margin-right: 48px; }
@@ -240,7 +243,6 @@
         & .um-toolbar > * { flex: 1 1 auto; }
         & .um-toolbar .um-search { flex-basis: 100%; }
         & :is(input,select,textarea) { font-size: 16px; }
-        & tbody tr { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 12px; }
         & .um-person { gap: 8px; }
         & .um-avatar { width: 32px; height: 32px; }
         & .um-pages { justify-content: center; }
@@ -248,12 +250,127 @@
     }
 }
 @container accounts (max-width: 345px) {
-    #settingsWorkspaceSection #settingsUserManagementPanel {
+    #settingsWorkspaceSection :is(#settingsUserManagementPanel, #adminSupportSection) {
         & .um-summary button { padding: 9px; gap: 4px; font-size: 12px; }
         & .um-summary svg { grid-row: auto; width: 16px; height: 16px; }
         & .um-summary strong { grid-column: 1/-1; }
         & .um-tabs button { font-size: 12px; padding-inline: 3px; }
         & .um-toolbar :is(button,select) { font-size: 14px; padding-inline: 7px; }
         & .um-pages button { font-size: 13px; padding-inline: 6px; }
+    }
+}
+
+#settingsWorkspaceSection #settingsUserManagementPanel {
+    & .um-support-form {
+        display: flex; align-items: end; flex-wrap: wrap; gap: 12px;
+        background: var(--app-surface-soft); padding: 16px; border: var(--line); border-radius: 12px;
+    }
+    & .um-support-form label { display: grid; flex: 1 1 240px; min-width: 0; gap: 6px; }
+    & .um-support-form :is(select,input) { width: 100%; text-overflow: ellipsis; }
+    & .um-support-form label:first-child { flex-basis: 180px; }
+    & [data-drawer] { padding-top: 0; }
+    & [data-drawer] > .um-between {
+        position: sticky; top: 0; z-index: 1; padding-block: 12px;
+        background: var(--app-surface); border-bottom: var(--line);
+    }
+    & :is([data-support],[data-devices]) p { color: var(--app-muted); margin: 12px 0; }
+    & [data-support] h4 { color: var(--app-text-strong); margin: 24px 0 12px; }
+    & .um-jumps { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+    & .um-jumps button { padding: 6px 0; }
+    & [data-record] h5 { scroll-margin-top: 82px; }
+    & [data-record] dl { margin: 12px 0; }
+    & [data-record] dd, & [data-record] dt { overflow-wrap: anywhere; }
+    & [popover] { max-height: calc(100dvh - 16px); overflow-y: auto; width: 260px; }
+    & .admin-device-status-filter { margin: 0; }
+    & .admin-device-status-filter label { min-width: 0; }
+    & :is(.admin-device-status-filter label span,.admin-device-status-empty) { color: var(--app-muted); }
+    & .admin-device-status-filter select { text-overflow: ellipsis; }
+    & .admin-device-status-list { list-style: none; padding: 0; margin: 0; overflow-wrap: anywhere; }
+    & .admin-device-status-list :is(.admin-support-audit-meta,.admin-device-status-agent) {
+        color: var(--app-muted); margin: 8px 0; font-size: 13px;
+    }
+    & .admin-device-status-meta span:not(.admin-device-status-activity,.admin-device-status-guest-expiry) {
+        background: var(--app-surface-soft); border-color: var(--app-border); color: var(--app-text);
+    }
+}
+#settingsWorkspaceSection #adminSupportSection {
+    & .um-summary { grid-template-columns: repeat(4,minmax(0,1fr)); }
+    & .um-summary strong { font-size: clamp(18px,2cqw,26px); }
+    & [data-open-tool="guests"] svg:first-child { color: var(--gold); }
+    & .um-overview > button {
+        display: grid; grid-template-columns: auto minmax(0,1fr) auto auto;
+        width: 100%; text-align: left; padding: 20px 16px; gap: 16px;
+        border: 0; border-bottom: var(--line); border-radius: 0;
+    }
+    & .um-overview > button svg:first-child { color: var(--green); width: 23px; height: 23px; }
+    & .um-overview small { font-weight: 400; font-size: 14px; color: var(--app-muted); }
+    & .um-overview p { margin-block: 12px; color: var(--app-muted); }
+    & .um-overview .um-link { padding-inline: 0; }
+    & [data-tool] { overflow-wrap: anywhere; }
+    & [data-tool=guests] { padding: 20px; background: var(--app-surface-soft); border: var(--line); border-radius: 12px; }
+    & [data-tool=guests] h4 { color: var(--app-text-strong); margin: 0; }
+    & [data-tool=guests] p { margin: 10px 0; color: var(--app-muted); }
+    & .admin-device-status-cleanup-form { margin-top: 20px; display: flex; justify-content: start; gap: 12px; }
+    & .admin-device-status-cleanup-approval { width: min(100%,340px); max-width: 100%; color: var(--app-text); }
+    & .admin-device-status-cleanup-approval input { width: 100%; }
+    & button.danger { color: var(--red); background: var(--app-danger-soft); border-color: var(--red); }
+    & button.danger:enabled:hover { color: white; background: #b8293b; border-color: #b8293b; }
+    & .pdf-share-status:empty { display: none; }
+    & .pdf-share-status { color: var(--app-text); }
+    & .pdf-share-status.error { color: var(--red); }
+    & .pdf-orphan-actions button { text-align: center; }
+    & :is(.pdf-orphan-list,.pdf-orphan-empty) {
+        min-width: 0; background: var(--app-surface); border-color: var(--app-border); color: var(--app-text);
+    }
+    & .pdf-orphan-table {
+        min-width: 0;
+        & :is(th,td) { text-align: left; width: auto; }
+        & .pdf-orphan-select { width: 46px; padding: 8px; }
+        & .pdf-orphan-select input { padding: 0; width: 20px; height: 20px; min-height: 0; accent-color: var(--app-primary); }
+        & .pdf-orphan-link { color: var(--green); }
+    }
+    @container accounts (max-width: 900px) {
+        & .pdf-orphan-table {
+            display: block;
+            & :is(thead,tbody,thead tr) { display: block; }
+            & th:not(:first-child) { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+            & th:first-child { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px; }
+            & th:first-child::after { content: "Select all"; }
+            & tbody tr { display: grid; grid-template-columns: 30px minmax(0,1fr); padding: 12px; gap: 8px; border-top: var(--line); }
+            & tbody td { display: block; padding: 0; border: none; width: auto; min-width: 0; }
+            & td:not(:first-child) { grid-column: 2; }
+            & td:nth-child(n+3)::before { content: attr(data-label); color: var(--app-muted); display: block; font-size: 12px; }
+        }
+    }
+    @container accounts (max-width: 600px) {
+        & .um-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+        & .um-overview > button { grid-template-columns: auto minmax(0,1fr) auto; gap: 8px; padding: 16px 4px; }
+        & .um-overview > button > small { grid-column: 2; }
+        & .um-overview > button > svg:last-child { grid-column: 3; grid-row: 1 / 3; }
+        & .um-overview small { font-size: 13px; }
+        & .admin-device-status-cleanup-form { flex-direction: column; align-items: stretch; }
+        & .admin-device-status-cleanup-form button { white-space: normal; }
+    }
+}
+
+@container accounts (min-width: 686px) and (max-width: 830px) {
+    #settingsWorkspaceSection #settingsUserManagementPanel .um-summary button {
+        grid-template-columns: 1fr auto; font-size: 13px;
+        & span { grid-area: 1 / 1 / 2 / 3; align-self: start; }
+        & svg { grid-area: 2 / 2; align-self: center; }
+        & strong { grid-area: 2 / 1; }
+    }
+}
+@container accounts (min-width: 570px) and (max-width: 865px) {
+    #settingsWorkspaceSection :is(#settingsUserManagementPanel,#adminSupportSection) .um-tabs button {
+        flex: auto; padding-inline: 5px; font-size: 14px;
+    }
+}
+@container accounts (max-width: 569px) {
+    #settingsWorkspaceSection :is(#settingsUserManagementPanel,#adminSupportSection) .um-tabs {
+        display: grid;
+        grid-template-columns: repeat(6,minmax(0,1fr));
+        & button { grid-column: span 2; line-height: 1.25; text-align: center; }
+        & button:nth-last-child(-n+2) { grid-column: span 3; }
     }
 }

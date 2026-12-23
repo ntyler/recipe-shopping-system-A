@@ -1413,8 +1413,14 @@ def test_admin_can_test_local_title_image_generation_route(monkeypatch, tmp_path
 
     with app.test_client() as client:
         seed_signed_in_user(client, "admin")
+        from PushShoppingList.services import admin_support_service
+        monkeypatch.setattr(admin_support_service, "ADMIN_SUPPORT_AUDIT_FILE", tmp_path / "audit.json")
+        with client.session_transaction() as state:
+            state["admin_csrf"] = "test-token"
+        assert client.post("/api/recipe_cover_image/test-local", json={}).status_code == 403
         response = client.post(
             "/api/recipe_cover_image/test-local",
+            headers={"X-CSRF-Token": "test-token"},
             json={"prompt": "test prompt"},
         )
 
