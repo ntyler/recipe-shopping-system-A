@@ -1,4 +1,3 @@
-import {createFoodReview} from './recipe-preview-review.js';
 import {ingredientDialog} from './recipe-preview-ingredient.js';
 import {editImage} from './recipe-preview-image.js';
 import {equipmentDialog} from './recipe-preview-equipment.js';
@@ -773,7 +772,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         return strip;
     }
 
-    const foodReview = createFoodReview(state, signal);
+    const foodReview = state.foodReview;
     function decorateIngredients(section) {
         const list = rows('ingredient');
         const {ingredients, ingredient_groups: groups} = state.model;

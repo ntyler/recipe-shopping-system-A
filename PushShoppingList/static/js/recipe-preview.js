@@ -483,14 +483,23 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         if (integratedRecipePreview !== state) return;
         inputs.forEach(input => { input.disabled = false; });
     }
-    await Promise.all([refreshIntegratedRecipePreview(), refreshRecipePreviewMeals(state)]);
     const previewUrl = new URL(location.href);
+    if (page.querySelector('[data-preview-action="edit"]')) {
+        // Only the editable preview gets private profile checks. Share one review
+        // throughout preview and Quick Edit, independent of the saved recipe.
+        const {createFoodReview} = await import('./recipe-preview-review.js');
+        if (integratedRecipePreview !== state) return;
+        state.reviewController = new AbortController();
+        state.openFoodReview = previewUrl.searchParams.get('food_review') === '1';
+        state.foodReview = createFoodReview(state, state.reviewController.signal);
+    }
+    await Promise.all([refreshIntegratedRecipePreview(), refreshRecipePreviewMeals(state)]);
     if (previewUrl.searchParams.get("food_review") === "1" && integratedRecipePreview === state && state.projectionReady) {
         previewUrl.searchParams.delete("food_review");
         window.history.replaceState(window.history.state, "", previewUrl);
         const {startQuickEdit} = await import('./recipe-preview-edit.js');
         if (integratedRecipePreview === state && !state.quick) {
-            state.openFoodReview = true;
+            delete state.openFoodReview;
             state.options.combine_ingredients = false;
             await startQuickEdit(state);
         }
@@ -513,6 +522,7 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     }
     if (report && !report.hidden) closeRecipeEditAiAnalysis({restoreFocus: false});
     state.aiTools?.dispose();
+    state.reviewController?.abort();
     state.historyController?.abort();
     state.pdfPreferences?.dispose();
     state.pdfAbort?.abort();
@@ -561,8 +571,8 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
     try {
         // Keep the displayed mode and print options consistent until this request wins.
         const payload = recipePreviewRequest(state);
-        if (state.quick && !updateNutrition) {
-            state.quick.foodReview.beforeProjection();
+        if (state.foodReview && !state.openFoodReview && !updateNutrition) {
+            state.foodReview.beforeProjection();
             payload.include_food_review = true;
         }
         if (nutritionMode) payload.options.nutrition_mode = nutritionMode;
@@ -582,7 +592,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         // reader may have kept scrolling during a save or preview request.
         restoreReading = state.beginQuickRender?.() || state.captureReading?.();
         state.model = data.recipe;
-        state.quick?.foodReview.receive(data.food_review);
+        if (!state.openFoodReview) state.foodReview?.receive(data.food_review);
         state.publication = data.pdf_publication;
         setPreviewPdfLink(state, state.publication?.public_url);
         const temporary = state.page.querySelector('[data-preview-action="preview-pdf"]');
@@ -605,7 +615,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
             card.querySelector('.recipe-preview-nutrition-yield').textContent = 'Could not update nutrition. Please try again.';
         } else {
             restoreReading ??= state.beginQuickRender?.();
-            state.quick?.foodReview.failedProjection();
+            state.foodReview?.failedProjection();
             recipePreviewStatus(error.message, true);
         }
     } finally {
@@ -655,7 +665,7 @@ function applyNutritionGroups(summary, rows) {
 // A newly created group needs Detailed view, but the user's saved Combined
 // preference still applies to exports and after leaving Quick Edit.
 function recipePreviewCombined(state) {
-    return state.options.combine_ingredients && !state.quick?.detailedForChoice && !state.quick?.foodReview.detailed;
+    return state.options.combine_ingredients && !state.quick?.detailedForChoice && !state.foodReview?.detailed;
 }
 
 function renderIntegratedRecipePreview(state) {
@@ -687,7 +697,8 @@ function renderIntegratedRecipePreview(state) {
     updateSharedRatingControl(state.page.querySelector('[data-shared-rating-control]'), currentRecipeRating());
     setRecipeFavoriteButtonState(state.page.querySelector('[data-recipe-favorite]'), favorite);
     syncRecipePreviewOptions();
-    state.quick?.decorate();
+    if (state.quick) state.quick.decorate();
+    else if (!state.openFoodReview) state.foodReview?.decorate(state.page.querySelector('.recipe-preview-ingredients'));
     bindRecipePreviewChecklist(state.page, state);
     return revealChoice;
 }
@@ -727,7 +738,8 @@ function syncRecipePreviewIngredientView(state) {
     }
     section.querySelector(':scope > ul').innerHTML = recipePreviewIngredientsHtml(
         state.model, state.url, state.expandedChoices, combined);
-    state.quick?.decorateIngredients(section);
+    if (state.quick) state.quick.decorateIngredients(section);
+    else state.foodReview?.decorate(section);
     bindRecipePreviewChecklist(section, state);
     restore?.();
 }
@@ -1141,10 +1153,8 @@ async function handleRecipePreviewClick(event) {
     if (button.dataset.ingredientView && state.projectionReady) {
         const combined = button.dataset.ingredientView === 'combined';
         if (combined === recipePreviewCombined(state)) return;
-        if (state.quick) {
-            delete state.quick.detailedForChoice;
-            state.quick.foodReview.resetView();
-        }
+        if (state.quick) delete state.quick.detailedForChoice;
+        state.foodReview?.resetView();
         const changed = combined !== state.options.combine_ingredients;
         state.options.combine_ingredients = combined;
         syncRecipePreviewIngredientView(state);

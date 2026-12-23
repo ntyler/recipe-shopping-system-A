@@ -94,7 +94,7 @@ def summary(recipe, rules, *, include_alternatives=False):
 
 def preview(groups):
     household, rules, label = profile_context()
-    return dict(scope=label, groups=[
+    return dict(scope=label, has_active_rules=any(rules.values()), groups=[
         {option["id"]: [inspect_item(item, rules, household, structured=group["is_choice"])
                         for item in option["items"]]
          for option in group["options"]} for group in groups])

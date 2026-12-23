@@ -22,6 +22,14 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
     };
     const panel = page.locator('dialog.quick-ingredient[open]');
     const bar = page.locator('.food-review-bar');
+    const shield = page.locator('.food-review-toggle');
+    const status = async (kind, count, expanded) => {
+        await page.locator('.food-review-toggle[data-status=' + kind + ']').waitFor();
+        assert.equal(await shield.getAttribute('aria-controls'), await bar.getAttribute('id'));
+        assert.equal(await shield.getAttribute('aria-expanded'), String(expanded));
+        assert.equal(await bar.isVisible(), expanded);
+        assert.deepEqual(await shield.locator('.food-review-count').allTextContents(),count ? [String(count)] : []);
+    };
     const button = (root,name) => root.getByRole('button',{name,exact:true});
     // Compare peer rows, including the same choice before and after its checkbox appears.
     const measure = rows => rows.evaluateAll(items => items.map(li => {
@@ -63,6 +71,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             const start = async tab => {
                 await tab.goto(address);
                 await button(head(tab),'Quick Edit').click();
+                await tab.locator('.is-quick-editing .food-review-toggle[data-status=review]').click();
                 await tab.getByText('Food Review (1)',{exact:true}).waitFor();
                 await state(tab, 'saved');
             };
@@ -111,6 +120,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await start(other);
             await split(other,true);
             await split(page,false);
+            await status('shopping',0,true);
             await bar.evaluate(el => el.scrollIntoView({block:'start'}));
             await shot('unsaved');
             const alternate = group(page).locator('[data-selected=false]');
@@ -145,10 +155,13 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             assert.match(await group(other).locator('[data-selected=true]').innerText(),/water/i);
             await page.reload();
             await button(head(page),'Quick Edit').click();
+            await page.locator('.is-quick-editing .quick-ingredient-actions').waitFor();
             await group(page).waitFor();
             assert.match(await group(page).locator('[data-selected=true]').textContent(),/fish broth/i);
             assert.equal(await group(page).locator('.recipe-preview-choice-option').count(),2);
             await state(page,'saved');
+            await status('review',1,false);
+            await shield.click();
             await bar.locator('[data-kind=alternative] b').waitFor();
             assert.match(await alternate.textContent(),/gluten/i);
             await button(head(other),'Review changes').click();
@@ -194,13 +207,21 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await page.goto(base + '/recipe/edit?viewer_user_id=user-a&url=' +
                 encodeURIComponent('https://example.com/dish0') + '#recipe-preview');
             assert.equal(new URL(page.url()).pathname,'/recipe/edit');
+            await status('review',1,false);
+            await shield.click();
+            await status('review',1,true);
+            await button(bar,'View item').click();
+            assert(await group.locator('li[data-food-status=conflict]').isVisible());
+            await shield.click();
             await button(head,'Quick Edit').click();
+            await page.locator('.is-quick-editing .quick-ingredient-actions').waitFor();
             assert.match(await page.title(),/Chilcano/);
-            const count = kind => bar.locator('[data-kind=' + kind + '] b').filter({hasText:'1'}).waitFor();
-            await count('alternative');
+            await status('review',1,false);
             if (!await group.locator('details[open]').count()) await group.locator('summary').click();
             await conflict.locator('.food-review-icon').waitFor();
             assert.equal(await rows.count(),3);
+            assert(await conflict.evaluate(row => getComputedStyle(row).borderInlineStartColor ===
+                getComputedStyle(document.querySelector('.food-review-badge[data-severity=conflict]')).color));
             const capture = async name => {
                 if (!process.env.RECIPE_SCREENSHOTS) return;
                 const target = name==='mobile' ? group.locator('.recipe-preview-choice-options') : group;
@@ -208,23 +229,104 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await target.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/fr-alignment-'+name+'.png'});
             };
             assert.deepEqual(await bar.locator('.food-review-counts b').allTextContents(),['0','1','0','0']);
+            // The disclosure should use the existing results without writing or
+            // requesting a new review, even when it clears a category filter.
+            const hint = ingredients.locator('.food-review-hint');
+            const calls = [];
+            const track = req => {
+                if (req.method() === 'POST' && /\/api\/(recipe|ai)/.test(new URL(req.url()).pathname)) {
+                    calls.push(req.url());
+                }
+            };
+            const snapshot = () => page.evaluate(() => recipeEditorCurrentSaveSnapshot());
+            const draft = await snapshot();
+            page.on('request',track);
+            const checks = ingredients.locator('.recipe-task-check').first();
+            await checks.check();
+            await shield.hover();
+            await hint.waitFor();
+            assert.match(await hint.innerText(),/My Profile[\s\S]*Alternative conflicts · 1/);
+            await shield.press('Enter');
+            await status('review',1,true);
+            assert(!await hint.isVisible());
+            await button(bar,'Flagged only').click();
+            await bar.getByLabel('Filter flagged ingredients').selectOption('alternative');
+            assert(!await checks.isVisible());
+            await shield.press('Space');
+            await status('review',1,false);
+            assert(await checks.isChecked() && await checks.isVisible());
+            assert.equal(await ingredients.locator('.food-review-hidden').count(),0);
+            assert(await conflict.locator('.food-review-icon').isVisible());
+            // The single Undo entry must still be the preparation checkbox.
+            await button(head,'Undo').click();
+            await checks.waitFor();
+            assert(!await checks.isChecked());
+            await shield.press('Tab');
+            await page.keyboard.press('Shift+Tab');
+            await hint.waitFor();
+            await page.keyboard.press('Escape');
+            await hint.waitFor({state:'hidden'});
+            assert.equal(await snapshot(),draft);
+            assert(await button(head,'Undo').isDisabled());
+            assert.deepEqual(calls,[]);
+            page.off('request',track);
+            assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
+
+            const captureShield = async name => {
+                if (!process.env.RECIPE_SCREENSHOTS) return;
+                await page.mouse.move(1,1);
+                await hint.waitFor({state:'hidden'});
+                const heading = ingredients.locator('.recipe-preview-section-heading');
+                await heading.evaluate(el => {
+                    el.scrollIntoView({block:'start',behavior:'instant'});
+                    const toolbar = document.querySelector('.recipe-preview-heading');
+                    document.querySelector('#appContent').scrollTop -= toolbar.offsetHeight + 20;
+                });
+                const box = await heading.boundingBox();
+                const last = await ingredients.locator('li[data-quick-kind=ingredient]').nth(3).boundingBox();
+                await page.screenshot({
+                    path:process.env.RECIPE_SCREENSHOTS+'/fr-shield-'+name+'.png',
+                    clip:{x:box.x-10, y:box.y-10, width:box.width+20,
+                          height:Math.min(last.y+last.height+20-box.y, page.viewportSize().height-box.y-65)}
+                });
+            };
+            await button(page,'Dismiss notification').click();
+            await captureShield('desktop-collapsed');
+            await shield.click();
+            await status('review',1,true);
+            await page.emulateMedia({media:'print'});
+            assert(!await shield.isVisible() && !await bar.isVisible());
+            await page.emulateMedia({media:'screen'});
+            await captureShield('desktop-expanded');
+            await shield.click();
             await capture('desktop');
             await page.setViewportSize({width:390,height:844});
+            await captureShield('mobile-collapsed');
+            await shield.click();
+            await captureShield('mobile-expanded');
+            await shield.click();
             await capture('mobile');
             const sizes=[1920,1440,1024,768,430,390,320];
             const layouts = new Map();
             for (const width of sizes) {
                 await page.setViewportSize({width,height:900});
+                const heading = ingredients.locator('.recipe-preview-section-heading');
+                assert(await heading.evaluate(el => el.scrollWidth <= el.clientWidth + 1),width+'px header overflow');
+                const label = await heading.locator('h2').boundingBox();
+                const toggle = await shield.boundingBox();
+                assert(toggle.x >= label.x + label.width && Math.abs(toggle.y+toggle.height/2-label.y-label.height/2)<2);
+                if (width<=700) assert(toggle.width>=44 && toggle.height>=44);
                 const layout = await measure(rows);
                 aligned(layout,width);
                 layouts.set(width,layout);
             }
             await page.setViewportSize({width:1920,height:1080});
             await group.getByRole('radio',{name:/Fish broth/i}).check();
-            await count('selected');
+            await status('conflict',1,false);
             assert.equal(await bar.locator('[data-kind=alternative]').count(),0);
             assert.deepEqual(await bar.locator('.food-review-counts b').allTextContents(),['1','0','0','0']);
             await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
+            await captureShield('light-selected');
             await capture('selected');
             await conflict.locator('.food-review-icon').focus();
             await conflict.locator('.quick-row-tools button').nth(1).hover();
@@ -244,13 +346,16 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             page.once('dialog', dialog => dialog.accept());
             await conflict.getByRole('button',{name:/Delete .*ingredient/i}).click();
             await conflict.waitFor({state:'detached'});
+            await status('clear',0,false);
             assert.equal(await group.locator('.food-review-badge,.food-review-reason,.food-review-icon').count(),0);
             assert.equal(await bar.locator('[data-kind=selected],[data-kind=alternative]').count(),0);
             aligned([...layouts.get(1920),...await measure(rows)],1920);
             await button(head,'Undo').click();
             await conflict.locator('.food-review-icon').waitFor();
-            await button(bar,'Recheck Food Rules').click();
+            await button(head,'AI Tools').click();
+            await page.locator('#recipeEditAiToolsMenu').getByRole('menuitem',{name:'Recheck Food Rules'}).click();
             await bar.locator('[role=status]').filter({hasText:'Checked'}).waitFor();
+            await status('conflict',1,true);
             aligned(await measure(rows),1920);
             await button(head,'Redo').click();
             await conflict.waitFor({state:'detached'});
@@ -318,6 +423,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             }, {times:1});
             await check();
             await sent;
+            await status('checking',0,true);
             const updateRules = async add => {
                 const html = await (await page.request.get(base + '/sections/rules')).text();
                 const {food_rules,dietary} = JSON.parse(html.split('id="rulesEditorData">')[1].split('</script>')[0]);
@@ -393,7 +499,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await picker();
             await button(profile,'Shop only for Alex').click();
             await bar.getByText('Alex',{exact:true}).waitFor();
-            await bar.getByText('No ingredient conflicts or unresolved reviews.').waitFor();
+            await bar.getByText('No active food rules for this profile.').waitFor();
+            await status('unchecked',0,true);
             assert.equal(await snapshot(),unsaved);
             await picker();
             await profile.locator('input[value=me]').check();
@@ -411,6 +518,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await page.route('**/api/recipe_preview',route => route.fulfill({json:{ok:true,food_review:{error:'offline'}}}),{times:1});
             await check();
             await bar.getByText(/Results outdated/).waitFor();
+            await status('error',0,true);
             assert.equal(await page.locator('.food-review-hidden').count(),0);
             await count('selected');
             await button(bar,'Retry').click();
@@ -455,6 +563,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         await page.locator('.rl-card [data-review]').click();
         const initial = ['legacy','last-flag'].includes(scenario) ? 1 : 2;
         await bar.getByText('Food Review (' + initial + ')').waitFor();
+        assert.equal(await shield.getAttribute('aria-expanded'),'true');
         assert.equal(await page.locator('.food-review-icon:focus').count(),1);
         if (scenario) {
             const warning = page.locator('[data-food-status=review] .food-review-icon');
