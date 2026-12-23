@@ -110,6 +110,14 @@ class Household:
             result[row["category"]].append({"label": row["label"], "terms": row["terms"]})
         return result
 
+    def focus_editor(self, pid):
+        """Scope this request's editor without changing who the household shops for."""
+        check(isinstance(pid, str) and pid in self.active, "Choose an active person from your family.")
+        self.single = pid
+        # Bind the draft to both the household version and this person. Two
+        # open editors must never be able to exchange their save payloads.
+        self.revision = uuid5(NAMESPACE_URL, self.revision + "/profile/" + pid).hex
+
     def editor(self):
         if self.single:
             rules, meta = profiles.unpack_document(self.document(self.single))
@@ -242,7 +250,7 @@ class Household:
             return dict(message=f"Pin {name} to these people.", affected=self.names(self.expand(ids)))
         if action in ("create", "edit"):
             pid = body.get("id")
-            check(action == "create" or (isinstance(pid, str) and pid in self.people))
+            check(action == "create" or (isinstance(pid, str) and pid in self.active))
             name = profiles._private_text(body.get("name"), 60)
             check(name, "Enter a display name.")
             check(not any((action == "create" or p["id"] != pid) and p["name"].casefold() == name.casefold()

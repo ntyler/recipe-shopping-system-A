@@ -106,8 +106,15 @@ def api_save_food_rules_route():
                     or not row["label"].strip() or not isinstance(row.get("terms"), list)
                     or not row["terms"] or not all(isinstance(t, str) and t.strip() for t in row["terms"])):
                 return jsonify(ok=False, error="Complete each label and its matching terms."), 400
+    edit_person = data.get("edit_person")
+    if "edit_person" in data:
+        from PushShoppingList.services.storage_service import active_user_id
+        if not active_user_id() or data.get("viewer_user_id") != active_user_id():
+            return jsonify(ok=False, error="Reload this account before editing rules."), 403
+        if not isinstance(edit_person, str) or not edit_person:
+            return jsonify(ok=False, error="Choose an active person from your family."), 400
     try:
-        rules = save_settings(incoming, data.get("dietary"), data.get("approvals"))
+        rules = save_settings(incoming, data.get("dietary"), data.get("approvals"), edit_person=edit_person)
     except ProfileError as error:
         return jsonify(ok=False, error=str(error), checks=error.checks), error.status
     except OSError:

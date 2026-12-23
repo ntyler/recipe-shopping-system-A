@@ -98,11 +98,13 @@ def _read():
     return unpack_document(data)
 
 
-def editor_context(*, with_people=False):
+def editor_context(*, with_people=False, edit_person=None):
     household = None
-    if with_people:
+    if with_people or edit_person is not None:
         from PushShoppingList.services.personal_profiles import Household
         household = Household(read_document())
+        if edit_person is not None:
+            household.focus_editor(edit_person)
         rules, meta = household.editor()
     else:
         rules, meta = _read()
@@ -119,7 +121,7 @@ def editor_context(*, with_people=False):
         guidance_by_id[profile["id"]] = {"note": note, "url": url if url in SOURCES else "",
                                          "publisher": SOURCES.get(url, "")}
     return {"food_rules": rules, "dietary": meta, "active_rules": active_ids(meta),
-            **({"personal": household.snapshot()} if household else {}),
+            **({"personal": household.snapshot()} if with_people else {}),
             "profile_guidance": guidance_by_id, "rule_origins": ORIGINS,
             "condition_kinds": list(guide_kinds), "condition_kind_defaults": defaults}
 
@@ -397,15 +399,17 @@ def _legacy_update(incoming, rules, meta):
     return rules, meta
 
 
-def save_settings(incoming, metadata=None, approvals=None):
+def save_settings(incoming, metadata=None, approvals=None, *, edit_person=None):
     if metadata is not None and not active_user_id():
         raise ProfileError("Sign in to save dietary profiles.", 403)
     with workspace_write_lock("food-rules", timeout_seconds=5):
         data = read_document()
         household = None
-        if "_household" in data:
+        if "_household" in data or edit_person is not None:
             from PushShoppingList.services.personal_profiles import Household
             household = Household(data)
+            if edit_person is not None:
+                household.focus_editor(edit_person)
             if not household.single or metadata is None:
                 raise ProfileError("Choose one person in Rules & Automation before editing.", 409)
             old_rules, old = household.editor()

@@ -52,6 +52,17 @@ def calls(monkeypatch):
     return calls
 
 
+def test_organize_from_shopping_profile_editor(client, calls):
+    data = payload(client)
+    page = client.get("/sections/rules?viewer_user_id=user-a&edit_person=me")
+    scoped = json.loads(page.get_data(as_text=True).split('id="rulesEditorData">')[1].split("</script>")[0])
+    data.update(edit_person="me", revision=scoped["dietary"]["revision"])
+    result = client.post(URL, json=data)
+    assert result.status_code == 200, result.data
+    assert result.get_json()["revision"] == data["revision"]
+    assert payload(client)["revision"] != data["revision"]
+
+
 def test_scoped_preview_17_rules_usage_and_revision(client, tmp_path, calls):
     doc = draft(client)
     for term in ["bha", "bht", "red dye", "msg", "corn syrup", "sweeteners", "hydrogenated oil",

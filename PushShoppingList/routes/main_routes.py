@@ -349,6 +349,34 @@ def lightweight_cookbook_view():
     return view
 
 
+def rules_asset_versions():
+    return {
+        "editor_utils_js_version": static_asset_version("js/editor-utils.js"),
+        "rules_editor_css_version": static_asset_version("css/rules-editor.css"),
+        "edit_history_js_version": static_asset_version("js/edit-history.js"),
+        "dietary_conflicts_js_version": static_asset_version("js/dietary-conflicts.js"),
+        "dietary_guide_js_version": static_asset_version("js/dietary-guide.js"),
+        "dietary_profiles_js_version": static_asset_version("js/dietary-profiles.js"),
+        "dietary_profile_match_js_version": static_asset_version("js/dietary-profile-match.js"),
+        "dietary_organizer_js_version": static_asset_version("js/dietary-organizer.js"),
+        "dietary_organizer_css_version": static_asset_version("css/dietary-organizer.css"),
+        "dietary_dashboard_js_version": static_asset_version("js/dietary-dashboard.js"),
+        "rule_workspace_js_version": static_asset_version("js/rule-workspace.js"),
+        "rule_workspace_css_version": static_asset_version("css/rule-workspace.css"),
+        "dietary_table_js_version": static_asset_version("js/dietary-table.js"),
+        "dietary_draft_js_version": static_asset_version("js/dietary-draft.js"),
+        "dietary_dashboard_css_version": static_asset_version("css/dietary-dashboard.css"),
+        "health_conditions_js_version": static_asset_version("js/health-conditions.js"),
+        "condition_choices_js_version": static_asset_version("js/condition-choices.js"),
+        "condition_links_js_version": static_asset_version("js/condition-links.js"),
+        "condition_insights_js_version": static_asset_version("js/condition-insights.js"),
+        "condition_research_js_version": static_asset_version("js/condition-research.js"),
+        "condition_picker_js_version": static_asset_version("js/condition-picker.js"),
+        "health_conditions_css_version": static_asset_version("css/health-conditions.css"),
+        "rules_editor_js_version": static_asset_version("js/rules-editor.js"),
+    }
+
+
 def shared_page_context(active_public_user=None):
     active_public_user = active_public_user or current_public_user()
     admin_support_history = support_access_notices_for_user(active_public_user, limit=None)
@@ -397,28 +425,7 @@ def shared_page_context(active_public_user=None):
         "app_css_version": static_asset_version("css/app.css"),
         "menu_builder_css_version": static_asset_version("css/menu_builder.css"),
         "app_js_version": static_asset_version("js/app.js"),
-        "rules_editor_css_version": static_asset_version("css/rules-editor.css"),
-        "edit_history_js_version": static_asset_version("js/edit-history.js"),
-        "dietary_conflicts_js_version": static_asset_version("js/dietary-conflicts.js"),
-        "dietary_guide_js_version": static_asset_version("js/dietary-guide.js"),
-        "dietary_profiles_js_version": static_asset_version("js/dietary-profiles.js"),
-        "dietary_profile_match_js_version": static_asset_version("js/dietary-profile-match.js"),
-        "dietary_organizer_js_version": static_asset_version("js/dietary-organizer.js"),
-        "dietary_organizer_css_version": static_asset_version("css/dietary-organizer.css"),
-        "dietary_dashboard_js_version": static_asset_version("js/dietary-dashboard.js"),
-        "rule_workspace_js_version": static_asset_version("js/rule-workspace.js"),
-        "rule_workspace_css_version": static_asset_version("css/rule-workspace.css"),
-        "dietary_table_js_version": static_asset_version("js/dietary-table.js"),
-        "dietary_draft_js_version": static_asset_version("js/dietary-draft.js"),
-        "dietary_dashboard_css_version": static_asset_version("css/dietary-dashboard.css"),
-        "health_conditions_js_version": static_asset_version("js/health-conditions.js"),
-        "condition_choices_js_version": static_asset_version("js/condition-choices.js"),
-        "condition_links_js_version": static_asset_version("js/condition-links.js"),
-        "condition_insights_js_version": static_asset_version("js/condition-insights.js"),
-        "condition_research_js_version": static_asset_version("js/condition-research.js"),
-        "condition_picker_js_version": static_asset_version("js/condition-picker.js"),
-        "health_conditions_css_version": static_asset_version("css/health-conditions.css"),
-        "rules_editor_js_version": static_asset_version("js/rules-editor.js"),
+        **rules_asset_versions(),
         "firebase_auth_js_version": static_asset_version("js/firebase-auth.js"),
         "firebase_web_config": firebase_web_config(),
         "support_public_config": {
@@ -7128,6 +7135,24 @@ def recipe_view_section():
 
 @main_bp.route("/sections/rules")
 def rules_section():
+    if "edit_person" in request.args:
+        owner = active_user_id()
+        if not owner or is_guest_session() or request.args.get("viewer_user_id") != owner:
+            abort(403)
+        pid = request.args["edit_person"]
+        try:
+            editor = food_editor_context(edit_person=pid)
+        except ProfileError as error:
+            abort(error.status)
+        editor.update(edit_person=pid, viewer_user_id=owner, dietary_kinds=DIETARY_KINDS)
+        editor["active_rules"] = list(editor["active_rules"])
+        response = make_response(render_template(
+            "personal_profile_rules.html", editor=editor, **editor, master_shortcuts=[],
+            app_css_version=static_asset_version("css/app.css"), **rules_asset_versions(),
+        ))
+        response.cache_control.no_store = True
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        return response
     return render_template(
         "sections/rules.html",
         **rules_context(),

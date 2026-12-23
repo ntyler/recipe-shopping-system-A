@@ -113,7 +113,7 @@ async function refreshSavedRules(section, title) {
         if (command==="organize") {
             if (typeof openDietaryOrganizer!=="function") return notice("Reload to use the organizer.");
             return openDietaryOrganizer({
-                draft:food,meta,saved,kinds,categories:dietarySections,health:tool.health,
+                draft:food,meta,saved,kinds,categories:dietarySections,health:tool.health,editPerson:data.edit_person,
                 cancel:()=>button.focus({preventScroll:true}),
                 apply:(rules,profiles,consent)=>tool.apply(rules,profiles,consent,"Organize dietary profiles")
             });

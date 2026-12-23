@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Food rules &amp; health · AI Pantry</title>
+    {% include "includes/public_theme_head.html" %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css', v=app_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode.css', v=app_css_version) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/personal-profiles.css', v=2) }}">
+</head>
+<body class="pp-rules-page">
+    <main id="rulesCard">
+        <section class="rules-group food-dashboard">
+            {% set impact = "Required and Avoid affect eligibility. Review flags products. Prefer improves their ranking." %}
+            {% include "sections/dietary_profiles.html" %}
+        </section>
+        <script type="application/json" id="rulesEditorData">{{ editor|tojson }}</script>
+    </main>
+    {% include "sections/rules_editor.html" %}
+    <script src="{{ url_for('static', filename='js/editor-utils.js', v=editor_utils_js_version) }}"></script>
+    <script src="{{ url_for('static', filename='js/edit-history.js', v=edit_history_js_version) }}"></script>
+    {% include "includes/rules_workspace_assets.html" %}
+</body>
+</html>

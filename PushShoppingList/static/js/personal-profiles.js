@@ -1,6 +1,7 @@
 // Personal profiles select whose rules apply. Dietary profiles still group rules.
 (()=>{
     const api="/api/personal-profiles";
+    const viewer=document.querySelector(".pp-trigger").dataset.profileViewer;
     const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
     const dialog=document.createElement("dialog");
     dialog.className="pp-dialog";
@@ -8,7 +9,7 @@
     document.body.append(dialog);
     const find=q=>dialog.querySelector(q);
     const button=(action,text,id="",primary=false)=>`<button type="button" data-person="${action}" data-id="${esc(id)}" class="${primary?"pp-primary":""}">${esc(text)}</button>`;
-    let data, pending=false, back, revision;
+    let data, pending=false, back, revision, editing;
     const person=id=>data.people.find(p=>p.id===id);
     const name=id=>person(id)?.name || "Unavailable member";
     const names=ids=>ids.map(name).join(", ");
@@ -31,8 +32,7 @@
     }
     async function request(body,query="") {
         const url=new URL(api+query,location.origin);
-        const viewer=document.body.dataset.viewerUserId;
-        if (viewer) url.searchParams.set("viewer_user_id",viewer);
+        url.searchParams.set("viewer_user_id",viewer);
         const response=await fetch(url,{cache:"no-store",...body&&{
             method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,revision:data.revision})
         }});
@@ -43,7 +43,7 @@
     function page(title,body,action,submit) {
         dialog.innerHTML=`<form><header><h2 id="ppTitle">${esc(title)}</h2>${button("close","Close")}</header>
             <div class="pp-body">${body}</div><div role="alert"></div>
-            <footer>${button(back?"back":"close",back?"Back":"Cancel")}
+            <footer>${button(back?"back":"close",back && !editing?"Back":"Cancel")}
             ${submit?`<button class="pp-primary" type="submit">${esc(action)}</button>`:""}</footer></form>`;
         dialog.querySelector("form").onsubmit=e=>{
             e.preventDefault();
@@ -71,18 +71,25 @@
     async function save(payload) {
         if (hasDraft()) throw Error("Finish or discard your rule edits before switching profiles.");
         await request(payload);
+        if (editing && payload.action==="edit") return refreshPicker();
         dialog.close();
         location.reload();
     }
     async function preview(payload) {
         const {preview}=await request(payload);
         const previous=find("form"), oldBack=back;
-        back=()=>{dialog.replaceChildren(previous);back=oldBack;};
+        back=()=>{dialog.replaceChildren(previous);back=oldBack;find("input,button[type=submit]")?.focus();};
         page("Review changes",`<p>${esc(preview.message)}</p>
             ${preview.affected?`<p><strong>Applies to</strong> · ${esc(preview.affected)}</p>`:""}
             ${preview.previous?`<p>Previously · ${esc(preview.previous)}</p>`:""}
             ${preview.labels?`<ul>${preview.labels.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}`,
             "Confirm changes",()=>save({...payload,confirm:preview}));
+        if (editing) find("[data-person=back]").textContent="Back";
+    }
+    function editButton(p) {
+        const label=esc(p.name==="My Profile"?"Edit My Profile":"Edit "+p.name+"’s profile");
+        return `<button type="button" data-person="quick-edit" data-id="${esc(p.id)}"
+            aria-label="${label}" title="${label}">${document.getElementById("ppEditIcon").innerHTML}</button>`;
     }
     function picker(ids,owner="",entire=true,quick=false) {
         const all=ids.includes("*");
@@ -90,23 +97,81 @@
             ${entire?`<label class="pp-person"><input type="checkbox" name="all" ${all?"checked":""}>Entire Household<small>Includes future members</small></label>`:""}
             ${active().map(p=>`<div class="pp-choice"><label class="pp-person"><input type="checkbox" name="people" value="${esc(p.id)}"
                 ${ids.includes(p.id)||owner===p.id?"checked":""} ${all||p.id===owner?"disabled":""} data-fixed="${p.id===owner}">
-                <span class="pp-icon">${esc(p.avatar || Array.from(p.name)[0])}</span>${esc(p.name)}
+                <span class="pp-icon" aria-hidden="true">${esc(p.avatar || Array.from(p.name)[0])}</span><span class="pp-name">${esc(p.name)}</span>
                 <small>${esc([p.id===owner?"Owner":p.relationship,p.id==="me"?"You":""].filter(Boolean).join(" · "))}</small></label>
+                ${quick?editButton(p):""}
                 ${quick?button("use","Only",p.id):""}</div>`).join("")}</fieldset>`;
     }
     dialog.addEventListener("change",e=>{
         if (e.target.name==="all") for (const el of dialog.querySelectorAll('[name="people"]'))
             el.disabled=e.target.checked||el.dataset.fixed==="true";
     });
-    function choose() {
+    function choose(ids=data.selected) {
         back=null;
-        page("Shopping for",`<p>Choose one person to edit their rules, or combine rules for several people. This selection stays in your account.</p>
-            ${picker(data.selected,"",true,true)}
+        page("Shopping for",`<p>Choose who you're shopping for. Tap the pencil to edit a person's profile and food rules.</p>
+            ${picker(ids,"",true,true)}
             <div class="pp-actions">${button("manage","Manage profiles")}${button("create","＋ Add person")}${button("lists","Shopping lists")}${button("barcode","Check label")}</div>
             ${data.lists.current?`<p class="pp-warning">Current list pinned to ${esc(summary(data.lists.current))}. Change this in Shopping lists.</p>`:""}`,
             "Use selection",()=>save({action:"select",people:selected()}));
         for (const el of dialog.querySelectorAll('[data-person=use]'))
             el.setAttribute("aria-label","Shop only for "+name(el.dataset.id));
+    }
+    function returnToPicker() {
+        const {id,ids,all,top}=editing;
+        editing=null;
+        dialog.classList.remove("pp-rules");
+        choose(ids);
+        const household=find("[name=all]");
+        household.checked=all;
+        household.dispatchEvent(new Event("change",{bubbles:true}));
+        find(".pp-body").scrollTop=top;
+        const pencil=[...dialog.querySelectorAll("[data-person=quick-edit]")].find(el=>el.dataset.id===id);
+        (pencil || household).focus({preventScroll:true});
+    }
+    async function refreshPicker() {
+        const rulesChanged=dialog.classList.contains("pp-rules");
+        try {
+            data=await request();
+            heading(data);
+            if (rulesChanged && document.getElementById("rulesCard")) {
+                await refreshStoreMarkup({cacheBust:true});
+            } else if (document.querySelector("#rulesCard .pp-ready")) {
+                await refreshLazySection("rules",{cacheBust:true});
+            }
+        } catch {
+            returnToPicker();
+            find("[role=alert]").textContent="Changes saved. Reload to see the latest profile.";
+            return;
+        }
+        returnToPicker();
+    }
+    function openRules(id) {
+        if (editing?.id!==id) return;
+        if ([...dialog.querySelectorAll("input")].some(el=>el.value!==el.defaultValue))
+            throw Error("Save your profile changes before editing food rules.");
+        const url=new URL("/sections/rules",location.origin);
+        url.searchParams.set("edit_person",id);
+        url.searchParams.set("viewer_user_id",viewer);
+        const frame=document.createElement("iframe");
+        frame.title="Food rules and health for "+name(id);
+        frame.addEventListener("profile-rules-saved",()=>{
+            if (frame.isConnected && editing?.id===id) run(refreshPicker);
+        });
+        frame.onload=()=>{
+            if (!frame.isConnected) return;
+            find("[role=status]")?.remove();
+            if (!frame.contentDocument?.querySelector('[data-workspace="ready"]')) {
+                frame.remove();
+                dialog.classList.remove("pp-rules");
+                details(id,false);
+                find("[role=alert]").textContent="Couldn’t load this person’s rules. Try again.";
+            }
+        };
+        frame.src=url.href;
+        dialog.classList.add("pp-rules");
+        back=returnToPicker;
+        page(name(id)+" · Food rules & health",'<span role="status">Loading food rules…</span>');
+        find(".pp-body").append(frame);
     }
     function manage() {
         back=choose;
@@ -127,12 +192,13 @@
             ${esc(r.label)} <small>${esc(r.category)} · ${r.active?esc(recipients(r)):"Inactive"}</small></label>`).join("")}</fieldset>`;
     }
     function details(id,duplicate) {
-        back=manage;
+        back=editing?returnToPicker:manage;
         const p=person(id)||{};
         const fields=[["name","Display name",60],["relationship","Relationship (optional)",40],["avatar","Initials or emoji (optional)",6]];
         page(duplicate?"Duplicate personal profile":id?"Edit personal profile":"Add a person",
             fields.map(([key,text,n])=>`<label>${text}<input type="text" maxlength="${n}" name="${key}" value="${esc(duplicate?"":p[key])}" ${key==="name"?"required":""}></label>`).join("")+
-            (duplicate?`<p>Choose rules to copy as always active. Health links and dietary groups stay with the original person.</p>${rulePicker(id,[])}`:
+            (editing?button("rules","Food rules & health",id):
+            duplicate?`<p>Choose rules to copy as always active. Health links and dietary groups stay with the original person.</p>${rulePicker(id,[])}`:
             !id?"<p>This also adds a family member for meal planning. Only household rules apply initially.</p>":""),
             "Preview",()=>preview({action:duplicate||!id?"create":"edit",id:duplicate?"":id,
                 ...Object.fromEntries(fields.map(([k])=>[k,find(`[name="${k}"]`).value.trim()])),
@@ -199,7 +265,14 @@
         });
     }
     const commands={
-        switch:choose, manage, lists, barcode, assign, inspect,
+        switch:()=>choose(), manage, lists, barcode, assign, inspect,
+        "quick-edit":id=>{
+            if (!person(id) || person(id).archived) return;
+            editing={id,ids:checked("people"),all:find("[name=all]").checked,top:find(".pp-body").scrollTop};
+            details(id,false);
+            find("[name=name]").focus({preventScroll:true});
+        },
+        rules:openRules,
         link:id=>preview({action:"link",id}),
         edit:id=>details(id,false),create:()=>details("",false),duplicate:id=>details(id,true),
         archive:id=>preview({action:"archive",id}),restore:id=>preview({action:"restore",id}),
@@ -211,12 +284,17 @@
             boxes.forEach(el=>el.checked=value);
         }
     };
+    dialog.addEventListener("cancel",event=>{
+        if (pending || editing) event.preventDefault();
+        if (!pending && editing) returnToPicker();
+    });
     document.addEventListener("click",event=>{
         const trigger=event.target.closest('[data-person],a[aria-label="Scan Barcode"]');
         if (!trigger) return;
         event.preventDefault();
         const {id,person:action="barcode",owner}=trigger.dataset;
-        if (action==="close") return dialog.close();
+        if (pending) return;
+        if (action==="close") return editing?returnToPicker():dialog.close();
         if (action==="back") return back?.();
         run(async()=>{
             if (!dialog.open) {

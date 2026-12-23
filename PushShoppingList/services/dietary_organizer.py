@@ -90,8 +90,8 @@ def _validated(raw, rows, allow_categories):
     return result
 
 
-def _current(revision):
-    meta = profiles.editor_context()["dietary"]
+def _current(revision, edit_person):
+    meta = profiles.editor_context(edit_person=edit_person)["dietary"]
     if revision != meta["revision"]:
         raise profiles.ProfileError("Your saved rules changed. Reload before organizing this draft.", 409)
     return meta
@@ -102,7 +102,8 @@ def organize_rules(data):
         raise profiles.ProfileError("Sign in to organize rules.", 401)
     check = profiles.check
     check(isinstance(data, dict) and data.get("consent") is True, "Confirm data sharing before analysis.")
-    meta = _current(data.get("revision"))
+    edit_person = data.get("edit_person")
+    meta = _current(data.get("revision"), edit_person)
     known = {r["id"] for rows in meta["rows"].values() for r in rows}
     # Newly drafted rows can be organized before their first save. They are never
     # looked up in another workspace or used to update a persisted document.
@@ -138,5 +139,5 @@ def organize_rules(data):
         groups = _validated(raw, rows, categories)
     except (ValueError, TypeError, KeyError, IndexError, AttributeError):
         return {"ok": False, "error": "Could not verify every suggestion. Retry or select fewer rules."}, 422
-    _current(meta["revision"])
+    _current(meta["revision"], edit_person)
     return {"ok": True, "profiles": groups, "revision": meta["revision"], "used_ai": True}, 200

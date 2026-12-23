@@ -1,20 +1,20 @@
 // Only grocery categories and terms are sent for grouping. IDs are replaced on the server.
-async function requestDietaryGroups(candidates,savedIds,revision,suggest_categories,signal) {
+async function requestDietaryGroups(candidates,savedIds,revision,suggest_categories,signal,editPerson) {
     const rules=candidates.map(r=>({id:r.id,category:r.key,terms:splitFoodRestrictionTerms(r.terms)}));
     const response=await fetch("/api/food_rules/organize",{
         method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"fetch"},
-        body:JSON.stringify({rules,consent:true,revision,suggest_categories,
+        body:JSON.stringify({rules,consent:true,revision,suggest_categories,edit_person:editPerson,
             new_ids:rules.filter(r=>!savedIds.has(r.id)).map(r=>r.id)}),signal
     });
     const result=await response.json().catch(()=>null);
     if (!response.ok || !result?.ok || result.revision!==revision)
         throw new Error(result?.error || "The request failed. Check your connection and try again.");
-    if (result.openai_usage_dashboard) syncOpenAiUsageDashboardFromResponse(result);
+    if (result.openai_usage_dashboard) window.syncOpenAiUsageDashboardFromResponse?.(result);
     return result.profiles;
 }
 
 // A private, disposable preview. The editor owns history and the only save operation.
-function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, cancel, health}) {
+function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, cancel, health, editPerson}) {
     const dialog = document.createElement("dialog");
     dialog.id = "dietaryOrganizer";
     dialog.className = "rules-editor-dialog";
@@ -127,7 +127,7 @@ function openDietaryOrganizer({draft, meta, saved, kinds, categories, apply, can
         page(`<div class="org-loading"><progress aria-label="Analyzing rules"></progress>
             <h3>Analyzing ${candidates.length} rules…</h3><p>Cancel to discard the results. A request already sent may still count toward usage.</p></div>`, "");
         try {
-            const proposed = await requestDietaryGroups(candidates,savedIds,meta.revision,config.categories,controller.signal);
+            const proposed = await requestDietaryGroups(candidates,savedIds,meta.revision,config.categories,controller.signal,editPerson);
             if (controller.signal.aborted) return;
             approved = request;
             selected = candidates;

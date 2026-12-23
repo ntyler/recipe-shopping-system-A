@@ -466,6 +466,10 @@ function dietaryDashboardModel(data) {
         async function save() {
             if (busy || action("save").disabled) return;
             const body = draft.snapshot();
+            if (data.edit_person) {
+                body.edit_person=data.edit_person;
+                body.viewer_user_id=data.viewer_user_id;
+            }
             const {consent,pending,eligibility,conditions,decisions,notes} = draft.confirmations(body);
             if (health.hidden && (pending.length || conditions.length || decisions || notes)) return sync("Show health details to review changes before saving.");
             const describe = c=>`${c.action} product eligibility · ${titles[c.category]} · ${c.label}`;
@@ -505,6 +509,11 @@ function dietaryDashboardModel(data) {
             const {pinned} = draft.state();
             draft.reset();
             count=0;
+            if (data.edit_person) {
+                if (window.frameElement) window.frameElement.dispatchEvent(new Event("profile-rules-saved"));
+                else location.reload();
+                return;
+            }
             const region = appMainScrollRegion(), top = region?.scrollTop;
             revealSaved=workspace.compact?pinned[0]:null;
             let text = await refreshSavedRules(section,"Food Restriction Rules");
@@ -547,8 +556,10 @@ function dietaryDashboardModel(data) {
         },{signal});
         // Back from Master Data may restore a cached copy of the old profile picker.
         window.addEventListener("pageshow",event=>{
-            if (event.persisted && !count && !busy && !document.querySelector("dialog[open]"))
-                refreshLazySection("rules",{cacheBust:true});
+            if (event.persisted && !count && !busy && !document.querySelector("dialog[open]")) {
+                if (data.edit_person) location.reload();
+                else refreshLazySection("rules",{cacheBust:true});
+            }
         },{signal});
 
         function quickFilter(key) {

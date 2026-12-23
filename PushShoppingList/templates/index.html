@@ -399,27 +399,7 @@ data-app-initial-page="{{ initial_app_page|default('') }}"
     <script src="{{ url_for('static', filename='js/import-workspace.js') }}"></script>
 </template>
 <template id="rulesWorkspaceAssets">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/rules-editor.css', v=rules_editor_css_version) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-organizer.css', v=dietary_organizer_css_version) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/dietary-dashboard.css', v=dietary_dashboard_css_version) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/health-conditions.css', v=health_conditions_css_version) }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/rule-workspace.css', v=rule_workspace_css_version) }}">
-<script src="{{ url_for('static', filename='js/dietary-conflicts.js', v=dietary_conflicts_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/dietary-profile-match.js', v=dietary_profile_match_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/dietary-guide.js', v=dietary_guide_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/dietary-profiles.js', v=dietary_profiles_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/dietary-organizer.js', v=dietary_organizer_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/dietary-draft.js', v=dietary_draft_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/condition-picker.js', v=condition_picker_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/condition-choices.js', v=condition_choices_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/condition-links.js', v=condition_links_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/condition-insights.js', v=condition_insights_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/condition-research.js', v=condition_research_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/health-conditions.js', v=health_conditions_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/dietary-table.js', v=dietary_table_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/rule-workspace.js', v=rule_workspace_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/dietary-dashboard.js', v=dietary_dashboard_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/rules-editor.js', v=rules_editor_js_version) }}"></script>
+    {% include "includes/rules_workspace_assets.html" %}
 </template>
 <script id="supportPublicConfig" type="application/json">{{ support_public_config|tojson }}</script>
 <script id="firebaseWebConfig" type="application/json">{{ firebase_web_config|tojson }}</script>

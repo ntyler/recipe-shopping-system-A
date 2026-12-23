@@ -223,3 +223,41 @@ def test_switcher(rules_app):
     script = Path(__file__).with_name("browser") / "personal_profiles.cjs"
     result = run_browser(rules_app, script.read_text(encoding="utf-8"), {"screens": os.getenv("RULES_QA")})
     assert result["errors"] == []
+
+
+def test_edit_person_rules_without_switching(client):
+    pid = change(client, "create", name="Nate")["people"][-1]["id"]
+    change(client, "select", people=["*"])
+    url = "/sections/rules?viewer_user_id=user-a&edit_person=" + pid
+    response = client.get(url)
+    assert response.status_code == 200
+    assert "no-store" in response.headers["Cache-Control"]
+    data = json.loads(response.get_data(as_text=True).split('id="rulesEditorData">')[1].split("</script>")[0])
+    body = {key: data[key] for key in ("food_rules", "dietary", "edit_person", "viewer_user_id")}
+    assert not any(body["food_rules"].values())
+    body["food_rules"]["avoid"].append({"label": "No kelp", "terms": ["kelp"]})
+    body["dietary"]["rows"]["avoid"].append(dict(id=uuid4().hex, independent=True, origin="manual"))
+    assert client.post("/api/food_rules", json=dict(body, edit_person="me")).status_code == 409
+    assert client.post("/api/food_rules", json=dict(body, viewer_user_id="user-b")).status_code == 403
+    result = client.post("/api/food_rules", json=body)
+    assert result.status_code == 200, result.data
+    state = read(client)
+    assert state["selected"] == ["*"]
+    assert [r["owner"] for r in state["records"] if r["label"] == "No kelp"] == [pid]
+    assert "kelp" in str(client.get("/api/food_rules").get_json()["food_rules"])
+    assert client.post("/api/food_rules", json=body).status_code == 409
+    change(client, "archive", id=pid)
+    assert client.get(url).status_code == 400
+    assert client.post("/api/food_rules", json=body).status_code == 400
+    sign_in(client, "user-b")
+    assert client.get(url).status_code == 403
+
+
+def test_shopping_profile_edit(rules_app, client):
+    change(client, "create", name="Nate")
+    change(client, "create", name="Gary")
+    script = Path(__file__).with_name("browser") / "personal_profiles.cjs"
+    result = run_browser(rules_app, script.read_text(encoding="utf-8"), {"screens": os.getenv("RULES_QA"), "edit": True})
+    assert result["errors"] == []
+    assert read(client)["selected"] == ["me"]
+    assert [row["owner"] for row in read(client)["records"] if row["label"] == "Check kelp"] == [result["gary"]]

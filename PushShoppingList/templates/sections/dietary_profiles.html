@@ -49,7 +49,7 @@
             </button>
             <button type="button" class="rules-edit-btn" data-profiles hidden aria-haspopup="dialog">Manage Dietary Profiles</button>
             {# The legacy editor remains available if the workspace script fails to load. #}
-            {{ rules_edit("food_restrictions", "Food Restriction Rules") }}
+            {% if edit_person is not defined %}{{ rules_edit("food_restrictions", "Food Restriction Rules") }}{% endif %}
         </div>
     </div>
     <div id="frNew" class="fr-only" hidden></div>
