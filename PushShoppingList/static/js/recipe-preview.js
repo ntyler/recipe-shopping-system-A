@@ -703,12 +703,32 @@ function renderIntegratedRecipePreview(state) {
     return revealChoice;
 }
 
+// Reuse the selected list, including its task keys and Quick Edit handlers.
+// Native details hides everything except its summary while collapsed.
+function syncRecipePreviewBundle(details) {
+    const option = details.querySelector('.recipe-preview-choice-option[data-selected="true"]');
+    if (!option) return;
+    const group = details.parentElement;
+    details.querySelector('summary').setAttribute('aria-expanded', String(details.open));
+    if (details.open) {
+        const list = group.querySelector(':scope > ul');
+        if (list) option.insertBefore(list, option.querySelector(':scope > .quick-action'));
+    } else {
+        const list = option.querySelector(':scope > ul');
+        if (list) details.after(list);
+    }
+}
+
 function bindRecipePreviewChecklist(page, state) {
+    for (const details of page.querySelectorAll('details[data-preview-choice]')) {
+        details.addEventListener('toggle', () => syncRecipePreviewBundle(details));
+        syncRecipePreviewBundle(details);
+    }
     for (const total of page.querySelectorAll('details[data-preview-total]')) {
         total.open = Boolean(state.expandedTotals?.has(total.querySelector('[data-task-key]').dataset.taskKey));
     }
     bindRecipeTaskChecks();
-    syncRecipePreviewChoiceChecks(page);
+    syncRecipePreviewTotalChecks(page);
 }
 
 function rememberRecipePreviewChoices(state) {
@@ -929,9 +949,9 @@ async function refreshRecipePreviewMeals(state = integratedRecipePreview) {
     }
 }
 
-function syncRecipePreviewChoiceChecks(scope) {
+function syncRecipePreviewTotalChecks(scope) {
     if (!scope) return;
-    const groups = scope.matches('.recipe-preview-choice-group') ? [scope] : scope.querySelectorAll('.recipe-preview-choice-group');
+    const groups = scope.matches('.recipe-preview-total') ? [scope] : scope.querySelectorAll('.recipe-preview-total');
     groups.forEach(group => {
         const checkbox = group.querySelector('[data-preview-choice-check]');
         const items = [...group.querySelectorAll('.recipe-task-check')];
@@ -939,8 +959,7 @@ function syncRecipePreviewChoiceChecks(scope) {
         checkbox.checked = items.length > 0 && checked === items.length;
         checkbox.indeterminate = checked > 0 && checked < items.length;
         checkbox.disabled = items.length === 0;
-        group.querySelectorAll('.recipe-preview-choice-title, .recipe-preview-selection')
-            .forEach(label => label.classList.toggle('checked-item-text', checkbox.checked));
+        group.querySelector('.recipe-preview-choice-title').classList.toggle('checked-item-text', checkbox.checked);
     });
 }
 
@@ -1015,7 +1034,7 @@ async function applyRecipePreviewHistory(state, action, direction) {
         case 'checks':
             for (const key of action.keys) localStorage.setItem('recipe-task-checked:' + key,value ? '1' : '0');
             bindRecipeTaskChecks();
-            syncRecipePreviewChoiceChecks(state.page);
+            syncRecipePreviewTotalChecks(state.page);
             break;
         case 'scale':
             state.options.scale = value;
@@ -1094,7 +1113,7 @@ async function handleRecipePreviewChange(event) {
         return;
     }
     if (event.target.matches('[data-preview-choice-check]')) {
-        const group = event.target.closest('.recipe-preview-choice-group');
+        const group = event.target.closest('.recipe-preview-total');
         const checked = event.target.checked;
         const keys = [];
         group.querySelectorAll('.recipe-task-check').forEach(item => {
@@ -1103,12 +1122,12 @@ async function handleRecipePreviewChange(event) {
             keys.push(item.dataset.taskKey);
             saveRecipeTaskCheckedState(item,item.closest('.recipe-task-row')?.querySelector('.recipe-task-text'),item.dataset.taskKey);
         });
-        syncRecipePreviewChoiceChecks(group);
+        syncRecipePreviewTotalChecks(group);
         recordRecipePreviewChecks(event.target,keys);
         return;
     }
     if (event.target.matches('.recipe-task-check')) {
-        syncRecipePreviewChoiceChecks(event.target.closest('.recipe-preview-choice-group'));
+        syncRecipePreviewTotalChecks(event.target.closest('.recipe-preview-total'));
         recordRecipePreviewChecks(event.target,[event.target.dataset.taskKey]);
         return;
     }
@@ -1586,7 +1605,10 @@ window.addEventListener('beforeprint', () => {
     const state = integratedRecipePreview;
     if (!state || state.printChoices) return;
     state.printChoices = [...state.page.querySelectorAll('details[data-preview-choice]')].map(node => ({node, open: node.open}));
-    state.printChoices.forEach(({node}) => { node.open = true; });
+    state.printChoices.forEach(({node}) => {
+        node.open = true;
+        syncRecipePreviewBundle(node); // Print can start before the toggle event fires.
+    });
     for (const node of state.page.querySelectorAll('details[data-preview-total]')) {
         state.printChoices.push({node, open: node.open});
         node.open = state.options.print_bundle_info;
@@ -1594,7 +1616,10 @@ window.addEventListener('beforeprint', () => {
 });
 window.addEventListener('afterprint', () => {
     const state = integratedRecipePreview;
-    state?.printChoices?.forEach(({node, open}) => { node.open = open; });
+    state?.printChoices?.forEach(({node, open}) => {
+        node.open = open;
+        if (node.hasAttribute('data-preview-choice')) syncRecipePreviewBundle(node);
+    });
     if (state) {
         delete state.printChoices;
         if (!window.matchMedia?.('(any-pointer: coarse), (max-width: 768px), (display-mode: standalone)').matches) {

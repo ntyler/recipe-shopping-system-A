@@ -251,7 +251,7 @@ def test_quick_review_row_alignment_browser(rules_app, reviewed, tmp_path):
             {"ingredient": "ginger", "quantity": "1", "unit": "inch", "preparation": "peeled and minced"},
             recipe["ingredients"][0],
             {"ingredient": "fish broth + gluten or water", "recipe_ingredient_id": "liquid",
-             "requirement_label": "2 cups fish broth + 1 cup gluten or 2 cups water",
+             "requirement_label": "2 cups fish broth + 1 cup gluten or 2 cups water + 1 cup olive oil",
              "choice_label_mode": "auto", "default_option_id": "water", "substitutions": [
                  dict(ingredient="fish broth", alternative_id="broth", option_type="recipe_choice",
                       alternative_label="Fish broth", quantity="2", unit="cup", optional=False),
@@ -259,6 +259,8 @@ def test_quick_review_row_alignment_browser(rules_app, reviewed, tmp_path):
                       alternative_label="Fish broth", quantity="1", unit="cup", optional=False),
                  dict(ingredient="water", alternative_id="water", option_type="original",
                       alternative_label="Water", quantity="2", unit="cup", optional=False),
+                 dict(ingredient="olive oil", alternative_id="water", option_type="original",
+                      alternative_label="Water", quantity="1", unit="cup", optional=False),
              ]},
         ]
         edit.save_recipe_output(URL, recipe)

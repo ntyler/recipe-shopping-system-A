@@ -23,7 +23,7 @@ function element(selector) {
     });
     return elements.get(selector);
 }
-const choices = [{open:false}, {open:true}];
+const choices = [false,true].map(open => ({open, querySelector:()=>null, hasAttribute:()=>true}));
 const page = {querySelector:element, querySelectorAll:selector => selector === 'details[data-preview-choice]' ? choices : []};
 let printCalls = 0, openCalls = 0, request, revoked, checkClosed, tab;
 const ctx = {

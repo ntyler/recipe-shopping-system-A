@@ -275,7 +275,9 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await status('alternative',1,false);
             if (!await group.locator('details[open]').count()) await group.locator('summary').click();
             await conflict.locator('.food-review-icon').waitFor();
-            assert.equal(await rows.count(),3);
+            assert.equal(await rows.count(),4);
+            assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Cooking liquid');
+            assert.equal(await group.locator('[data-preview-choice-check]').count(),0);
             assert(await conflict.evaluate(row => getComputedStyle(row).borderInlineStartColor ===
                 getComputedStyle(row.querySelector('.food-review-icon')).color));
             const capture = async name => {
@@ -338,9 +340,15 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             assert.equal(await conflict.locator('.food-review-icon:focus').count(),1);
             await group.locator('summary').click();
             await parentWarning.waitFor();
-            assert.match(await group.innerText(), /^2 cups water\s*2 bundles/i);
+            const checklist = group.locator(':scope > ul');
+            await checklist.waitFor();
+            assert.equal(await group.locator('.recipe-preview-selection').innerText(),'Water');
+            assert.equal(await group.locator('.recipe-preview-choice-count').innerText(),'2 bundles');
+            assert.match(await checklist.innerText(), /2 cups\s*water.*1 cup\s*olive oil/is);
+            assert.equal(await checklist.locator('.recipe-task-check:visible').count(),2);
+            assert.equal(await checklist.locator('.food-review-icon,.food-choice-warning').count(),0);
             assert.doesNotMatch(await group.innerText(),/gluten|broth/i);
-            assert.equal(await group.locator('li:visible').count(),0);
+            assert.equal(await group.locator('li:visible').count(),2);
             assert(await parentWarning.locator('svg circle').isVisible());
             const blue = await shield.evaluate(el => getComputedStyle(el).color);
             assert.equal(await parentWarning.evaluate(el => getComputedStyle(el).color),blue);
@@ -399,12 +407,14 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             page.off('request',track);
             assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
 
-            // Combined shows only water. The shield still leads to the
+            // Combined shows only the selected ingredients. The shield still leads to the
             // authored gluten row without selecting the conflicting option.
             await ingredients.locator('[data-ingredient-view=combined]').click();
             await status('alternative',1,false);
             const sources = ingredients.locator('[data-preview-source-index]');
-            assert(await sources.filter({hasText:/water/i}).locator('.quick-bundle-link').isVisible());
+            assert.equal(await sources.locator('.quick-bundle-link:visible').count(),2);
+            assert.match(await ingredients.innerText(),/water.*olive oil/is);
+            assert.doesNotMatch(await ingredients.innerText(),/gluten|broth/i);
             assert.equal(await ingredients.locator('.food-choice-warning,.food-review-icon,[data-food-status]').count(),0);
             await captureView('combined');
             await shield.click();
@@ -470,7 +480,13 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                     const tools = el.querySelector(':scope > .quick-row-tools').getBoundingClientRect();
                     return (tools.left >= text.right-1 || tools.top >= text.bottom-1) && el.scrollWidth <= el.clientWidth+1;
                 }),width+'px title and warning overlap');
-                if (width === 390) await captureWarning('collapsed-mobile');
+                await checklist.waitFor();
+                const selectedRows = await measure(checklist.locator('li'));
+                aligned(selectedRows,width);
+                if (width === 390) {
+                    assert(!selectedRows[0].stacked,'Hidden conflicts should not stack the visible actions');
+                    await captureWarning('collapsed-mobile');
+                }
                 await parentWarning.press('Space');
                 await conflict.locator('.food-review-icon:focus').waitFor();
                 const layout = await measure(rows);
@@ -494,9 +510,12 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             aligned([...layouts.get(1920),...await measure(rows)],1920);
             await group.locator('summary').click();
             await parentWarning.waitFor();
-            assert.match(await group.innerText(),/2 cups fish broth \+ 1 cup gluten/i);
+            await checklist.waitFor();
+            assert.equal(await group.locator('.recipe-preview-selection').innerText(),'Fish broth');
+            assert.match(await checklist.innerText(),/2 cups\s*fish broth.*1 cup\s*gluten/is);
+            assert(await checklist.locator('.food-review-icon').isVisible());
             assert.doesNotMatch(await group.innerText(), /water/i);
-            assert.equal(await group.locator('li:visible').count(), 0);
+            assert.equal(await group.locator('li:visible').count(), 2);
             assert.equal(await parentWarning.getAttribute('data-kind'),'selected');
             await parentWarning.click();
             await group.locator('.recipe-preview-choice-options .food-review-icon:focus').waitFor();
@@ -795,11 +814,12 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await restore.click();
                 assert.equal(await label.inputValue(),'2 cups fish broth or water');
                 await button(choices,'Done').click();
-                await group.getByText('2 cups fish broth or water',{exact:true}).waitFor();
+                await choices.waitFor({state:'hidden'});
+                assert.equal(await title.innerText(),'Cooking liquid');
                 await button(group,'Edit ingredient').click();
                 await label.fill('Soup base for 2');
                 await button(choices,'Done').click();
-                await group.getByText('Soup base for 2',{exact:true}).waitFor();
+                await title.filter({hasText:'Soup base for 2'}).waitFor();
             } else {
                 await open();
                 await shot('choices');
@@ -879,7 +899,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await expanded.waitFor();
                 assert.equal(await button(bar,'Flagged only').getAttribute('aria-pressed'),'true');
                 await button(bar,'Flagged only').click();
-                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'2 cups fish broth or water');
+                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Cooking liquid');
                 await shot('expanded-desktop');
                 await expanded.locator('summary').press('Enter');
                 assert.equal(await expanded.count(),0);
@@ -888,7 +908,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await label.fill('Soup base for 2');
                 await shot('custom-heading');
                 await button(choices,'Cancel').click();
-                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'2 cups fish broth or water');
+                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Cooking liquid');
             }
             await button(head,'Save Changes').click();
             await button(page,'Save Without PDF').click();
@@ -906,7 +926,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Soup base for 2');
             } else if (scenario === 'split') {
                 await group.waitFor();
-                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'2 cups fish broth or water');
+                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Cooking liquid');
                 assert.equal(await group.locator('.recipe-preview-choice-count').innerText(),'2 options');
                 assert.equal(await group.locator('details[open]').count(),0);
                 await button(head,'Back to Editor').click();

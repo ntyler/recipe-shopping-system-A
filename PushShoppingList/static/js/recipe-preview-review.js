@@ -488,7 +488,8 @@ export function createFoodReview(state, signal) {
         }
         for (const entry of entries) {
             if (!entry.group.is_choice || !entry.line) continue;
-            const option = entry.line.closest('.recipe-preview-choice-option');
+            const option = entry.line.closest('.recipe-preview-choice-option')
+                || entry.line.closest('.recipe-preview-bundle')?.querySelector('.recipe-preview-choice-option[data-selected="true"]');
             const hide = filter && entry.group.requirement_id !== revealedId && !results.includes(entry);
             entry.line.classList.toggle('food-review-hidden', !!hide);
             option?.classList.toggle('food-review-hidden', !!hide && !results.some(result => result.option === entry.option));

@@ -120,6 +120,30 @@ function recipePreviewChoiceName(group) {
     return automatic || group.requirement_label || group.source_text || recipeAutomaticChoiceLabel(group.options);
 }
 
+// Keep full recipe wording for the editor and print. A disclosure only needs
+// the group name when open and the current option name when closed.
+function recipePreviewGroupHeading(group) {
+    if (group.choice_label_mode !== 'auto') {
+        const label = group.requirement_label?.trim();
+        // Older recipes may store the generated wording without a label mode.
+        if (label && (group.choice_label_mode === 'custom' || label !== recipeAutomaticChoiceLabel(group.options))) return label;
+        const source = group.source_text?.trim();
+        if (source && source.length <= 40 && !/^\d|\+|\bor\b/i.test(source)) return source;
+    }
+    const liquids = group.options.length && group.options.every(option => /\b(?:broth|stock|water)$/i.test(option.items[0]?.ingredient?.trim()));
+    return liquids ? 'Cooking liquid' : 'Ingredient choices';
+}
+
+function recipePreviewOptionHeading(option) {
+    if (!option) return 'Choose an option';
+    const names = option.items.map(item => item.ingredient).filter(Boolean);
+    const label = option.label?.trim();
+    // Unnamed options can arrive as "Original" or a generated list of names.
+    if (label && label !== 'Original' && label !== names.join(' + ')) return label;
+    if (names.length > 2) return names[0] + ' + ' + (names.length - 1) + ' more';
+    return names.join(' + ') || 'Ingredient choice';
+}
+
 function recipePreviewTotalsHtml(recipe, ingredientRow) {
     const esc = recipePreviewEscapeHtml;
     const origins = new Map();
@@ -179,25 +203,21 @@ function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), 
     if (combined && recipe.combined_ingredients) return recipePreviewTotalsHtml(recipe, ingredientRow);
     return (recipe.ingredient_groups || []).map(group => {
         if (!group.is_choice) return group.items.map(ingredientRow).join('');
-        const title = recipePreviewChoiceName(group);
-        const selection = group.items.map(item => {
-            const amount = [recipeChoiceAmount(item), item.ingredient].filter(Boolean).join(' ');
-            const detail = [item.preparation, item.optional && 'optional'].filter(Boolean).join(', ');
-            return detail ? `${amount} (${detail})` : amount;
-        }).join(' + ') || title;
+        const title = recipePreviewGroupHeading(group);
+        const selection = recipePreviewOptionHeading(group.options.find(option => option.id === group.selected_option_id));
         const kind = group.options.some(o => o.items.length > 1) ? 'bundle' : 'option';
-        const options = group.options.map((option, index) => {
+        const options = group.options.map(option => {
             const selected = option.id === group.selected_option_id;
-            // The resolver supplies a generated label for unnamed options.
-            const named = option.label && option.label !== 'Original' && option.label !== option.items.map(item => item.ingredient).join(' + ');
-            const label = named ? option.label : option.items.length === 1 ? option.items[0].ingredient : `Bundle ${index + 1}`;
+            const label = recipePreviewOptionHeading(option);
             return `<div class="recipe-preview-choice-option" data-selected="${selected}"><label class="recipe-preview-option-heading" title="Choose this ${kind} as the recipe default"><input type="radio" name="preview-choice-${recipePreviewEscapeAttribute(group.requirement_id)}" value="${recipePreviewEscapeAttribute(option.id)}" data-preview-choice-option data-preview-requirement="${recipePreviewEscapeAttribute(group.requirement_id)}" ${selected ? 'checked' : ''}><span>${recipePreviewEscapeHtml(label)}</span>${option.is_default ? '<small class="recipe-preview-option-selected">Default</small>' : ''}</label><ul>${option.items.map((item, itemIndex) => ingredientRow(item, itemIndex, selected, '', true)).join('')}</ul></div>`;
         }).join('');
-        return `<li class="recipe-preview-choice-group"><input type="checkbox" data-preview-choice-check aria-label="Mark ${recipePreviewEscapeAttribute(selection)} as prepared"><details data-preview-choice="${recipePreviewEscapeAttribute(group.requirement_id)}" ${expandedChoices.has(group.requirement_id) ? 'open' : ''}>
+        return `<li class="recipe-preview-choice-group recipe-preview-bundle"><details data-preview-choice="${recipePreviewEscapeAttribute(group.requirement_id)}" ${expandedChoices.has(group.requirement_id) ? 'open' : ''}>
             <summary>
+                <span class="recipe-preview-choice-chevron" aria-hidden="true">›</span>
+                <span class="recipe-preview-choice-print">${recipePreviewEscapeHtml(recipePreviewChoiceName(group))}</span>
                 <span class="recipe-preview-selection">${recipePreviewEscapeHtml(selection)}</span>
                 <span class="recipe-preview-choice-title">${recipePreviewEscapeHtml(title)}</span>
-                <span class="recipe-preview-choice-count">${group.options.length} ${kind}s</span><span class="recipe-preview-choice-chevron" aria-hidden="true">›</span>
+                <span class="recipe-preview-choice-count">${group.options.length} ${kind}s</span>
             </summary>
             <div class="recipe-preview-choice-options" role="radiogroup" aria-label="Choose one ${kind} for ${recipePreviewEscapeAttribute(title)}">${options}</div></details></li>`;
     }).join('') || '<li>No ingredients specified.</li>';

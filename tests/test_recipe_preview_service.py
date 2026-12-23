@@ -307,7 +307,7 @@ def test_explicit_selected_option_and_stale_selection_fallback(recipe):
 
 
 @pytest.mark.parametrize("selected, names", [("bundle", ["corn", "cumin", "onion"]), ("simple", ["corn"])])
-def test_preview_retains_original_corn_requirement_as_heading_not_duplicate_ingredient(recipe, selected, names):
+def test_preview_retains_original_corn_requirement_in_print_and_shows_short_headings(recipe, selected, names):
     source = "1 cup fresh or frozen corn"
     recipe["ingredients"][1] = {
         "recipe_ingredient_id": "corn-choice", "ingredient": "corn", "source_text": source,
@@ -342,7 +342,10 @@ def test_preview_retains_original_corn_requirement_as_heading_not_duplicate_ingr
         assert not group["items"][1].get("quantity")
         assert group["items"][2]["notes"] == "chopped"
     card = shared_preview_card(view)
-    assert [node.get_text() for node in card.select(".recipe-preview-choice-title")] == [source]
+    assert card.select_one(".recipe-preview-choice-print").text == source
+    assert card.select_one(".recipe-preview-choice-title").text == "Ingredient choices"
+    assert card.select_one(".recipe-preview-selection").text == ("corn + 2 more" if selected == "bundle" else "corn")
+    assert not card.select_one(".recipe-preview-bundle > input")
     selected_rows = selected_ingredients(card)
     selected_text = " ".join(row.get_text() for row in selected_rows)
     assert source not in selected_text
@@ -377,7 +380,10 @@ def test_automatic_choice_title_in_shared_print_and_preview_renderer(recipe, tex
     original = deepcopy(recipe)
     view = preview.build_recipe_preview({"url": URL, "options": {"scale": scale}})["recipe"]
     card = shared_preview_card(view)
-    assert card.select_one(".recipe-preview-choice-title").text == expected
+    assert card.select_one(".recipe-preview-choice-print").text == expected
+    assert card.select_one(".recipe-preview-choice-title").text == (
+        "Cooking liquid" if "broth" in text else "Ingredient choices"
+    )
     assert card.select_one(".recipe-preview-choice-count").text == f"{len(options)} options"
     assert view["ingredient_groups"][1]["source_text"] == text
     assert view["ingredients"][1]["ingredient"] == options[1]["ingredient"]
