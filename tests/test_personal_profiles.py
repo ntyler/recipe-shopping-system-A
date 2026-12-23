@@ -272,7 +272,7 @@ def test_profile_rule_library(rules_app, client):
     for kind, label, terms in [
         ("avoid", "No BHA", ["bha", "butylated hydroxyanisole"]),
         ("avoid", "No BHT", ["bht", "butylated hydroxytoluene"]),
-        ("review", "Check sweeteners", ["corn syrup", "high fructose corn syrup", "agave", "maltose"]),
+        ("review", "Check sweeteners", ["corn syrup", "high fructose corn syrup", "agave", "maltose", "glucose", "dextrose"]),
         ("review", "Check dyes", ["red 40", "blue 1", "yellow 6"]),
         ("prefer", "Whole grains", ["oats", "whole wheat"]),
         ("prefer", "Local produce", ["locally grown"]),

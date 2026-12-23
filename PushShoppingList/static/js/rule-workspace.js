@@ -7,7 +7,6 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     const input=find("[data-filter=search]");
     const storedKey="pantry.ruleLayout";
     const personal=root.classList.contains("fr-library");
-    const expandedTerms=new Set();
     const ruleIcon=people?.combined?'<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>':
         '<path d="m15 5 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z"/>';
     const plural=(n,label)=>n+" "+label+(n===1?"":"s");
@@ -189,12 +188,10 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
     const typeOptions=key=>Object.entries(titles).map(([id,name])=>option(id,name,id===key)).join("");
     const behaviorOptions=(independent,hasProfile=true)=>option("always",behaviorText(true),independent)+
         option("profile",behaviorText(false),!independent,!hasProfile);
-    function termTags(r,readonly,inline=false) {
-        const fold=personal && inline && r.terms.length>2;
-        const expanded=expandedTerms.has(r.id);
+    function termTags(r,readonly) {
         const tags=r.terms.map((term,i)=>{
             const text=esc(term), name=attr(term);
-            return `<span class="fr-term" ${fold && i>=2 && !expanded?"hidden":""} title="${titles[r.key]} · ${name}">
+            return `<span class="fr-term" title="${titles[r.key]} · ${name}">
                 ${readonly?`<span class="fr-term-name">${text}</span>`:`
                     <button type="button" class="fr-term-name" data-fr="term-edit" data-index="${i}"
                         aria-label="Edit matching term ${name}" aria-haspopup="dialog">${text}</button>
@@ -203,10 +200,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         }).join("");
         const addTerm=readonly?"":`<button type="button" data-fr="term-add" aria-label="Add matching term" title="Add matching term"
             aria-haspopup="dialog">+${tags?"":" Add term"}</button>`;
-        const actions=fold?`<span class="fr-term-actions">
-            <button type="button" data-fr="toggle-terms" aria-expanded="${expanded}">${expanded?"Show less":"+"+(r.terms.length-2)+" more"}</button>
-            ${addTerm}</span>`:addTerm;
-        return `<div class="fr-term-list" data-type="${r.key}">${tags}${actions}</div>`;
+        return `<div class="fr-term-list" data-type="${r.key}">${tags}${addTerm}</div>`;
     }
     const hiddenField=key=>hiddenColumns.has(key)?"hidden":"";
     function ruleFields(r) {
@@ -214,7 +208,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
         // Unsaved evidence must go through the detail form's revalidation step.
         const pending=people?.combined || pendingEvidence(draft.state(),r.id);
         const terms=`<div class="fr-match-terms" ${hiddenField("terms")} id="fr-terms-${r.id}" role="group" aria-label="Matching terms for ${name}">
-            ${termTags(r,pending,true)}</div>`;
+            ${termTags(r,pending)}</div>`;
         if (people?.combined) {
             return `<button type="button" class="fr-food" data-fr="inspect" ${hiddenField("label")} aria-haspopup="dialog">
                 ${esc(label)}${message?`<small class="fd-warn">${message}</small>`:""}</button>
@@ -786,8 +780,7 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
                 cell.innerHTML=termTags(formTerms(editForm),false);
             } else {
                 draft.edit(r.id,{terms:value});
-                if (personal && index>=2) expandedTerms.add(r.id);
-                cell.innerHTML=termTags(refreshInline(cell.closest("[data-fr-id]")),false,true);
+                cell.innerHTML=termTags(refreshInline(cell.closest("[data-fr-id]")),false);
             }
             const next=cell.querySelector(`[data-fr="term-edit"][data-index="${index}"]`);
             (next || cell.querySelector("[data-fr=term-add]")).focus({preventScroll:true});
@@ -946,14 +939,6 @@ function createRuleWorkspace({root,list,draft,health,titles,filters,signal,rende
             filters[key]=filters[key]===kind?"":kind;
             render();
             find(`[data-fr=count][data-kind="${kind}"]`).focus({preventScroll:true});
-            return;
-        }
-        if (action==="toggle-terms") {
-            if (expandedTerms.has(id)) expandedTerms.delete(id);
-            else expandedTerms.add(id);
-            const cell=b.closest(".fr-match-terms");
-            cell.innerHTML=termTags(r,pendingEvidence(draft.state(),id),true);
-            cell.querySelector("[data-fr=toggle-terms]").focus({preventScroll:true});
             return;
         }
         if (action==="columns") return; // Native popover trigger.

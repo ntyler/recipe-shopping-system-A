@@ -95,8 +95,6 @@ html:has(.pp-rules-page) { overflow-y:auto; overscroll-behavior:contain; }
     & .fr-row .fr-owner span { overflow-wrap:anywhere; }
     & .fr-row .fr-owner strong { color:var(--fr-accent); white-space:nowrap; }
     & .fr-row .fr-term-list { font-size:12px; }
-    & .fr-row .fr-term-actions { display:inline-flex; align-items:center; }
-    & .fr-row .fr-match-terms button[data-fr=toggle-terms] { color:var(--fr-accent); padding-inline:4px; }
     & .fr-row button.fd-more {
         position:absolute; right:12px; width:40px; height:36px; padding:0; justify-content:center; color:var(--app-muted);
     }
