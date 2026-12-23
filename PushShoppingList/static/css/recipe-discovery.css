@@ -75,7 +75,7 @@
 #recipeDiscovery [data-rd=cancel] { margin-left: auto; }
 #recipeDiscovery [data-rd=more] { justify-self: center; }
 #recipeDiscovery :is([data-saved], [data-missing]):empty { display: none; }
-#recipeDiscovery .rd-modes { grid-template-columns: 1fr 1.4fr .7fr; }
+#recipeDiscovery .rd-modes:has([data-rd="both"]) { grid-template-columns: 1fr 1.4fr .7fr; }
 #recipeDiscovery .rd-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 12px; align-items: start; }
 #recipeDiscovery .rd-options label:has(:disabled) { opacity: .6; cursor: default; }
 #recipeDiscovery .rd-chips button[aria-pressed=true] {

@@ -126,11 +126,23 @@ const base = process.argv[2];
         await page.locator(".app-global-search-result").filter({hasText:"Discover more"}).first().click();
         assert.equal(await dialog.locator("textarea[name=query]").inputValue(), "Peruvian dinner");
         await action("close").click();
-        await page.goto(base + "/");
+        await page.goto(base + "/#appPageHeader");
         await page.setViewportSize({width:390,height:844});
         await capture("home");
         await page.setViewportSize({width:1440,height:900});
-        await page.locator("#appPageHeader [data-discover]").click();
+        const home = page.getByRole("button", {name: /Discover recipes with AI/});
+        const openHomeDiscovery = async () => {
+            const before = submitted.length;
+            await home.click();
+            await dialog.getByRole("heading", {name:"Discover recipes"}).waitFor();
+            await dialog.getByText("Shopping for My Profile").waitFor();
+            assert.equal(await action("focus").getAttribute("aria-pressed"), "true");
+            assert.ok(await dialog.locator("textarea[name=query]").evaluate(el => el === document.activeElement));
+            assert.equal(submitted.length, before);
+        };
+        await openHomeDiscovery();
+        assert.ok(await action("both").isVisible());
+        await capture("home-discovery");
         await dialog.locator("textarea[name=query]").fill("Peruvian food");
         assert.equal(await dialog.locator("textarea[name=query]").inputValue(), "Peruvian food");
         await action("submit").click();
@@ -183,6 +195,34 @@ const base = process.argv[2];
         await page.goBack();
         await dialog.getByText("Fewest missing ingredients", {exact:true}).waitFor();
         await cards.first().waitFor();
+        // Recreate the previous two-mode include served by a long-running
+        // server. Bind a fresh dialog with no handlers from the current one.
+        await action("close").click();
+        await page.goto(base + "/#appPageHeader");
+        await page.reload();
+        await page.setViewportSize({width:1440,height:900});
+        await dialog.evaluate(original => {
+            const cached = original.cloneNode(true);
+            cached.querySelectorAll('[data-rd="both"],[data-prompt],[data-notice],[data-empty],[data-extend],' +
+                '[data-rd="moreSaved"],[data-ai-empty],[name=soon_only],[name=missing_only]').forEach(el => el.remove());
+            cached.querySelector("[data-saved]").removeAttribute("class");
+            cached.querySelector("[data-generated]").removeAttribute("data-generated");
+            cached.querySelector('[data-idea="peruvian"]').dataset.idea = "Explore Peruvian food";
+            original.replaceWith(cached);
+            initRecipeDiscovery(cached);
+        });
+        await openHomeDiscovery();
+        await dialog.getByRole("button", {name:"Peruvian food",exact:true}).click();
+        assert.equal(await dialog.locator("[name=query]").inputValue(), "Explore Peruvian food");
+        await action("submit").click();
+        // The non-conflicting idea was already saved earlier in this flow.
+        await dialog.locator("[data-conflicts] > summary").click();
+        await cards.first().getByText("Preview recipe").click();
+        await action("save").waitFor();
+        await action("close").click();
+        await openHomeDiscovery();
+        assert.equal(await dialog.locator("[name=query]").inputValue(), "");
+        await action("close").click();
         console.log(JSON.stringify({errors}));
     } catch (error) {
         await capture("failure");

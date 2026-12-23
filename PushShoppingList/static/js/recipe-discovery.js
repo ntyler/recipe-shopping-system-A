@@ -132,7 +132,10 @@ function initRecipeDiscovery(dialog) {
     const fields = form.elements;
     const results = get("#rdResults");
     const preview = get("#rdPreview");
-    const grid = get("[data-generated]");
+    // A running server may still have the two-source dialog cached when it
+    // starts serving this bundle. Keep AI search usable until it reloads.
+    const combinedSearch = !!button("both");
+    const grid = get("[data-generated]") || results.querySelector(":scope > .rd-grid");
     const savedGrid = get("[data-saved]");
     const conflicts = get("[data-conflicts]");
     const flagged = get("[data-conflicts] .rd-grid");
@@ -250,6 +253,8 @@ function initRecipeDiscovery(dialog) {
     }
 
     function updateForm() {
+        updateScope();
+        if (!combinedSearch) return;
         for (const source of ["local", "focus", "both"]) {
             button(source).setAttribute("aria-pressed", String(mode === source));
         }
@@ -268,7 +273,6 @@ function initRecipeDiscovery(dialog) {
                 prompts[name] ? fields.query.value.includes(prompts[name]) : fields[name].checked;
             chip.setAttribute("aria-pressed", String(pressed));
         });
-        updateScope();
     }
 
     function searchData() {
@@ -360,10 +364,10 @@ function initRecipeDiscovery(dialog) {
             request.query = "Suggest a variety of recipes.";
         generate(request, "Finding recipe ideas…", async (data, pending) => {
             if (action === "new") {
-                const local = payload.exclude_saved ? null : await savedMatches(payload).catch(() => null);
+                const local = !combinedSearch || payload.exclude_saved ? null : await savedMatches(payload).catch(() => null);
                 if (pending !== currentRequest) return;
                 startResults(payload, local);
-                if (!payload.exclude_saved && !local) status.textContent = "Couldn’t load your saved matches.";
+                if (combinedSearch && !payload.exclude_saved && !local) status.textContent = "Couldn’t load your saved matches.";
             } else if (action === "refine") {
                 startResults(payload, localPage);
             }
@@ -382,6 +386,8 @@ function initRecipeDiscovery(dialog) {
     }
 
     function badges(item) {
+        // Earlier AI responses include matched and missing counts only.
+        const {available = [], short = [], name_only = [], swaps = [], soon = []} = item;
         const warning = [
             item.conflicts.length && "Conflicts with “" + item.conflicts.join("”, “") + "”",
             item.review.length && "Check " + item.review.join(", ")
@@ -390,18 +396,19 @@ function initRecipeDiscovery(dialog) {
             item.checked ? "No conflicts found" : "No active rules";
         const source = item.is_saved ? "Saved Recipe" : item.restaurant_inspired ? "Restaurant Inspired · AI Generated" : "AI Generated";
         const coverage = item.total ? item.percentage + "% match · " + item.matched + " of " + item.total +
-            " in pantry · " + item.missing.length + " missing" : "Pantry match unavailable";
+            " in pantry · " + item.missing.length + " missing" :
+            item.total == null && item.matched != null ? item.matched + " in pantry · " + item.missing.length + " missing" : "Pantry match unavailable";
         const line = (label, rows) => rows.length ? "<p><strong>" + label + "</strong> " + esc(rows.join(", ")) + "</p>" : "";
-        const breakdown = line("In pantry", item.available) + line("Missing", item.missing) +
-            line("Not enough on hand", item.short) + line("Matched by name only", item.name_only) +
-            line("Possible substitutions", item.swaps.map(swap => swap.use + " for " + swap.instead_of)) +
-            (item.swaps.length ? "<p>Check amounts and labels. Suggestions do not change your recipe or list.</p>" : "");
+        const breakdown = line("In pantry", available) + line("Missing", item.missing) +
+            line("Not enough on hand", short) + line("Matched by name only", name_only) +
+            line("Possible substitutions", swaps.map(swap => swap.use + " for " + swap.instead_of)) +
+            (swaps.length ? "<p>Check amounts and labels. Suggestions do not change your recipe or list.</p>" : "");
         return '<div class="rd-tags"><span>' + source + '</span><span class="rd-match">' + coverage + '</span>' +
             '<span class="' + (warning ? 'rd-warning' : '') + '">' + state + '</span></div>' +
             (warning ? '<p class="rd-warning">' + esc(warning) + '</p>' : '') +
-            line("Use soon", item.soon) +
-            (item.name_only.length ? '<small>Check quantities for ingredients matched by name.</small>' : '') +
-            (breakdown ? '<details><summary>Ingredient breakdown' + (item.swaps.length ? " &amp; swaps" : "") +
+            line("Use soon", soon) +
+            (name_only.length ? '<small>Check quantities for ingredients matched by name.</small>' : '') +
+            (breakdown ? '<details><summary>Ingredient breakdown' + (swaps.length ? " &amp; swaps" : "") +
                 '</summary>' + breakdown + '</details>' : '');
     }
 
@@ -493,10 +500,6 @@ function initRecipeDiscovery(dialog) {
         const data = pages.at(-1) || localPage;
         if (!data) return;
         const ai = !!pages.length;
-        for (const [index, el] of [...savedGrid.children].entries()) el.hidden = index >= savedLimit;
-        button("moreSaved").hidden = savedGrid.childElementCount <= savedLimit;
-        if (!button("moreSaved").hidden)
-            button("moreSaved").textContent = "Show more saved recipes (" + (savedGrid.childElementCount - savedLimit) + " left)";
         const empty = !grid.childElementCount && !flagged.childElementCount && !savedGrid.childElementCount;
         const noSoon = lastSearch.soon && !data.soon_count;
         const noStock = !data.pantry_count && lastSearch.only;
@@ -504,13 +507,21 @@ function initRecipeDiscovery(dialog) {
             lastSearch.only ? "Pantry only" : lastSearch.pantry ? "From your pantry" : ai ? "Recipe ideas" : "My Recipes";
         get("[data-query]").textContent = [lastSearch.query || title, lastSearch.refinement].filter(Boolean).join(" · ");
         get("[data-guidance]").textContent = "Checked for " + data.scope + ". Review ingredients and labels. " +
-            (!data.pantry_count && lastSearch.pantry ? "No usable pantry items found. " : "") +
+            (data.pantry_count === 0 && lastSearch.pantry ? "No usable pantry items found. " : "") +
             (ai ? "Preview generates steps using AI." : "Saved recipes only. No AI used.");
         get("#rdRefine").hidden = !ai;
-        get("[data-ai-empty]").hidden = !ai || empty || !!results.querySelector(".rd-card:not([data-url])");
         conflicts.hidden = !flagged.childElementCount;
         conflicts.querySelector("summary").textContent = "Review potential conflicts (" + flagged.childElementCount + ")";
         button("more").hidden = !ai || !data.has_batch;
+        if (!combinedSearch) {
+            if (empty) get("[data-guidance]").textContent += " No new matches. Try another search.";
+            return;
+        }
+        for (const [index, el] of [...savedGrid.children].entries()) el.hidden = index >= savedLimit;
+        button("moreSaved").hidden = savedGrid.childElementCount <= savedLimit;
+        if (!button("moreSaved").hidden)
+            button("moreSaved").textContent = "Show more saved recipes (" + (savedGrid.childElementCount - savedLimit) + " left)";
+        get("[data-ai-empty]").hidden = !ai || empty || !!results.querySelector(".rd-card:not([data-url])");
         get("[data-empty]").hidden = !empty;
         get("[data-empty] h4").textContent = noSoon ? "Nothing needs using soon" : noStock ? "No usable pantry items" :
             ai ? "No new matches" : lastSearch.soon_only ? "No saved recipes use these items" :
@@ -617,20 +628,22 @@ function initRecipeDiscovery(dialog) {
     dialog.addEventListener("discover", event => {
         if (dialog.open) return;
         const preset = event.detail?.preset;
-        mode = preset && preset !== "feeling" ? "both" : "focus";
+        mode = combinedSearch && preset && preset !== "feeling" ? "both" : "focus";
         resetForm();
         if (typeof event.detail === "string") fields.query.value = event.detail;
-        get("[data-prompt]").hidden = preset !== "feeling";
-        get("[data-prompt]").open = false;
         if (preset) fields.pantry.checked = true;
-        if (preset === "suggestions") fields.soon.checked = fields.soon_only.checked = true;
-        if (preset === "missing") fields.missing_only.checked = fields.fewest.checked = true;
+        if (combinedSearch) {
+            get("[data-prompt]").hidden = preset !== "feeling";
+            get("[data-prompt]").open = false;
+            if (preset === "suggestions") fields.soon.checked = fields.soon_only.checked = true;
+            if (preset === "missing") fields.missing_only.checked = fields.fewest.checked = true;
+        }
         updateForm();
         show("form");
         dialog.showModal();
         fitViewport();
         loadSettings();
-        if (preset && preset !== "feeling") search(searchData());
+        if (mode === "both") search(searchData());
         else fields.query.focus();
     });
     document.querySelectorAll("[data-discover]").forEach(trigger => {
@@ -640,7 +653,7 @@ function initRecipeDiscovery(dialog) {
             openRecipeDiscovery(input?.value || "");
         };
     });
-    form.oninput = event => {
+    if (combinedSearch) form.oninput = event => {
         const el = event.target;
         if (el === fields.fewest && el.checked) fields.pantry.checked = true;
         if (el === fields.only && el.checked) {
@@ -665,6 +678,16 @@ function initRecipeDiscovery(dialog) {
     };
     form.querySelectorAll("[data-idea]").forEach(chip => {
         chip.onclick = () => {
+            if (!combinedSearch) {
+                fields.query.value = chip.dataset.idea;
+                if (chip.dataset.idea === "What can I make with what I have?") fields.pantry.checked = true;
+                if (chip.dataset.idea === "Easy weeknight dinners under 30 minutes") fields.minutes.value = 30;
+                if (chip.dataset.idea === "Suggest recipes similar to my favorites") {
+                    fields.favorites.checked = true;
+                    get(".rd-more").open = true;
+                }
+                return;
+            }
             const name = chip.dataset.idea;
             const on = chip.getAttribute("aria-pressed") !== "true";
             if (name === "fast") fields.minutes.value = on ? 30 : "";
@@ -680,61 +703,68 @@ function initRecipeDiscovery(dialog) {
             updateForm();
         };
     });
-    for (const source of ["local", "focus", "both"]) {
-        button(source).onclick = () => { mode = source; updateForm(); };
-    }
     button("edit").onclick = () => show("form");
     button("reset").onclick = resetForm;
-    button("moreSaved").onclick = () => {
-        const next = savedGrid.children[savedLimit];
-        savedLimit += 6;
-        updateResults();
-        next?.querySelector("button")?.focus();
-    };
-    button("build").onclick = () => run("Building prompt…", async () => {
-        const data = searchData();
-        const lines = [data.query || "Suggest three meal ideas."];
-        for (const name of ["cuisine", "category", "minutes", "servings", "calories", "ingredients", "exclude"]) {
-            if (data[name]) lines.push(fields[name].parentElement.textContent.trim() + " · " + data[name]);
-        }
-        if (data.pantry || data.fewest) {
-            const pantry = window.pantryWorkspace.promptItems();
-            if (pantry.length) lines.push("Available ingredients · " + pantry.join(", "));
-        }
-        if (data.only) lines.push("Use only available ingredients.");
-        if (data.fewest) lines.push("Minimize missing ingredients.");
-        if (data.soon) lines.push("Prioritize ingredients that expire soon.");
-        if (data.favorites) {
-            const names = (await savedRecipeCards()).filter(row => row.favorite).slice(0, 12).map(row => row.name);
-            if (names.length) lines.push("Favorite recipes · " + names.join(", "));
-        }
-        lines.push("Explain which ingredients I have, what is missing and how to cook the best match.");
-        promptBox.value = lines.join("\n");
-        promptBox.hidden = button("copy").hidden = false;
-        promptBox.scrollIntoView({block: "nearest"});
-    });
-    button("copy").onclick = async () => {
-        try {
-            await navigator.clipboard.writeText(promptBox.value);
-            status.textContent = "Prompt copied.";
-        } catch {
-            promptBox.select();
-            status.textContent = "Select Copy to copy the highlighted prompt.";
-        }
-    };
     button("more").onclick = () => searchAI(lastSearch, "more");
-    button("extend").onclick = () => searchAI(lastSearch, "extend");
-    button("useSoon").onclick = () => {
-        dialog.close();
-        openAiPantryPanel({targetId: "aiPantryUseSoon"});
-    };
-    button("general").onclick = () => {
-        fields.soon.checked = fields.soon_only.checked = fields.missing_only.checked = fields.only.checked = false;
-        fields.pantry.checked = true;
-        mode = "both";
-        updateForm();
-        search(searchData());
-    };
+    if (!combinedSearch) {
+        button("local").onclick = () => {
+            dialog.close();
+            openAppPage("recipesPage");
+        };
+    } else {
+        for (const source of ["local", "focus", "both"]) {
+            button(source).onclick = () => { mode = source; updateForm(); };
+        }
+        button("moreSaved").onclick = () => {
+            const next = savedGrid.children[savedLimit];
+            savedLimit += 6;
+            updateResults();
+            next?.querySelector("button")?.focus();
+        };
+        button("build").onclick = () => run("Building prompt…", async () => {
+            const data = searchData();
+            const lines = [data.query || "Suggest three meal ideas."];
+            for (const name of ["cuisine", "category", "minutes", "servings", "calories", "ingredients", "exclude"]) {
+                if (data[name]) lines.push(fields[name].parentElement.textContent.trim() + " · " + data[name]);
+            }
+            if (data.pantry || data.fewest) {
+                const pantry = window.pantryWorkspace.promptItems();
+                if (pantry.length) lines.push("Available ingredients · " + pantry.join(", "));
+            }
+            if (data.only) lines.push("Use only available ingredients.");
+            if (data.fewest) lines.push("Minimize missing ingredients.");
+            if (data.soon) lines.push("Prioritize ingredients that expire soon.");
+            if (data.favorites) {
+                const names = (await savedRecipeCards()).filter(row => row.favorite).slice(0, 12).map(row => row.name);
+                if (names.length) lines.push("Favorite recipes · " + names.join(", "));
+            }
+            lines.push("Explain which ingredients I have, what is missing and how to cook the best match.");
+            promptBox.value = lines.join("\n");
+            promptBox.hidden = button("copy").hidden = false;
+            promptBox.scrollIntoView({block: "nearest"});
+        });
+        button("copy").onclick = async () => {
+            try {
+                await navigator.clipboard.writeText(promptBox.value);
+                status.textContent = "Prompt copied.";
+            } catch {
+                promptBox.select();
+                status.textContent = "Select Copy to copy the highlighted prompt.";
+            }
+        };
+        button("extend").onclick = () => searchAI(lastSearch, "extend");
+        button("useSoon").onclick = () => {
+            dialog.close();
+            openAiPantryPanel({targetId: "aiPantryUseSoon"});
+        };
+        button("general").onclick = () => {
+            fields.soon.checked = fields.soon_only.checked = fields.missing_only.checked = fields.only.checked = false;
+            fields.pantry.checked = true;
+            mode = "both";
+            updateForm();
+            search(searchData());
+        };
+    }
     button("similar").onclick = () => similar(detail.ideas[0]);
     button("regenerate").onclick = () => generate({action: "regenerate", job: detail.job, index: 0}, "Writing new steps…", showDetail);
     button("save").onclick = () => save(false);
@@ -778,7 +808,7 @@ function initRecipeDiscovery(dialog) {
             settings = await api();
             updateForm();
             const restored = await Promise.all(state.jobs.map(id => api("/" + id)));
-            const local = mode !== "focus" || !lastSearch.exclude_saved ? await savedMatches(lastSearch, state.selectedUrl) : null;
+            const local = combinedSearch && (mode !== "focus" || !lastSearch.exclude_saved) ? await savedMatches(lastSearch, state.selectedUrl) : null;
             startResults(lastSearch, local);
             if (!local?.ideas.some(item => item.saved_url === state.selectedUrl)) {
                 const selected = (await savedRecipeCards()).find(row => row.url === state.selectedUrl);

@@ -4,12 +4,30 @@ import json
 from pathlib import Path
 
 from flask import url_for
+from jinja2 import DictLoader
+
+from PushShoppingList.app import create_app
 
 from PushShoppingList.routes import main_routes
 from PushShoppingList.services import job_service
 from PushShoppingList.services.static_asset_service import warm_startup_resources
 from test_ingredient_image_lightbox import run_browser
 from test_mobile_recipes import recipe_client, rules_app
+
+
+def test_development_reloads_changed_includes_alongside_versioned_scripts():
+    app = create_app({"TESTING": True, "SHOPPING_APP_ENV": "development"})
+    templates = {"page": "{% include 'dialog' %}", "dialog": "My Recipes"}
+    app.jinja_env.loader = DictLoader(templates)
+    page = app.jinja_env.get_template("page")
+    assert page.render() == "My Recipes"
+    templates["dialog"] = "My Recipes / Discover with AI / Both"
+    assert page.render() == templates["dialog"]
+
+    production = create_app({"TESTING": True, "SHOPPING_APP_ENV": "production"})
+    assert not production.jinja_env.auto_reload
+    override = create_app({"TESTING": True, "SHOPPING_APP_ENV": "local", "TEMPLATES_AUTO_RELOAD": False})
+    assert not override.jinja_env.auto_reload
 
 
 def test_static_variants_and_browser_cache(rules_app, recipe_client):

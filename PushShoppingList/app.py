@@ -342,6 +342,10 @@ def create_app(config=None):
     if config:
         app.config.update(config)
     configure_session_security(app, config)
+    # Static URLs already follow file changes. Keep included templates in sync
+    # with those scripts when running the local server without a process reloader.
+    if app.config["SHOPPING_APP_ENV"] in DEVELOPMENT_ENVIRONMENTS and app.config["TEMPLATES_AUTO_RELOAD"] is None:
+        app.config["TEMPLATES_AUTO_RELOAD"] = True
     app.session_interface = DeviceSessionInterface()
     app.permanent_session_lifetime = timedelta(days=30)
     log_openai_startup_diagnostics(
