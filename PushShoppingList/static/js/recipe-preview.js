@@ -378,7 +378,10 @@ async function openIntegratedRecipePreview({history = true} = {}) {
     page.innerHTML = `
         <div class="recipe-preview-toolbar">
             <div class="recipe-preview-heading">
-                <nav aria-label="Breadcrumb"><a href="/#currentRecipeUrlLogCard">Recipes</a><span>/</span><span data-preview-breadcrumb></span><span>/</span><strong>Recipe Preview</strong></nav>
+                <div class="recipe-save-heading">
+                    <nav aria-label="Breadcrumb"><a href="/#currentRecipeUrlLogCard">Recipes</a><span>/</span><span data-preview-breadcrumb></span><span>/</span><strong>Recipe Preview</strong></nav>
+                    <div class="recipe-save-state" data-recipe-save-state role="status"></div>
+                </div>
                 <div class="recipe-preview-actions">
                     <button type="button" data-preview-action="back">${recipePreviewIcon('back')}<span class="recipe-preview-action-label">Back to Editor</span></button>
                     <button type="button" data-preview-action="options" aria-expanded="false" aria-controls="recipePreviewOptions">${recipePreviewIcon('sliders')}<span class="recipe-preview-action-label">Preview Options</span></button>
@@ -471,6 +474,7 @@ async function openIntegratedRecipePreview({history = true} = {}) {
     state.disposeOptions = bindRecipePreviewOptions(content, page);
     document.querySelector('[data-app-main-shell]')?.scrollTo(0, 0);
     page.querySelector('[data-preview-action="back"]').focus({preventScroll: true});
+    globalThis.recipeEditGuard?.render();
     state.pdfPreferences = bindRecipePdfPreferences(state);
     if (state.pdfPreferences) {
         const inputs = page.querySelectorAll('[data-preview-option]');

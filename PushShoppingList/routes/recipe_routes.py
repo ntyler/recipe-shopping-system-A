@@ -4316,9 +4316,11 @@ def api_recipe_route():
         if canary_token:
             return _structured_equipment_canary_recipe_get(canary_token, url)
 
-        if request.args.get("food_review") == "1":
-            return jsonify(load_editable_recipe(url, local_review=True))
-        return jsonify(load_editable_recipe(url))
+        # Never return a new edit revision with the previous SQL choices.
+        with workspace_write_lock("recipe-editor"):
+            if request.args.get("food_review") == "1":
+                return jsonify(load_editable_recipe(url, local_review=True))
+            return jsonify(load_editable_recipe(url))
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -4364,7 +4366,10 @@ def api_recipe_route():
     from PushShoppingList.services.recipe_preview_service import RecipePreviewError
     try:
         image_args = {"preview_images": data["preview_images"]} if "preview_images" in data else {}
-        result = save_editable_recipe(original_url, recipe_payload, require_existing=True, **image_args)
+        if "expected_revision" in data:
+            image_args["expected_revision"] = data["expected_revision"] or ""
+        with workspace_write_lock("recipe-editor"):
+            result = save_editable_recipe(original_url, recipe_payload, require_existing=True, **image_args)
     except RecipePreviewError as exc:
         return jsonify(ok=False, success=False, error="invalid_preview_image", message=str(exc)), exc.status
     except EquipmentLinkError as exc:

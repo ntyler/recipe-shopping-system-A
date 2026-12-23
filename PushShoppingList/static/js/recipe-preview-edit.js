@@ -254,7 +254,8 @@ function editChoices(original, refresh, newChoice, split) {
             const kind = recipeChoiceKind(groups) === 'bundle' ? 'bundles' : 'choices';
             await refresh(split ? 'Split into ingredient choices' : 'Add ingredient choices', {
                 optionId: defaultId,
-                message: `Created ${groups.length} ingredient ${kind}. ${displayName} selected as default.`,
+                message: `Created ${groups.length} ingredient ${kind}. ${displayName} selected as default.` +
+                    (split ? ' Select Save Changes to keep them.' : ''),
             });
             return;
         }
@@ -636,12 +637,19 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         if (integratedRecipePreview === state && !state.quick) trigger.focus({preventScroll:true});
     }
     function leave() {
-        if (saving || (dirty() && !window.confirm('You have unsaved Quick Edit changes. Discard them and return to the editor?'))) return false;
+        if (saving) return false;
+        if (dirty()) {
+            globalThis.recipeEditGuard.confirmLeave(() => {
+                exit(false);
+                closeIntegratedRecipePreview();
+            }, () => closeIntegratedRecipePreview());
+            return false;
+        }
         exit(false);
         return true;
     }
     window.addEventListener('beforeunload', event => {
-        if (saving || dirty()) { event.preventDefault(); event.returnValue = ''; }
+        if (!globalThis.recipeEditGuard?.leaving && (saving || dirty())) { event.preventDefault(); event.returnValue = ''; }
     }, {signal});
     window.addEventListener('beforeprint', () => page.querySelector('.quick-inline')?.blur(), {signal});
 
@@ -695,6 +703,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                 save.focus({preventScroll:true});
             }
         }
+        return saved;
     }
 
     function openEquipment(row, expanded = false) {
@@ -976,7 +985,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         notes.after(reflection);
         decorateRows('reflection',reflection,':scope > div');
     }
-    state.quick = {foodReview, prepareChoiceReveal, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
+    state.quick = {commit, dirty, foodReview, prepareChoiceReveal, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
         hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
     globalThis.recipeEditHistory?.begin({
         refresh,

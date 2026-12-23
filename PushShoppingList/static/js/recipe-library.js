@@ -141,8 +141,8 @@ window.recipeLibrary = (() => {
         switch (field) {
             case "query": return recipeSearchMatches(row.search, value);
             case "reviewStatus":
-                if (value === "conflict") return row.conflicts > 0;
-                if (value === "verify") return row.review > row.conflicts;
+                if (value === "conflict") return row.conflicts > 0 || row.alternative_conflicts > 0;
+                if (value === "verify") return row.review > row.conflicts + (row.alternative_conflicts || 0);
                 return value === "clear" ? !row.review : !!row.review;
             case "favorites": return row.favorite;
             case "ingredient": return Object.hasOwn(row.ingredients, value);
@@ -356,8 +356,10 @@ window.recipeLibrary = (() => {
             target.hash = "recipe-preview";
             review.href = target.href;
             review.textContent = "Food Review (" + row.review + ")";
-            review.dataset.conflict = String(!!row.conflicts);
-            review.title = "Review ingredients in Quick Edit";
+            review.dataset.conflict = String(!!(row.conflicts || row.alternative_conflicts));
+            review.title = row.alternative_conflicts
+                ? row.conflicts + " selected conflicts · " + row.alternative_conflicts + " alternative conflicts"
+                : "Review ingredients in Quick Edit";
             review.setAttribute("aria-label", review.textContent + " for " + row.name);
         }
         find("[data-menu-ai]").hidden = !stub && !(row.ai_inferred && row.parent_menu_snapshot_id);

@@ -1,4 +1,6 @@
 """Ingredient-level review. Keep profile information out of recipe data and exports."""
+import re
+
 from . import food_profiles_service, ingredient_option_service, product_food_checks
 from .personal_profiles import Household, EVERYONE
 
@@ -11,6 +13,24 @@ def profile_context():
     label = ("Entire Household" if household.selection == [EVERYONE]
              else household.names(household.selection))
     return household, rules, label
+
+
+# Legacy profiles store a category and product search terms, with no separate
+# purchase scope. Only recognize unambiguous sourcing and certification terms.
+# A mixed rule, allergen, free-from claim or nutrient limit stays actionable.
+_PURCHASE_ATTRIBUTE = re.compile(
+    r"(?:(?:certified |usda )?(?:organic|fair[ -]trade|non[ -]gmo|rainforest alliance)"
+    r"|local(?:ly (?:grown|sourced|produced))?|sustainably (?:sourced|grown|caught)"
+    r"|free[ -]range|pasture[ -]raised|grass[ -]fed|cage[ -]free|(?:msc|asc) certified)",
+    re.IGNORECASE,
+)
+
+
+def _shopping_check(rule, hit):
+    if hit["category"] not in ("require", "prefer") or hit["outcome"] not in ("missing", "unknown"):
+        return False
+    terms = rule.get("terms") or []
+    return bool(terms) and all(_PURCHASE_ATTRIBUTE.fullmatch(str(term).strip()) for term in terms)
 
 
 def inspect_item(item, rules, household=None, *, structured=False):
@@ -30,9 +50,9 @@ def inspect_item(item, rules, household=None, *, structured=False):
         if household:
             hit["profiles"] = household.names(rule["people"])
             hit["owners"] = {s["owner"]: household.names([s["owner"]]) for s in rule["sources"]}
-        # Purchasing requirements (e.g. organic) need label evidence. Keep these
-        # visible in the editor without treating every generic name as a conflict.
-        if outcome in ("missing", "preferred") or (outcome == "unknown" and hit["category"] in ("prefer", "require")):
+        if _shopping_check(rule, hit):
+            checks.append({**hit, "shopping": True})
+        elif outcome == "preferred":
             checks.append(hit)
         else:
             issues.append(hit)
@@ -53,17 +73,22 @@ def inspect_item(item, rules, household=None, *, structured=False):
     return row
 
 
-def summary(recipe, rules):
+def summary(recipe, rules, *, include_alternatives=False):
     flagged = []
+    alternative_conflicts = 0
     for group in ingredient_option_service.ingredient_requirements(recipe):
-        option = next((o for o in group["options"] if o["is_default"]), group["options"][0])
-        for item in option["items"]:
-            row = inspect_item(item, rules, structured=len(group["options"]) > 1)
-            if row["status"] != "clear":
-                flagged.append(row)
+        selected = next((o for o in group["options"] if o["is_default"]), group["options"][0])
+        for option in group["options"] if include_alternatives else [selected]:
+            for item in option["items"]:
+                row = inspect_item(item, rules, structured=len(group["options"]) > 1)
+                if row["status"] != "clear":
+                    flagged.append(row)
+                    if option is not selected and row["status"] == "conflict":
+                        alternative_conflicts += 1
     labels = [row["name"] + ": " + "; ".join(issue["label"] for issue in row["issues"]) for row in flagged]
     return dict(needs_review=bool(flagged), count=len(flagged),
-                conflicts=sum(row["status"] == "conflict" for row in flagged),
+                conflicts=sum(row["status"] == "conflict" for row in flagged) - alternative_conflicts,
+                alternative_conflicts=alternative_conflicts,
                 marker="Food rule review: " + "; ".join(labels) if labels else "")
 
 
@@ -119,7 +144,10 @@ def suggestions(item, *, ai=False, choices=(), structured=False):
         review_choices(row["choice"], item, rules, household)
     candidates = [] if row.get("choice") else [
         (option, "Recipe choice") for option in (*row["options"], *choices)]
-    candidates.extend((option, "Suggested swap") for option in SWAPS.get(name.casefold(), ()))
+    # A purchasing reminder alone is no reason to replace the ingredient.
+    shopping_only = row["status"] == "clear" and any(c.get("shopping") for c in row["checks"])
+    if not shopping_only:
+        candidates.extend((option, "Suggested swap") for option in SWAPS.get(name.casefold(), ()))
     message = ""
     if ai:
         try:

@@ -25915,15 +25915,12 @@ function closeRecipeEditor(options = {}) {
         return false;
     }
     const hasUnsavedChanges = options.force !== true && recipeEditorHasUnsavedChanges(form);
-    if (
-        options.force !== true
-        && hasUnsavedChanges
-        && !window.confirm("You have unsaved recipe changes. Discard them?")
-    ) {
-        return false;
-    }
     if (hasUnsavedChanges) {
-        rememberRecipeEditorSavedState(form);
+        globalThis.recipeEditGuard.confirmLeave(() => {
+            rememberRecipeEditorSavedState(form);
+            closeRecipeEditor({ force: true });
+        }, () => closeRecipeEditor({ force: true }));
+        return false;
     }
     clearRecipeIngredientScrollReserve(appMainScrollRegion());
     closeRecipeImageChangeActions();
@@ -26145,6 +26142,7 @@ function populateRecipeEditor(recipe, originalUrl, options = {}) {
         }
         updateRecipeEditorDirtyState(form);
     } else {
+        globalThis.recipeEditGuard?.loaded(form, recipe);
         rememberRecipeEditorSavedState(form);
     }
     window.setTimeout(() => {
@@ -46550,7 +46548,8 @@ function initRecipeEditContextPanels() {
         }
     });
     window.addEventListener("beforeunload", event => {
-        if (!recipeEditorHasUnsavedChanges()) {
+        if (globalThis.recipeEditGuard?.leaving ||
+            (!recipeEditorHasUnsavedChanges() && document.getElementById("recipeEditForm")?.dataset.saving !== "true")) {
             return;
         }
         event.preventDefault();
@@ -46606,14 +46605,13 @@ function previewRecipeFromEditor() {
             setRecipeEditStatus("Please wait for the recipe save to finish.", true);
             return false;
         }
-        const hasUnsavedChanges = recipeEditorHasUnsavedChanges(form);
-        if (hasUnsavedChanges && !window.confirm("You have unsaved recipe changes. Discard them?")) {
-            return false;
-        }
-        if (hasUnsavedChanges) {
-            rememberRecipeEditorSavedState(form);
-        }
-        window.location.assign(recipeEditPageReturnUrlFromState() || "/#shoppingViewsSection");
+        const leave = () => window.location.assign(recipeEditPageReturnUrlFromState() || "/#shoppingViewsSection");
+        if (recipeEditorHasUnsavedChanges(form)) {
+            globalThis.recipeEditGuard.confirmLeave(() => {
+                rememberRecipeEditorSavedState(form);
+                leave();
+            }, leave);
+        } else leave();
         return false;
     }
 
@@ -46861,6 +46859,7 @@ function rememberRecipeEditorSavedState(form = document.getElementById("recipeEd
         recipeEditSavedFormSnapshots.set(form, snapshot);
     }
     form.dataset.recipeEditDirty = "false";
+    globalThis.recipeEditGuard?.render(form);
     globalThis.recipeEditHistory?.reset();
     form.querySelectorAll("[data-recipe-edit-save]").forEach(button => {
         button.dataset.dirty = "false";
@@ -46963,6 +46962,7 @@ function updateRecipeEditorDirtyState(form = document.getElementById("recipeEdit
     const dirty = Boolean(globalThis.recipeSourceEditor?.hasDraft()
         || (snapshot && snapshot !== recipeEditSavedFormSnapshots.get(form)));
     form.dataset.recipeEditDirty = dirty ? "true" : "false";
+    globalThis.recipeEditGuard?.render(form);
     form.querySelectorAll("[data-recipe-edit-save]").forEach(button => {
         button.dataset.dirty = dirty ? "true" : "false";
         if (form.dataset.saving !== "true") {
@@ -47397,6 +47397,7 @@ function setRecipeEditorSavingState(form, saving) {
         return;
     }
     form.setAttribute("aria-busy", saving ? "true" : "false");
+    globalThis.recipeEditGuard?.render(form);
     form.querySelectorAll("[data-recipe-edit-save]").forEach(button => {
         button.disabled = saving ? true : form.dataset.recipeEditDirty !== "true";
         button.setAttribute("aria-busy", saving ? "true" : "false");
@@ -62086,6 +62087,7 @@ async function saveRecipeEditor(event, previewImages = []) {
             nutrition_count: payload.recipe.nutrition.length,
         });
         if (previewImages.length) payload.preview_images = previewImages;
+        globalThis.recipeEditGuard?.attach(form, payload);
         const response = await fetch("/api/recipe", {
             method: "POST",
             headers: {
@@ -62102,6 +62104,7 @@ async function saveRecipeEditor(event, previewImages = []) {
         });
 
         if (!response.ok || !(data.ok || data.success)) {
+            if (globalThis.recipeEditGuard?.rejected(form, data)) return false;
             const fieldErrors = data && data.field_errors && typeof data.field_errors === "object"
                 ? data.field_errors
                 : {};
@@ -62118,6 +62121,7 @@ async function saveRecipeEditor(event, previewImages = []) {
         coreSaveSucceeded = true;
         markRecipeIngredientRowsPersisted();
         const responseRecipe = data.recipe && typeof data.recipe === "object" ? data.recipe : {};
+        globalThis.recipeEditGuard?.accepted(form, responseRecipe);
         const savedRecipeId = String(data.recipe_id || responseRecipe.recipe_id || payload.recipe_id || "").trim();
         const savedSourceUrl = String(
             responseRecipe.source_url
@@ -62260,6 +62264,7 @@ async function saveRecipeEditor(event, previewImages = []) {
         );
     } catch (err) {
         console.warn("Unable to save recipe.", err);
+        if (!coreSaveSucceeded) form.dataset.saveFailed = "true";
         if (coreSaveSucceeded) globalThis.recipeSourceEditor?.acceptSaved(recipeForEditor);
         recipeEditorSaveDebug("caught exception", { error: err });
         const safeMessage = String(err && err.message || "").trim();
@@ -63154,6 +63159,7 @@ async function createRecipeEditorPdf(button) {
 
         submittedSnapshot = recipeEditorCurrentSaveSnapshot(form);
         setRecipeEditStatus("Saving recipe before PDF...");
+        globalThis.recipeEditGuard?.attach(form, payload);
         const saveResponse = await fetch("/api/recipe", {
             method: "POST",
             headers: {
@@ -63165,6 +63171,7 @@ async function createRecipeEditorPdf(button) {
         const saveData = await recipeEditorJsonResponse(saveResponse);
 
         if (!saveResponse.ok || !(saveData.ok || saveData.success)) {
+            if (globalThis.recipeEditGuard?.rejected(form, saveData)) return false;
             const fieldErrors = saveData && saveData.field_errors && typeof saveData.field_errors === "object"
                 ? saveData.field_errors
                 : {};
@@ -63179,6 +63186,7 @@ async function createRecipeEditorPdf(button) {
         coreSaveSucceeded = true;
         markRecipeIngredientRowsPersisted();
         const responseRecipe = saveData.recipe && typeof saveData.recipe === "object" ? saveData.recipe : {};
+        globalThis.recipeEditGuard?.accepted(form, responseRecipe);
         const savedIdentity = {
             recipe_id: saveData.recipe_id || responseRecipe.recipe_id || payload.recipe_id || "",
             source_url: responseRecipe.source_url || payload.recipe.source_url || payload.original_url,
@@ -63266,6 +63274,7 @@ async function createRecipeEditorPdf(button) {
         showRecipeQuantityUpdatedMessage("", "", "", statusMessage);
     } catch (err) {
         console.warn("Unable to create recipe PDF.", err);
+        if (!coreSaveSucceeded) form.dataset.saveFailed = "true";
         const message = coreSaveSucceeded
             ? `Recipe saved, but the PDF could not be created. ${(err && err.message) || "Try again."}`
             : `Recipe could not be saved before PDF creation. Your changes are still on this page. ${(err && err.message) || "Try again."}`;

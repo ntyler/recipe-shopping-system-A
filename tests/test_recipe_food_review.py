@@ -37,6 +37,23 @@ def reviewed(rules_app, recipe_client, monkeypatch):
     return recipe_client
 
 
+def test_shopping_attributes_do_not_demote_uncertain_dietary_findings():
+    def assess(*terms, category="require"):
+        return review.inspect_item({"ingredient": "ginger"}, {
+            category: [{"label": "My custom rule", "terms": list(terms)}]})
+    for attribute in ["organic", "locally sourced", "Fair Trade", "certified organic"]:
+        row = assess(attribute)
+        assert row["status"] == "clear" and row["checks"][0]["shopping"]
+    for terms in [("gluten-free",), ("sodium < 200 mg per serving",), ("organic", "peanut-free")]:
+        assert assess(*terms)["status"] == "review"
+    assert assess("ginger", category="avoid")["status"] == "conflict"
+    assert assess("ginger", category="review")["status"] == "review"
+    from PushShoppingList.services.product_food_checks import evaluate_product
+    rules = {"require": [{"label": "Grower certification", "terms": ["organic"]}]}
+    assert not evaluate_product({"ingredients": ["ginger"]}, rules)["ok"]
+    assert evaluate_product({"ingredients": ["ginger"], "certifications": ["Organic"]}, rules)["ok"]
+
+
 def test_food_review_counts_ingredients_not_rule_matches():
     rules = {"avoid": [{"label": "No milk", "terms": ["milk"]}],
              "review": [{"label": "Check brand", "terms": ["milk"]}]}
@@ -114,7 +131,7 @@ def test_review_ai_is_opt_in_and_receives_no_private_context(reviewed, monkeypat
     monkeypatch.setattr(recipe_discovery, "check_allowance", lambda: None)
     payload = {"url": URL, "item": {"ingredient": "parsley", "notes": "Private information"}}
     path = "/api/recipe_preview/food-review"
-    assert reviewed.post(path, json=payload).json["alternatives"]
+    assert not reviewed.post(path, json=payload).json["alternatives"]
     assert not calls
     payload["ai"] = True
     response = reviewed.post(path, json=payload).json
@@ -124,7 +141,7 @@ def test_review_ai_is_opt_in_and_receives_no_private_context(reviewed, monkeypat
     assert "citric acid" not in [option["name"] for option in response["alternatives"]]
     monkeypatch.delenv("OPENAI_API_KEY")
     fallback = reviewed.post(path, json=payload).json
-    assert fallback["message"] and fallback["alternatives"] and len(calls) == 1
+    assert fallback["message"] and len(calls) == 1
 
 
 @pytest.mark.parametrize("scenario", ["keep", "split", "legacy", "last-flag"])
@@ -193,6 +210,30 @@ def test_choice_decision_browser(rules_app, reviewed, monkeypatch, scenario, tmp
     result = reviewed.post("/api/recipe_preview", json={"url": URL, "options": {"scale": 2}}).get_json()
     assert [r["ingredient"] for r in result["recipe"]["ingredients"]] == ["cilantro", "water", "citric acid"]
     assert float(result["recipe"]["ingredients"][1]["quantity"]) == 4
+
+
+def test_reminders_split_retry_and_two_tabs_browser(rules_app, reviewed, tmp_path):
+    path = data_dir(tmp_path) / "food_rules.json"
+    path.write_text(json.dumps({
+        "require": [{"label": "Must be organic", "terms": ["organic"]}],
+        "avoid": [{"label": "No gluten", "terms": ["gluten"]}],
+    }))
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = edit.load_recipe_output(URL)
+        recipe["ingredients"] = [
+            {"ingredient": "fish fillets", "quantity": "2", "unit": "piece"},
+            {"ingredient": "scallions", "quantity": "1/4", "unit": "cup"},
+            {"ingredient": "ginger", "quantity": "1", "unit": "inch"},
+            recipe["ingredients"][0], recipe["ingredients"][1],
+        ]
+        edit.save_recipe_output(URL, recipe)
+    cookie = reviewed.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "recipe_food_review.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "name": cookie.key, "value": cookie.value, "scenario": "reminders",
+    })
+    assert result["errors"] == []
 
 
 def test_recipe_profile_recheck_and_alternatives_browser(rules_app, reviewed, monkeypatch, tmp_path):

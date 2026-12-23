@@ -3606,11 +3606,11 @@ SCENARIO = r"""
         await click('Edit Recipe title');
         await title.fill('Back test');
         await title.press('Enter');
-        page.once('dialog', dialog => dialog.dismiss());
         await click('Back to Editor');
+        await click('Continue Editing', page.locator('.recipe-guard-dialog[open]'));
         assert(await preview.isVisible());
-        page.once('dialog', dialog => dialog.accept());
         await click('Back to Editor');
+        await click('Discard Changes', page.locator('.recipe-guard-dialog[open]'));
         await preview.waitFor({state:'detached'});
         assert.equal(await page.locator('#recipeEditDisplayName').inputValue(), 'Updated spoon bread');
 """

@@ -4,12 +4,13 @@ const base = process.argv[2];
 const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 (async () => {
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
-    const page = await browser.newPage({viewport:{width:1440,height:900}, reducedMotion:'reduce'});
+    const context = await browser.newContext({viewport:{width:1440,height:900}, reducedMotion:'reduce'});
+    const page = await context.newPage();
     const errors = [];
     page.setDefaultTimeout(7000);
     page.on('pageerror', error => errors.push(error.stack));
     await page.context().addCookies([{...cookie,url:base}]);
-    await page.route('**/*', route => {
+    await context.route('**/*', route => {
         const {origin,pathname} = new URL(route.request().url());
         if (origin !== base || pathname === '/static/js/firebase-auth.js')
             return route.fulfill({contentType:'text/javascript',body:''});
@@ -26,6 +27,129 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         await page.goto(base + '/#currentRecipeUrlLogCard');
         await page.locator('.rl-card').first().waitFor();
         await page.evaluate(() => window.aiPantryTheme.setPreference('dark'));
+        if (scenario === 'reminders') {
+            const address = base + '/recipe/edit?viewer_user_id=user-a&url=' +
+                encodeURIComponent('https://example.com/dish0') + '#recipe-preview';
+            const head = tab => tab.locator('.recipe-preview-heading');
+            const state = (tab, name) => head(tab).locator('[data-recipe-save-state][data-state=' + name + ']').waitFor();
+            const group = tab => tab.locator('.recipe-preview-choice-group');
+            const start = async tab => {
+                await tab.goto(address);
+                await button(head(tab),'Quick Edit').click();
+                await tab.getByText('Food Review (1)',{exact:true}).waitFor();
+                await state(tab, 'saved');
+            };
+            const split = async (tab, chooseWater) => {
+                await tab.locator('[data-food-status=review] .food-review-icon').click();
+                await button(tab.locator('dialog.quick-ingredient[open]'),'Split into ingredient choices').click();
+                const choices = tab.locator('dialog.quick-choices[open]');
+                if (chooseWater) await choices.locator('[data-choice-default]').last().check();
+                await button(choices,'Apply choices').click();
+                await group(tab).locator('details[open]').waitFor();
+                await state(tab, 'dirty');
+                await tab.getByText('No ingredient conflicts or unresolved reviews.').waitFor();
+                assert.equal(await group(tab).locator('.recipe-preview-choice-option:visible').count(), 2);
+            };
+            const save = async (tab, action = 'Save Changes') => {
+                await button(head(tab),action).click();
+                await button(tab,'Save Without PDF').click();
+            };
+            await start(page);
+            assert.deepEqual(await bar.locator('.food-review-counts b').allTextContents(), ['0','0','1','4']);
+            assert.equal(await page.locator('.food-shopping-icon').count(),4);
+            assert.equal(await page.locator('.food-review-icon').count(),1);
+            const reminders = bar.locator('.food-shopping');
+            assert.equal(await reminders.getAttribute('open'),null);
+            await page.setViewportSize({width:1680,height:980});
+            await bar.evaluate(el => el.scrollIntoView({block:'center'}));
+            await shot('shopping-desktop');
+            await reminders.locator('summary').click();
+            await reminders.getByText(/Must be organic/i).waitFor();
+            await reminders.getByText(/View food rules/i).waitFor();
+            await page.setViewportSize({width:390,height:844});
+            await bar.evaluate(el => el.scrollIntoView({block:'start'}));
+            assert(await bar.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+            await shot('shopping-mobile');
+            await button(bar,'Flagged only').click();
+            assert.equal(await page.locator('li[data-quick-kind=ingredient]:visible').count(),1);
+            await reminders.getByRole('button',{name:/ginger/i}).click();
+            assert.equal(await page.locator('.food-shopping-icon:focus').count(),1);
+            await page.setViewportSize({width:1440,height:900});
+            const other = await context.newPage();
+            other.setDefaultTimeout(7000);
+            other.on('pageerror', error => errors.push(error.stack));
+            await start(other);
+            await split(other,true);
+            await split(page,false);
+            await bar.evaluate(el => el.scrollIntoView({block:'start'}));
+            await shot('unsaved');
+            const alternate = group(page).locator('[data-selected=false]');
+            await button(alternate,'Add ingredient to option').click();
+            const ingredient = page.locator('dialog.preview-edit-dialog[open]');
+            await ingredient.locator('[name=ingredient]').fill('gluten');
+            await ingredient.locator('[name=quantity]').fill('2');
+            await button(ingredient,'Done').click();
+            await bar.locator('[data-kind=alternative] b').waitFor();
+            assert.match(await alternate.innerText(), /gluten/i);
+            assert.equal(await bar.locator('[data-kind=selected]').count(),0);
+            await state(page,'dirty');
+            await page.route('**/api/recipe', route => route.fulfill({
+                status:500, json:{ok:false,error:'Temporary failure'},
+            }), {times:1});
+            await save(page);
+            await state(page, 'failed');
+            await group(page).locator('details[open]').waitFor();
+            await save(page,'Retry');
+            await button(head(page),'Quick Edit').waitFor();
+            await state(page, 'saved');
+            const guard = other.locator('dialog.recipe-guard-dialog[open]');
+            await button(guard,'Review Latest Version').waitFor();
+            if (process.env.RECIPE_SCREENSHOTS) await other.screenshot({path:process.env.RECIPE_SCREENSHOTS + '/fr-newer.png'});
+            await button(guard,'Keep Editing').click();
+            await state(other,'stale');
+            const rejected = other.waitForResponse(res => new URL(res.url()).pathname === '/api/recipe' &&
+                res.request().method() === 'POST');
+            await save(other);
+            assert.equal((await rejected).status(),409);
+            await button(guard,'Keep Editing').click();
+            assert.match(await group(other).locator('[data-selected=true]').innerText(),/water/i);
+            await page.reload();
+            await button(head(page),'Quick Edit').click();
+            await group(page).waitFor();
+            assert.match(await group(page).locator('[data-selected=true]').textContent(),/fish broth/i);
+            assert.equal(await group(page).locator('.recipe-preview-choice-option').count(),2);
+            await state(page,'saved');
+            await bar.locator('[data-kind=alternative] b').waitFor();
+            assert.match(await alternate.textContent(),/gluten/i);
+            await button(head(other),'Review changes').click();
+            other.once('dialog', dialog => dialog.accept());
+            await button(guard,'Reload Saved Version').click();
+            await button(head(other),'Quick Edit').click();
+            await state(other,'saved');
+            await group(other).locator('[data-selected=false]').filter({hasText:/gluten/i}).waitFor({state:'attached'});
+            await button(head(other),'Back to Editor').click();
+            const editor = other.locator('#recipeEditForm');
+            await editor.locator('[data-recipe-save-state][data-state=saved]').waitFor();
+            const description = editor.locator('#recipeEditDescription');
+            await description.evaluate(field => {
+                field.value = 'Edited after reloading';
+                field.dispatchEvent(new Event('input', {bubbles:true}));
+            });
+            await editor.locator('[data-recipe-save-state][data-state=dirty]').waitFor();
+            const library = editor.locator('.recipe-edit-breadcrumb a');
+            await library.click();
+            await button(guard,'Continue Editing').click();
+            assert.equal(await description.inputValue(),'Edited after reloading');
+            await library.click();
+            await button(guard,'Save Changes').click();
+            await button(other,'Save Without PDF').click();
+            await other.locator('.rl-card').first().waitFor();
+            const latest = await context.request.get(base + '/api/recipe?url=' +
+                encodeURIComponent('https://example.com/dish0'));
+            assert.equal((await latest.json()).recipe.description, 'Edited after reloading');
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if (scenario === 'profiles') {
             await page.setViewportSize({width:1720,height:1050});
             const head = page.locator('.recipe-preview-heading');
@@ -148,7 +272,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await picker();
             await button(profile,'Shop only for Alex').click();
             await bar.getByText('Alex',{exact:true}).waitFor();
-            await bar.getByText('No remaining food review flags').waitFor();
+            await bar.getByText('No ingredient conflicts or unresolved reviews.').waitFor();
             assert.equal(await snapshot(),unsaved);
             await picker();
             await profile.locator('input[value=me]').check();
@@ -208,7 +332,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         await page.locator('[data-quick="review"]').click();
         assert.equal(await page.locator('.rl-card').count(),1);
         await page.locator('.rl-card [data-review]').click();
-        const initial = !scenario ? 3 : ['legacy','last-flag'].includes(scenario) ? 1 : 2;
+        const initial = ['legacy','last-flag'].includes(scenario) ? 1 : 2;
         await bar.getByText('Food Review (' + initial + ')').waitFor();
         assert.equal(await page.locator('.food-review-icon:focus').count(),1);
         if (scenario) {
@@ -226,7 +350,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await open();
                 await button(panel,'Split into ingredient choices').click();
                 await button(choices,'Apply choices').click();
-                await bar.getByText('No remaining food review flags').waitFor();
+                await bar.getByText('No ingredient conflicts or unresolved reviews.').waitFor();
                 await group.locator('details[open]').waitFor();
                 assert.equal(await group.locator('.recipe-preview-choice-option:visible').count(),2);
                 const selected = group.locator('[data-selected=true]');
@@ -385,10 +509,10 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             return;
         }
         const count = (kind, n) => bar.locator('[data-kind=' + kind + '] b').filter({hasText:String(n)}).waitFor();
-        await count('verify',1);
+        await count('shopping',1);
         await shot('desktop');
         await button(bar,'Flagged only').click();
-        assert.equal(await page.locator('li[data-quick-kind=ingredient]:visible').count(),3);
+        assert.equal(await page.locator('li[data-quick-kind=ingredient]:visible').count(),2);
         await button(bar,'Next').click();
         await page.locator('[data-food-status=conflict] .food-review-icon').click();
         await button(panel,'Suggest alternatives with AI').click();
@@ -405,7 +529,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         await button(panel,'Use water only').click();
         assert.equal(await panel.locator('[name=quantity]').inputValue(),'2');
         await button(panel,'Done').click();
-        await count('verify',2);
+        await count('shopping',2);
         await button(bar,'Flagged only').click();
         await shot('resolved');
         assert.equal(await page.locator('li[data-quick-kind=ingredient]:visible').count(),3);
@@ -414,7 +538,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         await button(head, 'Undo').click();
         await count('review',1);
         await button(head, 'Redo').click();
-        await count('verify',2);
+        await count('shopping',2);
 
         const conflict = page.locator('[data-food-status=conflict] .food-review-icon');
         await conflict.click();
@@ -441,7 +565,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         await conflict.click();
         await field.fill('lemon juice');
         await button(panel, 'Done').click();
-        await count('verify',3);
+        await count('shopping',3);
         assert.equal(await page.locator('[data-food-status=conflict]').count(),0);
         await button(head,'Save Changes').click();
         await button(page,'Save Without PDF').click();

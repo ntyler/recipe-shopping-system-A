@@ -4916,6 +4916,19 @@ def canonicalize_edit_ingredients_for_scale(ingredients, recipe_data):
     ]
 
 
+def recipe_edit_revision(data):
+    """Opaque edit token bound to the workspace and the canonical recipe.
+
+    Older recipes have no edit stamp. Their first guarded save replaces the
+    legacy identity with a unique stamp, even for two saves in the same second.
+    PDF publication and other derived metadata must not advance the stamp.
+    """
+    identity = [active_user_id(), active_guest_session_id(),
+                normalize_recipe_url_key(data.get("source_url", "")), data.get("recipe_id"),
+                data.get("_editor_version") or data.get("updated_at")]
+    return hashlib.sha256(json.dumps(identity, default=str).encode()).hexdigest()
+
+
 def load_editable_recipe(url, *, local_review=False):
     url = str(url or "").strip()
     loaded_recipe_data = load_recipe_output(url, equipment_consumer="editor_api")
@@ -4982,6 +4995,7 @@ def load_editable_recipe(url, *, local_review=False):
     result = {
         "ok": True,
         "recipe": {
+            "edit_revision": recipe_edit_revision(recipe_data),
             "recipe_id": recipe_data.get("recipe_id") or "",
             "created_at": recipe_data.get("created_at") or "",
             "updated_at": recipe_data.get("updated_at") or "",
@@ -7742,7 +7756,7 @@ def delete_generated_recipe_pdf_for_recipe_deletion(
     }
 
 
-def save_editable_recipe(original_url, payload, require_existing=False, *, preview_images=()):
+def save_editable_recipe(original_url, payload, require_existing=False, *, preview_images=(), expected_revision=None):
     original_url = str(original_url or "").strip()
 
     if not original_url:
@@ -7798,6 +7812,18 @@ def save_editable_recipe(original_url, payload, require_existing=False, *, previ
         )
     if not isinstance(existing_data, dict) or not existing_data:
         existing_data = {"source_url": original_url}
+
+    # The editor route holds the workspace lock across this comparison and
+    # the complete JSON / normalized ingredient write, including URL changes.
+    if expected_revision is None:
+        expected_revision = payload.get("edit_revision")
+    if ((expected_revision is not None and expected_revision != recipe_edit_revision(existing_data))
+            or (require_existing and existing_data.get("_editor_version") and expected_revision is None)):
+        return recipe_save_error(
+            "stale_recipe",
+            "This recipe was updated in another tab. Your current edits have been preserved.",
+            status_code=409,
+        )
 
     existing_recipe_id = str(existing_data.get("recipe_id") or "").strip()
     if (
@@ -7879,6 +7905,8 @@ def save_editable_recipe(original_url, payload, require_existing=False, *, previ
     recipe_data = {
         **existing_data,
         "recipe_id": str(existing_recipe_id or submitted_recipe_id or uuid.uuid4().hex).strip(),
+        **({"_editor_version": uuid.uuid4().hex}
+           if expected_revision is not None or existing_data.get("_editor_version") else {}),
         "created_at": str(existing_data.get("created_at") or now_iso()).strip(),
         "updated_at": now_iso(),
         "source_url": source_url,
@@ -8088,7 +8116,7 @@ def save_editable_recipe(original_url, payload, require_existing=False, *, previ
     except Exception:
         LOGGER.exception("The saved recipe could not be refreshed for the response.")
         warnings.append("The saved recipe could not be refreshed in the response.")
-        result = {"recipe": recipe_data}
+        result = {"recipe": {**recipe_data, "edit_revision": recipe_edit_revision(recipe_data)}}
     result.update({
         "ok": True,
         "success": True,

@@ -56,6 +56,8 @@ def test_recipe_choices_use_one_default_and_only_offer_complete_pantry_swaps():
     original = deepcopy(ingredient)
     rules = {"avoid": [{"label": "No fish", "terms": ["fish"]}]}
     assert recipe_food_review.summary({"ingredients": [ingredient]}, rules)["count"] == 0
+    library = recipe_food_review.summary({"ingredients": [ingredient]}, rules, include_alternatives=True)
+    assert library["count"] == library["alternative_conflicts"] == 1 and library["conflicts"] == 0
     assert ingredient_filters_match([ingredient], {"ingredients": "water", "exclude": "fish"})
     stock = [dict(ingredient_name="fish broth", quantity="2", unit="cup")]
     matcher = RecipeMatches(stock, {}, {"substitutions": True, "only": True})

@@ -4577,6 +4577,7 @@ def recipe_library_card(row, saved, meta):
         "origin": "manual" if recipe_url_type(url) == "Manual" else "ai" if inferred else "imported",
         "ai_inferred": inferred,
         "conflicts": row["food_rule_status"].get("conflicts", 0),
+        "alternative_conflicts": row["food_rule_status"].get("alternative_conflicts", 0),
         "review": row["food_rule_status"].get("count") if row["food_rule_status"].get("needs_review") else 0,
         "category": recipe_home_badge_label(row, saved),
         "cuisine": home_label_text(saved.get("cuisine")),
@@ -5239,7 +5240,8 @@ def imported_recipe_uses_pdf_path(recipe_url):
 
 def recipe_food_rule_status(recipe_data, food_rules=None):
     from PushShoppingList.services.recipe_food_review import summary
-    return summary(recipe_data, food_rules if food_rules is not None else load_food_rules())
+    return summary(recipe_data, food_rules if food_rules is not None else load_food_rules(),
+                   include_alternatives=True)
 
 
 def recipe_food_rule_ingredient_has_text(ingredient):

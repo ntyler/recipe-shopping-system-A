@@ -104,6 +104,47 @@ def seed_recipe(url, **overrides):
     return recipe
 
 
+def test_recipe_edit_revision_serializes_concurrent_saves(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    configure_recipe_save_storage(monkeypatch, tmp_path)
+    url = "https://example.test/two-tabs"
+    seed_recipe(url)
+    tabs = [recipe_route_client(), recipe_route_client()]
+    def load(client):
+        return client.get("/api/recipe", query_string={"url": url}).get_json()["recipe"]
+    start = load(tabs[0])["edit_revision"]
+    assert start == load(tabs[1])["edit_revision"]
+    barrier = Barrier(2)
+
+    def write(index):
+        barrier.wait(timeout=10)
+        return tabs[index].post("/api/recipe", json={
+            "original_url": url, "expected_revision": start,
+            "recipe": editable_payload(url, description=f"draft {index}"),
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(write, range(2)))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    winner = next(i for i,r in enumerate(responses) if r.status_code == 200)
+    assert responses[1-winner].get_json()["error"] == "stale_recipe"
+    saved = load(tabs[1])
+    assert saved["description"] == f"draft {winner}"
+    assert saved["edit_revision"] == responses[winner].get_json()["recipe"]["edit_revision"] != start
+    # An old client missing the precondition cannot overwrite a guarded save.
+    payload = {"original_url": url, "recipe": editable_payload(url)}
+    assert tabs[1].post("/api/recipe", json=payload).status_code == 409
+    other = "https://example.test/different-recipe"
+    seed_recipe(other, recipe_id="other")
+    assert tabs[1].post("/api/recipe", json={**payload, "expected_revision":
+        tabs[1].get("/api/recipe", query_string={"url":other}).json["recipe"]["edit_revision"]}).status_code == 409
+    latest = tabs[1].post("/api/recipe", json={**payload, "expected_revision": saved["edit_revision"]})
+    assert latest.status_code == 200
+    assert latest.json["recipe"]["edit_revision"] != saved["edit_revision"]
+
+
 def test_recipe_save_respects_cleared_units_and_infers_omitted_units(monkeypatch, tmp_path):
     configure_recipe_save_storage(monkeypatch, tmp_path)
     url = "https://example.test/unit-picker"
