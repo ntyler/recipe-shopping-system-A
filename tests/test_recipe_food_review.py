@@ -254,11 +254,11 @@ def test_quick_review_row_alignment_browser(rules_app, reviewed, tmp_path):
              "requirement_label": "2 cups fish broth + 1 cup gluten or 2 cups water",
              "choice_label_mode": "auto", "default_option_id": "water", "substitutions": [
                  dict(ingredient="fish broth", alternative_id="broth", option_type="recipe_choice",
-                      alternative_label="Fish broth", quantity="2", unit="cup"),
+                      alternative_label="Fish broth", quantity="2", unit="cup", optional=False),
                  dict(ingredient="gluten", alternative_id="broth", option_type="recipe_choice",
-                      alternative_label="Fish broth", quantity="1", unit="cup"),
+                      alternative_label="Fish broth", quantity="1", unit="cup", optional=False),
                  dict(ingredient="water", alternative_id="water", option_type="original",
-                      alternative_label="Water", quantity="2", unit="cup"),
+                      alternative_label="Water", quantity="2", unit="cup", optional=False),
              ]},
         ]
         edit.save_recipe_output(URL, recipe)
@@ -270,6 +270,39 @@ def test_quick_review_row_alignment_browser(rules_app, reviewed, tmp_path):
     })
     assert result["errors"] == []
     assert result["warnings"] == []
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert edit.load_recipe_output(URL) == before
+
+
+def test_combined_review_uses_selected_contributors_browser(rules_app, reviewed, tmp_path):
+    (data_dir(tmp_path) / "food_rules.json").write_text(json.dumps({
+        "avoid": [{"label": "No gluten", "terms": ["gluten"]}],
+        "review": [{"label": "Check paprika", "terms": ["paprika"]}],
+    }))
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = edit.load_recipe_output(URL)
+        recipe["ingredients"] = []
+        for key, names in [("first", ["water", "gluten", "paprika"]), ("second", ["water", "gluten"])]:
+            recipe["ingredients"].append({
+                "ingredient": " or ".join(names), "recipe_ingredient_id": key,
+                "requirement_label": key, "default_option_id": "water",
+                "substitutions": [
+                    dict(ingredient=name, alternative_id=name, alternative_label=name,
+                         option_type="original" if name == "water" else "recipe_choice",
+                         quantity="1", unit="cup", optional=False) for name in names
+                ],
+            })
+        edit.save_recipe_output(URL, recipe)
+        before = edit.load_recipe_output(URL)
+
+    cookie = reviewed.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "recipe_food_review.cjs"
+    result = run_browser(rules_app, f"require({json.dumps(str(script.resolve()))})", {
+        "name": cookie.key, "value": cookie.value, "scenario": "totals",
+    })
+    assert result["errors"] == []
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
         assert edit.load_recipe_output(URL) == before

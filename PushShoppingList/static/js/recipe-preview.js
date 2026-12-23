@@ -704,7 +704,6 @@ function renderIntegratedRecipePreview(state) {
 }
 
 function bindRecipePreviewChecklist(page, state) {
-    bindRecipePreviewBundleLists(page);
     for (const total of page.querySelectorAll('details[data-preview-total]')) {
         total.open = Boolean(state.expandedTotals?.has(total.querySelector('[data-task-key]').dataset.taskKey));
     }
@@ -742,24 +741,6 @@ function syncRecipePreviewIngredientView(state) {
     else state.foodReview?.decorate(section);
     bindRecipePreviewChecklist(section, state);
     restore?.();
-}
-
-function bindRecipePreviewBundleLists(page) {
-    for (const details of page.querySelectorAll('details[data-preview-choice]')) {
-        const list = details.querySelector('.recipe-preview-choice-option[data-selected="true"] > ul');
-        if (!list) continue;
-
-        // Keep the same checkboxes, task keys and Quick Edit controls in both views.
-        // The heading marks the list's original position above the Add Ingredient button.
-        const heading = list.previousElementSibling;
-        function placeList() {
-            if (details.open === details.contains(list)) return;
-            if (details.open) heading.after(list);
-            else details.after(list);
-        }
-        details.addEventListener('toggle', placeList);
-        placeList();
-    }
 }
 
 function syncRecipePreviewNotesDraft() {
@@ -958,7 +939,8 @@ function syncRecipePreviewChoiceChecks(scope) {
         checkbox.checked = items.length > 0 && checked === items.length;
         checkbox.indeterminate = checked > 0 && checked < items.length;
         checkbox.disabled = items.length === 0;
-        group.querySelector('.recipe-preview-choice-title').classList.toggle('checked-item-text', checkbox.checked);
+        group.querySelectorAll('.recipe-preview-choice-title, .recipe-preview-selection')
+            .forEach(label => label.classList.toggle('checked-item-text', checkbox.checked));
     });
 }
 

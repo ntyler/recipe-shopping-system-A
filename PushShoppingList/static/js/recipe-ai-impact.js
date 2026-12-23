@@ -158,8 +158,7 @@ const recipeAiImpact = (() => {
             }
 
             all(".recipe-preview-ingredients h2", target);
-            // Detailed and Combined use the same requirement IDs, including
-            // components moved outside a collapsed bundle's <details>.
+            // Detailed and Combined use the same requirement IDs.
             const choices = new Set(plan.choices.map(item => item.id).filter(Boolean));
             for (const group of integratedRecipePreview.model.ingredient_groups) {
                 if (group.is_choice) choices.add(group.requirement_id);

@@ -64,13 +64,23 @@ function reviewExplanation(entry) {
     return blocked?.label || row.issues[0]?.label || labels[row.status];
 }
 
-const choicePriority = {selected:0, alternative:1, review:2, shopping:3};
+// Keep the review category for filtering, but never promote an unselected
+// option's review to a warning about the current selection.
+function findingKind(entry) {
+    return !entry.selected && entry.kind === 'review' ? 'alternative' : entry.kind;
+}
+
+const choicePriority = {selected:0, review:1, alternative:2, shopping:3};
 const choiceLabels = {
     selected:'Selected conflict', alternative:'Alternative conflict',
     review:'Needs review', shopping:'Shopping reminder',
 };
 
-function choiceDescription(findings, scope) {
+function findingLabel(entry) {
+    return !entry.selected && entry.kind === 'review' ? 'Alternative needs review' : choiceLabels[entry.kind];
+}
+
+function choiceDescription(findings, scope, selectionClear) {
     const name = option => option.label && option.label !== 'Original'
         ? option.label : option.items.map(item => item.ingredient).join(' + ');
     const lines = [scope];
@@ -79,7 +89,7 @@ function choiceDescription(findings, scope) {
         const item = [recipeChoiceAmount(option.items[component]), row.name].filter(Boolean).join(' ');
         const issue = kind === 'shopping' ? row.checks.find(check => check.shopping)
             : row.issues.find(issue => issue.outcome === 'blocked') || row.issues[0];
-        const prefix = kind === findings[0].kind ? '' : choiceLabels[kind] + ' · ';
+        const prefix = findingLabel(entry) === findingLabel(findings[0]) ? '' : findingLabel(entry) + ' · ';
         lines.push(prefix + name(option) + ' · ' + item, issue ? explanation(issue, scope) : reviewExplanation(entry));
     }
     if (findings.length > 3) lines.push('+' + (findings.length - 3) + ' more in Food Review');
@@ -87,6 +97,7 @@ function choiceDescription(findings, scope) {
     const selected = group.options.find(option => option.id === group.selected_option_id);
     if (selected && findings.every(entry => !entry.selected && entry.group === group)) {
         lines.push('Currently selected · ' + name(selected));
+        if (selectionClear) lines.push('No matching conflicts detected for this selection.');
     }
     return lines.join('\n');
 }
@@ -136,8 +147,11 @@ export function createFoodReview(state, signal) {
     }
 
     function counts() {
-        const result = {selected:0, alternative:0, review:0, shopping:shopping.length};
-        for (const entry of flags) result[entry.kind]++;
+        const result = {selected:0, alternative:0, review:0, selectedReviews:0, shopping:shopping.length};
+        for (const entry of flags) {
+            result[entry.kind]++;
+            if (findingKind(entry) === 'review') result.selectedReviews++;
+        }
         return result;
     }
 
@@ -145,22 +159,30 @@ export function createFoodReview(state, signal) {
         if (!bar) return;
         const busy = Boolean(projecting || pending || dirty);
         const count = counts();
+        const {selectedReviews} = count;
         const kind = busy ? 'checking' : stale ? 'error' : !checkedAt ? 'unchecked'
-            : count.selected ? 'conflict' : flags.length ? 'review' : shopping.length ? 'shopping'
+            : count.selected ? 'conflict' : selectedReviews ? 'review' : flags.length ? 'alternative'
+            : shopping.length ? 'shopping'
             : hasRules === true ? 'clear' : 'unchecked';
         const [icon, description] = {
             checking:['shield', 'Checking ingredients…'],
             error:['shield-alert', 'Check failed. Retry Food Review.'],
             unchecked:['shield', hasRules === false ? 'No active food rules' : 'Rule status unavailable'],
             conflict:['shield-x', 'Selected ingredient conflict'],
-            review:['shield-alert', 'Review needed'],
+            review:['shield-alert', 'Selected ingredients need review'],
+            alternative:['shield-info', 'Only alternatives are flagged. No matching conflicts detected for your selection.'],
             shopping:['shield-info', 'Shopping reminders only'],
             clear:['shield-check', 'No findings'],
         }[kind];
         const currentResults = !busy && !stale && checkedAt;
         const details = ['Food Review' + (scope && !busy ? ' · ' + scope : ''), description];
         if (currentResults) {
-            for (const [key,label] of Object.entries(countLabels)) details.push(label + ' · ' + count[key]);
+            for (const [key,label] of Object.entries(countLabels)) {
+                if (key === 'review' && (count.review > selectedReviews || kind === 'alternative')) {
+                    details.push('Selected ingredients needing review · ' + selectedReviews);
+                    if (count.review > selectedReviews) details.push('Alternatives needing review · ' + (count.review - selectedReviews));
+                } else details.push(label + ' · ' + count[key]);
+            }
         }
         const action = (expanded ? 'Collapse' : 'Expand') + ' Food Review';
         shield.setAttribute('aria-label', [action, ...details.slice(1), !busy && scope].filter(Boolean).join(', '));
@@ -299,8 +321,7 @@ export function createFoodReview(state, signal) {
             entry.icon.focus({preventScroll:true});
             entry.line.scrollIntoView({block:'center', behavior:'instant'});
         }
-        // Opening the disclosure moves the selected checklist back into its
-        // option. Focus after the move or the browser drops the focus again.
+        // Wait for the disclosure to expose the target before moving focus.
         if (details && !details.open) {
             details.addEventListener('toggle', focus, {once:true});
             details.open = true;
@@ -390,18 +411,21 @@ export function createFoodReview(state, signal) {
 
     function addWarning(parent, findings) {
         if (!parent || !findings.length) return;
-        findings.sort((a,b) => choicePriority[a.kind] - choicePriority[b.kind]);
+        findings.sort((a,b) => choicePriority[findingKind(a)] - choicePriority[findingKind(b)]);
         const first = findings[0];
-        const title = choiceLabels[first.kind] + (findings.length > 1 ? ' · ' + findings.length + ' findings' : '');
-        const description = choiceDescription(findings, scope);
+        const kind = findingKind(first);
+        const info = kind === 'shopping' || (kind === 'alternative' && parent.matches('.recipe-preview-choice-group'));
+        const title = findingLabel(first) + (findings.length > 1 ? ' · ' + findings.length + ' findings' : '');
+        const selectionClear = kind === 'alternative' && !flags.some(entry => entry.group === first.group && entry.selected);
+        const description = choiceDescription(findings, scope, selectionClear);
         const icon = button('', event => {
             event.stopPropagation();
             dismiss();
             focusFinding(first);
         });
         icon.className = 'food-choice-warning';
-        icon.dataset.kind = first.kind;
-        icon.innerHTML = first.kind === 'shopping' ? recipeEditSvgIcon('info') : warningIcon;
+        icon.dataset.kind = kind;
+        icon.innerHTML = info ? recipeEditSvgIcon('info') : warningIcon;
         icon.setAttribute('aria-label', 'Show ' + title + ' · ' + description);
         const showTip = () => {
             tip.replaceChildren(node('strong', title), node('div', description));
@@ -428,8 +452,17 @@ export function createFoodReview(state, signal) {
         dismiss();
         ul.querySelectorAll('.food-choice-warning').forEach(icon => icon.remove());
         const byGroup = new Map();
+        const totals = new Map();
         for (const entry of entries) {
-            if (!entry.group.is_choice || entry.kind === 'clear' || entry.line?.classList.contains('food-review-hidden')) continue;
+            if (entry.kind === 'clear' || !entry.line || entry.line.classList.contains('food-review-hidden')) continue;
+            // Combined rows already have their own component decorations. Only
+            // roll up findings from the actual contributors of a shared total.
+            const total = entry.line.closest('.recipe-preview-total');
+            if (total && entry.selected) {
+                if (!totals.has(total)) totals.set(total, []);
+                totals.get(total).push(entry);
+            }
+            if (!entry.group.is_choice || entry.line.hasAttribute('data-preview-source-index')) continue;
             const id = entry.group.requirement_id;
             if (!byGroup.has(id)) byGroup.set(id, []);
             byGroup.get(id).push(entry);
@@ -443,27 +476,6 @@ export function createFoodReview(state, signal) {
                 addWarning(option, findings.filter(entry => entry.option.id === id));
             }
         }
-        // Combined view omits unselected options. Link back to the authored
-        // choice once per group, even if a total has several source rows.
-        if (!recipePreviewCombined(state)) return;
-        const totals = new Map();
-        for (const source of ul.querySelectorAll('li[data-preview-source-index]')) {
-            const id = source.dataset.previewRequirementId;
-            const findings = byGroup.get(id);
-            if (!findings) continue;
-            const total = source.closest('.recipe-preview-total');
-            if (total) {
-                if (!totals.has(total)) totals.set(total, []);
-                totals.get(total).push(...findings);
-            } else {
-                // Keep the ingredient's own review action if it already has one.
-                const tools = source.querySelector(':scope > .quick-row-tools');
-                const target = tools && !tools.querySelector('.food-review-icon,.food-shopping-icon')
-                    ? source : source.querySelector('.recipe-task-text');
-                addWarning(target, findings.filter(entry => !entry.selected));
-            }
-            byGroup.delete(id);
-        }
         for (const [total, findings] of totals) addWarning(total, findings);
     }
 
@@ -476,9 +488,7 @@ export function createFoodReview(state, signal) {
         }
         for (const entry of entries) {
             if (!entry.group.is_choice || !entry.line) continue;
-            // A collapsed group displays the selected list outside its option.
-            const option = entry.line.closest('.recipe-preview-choice-option')
-                || entry.line.closest('.recipe-preview-choice-group')?.querySelector('.recipe-preview-choice-option[data-selected=true]');
+            const option = entry.line.closest('.recipe-preview-choice-option');
             const hide = filter && entry.group.requirement_id !== revealedId && !results.includes(entry);
             entry.line.classList.toggle('food-review-hidden', !!hide);
             option?.classList.toggle('food-review-hidden', !!hide && !results.some(result => result.option === entry.option));
@@ -553,8 +563,12 @@ export function createFoodReview(state, signal) {
             for (const [kind,label] of Object.entries(countLabels)) {
                 const count = totals[kind];
                 const cell = node('div');
+                const onlyAlternatives = kind === 'review' && count && !totals.selectedReviews;
                 cell.dataset.kind = count ? kind : 'none';
-                cell.append(node('b', String(count)), count === 1 ? label.replace(/s$/, '') : label);
+                if (onlyAlternatives) cell.dataset.alternativesOnly = 'true';
+                const text = onlyAlternatives ? (count === 1 ? 'Alternative needs review' : 'Alternatives need review')
+                    : count === 1 ? label.replace(/s$/, '') : label;
+                cell.append(node('b', String(count)), text);
                 grid.append(cell);
             }
             bar.append(grid);
@@ -626,8 +640,7 @@ export function createFoodReview(state, signal) {
             entry.line = entry.icon = null;
             return [JSON.stringify([entry.group.requirement_id, entry.option.id, entry.component]), entry];
         }));
-        // Authored component identity survives Combined view and a selected
-        // bundle moving outside its disclosure, with or without editing tools.
+        // Match the actual component, even when several sources share a total.
         for (const line of ul.querySelectorAll('li[data-preview-requirement-id]')) {
             const {previewRequirementId, previewOptionId, previewComponent} = line.dataset;
             const entry = byComponent.get(JSON.stringify([previewRequirementId,previewOptionId,Number(previewComponent)]));

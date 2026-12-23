@@ -2025,6 +2025,7 @@ def test_standard_preview_history_checklists_and_choices(monkeypatch, tmp_path):
         const parent = group.locator('[data-preview-choice-check]');
         const children = group.locator('.recipe-task-check');
         const checked = () => children.evaluateAll(nodes=>nodes.map(el=>el.checked));
+        await group.locator('summary').click();
         await act(children.first());
         assert.deepEqual(await checked(),[true,false,false]);
         await act(parent);
@@ -2043,7 +2044,7 @@ def test_standard_preview_history_checklists_and_choices(monkeypatch, tmp_path):
         const choice = group.locator('details[data-preview-choice]');
         const option = () => choice.locator('[data-preview-choice-option]:checked').inputValue();
         const first = await option();
-        await choice.locator('summary').click();
+        if (!await choice.evaluate(el => el.open)) await choice.locator('summary').click();
         await act(choice.locator('[data-preview-choice-option]:not(:checked)').first());
         const other = await option();
         assert.notEqual(first,other);
@@ -2775,7 +2776,7 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         const sources = total.locator('.recipe-task-check');
         const summary = total.locator('summary');
         const butter = ingredients.locator('details[data-preview-choice]').first().locator('..');
-        const detailCheck = butter.locator(':scope > ul .recipe-task-check').last();
+        const detailCheck = butter.locator('[data-selected=true] .recipe-task-check').last();
         const mode = async name => {
             const saved = page.waitForResponse(r => r.url().includes('/recipe-pdf-preferences?')
                 && r.request().method() === 'PATCH' && r.ok());
@@ -2783,6 +2784,7 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
             await saved;
         };
         assert.equal(await ingredients.locator('[data-ingredient-view=detailed]').getAttribute('aria-pressed'), 'true');
+        await butter.locator('summary').click();
         await detailCheck.check();
         await mode('Combined');
         assert.match(await summary.innerText(), /6 eggs\s*2 required \+ 4 optional/);
@@ -2942,7 +2944,8 @@ def test_quick_combined_view_keeps_mobile_draft_and_edits_selected_bundle(monkey
         assert(await cumin.locator('.recipe-task-check').isChecked());
         await changeView('Detailed');
         const corn = ingredients.locator('details[data-preview-choice]').last().locator('..');
-        assert.match(await corn.locator(':scope > ul > li').first().innerText(), /cumin/);
+        assert.match(await corn.locator('summary').innerText(), /cumin/);
+        assert.match(await corn.locator('[data-selected=true] li').first().textContent(), /cumin/);
         assert(await cumin.locator('.recipe-task-check').isChecked());
         await changeView('Combined');
         await cumin.locator('.quick-bundle-link').click();
@@ -2972,38 +2975,43 @@ def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path)
     run_quick_edit(monkeypatch, tmp_path, r"""
         const corn = preview.locator('.recipe-preview-choice-group').last();
         const summary = corn.locator('summary');
-        const inline = corn.locator(':scope > ul');
+        const selection = corn.locator('.recipe-preview-selection');
         const checks = corn.locator('.recipe-task-check');
         const parent = corn.locator('[data-preview-choice-check]');
         const expanded = corn.locator('details [data-selected=true] > ul');
-        assert.equal(await inline.locator('li:visible').count(), 3);
-        await click('Edit bundle ingredient', inline.locator('li').nth(1));
+        assert.equal(await corn.locator('li:visible').count(), 0);
+        assert.match(await selection.innerText(), /corn.*cumin.*onion/i);
+        await summary.press('Enter');
+        await click('Edit bundle ingredient', expanded.locator('li').nth(1));
         await dialog.locator('[name=ingredient]').fill('ground cumin');
         await render('Done', dialog);
-        assert.match(await inline.innerText(), /ground cumin/);
-        assert(await inline.locator('li').nth(1).locator('button:focus').count());
+        assert.match(await expanded.innerText(), /ground cumin/);
+        assert(await expanded.locator('li').nth(1).locator('button:focus').count());
+        await summary.click();
+        assert.match(await selection.innerText(), /ground cumin/);
         await render('Cancel', preview.locator('.recipe-preview-heading'));
         assert.equal(await snapshot(), draft);
-        assert.doesNotMatch(await inline.innerText(), /ground cumin|frozen/);
-        assert.match(await inline.innerText(), /2\s*cups\s*corn\s*fresh/);
-        assert.match(await inline.innerText(), /onion\s*Optional/);
-        await inline.locator('.recipe-task-text').nth(1).press('Space');
-        assert(await parent.evaluate(el => el.indeterminate));
+        assert.doesNotMatch(await selection.innerText(), /ground cumin|frozen/);
+        assert.match(await selection.innerText(), /2\s*cups\s*corn.*fresh/i);
+        assert.match(await selection.innerText(), /onion.*optional/i);
         await summary.press('Enter');
         await expanded.waitFor();
-        assert.equal(await inline.count(), 0);
+        assert(!await selection.isVisible());
+        await expanded.locator('.recipe-task-text').nth(1).press('Space');
+        assert(await parent.evaluate(el => el.indeterminate));
         assert.equal(await checks.count(), 3);
         assert(await checks.nth(1).isChecked());
         await summary.click();
-        await inline.waitFor();
+        await selection.waitFor();
         assert(await checks.nth(1).isChecked());
         await parent.check();
-        assert.equal(await inline.locator('input:checked').count(), 3);
+        assert.equal(await expanded.locator('input:checked').count(), 3);
+        assert(await selection.evaluate(el => el.classList.contains('checked-item-text')));
         await parent.uncheck();
-        assert.equal(await inline.locator('input:checked').count(), 0);
+        assert.equal(await expanded.locator('input:checked').count(), 0);
 
         await render('3x');
-        assert.match(await inline.innerText(), /3\s*cups\s*corn/);
+        assert.match(await selection.innerText(), /3\s*cups\s*corn/);
         await summary.click();
         const response = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
         await corn.locator('[data-preview-choice-option]').last().check();
@@ -3011,17 +3019,17 @@ def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path)
         await ready();
         assert.match(await expanded.innerText(), /frozen/);
         await summary.click();
-        await inline.waitFor();
-        assert.match(await inline.innerText(), /frozen/);
-        assert.doesNotMatch(await inline.innerText(), /fresh|cumin/);
+        await selection.waitFor();
+        assert.match(await selection.innerText(), /frozen/);
+        assert.doesNotMatch(await selection.innerText(), /fresh|cumin/);
         assert.equal(await checks.count(), 2);
 
         await preview.locator('[data-preview-option=print_bundle_info]').uncheck();
-        assert(await inline.isVisible());
+        assert(await selection.isVisible());
         await page.emulateMedia({media:'print'});
-        assert.equal(await inline.isVisible(), false);
+        assert.equal(await selection.isVisible(), false);
         await page.emulateMedia({media:'screen'});
-        assert(await inline.isVisible());
+        assert(await selection.isVisible());
         assert.equal(saves, 0);
     """)
 
@@ -3033,7 +3041,7 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         const option = i => dialog.locator('[data-choice-option]').nth(i);
         const field = (key, i) => dialog.locator('[data-choice-field=' + key + ']').nth(i);
         const list = preview.locator('.recipe-preview-choice-group').last();
-        const selected = list.locator(':scope > ul');
+        const selected = list.locator('.recipe-preview-selection');
         const scroll = () => page.locator('#appContent').evaluate(el => el.scrollTop);
         await add.scrollIntoViewIfNeeded();
         const before = await scroll();
@@ -4026,11 +4034,11 @@ BUNDLES = r"""
         assert.match(await component(first,0).innerText(), /8\s*egg/);
         await page.reload();
         await ready();
-        const selected = butter.locator(':scope > ul');
-        assert.match(await selected.innerText(), /4\s*egg.*Optional/s);
+        const selected = butter.locator('.recipe-preview-selection');
+        assert.match(await selected.innerText(), /4\s*egg.*optional/is);
         assert.match(await selected.innerText(), /unsalted butter/);
         assert.doesNotMatch(await selected.innerText(), /olive oil/);
-        assert(await corn.locator(':scope > ul .recipe-task-check').first().isChecked());
+        assert(await corn.locator('[data-selected=true] .recipe-task-check').first().isChecked());
         await butter.locator('summary').click();
         assert(await checked(first));
         assert.match(await first.locator('.recipe-preview-option-heading').innerText(), /Baking blend/);

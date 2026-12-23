@@ -414,7 +414,7 @@ function decorateBundles(line, row, refresh, url, orders) {
         await refresh();
         const current = page.querySelector(`[data-quick-kind="ingredient"][data-quick-index="${line.dataset.quickIndex}"]`);
         const option = current?.querySelectorAll('.recipe-preview-choice-option')[index];
-        const list = option?.querySelector('ul') || current?.querySelector(':scope > ul');
+        const list = option?.querySelector('ul');
         const target = component == null ? option : list?.children[component];
         target?.querySelector('.quick-row-tools button:not(.food-choice-warning)')?.focus({preventScroll:true});
     }
