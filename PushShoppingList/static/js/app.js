@@ -993,7 +993,7 @@ async function openSettingsSection(sectionKey = "profile", options = {}) {
         }
     });
 
-    if (activeSection === "feedback-support") window.feedbackTickets?.route(targetId);
+    if (activeSection === "feedback-support") window.feedbackTickets?.route(targetId, options.refreshTicket);
     if (activeSection === "job-activity") {
         expandJobActivityContent();
         refreshJobActivityPanel({ force: true });

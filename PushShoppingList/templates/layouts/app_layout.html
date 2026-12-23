@@ -28,6 +28,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/interface-preferences.css', v=interface_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/settings-workspace.css', v=settings_css_version|default(app_css_version)) }}">
     {% endif %}
+    {% if current_user and not app_public_auth|default(false) %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/notifications.css', v=notification_css_version) }}">
+    <script defer src="{{ url_for('static', filename='js/notifications.js', v=notification_js_version) }}"></script>
+    {% endif %}
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/ai-pantry-logo.svg') }}">
 </head>
 <body class="app-shell-body{% if app_body_class|default("") %} {{ app_body_class }}{% endif %}"

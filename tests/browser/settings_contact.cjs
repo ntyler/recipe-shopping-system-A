@@ -59,7 +59,7 @@ const base = process.argv[2];
             }
             if (pathname === "/account/notifications" && failSave)
                 return route.fulfill({json: {success:false, errors:["Could not save preferences."]}});
-            if (pathname !== "/account/notifications" && !pathname.startsWith("/feedback/"))
+            if (pathname !== "/account/notifications" && pathname !== "/api/notifications" && !pathname.startsWith("/feedback/"))
                 return route.fulfill({json:{success:true}});
         }
         return route.continue();
@@ -110,10 +110,10 @@ const base = process.argv[2];
         assert.equal(await feedback.locator('[data-feedback-ticket]').count(), 2);
         await feedback.locator("[data-desk-tab=admin]").click();
         const previewRow = feedback.locator("[data-desk-list=admin] [data-feedback-ticket]");
-        assert.ok(await previewRow.locator(".desk-unread").isVisible());
+        assert.ok(await previewRow.locator(".desk-unread").isHidden(), "An agent’s own submission is not incoming activity");
         await previewRow.locator(".desk-preview summary").click();
         assert.ok(await previewRow.locator(".desk-preview p").isVisible());
-        assert.ok(await previewRow.locator(".desk-unread").isVisible());
+        assert.ok(await previewRow.locator(".desk-unread").isHidden(), "An agent’s own submission is not incoming activity");
         await feedback.locator("[data-desk-tab=mine]").click();
         assert.deepEqual(await feedback.evaluate(el => {
             const ids = Array.from(el.querySelectorAll("[id]"), node => node.id);

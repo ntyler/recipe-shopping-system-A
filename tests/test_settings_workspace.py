@@ -9,7 +9,8 @@ from test_ingredient_image_lightbox import run_browser
 from test_rules_editor import rules_app
 
 
-def test_settings_navigation(rules_app):
+def test_settings_navigation(rules_app, tmp_path, monkeypatch):
+    monkeypatch.setattr(feedback, "FEEDBACK_FILE", tmp_path / "feedback.json")
     client = rules_app.test_client()
     with client.session_transaction() as session:
         session["user_id"] = "user-a"
@@ -53,6 +54,8 @@ def test_notification_and_feedback_settings(rules_app, tmp_path, monkeypatch):
     response = guest.get("/")
     assert response.status_code == 200
     guest_page = response.get_data(as_text=True)
+    assert 'id="notificationBell"' not in guest_page
+    assert guest.get("/api/notifications").status_code == 401
     assert 'id="feedbackForm"' not in guest_page
     assert 'id="adminFeedbackTitle"' not in guest_page
     assert 'id="accountPushNotificationsPanel"' not in guest_page
@@ -68,3 +71,30 @@ def test_notification_and_feedback_settings(rules_app, tmp_path, monkeypatch):
     submitted = next(item for item in tickets if item["user"]["user_id"] == "user-b")
     assert submitted["subject"] == "Shopping list quantities"
     assert len(submitted["attachments"]) == 2
+
+
+def test_notification_bell_and_center(rules_app, tmp_path, monkeypatch):
+    monkeypatch.setattr(feedback, "FEEDBACK_FILE", tmp_path / "feedback.json")
+    monkeypatch.setattr(feedback, "FEEDBACK_UPLOAD_DIR", tmp_path / "uploads")
+    monkeypatch.setattr(accounts, "ADMIN_EMAIL", "user-a@example.com")
+    monkeypatch.setattr(accounts, "SUPPORT_ADMIN_EMAILS", {"user-a@example.com"})
+    monkeypatch.setattr(feedback, "queue_support_notification", lambda *args: None)
+    cookies = {}
+    for user in ("user-a", "user-b"):
+        client = rules_app.test_client()
+        with client.session_transaction() as session:
+            session["user_id"] = user
+        cookie = client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+        cookies[user] = {"name": cookie.key, "value": cookie.value}
+    for subject in ["Shopping list quantities", "Filter recipes by cooking time"]:
+        assert feedback.create_feedback(accounts.find_user_by_id("user-b"), {
+            "feedback_type": "Feature Request", "subject": subject,
+            "description": "It would help when planning weekday meals.",
+        }, {})["ok"]
+    scenario = Path(__file__).with_name("browser") / "notification_inbox.cjs"
+    report = run_browser(rules_app, f"require({json.dumps(str(scenario.resolve()))})", {
+        "cookies": cookies, "screens": os.getenv("SETTINGS_CONTACT_QA"),
+    })
+    assert report["errors"] == []
+    assert all(n["read_at"] for item in feedback.load_feedback_payload()["feedback"]
+               for n in item["notifications"])

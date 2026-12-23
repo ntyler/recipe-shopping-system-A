@@ -158,8 +158,11 @@
                 method:"POST", headers, body:new URLSearchParams({view:article.dataset.view, through})
             });
             if (!(await response.json()).ok) throw new Error();
-            row.querySelector(".desk-unread").hidden = true;
-            filter(list);
+            if (row.isConnected && list) {
+                row.querySelector(".desk-unread").hidden = true;
+                filter(list);
+            }
+            document.dispatchEvent(new Event("notifications:changed"));
         } catch {
             article.dataset.through = through;
             if (article.isConnected) report("Could not mark this conversation read. Reopen it to try again.");
@@ -219,6 +222,7 @@
         if (previous) {
             row.querySelector(".desk-preview").open = previous.querySelector(".desk-preview").open;
             previous.replaceWith(row);
+            if (lastRow === previous) lastRow = row;
         }
         else list.querySelector(".desk-rows").prepend(row);
         filter(list);
@@ -276,11 +280,11 @@
         }
     }
 
-    function route(target) {
+    function route(target, refreshTicket = false) {
         const match = /^(admin-)?feedback-([a-zA-Z0-9_-]+)$/.exec(target);
         if (match) {
             const view = match[1] ? "admin" : "mine";
-            if (thread.firstElementChild?.id !== target) openTicket(match[2], view);
+            if (refreshTicket || thread.firstElementChild?.id !== target) openTicket(match[2], view);
             else resume();
         } else if (!thread.hidden) switchView(current, false);
     }
@@ -325,7 +329,48 @@
         if (select.selectedIndex < 0) select.value = "";
         filter(queue);
     }
-    window.feedbackTickets = {route, newTicket: () => switchView("new"), showFor, updateAgents};
+    let refreshVersion = 0;
+    document.addEventListener("notifications:updated", async event => {
+        const token = ++refreshVersion;
+        const request = version;
+        const updates = new URLSearchParams();
+        for (const list of lists) {
+            const view = list.dataset.deskList;
+            const unread = new Map(Object.entries(event.detail[view]));
+            let changed = false;
+            for (const row of list.querySelectorAll("[data-feedback-ticket]")) {
+                const indicator = row.querySelector(".desk-unread");
+                const hidden = !unread.has(row.dataset.ticket);
+                if (indicator.hidden !== hidden) {
+                    indicator.hidden = hidden;
+                    changed = true;
+                }
+                if (row.dataset.updated === unread.get(row.dataset.ticket)) unread.delete(row.dataset.ticket);
+            }
+            if (changed) filter(list);
+            for (const id of unread.keys()) updates.append(view, id);
+        }
+        if (!updates.toString()) return;
+        try {
+            const response = await fetch("/feedback/rows?" + updates, {cache:"no-store"});
+            if (!response.ok) return;
+            const result = await response.json();
+            if (token !== refreshVersion || request !== version ||
+                    result.viewer !== document.getElementById("notificationBell")?.dataset.viewer) return;
+            for (const {view, ticket, html} of result.rows) {
+                const list = lists.find(el => el.dataset.deskList === view);
+                if (list) {
+                    const row = updateRow(list, ticket, html);
+                    window.interfaceFormats?.localizeTimes(row);
+                }
+            }
+            updateTimes(desk);
+        } catch { /* The next inbox refresh retries stale rows. */ }
+    });
+    function openNotification(targetId) {
+        openSettingsSection("feedback-support", {targetId, refreshTicket:true});
+    }
+    window.feedbackTickets = {route, openNotification, newTicket: () => switchView("new"), showFor, updateAgents};
     desk.addEventListener("click", event => {
         const button = event.target.closest("button");
         if (!button || button.type === "submit") return;

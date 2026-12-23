@@ -1113,7 +1113,7 @@
     <div class="app-page-heading-row">
         <div>
             <h2>Notifications</h2>
-            <p>Review app alerts, import progress, and push notification settings.</p>
+            <p>Review support updates and manage notification settings.</p>
         </div>
         <div class="app-page-actions">
             <button type="button"
@@ -1128,17 +1128,31 @@
 
     <div class="app-page-layout">
         <div class="app-page-main-column">
-            <section class="app-page-table-card">
-                <div class="app-page-panel-header">
+            <section class="app-page-table-card notice-box" id="notificationCenter" aria-label="Notification Center">
+                <div class="notice-heading">
                     <h3>Notification Center</h3>
-                    <span>0 unread</span>
+                    <button type="button" data-notice-all hidden>Mark all as read</button>
                 </div>
-                <div class="app-notification-list">
-                    <div class="app-home-empty-state">
-                        <strong>No notification events.</strong>
-                        <span>Import progress remains available in Job Activity, and pantry reminders remain on the Pantry page.</span>
+                {% if current_user and not is_guest_demo|default(false) %}
+                <div class="notice-controls">
+                    <div role="group" aria-label="Read status">
+                        <button type="button" data-notice-state="all" aria-pressed="true">All</button>
+                        <button type="button" data-notice-state="unread" aria-pressed="false">Unread</button>
+                        <button type="button" data-notice-state="read" aria-pressed="false">Read</button>
                     </div>
+                    <select aria-label="Notification category" hidden>
+                        <option value="">All categories</option>
+                        <option value="mine">My Tickets</option>
+                        <option value="admin">Admin Queue</option>
+                    </select>
+                    <input type="search" placeholder="Search notifications" aria-label="Search notifications">
                 </div>
+                <div data-notice-error role="alert" hidden></div>
+                <div data-notice-list>Loading notifications…</div>
+                <button type="button" data-notice-more hidden>Load more</button>
+                {% else %}
+                <p>Sign in to see your notifications.</p>
+                {% endif %}
             </section>
             <section class="app-page-action-grid app-notification-action-grid" aria-label="Notification actions">
                 <button type="button"
@@ -1167,17 +1181,9 @@
         <aside class="app-page-rail" aria-label="Notification summary">
             <article class="app-page-rail-card app-page-metric-card">
                 <span class="app-page-rail-icon">{{ shell.app_icon("bell") }}</span>
-                <h3>Alerts</h3>
-                <strong>3</strong>
-                <span>Unread updates</span>
-            </article>
-            <article class="app-page-rail-card">
-                <h3>Notification Types</h3>
-                <ul class="app-page-link-list">
-                    <li><span>Import progress <span>On</span></span></li>
-                    <li><span>Pantry reminders <span>On</span></span></li>
-                    <li><span>Account notices <span>On</span></span></li>
-                </ul>
+                <h3>Unread notifications</h3>
+                <strong data-notice-count aria-live="polite">—</strong>
+                <span>Across all categories</span>
             </article>
             <article class="app-page-rail-card app-page-soft-card">
                 <h3>Quiet Workspace</h3>

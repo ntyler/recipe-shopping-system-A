@@ -129,16 +129,49 @@
             {{ shell.svg_icon("plus") }}
             <span class="app-import-label">Import</span>
         </a>
-        <a class="app-toolbar-button app-toolbar-icon-button"
-           href="{{ notifications_href }}"
-           {% if in_shell %}data-app-nav-link
-           data-app-nav-action="app-page"
-           data-app-page-target="notificationsPage"
-           data-app-nav-target="notificationsPage"{% endif %}
+        {% if search_viewer_user_id and not is_guest_demo|default(false) %}
+        <button type="button" class="app-toolbar-button app-toolbar-icon-button" id="notificationBell"
+                aria-expanded="false" aria-controls="notificationPopover" aria-label="Notifications"
+                title="Notifications" data-viewer="{{ search_viewer_user_id }}"
+                data-endpoint="{{ url_for('feedback_bp.notification_inbox') }}" data-home="{{ home_href }}">
+            {{ shell.svg_icon("bell") }}
+            <span class="notice-badge" aria-hidden="true" hidden></span>
+        </button>
+        <section id="notificationPopover" class="notice-box notice-popover" aria-label="Recent notifications" hidden>
+            <div class="notice-heading">
+                <strong>Notifications</strong>
+                <button type="button" data-notice-all hidden>Mark all as read</button>
+            </div>
+            <div data-notice-error role="alert" hidden></div>
+            <div data-notice-list>Loading notifications…</div>
+            <a class="notice-footer" href="{{ notifications_href }}"
+               {% if in_shell %}data-app-nav-link data-app-nav-action="app-page"
+               data-app-page-target="notificationsPage" data-app-nav-target="notificationsPage"{% endif %}>
+                View all notifications {{ shell.svg_icon("chevron-right") }}
+            </a>
+        </section>
+        <template id="notificationItem">
+            <article class="notice-row">
+                <a class="notice-open">
+                    <span class="notice-symbol" aria-hidden="true">{{ shell.svg_icon("message") }}</span>
+                    <span class="notice-copy">
+                        <span class="notice-meta"><span data-notice-source></span><time></time></span>
+                        <strong></strong>
+                        <span class="notice-subject"></span>
+                    </span>
+                    <span class="notice-dot"><span class="sr-only">Unread</span></span>
+                </a>
+            </article>
+        </template>
+        {% else %}
+        <a class="app-toolbar-button app-toolbar-icon-button" href="{{ notifications_href }}"
+           {% if in_shell %}data-app-nav-link data-app-nav-action="app-page"
+           data-app-page-target="notificationsPage" data-app-nav-target="notificationsPage"{% endif %}
            title="Notifications">
             {{ shell.svg_icon("bell") }}
             <span class="sr-only">Notifications</span>
         </a>
+        {% endif %}
         {% if in_shell %}
         <button type="button"
                 class="app-toolbar-button app-help-button"

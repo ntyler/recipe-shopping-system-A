@@ -3,6 +3,8 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from PushShoppingList.services import feedback_attachments as uploads
 from PushShoppingList.services import feedback_service as tickets
+from PushShoppingList.services import notification_service as notifications
+from PushShoppingList.services import user_management_service as management
 from PushShoppingList.services.feedback_service import get_feedback_attachment
 from PushShoppingList.services.feedback_service import add_feedback_comment
 from PushShoppingList.services.feedback_service import create_feedback
@@ -34,6 +36,31 @@ def feedback_too_large(error):
     return jsonify(ok=False, errors=["Attachments exceed the 50 MB limit."]), 413
 
 
+@feedback_bp.route("/api/notifications", methods=["GET", "POST"])
+def notification_inbox():
+    user = current_public_user()
+    if not user or not user.get("user_id"):
+        return jsonify(ok=False), 401
+    if request.method == "POST":
+        if not management.valid_token(request.headers.get("X-CSRF-Token")):
+            return jsonify(ok=False), 403
+        body = request.get_json(silent=True)
+        ids = body.get("ids") if isinstance(body, dict) else None
+        if not isinstance(ids, list) or not ids or not all(isinstance(key, str) and len(key) == 32 for key in ids):
+            return jsonify(ok=False), 400
+        if not notifications.acknowledge(user, ids):
+            return jsonify(ok=False), 404
+        return jsonify(ok=True), 200, {"Cache-Control": "private, no-store"}
+
+    state = request.args.get("state", "all")
+    view = request.args.get("view", "")
+    limit = request.args.get("limit", 0, type=int)
+    if state not in {"all", "read", "unread"} or view not in {"", "mine", "admin"} or limit < 0:
+        return jsonify(ok=False), 400
+    data = notifications.inbox(user, state=state, view=view, search=request.args.get("search", ""), limit=limit)
+    return jsonify(ok=True, csrf=management.csrf_token(), **data), 200, {"Cache-Control": "private, no-store"}
+
+
 @feedback_bp.get("/feedback/<feedback_id>/attachments/<attachment_id>")
 def download_attachment(feedback_id, attachment_id):
     match = get_feedback_attachment(current_public_user(), feedback_id, attachment_id)
@@ -59,6 +86,26 @@ def download_attachment(feedback_id, attachment_id):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Cache-Control"] = "private, no-store"
     return response
+
+
+@feedback_bp.get("/feedback/rows")
+def changed_ticket_rows():
+    """Refresh affected list rows only. Loading these summaries never reads a conversation."""
+    user = current_public_user()
+    if not user or not user.get("user_id"):
+        return jsonify(ok=False), 401
+    mine = set(request.args.getlist("mine"))
+    admin = set(request.args.getlist("admin")) if tickets.is_feedback_admin(user) else set()
+    rows = []
+    for item in tickets.load_feedback_payload()["feedback"]:
+        key = item["feedback_id"]
+        for view, allowed in (("mine", key in mine and item["user"]["user_id"] == user["user_id"]),
+                              ("admin", key in admin)):
+            if allowed:
+                summary = tickets.ticket_summary(item, user, include_user=view == "admin")
+                rows.append(dict(view=view, ticket=key,
+                                 html=render_template("sections/feedback_row.html", feedback=summary)))
+    return jsonify(viewer=user["user_id"], rows=rows), 200, {"Cache-Control": "private, no-store"}
 
 
 @feedback_bp.get("/feedback/<feedback_id>/thread")

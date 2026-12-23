@@ -151,6 +151,7 @@ def normalize_feedback_record(item):
         "assigned_to": str(item.get("assigned_to") or ""),
         "assigned_name": str(item.get("assigned_name") or ""),
         "staff_read": dict(item.get("staff_read") or {}),
+        "staff_read_extra": dict(item.get("staff_read_extra") or {}),
         "support_at": legacy_time("support_at", "Support Update Added"),
         "resolution_at": legacy_time("resolution_at", "Resolution Notes Added"),
         "feedback_type": clean_feedback_type(item.get("feedback_type")) or "General Feedback",
@@ -234,6 +235,7 @@ def normalize_timeline(timeline, status, timestamp):
             "actorPrivateEmail": actor_private_email,
             "actorPublicEmail": actor_public_email,
             "actorType": actor_type,
+            **({"assignedTo": str(entry["assignedTo"])} if entry.get("assignedTo") else {}),
         })
 
     if not normalized:
@@ -359,12 +361,41 @@ def support_agents():
     }
 
 
-def staff_inbox(item):
-    # Only customer activity advances the staff inbox. Each agent reads independently.
-    return [item["created_at"]] + [
-        entry["timestamp"] for entry in item["timeline"]
-        if entry["actorType"] == "user" and entry["event"] in {"User Comment Added", "Reopened"}
-    ]
+def staff_inbox(item, user_id):
+    """Append-only per-agent positions, including targeted assignments from now on."""
+    # Keep the original cursor slots for self-authored activity on legacy tickets.
+    # A blank title reserves the position without generating an inbox entry.
+    own = item["user"]["user_id"] == user_id
+    inbox = [(item["created_at"], "" if own else "New support ticket")]
+    for entry in item["timeline"]:
+        event = entry["event"]
+        if entry["actorType"] == "user" and event in {"User Comment Added", "Reopened"}:
+            author = entry.get("actorUid") or item["user"]["user_id"]
+            title = "Customer replied" if event == "User Comment Added" else "Customer reopened ticket"
+            inbox.append((entry["timestamp"], "" if author == user_id else title))
+        elif (event == "Assignment Changed" and entry.get("assignedTo") == user_id
+              and entry["actorUid"] != user_id):
+            inbox.append((entry["timestamp"], "Ticket assigned to you"))
+    return inbox
+
+
+def staff_read_positions(item, user_id):
+    # A single acknowledgement in the center may leave a gap before it.
+    return item["staff_read"].get(user_id, 0), set(item.get("staff_read_extra", {}).get(user_id, []))
+
+
+def acknowledge_staff(item, user_id, *, through=0, positions=()):
+    seen, extra = staff_read_positions(item, user_id)
+    seen = max(seen, through)
+    extra.update(positions)
+    while seen + 1 in extra:
+        seen += 1
+    item["staff_read"][user_id] = seen
+    remainder = sorted(pos for pos in extra if pos > seen)
+    if remainder:
+        item.setdefault("staff_read_extra", {})[user_id] = remainder
+    else:
+        item.get("staff_read_extra", {}).pop(user_id, None)
 
 
 def ticket_summary(item, current_user, include_user=False):
@@ -372,9 +403,10 @@ def ticket_summary(item, current_user, include_user=False):
     owner = item["user"]
     updated = item["staff_updated_at"] if staff else item["updated_at"]
     if staff:
-        inbox = staff_inbox(item)
-        seen = item["staff_read"].get(current_user["user_id"], 0)
-        unread = inbox[seen:]
+        inbox = staff_inbox(item, current_user["user_id"])
+        seen, extra = staff_read_positions(item, current_user["user_id"])
+        unread = [when for pos, (when, title) in enumerate(inbox, 1)
+                  if title and pos > seen and pos not in extra]
         cursor = str(len(inbox))
     else:
         notifications = user_notifications_for_feedback(item, current_user)
@@ -613,10 +645,13 @@ def user_notifications_for_feedback(item, current_user):
     if not user_id:
         return []
 
+    # Older records also contain updates an administrator made to their own ticket.
+    self_updates = {entry["timestamp"] for entry in item.get("timeline", [])
+                    if entry.get("actorType") == "support" and entry.get("actorUid") == user_id}
     return [
         notification
         for notification in item.get("notifications", [])
-        if notification.get("user_id") == user_id
+        if notification.get("user_id") == user_id and notification["created_at"] not in self_updates
     ]
 
 
@@ -757,6 +792,7 @@ def update_feedback_as_admin(admin_user, feedback_id, form, files):
             name = agents.get(agent_id, "")
             item["assigned_name"] = ("AI Pantry Support" if "@" in name else name.split(" ")[0]) if agent_id else ""
             append_timeline_event(item, "Assignment Changed", admin_user, "support", timestamp)
+            item["timeline"][-1]["assignedTo"] = agent_id
         if priority != item["priority"]:
             item["priority"] = priority
             append_timeline_event(item, "Priority Changed", admin_user, "support", timestamp)
@@ -781,7 +817,7 @@ def update_feedback_as_admin(admin_user, feedback_id, form, files):
                 append_timeline_event(item, activity, admin_user, "support", timestamp)
                 event = event or ("resolution_notes_added" if kind == "resolution" else "support_update_added")
 
-    if event:
+    if event and admin_user["user_id"] != item["user"]["user_id"]:
         append_user_notification(item, f"Support updated {display_feedback_id(item['feedback_id'])}.", timestamp)
     item["updated_at"] = item["staff_updated_at"] = timestamp
     result = save_with_attachments(payload, item, files, "admin", destination)
@@ -959,10 +995,10 @@ def mark_feedback_notifications_read(user, feedback_id, *, staff=False, through=
 
     # A reply received after the displayed snapshot must remain unread.
     if staff:
-        size = len(staff_inbox(item))
+        size = len(staff_inbox(item, user_id))
         if not str(through).isdigit() or len(str(through)) > 10 or int(through) > size:
             return {"ok": False, "errors": ["Invalid read position."]}
-        item["staff_read"][user_id] = max(item["staff_read"].get(user_id, 0), int(through))
+        acknowledge_staff(item, user_id, through=int(through))
     else:
         notifications = user_notifications_for_feedback(item, user)
         if through is not None and not any(n["notification_id"] == through for n in notifications):
