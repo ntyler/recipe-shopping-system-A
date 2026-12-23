@@ -2,7 +2,7 @@
 import hashlib
 import shutil
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from threading import BoundedSemaphore
 from uuid import uuid4
 
@@ -48,7 +48,40 @@ def publication_key(user, pdf):
     return r2.PDF_OBJECT_PREFIX + health.identity(user, pdf) + "/" + pdf["pdf_filename"]
 
 
+def generated_reference_conflict(saved, pdf):
+    """Explain conflicting aliases even when the preferred value looks valid."""
+    def child(record, name):
+        return record[name] if isinstance(record.get(name), dict) else {}
+
+    generation = child(saved, "pdf_generation")
+    metadata = child(child(saved, "pdf"), health.GENERATED)
+    r2 = child(metadata, "cloudflare_r2")
+    keys = (saved.get("generated_recipe_pdf_object_key"), metadata.get("r2_object_key"), r2.get("object_key"))
+    links = (saved.get("generated_cloudflare_pdf_url"), saved.get("generated_cloudflare_pdf_path"),
+             saved.get("generated_recipe_pdf_url"), metadata.get("r2_public_url"), r2.get("public_url"),
+             generation.get("generated_cloudflare_pdf_path"))
+    paths = (saved.get("generated_pdf_path"), saved.get("generated_recipe_pdf_path"), metadata.get("local_path"),
+             generation.get("generated_pdf_path"))
+    name = edit.recipe_pdf_path(pdf["recipe_url"], health.GENERATED).name
+    original = edit.normalize_recipe_pdf_storage_metadata(saved, health.SOURCE)
+    source_paths = (saved.get("source_pdf_path"), saved.get("webpage_backup_pdf_path"),
+                    saved.get("pdf_path"), original["local_path"])
+    if (any(PureWindowsPath(str(path)).name.casefold() == name.casefold() for path in source_paths if path)
+            or (original["object_key"] and original["object_key"] == pdf["r2_object_key"])
+            or (original["public_url"] and original["public_url"] == pdf["r2_public_url"])):
+        return "The original and generated PDF point to the same file. Review both links before replacing it."
+    if (edit.recipe_output_identity_url(saved) != pdf["recipe_url"] or name != pdf["pdf_filename"]
+            or any(PureWindowsPath(str(path)).name != name for path in paths if path)
+            or any(str(value).strip() != pdf["r2_object_key"] for value in keys if value)
+            or any(str(value).strip() != pdf["r2_public_url"] for value in links if value)):
+        return "The generated PDF has conflicting storage details. Review its links before publishing."
+    return ""
+
+
 def canonical_key(pdf):
+    bucket = pdf["info"].get("bucket")
+    if bucket and bucket != r2.config_values()["bucket_name"]:
+        return ""
     key = health.object_key(pdf)
     # Never infer permission to overwrite from a public URL alone.
     if key and key == pdf["r2_object_key"] and pdf["recipe_url"]:
@@ -83,6 +116,14 @@ def operations(pdf, result):
         return []
     if not fix_local and not fix_cloud and public.get("status") != "broken":
         return []
+    if health.kind(pdf) == health.GENERATED:
+        saved = health.recipe(pdf)
+        # Archived menu exports can only be published after a single-file review.
+        if fix_cloud and local.get("menu_archive"):
+            return []
+        if (not saved or saved.get("generated_pdf_detached") or generated_reference_conflict(saved, pdf)
+                or saved.get("generated_pdf_private") and (pdf["r2_object_key"] or pdf["r2_public_url"])):
+            return []
     key = canonical_key(pdf)
     canonical = health.public_destination(key)
     fix_cloud = bool(fix_cloud and canonical and canonical == pdf["r2_public_url"])
@@ -96,8 +137,8 @@ def operations(pdf, result):
         if cloud.get("status") == "healthy" and key and cloud.get("etag"):
             steps.append("restore")
         elif health.kind(pdf) == health.GENERATED:
-            evidence = extract._recipe_pdf_expected_evidence(health.recipe(pdf))
-            if not evidence["title"] or not evidence["content"]:
+            evidence = extract._recipe_pdf_expected_evidence(saved)
+            if not evidence["title"] or not evidence["ingredients"] or not evidence["instructions"]:
                 return []
             steps.append("regenerate")
         elif archive(pdf):
@@ -196,11 +237,15 @@ def save_remote(pdf, path, metadata, *, expected_recipe=None):
 
 def upload(user, pdf, original, stage, data, path):
     key = canonical_key(pdf)
+    if not key or not pdf["r2_public_url"] or pdf["r2_public_url"] != health.public_destination(key):
+        raise RepairStopped("The approved cloud destination changed. Review the PDF again.")
     overwrite = original["status"] != "missing"
     # Existing objects require semantic evidence, including when a saved
     # source page is being restored. Never bypass the uploader's validation.
-    validation = extract.validate_generated_recipe_pdf(stage, data, require_recipe_evidence=True)
-    if not validation["ok"]:
+    validation = extract.validate_generated_recipe_pdf(
+        stage, data, require_recipe_evidence=True, allow_menu_archive=bool(pdf.get("archive_sha256")),
+    )
+    if not validation["ok"] or (pdf.get("archive_sha256") and validation["sha256"] != pdf["archive_sha256"]):
         raise RepairStopped("The replacement could not be matched to the recipe. Cloudflare was unchanged.")
     if overwrite:
         previous = b"" if original.get("size") == 0 else read_cloud(key, original)
@@ -208,7 +253,17 @@ def upload(user, pdf, original, stage, data, path):
     result = r2.upload_pdf(stage, object_key=key, overwrite=overwrite, expected_etag=original.get("etag"),
                            validated=True, validation=validation)
     if not result.get("ok") or not result.get("verified") or not result.get("etag"):
-        raise RepairStopped("Cloudflare write or verification failed. Check the cloud copy before retrying.")
+        # Only show safe, actionable messages. SDK details may contain credentials or private paths.
+        reasons = {
+            "conditional_upload_unsupported": "The server needs an updated Cloudflare client to safely upload PDFs.",
+            "upload_denied": "Cloudflare denied write access. Check the server's R2 permissions.",
+            "overwrite_precondition_failed": "The cloud PDF changed. Check Cloud Storage before retrying.",
+            "duplicate_object": "A cloud PDF already exists at this link. Check Cloud Storage before retrying.",
+            "upload_verification_failed": "Cloudflare accepted the upload but verification failed. Check Cloud Storage.",
+            "upload_outcome_unknown": "Cloudflare did not confirm the upload. Check Cloud Storage before retrying.",
+        }
+        raise RepairStopped(reasons.get(result.get("code"),
+                                        "Cloudflare write or verification failed. Check the cloud copy before retrying."))
     read_cloud(key, {"etag": result["etag"], "sha256": validation["sha256"]})
     if health.kind(pdf) == health.GENERATED:
         verify_public(pdf, data, validation["sha256"])
@@ -235,6 +290,9 @@ def apply(user, pdf, result, approval):
             raise BadSignature("Stale")
     except BadSignature:
         raise RepairStopped("This preview expired or the file changed. Check it again.")
+    if health.kind(pdf) == health.GENERATED:
+        from PushShoppingList.services import pdf_management_service as library
+        library.ensure_independent(user, pdf, cloud="upload" in steps, local="local" in steps)
     path = health.local_path(user, pdf)
     if not path or path.name != pdf["pdf_filename"] or path.name != edit.recipe_pdf_path(
         pdf["recipe_url"], health.kind(pdf)

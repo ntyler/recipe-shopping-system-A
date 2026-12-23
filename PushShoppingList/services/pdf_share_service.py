@@ -401,7 +401,8 @@ def list_available_pdfs(current_user=None):
 
     metadata = ({r["pdf_filename"]: r for r in list_recipe_pdf_storage_metadata(include_local=True)}
                 if current_user else cloudflare_pdf_metadata_by_filename())
-    roots = {"legacy": pdf_storage_dir()}
+    # Standalone callers initialize legacy storage. Workspace reports must stay read-only.
+    roots = {"legacy": path_value(PDF_DIR) if current_user else pdf_storage_dir()}
     if current_user:
         roots = {"workspace": workspace_pdf_dir(current_user.get("user_id")), **roots}
     rows = []

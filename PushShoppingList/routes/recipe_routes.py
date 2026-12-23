@@ -251,6 +251,7 @@ def inject_private_recipe_url_builders():
         "recipe_archive_pdf_url": recipe_archive_pdf_url,
         "recipe_cover_image_url": recipe_cover_image_url,
         "restaurant_source_logo_url": restaurant_source_logo_url,
+        "pdf_publication_js_version": static_asset_version("js/pdf-publication.js"),
         "recipe_preview_css_version": static_asset_version("css/recipe-preview.css"),
         "recipe_preview_js_version": static_asset_version("js/recipe-preview.js"),
         "recipe_preview_renderer_js_version": static_asset_version("js/recipe-preview-renderer.js"),
@@ -4824,10 +4825,17 @@ def api_recipe_preview_route():
         RecipePreviewError, build_recipe_preview,
     )
     try:
-        result = build_recipe_preview(request.get_json(silent=True) or {})
-        if current_public_user():
+        payload = request.get_json(silent=True) or {}
+        result = build_recipe_preview(payload)
+        user = current_public_user()
+        if user:
             from PushShoppingList.services.user_management_service import csrf_token
-            result["pdf_publication"] = {"csrf": csrf_token()}
+            from PushShoppingList.services.pdf_publication_service import verified_preview_link
+            result["pdf_publication"] = {"csrf": csrf_token(), "viewer_user_id": user["user_id"]}
+            url = str(payload.get("original_url") or payload.get("url") or "").strip()
+            link = verified_preview_link(user, url)
+            if link:
+                result["pdf_publication"]["public_url"] = link
         return jsonify(result)
     except RecipePreviewError as exc:
         return jsonify({"ok": False, "error": str(exc), **exc.details}), exc.status

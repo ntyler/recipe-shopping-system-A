@@ -51,6 +51,7 @@
     const text = value => String(value || "").toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").trim();
     let rows = [], state = "all", busy = false, requestId = 0, timer, expiryTimer;
     let lastScroll = 0, pdfScroll = 0, focusRow, dialogTrigger, tooltipTimer;
+    let refreshPending = false, lastPublication = "";
 
     function node(tag, value, cls) {
         const el = document.createElement(tag);
@@ -85,11 +86,13 @@
     }
 
     function openLink(row, title, url) {
-        const anchor = link(title,url,"external-link");
+        const permanent = generated(row) && row.cloud_state === "synced" && row.public_url;
+        const anchor = link(title,permanent || url,"external-link");
         if (generated(row) && row.cloud_state !== "private") {
             anchor.onclick = event => {
                 event.preventDefault();
                 if (running || busy) return;
+                if (!window.recipePublication) return notify("Reload the page to open the saved PDF.");
                 if (dialog.open) dialog.close();
                 window.recipePublication.open({id:row.id}, csrf, notify, {local:row.local ? row.view : ""});
             };
@@ -222,6 +225,9 @@
         const metadata = [!showType && docLabel(row),row.site,dateSize,cloudLabel].filter(Boolean);
         const meta = node("p","","rp-meta");
         for (const field of metadata) meta.append(node("span",field));
+        if (generated(row) && row.cloud_state === "synced" && row.uploaded && stamp(row.uploaded) !== stamp(row.modified)) {
+            meta.append(node("span","Uploaded " + stamp(row.uploaded)));
+        }
         main.append(node("h3",showType ? docLabel(row) : row.title),meta);
         if (state === "unlinked") main.append(node("p",storageLabel(row) + " · " + row.filename));
         const unlinked = !row.removed && missingRecipeLink(row);
@@ -231,7 +237,11 @@
         }
         if (attention(row)) {
             item.classList.add("rp-problem");
-            main.append(node("p",row.health.message,"rp-reason"));
+            const checks = row.health.checks || {};
+            const reason = !generated(row) && checks.cloud?.code === "ERR_FILE_NOT_FOUND"
+                ? "The Cloudflare copy of the original page contains a browser error. The generated recipe PDF is separate."
+                : row.health.message;
+            main.append(node("p",reason,"rp-reason"));
         }
         const group = matches(row).find(g => !g.review);
         if (group && state !== "duplicates") {
@@ -612,7 +622,9 @@
                 const data = await window.recipePublication.request({id:row.id}, csrf);
                 if (!data.confirmation) throw new Error("This link changed. Refresh the library.");
                 show("Create public link?",row);
-                body.append(node("p","Publish the saved recipe on Cloudflare? Anyone with the link can view it without signing in. The link has no expiration. Future updates use the same URL. Recipe notes and unsaved changes stay private."));
+                body.append(node("p",data.confirmation.existing_export
+                    ? "The saved menu entry is incomplete. Publish the existing PDF exactly as it is? Anyone with the permanent link can see everything in this file."
+                    : "Publish the saved recipe on Cloudflare? Anyone with the link can view it without signing in. The link has no expiration. Future updates use the same URL. Recipe notes and unsaved changes stay private."));
                 footer(button("Upload and publish", () => guard(async () => {
                     const message = node("p","Publishing and verifying PDF…");
                     message.setAttribute("role","status");
@@ -690,6 +702,7 @@
             busy = false;
             find("[data-close]").disabled = false;
             if (dialog.open) find("[data-close]").focus();
+            flushPublication();
         }
     }
 
@@ -907,6 +920,7 @@
         } finally {
             busy = body.inert = find("[data-close]").disabled = false;
             if (dialog.open) find("[data-close]").focus({preventScroll:true});
+            flushPublication();
         }
     }
 
@@ -1243,7 +1257,8 @@
             dismiss.hidden = false;
             stop.hidden = true;
             meter.hidden = true;
-            if ((repairing || finding || groups.length) && !root.hidden) {
+            if ((repairing || finding || groups.length || refreshPending) && !root.hidden) {
+                pdfScroll = scroller.scrollTop;
                 await load();
                 if (finding && title.textContent === "Duplicate scan complete" && duplicateData.counts) {
                     const c = duplicateData.counts;
@@ -1293,6 +1308,48 @@
     }
     scan.onclick = () => startLibraryCheck("scan");
     detect.onclick = () => startLibraryCheck("duplicates");
+    find("[data-diagnostics]").onclick = () => {
+        closeTools();
+        toolsButton.focus();
+        guard(async () => {
+            show("Generated PDF Report", {title:"Checking saved recipes and local files…"});
+            const response = await fetch("/pdfs/diagnostics", {headers,cache:"no-store"});
+            if (!response.ok || response.redirected) throw new Error("Couldn’t load the report. Refresh and try again.");
+            const report = await response.json();
+            if (root.hidden || !dialog.open) return;
+            body.replaceChildren(node("h4",report.scanned + " checked · " + report.items.length + " to review"),
+                node("p","Cloud results use the last recorded checks. Use Check Cloud Storage to refresh them. No files were changed."));
+            if (report.items.length) {
+                const filter = node("select");
+                filter.setAttribute("aria-label","Filter PDF findings");
+                filter.add(new Option("All findings (" + report.items.length + ")", ""));
+                const labels = {invalid:"Invalid content", missing:"Missing PDF", outdated:"Outdated",
+                    failed:"Sync failed", metadata:"Metadata issues", review:"Needs review"};
+                for (const [key,label] of Object.entries(labels)) {
+                    filter.add(new Option(label + " (" + report.counts[key] + ")", key));
+                }
+                const list = node("ul","","rp-diagnostics");
+                list.tabIndex = 0;
+                list.setAttribute("aria-label","Generated PDF findings");
+                filter.onchange = () => {
+                    list.replaceChildren();
+                    for (const item of report.items) {
+                        if (filter.value && !item.issues.includes(filter.value)) continue;
+                        const li = node("li");
+                        li.append(node("strong",item.title),node("p",item.site),node("p",item.reasons.join(" ")));
+                        const row = rows.find(row => row.id === item.id);
+                        if (row?.recipe) li.append(recipeLink(row));
+                        list.append(li);
+                    }
+                    if (!list.children.length) list.append(node("li","No matching findings."));
+                    list.scrollTop = 0;
+                };
+                filter.onchange();
+                body.append(filter,list);
+            }
+            footer();
+        });
+    };
     find("[data-cloud-check]").onclick = () => {
         closeTools();
         const ids = rows.filter(row => row.cloud).map(row => row.id);
@@ -1397,6 +1454,8 @@
     };
 
     async function load() {
+        refreshPending = false;
+        lastPublication = publicationMarker();
         const current = ++requestId;
         results.setAttribute("aria-busy","true");
         results.replaceChildren(node("p","Loading recipe PDFs…","rp-empty"));
@@ -1430,15 +1489,30 @@
         }
     }
 
-    function refreshPublication() {
-        if (root.hidden || running || busy || dialog.open) return;
+    function publicationMarker() {
+        try { return localStorage.getItem("recipe-pdf-change") || ""; }
+        catch { return ""; }
+    }
+
+    // Keep the current dialog and scan intact. Re-read the library once they finish.
+    function flushPublication() {
+        if (!refreshPending || root.hidden || running || busy || dialog.open) return;
         pdfScroll = scroller.scrollTop;
         load();
     }
+    function refreshPublication() {
+        refreshPending = true;
+        flushPublication();
+    }
     window.addEventListener("recipe-pdf-change",refreshPublication);
     window.addEventListener("storage", event => {
-        if (event.key === "recipe-pdf-change") refreshPublication();
+        if (event.key === "recipe-pdf-change" && publicationMarker() !== lastPublication) refreshPublication();
     });
+    function checkPublication() {
+        if (!root.hidden && !document.hidden && publicationMarker() !== lastPublication) refreshPublication();
+    }
+    document.addEventListener("visibilitychange",checkPublication);
+    window.addEventListener("pageshow",checkPublication);
 
     async function open() {
         if (page.classList.contains("rp-mode") && !root.hidden && (running || results.getAttribute("aria-busy"))) return;
@@ -1511,6 +1585,7 @@
             (trigger?.isConnected ? trigger : search).focus({preventScroll:true});
         }
         dialogTrigger = null;
+        flushPublication();
     };
     window.recipePdfs = {open,leave};
 })();

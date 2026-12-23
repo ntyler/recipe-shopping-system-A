@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 from flask import session
+from PushShoppingList.services import pdf_publication_service as publication
+import test_pdf_health as checks
 from test_recipe_pdf_durability import one_page_text_pdf
 from test_recipe_preview_quick_edit import run_quick_edit
 
@@ -32,6 +34,179 @@ def test_publish_repair_reopen(damaged, library, rules_app, monkeypatch):
     second = post(library, url=URL)
     assert second.json["cached"], second.json
     assert second.json["public_url"] == first.json["public_url"] and cloud["uploads"] == 1
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert publication.verified_preview_link(checks.USER, URL) == first.json["public_url"]
+        assert not publication.verified_preview_link({"user_id": "user-b"}, URL)
+        saved = edit.load_recipe_output_metadata(URL)
+        edit.save_recipe_output(URL, {**saved, "ingredients": ["something else"]})
+        assert not publication.verified_preview_link(checks.USER, URL)
+
+
+MENU_URL = "https://menu.example.com/Menu.html?menu_item=menu-item-1-Papa_Potato_a_la_huancaina"
+MENU_STUB = {"source_url": MENU_URL, "recipe_title": "Papas a la Huancaína",
+             "menu_item_name": "Papas a la Huancaína", "recipe_status": "stub",
+             "ingredients": [], "instructions": []}
+MENU_TEXT = f"""AI-Inferred Papa a la Huancaina
+Source: {MENU_URL.replace('.com', ' .com')}
+Recipe Amount: 4 servings
+Restaurant / Menu Source
+MENU ITEM NAME Papa Potato a la Huancaina
+Ingredients
+AMOUNT INGREDIENT PREP
+4 potatoes peeled
+1 cup cream
+Instructions
+1. Boil the potatoes in salted water for 10 minutes.
+2. Serve with the prepared sauce."""
+
+
+@pytest.mark.parametrize("text", [
+    MENU_TEXT.replace("menu-item-1-", "menu-item-2-"),
+    MENU_TEXT.replace("menu.example", "another.example"),
+    MENU_TEXT.replace("NAME Papa", "NAME Other"),
+    MENU_TEXT.replace("AI-Inferred Papa", "AI-Inferred Other"),
+    MENU_TEXT.replace("Instructions", "Missing"),
+    MENU_TEXT.replace("4 potatoes", "no potatoes").replace("1 cup", "one cup"),
+    MENU_TEXT + "\nPrivate notes: do not publish",
+    MENU_TEXT + "\nERR_FILE_NOT_FOUND",
+])
+def test_menu_stub_rejects_unrelated_or_incomplete_export(tmp_path, text):
+    path = tmp_path / "old.pdf"
+    path.write_bytes(one_page_text_pdf(text))
+    assert not extract.validate_generated_recipe_pdf(
+        path, MENU_STUB, require_recipe_evidence=True, allow_menu_archive=True)["ok"]
+
+
+def test_confirm_existing_menu_export_once(library, rules_app, monkeypatch):
+    data = one_page_text_pdf(MENU_TEXT)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        path = Path(edit.recipe_pdf_path(MENU_URL, health.GENERATED))
+        path.write_bytes(data)
+        edit.save_recipe_output(MENU_URL, {**MENU_STUB, "generated_pdf_path": str(path)})
+        assert not publication.background(MENU_URL)["ok"]
+        assert not extract.validate_generated_recipe_pdf(path, MENU_STUB, require_recipe_evidence=True)["ok"]
+    proposal = post(library, url=MENU_URL).json["confirmation"]
+    assert proposal["existing_export"] and proposal["new_public"]
+    assert all(item["id"] != proposal["id"] for item in post(library, plan="missing").json["items"])
+    payload = {"id": proposal["id"], "approval": proposal["approval"]}
+    path.write_bytes(one_page_text_pdf(MENU_TEXT.replace("10 minutes", "20 minutes")))
+    assert post(library, **payload).status_code == 409
+    path.write_bytes(data)
+    payload["approval"] = post(library, id=proposal["id"]).json["confirmation"]["approval"]
+    uploads = []
+
+    def upload(file, **kwargs):
+        assert not kwargs["overwrite"] and Path(file).read_bytes() == data
+        uploads.append(kwargs["object_key"])
+        return {"ok": True, "verified": True, "etag": "published"}
+
+    monkeypatch.setattr(r2, "head_pdf_object", lambda key: {
+        "ok": True, "exists": bool(uploads), "etag": "published", "size_bytes": len(data)})
+    monkeypatch.setattr(r2, "upload_pdf", upload)
+    monkeypatch.setattr(r2, "read_pdf_object_bytes", lambda *a, **kw: {"ok": True, "bytes": data})
+    public_stub(monkeypatch, 200, lambda: data)
+    first = post(library, **payload)
+    assert first.status_code == 200, first.json
+    again = post(library, url=MENU_URL)
+    assert again.json["cached"] and again.json["public_url"] == first.json["public_url"]
+    assert len(uploads) == 1 and path.read_bytes() == data
+    assert row_for(library, MENU_STUB["recipe_title"])["cloud_state"] == "synced"
+
+
+@pytest.mark.parametrize(("code", "message"), [
+    ("conditional_upload_unsupported", "updated Cloudflare client"),
+    ("upload_denied", "denied write access"),
+    ("overwrite_precondition_failed", "cloud PDF changed"),
+    ("upload_outcome_unknown", "did not confirm"),
+    ("upload_verification_failed", "verification failed"),
+])
+def test_publication_reports_safe_failure_reason(damaged, library, rules_app, monkeypatch, code, message):
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    monkeypatch.setattr(r2, "upload_pdf", lambda *a, **k: {"ok": False, "code": code, "error": "sensitive-sdk-error"})
+    result = post(library, url=URL)
+    assert result.status_code == 409 and message in result.json["error"]
+    report = library.get("/pdfs/diagnostics").get_data(as_text=True)
+    assert message in report and "sensitive-sdk-error" not in report + result.get_data(as_text=True)
+    assert cloud["data"] == BAD and damaged.read_bytes() == GOOD
+
+
+def test_repair_clears_failed_publication_without_another_upload(damaged, library, rules_app, monkeypatch):
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    with monkeypatch.context() as denied:
+        denied.setattr(r2, "head_pdf_object", lambda key: {"ok": False, "code": "access_denied"})
+        assert post(library, url=URL).status_code == 409
+    row = row_for(library)
+    assert row["cloud_state"] == "failed"
+    assert "denied access" in str(library.get("/pdfs/diagnostics").json)
+    assert damaged.read_bytes() == GOOD and cloud["data"] == BAD
+    assert checks.scan(library, row)["steps"] == ["upload"]
+    repaired = checks.apply(library, checks.preview(library, row))
+    assert repaired["repair"]["outcome"] == "successful"
+    final = row_for(library)
+    assert final["cloud_state"] == "synced" and final["id"] == row["id"]
+    assert final["public_url"] == row["public_url"] and final["health"]["status"] == "healthy"
+    monkeypatch.setattr(extract, "write_recipe_page_pdf", lambda *a, **k: pytest.fail("unexpected reprint"))
+    assert post(library, id=row["id"]).json["cached"] and cloud["uploads"] == 1
+
+
+@pytest.mark.parametrize("partial", ["fresh lemons", "Boil water"])
+def test_incomplete_render_cannot_replace_existing_copies(damaged, library, rules_app, monkeypatch, partial):
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, GOOD)
+    damaged.write_bytes(GOOD)
+    def render(url, html, source, dest, **kwargs):
+        dest.write_bytes(one_page_text_pdf("Lemon Parmesan Orzo. " + partial))
+    monkeypatch.setattr(extract, "write_recipe_page_pdf", render)
+    response = post(library, url=URL)
+    assert response.status_code == 409 and "validation" in response.json["error"]
+    assert damaged.read_bytes() == cloud["data"] == GOOD and cloud["uploads"] == 0
+
+
+def test_conflicting_legacy_path_requires_review(damaged, library, rules_app, monkeypatch):
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(URL)
+        saved["pdf_generation"] = {"generated_pdf_path": "another_recipe.pdf"}
+        edit.save_recipe_output(URL, saved)
+    response = post(library, url=URL)
+    assert response.status_code == 409 and "conflicting" in response.json["error"]
+    assert damaged.read_bytes() == cloud["data"] == BAD and cloud["uploads"] == 0
+
+
+def test_original_and_generated_point_to_same_file(damaged, library, rules_app, monkeypatch):
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(URL)
+        saved.update(source_pdf_path=str(damaged), webpage_backup_pdf_path=str(damaged))
+        edit.save_recipe_output(URL, saved)
+    response = post(library, url=URL)
+    assert response.status_code == 409 and "same file" in response.json["error"]
+    report = library.get("/pdfs/diagnostics").json
+    assert any("metadata" in row["issues"] and response.json["error"] in row["reasons"]
+               for row in report["items"])
+    assert damaged.read_bytes() == cloud["data"] == BAD and cloud["uploads"] == 0
+
+
+def test_legacy_missing_flags_are_updated_after_publication(damaged, library, rules_app, monkeypatch):
+    mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(URL)
+        saved.update(generated_pdf_available=False, generated_recipe_pdf_available=False,
+                     generated_recipe_pdf_local_available=False, generated_recipe_pdf_status="Missing",
+                     pdf_generation={"status":"not_generated"})
+        edit.save_recipe_output(URL, saved)
+    assert post(library, url=URL).status_code == 200
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(URL)
+        assert saved["generated_recipe_pdf_status"] == "Uploaded"
+        assert saved["generated_recipe_pdf_available"] and saved["generated_pdf_available"]
+        assert saved["generated_recipe_pdf_local_available"] and saved["generated_pdf_local_available"]
+        assert saved["pdf_generation"]["status"] == "generated"
 
 
 @pytest.mark.parametrize("existing", [True, False])

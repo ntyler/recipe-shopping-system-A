@@ -101,11 +101,14 @@ def process_document(user, pdf, history, approval, single, scanning=False):
         repair = {"at": shares.now_iso(), "outcome": "failed"}
         try:
             with workspace_write_lock("pdf-publication", timeout_seconds=2):
-                repairs.apply(user, pdf, previous, approval)
+                current = health_documents(user).get(health.identity(user, pdf))
+                if not current or health.version(current) != health.version(pdf):
+                    raise repairs.RepairStopped("The document changed. Check it again before repairing.")
+                repairs.apply(user, current, previous, approval)
             repair.update(outcome="successful", message="Replacement verified.")
         except repairs.PartialRepair as exc:
             repair.update(outcome="partial", message=str(exc))
-        except repairs.RepairStopped as exc:
+        except (repairs.RepairStopped, trash.Conflict) as exc:
             repair["message"] = str(exc)
         except Exception:
             repair["message"] = "Repair stopped. Recheck the affected copies before retrying."
@@ -119,6 +122,17 @@ def process_document(user, pdf, history, approval, single, scanning=False):
         result = dict(health.verdict("temporary", "Unable to complete this check. Try again."), checks={})
     if repair and result["status"] != "healthy" and repair["outcome"] == "successful":
         repair.update(outcome="partial", message="Replacement saved. Some destinations still need review.")
+    if (repair and repair["outcome"] == "successful" and health.kind(pdf) == health.GENERATED
+            and pdf["r2_public_url"] and pdf["local_available"]):
+        # Only a byte-for-byte verified repair may clear a failed publication.
+        try:
+            with workspace_write_lock("pdf-publication", timeout_seconds=2):
+                current = health_documents(user).get(health.identity(user, pdf))
+                if not current or health.version(current) != health.version(pdf):
+                    raise trash.Conflict("The document changed. Check the stored copies again.")
+                publication.record_verified(user, current, result)
+        except (trash.Conflict, TimeoutError):
+            repair.update(outcome="partial", message="Replacement saved. Check cloud storage again.")
     return health.remember(history, user, pdf, result, repair)
 
 
@@ -334,12 +348,27 @@ def manage_pdfs():
             _jobs.pop(owner, None)
 
 
+@pdf_bp.get("/pdfs/diagnostics")
+def pdf_diagnostics():
+    from PushShoppingList.services import pdf_diagnostics_service as diagnostics
+
+    user = require_pdf_admin()
+    if not isinstance(user, dict):
+        return user
+    try:
+        return jsonify(diagnostics.report(user)), 200, {"Cache-Control": "private, no-store"}
+    except trash.Conflict as exc:
+        return jsonify(error=str(exc)), 409
+    except (OSError, ValueError):
+        return jsonify(error="Could not inspect the saved PDFs. Check storage and retry."), 500
+
+
 @pdf_bp.get("/pdfs/publication/session")
 def publication_session():
     user = require_pdf_account(wants_json=True)
     if not isinstance(user, dict):
         return user
-    return jsonify(csrf=management.csrf_token()), 200, {"Cache-Control": "private, no-store"}
+    return jsonify(csrf=management.csrf_token(), viewer_user_id=user["user_id"]), 200, {"Cache-Control": "private, no-store"}
 
 
 @pdf_bp.post("/pdfs/publication")

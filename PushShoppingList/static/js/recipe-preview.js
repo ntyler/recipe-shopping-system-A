@@ -122,6 +122,13 @@ function recipePreviewRequest(state = integratedRecipePreview) {
         ...(state.selections ? {ingredient_option_selections: state.selections} : {})};
 }
 
+// The preview endpoint resolves the saved record before projecting a draft.
+// Missing session metadata must never change the meaning of Open PDF.
+function usesSavedRecipePdf(state) {
+    const {isGuestDemo, viewerUserId} = document.body.dataset;
+    return isGuestDemo !== 'true' && Boolean(viewerUserId || window.recipePublication?.signedIn || state.publication);
+}
+
 function recipePreviewStatus(message, error = false) {
     const target = document.getElementById('recipePreviewStatus');
     if (!target) return;
@@ -148,9 +155,13 @@ function bindRecipePreviewOptions(content, page) {
     const mobile = window.matchMedia('(max-width: 700px)');
     const wide = window.matchMedia('(min-width: 1366px)');
     const temporary = toolbar.querySelector('[data-preview-action="preview-pdf"]');
+    const copyLink = toolbar.querySelector('[data-preview-action="copy-pdf-link"]');
     const placeTemporary = () => {
-        if (wide.matches) toolbar.querySelector('[data-preview-action="pdf"]').before(temporary);
-        else panel.querySelector('.recipe-preview-visibility').prepend(temporary);
+        if (wide.matches) {
+            const open = toolbar.querySelector('[data-preview-action="pdf"]');
+            open.before(temporary);
+            open.after(copyLink);
+        } else panel.querySelector('.recipe-preview-visibility').prepend(temporary, copyLink);
     };
     const controller = new AbortController();
     const {signal} = controller;
@@ -376,6 +387,7 @@ async function openIntegratedRecipePreview({history = true} = {}) {
                 </div>
                 <div class="recipe-preview-visibility">
                     <button type="button" data-preview-action="preview-pdf" hidden aria-label="Preview PDF" title="Temporary PDF with your current edits and print options. Nothing is published."><span class="recipe-preview-action-label">Preview PDF</span></button>
+                    <button type="button" data-preview-action="copy-pdf-link" hidden aria-label="Copy PDF Link" title="Copy the permanent Cloudflare link to the saved recipe PDF"><span class="recipe-preview-action-label">Copy PDF Link</span></button>
                     <label><input type="checkbox" data-preview-option="show_image" checked>Recipe image</label>
                     <label><input type="checkbox" data-preview-option="show_nutrition" checked>Nutrition</label>
                     <label><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label>
@@ -541,8 +553,9 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         restoreReading = state.beginQuickRender?.() || state.captureReading?.();
         state.model = data.recipe;
         state.publication = data.pdf_publication;
+        setPreviewPdfLink(state, state.publication?.public_url);
         const temporary = state.page.querySelector('[data-preview-action="preview-pdf"]');
-        if (temporary) temporary.hidden = !state.publication;
+        if (temporary) temporary.hidden = !usesSavedRecipePdf(state);
         state.selections = data.ingredient_option_selections;
         state.projectionReady = true;
         const nutritionFocus = document.activeElement?.dataset.previewNutritionMode;
@@ -1162,8 +1175,18 @@ async function handleRecipePreviewClick(event) {
             state.page.querySelector('.recipe-print-help').hidden = true;
             state.page.querySelector('[data-preview-action="print"]').focus({preventScroll:true});
             break;
+        case 'copy-pdf-link': {
+            if (!state.pdfLink || state.accountChanged || state.pdfBusy) return;
+            try {
+                await navigator.clipboard.writeText(state.pdfLink);
+                recipePreviewStatus('Permanent PDF link copied.');
+            } catch {
+                window.prompt('Copy the permanent PDF link', state.pdfLink);
+            }
+            return;
+        }
         case 'preview-pdf': return openRecipePreviewPdf(state, button);
-        case 'pdf': return state.publication && window.recipePublication
+        case 'pdf': return usesSavedRecipePdf(state)
             ? openSavedRecipePdf(state, button) : openRecipePreviewPdf(state, button);
         case 'shopping': return addRecipePreviewToShoppingList(state, button);
     }
@@ -1211,7 +1234,7 @@ function showRecipePdfDialog(state, fallback) {
     const open = box.querySelector('a');
     const share = box.querySelector('[data-share]');
     const retry = box.querySelector('[data-retry]');
-    const trigger = page.querySelector(fallback ? (state.publication ? '[data-preview-action="preview-pdf"]' :
+    const trigger = page.querySelector(fallback ? (usesSavedRecipePdf(state) ? '[data-preview-action="preview-pdf"]' :
         '[data-preview-action="pdf"]') : '[data-preview-action="print"]');
     const controller = new AbortController();
     const {signal} = controller;
@@ -1377,23 +1400,60 @@ async function navigateRecipePdfTab(tab, pdf) {
     return false;
 }
 
+function setPreviewPdfLink(state, link) {
+    const copy = state.page.querySelector('[data-preview-action="copy-pdf-link"]');
+    if (!copy) return;
+    const viewer = state.publication?.viewer_user_id;
+    state.pdfLink = !state.accountChanged && (!viewer || viewer === document.body.dataset.viewerUserId)
+        && usesSavedRecipePdf(state) && link?.startsWith('https://') ? link : '';
+    copy.hidden = !state.pdfLink;
+}
+
 async function openSavedRecipePdf(state, button) {
     if (!state.projectionReady || state.pdfBusy || state.disposePrint) return;
+    state.page.querySelector('[data-preview-action="options"][aria-expanded="true"]')?.click();
     const notice = state.page.querySelector('.recipe-pdf-status');
     clearTimeout(state.pdfNoticeTimer);
-    if (state.accountChanged) {
-        notice.textContent = 'Account changed. Reload this recipe before opening a PDF.';
-        return;
+    const report = (message, failed = false) => {
+        if (!failed) {
+            notice.textContent = message;
+            return;
+        }
+        const reason = document.createElement('span');
+        reason.textContent = message;
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = 'Retry';
+        retry.onclick = () => button.click();
+        const dismiss = document.createElement('button');
+        dismiss.type = 'button';
+        dismiss.textContent = 'Dismiss';
+        dismiss.onclick = () => {
+            notice.textContent = '';
+            const trigger = button.closest('[inert]') ? state.page.querySelector('[data-preview-action="options"]') : button;
+            trigger.focus({preventScroll:true});
+        };
+        notice.replaceChildren(reason, retry, dismiss);
+    };
+    const {viewerUserId} = document.body.dataset;
+    const account = state.publication?.viewer_user_id;
+    if (state.accountChanged || (account && account !== viewerUserId)) {
+        return report('Account changed. Reload this recipe before opening a PDF.', true);
+    }
+    if (typeof window.recipePublication?.open !== 'function') {
+        return report('Reload this page to restore Open PDF. Use Preview PDF for a temporary copy.', true);
     }
     state.pdfBusy = button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     const controller = state.pdfAbort = new AbortController();
     try {
-        await window.recipePublication.open({url:state.url}, state.publication.csrf, message => {
-            notice.textContent = message;
-        }, {signal:controller.signal});
+        // When metadata is missing, publication.open recovers a session only
+        // after checking that the account still belongs to this page.
+        const result = await window.recipePublication.open({url:state.url}, account ? state.publication.csrf : '', report,
+            {signal:controller.signal});
+        if (!controller.signal.aborted) setPreviewPdfLink(state, result?.public_url);
     } finally {
-        state.pdfNoticeTimer = setTimeout(() => { notice.textContent = ''; }, 8000);
+        if (!notice.childElementCount) state.pdfNoticeTimer = setTimeout(() => { notice.textContent = ''; }, 8000);
         delete state.pdfAbort;
         state.pdfBusy = false;
         button.removeAttribute('aria-busy');

@@ -77,6 +77,12 @@
     & #rpToolList svg { color: var(--accent); }
     & .rp-sync-list { max-height: 24vh; overflow: auto; padding-left: 1.3rem; overflow-wrap: anywhere; }
     & .rp-sync-list li { margin-block: 6px; }
+    & .rp-diagnostics { max-height: 42dvh; overflow: auto; padding: 0; list-style: none; overflow-wrap: anywhere; }
+    & .rp-diagnostics li { padding: 12px 4px; }
+    & .rp-diagnostics li + li { border-top: var(--line); }
+    & .rp-diagnostics p { margin: 4px 0 8px; }
+    & .rp-diagnostics a { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); }
+    & .rp-diagnostics svg { width: 16px; height: 16px; }
     & #rpToolList button:is(:hover,:focus-visible) { background: var(--app-primary-soft); color: var(--accent); }
     & .rp-search { position: relative; flex: 1 1 240px; }
     & .rp-order { position: relative; }

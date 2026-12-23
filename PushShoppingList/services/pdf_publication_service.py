@@ -80,6 +80,43 @@ def preference(user, key, private):
         atomic_write_json(journal(user, pdf), {"status": "local", "auto": False})
 
 
+def verified_preview_link(user, url):
+    """Show only the last verified generated link for this exact saved recipe.
+
+    Reading a recipe must never enumerate the library, publish a file or contact R2.
+    """
+    if not url or not user.get("user_id") or storage.active_user_id() != user["user_id"]:
+        return ""
+    try:
+        pdf = {"recipe_url": url, "storage": "workspace", "info": {"pdf_kind": GENERATED},
+               "pdf_filename": edit.recipe_pdf_path(url, GENERATED).name}
+        entry = record(user, pdf)
+        if entry.get("status") != "synced" or entry.get("layout") != LAYOUT:
+            return ""
+        key = health.identity(user, pdf)
+        state = trash.load(user)
+        if key in state["trash"] or key in state.get("pending_cloud_trash", {}):
+            return ""
+        saved = health.recipe(pdf)
+        if (not saved or saved.get("generated_pdf_detached") or saved.get("generated_pdf_private")
+                or edit.recipe_pdf_revision(saved) != entry.get("revision")):
+            return ""
+        meta = edit.normalize_recipe_pdf_storage_metadata(saved, GENERATED)
+        pdf.update(r2_object_key=meta["object_key"], r2_public_url=meta["public_url"])
+        pdf["info"].update(meta)
+        digest = entry.get("sha256")
+        checks = health.history(user)["documents"].get(key, {}).get("checks", {})
+        if (not digest or meta.get("sha256") != digest or repairs.generated_reference_conflict(saved, pdf)
+                or any(checks.get(name, {}).get("sha256") != digest or checks[name].get("status") != "healthy"
+                       for name in ("cloud", "public"))):
+            return ""
+        if meta["public_url"] == health.public_destination(repairs.canonical_key(pdf)):
+            return meta["public_url"]
+    except (Conflict, OSError, ValueError, KeyError, TypeError):
+        pass  # An unavailable PDF must not prevent viewing the recipe.
+    return ""
+
+
 def existing_link(user, url):
     """Legacy GETs may read an existing verified copy but never start a publication."""
     try:
@@ -94,7 +131,7 @@ def existing_link(user, url):
     return {"ok": False, "success": False, "error": "Use Open PDF to verify and publish the saved recipe."}
 
 
-def source(user, url, state, items):
+def source(user, url, state, items, *, allow_archive=False):
     if not url or user["user_id"] != storage.active_user_id():
         raise Conflict("Open a saved recipe in your own workspace first.")
     saved = edit.load_recipe_output_metadata(url) or {}
@@ -121,9 +158,19 @@ def source(user, url, state, items):
         raise Conflict("Could not identify one matching workspace PDF. Review its recipe and storage.")
     if saved.get("generated_pdf_private"):
         raise Conflict("This PDF was kept private. Change its sharing preference before publishing.")
+    conflict = repairs.generated_reference_conflict(saved, pdf)
+    if conflict:
+        raise Conflict(conflict)
     evidence = extract._recipe_pdf_expected_evidence(saved)
-    if not evidence["title"] or not evidence["content"] or not saved.get("ingredients") or not saved.get("instructions"):
-        raise Conflict("Save a recipe title, ingredients and instructions before publishing a PDF.")
+    if not evidence["title"] or not evidence["ingredients"] or not evidence["instructions"]:
+        # A prior menu export can outlive its structured recipe. Only an
+        # explicit open may publish that exact file. Never render a stub.
+        if not (allow_archive and saved.get("recipe_status") == "stub" and pdf["local_available"]):
+            raise Conflict("Save a recipe title, ingredients and instructions before publishing a PDF.")
+        archive = health.inspect_file(path, pdf, saved)
+        if not archive.get("menu_archive"):
+            raise Conflict("This saved recipe is incomplete and its existing PDF could not be verified. Review the recipe before sharing.")
+        pdf["archive_sha256"] = archive["sha256"]
     if pdf["r2_object_key"] or pdf["r2_public_url"]:
         target = repairs.canonical_key(pdf)
         if not target or pdf["r2_public_url"] != health.public_destination(target):
@@ -132,7 +179,7 @@ def source(user, url, state, items):
 
 
 def signature(user, pdf):
-    return health.digest(health.identity(user, pdf), health.version(pdf), LAYOUT)
+    return health.digest(health.identity(user, pdf), health.version(pdf), LAYOUT, pdf.get("archive_sha256"))
 
 
 def signer():
@@ -141,6 +188,7 @@ def signer():
 
 def proposal(user, pdf):
     return {"id": health.identity(user, pdf), "title": pdf["title"],
+            "existing_export": bool(pdf.get("archive_sha256")),
             "new_public": not bool(pdf["r2_public_url"]), "approval": signer().dumps(signature(user, pdf))}
 
 
@@ -198,6 +246,10 @@ def _fresh(user, pdf, saved):
 
 def stage_local(user, pdf, saved, path, entry, *, force=False):
     local = health.inspect_file(path, pdf, saved)
+    if pdf.get("archive_sha256"):
+        if not local.get("menu_archive") or local["sha256"] != pdf["archive_sha256"]:
+            raise Conflict("The menu PDF changed. Reopen it before publishing.")
+        return local
     if (not force and entry.get("revision") == edit.recipe_pdf_revision(saved)
             and entry.get("layout") == LAYOUT and local["status"] == "healthy"
             and local["sha256"] == entry.get("sha256")):
@@ -217,6 +269,21 @@ def stage_local(user, pdf, saved, path, entry, *, force=False):
             repairs.backup(user, pdf, "local.pdf", path.read_bytes())
         extract.finalize_validated_recipe_pdf(stage, path)
     return check
+
+
+def record_verified(user, pdf, result, *, expected=None):
+    """Both Open PDF and an approved repair must verify the same three copies."""
+    checks = result["checks"]
+    digest = expected or checks.get("local", {}).get("sha256")
+    if not digest or any(
+        checks.get(name, {}).get("status") != "healthy" or checks[name].get("sha256") != digest
+        for name in ("local", "cloud", "public")
+    ):
+        raise Conflict("The stored copies changed during verification. Check cloud storage and retry.")
+    atomic_write_json(journal(user, pdf), {
+        "status": "synced", "layout": LAYOUT, "revision": pdf["info"]["revision"],
+        "sha256": digest, "verified": shares.now_iso(),
+    })
 
 
 def publish(user, pdf, saved, path, *, local_only=False, force=False):
@@ -246,10 +313,14 @@ def publish(user, pdf, saved, path, *, local_only=False, force=False):
         if repairs.shared_elsewhere(target, user):
             raise Conflict("Another workspace references this cloud file. Review the destination.")
         cloud = health.cloud_check(remote, saved, {"local": local}, {})
+        if cloud["status"] == "denied":
+            raise Conflict("Cloudflare denied access. Your local PDF is available. Check storage permissions and retry.")
         if cloud["status"] not in (*repairs.REPLACEABLE, "healthy") or (
                 cloud["status"] != "missing" and not cloud.get("etag")):
             raise Conflict("Cloudflare could not be verified. Your local PDF is available. Try again.")
         cached = cloud["status"] == "healthy" and cloud.get("sha256") == local["sha256"]
+        if pdf.get("archive_sha256") and not cached and (registered or cloud["status"] != "missing"):
+            raise Conflict("The existing cloud PDF needs review. The menu export was not uploaded.")
         if not registered and cloud["status"] != "missing" and not cached:
             raise Conflict("A different cloud file already exists at this destination. Review it first.")
         _fresh(user, pdf, saved)
@@ -257,7 +328,11 @@ def publish(user, pdf, saved, path, *, local_only=False, force=False):
             repairs.verify_public(remote, saved, local["sha256"])
             meta = edit.normalize_recipe_pdf_storage_metadata(saved, GENERATED)
             if not registered or meta.get("sha256") != local["sha256"] or meta.get("etag") != cloud["etag"]:
-                validation = extract.validate_generated_recipe_pdf(path, saved, require_recipe_evidence=True)
+                validation = extract.validate_generated_recipe_pdf(
+                    path, saved, require_recipe_evidence=True, allow_menu_archive=bool(pdf.get("archive_sha256")),
+                )
+                if not validation["ok"] or validation["sha256"] != local["sha256"]:
+                    raise Conflict("The local PDF changed during verification. Reopen it before publishing.")
                 repairs.save_remote(remote, path, {"object_key": target, "public_url": public,
                     "verified": True, "etag": cloud["etag"], "sha256": local["sha256"],
                     "size_bytes": local["size"], "uploaded_at": pdf["r2_uploaded_at"], "validation": validation},
@@ -276,16 +351,13 @@ def publish(user, pdf, saved, path, *, local_only=False, force=False):
         checks = health.check(user, fresh, {"checks": {"cloud": cloud,
                               "public": dict(local, message="Public PDF verified.")}}, reuse=True)
         health.remember(health.history(user), user, fresh, checks)
-        if any(checks["checks"].get(name, {}).get("status") != "healthy"
-               or checks["checks"].get(name, {}).get("sha256") != local["sha256"]
-               for name in ("local", "cloud", "public")):
-            raise Conflict("The stored copies changed during verification. Check cloud storage and retry.")
-        pending.update(status="synced", revision=fresh["info"]["revision"], verified=shares.now_iso())
-        atomic_write_json(log, pending)
+        record_verified(user, fresh, checks, expected=local["sha256"])
         return edit.recipe_pdf_cloudflare_result(pdf["recipe_url"], fresh["info"], cached,
                                                  pdf_path=path, pdf_kind=GENERATED)
-    except Exception:
-        atomic_write_json(log, {**pending, "status": "failed"})
+    except Exception as exc:
+        message = str(exc) if isinstance(exc, (Conflict, repairs.RepairStopped)) else (
+            "Could not verify publication. Check Recipe PDFs and retry.")
+        atomic_write_json(log, {**pending, "status": "failed", "message": message})
         raise
 
 
@@ -295,7 +367,7 @@ def execute(user, *, url="", key="", approval="", local_only=False, interactive=
         items = library.documents(user, state)
         if key and not url:
             url = (items.get(key) or {}).get("recipe_url", "")
-        pdf, saved, path = source(user, url, state, items)
+        pdf, saved, path = source(user, url, state, items, allow_archive=interactive)
         if key and health.identity(user, pdf) != key:
             raise Conflict("The generated document changed. Refresh your library.")
         if approval:

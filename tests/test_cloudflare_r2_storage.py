@@ -5,6 +5,8 @@ from datetime import datetime
 from datetime import timezone
 from pathlib import Path
 
+import pytest
+
 from PushShoppingList.services import cloudflare_r2_storage
 from PushShoppingList.services import recipe_edit_service
 from PushShoppingList.services import recipe_extract_service
@@ -452,6 +454,102 @@ def test_delete_pdf_uses_configured_bucket(monkeypatch):
         "bucket": "recipe-shopping-pdfs",
         "key": "recipe-pdfs/enchiladas.pdf",
     }]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_conditional_upload_signs_expected_version_offline(monkeypatch, tmp_path, legacy, overwrite):
+    """Exercise real SDK serialization and signing with a fake HTTP transport."""
+    from botocore.awsrequest import AWSResponse
+
+    set_r2_env(monkeypatch)
+    client = cloudflare_r2_storage.r2_client()
+    if legacy:
+        monkeypatch.setattr(cloudflare_r2_storage, "client_supports_conditional_put", lambda _: False)
+    sent = []
+
+    class EmptyBody:
+        def stream(self):
+            return iter(())
+
+    def capture(request):
+        sent.append(request)
+        if request.method == "PUT":
+            return AWSResponse(request.url, 200, {"etag": '"new-version"'}, EmptyBody())
+        assert request.method == "HEAD"
+        headers = {name.lower(): value.decode("ascii") for name, value in sent[0].headers.items()
+                   if name.lower().startswith("x-amz-meta-")}
+        headers.update({"content-length": str(sample.stat().st_size), "etag": '"new-version"'})
+        return AWSResponse(request.url, 200, headers, EmptyBody())
+
+    sample = write_sample_pdf(tmp_path)
+    monkeypatch.setattr(client._endpoint.http_session, "send", capture)
+    monkeypatch.setattr(cloudflare_r2_storage, "r2_client", lambda: client)
+    result = cloudflare_r2_storage.upload_pdf(
+        sample, overwrite=overwrite, expected_etag="version-1" if overwrite else None,
+        validated=True, validation=semantic_validation(sample),
+    )
+    assert result["ok"] and result["verified"], result
+    assert [request.method for request in sent] == ["PUT", "HEAD"]
+    header = "If-Match" if overwrite else "If-None-Match"
+    assert sent[0].headers[header] == (b'"version-1"' if overwrite else b"*")
+    assert header.lower().encode() in sent[0].headers["Authorization"]
+
+
+def test_legacy_upload_cannot_send_without_condition(monkeypatch, tmp_path):
+    set_r2_env(monkeypatch)
+    client = cloudflare_r2_storage.r2_client()
+    monkeypatch.setattr(cloudflare_r2_storage, "client_supports_conditional_put", lambda _: False)
+    monkeypatch.setattr(cloudflare_r2_storage, "r2_client", lambda: client)
+    monkeypatch.setattr(client._endpoint.http_session, "send", lambda *a: pytest.fail("unconditional PUT"))
+
+    def drop_condition(request, **kwargs):
+        request.headers.pop("If-Match", None)
+
+    client.meta.events.register_first("before-send.s3.PutObject", drop_condition)
+    sample = write_sample_pdf(tmp_path)
+    result = cloudflare_r2_storage.upload_pdf(
+        sample, overwrite=True, expected_etag="version-1", validated=True, validation=semantic_validation(sample),
+    )
+    assert not result["ok"] and "missing its required condition" in result["error"]
+
+
+@pytest.mark.parametrize(("status", "code"), [(403, "upload_denied"), (412, "overwrite_precondition_failed")])
+def test_legacy_put_rejection_is_never_retried_unconditionally(monkeypatch, tmp_path, status, code):
+    from botocore.awsrequest import AWSResponse
+
+    set_r2_env(monkeypatch)
+    client = cloudflare_r2_storage.r2_client()
+    sent = []
+
+    class EmptyBody:
+        def stream(self):
+            return iter(())
+
+    def reject(request):
+        sent.append(request)
+        return AWSResponse(request.url, status, {}, EmptyBody())
+
+    monkeypatch.setattr(client._endpoint.http_session, "send", reject)
+    monkeypatch.setattr(cloudflare_r2_storage, "client_supports_conditional_put", lambda _: False)
+    monkeypatch.setattr(cloudflare_r2_storage, "r2_client", lambda: client)
+    sample = write_sample_pdf(tmp_path)
+    result = cloudflare_r2_storage.upload_pdf(
+        sample, overwrite=True, expected_etag="version-1", validated=True, validation=semantic_validation(sample),
+    )
+    assert not result["ok"] and result["code"] == code
+    request, = sent
+    assert request.method == "PUT" and request.headers["If-Match"] == b'"version-1"'
+
+
+def test_overwrite_refuses_wildcard(monkeypatch, tmp_path):
+    set_r2_env(monkeypatch)
+    monkeypatch.setattr(cloudflare_r2_storage, "r2_client", lambda: pytest.fail("unexpected client"))
+    sample = write_sample_pdf(tmp_path)
+    result = cloudflare_r2_storage.upload_pdf(
+        sample, overwrite=True, expected_etag="*", validated=True, validation=semantic_validation(sample),
+    )
+    assert result["code"] == "overwrite_requires_etag"
 
 
 def test_conditional_delete_signs_expected_version_offline(monkeypatch):

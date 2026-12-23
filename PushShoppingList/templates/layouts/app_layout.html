@@ -84,7 +84,9 @@
 <script type="application/json" id="interfacePreferences" data-url="{{ url_for('account_bp.interface_preferences') }}">{{ preferences_config|tojson }}</script>
 <script src="{{ url_for('static', filename='js/interface-preferences.js', v=interface_js_version) }}"></script>
 {% endif %}
-<script src="{{ url_for('static', filename='js/pdf-publication.js', v=app_js_version) }}" data-signed-in="{{ 'true' if current_user and not is_guest_demo|default(false) else 'false' }}"></script>
+<script src="{{ url_for('static', filename='js/pdf-publication.js', v=pdf_publication_js_version|default(app_js_version)) }}"
+        data-signed-in="{{ 'true' if current_user and not is_guest_demo|default(false) else 'false' }}"
+        data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"></script>
 <script src="{{ url_for('static', filename='js/app.js', v=app_js_version) }}"></script>
 {% if master_navigation %}
 <script type="application/json" id="masterDataShortcuts" data-owner="{{ master_navigation.owner }}">{{ master_shortcuts | tojson }}</script>

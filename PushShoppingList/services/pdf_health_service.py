@@ -162,6 +162,7 @@ def inspect_file(path, pdf, saved):
     generated = kind(pdf) == GENERATED
     report = extract.validate_generated_recipe_pdf(
         path, expected_recipe=saved if generated else None, require_recipe_evidence=generated,
+        allow_menu_archive=generated,
     )
     facts = dict(size=size, pages=report["page_count"], sha256=report["sha256"])
     if report["browser_error"]:
@@ -171,11 +172,15 @@ def inspect_file(path, pdf, saved):
         return verdict("corrupted", "The PDF could not be read or has no pages.", **facts)
     if not report["text_length"]:
         return verdict("unverified", "No text was detected. Review this scanned or image-based PDF.", **facts)
+    if report.get("menu_archive"):
+        return verdict("healthy", "Existing menu PDF verified against its saved source.", menu_archive=True, **facts)
     if generated:
         evidence = extract._recipe_pdf_expected_evidence(saved)
-        if not evidence["title"] or not evidence["content"]:
+        if not evidence["title"] or not evidence["ingredients"] or not evidence["instructions"]:
             return verdict("unverified", "Insufficient saved recipe details to verify the contents.", **facts)
-        if report["missing_evidence"] or not report["matched_evidence"]:
+        matched = set(report["matched_evidence"])
+        if (report["missing_evidence"] or not matched.intersection(evidence["ingredients"])
+                or not matched.intersection(evidence["instructions"])):
             return verdict("invalid", "The PDF does not match the saved recipe.", **facts)
     if not report["ok"]:
         return verdict("corrupted", "The PDF did not pass document validation.", **facts)
@@ -237,6 +242,7 @@ def public_check(pdf, saved, checks):
     # No session cookies, implicit netrc credentials, proxy credentials or redirects.
     with requests.Session() as client:
         client.trust_env = False
+        client.headers["Cache-Control"] = "no-cache"
         deadline = time.monotonic() + 18
         with client.get(destination, timeout=(4, 8), stream=True, allow_redirects=False) as response:
             code = response.status_code

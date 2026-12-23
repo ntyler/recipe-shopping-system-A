@@ -88,6 +88,32 @@ def client_supports_conditional_put(client):
     return "IfMatch" in members and "IfNoneMatch" in members
 
 
+def _configure_conditional_put(client, put_args, *, overwrite, etag):
+    """Require the same precondition on every attempt, including SDK retries."""
+    name, value = ("If-Match", f'"{etag}"') if overwrite else ("If-None-Match", "*")
+    if client_supports_conditional_put(client):
+        put_args["IfMatch" if overwrite else "IfNoneMatch"] = value
+        return True
+
+    # Like DeleteObject, older botocore models cannot serialize these options.
+    # Use only the dedicated client created for this upload. Never retry a PUT
+    # without its condition, even if a signing hook is skipped.
+    events = getattr(getattr(client, "meta", None), "events", None)
+    if not callable(getattr(events, "register", None)):
+        return False
+
+    def add_condition(request, **kwargs):
+        request.headers[name] = value
+
+    def require_condition(request, **kwargs):
+        if request.headers.get(name) != value.encode("ascii"):
+            raise CloudflareR2StorageError("Cloudflare upload is missing its required condition.")
+
+    events.register("before-sign.s3.PutObject", add_condition)
+    events.register("before-send.s3.PutObject", require_condition)
+    return True
+
+
 def validate_pdf_path(local_pdf_path):
     path = Path(os.fspath(local_pdf_path)).expanduser()
 
@@ -213,7 +239,9 @@ def r2_error_is_write_precondition_failed(exc):
 
 
 def _access_denied(exc):
-    response = getattr(exc, "response", {})
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return False
     return response.get("ResponseMetadata", {}).get("HTTPStatusCode") in (401, 403) or (
         response.get("Error", {}).get("Code") in ("AccessDenied", "403", "401")
     )
@@ -625,7 +653,7 @@ def upload_pdf(
                     "public_url": public_url,
                 }
             conditional_etag = str(before_write.get("etag") or "").strip().strip('"')
-        if overwrite and not conditional_etag:
+        if overwrite and (not conditional_etag or conditional_etag == "*" or '"' in conditional_etag):
             return {
                 "ok": False,
                 "success": False,
@@ -650,13 +678,8 @@ def upload_pdf(
             "ContentLength": path.stat().st_size,
             "Metadata": object_metadata,
         }
-        if overwrite:
-            put_args["IfMatch"] = conditional_etag
-        else:
-            put_args["IfNoneMatch"] = "*"
-
         client = r2_client()
-        if not client_supports_conditional_put(client):
+        if not _configure_conditional_put(client, put_args, overwrite=overwrite, etag=conditional_etag):
             return {
                 "ok": False,
                 "success": False,
@@ -673,6 +696,9 @@ def upload_pdf(
             with path.open("rb") as pdf_file:
                 client.put_object(Body=pdf_file, **put_args)
         except Exception as exc:
+            if _access_denied(exc):
+                return {"ok": False, "success": False, "code": "upload_denied",
+                        "error": "Cloudflare denied write access to this PDF."}
             if r2_error_is_write_precondition_failed(exc):
                 return {
                     "ok": False,

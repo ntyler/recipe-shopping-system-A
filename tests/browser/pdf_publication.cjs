@@ -1,0 +1,136 @@
+const {chromium} = require(process.argv[1]);
+const assert = require("node:assert/strict");
+const {cookie, recipe, title, publicUrl} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
+
+(async () => {
+    const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
+    try {
+        const context = await browser.newContext({
+            viewport:{width:1600,height:940}, colorScheme:"dark", reducedMotion:"reduce"
+        });
+        context.setDefaultTimeout(15000);
+        await context.addInitScript(() => {
+            Object.defineProperty(navigator, "clipboard", {
+                configurable:true, value:{writeText:async url => {window.copiedLink = url;}}
+            });
+        });
+        await context.addCookies([{...cookie,url:base}]);
+        const errors = [], payloads = [];
+        context.on("page", page => {
+            page.on("pageerror", error => errors.push(error.message));
+            page.on("console", msg => { if (["error","warning"].includes(msg.type())) errors.push(msg.text()); });
+        });
+        await context.route("**/*", async route => {
+            const req = route.request(), {origin,pathname} = new URL(req.url());
+            if (req.url() === publicUrl) {
+                const response = await context.request.get(base + "/test-public-pdf");
+                return route.fulfill({response});
+            }
+            if (origin !== base || pathname === "/static/js/firebase-auth.js")
+                return route.fulfill({contentType:"application/javascript",body:""});
+            if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
+            if (pathname === "/pdfs/publication") payloads.push(req.postDataJSON());
+            if (pathname === "/api/recipe_preview/pdf") errors.push("Unexpected temporary PDF");
+            return route.continue();
+        });
+        const shot = async (page,name) => {
+            if (screens) await page.screenshot({path:screens + "/" + name + ".png",animations:"disabled"});
+        };
+        const library = await context.newPage();
+        await library.goto(base + "/#recipePdfs");
+        assert.ok(await library.title());
+        assert.equal(new URL(library.url()).hash,"#recipePdfs");
+        const root = library.locator("#recipePdfs"), search = root.locator("input[type=search]");
+        const report = root.getByRole("dialog",{name:"Generated PDF Report"});
+        const showReport = async () => {
+            await root.getByRole("button",{name:"Library Tools"}).click();
+            await root.getByRole("button",{name:"Generated PDF Report"}).click();
+            await report.getByLabel("Filter PDF findings").selectOption("failed");
+        };
+        const closeReport = () => report.getByRole("button",{name:"Done"}).click();
+        await search.fill(title);
+        const cards = root.locator(".rp-card");
+        const target = cards.filter({hasText:"Generated recipe"}).filter({hasText:"fromtherestaurant.com"});
+        await target.getByText("Sync failed", {exact:true}).waitFor();
+        assert.equal(await cards.count(),3);
+        assert.equal(await root.locator("[data-state=attention] span").textContent(),"1");
+        await shot(library,"publication-before");
+        await showReport();
+        const finding = report.getByRole("listitem").filter({hasText:"fromtherestaurant.com"});
+        assert.ok((await finding.innerText()).includes(title));
+        await shot(library,"diagnostics");
+        await library.setViewportSize({width:390,height:844});
+        assert.ok(await finding.isVisible());
+        await shot(library,"diagnostics-mobile");
+        await closeReport();
+        await library.setViewportSize({width:1600,height:940});
+        const [editor] = await Promise.all([
+            context.waitForEvent("page"), target.getByRole("link",{name:"View Recipe"}).click()
+        ]);
+        const preview = editor.locator("#recipePreviewPage");
+        await preview.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
+        assert.equal(new URL(editor.url()).searchParams.get("url"),recipe);
+        assert.ok((await preview.innerText()).includes(title));
+        await preview.getByRole("button",{name:"Preview PDF",exact:true}).waitFor();
+        await shot(editor,"publication-preview");
+        const open = preview.getByRole("button",{name:"Open PDF",exact:true});
+        const copy = preview.getByRole("button",{name:"Copy PDF Link",exact:true});
+        assert.equal(await copy.isVisible(),false);
+        for (const cached of [false,true]) {
+            // The first publication refreshes without any interaction. The second should
+            // defer its refresh until the library's open report has been dismissed.
+            if (cached) {
+                await showReport();
+                assert.equal(await finding.count(),0);
+            }
+            const [popup,response] = await Promise.all([
+                editor.waitForEvent("popup"), editor.waitForResponse(base + "/pdfs/publication",{timeout:60000}),
+                open.click({clickCount:2})
+            ]);
+            const result = await response.json();
+            assert.ok(response.ok(), JSON.stringify(result));
+            assert.equal(result.public_url,publicUrl);
+            assert.equal(result.cached,cached);
+            await popup.waitForURL(publicUrl,{waitUntil:"commit"});
+            await popup.close();
+            await copy.click();
+            assert.equal(await editor.evaluate(() => window.copiedLink),publicUrl);
+            if (cached) {
+                assert.ok(await report.isVisible());
+                const refreshed = library.waitForResponse(r => new URL(r.url()).pathname === "/sections/shared-recipe-pdfs");
+                await closeReport();
+                assert.ok((await refreshed).ok());
+            }
+            await target.getByText("Synced",{exact:true}).waitFor();
+            assert.equal(await search.inputValue(),title);
+            assert.equal(await cards.count(),3);
+            assert.ok(await target.getByText("Healthy",{exact:true}).isVisible());
+            assert.ok(await target.getByText("Shared",{exact:true}).isVisible());
+            const published = target.getByRole("link",{name:"Open PDF",exact:true});
+            assert.ok(await published.isVisible());
+            assert.equal(await published.getAttribute("href"),publicUrl);
+            assert.ok(await target.getByRole("button",{name:"Copy Link",exact:true}).isVisible());
+            assert.equal(await target.locator(".rp-repair,.rp-reason").count(),0);
+            assert.equal(await root.locator("[data-state=attention] span").textContent(),"0");
+            assert.equal(await root.locator("[data-state=recipes] span").textContent(),"2");
+        }
+        await editor.reload();
+        await copy.waitFor();
+        await shot(editor,"permanent-link");
+        await editor.setViewportSize({width:390,height:844});
+        await preview.locator('[data-preview-action="options"]').click();
+        await copy.click();
+        assert.equal(await editor.evaluate(() => window.copiedLink),publicUrl);
+        await shot(editor,"permanent-link-mobile");
+        assert.deepEqual(payloads,[{url:recipe},{url:recipe}]);
+        await shot(library,"publication-synced");
+        await library.setViewportSize({width:390,height:844});
+        await target.evaluate(element => element.scrollIntoView({block:"center",behavior:"instant"}));
+        assert.ok(await target.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+        await shot(library,"publication-mobile");
+        console.log(JSON.stringify({errors}));
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exit(1); });

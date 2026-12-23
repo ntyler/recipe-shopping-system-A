@@ -5602,10 +5602,15 @@ def save_recipe_pdf_storage_metadata(
     recipe_data[f"{prefix}_uploaded_at"] = uploaded_at
     if pdf_kind == PDF_KIND_GENERATED_RECIPE:
         recipe_data["generated_pdf_path"] = local_path
-        recipe_data["generated_pdf_local_available"] = Path(local_path).is_file()
+        local_available = Path(local_path).is_file()
+        for field in ("generated_pdf", "generated_recipe_pdf"):
+            recipe_data[field + "_available"] = True
+            recipe_data[field + "_local_available"] = local_available
+        recipe_data["generated_recipe_pdf_status"] = pdf_status_label(local_available, public_url)
         if isinstance(recipe_data.get("pdf_generation"), dict):
             recipe_data["pdf_generation"] = {**recipe_data["pdf_generation"], "generated_pdf_path": local_path,
-                                             "generated_cloudflare_pdf_path": public_url}
+                                             "generated_cloudflare_pdf_path": public_url, "status": "generated",
+                                             "generated_at": uploaded_at}
         recipe_data["generated_cloudflare_pdf_url"] = public_url
         recipe_data["generated_cloudflare_pdf_path"] = public_url
     else:

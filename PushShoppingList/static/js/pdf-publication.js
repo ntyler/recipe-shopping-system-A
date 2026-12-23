@@ -1,19 +1,28 @@
 // Only send a saved recipe URL or a server-issued document ID. Draft data belongs to Preview PDF.
 (() => {
     const signedIn = document.currentScript.dataset.signedIn === "true";
+    const viewer = document.currentScript.dataset.viewerUserId || document.body.dataset.viewerUserId;
     const pending = new Set();
 
     async function request(payload, csrf, signal) {
         if (!csrf) {
-            const session = await fetch("/pdfs/publication/session", {cache:"no-store", signal});
+            const session = await fetch("/pdfs/publication/session", {cache:"no-store", redirect:"error", signal});
             if (!session.ok) throw new Error("Sign in again to open this saved recipe.");
-            csrf = (await session.json()).csrf;
+            // A tab may predate sign-out or an account switch. Never acquire
+            // the new account's token for a recipe displayed in the old tab.
+            const account = await session.json();
+            if (!viewer || account.viewer_user_id !== viewer || !account.csrf) {
+                throw new Error("Account changed. Reload this recipe before opening a PDF.");
+            }
+            csrf = account.csrf;
         }
         const response = await fetch("/pdfs/publication", {
             method:"POST", signal, cache:"no-store", redirect:"error",
             headers:{"Content-Type":"application/json", "X-CSRF-Token":csrf},
             body:JSON.stringify(payload)
         });
+        if (response.status === 401) throw new Error("Sign in again to open this saved recipe.");
+        if (response.status === 403) throw new Error("Your session changed. Reload this recipe and try again.");
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not verify this PDF. Please retry.");
         return data;
@@ -41,9 +50,12 @@
         dialog.showModal();
     }
 
-    function confirmPublication(tab, title, local, signal) {
+    function confirmPublication(tab, plan, local, signal) {
+        const title = plan.title;
         const heading = "Publish “" + title + "” to Cloudflare?";
-        const details = "Anyone with the link can view the saved recipe without signing in. The link does not expire. Future updates use the same link. Unsaved edits and recipe notes stay private.";
+        const details = plan.existing_export
+            ? "The saved menu entry is incomplete. Publish the existing PDF exactly as it is? Anyone with the permanent link can see everything in this file."
+            : "Anyone with the link can view the saved recipe without signing in. The link does not expire. Future updates use the same link. Unsaved edits and recipe notes stay private.";
         if (!tab) return confirm(heading + "\n\n" + details + (local ? "\n\nChoose Cancel to open the local PDF instead." : ""));
         const doc = tab.document;
         doc.title = "Confirm PDF sharing";
@@ -90,7 +102,7 @@
             if (data.confirmation) {
                 if (!active()) return;
                 const plan = data.confirmation;
-                if (!await confirmPublication(tab,plan.title,local,signal)) {
+                if (!await confirmPublication(tab,plan,local,signal)) {
                     if (!active()) return report("Publication cancelled.");
                     if (local && active()) {
                         if (tab) { tab.location.replace(local); navigated = true; }
@@ -106,6 +118,11 @@
             }
             const url = new URL(data.public_url);
             if (!data.ok || url.protocol !== "https:") throw new Error("No verified public link was returned.");
+            if (!signal?.aborted && payload.url && typeof recipeEditorCurrentUrl === "function"
+                && recipeEditorCurrentUrl() === payload.url && typeof updateRecipeEditorPdfControls === "function") {
+                updateRecipeEditorPdfControls({source_url:payload.url, generated_cloudflare_pdf_url:url.href,
+                    generated_pdf_local_available:true}, {useCurrentForMissing:true});
+            }
             if (active() && navigate) {
                 if (tab) { tab.location.replace(url.href); navigated = true; }
                 else fallback(url.href);
@@ -113,7 +130,8 @@
             report(data.cached ? "Cloud PDF verified." : "PDF saved and verified on Cloudflare.");
             return data;
         } catch (err) {
-            if (!signal?.aborted) report(err instanceof TypeError ? "Could not reach PDF storage. Please retry." : err.message, true);
+            if (!signal?.aborted) report(err instanceof TypeError ? "Could not reach PDF storage. Please retry." :
+                err instanceof SyntaxError ? "The server returned an unexpected response. Reload the recipe and try again." : err.message, true);
         } finally {
             if (!navigated && tab && isRecipePdfLoadingTab(tab)) tab.close();
             pending.delete(key);

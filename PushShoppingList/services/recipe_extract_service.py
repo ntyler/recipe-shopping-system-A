@@ -6312,12 +6312,16 @@ def _recipe_pdf_expected_evidence(expected_recipe=None, expected_title=""):
         if len(content_evidence) >= 8:
             break
 
+    ingredients = list(content_evidence)
+    instructions = []
     for item in recipe.get("instructions", []) if isinstance(recipe.get("instructions"), list) else []:
         if isinstance(item, dict):
             value = item.get("instruction") or item.get("text")
         else:
             value = item
         phrase = _pdf_evidence_phrase(value, max_words=12)
+        if phrase and phrase not in instructions:
+            instructions.append(phrase)
         if phrase and phrase not in content_evidence:
             content_evidence.append(phrase)
         if len(content_evidence) >= 12:
@@ -6338,7 +6342,54 @@ def _recipe_pdf_expected_evidence(expected_recipe=None, expected_title=""):
     return {
         "title": title_evidence,
         "content": content_evidence,
+        "ingredients": ingredients,
+        "instructions": instructions,
     }
+
+
+def _matches_saved_menu_export(recipe, pdf_text):
+    """Match a complete older menu export when the saved record is now a stub."""
+    if (recipe.get("recipe_status") != "stub" or recipe.get("ingredients") or recipe.get("instructions")
+            or not recipe.get("menu_item_name") or not recipe.get("recipe_title")):
+        return False
+    url = str(recipe.get("source_url") or "")
+    parsed = urlparse(url)
+    item = parse_qs(parsed.query).get("menu_item", [])
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname or len(item) != 1
+            or not re.fullmatch(r"menu-item-\d+-.+", item[0])):
+        return False
+    # The original Chrome template sometimes splits words in URLs. Require
+    # the full dish URL, not just the restaurant, title or menu position.
+    lines = [line.strip() for line in pdf_text.splitlines() if line.strip()]
+    if len(lines) < 10 or not lines[0].startswith("AI-Inferred ") or not lines[1].startswith("Source:"):
+        return False
+    if "".join(lines[1][len("Source:"):].split()) != url:
+        return False
+    name = next((line[len("MENU ITEM NAME"):].strip() for line in lines if line.startswith("MENU ITEM NAME")), "")
+
+    def words(value):
+        plain = "".join(ch for ch in unicodedata.normalize("NFKD", value) if not unicodedata.combining(ch))
+        return normalize_pdf_evidence_text(plain).split()
+
+    if not name or words(name) != words(item[0].split("-", 3)[3]):
+        return False
+    # Keep the dish name specific while allowing e.g. Papa/Papas and accents.
+    title = words(lines[0][len("AI-Inferred "):])
+    expected = words(str(recipe["recipe_title"]))
+    if not expected or words(str(recipe["menu_item_name"])) != expected or len(title) < len(expected) or any(
+            a != b and a != b + "s" for a, b in zip(expected, title)):
+        return False
+    if any(re.match(r"^(?:private |recipe |personal )?notes?\b", line, re.I) for line in lines):
+        return False
+    try:
+        start = lines.index("Ingredients")
+        end = lines.index("Instructions", start + 1)
+    except ValueError:
+        return False
+    return (end >= start + 4 and lines[start + 1] == "AMOUNT INGREDIENT PREP"
+            and any(re.match(r"^\d.*[a-zA-Z]{3}", line) for line in lines[start + 2:end])
+            and any(re.match(r"^1\.\s+\w.{10}", line) for line in lines[end + 1:])
+            and any(re.match(r"^2\.\s+\w.{10}", line) for line in lines[end + 1:]))
 
 
 def validate_generated_recipe_pdf(
@@ -6347,6 +6398,7 @@ def validate_generated_recipe_pdf(
     expected_title="",
     *,
     require_recipe_evidence=False,
+    allow_menu_archive=False,
 ):
     """Validate PDF structure, browser errors, and intended-recipe evidence."""
     path = Path(pdf_path)
@@ -6408,6 +6460,13 @@ def validate_generated_recipe_pdf(
         result["browser_error_code"] = error_details.get("error_code") or ""
         marker = result["browser_error_code"] or error_details.get("marker") or "browser error"
         result["errors"].append(f"PDF contains a Chrome/network error page ({marker}).")
+
+    if (allow_menu_archive and require_recipe_evidence and not result["errors"]
+            and _matches_saved_menu_export(expected_recipe or {}, pdf_text)):
+        result.update(ok=True, menu_archive=True, matched_evidence=[
+            "Menu item URL", "Menu item name", "Recipe title", "Ingredient table", "Numbered instructions",
+        ])
+        return result
 
     expected = _recipe_pdf_expected_evidence(expected_recipe, expected_title)
     normalized_pdf_text = normalize_pdf_evidence_text(pdf_text)
