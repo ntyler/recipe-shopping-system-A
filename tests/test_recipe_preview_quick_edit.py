@@ -3528,7 +3528,8 @@ const assert = require('node:assert/strict');
             if (origin !== base) return route.abort();
             if (pathname === '/api/device-status') return route.fulfill({json:{ok:true}});
             if (pathname === '/api/account/recipe-pdf-preferences' && request.method() === 'PATCH') return route.continue();
-            if (request.method() !== 'GET' && pathname !== '/api/recipe_preview') {
+            // Preview and the full editor's draft ingredient review are read-only POSTs.
+            if (request.method() !== 'GET' && !['/api/recipe_preview','/api/food_rules/ingredients'].includes(pathname)) {
                 if (pathname === '/api/recipe') saves++;
                 else {
                     errors.push('Unexpected write: ' + pathname);
@@ -3548,7 +3549,8 @@ const assert = require('node:assert/strict');
             await click('Generate Image',root);
             await click('Use Image',root);
         };
-        const ready = () => preview.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
+        // A full reload waits for the Flask session, recipe, PDF preferences and projection.
+        const ready = () => preview.locator('.recipe-preview-card[aria-busy="false"]').waitFor({timeout:30000});
         const render = async (name, root) => {
             const response = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
             await click(name, root);

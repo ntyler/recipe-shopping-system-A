@@ -46,8 +46,7 @@ function checkpoint(form) {
     const sources = collectRecipeEditorCategorySources();
     const time = {...recipeEditTotalTimeCalculationStates.get(form)};
     const rating = currentRecipeRating();
-    const sourceEditor = globalThis.recipeSourceEditor;
-    const links = Object.keys(sourceEditor?.links || {}).map(key => [key, sourceEditor.read(key)]);
+    const restoreSources = globalThis.recipeSourceEditor?.checkpoint();
     const children = Object.values(lists).map(id => [byId(id), [...byId(id).children]]);
     const steps = rows('step').map(row => [row, row.recipeStepMetadata]);
     const equipment = rows('equipment').map(row => [row, row.recipeEquipmentMaster, row.recipeEquipmentLinkedText]);
@@ -71,9 +70,7 @@ function checkpoint(form) {
             for (const [row, index] of order) row.recipeIngredientColumnViewCanonicalOrder = index;
             for (const [input, value] of inputs) input.value = value;
             setRecipeRating(rating);
-            for (const [key, value] of links) {
-                if (value !== sourceEditor.read(key)) sourceEditor.applyLink(key, value);
-            }
+            restoreSources?.();
             delete form.dataset.pendingCookbookId;
             // Done can register draft-only sections in both full editor menus.
             for (const row of recipeEditorMenuSectionButtons(null, sectionSelector)) {
@@ -937,9 +934,8 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             node.addEventListener('click', open);
         }
         const sourceEditor = globalThis.recipeSourceEditor;
-        if (sourceEditor) {
-            const source = one('.recipe-preview-source') || document.createElement('p');
-            if (!source.isConnected) { source.className = 'recipe-preview-source'; description.before(source); }
+        const source = one('.recipe-preview-source');
+        if (sourceEditor && source?.querySelector('a')) {
             const editSource = () => dialog('Source URL',
                 input('Source URL','url',sourceEditor.read('document_source_url'),'type="url"'), data => {
                     if (sourceEditor.invalidLink(data.url.trim())) return 'Enter a valid HTTP or HTTPS link.';
@@ -947,7 +943,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                     sourceEditor.render();
                     refresh();
                 });
-            source.append(action('Edit source URL',editSource,'edit',source.querySelector('a') ? '' : 'Add source URL'));
+            source.append(action('Edit source URL',editSource,'edit'));
         }
         const metrics = one('.recipe-preview-metrics');
         const difficulty = document.createElement('div');

@@ -515,7 +515,7 @@ function closeIntegratedRecipePreview({history = true} = {}) {
     const state = integratedRecipePreview;
     if (!state) return;
     const report = document.getElementById('recipeEditAiAnalysisBackdrop');
-    if (state.aiBusy || state.historyBusy || globalThis.recipeEditHistory?.busy
+    if (globalThis.recipePreviewSources?.dismiss() || state.aiBusy || state.historyBusy || globalThis.recipeEditHistory?.busy
         || (report && !report.hidden && !recipeAiReportEditor.dismiss()) || (state.quick && !state.quick.leave())) {
         if (!history) window.history.pushState({recipePreview: true}, '', '#recipe-preview');
         return;
@@ -700,6 +700,7 @@ function renderIntegratedRecipePreview(state) {
     syncRecipePreviewOptions();
     if (state.quick) state.quick.decorate();
     else if (!state.openFoodReview) state.foodReview?.decorate(state.page.querySelector('.recipe-preview-ingredients'));
+    globalThis.recipePreviewSources?.decorate(state);
     bindRecipePreviewChecklist(state.page, state);
     return revealChoice;
 }

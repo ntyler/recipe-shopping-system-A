@@ -18,7 +18,8 @@ data-is-guest-demo="{{ 'true' if is_guest_demo else 'false' }}"
 
 {% block app_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-edit-summary.css', v=editor_asset_version('css/recipe-edit-summary.css')) }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-edit-sources.css', v=app_css_version) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-edit-sources.css', v=editor_asset_version('css/recipe-edit-sources.css')) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-preview-sources.css', v=editor_asset_version('css/recipe-preview-sources.css')) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-edit-cover-dialog.css', v=app_css_version) }}">
 {% endblock %}
 
@@ -28,12 +29,33 @@ data-is-guest-demo="{{ 'true' if is_guest_demo else 'false' }}"
 {% endblock %}
 
 {% block app_scripts %}
+<dialog id="recipePreviewSourceDrawer" aria-labelledby="recipePreviewSourceTitle">
+    <header>
+        <h2 id="recipePreviewSourceTitle">Source Information</h2>
+        <button type="button" data-close-sources aria-label="Close Source Information" autofocus>{{ shell.svg_icon("x") }}</button>
+    </header>
+    <div id="recipePreviewSourceContent">
+        <p data-source-empty>No source has been added to this recipe yet.</p>
+        <h3 data-source-links>Source Links</h3>
+        <h3 data-source-files>Documents</h3>
+        <section data-source-additions>
+            <h3>Add to this recipe</h3>
+            <div></div>
+        </section>
+    </div>
+    <footer>
+        <button type="button" data-edit-sources>Edit Sources</button>
+        <span>Use Save Changes in Quick Edit to keep your edits.</span>
+        <button type="button" data-close-sources>Done</button>
+    </footer>
+</dialog>
 <script id="recipeAiImpactContext" type="application/json">{{ recipe_ai_impact|tojson }}</script>
 <script src="{{ url_for('static', filename='js/recipe-ai-impact.js', v=editor_asset_version('js/recipe-ai-impact.js')) }}"></script>
 <script src="{{ url_for('static', filename='js/recipe-edit-summary.js', v=app_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/recipe-ai-tool-help.js', v=editor_asset_version('js/recipe-ai-tool-help.js')) }}"></script>
 <script src="{{ url_for('static', filename='js/recipe-edit-sections.js', v=editor_asset_version('js/recipe-edit-sections.js')) }}"></script>
-<script src="{{ url_for('static', filename='js/recipe-edit-sources.js', v=app_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/recipe-edit-sources.js', v=editor_asset_version('js/recipe-edit-sources.js')) }}"></script>
+<script src="{{ url_for('static', filename='js/recipe-preview-sources.js', v=editor_asset_version('js/recipe-preview-sources.js')) }}"></script>
 <script src="{{ url_for('static', filename='js/edit-history.js', v=editor_asset_version('js/edit-history.js')) }}"></script>
 <script src="{{ url_for('static', filename='js/recipe-edit-history.js', v=editor_asset_version('js/recipe-edit-history.js')) }}"></script>
 <script src="{{ url_for('static', filename='js/recipe-edit-cover-dialog.js', v=app_js_version) }}"></script>

@@ -19,7 +19,7 @@ globalThis.recipeSourceEditor = (() => {
     message.setAttribute("role", "status");
     message.hidden = true;
     docList.before(message);
-    let recipe = {}, edits = {}, draft = null, picker = null, menu = null;
+    let recipe = {}, edits = {}, draft = null, picker = null, menu = null, savedRestaurant = null;
     let preview = "", previewFile = null, reading = false, regenerate = false;
     const pencil = '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 16 12-12 4 4-12 12H4zM13 7l4 4"/></svg>';
 
@@ -62,6 +62,7 @@ globalThis.recipeSourceEditor = (() => {
         picker = null;
         const trigger = restaurant.querySelector(".source-assign");
         trigger?.setAttribute("aria-expanded", "false");
+        globalThis.recipePreviewSources?.sync();
         if (focus) trigger?.focus();
     }
 
@@ -76,6 +77,7 @@ globalThis.recipeSourceEditor = (() => {
         regenerate = false;
         edits = {};
         recipe = data;
+        savedRestaurant = null;
         notice();
     }
 
@@ -99,6 +101,7 @@ globalThis.recipeSourceEditor = (() => {
     function refresh() {
         updateRecipeMenuMetadataUrlLink("recipeEditSourceMenuUrl", "recipeEditSourceMenuUrlLink");
         changed();
+        if (docList.closest("dialog[open]")) globalThis.recipeEditHistory?.record("Edit Source Information");
     }
 
     function finish(apply, restoreFocus = false) {
@@ -115,7 +118,7 @@ globalThis.recipeSourceEditor = (() => {
                     : "Enter a valid filename up to 120 characters without a folder path.";
                 error.hidden = false;
                 input.setAttribute("aria-invalid", "true");
-                setRecipeEditActiveTab("sourceinformation");
+                if (!docList.closest("dialog[open]")) setRecipeEditActiveTab("sourceinformation");
                 input.focus();
                 return false;
             }
@@ -192,11 +195,18 @@ globalThis.recipeSourceEditor = (() => {
         const value = read(key);
         const present = value && !invalidLink(value);
         row.hidden = false;
+        row.classList.toggle("is-available", !!present);
         let trigger = row.querySelector(".source-edit");
         if (!trigger) {
             trigger = button("", "", () => edit(row, key, label, invalidLink(read(key)) ? "" : read(key)), "source-edit");
             row.querySelector("strong").append(trigger);
+            const copy = button("", "Copy " + label, control => copyRecipeEditorDocumentValue(control), "source-copy");
+            copy.innerHTML = recipeEditSvgIcon("copy");
+            row.append(copy);
         }
+        const copy = row.querySelector(".source-copy");
+        copy.hidden = !present;
+        copy.dataset.copyValue = present ? value : "";
         const title = (present ? "Edit " : "Add ") + label;
         trigger.title = title;
         trigger.setAttribute("aria-label", title);
@@ -422,6 +432,7 @@ globalThis.recipeSourceEditor = (() => {
         if (edits.association) tools.append(element("span", "", "Pending"), button("Undo", "Undo restaurant change", () => {
             assign(recipe);
         }));
+        globalThis.recipePreviewSources?.sync();
     }
 
     function render() {
@@ -533,9 +544,43 @@ globalThis.recipeSourceEditor = (() => {
         closeMenu(true);
         closePicker(true);
     }, true);
+    function restaurantSnapshot() {
+        const ids = [...Object.values(RECIPE_EDIT_MENU_RELATION_INPUT_IDS), "recipeEditMenuSourceSelect",
+            "recipeEditSourceMenuUrl", "recipeEditMenuItemUrl", ...Object.entries(RECIPE_EDIT_MENU_METADATA_INPUT_IDS)
+                .filter(([key]) => key.startsWith("restaurant_")).map(([, id]) => id)];
+        return {record: recipeRestaurantDisplaySource, fields: ids.map(id => [id, recipeEditInputValue(id)])};
+    }
+
+    // Restaurant record saves are independent of the recipe draft. Cancel should
+    // revert a pending assignment, but keep a shared restaurant the user saved.
+    function restaurantSaved() {
+        savedRestaurant = restaurantSnapshot();
+        recipe = {...recipe, menu_source_value: recipeEditInputValue("recipeEditMenuSourceSelect"),
+            source_menu_url:read("source_menu_url"), menu_item_url:read("menu_item_url")};
+        for (const [field, id] of Object.entries(RECIPE_EDIT_MENU_METADATA_INPUT_IDS)) {
+            if (field.startsWith("restaurant_")) recipe[field] = recipeEditInputValue(id);
+        }
+        for (const [field, id] of Object.entries(RECIPE_EDIT_MENU_RELATION_INPUT_IDS)) recipe[field] = recipeEditInputValue(id);
+    }
+
+    function checkpoint() {
+        const initial = restaurantSnapshot();
+        const saved = savedRestaurant;
+        const url = read("document_source_url");
+        const state = this.historyState();
+        return () => {
+            const current = savedRestaurant && savedRestaurant !== saved ? savedRestaurant : initial;
+            for (const [id, value] of current.fields) setValue(id, value);
+            setValue("recipeEditDocumentSourceUrl", url);
+            this.restoreHistory({...state, restaurant:current.record});
+            bindRecipeMenuMetadataUrlLinks();
+        };
+    }
+
     return {
+        checkpoint, restaurantSaved,
         load, render, renderRestaurant, filename, beforeSave, beforePdf, acceptSaved, beforeModal, applyModal, beforeRestaurant,
-        links, read, invalidLink, beforeReport: () => finish(true),
+        links, read, invalidLink, notice, beforeReport: () => finish(true),
         applyLink(key, value) {
             setLink(key, value);
             refresh();

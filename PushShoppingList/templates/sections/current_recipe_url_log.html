@@ -2268,23 +2268,23 @@
                             </div>
                         </div>
                         <div class="recipe-edit-restaurant-details" data-restaurant-readonly>
-                            <div class="recipe-edit-restaurant-detail" data-restaurant-detail-row="phone" hidden>
-                                <span class="recipe-edit-restaurant-detail-icon" aria-hidden="true">&#9742;</span>
+                            <a class="recipe-edit-restaurant-detail" data-restaurant-detail-row="phone" hidden>
+                                <span class="recipe-edit-restaurant-detail-icon" aria-hidden="true">{{ shell.svg_icon("phone") }}</span>
                                 <span data-restaurant-field="phone"></span>
-                            </div>
+                            </a>
                             <a class="recipe-edit-restaurant-detail" data-restaurant-detail="website" href="#" target="_blank" rel="noopener noreferrer" hidden>
-                                <span class="recipe-edit-restaurant-detail-icon" aria-hidden="true">&#9678;</span>
+                                <span class="recipe-edit-restaurant-detail-icon" aria-hidden="true">{{ shell.svg_icon("globe") }}</span>
                                 <span data-restaurant-field="website"></span>
                             </a>
                             <div class="recipe-edit-restaurant-detail" data-restaurant-detail-row="address" hidden>
-                                <span class="recipe-edit-restaurant-detail-icon" aria-hidden="true">&#9906;</span>
+                                <span class="recipe-edit-restaurant-detail-icon" aria-hidden="true">{{ shell.svg_icon("map-pin") }}</span>
                                 <span data-restaurant-field="address"></span>
                             </div>
                         </div>
                         <div class="recipe-edit-restaurant-actions" data-restaurant-readonly>
                             <a href="#" target="_blank" rel="noopener noreferrer" data-restaurant-action="website" hidden><span aria-hidden="true">&#8599;</span> Website</a>
                             <a href="#" target="_blank" rel="noopener noreferrer" data-restaurant-action="menu" hidden><span aria-hidden="true">&#9776;</span> Menu</a>
-                            <a href="#" target="_blank" rel="noopener noreferrer" data-restaurant-action="map" hidden><span aria-hidden="true">&#9906;</span> Maps</a>
+                            <a href="#" target="_blank" rel="noopener noreferrer" data-restaurant-action="map" hidden>Open in Maps {{ shell.svg_icon("external-link") }}</a>
                         </div>
                     </details>
                     <div class="recipe-edit-restaurant-modal-backdrop" data-restaurant-edit-modal onclick="if (event.target === this) return closeRecipeRestaurantSourceModal({ force: false })" hidden>

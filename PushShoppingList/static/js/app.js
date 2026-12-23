@@ -27413,14 +27413,10 @@ function updateRecipeEditorPdfControls(recipe, options = {}) {
     const generatedPdfPath = pdfValues.generated_pdf_path;
     const generatedCloudflareUrl = pdfValues.generated_cloudflare_pdf_url;
     const hasGeneratedLocalPdf = Boolean(recipe && sourceUrl && (
-        recipe.generated_pdf_local_available
-        || recipe.generated_recipe_pdf_local_available
-        || generatedPdfPath
+        recipe.generated_pdf_local_available ?? recipe.generated_recipe_pdf_local_available ?? generatedPdfPath
     ));
     const hasSourceLocalPdf = Boolean(recipe && sourceUrl && (
-        recipe.source_pdf_local_available
-        || recipe.webpage_backup_pdf_local_available
-        || sourcePdfPath
+        recipe.source_pdf_local_available ?? recipe.webpage_backup_pdf_local_available ?? sourcePdfPath
     ));
     const generatedArchiveUrl = hasGeneratedLocalPdf
         ? recipeArchivePdfUrl(sourceUrl, "generated_recipe")
@@ -41829,10 +41825,10 @@ function recipeEditLogicalDocumentViewModels() {
         const cloudValue = recipeEditInputValue(definition.cloudInputId);
         const localHref = localValue ? recipeEditDocumentLinkTarget(definition.localLinkId) : "";
         const cloudHref = cloudValue ? recipeEditDocumentLinkTarget(definition.cloudLinkId) : "";
-        const hasLocal = Boolean(localValue);
-        const hasCloudBackup = Boolean(cloudValue);
+        const hasLocal = Boolean(localHref);
+        const hasCloudBackup = Boolean(cloudHref);
         const available = hasLocal || hasCloudBackup;
-        const filenameSource = localValue || cloudValue;
+        const filenameSource = hasLocal ? localValue : cloudValue;
         const availability = hasLocal && hasCloudBackup
             ? "Available locally and from cloud backup"
             : hasCloudBackup
@@ -42010,11 +42006,13 @@ function syncRecipeSourceDocumentModalRows(form = recipeSourceDocumentsForm()) {
 
     const canViewTechnicalValues = document.body?.dataset.isGuestDemo !== "true"
         && Boolean(String(document.body?.dataset.userId || "").trim());
-    const technicalValues = form.querySelector("[data-source-documents-technical-values]");
-    const restricted = form.querySelector("[data-source-documents-technical-restricted]");
+    const advanced = document.querySelector(".recipe-edit-source-documents-advanced");
+    if (!advanced) return;
+    const technicalValues = advanced.querySelector("[data-source-documents-technical-values]");
+    const restricted = advanced.querySelector("[data-source-documents-technical-restricted]");
     if (technicalValues) technicalValues.hidden = !canViewTechnicalValues;
     if (restricted) restricted.hidden = canViewTechnicalValues;
-    form.querySelectorAll("[data-source-document-technical-row]").forEach(row => {
+    advanced.querySelectorAll("[data-source-document-technical-row]").forEach(row => {
         const documentView = logicalDocuments.get(row.dataset.documentLogicalKind || "");
         const location = documentView?.locations[row.dataset.documentLocation || ""] || { value: "", href: "" };
         const value = row.querySelector("[data-source-document-technical-value]");
@@ -42034,7 +42032,8 @@ function syncRecipeSourceDocumentModalRows(form = recipeSourceDocumentsForm()) {
             open.href = location.href || "#";
             open.dataset.recipePdfUrl = location.href || "";
         }
-        if (refresh) refresh.disabled = !documentView?.hasLocal || !canViewTechnicalValues;
+        if (refresh) refresh.disabled = !documentView?.hasLocal || !canViewTechnicalValues || refresh.hasAttribute("aria-busy");
+        row.hidden = !!advanced.closest("#recipePreviewSourceContent") && !location.href && !(refresh && documentView?.hasLocal);
     });
 }
 
@@ -42189,9 +42188,12 @@ async function uploadRecipeSourcePdfToCloudflare(button) {
             link.hidden = !publicUrl;
         }
         syncRecipeEditDocumentRows();
-        setRecipeEditStatus("Source PDF uploaded to Cloudflare.");
+        if (button.closest("#recipePreviewSourceContent")) globalThis.recipeSourceEditor.notice("Source PDF uploaded to Cloudflare.");
+        else setRecipeEditStatus("Source PDF uploaded to Cloudflare.");
     } catch (err) {
-        setRecipeEditStatus(err.message || "Unable to upload Source PDF to Cloudflare.", true);
+        const message = err.message || "Unable to upload Source PDF to Cloudflare.";
+        if (button.closest("#recipePreviewSourceContent")) globalThis.recipeSourceEditor.notice(message);
+        else setRecipeEditStatus(message, true);
     } finally {
         button.disabled = false;
         button.removeAttribute("aria-busy");
@@ -42254,33 +42256,41 @@ function copyRecipeEditorDocumentValue(button) {
         return false;
     }
 
-    const finish = () => {
+    const finish = (copied = true) => {
         const row = button.closest("[data-recipe-edit-document-row]");
         const status = row ? row.querySelector("[data-document-status]") : null;
         const menu = button.closest(".recipe-edit-document-more");
         if (menu) {
             menu.open = false;
         }
-        if (status) {
-            status.textContent = "Copied";
+        if (status && status.dataset.copyValue === value) {
+            status.textContent = copied ? "Copied" : "Could not copy link";
+            clearTimeout(status.copyFeedbackTimer);
+            status.copyFeedbackTimer = setTimeout(() => {
+                if (status.dataset.copyValue === value) {
+                    status.textContent = recipeEditDocumentDisplayValue(value, row.dataset.documentInputId);
+                }
+            }, 1500);
         }
     };
 
     if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(value).then(finish).catch(() => {});
+        navigator.clipboard.writeText(value).then(() => finish()).catch(() => finish(false));
     } else {
         const textarea = document.createElement("textarea");
         textarea.value = value;
         textarea.setAttribute("readonly", "");
         textarea.style.position = "fixed";
         textarea.style.left = "-9999px";
-        document.body.appendChild(textarea);
+        (button.closest("dialog[open]") || document.body).appendChild(textarea);
         textarea.select();
         try {
-            document.execCommand("copy");
-            finish();
+            finish(document.execCommand("copy"));
+        } catch {
+            finish(false);
         } finally {
             textarea.remove();
+            button.focus({preventScroll:true});
         }
     }
 
@@ -42324,7 +42334,11 @@ function updateRecipeEditRestaurantCard() {
     setText('[data-restaurant-field="website"]', website);
     const phoneRow = document.querySelector('[data-restaurant-detail-row="phone"]');
     const addressRow = document.querySelector('[data-restaurant-detail-row="address"]');
-    if (phoneRow) phoneRow.hidden = !phone;
+    if (phoneRow) {
+        phoneRow.hidden = !phoneDigits;
+        if (phoneDigits) phoneRow.href = "tel:" + (phone.startsWith("+") ? "+" : "") + phoneDigits;
+        else phoneRow.removeAttribute("href");
+    }
     if (addressRow) addressRow.hidden = !address;
 
     const websiteDetail = document.querySelector('[data-restaurant-detail="website"]');
@@ -44892,11 +44906,13 @@ function editRecipeRestaurantSource(button, event = null) {
     recipeRestaurantEditSnapshot = JSON.stringify(recipeRestaurantEditComparableState(form));
     recipeRestaurantEditTrigger = button;
     closeRecipeRestaurantModalBackgroundPopovers();
-    if (modal.parentElement !== document.body) {
-        document.body.appendChild(modal);
+    // A native modal makes everything outside its subtree inert.
+    const host = button.closest("dialog[open]") || document.body;
+    if (modal.parentElement !== host) {
+        host.appendChild(modal);
     }
     recipeRestaurantModalScrollState = captureRecipeRestaurantModalScrollState();
-    recipeRestaurantModalInertElements = Array.from(document.body.children)
+    recipeRestaurantModalInertElements = Array.from(host.children)
         .filter(element => element !== modal)
         .map(element => ({ element, wasInert: Boolean(element.inert) }));
     recipeRestaurantModalInertElements.forEach(item => { item.element.inert = true; });
@@ -44932,6 +44948,7 @@ function closeRecipeRestaurantSourceModal(options = {}) {
     closeRecipeRestaurantDuplicatePanel(form.querySelector("[data-restaurant-duplicate-panel]"));
     modal.hidden = true;
     document.body.classList.remove("restaurant-source-modal-open");
+    if (modal.parentElement !== document.body) document.body.appendChild(modal);
     recipeRestaurantModalInertElements.forEach(item => { item.element.inert = item.wasInert; });
     recipeRestaurantModalInertElements = [];
     restoreRecipeRestaurantModalScrollState();
@@ -45342,6 +45359,7 @@ async function saveRecipeRestaurantSource(form, options = {}) {
         delete form.dataset.saving;
         closeRecipeRestaurantSourceModal({ force: true });
         updateRecipeEditRestaurantCard();
+        globalThis.recipeSourceEditor?.restaurantSaved();
     } catch (err) {
         if (error) { error.textContent = err.message || "Unable to save restaurant source."; error.hidden = false; }
     } finally {
@@ -46711,7 +46729,8 @@ function openRecipeEditorPdf(link, event) {
     const url = link && (link.dataset.recipePdfUrl || link.getAttribute("href"));
     if (window.recipePublication?.signedIn && (link?.dataset.generatedOpen ||
         link?.closest('[data-document-logical-kind="generated"]')) && recipeEditorCurrentUrl()) {
-        window.recipePublication.open({url:recipeEditorCurrentUrl()}, "", setRecipeEditStatus);
+        const report = link.closest("#recipePreviewSourceDrawer") ? globalThis.recipeSourceEditor.notice : setRecipeEditStatus;
+        window.recipePublication.open({url:recipeEditorCurrentUrl()}, "", report);
         return false;
     }
 
