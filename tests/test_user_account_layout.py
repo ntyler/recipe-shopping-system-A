@@ -124,16 +124,16 @@ def test_guest_start_route_returns_to_guest_account_section():
             assert "firebase_uid" not in session
 
 
-def test_verified_email_menu_action_is_disabled():
+def test_verified_email_status_is_shown_in_security_instead_of_menu():
     template = (ROOT / "PushShoppingList/templates/sections/user_account.html").read_text(encoding="utf-8")
-    css = (ROOT / "PushShoppingList/static/css/app.css").read_text(encoding="utf-8")
+    settings = (ROOT / "PushShoppingList/templates/sections/settings_workspace.html").read_text(encoding="utf-8")
 
-    assert "{% if current_user.email_verified %}" in template
-    assert "Email Verified" in template
+    assert "'Verified' if current_user.email_verified else 'Unverified'" in settings
+    assert "data-firebase-change-password" in settings
+    assert "data-firebase-change-password" not in template
+    assert "data-account-menu-status" not in template
     assert 'data-firebase-verify-email' not in template
     assert 'name="email" value="{{ current_user.email }}" readonly' in template
-    assert ".user-account-menu-panel button:disabled" in css
-    assert ".user-account-menu-disabled" in css
 
 
 def test_account_menu_uses_compact_grouped_dropdown_style():
@@ -151,7 +151,7 @@ def test_account_menu_uses_compact_grouped_dropdown_style():
     assert 'role="menuitem"' in menu_markup
     assert 'class="sr-only">Account Menu</span>' in menu_markup
     assert "user-account-menu-trigger-icon" in menu_markup
-    for label in ("PROFILE", "USAGE &amp; BILLING", "ACTIVITY", "DISPLAY", "SECURITY", "COMMUNICATIONS", "SESSION", "DANGER ZONE"):
+    for label in ("PROFILE", "USAGE &amp; BILLING", "ACTIVITY", "DISPLAY", "PANTRY", "SESSION", "DANGER ZONE"):
         assert f">{label}</div>" in menu_markup
     for label in (
         "Account Settings",
@@ -160,22 +160,28 @@ def test_account_menu_uses_compact_grouped_dropdown_style():
         "AI Model Management",
         "Job Activity / Import Progress",
         "Screen Settings",
+        "AI Pantry",
+        "Sign Out",
+        "Delete Account",
+    ):
+        assert label in menu_markup
+    for label in (
+        "SECURITY",
+        "COMMUNICATIONS",
         "Change Password",
         "Email Verified",
         "Two-Factor Authentication",
         "Push Notifications",
         "Feedback &amp; Support",
-        "Sign Out",
-        "Delete Account",
     ):
-        assert label in menu_markup
+        assert label not in menu_markup
     assert menu_markup.index(">PROFILE</div>") < menu_markup.index("Account Settings")
     assert menu_markup.index(">USAGE &amp; BILLING</div>") < menu_markup.index("AI Usage &amp; Billing")
     assert menu_markup.index(">USAGE &amp; BILLING</div>") < menu_markup.index(">ACTIVITY</div>")
     assert menu_markup.index(">ACTIVITY</div>") < menu_markup.index("Job Activity / Import Progress")
     assert menu_markup.index(">ACTIVITY</div>") < menu_markup.index(">DISPLAY</div>")
     assert menu_markup.index(">DISPLAY</div>") < menu_markup.index("Screen Settings")
-    assert menu_markup.index(">DISPLAY</div>") < menu_markup.index(">SECURITY</div>")
+    assert menu_markup.index(">DISPLAY</div>") < menu_markup.index(">PANTRY</div>")
     assert menu_markup.index(">SESSION</div>") < menu_markup.index("Sign Out")
     assert menu_markup.index(">DANGER ZONE</div>") < menu_markup.index("Delete Account")
     assert menu_markup.index("Sign Out") < menu_markup.index("Delete Account")
@@ -794,9 +800,8 @@ def test_admin_support_view_is_admin_only_reasoned_and_audited():
     assert "app-section-divider recipe-entry-section-divider user-account-notices-divider" in account_template
     assert "onclick=\"return toggleAccountNoticesPanel()\"" in account_template
     assert "onclick=\"return toggleAccountNoticesPanel(false)\"" in account_template
-    assert "Feedback &amp; Support" in account_template
-    assert "onclick=\"return openFeedbackSupportSection()\"" in account_template
-    assert 'aria-controls="feedbackSupportSection"' in account_template
+    assert "Feedback &amp; Support" in settings_template
+    assert 'data-settings-host="feedbackSupportSection"' in settings_template
     assert "View account access history" in account_template
     assert "data-account-access-history-toggle" in account_template
     assert "admin_support_history" in account_template

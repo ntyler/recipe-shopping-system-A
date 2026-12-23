@@ -409,65 +409,6 @@
                         {% endif %}
 
                         <div class="user-account-menu-section">
-                            <div class="user-account-menu-section-title">SECURITY</div>
-                            {% if current_user.auth_provider == "firebase" %}
-                                <button type="button"
-                                        class="user-account-menu-item"
-                                        role="menuitem"
-                                        data-firebase-change-password
-                                        data-user-email="{{ current_user.email }}">
-                                    <span class="user-account-menu-item-icon" aria-hidden="true">🔒</span>
-                                    <span class="user-account-menu-item-label">Change Password</span>
-                                </button>
-                                {% if current_user.email_verified %}
-                                    <button type="button"
-                                            class="user-account-menu-item user-account-menu-disabled"
-                                            disabled
-                                            aria-disabled="true">
-                                        <span class="user-account-menu-item-icon" aria-hidden="true">✅</span>
-                                        <span class="user-account-menu-item-label">Email Verified</span>
-                                    </button>
-                                {% endif %}
-                            {% else %}
-                                <button type="button"
-                                        class="user-account-menu-item"
-                                        role="menuitem"
-                                        onclick="return toggleUserProfileEditor()">
-                                    <span class="user-account-menu-item-icon" aria-hidden="true">🔒</span>
-                                    <span class="user-account-menu-item-label">Change Password</span>
-                                </button>
-                            {% endif %}
-                            <button type="button"
-                                    class="user-account-menu-item"
-                                    role="menuitem"
-                                    data-two-factor-open
-                                    aria-controls="accountTwoFactorPanel">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">🛡</span>
-                                <span class="user-account-menu-item-label">Two-Factor Authentication</span>
-                            </button>
-                        </div>
-
-                        <div class="user-account-menu-section">
-                            <div class="user-account-menu-section-title">COMMUNICATIONS</div>
-                            <button type="button"
-                                    class="user-account-menu-item"
-                                    role="menuitem"
-                                    data-push-notifications-open
-                                    aria-controls="accountPushNotificationsPanel">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">📱</span>
-                                <span class="user-account-menu-item-label">Push Notifications</span>
-                            </button>
-                            <button type="button"
-                                    class="user-account-menu-item"
-                                    role="menuitem"
-                                    aria-controls="feedbackSupportSection"
-                                    onclick="return openFeedbackSupportSection()">
-                                <span class="user-account-menu-item-icon" aria-hidden="true">💬</span>
-                                <span class="user-account-menu-item-label">Feedback &amp; Support</span>
-                            </button>
-                        </div>
-
-                        <div class="user-account-menu-section">
                             <div class="user-account-menu-section-title">PANTRY</div>
                             <button type="button"
                                     class="user-account-menu-item"
@@ -506,10 +447,6 @@
                                 <span class="user-account-menu-item-label">Delete Account</span>
                             </button>
                         </div>
-                        <div class="user-account-menu-status"
-                             data-account-menu-status
-                             aria-live="polite"
-                             hidden></div>
                     </div>
                 </details>
             </div>

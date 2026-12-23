@@ -125,8 +125,18 @@ async function setFirebasePersistenceForForm(form) {
     await setPersistence(auth, persistence);
 }
 
-function firebaseErrorMessage(error) {
+function firebaseErrorMessage(error, action = "sign-in") {
     const code = String(error && error.code || "");
+
+    if (action === "password-reset") {
+        if (code === "auth/network-request-failed") {
+            return "Check your connection and try sending the reset email again.";
+        }
+        if (code === "auth/too-many-requests") {
+            return "Too many reset requests. Please wait a few minutes before trying again.";
+        }
+        return "We couldn't send the password reset email. Please try again later.";
+    }
 
     if (code === "auth/email-already-in-use") {
         return "Try another email address or sign in to continue.";
@@ -421,20 +431,6 @@ function firebaseEmailActionSettings() {
         url: `${window.location.origin}/#userAccountSection`,
         handleCodeInApp: false
     };
-}
-
-function setAccountMenuStatus(message, type = "success") {
-    const status = document.querySelector("#settingsWorkspaceSection:not([hidden])[data-settings-view=detail] #settingsSecurityPanel:not([hidden]) [data-settings-auth-status]")
-        || document.querySelector("[data-account-menu-status]");
-
-    if (!status) {
-        return;
-    }
-
-    status.textContent = message || "";
-    status.classList.toggle("success", type === "success");
-    status.classList.toggle("error", type === "error");
-    status.hidden = !message;
 }
 
 let notificationStatusTimer;
@@ -992,24 +988,6 @@ function bindTwoFactorPanel() {
         window.history.replaceState({}, document.title, url.toString());
     };
 
-    document.querySelectorAll("[data-two-factor-open]").forEach((button) => {
-        button.addEventListener("click", () => {
-            if (panel.closest("[data-settings-panel]")) {
-                window.openSettingsSection("security", {targetId: "settingsSecurityPanel"});
-                return;
-            }
-            panel.hidden = false;
-            hideAccountMenuPanels(panel);
-
-            const menu = document.querySelector("[data-account-menu]");
-            if (menu) {
-                menu.open = false;
-            }
-
-            scrollToPanel("smooth");
-        });
-    });
-
     document.querySelectorAll("[data-two-factor-return-form]").forEach((form) => {
         form.addEventListener("submit", () => {
             window.sessionStorage.setItem(TWO_FACTOR_PANEL_RETURN_KEY, "1");
@@ -1296,29 +1274,39 @@ function bindTwoFactorCancelButton() {
     });
 }
 
-function bindAccountMenuActions() {
-    for (const changePasswordButton of document.querySelectorAll("[data-firebase-change-password]")) {
-        changePasswordButton.addEventListener("click", async () => {
-            const email = String(changePasswordButton.dataset.userEmail || (auth.currentUser || {}).email || "").trim();
+function bindSettingsPasswordReset() {
+    const button = document.querySelector("[data-firebase-change-password]");
+    const status = document.querySelector("[data-settings-auth-status]");
+    if (!button || !status) return;
 
-            if (!email) {
-                setAccountMenuStatus("This account does not have an email address.", "error");
-                return;
-            }
-
-            changePasswordButton.disabled = true;
-            setAccountMenuStatus("", "success");
-
-            try {
-                await sendPasswordResetEmail(auth, email, firebaseEmailActionSettings());
-                setAccountMenuStatus("Password reset email sent.", "success");
-            } catch (error) {
-                setAccountMenuStatus(firebaseErrorMessage(error), "error");
-            } finally {
-                changePasswordButton.disabled = false;
-            }
-        });
+    const showStatus = (message, isError = false) => {
+        status.classList.toggle("error", isError);
+        status.textContent = message;
+    };
+    const email = (button.dataset.userEmail || "").trim();
+    if (!email || !auth || !deviceSignOut) {
+        showStatus(!email ? "This account does not have an email address."
+            : "Password reset is unavailable. Please reload the page and try again.", true);
+        return;
     }
+
+    const label = button.textContent.trim();
+    button.disabled = false;
+    button.addEventListener("click", async () => {
+        if (button.disabled) return;
+        button.disabled = true;
+        button.textContent = "Sending...";
+        showStatus("");
+        try {
+            await sendPasswordResetEmail(auth, email, firebaseEmailActionSettings());
+            showStatus("Password reset email sent. Check your inbox for instructions.");
+        } catch (error) {
+            showStatus(firebaseErrorMessage(error, "password-reset"), true);
+        } finally {
+            button.textContent = label;
+            button.disabled = false;
+        }
+    });
 }
 
 function bindAccountDeleteConfirmForm() {
@@ -1356,7 +1344,6 @@ function bindFirebaseForms() {
     bindSignInForm();
     bindForgotPasswordForm();
     bindTwoFactorCancelButton();
-    bindAccountMenuActions();
     bindAccountDeleteConfirmForm();
 }
 
@@ -1365,6 +1352,7 @@ async function initializeFirebasePage() {
     bindPushNotificationsPanel();
     bindTwoFactorPanel();
     bindDeleteAccountPanel();
+    bindSettingsPasswordReset();
 
     if (!deviceSignOut) {
         disableFirebaseAuthForms("Couldn't load sign-in. Check your connection and reload this page.");

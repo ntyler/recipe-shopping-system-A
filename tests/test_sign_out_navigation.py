@@ -184,6 +184,12 @@ def test_json_sign_out_retains_guest_workspace_for_purge_and_clears_identity(
     assert records[0]["is_active"] is False
 
 
+def test_password_reset_in_security_settings(auth_app):
+    from test_ingredient_image_lightbox import run_browser
+
+    assert run_browser(auth_app, BROWSER_SETTINGS_RESET, {}) == {"errors": []}
+
+
 def test_sign_out_from_shared_menu_in_browser(auth_app, monkeypatch):
     from test_ingredient_image_lightbox import run_browser
 
@@ -238,7 +244,11 @@ const sdk = `
         }
     }
     export const createUserWithEmailAndPassword = () => {}, sendEmailVerification = () => {};
-    export const sendPasswordResetEmail = () => {};
+    export const sendPasswordResetEmail = async (auth, email, settings) => {
+        (window.resetAttempts ??= []).push({email, settings});
+        if (window.resetFailure) throw {code: window.resetFailure};
+        if (window.holdReset) await new Promise(resolve => window.finishReset = resolve);
+    };
     export const signInWithPopup = async (auth, provider) => {
         if (!(provider instanceof GoogleAuthProvider)) throw Error('Expected Google provider');
         if (provider.parameters?.prompt !== 'select_account' || provider.parameters.login_hint) {
@@ -322,6 +332,71 @@ async function capture(page, file) {
     const dir = process.env.AI_PANTRY_GOOGLE_SCREENSHOTS || process.env.AI_PANTRY_SIGN_OUT_SCREENSHOTS;
     if (dir) await page.screenshot({path: dir + '/' + file + '.png'});
 }
+"""
+
+
+BROWSER_SETTINGS_RESET = BROWSER_AUTH_SETUP + r"""
+(async () => {
+    const browser = await chromium.launch({channel: process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
+    try {
+        const page = await setup(browser, false);
+        await page.waitForLoadState('domcontentloaded');
+        await page.waitForFunction(() => window.observerFinished);
+        await page.locator('[data-profile-menu-trigger]').click();
+        await page.locator('[data-profile-menu-panel] [data-app-nav-target="userAccountSection"]').click();
+        const menu = page.locator('[data-account-menu]');
+        await menu.locator('summary').click();
+        await capture(page, 'security-profile-menu');
+        assert.doesNotMatch(await menu.innerText(), /SECURITY|COMMUNICATIONS|Change Password|Email Verified|Two-Factor Authentication|Push Notifications|Feedback & Support/);
+        await menu.locator('summary').click();
+        await page.goto(base + '/#settingsSecurityPanel');
+        await page.evaluate(() => window.aiPantryTheme.setPreference('light'));
+        const security = page.locator('#settingsSecurityPanel');
+        const label = 'Send Password Reset Email';
+        const button = security.locator('[data-firebase-change-password]');
+        const status = security.locator('[data-settings-auth-status][role=status]');
+        await security.getByText('Verified', {exact: true}).waitFor();
+        await security.getByText('Firebase', {exact: true}).waitFor();
+        await security.locator('#accountTwoFactorPanel').waitFor();
+        assert.equal(await page.locator('[data-firebase-change-password]').count(), 1);
+        assert.equal(await page.evaluate(() => window.resetAttempts?.length || 0), 0);
+        await page.evaluate(() => { window.holdReset = true; });
+        await security.getByRole('button', {name:label,exact:true}).click();
+        assert.equal(await button.isDisabled(), true);
+        assert.equal(await button.innerText(), 'Sending...');
+        await button.dispatchEvent('click');
+        assert.deepEqual(await page.evaluate(() => window.resetAttempts), [{
+            email:'cook@example.com', settings:{url:base + '/#userAccountSection', handleCodeInApp:false}
+        }]);
+        await page.evaluate(() => window.finishReset());
+        await status.getByText('Password reset email sent. Check your inbox for instructions.', {exact:true}).waitFor();
+        assert.equal(await button.isEnabled(), true);
+        assert.equal(await button.innerText(), label);
+        await capture(page, 'security-success');
+        await page.setViewportSize({width: 360, height: 844});
+        await page.evaluate(() => {
+            window.aiPantryTheme.setPreference('dark');
+            window.resetFailure = 'auth/network-request-failed';
+        });
+        await button.click();
+        await status.getByText('Check your connection and try sending the reset email again.').waitFor();
+        assert.equal(await button.isEnabled(), true);
+        assert.equal(await button.innerText(), label);
+        assert.ok(await security.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        await capture(page, 'security-error');
+        await page.evaluate(() => {
+            window.holdReset = false;
+            window.resetFailure = null;
+        });
+        await button.click();
+        await status.getByText('Password reset email sent. Check your inbox for instructions.', {exact:true}).waitFor();
+        assert.ok(!(await status.evaluate(el => el.classList.contains('error'))));
+        assert.equal(await page.evaluate(() => window.resetAttempts.length), 3);
+        console.log(JSON.stringify({errors}));
+    } finally {
+        await browser.close();
+    }
+})().catch(e => {console.error(e); process.exit(1);});
 """
 
 

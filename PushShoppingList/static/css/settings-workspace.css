@@ -225,7 +225,29 @@
     background: var(--app-primary-soft);
     color: var(--app-primary-hover);
 }
-[data-settings-auth-status]:empty { display: none; }
+.settings-password-reset {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    gap: 10px;
+    justify-items: start;
+    border-top: 1px solid var(--app-border);
+    padding-top: 14px;
+}
+.settings-password-reset p { margin: 0; color: var(--app-muted); }
+.settings-password-reset button { width: auto; max-width: 100%; }
+.settings-password-reset button:disabled { opacity: .7; }
+[data-settings-auth-status]:empty { position: absolute; }
+[data-settings-auth-status]:not(:empty) {
+    padding: 10px 12px;
+    border: 1px solid currentColor;
+    border-radius: var(--app-radius-md);
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--app-primary-hover);
+    background: var(--app-primary-soft);
+}
+[data-settings-auth-status].error { color: var(--app-danger); background: var(--app-danger-soft); }
 .settings-session-details { width: 100%; margin: 0; }
 .settings-session-details > div {
     display: flex;

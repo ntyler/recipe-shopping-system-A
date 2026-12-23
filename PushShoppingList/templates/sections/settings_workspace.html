@@ -108,6 +108,7 @@
                 {% if current_user %}
                 <div data-settings-notices></div>
                 <div class="settings-account-block">
+                    {% set firebase_sign_in = current_user.auth_provider == "firebase" %}
                     <h4>Sign-in details</h4>
                     <div class="settings-account-row">
                         <span>{{ current_user.email }}</span>
@@ -115,20 +116,27 @@
                             {{ 'Verified' if current_user.email_verified else 'Unverified' }}
                         </span>
                     </div>
-                    <div class="settings-buttons">
-                    {% if current_user and current_user.auth_provider == "firebase" %}
-                        <button type="button"
-                                data-firebase-change-password
-                                data-user-email="{{ current_user.email }}">
-                            Change Password
+                    <div class="settings-account-row">
+                        <span>Sign-in provider</span>
+                        <strong>{{ 'Firebase' if firebase_sign_in else 'AI Pantry (local)' }}</strong>
+                    </div>
+                    {% if firebase_sign_in %}
+                    <div class="settings-password-reset">
+                        <p id="settingsPasswordResetHelp">We'll send a password reset link to your registered email address.</p>
+                        <button type="button" data-firebase-change-password disabled
+                                data-user-email="{{ current_user.email }}"
+                                aria-describedby="settingsPasswordResetHelp">
+                            Send Password Reset Email
                         </button>
+                        <div data-settings-auth-status role="status" aria-live="polite" aria-atomic="true"></div>
+                    </div>
                     {% else %}
+                    <div class="settings-buttons">
                         <button type="button" data-settings-password>
                             Change Password
                         </button>
-                    {% endif %}
                     </div>
-                    <div data-settings-auth-status role="status"></div>
+                    {% endif %}
                 </div>
                 <div class="settings-account-block">
                     <div class="settings-account-row">

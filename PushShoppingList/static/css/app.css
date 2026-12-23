@@ -6182,17 +6182,11 @@ body {
         }
 
         .user-account-menu-panel button:disabled,
-        .user-account-menu-panel button[aria-disabled="true"],
-        .user-account-menu-panel .user-account-menu-disabled {
+        .user-account-menu-panel button[aria-disabled="true"] {
             background: transparent;
             color: var(--app-muted);
             cursor: default;
             opacity: 1;
-        }
-
-        .user-account-menu-panel .user-account-menu-disabled:hover,
-        .user-account-menu-panel .user-account-menu-disabled:focus-visible {
-            background: transparent;
         }
 
         .user-account-menu-panel .user-account-menu-danger {
@@ -6203,35 +6197,6 @@ body {
         .user-account-menu-panel .user-account-menu-danger:focus-visible {
             background: var(--app-danger-soft);
             color: var(--app-danger);
-        }
-
-        .user-account-menu-status {
-            margin: 6px 10px 7px;
-            padding: 7px 9px;
-            border: 1px solid var(--submenu-border);
-            border-radius: 6px;
-            background: var(--app-surface-soft);
-            color: var(--app-text);
-            font-size: 12px;
-            font-weight: 800;
-            line-height: 1.25;
-            text-align: center;
-        }
-
-        .user-account-menu-status.success {
-            border-color: var(--app-primary);
-            background: var(--app-primary-soft);
-            color: var(--app-primary-hover);
-        }
-
-        .user-account-menu-status.error {
-            border-color: var(--app-danger);
-            background: var(--app-danger-soft);
-            color: var(--app-danger);
-        }
-
-        .user-account-menu-status[hidden] {
-            display: none;
         }
 
         .user-account-edit-form {
