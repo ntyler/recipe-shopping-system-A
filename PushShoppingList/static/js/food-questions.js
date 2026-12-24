@@ -304,6 +304,14 @@ window.foodQuestions = (() => {
         const controller = new AbortController();
         const {signal} = controller;
         const button = action('', toggle, 'fq-read');
+        const reader = el('div','','fq-reader');
+        reader.append(button);
+        const autoShare = field(reader,'Auto-share',input('checkbox'),false);
+        autoShare.autocomplete = 'off';
+        const shareNote = el('span','Read aloud sends this question, including any private terms, to your browser’s speech provider.','fq-speech-note');
+        shareNote.id = 'fq-share-note-' + language.tag;
+        autoShare.setAttribute('aria-describedby',shareNote.id);
+        autoShare.parentElement.title = shareNote.textContent;
         const tip = el('span','','recipe-edit-metadata-tooltip');
         tip.id = 'fq-read-help-' + language.tag;
         tip.setAttribute('role','tooltip');
@@ -333,16 +341,20 @@ window.foodQuestions = (() => {
         const choices = el('div','','fq-actions');
         choices.append(cancel,approve);
         consent.append(heading,explanation,quote,choices);
-        controls.append(button,tip,note,consent);
+        controls.append(reader,tip,shareNote,note,consent);
         const help = bindRecipePreviewActionHelp(button,tip,signal,() => !button.matches(':disabled'));
         const synth = window.speechSynthesis;
         const failure = 'Unable to read this question aloud. Please try again.';
         let active;
 
         function update(announcement='', failed=false) {
-            const {voice,error:unavailable} = active ? {} : questionVoice(synth,language);
-            const online = voice && voice.localService !== true;
-            if (online) {
+            const {voice,error:unavailable} = active || questionVoice(synth,language);
+            const online = !!voice && voice.localService !== true;
+            reader.classList.toggle('is-online',online);
+            autoShare.parentElement.hidden = !online;
+            if (!online) autoShare.checked = false;
+            shareNote.hidden = !autoShare.checked;
+            if (online && !active && !autoShare.checked) {
                 button.setAttribute('aria-controls',consent.id);
                 button.setAttribute('aria-expanded',String(!consent.hidden));
             } else {
@@ -355,7 +367,8 @@ window.foodQuestions = (() => {
             button.innerHTML = recipeEditSvgIcon(active ? 'stop' : 'speaker');
             button.append(active ? 'Stop' : 'Read aloud');
             button.setAttribute('aria-label',(active ? 'Stop reading' : 'Read aloud') + ' in ' + language.name);
-            tip.textContent = active ? 'Stop reading this question.' : online
+            tip.textContent = active ? 'Stop reading this question.' : autoShare.checked
+                ? 'Share this question online and read it aloud.' : online
                 ? 'Review this question before sharing it with an online voice.'
                 : 'Read this question aloud in its current language.';
             if (unavailable) help.hide();
@@ -363,6 +376,8 @@ window.foodQuestions = (() => {
             note.classList.toggle('sr-only',!unavailable && !failed);
             note.textContent = unavailable || announcement;
         }
+        // This checkbox belongs to the displayed question. Changing it never starts speech.
+        autoShare.addEventListener('change',() => update(),{signal});
         function dismiss(restoreFocus=false) {
             if (consent.hidden) return;
             consent.hidden = true;
@@ -393,13 +408,13 @@ window.foodQuestions = (() => {
         function toggle() {
             if (active) return stop();
             if (!consent.hidden) return dismiss();
-            play(false);
+            play(autoShare.checked);
         }
         function play(approved) {
             if (signal.aborted || !button.isConnected) return;
             const {voice} = questionVoice(synth,language);
             if (!voice) return update();
-            // Approval is scoped to this exact text and click, never persisted.
+            // The one-time confirmation and Auto-share both apply only to this question.
             if (voice.localService !== true && !approved) {
                 quote.textContent = text;
                 consent.hidden = false;
