@@ -2628,7 +2628,8 @@ def test_mobile_quick_edit_ingredient_actions_stay_inline(monkeypatch, tmp_path)
             const rows = await ingredients.locator('li[data-quick-kind]:visible').evaluateAll(items => items.map(li => {
                 const rect = el => el.getBoundingClientRect();
                 const center = box => box.y + box.height / 2;
-                const label = rect(li.querySelector(':scope > .recipe-task-text, :scope > .recipe-preview-option-text, :scope > details > summary'));
+                // A bundle title can wrap above its controls. Swap stays beside the pencil.
+                const label = rect(li.querySelector(':scope > .recipe-task-text, :scope > .recipe-preview-option-text, :scope > details > summary .recipe-swap'));
                 const check = li.querySelector(':scope > input');
                 const buttons = [...li.querySelectorAll(':scope > .quick-row-tools button')].map(rect);
                 return {

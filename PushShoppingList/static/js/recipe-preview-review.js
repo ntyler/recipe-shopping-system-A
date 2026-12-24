@@ -584,7 +584,10 @@ export function createFoodReview(state, signal) {
         icon.onfocus = showTip;
         icon.onblur = icon.onpointerleave = dismiss;
         const tools = parent.querySelector(':scope > .quick-row-tools, :scope > .quick-bundle-heading > .quick-row-tools');
-        if (tools) {
+        if (tools && parent.matches('.recipe-preview-bundle')) {
+            // Keep review and Swap independent, in the same order as the visible controls.
+            parent.querySelector('details[data-preview-choice]').before(icon);
+        } else if (tools) {
             icon.classList.add('quick-action');
             tools.prepend(icon);
         } else if (parent.matches('.recipe-preview-choice-option')) parent.prepend(icon);

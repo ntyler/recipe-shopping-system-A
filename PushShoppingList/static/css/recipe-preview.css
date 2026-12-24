@@ -1929,39 +1929,19 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     }
     .is-quick-editing .quick-bundle-heading .recipe-preview-option-heading { flex: 1; gap: 0 6px; }
 
-    /* Share the summary row with the checkbox and actions. The expanded
-       contents occupy a separate, full-width row below them. */
-    .is-quick-editing .recipe-preview-choice-group > .quick-row-tools { grid-area: 1 / 3; }
+    .is-quick-editing .recipe-preview-choice-group summary { min-height: 44px; }
     @supports selector(details::details-content) {
-        .is-quick-editing .recipe-preview-choice-group > details {
+        /* Combined totals keep the checkbox beside their disclosure. */
+        .is-quick-editing .recipe-preview-total > details {
             display: grid;
             grid-template-columns: subgrid;
             grid-template-rows: subgrid;
             align-self: stretch;
         }
-        .is-quick-editing .recipe-preview-choice-group > details[open] { grid-row: 1 / span 2; }
-        .is-quick-editing .recipe-preview-choice-group summary { grid-area: 1 / 2; margin: 0; min-height: 44px; }
-        .is-quick-editing .recipe-preview-bundle summary { grid-column: 1 / 3; }
-        .is-quick-editing .recipe-preview-choice-group details::details-content { grid-column: 1 / -1; }
-        /* A closed disclosure has only one grid row. Keep its content box off the summary. */
-        .is-quick-editing .recipe-preview-choice-group details:not([open])::details-content { display: none; }
-        @container quick-ingredients (max-width: 420px) {
-            /* Give the selected bundle and Swap the full line above the edit tools. */
-            .is-quick-editing .recipe-preview-bundle:not(.recipe-preview-single) {
-                > details > summary { grid-column: 1 / -1; }
-                > .quick-row-tools { grid-area: 2 / 1 / auto / -1; }
-                > details[open] { grid-row: 1 / span 3; }
-                > details::details-content { grid-row: 3; }
-            }
-        }
-    }
-    @supports not selector(details::details-content) {
-        /* Older browsers lay out details as a single box. Reserve space beside the summary. */
-        .is-quick-editing .recipe-preview-ingredients li.recipe-preview-choice-group {
-            --quick-tools-space: calc(4 * var(--quick-action-width) + 5px);
-            align-items: start;
-        }
-        .is-quick-editing .recipe-preview-choice-group summary { min-height: 44px; }
+        .is-quick-editing .recipe-preview-total > details[open] { grid-row: 1 / span 2; }
+        .is-quick-editing .recipe-preview-total summary { grid-area: 1 / 2; margin: 0; }
+        .is-quick-editing .recipe-preview-total details::details-content { grid-column: 1 / -1; }
+        .is-quick-editing .recipe-preview-total details:not([open])::details-content { display: none; }
     }
 }
 @media screen and (max-width: 349px) {
@@ -2341,8 +2321,7 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     .food-choice-tooltip div { color: var(--app-muted); }
     /* The bundle headings take over when expanded. Keep all actions outside
        the native disclosure and radio labels, including in read-only preview. */
-    .recipe-preview-choice-group:has(> details[data-preview-choice][open]) > .quick-row-tools > .food-choice-warning,
-    .recipe-preview-choice-group > details[data-preview-choice][open] ~ .food-choice-warning { display: none !important; }
+    .recipe-preview-choice-group:has(> details[data-preview-choice][open]) > .food-choice-warning { display: none !important; }
     .recipe-preview-page .recipe-preview-ingredients button.food-choice-warning:not(.quick-action) {
         display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0;
         background: transparent; border: 0; border-radius: 6px; cursor: pointer;
@@ -2353,20 +2332,9 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     .recipe-preview-total:has(> .food-choice-warning) > details > summary { margin-inline-end: 36px; flex-wrap: wrap; }
     .is-quick-editing .recipe-preview-total:has(> .food-choice-warning) > details { grid-column: 1 / -1; }
     .is-quick-editing .recipe-preview-total:has(> .food-choice-warning) > details > summary { margin-inline-end: 36px; }
-    @media (min-width: 701px) {
-        .is-quick-editing .recipe-preview-choice-group:not(.recipe-preview-single):has(> .quick-row-tools > .food-choice-warning)
-            > details:not([open]) > summary { margin-inline-end: calc(var(--quick-tools-space, 125px) + 38px); }
-    }
     @container quick-ingredients (width < 380px) {
         .is-quick-editing .quick-bundle-heading:has(.food-choice-warning) .recipe-preview-option-heading {
             flex-basis: 90px;
-        }
-    }
-    @container quick-ingredients (width < 300px) {
-        /* A long title and five actions cannot share a narrow line. */
-        .is-quick-editing .recipe-preview-choice-group:not(.recipe-preview-single):has(> .quick-row-tools > .food-choice-warning):has(> details:not([open])) {
-            > details > summary { grid-column: 1 / -1; margin-inline-end: 0; }
-            > .quick-row-tools { grid-area: 2 / 1 / auto / -1; }
         }
     }
     .preview-edit-dialog .quick-fields .food-review-candidate {
@@ -2519,12 +2487,43 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     }
     .recipe-swap-group .recipe-preview-option-item:last-child { margin-bottom:6px; }
     .is-quick-editing .recipe-preview-single > ul > li > .quick-row-tools .quick-action:not(.food-choice-warning,.food-review-icon,.food-shopping-icon) {display:none}
-    .is-quick-editing .recipe-preview-single:has(> details[open]) > details > summary {grid-column:1 / 3; justify-self:stretch}
-    @container quick-ingredients (max-width: 420px) {
-        .is-quick-editing .recipe-preview-ingredients li.recipe-preview-single > .quick-row-tools {
-            grid-area:2 / 1 / auto / -1;
+    /* The review button sits beside the native Swap disclosure. The edit
+       toolbar always begins with the pencil, even when a warning appears. */
+    .is-quick-editing .recipe-preview-ingredients li.recipe-preview-bundle {
+        grid-template-columns: minmax(0,1fr) auto auto auto;
+        column-gap: 5px;
+        > details { display: contents; }
+        > details::details-content { grid-column: 1 / -1; }
+        > details:not([open])::details-content { display: none; }
+        /* Browsers without ::details-content place these directly in the grid. */
+        > details > :not(summary) { grid-column: 1 / -1; }
+        > details > summary {
+            display: grid; grid-template-columns: subgrid; column-gap: inherit;
+            grid-area: 1 / 1 / auto / 4; margin: 0; min-width: 0; place-self: center stretch;
         }
-        .recipe-preview-page.is-quick-editing .recipe-preview-ingredients .recipe-preview-single > details::details-content {grid-row:3}
+        > details > summary > .recipe-swap { grid-column: 3; }
+        &.recipe-preview-single > details:not([open]) > summary { grid-column: 3; display: flex; }
+        > .food-choice-warning { grid-area: 1 / 2; align-self: center; }
+        > .quick-row-tools { grid-area: 1 / 4; align-self: center; }
+        @container quick-ingredients (max-width: 420px) {
+            /* Move the controls together below the ingredient on narrow screens. */
+            row-gap: 4px;
+            > details > summary {
+                grid-area: 1 / 1 / 3 / -1; grid-template-rows: subgrid; row-gap: inherit; align-self: stretch;
+                > .recipe-preview-selection {
+                    grid-area: 1 / 1 / auto / -1; min-height: 28px; align-content: center;
+                    @media (max-width: 700px) { min-height: 44px; }
+                }
+                > .recipe-swap { grid-row: 2; }
+            }
+            &.recipe-preview-single > details:not([open]) > summary, > .food-choice-warning, > .quick-row-tools { grid-row: 2; }
+            > details::details-content { grid-row: 3; }
+        }
+        @container quick-ingredients (max-width: 270px) {
+            column-gap: 2px;
+            &:has(> .food-choice-warning):has(> details:not([open])) { --quick-action-width: 32px; }
+            > details > summary > .recipe-swap { padding-inline: 5px; }
+        }
     }
     @media (pointer:coarse), (max-width: 700px) {
         .recipe-preview-single > details > summary, .recipe-preview-single .recipe-preview-option-heading,

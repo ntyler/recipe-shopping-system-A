@@ -31,17 +31,25 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         assert.deepEqual(await shield.locator('.food-review-count').allTextContents(),count ? [String(count)] : []);
     };
     const button = (root,name) => root.getByRole('button',{name,exact:true});
+    async function checkSwapPosition(group,width) {
+        const icon = await group.locator(':scope > .food-choice-warning').boundingBox();
+        const swap = await group.locator('.recipe-swap').boundingBox();
+        const adjacent = (left,right) => {
+            const gap = right.x - (left.x + left.width);
+            assert(gap >= 0 && gap <= 10, `Expected adjacent actions at ${width}px, gap ${gap}`);
+            assert(Math.abs(left.y + left.height/2 - right.y - right.height/2) <= 2);
+        };
+        adjacent(icon,swap);
+        const tools = group.locator(':scope > .quick-row-tools');
+        if (await tools.count()) adjacent(swap,await button(tools,'Edit ingredient').boundingBox());
+    }
     async function checkReviewBeforeSwap(group) {
         const warning = group.locator(':scope > .food-choice-warning');
         await warning.waitFor();
         const desktop = page.viewportSize();
         for (const size of [desktop, {width:390,height:844}]) {
             await page.setViewportSize(size);
-            const icon = await warning.boundingBox();
-            const swap = await group.locator('.recipe-swap').boundingBox();
-            const gap = swap.x - (icon.x + icon.width);
-            assert(gap >= 0 && gap <= 10, `Review should be just left of Swap at ${size.width}px, gap ${gap}`);
-            assert(Math.abs(icon.y + icon.height/2 - swap.y - swap.height/2) <= 2);
+            await checkSwapPosition(group,size.width);
         }
         await page.setViewportSize(desktop);
         await warning.hover();
@@ -463,7 +471,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await first.locator('[value=paprika]').check();
             await status('review',3,false);
             await first.locator('summary').click();
-            const parent = ingredients.locator('li:has(> details[data-preview-choice]) > .quick-row-tools .food-choice-warning').first();
+            const parent = ingredients.locator('li:has(> details[data-preview-choice]) > .food-choice-warning').first();
+            await checkSwapPosition(first.locator('..'),page.viewportSize().width);
             assert.equal(await parent.getAttribute('data-kind'),'review');
             await parent.click();
             await first.locator('[data-selected=true] .food-review-icon:focus').waitFor();
@@ -552,7 +561,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             const snapshot = () => page.evaluate(() => recipeEditorCurrentSaveSnapshot());
             const draft = await snapshot();
             page.on('request',track);
-            const parentWarning = group.locator(':scope > .quick-row-tools > .food-choice-warning');
+            const parentWarning = group.locator(':scope > .food-choice-warning');
             const brothWarning = group.locator('.quick-bundle-heading .food-choice-warning');
             const tooltip = page.locator('.food-choice-tooltip');
             const water = group.getByRole('radio',{name:/water/i,includeHidden:true});
@@ -726,11 +735,14 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 assert(toggle.x >= label.x + label.width && Math.abs(toggle.y+toggle.height/2-label.y-label.height/2)<2);
                 if (width<=700) assert(toggle.width>=44 && toggle.height>=44);
                 assert(await group.evaluate(el => el.scrollWidth <= el.clientWidth + 1),width+'px choices overflow');
-                await group.locator('summary').click();
+                const swap = group.locator('.recipe-swap');
+                await swap.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+                await swap.click();
                 await parentWarning.waitFor();
+                await checkSwapPosition(group,width);
                 assert(await group.evaluate(el => {
-                    const text = el.querySelector('summary').getBoundingClientRect();
-                    const tools = el.querySelector(':scope > .quick-row-tools').getBoundingClientRect();
+                    const text = el.querySelector('summary .recipe-preview-selection').getBoundingClientRect();
+                    const tools = el.querySelector(':scope > .food-choice-warning').getBoundingClientRect();
                     return (tools.left >= text.right-1 || tools.top >= text.bottom-1) && el.scrollWidth <= el.clientWidth+1;
                 }),width+'px title and warning overlap');
                 await checklist.waitFor();
