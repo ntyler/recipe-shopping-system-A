@@ -8,8 +8,8 @@
         <form id="rdForm">
             <div class="rd-modes" role="group" aria-label="Recipe source">
                 <button type="button" data-rd="local" aria-pressed="false">My Recipes</button>
-                <button type="button" data-rd="focus" aria-pressed="true">✦ Discover with AI</button>
-                <button type="button" data-rd="both" aria-pressed="false">Both</button>
+                <button type="button" data-rd="focus" data-plan-feature="suggestions" aria-pressed="true">✦ Discover with AI</button>
+                <button type="button" data-rd="both" data-plan-feature="suggestions" aria-pressed="false">Both</button>
             </div>
             <p class="rd-notice" data-notice></p>
             <label class="rd-prompt">What would you like to cook?
@@ -78,7 +78,7 @@
             </div>
             <div data-extend hidden>
                 <p class="rd-notice"></p>
-                <button class="rd-primary" type="button" data-rd="extend">✦ Discover with AI</button>
+                <button class="rd-primary" type="button" data-rd="extend" data-plan-feature="suggestions">✦ Discover with AI</button>
             </div>
             <form id="rdRefine" hidden>
                 <input name="refinement" maxlength="160" aria-label="Refine this search" placeholder="Try “make it vegetarian”" required>

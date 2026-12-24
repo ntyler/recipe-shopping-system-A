@@ -128,6 +128,7 @@ PROTECTED_BLUEPRINTS = {
 
 ADMIN_ENDPOINTS = {
     "account_bp.user_management",
+    "account_bp.plan_testing",
     "pdf_bp.pdfs_route",
     "pdf_bp.pdf_health_route",
     "pdf_bp.manage_pdfs",
@@ -367,6 +368,13 @@ def create_app(config=None):
     app.url_defaults(version_asset_url)
     app.teardown_request(close_request_requirement_connection)
 
+    from PushShoppingList.services import entitlement_service as entitlements
+
+    @app.errorhandler(entitlements.PlanError)
+    def plan_error(exc):
+        return jsonify(ok=False, success=False, error=str(exc), message=str(exc),
+                       code="plan_restriction"), exc.status
+
     @app.before_request
     def protect_workspace_routes():
         if request.method == "OPTIONS":
@@ -427,6 +435,7 @@ def create_app(config=None):
         g.authenticated_guest_session_id = str(
             session.get("guest_session_id") or ""
         ) if guest_active else ""
+        g.plan_account = user
         g.interface_preferences = (user or {}).get("interface_preferences")
         g.session_identity_validated = True
 
@@ -454,6 +463,8 @@ def create_app(config=None):
         if endpoint in ADMIN_ENDPOINTS and not is_admin_user(user):
             return admin_required_response()
 
+        if user:
+            entitlements.check_endpoint(endpoint)
         return None
 
     @app.context_processor
@@ -461,8 +472,17 @@ def create_app(config=None):
         viewer = current_public_user()
         guest = is_guest_session()
         workspace = master_data_navigation.navigation(viewer, guest)
+        plan_tester = bool(viewer and entitlements.current_policy(viewer["user_id"]))
+        if plan_tester:
+            # Initialize once before parallel dashboard and settings requests renew the cookie.
+            from PushShoppingList.services.user_management_service import csrf_token
+            csrf_token()
         return {
             "current_user": viewer,
+            "plan_tester": plan_tester,
+            "assessments_js_version": static_asset_version("js/ingredient-assessments.js"),
+            "plan_test_js_version": static_asset_version("js/plan-testing.js"),
+            "plan_test_css_version": static_asset_version("css/plan-testing.css"),
             "interface_preferences": preferences.bootstrap,
             "interface_languages": preferences.LANGUAGES,
             "interface_js_version": static_asset_version("js/interface-preferences.js"),

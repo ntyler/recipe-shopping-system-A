@@ -136,6 +136,8 @@ def submit(body, binding, uploads):
     if (body.get("consent") is not True or not isinstance(specs, list) or not 1 <= len(specs) <= MAX_PHOTOS
             or uploads is None):
         raise ValueError("Choose up to six photos of one product and confirm analysis.")
+    from . import entitlement_service as access
+    access.enforce(access.current_policy(), ai=True)
     files = iter(uploads)
     prepared = {}
     for spec in specs:

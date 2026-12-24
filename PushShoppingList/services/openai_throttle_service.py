@@ -266,6 +266,8 @@ def _record_rolling_capacity(client, action_name, estimated_tokens):
 
 @contextlib.contextmanager
 def throttle_openai_call(action_name="", model="", payload=None, estimated_tokens=None, kind=""):
+    from . import entitlement_service as access
+    access.enforce(access.current_policy(), ai=True)
     call_kind = limiter_kind_for_call(action_name=action_name, model=model, kind=kind)
     if not limiter_is_enabled(call_kind):
         yield

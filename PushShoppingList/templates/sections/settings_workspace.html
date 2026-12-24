@@ -79,8 +79,8 @@
                 </div>
                 <div class="membership-summary">
                     <div>
-                        <strong>{{ membership.label if membership else "No confirmed membership" }}</strong>
-                        {% if membership %}
+                        <strong>{% if plan_tester %}Actual membership · {% endif %}{{ membership.label if membership else ("None" if plan_tester else "No confirmed membership") }}</strong>
+                        {% if membership and not plan_tester %}
                             <p>Estimated remaining this month ·
                                 {{ shell.allowance_remaining(openai_usage, "monthly_recipe_import_count", membership.imports) }} of {{ membership.imports }} imports ·
                                 {% if "scans" in membership.planned %}
@@ -95,6 +95,14 @@
                     <a href="#subscriptionPlans" data-app-nav-link data-app-nav-action="settings-section"
                        data-app-nav-target="subscriptionPlans">Plans &amp; Membership {{ shell.svg_icon("chevron-right") }}</a>
                 </div>
+                {% if plan_tester %}
+                <section class="pt-summary">
+                    <strong data-pt-current></strong>
+                    <span data-pt-explanation></span>
+                    <div class="pt-meters" data-pt-meters></div>
+                    <strong>Actual activity this month</strong>
+                </section>
+                {% endif %}
                 <div class="settings-summary-grid">
                     <article>
                         <span>API workspace</span>
@@ -105,8 +113,13 @@
                         <strong data-openai-usage-metric="monthly_recipe_import_count_label">{{ "{:,}".format(openai_usage.monthly_recipe_import_count|default(0)) }}</strong>
                     </article>
                     <article>
+                        {% if plan_tester %}
+                        <span>AI Usage</span>
+                        <strong data-openai-usage-metric="monthly_total_tokens_label">{{ "{:,}".format(openai_usage.monthly_total_tokens|default(0)) }} tokens</strong>
+                        {% else %}
                         <span>Pantry Scans</span>
                         <strong data-openai-usage-metric="monthly_pantry_scan_count_label">{{ "{:,}".format(openai_usage.monthly_pantry_scan_count|default(0)) }}</strong>
+                        {% endif %}
                     </article>
                     <article>
                         <span>Estimated AI Cost</span>

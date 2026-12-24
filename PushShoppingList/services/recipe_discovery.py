@@ -124,8 +124,8 @@ def check_allowance():
     if not os.getenv("OPENAI_API_KEY"):
         raise DiscoveryError("AI is not configured. You can still search My Recipes.", 503)
     usage = openai_usage_dashboard_for_user({"user_id": active_user_id()})
-    if any(isinstance(usage.get(k), (int, float)) and usage[k] <= 0
-           for k in ("monthly_tokens_remaining", "monthly_budget_remaining")):
+    from .entitlement_service import ai_exhausted
+    if ai_exhausted(usage):
         raise DiscoveryError(LIMIT_MESSAGE, 429)
 
 
@@ -428,7 +428,9 @@ def job_view(job):
 
 def submit(data, enqueue):
     from . import job_queue_service as queue
+    from . import entitlement_service as access
     uid = active_user_id()
+    access.enforce(access.current_policy(uid), "suggestions")
     payload = request_payload(data)
     payload["model"] = model_value_for_env(MODEL)[0]
     with workspace_write_lock("recipe-discovery-" + uid):

@@ -556,7 +556,8 @@ def openai_usage_dashboard_for_user(user=None):
         default="OpenAI API Pay-As-You-Go",
     )
 
-    return {
+    from .entitlement_service import apply_policy
+    dashboard = {
         "plan_label": os.getenv("SHOPPING_APP_OPENAI_PLAN_LABEL", "Personal Workspace"),
         "billing_type_label": billing_type_label,
         "subscription_label": billing_type_label,
@@ -608,6 +609,7 @@ def openai_usage_dashboard_for_user(user=None):
             "Note: ChatGPT website/app subscription usage is separate and cannot be shown in this local dashboard."
         ),
     }
+    return apply_policy(dashboard, user_id)
 
 
 def openai_activity_counts(records):

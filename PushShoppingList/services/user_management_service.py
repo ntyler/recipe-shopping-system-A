@@ -6,6 +6,7 @@ from collections import Counter
 from flask import session
 
 from PushShoppingList.services import admin_support_service as support
+from PushShoppingList.services import entitlement_service as access
 from PushShoppingList.services import feedback_service as feedback
 from PushShoppingList.services import email_verification_service as verification
 from PushShoppingList.services import user_account_service as accounts
@@ -42,6 +43,9 @@ def activity(owner, target=None):
             continue
         if action == support.ADMIN_ACCESS_AUDIT_ACTION and owner:
             label = "Admin granted" if entry.get("admin_access_enabled") else "Admin revoked"
+        elif owner and action in (access.SWITCH, access.GRANT, access.REVOKE):
+            label = {access.SWITCH: "Testing plan changed", access.GRANT: "Plan testing granted",
+                     access.REVOKE: "Plan testing revoked"}[action]
         elif action == support.AUDIT_ACTION:
             label = "Account reviewed"
         elif action == verification.AUDIT_ACTION:
@@ -140,5 +144,15 @@ def directory(actor):
         if owner and info["admin_access_enabled"]:
             row["granted"] = user.get("admin_access_updated_at") or ""
             row["grantor"] = user.get("admin_access_updated_by_email") or ""
+        row["unlimited"] = bool(access.capability(user))
+        if me and row["unlimited"]:
+            policy = access.current_policy(uid)
+            if policy:
+                row["effective"] = access.plans()[policy["plan"]]
+        if owner and not me and not info["admin_access_locked"]:
+            if user.get("plan_testing_grant"):
+                row["testing_action"] = "revoke_testing"
+            elif support.active_admin(user):
+                row["testing_action"] = "grant_testing"
         rows.append(row)
     return {"users": rows, "owner": owner, "events": activity(owner)}

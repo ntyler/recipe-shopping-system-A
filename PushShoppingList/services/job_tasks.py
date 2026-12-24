@@ -67,7 +67,21 @@ def run_job_task(job_id):
         return fail_job(job_id, f"Unsupported job type: {job.get('job_type')}")
 
     try:
-        result = handler(job_id, job.get("input_payload") or {})
+        from . import entitlement_service as access
+        from .job_runtime_context import current_job_context
+        with job_context(**{**current_job_context(), "job_id": job_id}):
+            try:
+                policy = access.job_policy(job_id)
+                access.check_job(policy, job["job_type"], job.get("input_payload") or {}, job.get("total_items"))
+            except access.PlanError as exc:
+                if job["job_type"] == "food-question":
+                    from .food_question_jobs import discard
+                    discard(job_id)
+                elif job["job_type"] == "ingredient-assessment":
+                    from .ingredient_assessment_jobs import release
+                    release(job_id, str(exc))
+                return fail_job(job_id, str(exc))
+            result = handler(job_id, job.get("input_payload") or {})
         if job_cancelled(job_id):
             return cancel_job(job_id, "Cancelled")
         return result

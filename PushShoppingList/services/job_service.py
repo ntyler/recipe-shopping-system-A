@@ -69,6 +69,7 @@ class GuestJobWriteFencedError(RuntimeError):
 
 
 JOB_SCHEMA_ADDITIONAL_COLUMNS = {
+    "plan_snapshot": "TEXT",
     "queue_name": "TEXT NOT NULL DEFAULT ''",
     "attempts": "INTEGER NOT NULL DEFAULT 0",
     "model_used": "TEXT NOT NULL DEFAULT ''",
@@ -487,6 +488,7 @@ def row_to_job(row):
         return None
 
     job = dict(row)
+    job.pop("plan_snapshot", None)
     job["input_payload"] = json_loads(job.get("input_payload"), {})
     job["result_payload"] = json_loads(job.get("result_payload"), {})
     job["warning_messages"] = json_loads(job.get("warning_messages"), [])
@@ -1015,6 +1017,10 @@ def create_job(
     created_at = now_iso()
     expires_at = (utc_now() + timedelta(hours=job_retention_hours(bool(guest_session_id)))).isoformat() + "Z"
     job_id = str(job_id or "").strip() or new_job_id()
+    # Never accept a plan, grant or login ID from the job input or retry payload.
+    from . import entitlement_service as access
+    policy = access.current_policy(user_id) if user_id and not guest_session_id else None
+    access.check_job(policy, job_type, input_payload or {}, total_items)
 
     with _ordered_jobs_connection(guest_session_id=guest_session_id) as (
         connection,
@@ -1032,8 +1038,8 @@ def create_job(
                 progress_percent, total_items, completed_items, failed_items,
                 input_payload, result_payload, error_message, warning_messages,
                 created_at, started_at, updated_at, completed_at, expires_at,
-                rq_job_id, retry_of, queue_name
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                rq_job_id, retry_of, queue_name, plan_snapshot
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job_id,
@@ -1058,6 +1064,7 @@ def create_job(
                 None,
                 str(retry_of or "").strip() or None,
                 queue_name,
+                json_dumps(policy) if policy else None,
             ),
         )
 

@@ -176,13 +176,16 @@ function initRecipeDiscovery(dialog) {
     function updateForm() {
         updateScope();
         if (!combinedSearch) return;
+        const locked = button("focus").dataset.planLocked;
+        if (locked) mode = "local";
         for (const source of ["local", "focus", "both"]) {
             button(source).setAttribute("aria-pressed", String(mode === source));
         }
         fields.exclude_saved.disabled = mode === "local";
         button("submit").textContent = mode === "focus" ? "✦ Discover recipes" : "Search my recipes";
         promptBox.hidden = button("copy").hidden = true;
-        get("[data-notice]").textContent = mode === "focus" ? disclosure(searchData()) :
+        get("[data-notice]").textContent = locked ? "Search saved recipes here. AI discovery requires Plus or Pro." :
+            mode === "focus" ? disclosure(searchData()) :
             mode === "both" ? "Search saved recipes first. You can request AI ideas separately. Excluding saved recipes applies only to AI ideas." :
                 "Search your collection by name, cuisine or ingredient. No AI usage.";
         for (const name of ["soon_only", "missing_only"]) {

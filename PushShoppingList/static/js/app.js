@@ -1965,6 +1965,7 @@ async function refreshMealPlannerWorkspace({ date = "" } = {}) {
         const expanded = new Set([...page.querySelectorAll("[data-meal-family-details][open]")].map(item => item.dataset.mealFamilyDetails));
         // Keep this root node: the integrated preview retains its hidden/inert state.
         page.innerHTML = next.innerHTML;
+        page.dispatchEvent(new Event("meal-planner-updated", {bubbles:true}));
         const preview = document.querySelector("[data-home-section=meals]");
         if (preview) {
             const updated = refreshed.querySelector("[data-home-section=meals]");
@@ -8635,6 +8636,9 @@ function applyOpenAiUsageDashboard(dashboard) {
             element.textContent = formatOpenAiUsageNumber(Math.max(0, Number(element.dataset.limit) - count));
         }
     });
+    if (dashboard.plan_testing) {
+        document.dispatchEvent(new CustomEvent("plan:usage", {detail: dashboard.plan_testing}));
+    }
     setOpenAiUsageBudgetState(dashboard);
     setOpenAiUsagePricingNote(dashboard);
     setOpenAiUsageEmptyState(dashboard);

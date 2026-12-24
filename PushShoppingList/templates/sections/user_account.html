@@ -596,7 +596,9 @@
                 <article class="user-usage-dashboard-card user-usage-dashboard-card-wide">
                     <span>API Usage This Month</span>
                     <strong data-openai-usage-metric="monthly_total_tokens_label">{{ "{:,}".format(openai_usage.monthly_total_tokens|default(0)) }} tokens</strong>
-                    {% if openai_usage.budget_percent is defined and openai_usage.budget_percent is not none %}
+                    {% if plan_tester %}
+                        <small>Recorded tokens across all testing plans</small>
+                    {% elif openai_usage.budget_percent is defined and openai_usage.budget_percent is not none %}
                         <div class="user-usage-meter" aria-label="Monthly API budget used">
                             <span data-openai-usage-budget-meter style="width: {{ openai_usage.budget_percent }}%"></span>
                         </div>
@@ -606,7 +608,7 @@
                     {% endif %}
                 </article>
                 <article class="user-usage-dashboard-card">
-                    <span>Budget Remaining</span>
+                    <span>{{ "Plan budget remaining" if plan_tester else "Budget Remaining" }}</span>
                     <strong data-openai-usage-metric="monthly_budget_remaining_label">{{ openai_usage.monthly_budget_remaining_label or "No budget set" }}</strong>
                 </article>
                 <article class="user-usage-dashboard-card">
@@ -670,6 +672,7 @@
                     <strong data-openai-usage-metric="monthly_generated_image_count_label">{{ "{:,}".format(openai_usage.monthly_generated_image_count|default(0)) }}</strong>
                 </article>
             </div>
+            {% if not plan_tester %}
             <section class="user-usage-budget-panel" aria-label="Monthly spend controls">
                 <div class="user-usage-budget-header">
                     <h4>Monthly Spend Controls</h4>
@@ -702,6 +705,7 @@
                     <p>No monthly API budget configured.</p>
                 {% endif %}
             </section>
+            {% endif %}
             <div class="user-usage-dashboard-note user-usage-empty-state" data-openai-usage-empty-state>
                 {% if openai_usage.has_usage %}
                     {{ openai_usage.tracking_note }}

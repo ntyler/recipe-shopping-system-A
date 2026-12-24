@@ -220,7 +220,8 @@ def report(items, rules):
         return None
     terms = terms_for(rules) if data.get("custom") else []
     names = list(dict.fromkeys(candidates(items)))
-    return dict(enabled=data["enabled"], custom=data["custom"], limit=AUTO_LIMIT,
+    from .entitlement_service import has_unlimited_access
+    return dict(enabled=data["enabled"], custom=data["custom"], limit=None if has_unlimited_access() else AUTO_LIMIT,
                 active=bool(rules.get("avoid") or rules.get("review")),
                 ingredients=[describe(n, data, terms) for n in names])
 

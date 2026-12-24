@@ -451,6 +451,36 @@ def open_admin_support_record(admin_user, target_user_id, reason):
     }
 
 
+def update_plan_testing(actor, uid, enabled, reason):
+    from . import entitlement_service as access
+    with accounts._users_registry_write_lock():
+        payload = load_users()
+        owner = accounts.find_user_by_id_in_payload(payload, actor["user_id"])
+        target = accounts.find_user_by_id_in_payload(payload, uid)
+        if not active_admin(owner) or not can_manage_admin_access(owner):
+            return {"ok": False, "errors": ["Only the main admin can manage plan testing."]}
+        if (not registered_account(target) or is_owner_admin_user(target)
+                or (enabled and not active_admin(target)) or bool(target.get("plan_testing_grant")) == enabled):
+            return {"ok": False, "errors": ["Refresh and select an eligible administrator."]}
+        previous = target.copy()
+        if enabled:
+            target["plan_testing_grant"] = uuid.uuid4().hex
+        else:
+            target.pop("plan_testing_grant", None)
+        save_users(payload)
+        try:
+            record_support_access(owner, target, reason, action=access.GRANT if enabled else access.REVOKE)
+        except Exception:
+            latest = load_users()
+            stored = accounts.find_user_by_id_in_payload(latest, uid)
+            if stored == target:
+                stored.clear()
+                stored.update(previous)
+                save_users(latest)
+            raise
+        return {"ok": True, "message": "Plan testing granted." if enabled else "Plan testing revoked."}
+
+
 def update_account_admin_access(admin_user, target_user_id, enabled, reason=""):
     if not active_admin(admin_user) or not can_manage_admin_access(admin_user):
         return {
@@ -504,6 +534,8 @@ def _change_grant(admin_user, target_user_id, enabled, reason):
         return {"ok": False, "errors": ["No change to granted access. Refresh and check the account."]}
 
     previous = target_user.copy()
+    if not enabled:
+        target_user.pop("plan_testing_grant", None)
     target_user["admin_access_enabled"] = bool(enabled)
     target_user["admin_access_updated_at"] = now_iso()
     target_user["admin_access_updated_by"] = str((admin_user or {}).get("user_id") or "")

@@ -80,7 +80,8 @@ window.ingredientAssessments = (() => {
             'AI Pantry sends ingredient and product names and processing terms to OpenAI. ' +
             (custom ? 'It also sends custom food matching terms. ' : 'Profile names, rule labels and notes stay local. ') +
             'Use food names only. Results are stored for reuse and may need verification. ' +
-            'Uses your AI allowance for up to ' + limit + ' new automatic checks per day. ' +
+            (limit === null ? 'Automatic checks have no daily plan limit and may incur API costs. ' :
+                'Uses your AI allowance for up to ' + limit + ' new automatic checks per day. ') +
             'You can turn this off here.');
     }
     function mount(container, report, {auto=false, signal, reload, expanded=false}={}) {
@@ -113,7 +114,8 @@ window.ingredientAssessments = (() => {
             if (!data.jobs.length) {
                 if (manual) refresh();
                 else if (data.assessment.ingredients.some(row => row.state === 'missing'))
-                    message.textContent = 'Some ingredients still need assessment. Check the daily limit or retry manually.';
+                    message.textContent = report.limit === null ? 'Some ingredients still need assessment. Retry manually.' :
+                        'Some ingredients still need assessment. Check the daily limit or retry manually.';
                 return;
             }
             await track(data.jobs, message);

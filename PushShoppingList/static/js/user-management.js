@@ -72,6 +72,10 @@
             badge.dataset.role = role;
             box.append(badge);
         }
+        if (user.unlimited) {
+            box.append(element("small", "Admin Unlimited"));
+        }
+        if (user.effective && user.effective !== "Admin Unlimited") box.append(element("small", "Testing " + user.effective));
         if (data.owner && view === "admins" && user.sources.includes("Granted Admin")) {
             const info = [date(user.granted, ""), user.grantor].filter(Boolean).join(" · ");
             box.append(element("small", info || "Grant details unavailable"));
@@ -152,6 +156,8 @@
         const workspace = account.workspace;
         body.append(activity, facts([
             ["Membership", membership?.label || (membership === null ? "No confirmed plan" : "Unavailable")],
+            ["Plan testing", user.unlimited ? "Admin Unlimited" : "Disabled"],
+            ...(user.effective ? [["Effective plan on this device", user.effective]] : []),
             ["Workspace", workspace.workspace_exists ? "Found" : "Not found"],
             ["Recipe files", workspace.saved_recipe_files], ["Uploaded files", workspace.uploaded_files],
         ]));
@@ -174,7 +180,7 @@
         drawer.scrollTop = 0;
         if (sections[destination]) jump(sections[destination]);
     }
-    const titles = {review:"View details", grant:"Grant admin access", revoke:"Revoke admin access", resend:"Resend verification email"};
+    const titles = {grant_testing:"Grant plan testing", revoke_testing:"Revoke plan testing", review:"View details", grant:"Grant admin access", revoke:"Revoke admin access", resend:"Resend verification email"};
     function promptFor(user, kind, section = "") {
         destination = section;
         if (actions.matches(":popover-open")) actions.hidePopover();
@@ -187,7 +193,11 @@
         }[section] || titles[kind];
         find("[data-person]").replaceChildren(person(user), roles(user));
         const warning = find("[data-warning]");
-        if (kind === "resend") {
+        if (kind === "grant_testing" || kind === "revoke_testing") {
+            warning.textContent = kind === "grant_testing"
+                ? "This admin will have unlimited AI usage and can test customer plans. Provider charges still apply."
+                : "This removes unlimited usage and plan testing. The account keeps administrator access.";
+        } else if (kind === "resend") {
             warning.textContent = "Send a new verification link to this account? Your reason will be recorded. Only the recipient can verify the address.";
         } else if (kind === "review") {
             warning.textContent = "This review and your reason will be recorded and visible to the account holder. An email notice is sent when configured.";
@@ -217,6 +227,8 @@
             button("Submitted tickets (" + user.submitted + ")", () => tickets(user,"submitted")),
             button("Open assignments (" + user.assigned + ")", () => tickets(user,"assigned"))
         );
+        if (user.testing_action) actions.append(button(titles[user.testing_action],
+            () => promptFor(user, user.testing_action), user.testing_action === "revoke_testing" ? "um-danger" : ""));
         if (user.action) actions.append(button(titles[user.action], () => promptFor(user,user.action),
             user.action === "revoke" ? "um-danger" : ""));
         actions.showPopover({source:anchor});

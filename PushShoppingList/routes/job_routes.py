@@ -733,6 +733,8 @@ def start_doc_photo_import_job_route():
     if not uploaded_file or not uploaded_file.filename:
         return jsonify({"ok": False, "error": "No file was selected."}), 400
 
+    from PushShoppingList.services import entitlement_service as access
+    access.check_job(access.current_policy(), "doc-photo-import", {"import_mode": import_mode}, 1)
     source_path = save_job_upload(uploaded_file)
     payload = {
         **payload,

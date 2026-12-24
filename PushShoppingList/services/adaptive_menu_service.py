@@ -84,8 +84,8 @@ def _check_allowance(user_id):
     if not user_id:
         raise ExtractionError("Sign in to use adaptive imports.")
     dashboard = usage.openai_usage_dashboard_for_user({"user_id": user_id})
-    if any(dashboard.get(key) is not None and dashboard[key] <= 0
-           for key in ("monthly_tokens_remaining", "monthly_budget_remaining")):
+    from .entitlement_service import ai_exhausted
+    if ai_exhausted(dashboard):
         raise ExtractionError("Your AI allowance is exhausted. Check Usage & Billing.")
 
 

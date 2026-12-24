@@ -690,6 +690,24 @@ def interface_preferences():
     return response, status
 
 
+@account_bp.route("/account/plan-testing", methods=["GET", "POST"])
+def plan_testing():
+    from PushShoppingList.services import entitlement_service as access
+    from PushShoppingList.services.openai_usage_service import openai_usage_dashboard_for_user
+
+    actor = current_public_user()
+    if not actor or not access.current_policy(actor["user_id"]):
+        return management_response(403, error="Plan testing access is required.")
+    if request.method == "POST":
+        if not same_origin() or not management.valid_token(request.headers.get("X-CSRF-Token")):
+            return management_response(403, error="Refresh before switching plans.")
+        access.change_plan(request.get_json(silent=True))
+    dashboard = openai_usage_dashboard_for_user(actor)
+    return management_response(csrf=management.csrf_token(), dashboard=dashboard,
+                               defaults=access.simulated_limits(), plans=access.plans(),
+                               membership=(actor.get("membership") or {}).get("label"))
+
+
 @account_bp.route("/account/user-management", methods=["GET", "POST"])
 def user_management():
     actor = current_public_user()
@@ -707,16 +725,21 @@ def user_management():
     if not management.valid_token(request.headers.get("X-CSRF-Token")):
         return management_response(403, error="Refresh User Management before trying again.")
     body = request.get_json(silent=True)
-    if not isinstance(body, dict) or body.get("action") not in ("review", "grant", "revoke", "resend"):
+    if not isinstance(body, dict) or body.get("action") not in ("review", "grant", "revoke", "resend", "grant_testing", "revoke_testing"):
         return management_response(400, error="Choose a valid account action.")
     action = body["action"]
-    if action in ("grant", "revoke") and not can_manage_admin_access(actor):
+    if action in ("grant", "revoke", "grant_testing", "revoke_testing") and not can_manage_admin_access(actor):
         return management_response(403, error="Only the main admin can change admin access.")
     uid, reason = body.get("id"), body.get("reason")
     if not isinstance(uid, str) or not isinstance(reason, str) or not reason.strip() or len(reason) > 300:
         return management_response(400, error="Choose an account and enter a reason of up to 300 characters.")
     if action == "review":
         result = open_admin_support_record(actor, uid, reason)
+    elif action in ("grant_testing", "revoke_testing"):
+        from PushShoppingList.services.admin_support_service import update_plan_testing
+        if not same_origin():
+            return management_response(403, error="Reload User Management.")
+        result = update_plan_testing(actor, uid, action == "grant_testing", reason)
     elif action == "resend":
         result = verification.request_email(uid, actor=actor, reason=reason)
     else:

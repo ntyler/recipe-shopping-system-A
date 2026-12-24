@@ -482,7 +482,7 @@
                                             <button type="button" data-meal-action-preview="meal" onclick="return runMealPlannerCardAction(this, 'meal')">{{ 'Edit this meal' if meal.batch_id else 'Edit meal' }}</button>
                                             {% if meal.batch_id %}<button type="button" data-meal-action-preview="batch" onclick="return runMealPlannerCardAction(this, 'batch')">Edit entire prep plan</button>{% endif %}
                                             {% if meal.plan_id %}<button type="button" data-meal-action-preview="plan" onclick="return runMealPlannerCardAction(this, 'plan')">Edit entire meal plan</button>{% endif %}
-                                            {% if meal.batch_id %}<button type="button" data-meal-action-preview="shop" onclick="return runMealPlannerCardAction(this, 'shop')">Shop this prep batch</button>{% endif %}
+                                            {% if meal.batch_id %}<button type="button" data-meal-action-preview="shop" data-plan-feature="grocery" onclick="return runMealPlannerCardAction(this, 'shop')">Shop this prep batch</button>{% endif %}
                                             <button type="button" class="is-danger" data-meal-action-preview="remove" onclick="return runMealPlannerCardAction(this, 'remove')">Remove this meal</button>
                                             {% if meal.batch_id %}<button type="button" class="is-danger" data-meal-action-preview="remove-batch" onclick="return runMealPlannerCardAction(this, 'remove-batch')">Remove entire prep batch</button>{% endif %}
                                         </div>
@@ -541,7 +541,7 @@
             <article class="app-page-rail-card">
                 <h3>Plan Actions</h3>
                 <ul class="app-page-link-list">
-                    <li><button type="button" class="meal-shopping-plan-action" onclick="return openMealPlanShopping()">Shop this plan</button></li>
+                    <li><button type="button" class="meal-shopping-plan-action" data-plan-feature="grocery" onclick="return openMealPlanShopping()">Shop this plan</button></li>
                     <li><a href="#recipesPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="recipesPage" data-app-nav-target="recipesPage">Browse Recipes</a></li>
                     <li><a href="#shoppingListsPage" data-app-nav-link data-app-nav-action="app-page" data-app-page-target="shoppingListsPage" data-app-nav-target="shoppingListsPage">Open Shopping List</a></li>
                 </ul>
@@ -956,7 +956,7 @@
 
 {% set can_import_menus = current_user and current_user.is_admin %}
 {% macro import_link(target, icon, title, description, ai=false, restricted=false) %}
-    <a class="im-method" href="#{{ target }}" data-app-nav-link data-app-nav-action="app-page"
+    <a class="im-method" {% if target in ("menuUrlPage","menuDocumentPage") %}data-plan-feature="menus"{% endif %} href="#{{ target }}" data-app-nav-link data-app-nav-action="app-page"
        data-app-page-target="{{ target }}" data-app-nav-target="{{ target }}">
         <span class="im-icon">{{ shell.svg_icon(icon) }}</span>
         <span class="im-label">

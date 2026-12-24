@@ -107,6 +107,16 @@
         </form>
     </div>
     <div class="app-toolbar-actions" aria-label="Quick actions">
+        {% if plan_tester %}
+        <button type="button" class="pt-badge" popovertarget="ptQuick" aria-label="Administrator testing mode"
+                data-pt-badge hidden>{{ shell.svg_icon("shield-check") }}<span></span></button>
+        <div id="ptQuick" popover class="pt-quick">
+            <strong data-pt-current></strong>
+            <a href="{{ home_href }}#subscriptionPlans">Switch testing plan</a>
+            <button type="button" data-pt-restore>Restore Admin Unlimited</button>
+            <span role="status" data-pt-message></span>
+        </div>
+        {% endif %}
         {% if search_viewer_user_id and not is_guest_demo|default(false) %}
         {% import "includes/nutrition_macros.html" as profile_icons %}
         <template id="ppEditIcon">{{ profile_icons.icon("edit") }}</template>

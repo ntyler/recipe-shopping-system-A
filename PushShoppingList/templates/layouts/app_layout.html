@@ -35,6 +35,10 @@
     <script defer src="{{ url_for('static', filename='js/notifications.js', v=notification_js_version) }}"></script>
     {% endif %}
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/ai-pantry-logo.svg') }}">
+    {% if plan_tester %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/plan-testing.css', v=plan_test_css_version) }}">
+    <script defer src="{{ url_for('static', filename='js/plan-testing.js', v=plan_test_js_version) }}"></script>
+    {% endif %}
 </head>
 <body class="app-shell-body{% if app_body_class|default("") %} {{ app_body_class }}{% endif %}"
       data-app-shell-mode="{{ app_shell_mode|default('route') }}"
@@ -94,7 +98,7 @@
         data-signed-in="{{ 'true' if current_user and not is_guest_demo|default(false) else 'false' }}"
         data-viewer-user-id="{{ current_user.user_id if current_user else '' }}"></script>
 <script src="{{ url_for('static', filename='js/editor-utils.js', v=editor_utils_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/ingredient-assessments.js', v=app_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/ingredient-assessments.js', v=assessments_js_version|default(app_js_version)) }}"></script>
 <script src="{{ url_for('static', filename='js/food-label-scanner.js', v=app_js_version) }}"></script>
 <script src="{{ url_for('static', filename='js/food-questions.js', v=food_questions_js_version|default(app_js_version)) }}"></script>
 <script src="{{ url_for('static', filename='js/app.js', v=app_js_version) }}"></script>

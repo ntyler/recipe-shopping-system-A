@@ -14,9 +14,12 @@
         </div>
         {{ usage_link("Usage & Billing") }}
     </div>
+    {% if plan_tester %}
+    {% include "sections/plan_testing.html" %}
+    {% endif %}
     <div class="plan-preview-note">
         {{ shell.svg_icon("billing") }}
-        <span><strong>Plan preview.</strong> No change to your access or billing.
+        <span><strong>Plan preview.</strong> Comparing plans below leaves access and billing unchanged.
             Proposed allowances reset on the first of each month (UTC).</span>
     </div>
     {% if catalog.show_frequency %}

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from PushShoppingList.services import admin_support_service, user_management_service
+from PushShoppingList.services.entitlement_service import PlanError
 from flask import Blueprint
 from flask import abort
 from flask import current_app
@@ -1499,6 +1500,8 @@ def food_questions_route():
         response = jsonify(ok=True, **food_questions.handle(body, uploads))
         response.cache_control.no_store = True
         return response
+    except PlanError:
+        raise
     except ValueError as exc:
         return jsonify(error=str(exc)[:180]), 400
     except (TypeError, KeyError, AttributeError, RecursionError):
@@ -1550,6 +1553,8 @@ def food_assessments():
         response = jsonify(ok=True, assessment=report, jobs=jobs, pending=knowledge.pending_jobs())
         response.cache_control.no_store = True
         return response
+    except PlanError:
+        raise
     except (ValueError, TypeError):
         return jsonify(error="Check the assessment details, source and consent settings."), 400
     except Exception as exc:
@@ -1880,13 +1885,16 @@ def upload_recipe_media_route():
 
     cookbook = selected_import_cookbook_from_form(request.form)
     log_selected_import_cookbook("media-menu-upload" if menu_extract else "media-upload", cookbook)
+    from PushShoppingList.services import entitlement_service as access
+    import_mode = "menu_extract" if menu_extract else "recipe"
+    access.check_job(access.current_policy(), "doc-photo-import", {"import_mode": import_mode}, 1)
     source_path = save_legacy_job_upload(uploaded_file)
     payload = {
         "source_path": str(source_path),
         "filename": uploaded_file.filename,
         "content_type": uploaded_file.content_type or "",
-        "import_mode": "menu_extract" if menu_extract else "recipe",
-        "extraction_mode": "menu_extract" if menu_extract else "recipe",
+        "import_mode": import_mode,
+        "extraction_mode": import_mode,
         "upload_mode": normalized_upload_mode,
         "manual_description": manual_description,
         "cookbook_id": cookbook.get("id", "") if isinstance(cookbook, dict) else "",
@@ -2101,6 +2109,13 @@ def commit_menu_import_result(
 ):
     result = result if isinstance(result, dict) else {}
     recipes = result.get("recipes") if isinstance(result.get("recipes"), list) else []
+    # A single menu URL or photo may expand into many imports. Check the full set before saving any.
+    from PushShoppingList.services import entitlement_service as access
+    policy = access.current_policy()
+    if policy:
+        count = sum(1 for item in recipes if isinstance(item, dict) and item.get("ok") and item.get("source_url")
+                    and (item.get("ingredients") or menu_import_result_is_stub(item)))
+        access.enforce(policy, "menus", imports=count)
     existing_keys = {
         normalize_recipe_url_key(url)
         for url in load_recipe_urls()

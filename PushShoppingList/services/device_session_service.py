@@ -76,6 +76,8 @@ def revoke_current_login():
     login_id = session.get("_login_id")
     if not login_id:
         return
+    from .entitlement_service import end_session
+    end_session()
     path = _revocations_path(current_app)
     path.parent.mkdir(parents=True, exist_ok=True)
     now = time.time()

@@ -167,6 +167,8 @@ def schedule(names, rules, *, force=False, manual=False):
     if not manual and not (rules.get("avoid") or rules.get("review")):
         return []
     terms = knowledge.terms_for(rules) if data["custom"] else []
+    from . import entitlement_service as access
+    policy = access.current_policy(owner)
     wanted, existing = [], set()
     for name in dict.fromkeys(names):
         state, info = knowledge.status(name, data, terms)
@@ -176,6 +178,7 @@ def schedule(names, rules, *, force=False, manual=False):
             wanted.append(name)
     if not wanted:
         return sorted(existing)
+    access.enforce(policy, ai=True)
     now = int(time.time())
     job_id = jobs.new_job_id()
     with knowledge.write() as db:
@@ -190,6 +193,8 @@ def schedule(names, rules, *, force=False, manual=False):
             return sorted(set(active.values()))
         remaining = 600 if manual else max(0, knowledge.AUTO_LIMIT - db.execute(
             "SELECT count(*) FROM automatic_usage WHERE started>?", (now - 86400,)).fetchone()[0])
+        if policy and policy["plan"] == access.UNLIMITED:
+            remaining = len(wanted)
         queued = []
         for name in wanted:
             if name in active or len(queued) >= remaining:

@@ -1,0 +1,45 @@
+<form class="pt-panel" id="planTester">
+    <div class="pt-title">
+        <h4>Administrator Testing Mode</h4>
+        <strong data-pt-current>Loading access…</strong>
+    </div>
+    <p>Actual membership · {{ membership.label if membership else "None" }}</p>
+    <div class="pt-meters" data-pt-meters></div>
+    <span data-pt-explanation></span>
+    <fieldset disabled>
+        <div class="pt-controls">
+            <label>Test application as<select name="plan"></select></label>
+            <button type="submit" class="plan-action pt-apply">Apply testing plan</button>
+            <button type="button" class="plan-action" data-pt-restore>Restore Admin Unlimited</button>
+        </div>
+        <details>
+            <summary>Simulate usage &amp; limits</summary>
+            <p data-pt-hint>Select a customer plan above to simulate usage.</p>
+            <div data-pt-simulator hidden>
+                <div class="pt-controls">
+                    <label>Simulated usage
+                        <select name="mode">
+                            <option value="normal">Normal usage</option>
+                            {% for n in (50, 80, 90, 100) %}<option value="{{ n }}">{{ n }}% used</option>{% endfor %}
+                            <option value="110">Allowance exceeded (110%)</option>
+                            <option value="custom">Custom usage</option>
+                        </select>
+                    </label>
+                    <button type="button" class="plan-action" data-pt-reset>Reset simulated usage</button>
+                </div>
+                <div class="pt-fields" data-pt-limits hidden>
+                    <label>Test token limit<input type="number" name="tokensLimit" min="1" required></label>
+                    <label>Test budget (USD)<input type="number" name="budgetLimit" min="0.01" step="0.01" required></label>
+                </div>
+                <div class="pt-fields" data-pt-used hidden>
+                    {% for key,label in [('tokens','Tokens used'), ('budget','Spent (USD)'), ('imports','Imports used'), ('scans','Pantry scans used')] %}
+                    <label>{{ label }}<input type="number" name="{{ key }}" min="0" step="{{ '0.01' if key == 'budget' else '1' }}" value="0" required></label>
+                    {% endfor %}
+                </div>
+                <p>Simulations set fixed usage for this session. Applying a simulation makes no AI calls. Real requests still incur costs.</p>
+            </div>
+        </details>
+    </fieldset>
+    <p>Switching affects this login only. Your administrator permissions and membership stay the same.</p>
+    <span role="status" data-pt-message></span>
+</form>

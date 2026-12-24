@@ -123,10 +123,8 @@ def generate_candidate(data, usage):
         recipe = {**recipe, **{key: draft[key] for key in ("display_name", "servings", "description", "ingredients", "equipment")
                                 if key in draft and isinstance(draft[key], (str, list))}}
     provider = editor.title_image_provider_from_payload(data)
-    allowance_exhausted = any(
-        isinstance(usage.get(key), (int, float)) and usage[key] <= 0
-        for key in ("monthly_tokens_remaining", "monthly_budget_remaining")
-    )
+    from .entitlement_service import ai_exhausted
+    allowance_exhausted = ai_exhausted(usage)
     if allowance_exhausted and provider != editor.TITLE_IMAGE_PROVIDER_COMFYUI:
         raise RecipePreviewError("Your AI allowance is exhausted. Check Usage & Billing before retrying.", 429)
     try:

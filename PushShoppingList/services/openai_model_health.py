@@ -251,7 +251,7 @@ def provider_error(error):
     status = getattr(error, "status_code", None)
     code = getattr(error, "code", "")
     if code in ("insufficient_quota", "billing_hard_limit_reached"):
-        return "AI allowance exhausted. Check Usage & Billing.", 429
+        return "Provider quota exhausted. Check the API project billing and limits.", 429
     if status == 401:
         return "Provider authentication failed. Ask an administrator to check the API key.", 503
     if status == 403:
