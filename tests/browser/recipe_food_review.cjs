@@ -513,7 +513,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             if (!await group.locator('details[open]').count()) await group.locator('summary').click();
             await conflict.locator('.food-review-icon').waitFor();
             assert.equal(await rows.count(),4);
-            assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Cooking liquid');
+            assert.equal(await group.locator('summary .recipe-preview-selection:visible').innerText(),'Water');
             assert.equal(await group.locator('[data-preview-choice-check]').count(),0);
             assert(await conflict.evaluate(row => getComputedStyle(row).borderInlineStartColor ===
                 getComputedStyle(row.querySelector('.food-review-icon')).color));
@@ -733,6 +733,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await page.setViewportSize({width:1920,height:1080});
             await group.getByRole('radio',{name:/Fish broth/i}).check();
             await status('conflict',1,false);
+            assert.equal(await group.locator('summary .recipe-preview-selection:visible').innerText(),'Fish broth');
             assert.equal(await bar.locator('[data-kind=alternative]').count(),0);
             assert.deepEqual(await bar.locator('.food-review-counts b').allTextContents(),['1','0','0','0']);
             await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
@@ -1017,6 +1018,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             const warning = page.locator('[data-food-status=review] .food-review-icon');
             const choices = page.locator('dialog.quick-choices[open]');
             const group = page.locator('.recipe-preview-choice-group');
+            const groupName = () => group.locator('[role=radiogroup]').getAttribute('aria-label');
             const head = page.locator('.recipe-preview-heading');
             const open = async () => {
                 await warning.click();
@@ -1044,22 +1046,23 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 return;
             }
             if (scenario === 'legacy') {
-                const title = group.locator('.recipe-preview-choice-title');
                 const label = choices.locator('[data-choice-label]');
                 const restore = button(choices,'Restore original wording');
                 if (!await group.locator('details[open]').count()) await group.locator('summary').click();
-                assert.equal(await title.innerText(),'Cooking liquid');
+                assert.equal(await groupName(),'Choose one option for Cooking liquid');
+                assert.equal(await group.locator('summary .recipe-preview-selection:visible').innerText(),'water');
                 await button(group,'Edit ingredient').click();
                 assert.equal(await label.inputValue(),'Cooking liquid');
                 await restore.click();
                 assert.equal(await label.inputValue(),'2 cups fish broth or water');
                 await button(choices,'Done').click();
                 await choices.waitFor({state:'hidden'});
-                assert.equal(await title.innerText(),'Cooking liquid');
+                assert.equal(await group.locator('summary .recipe-preview-selection:visible').innerText(),'water');
                 await button(group,'Edit ingredient').click();
                 await label.fill('Soup base for 2');
                 await button(choices,'Done').click();
-                await title.filter({hasText:'Soup base for 2'}).waitFor();
+                await group.getByRole('radiogroup',{name:'Choose one option for Soup base for 2'}).waitFor();
+                assert.equal(await group.locator('summary .recipe-preview-selection:visible').innerText(),'water');
             } else {
                 await open();
                 await shot('choices');
@@ -1139,7 +1142,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await expanded.waitFor();
                 assert.equal(await button(bar,'Flagged only').getAttribute('aria-pressed'),'true');
                 await button(bar,'Flagged only').click();
-                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Cooking liquid');
+                assert.equal(await group.locator('summary .recipe-preview-selection:visible').innerText(),'water');
                 await shot('expanded-desktop');
                 await expanded.locator('summary').press('Enter');
                 assert.equal(await expanded.count(),0);
@@ -1148,7 +1151,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await label.fill('Soup base for 2');
                 await shot('custom-heading');
                 await button(choices,'Cancel').click();
-                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Cooking liquid');
+                assert.equal(await groupName(),'Choose one option for 2 cups fish broth or water');
             }
             await button(head,'Save Changes').click();
             await button(page,'Save Without PDF').click();
@@ -1157,16 +1160,16 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await page.locator('.rl-card [data-review]').click();
             await bar.getByText('Food Review (1)').waitFor();
             if (scenario === 'legacy') {
-                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Soup base for 2');
+                assert.equal(await groupName(),'Choose one option for Soup base for 2');
                 await button(group,'Edit ingredient').click();
                 assert.equal(await choices.locator('[data-choice-label]').inputValue(),'Soup base for 2');
                 await button(choices,'Restore original wording').click();
                 assert.equal(await choices.locator('[data-choice-label]').inputValue(),'2 cups fish broth or water');
                 await button(choices,'Cancel').click();
-                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Soup base for 2');
+                assert.equal(await groupName(),'Choose one option for Soup base for 2');
             } else if (scenario === 'split') {
                 await group.waitFor();
-                assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Cooking liquid');
+                assert.equal(await groupName(),'Choose one option for 2 cups fish broth or water');
                 assert(await group.locator('.recipe-swap').isVisible());
                 assert.equal(await group.locator('details[open]').count(),0);
                 await button(head,'Back to Editor').click();

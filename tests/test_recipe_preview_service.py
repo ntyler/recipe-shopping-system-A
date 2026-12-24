@@ -383,7 +383,10 @@ def test_preview_keeps_corn_wording_separate_from_selected_components(recipe, se
         "Alternatively, use 2 cups corn (frozen)" if selected == "bundle"
         else " or 2 cups corn (fresh) + cumin + 2 cups onion (chopped)"
     )
-    assert editor.select_one(".recipe-preview-choice-title").text == "Ingredient choices"
+    assert editor.select_one("summary .recipe-preview-selection").text == (
+        "corn + 2 more" if selected == "bundle" else "corn"
+    )
+    assert not editor.select_one("summary .recipe-preview-choice-title")
     assert not card.select_one(".recipe-preview-choice-title, .recipe-preview-option-selected, input[type=radio]")
     swap, = card.select("button[data-preview-swap]")
     assert swap["value"] != selected
@@ -440,9 +443,9 @@ def test_automatic_choice_title_in_shared_print_and_preview_renderer(recipe, tex
     assert len(single.select(".recipe-swap-label")) == len(options) - 1
     assert single.select_one(".recipe-print-substitutes").text.startswith(" or ")
     assert not single.select_one(".recipe-preview-choice-title")
-    assert editor.select_one(".recipe-preview-choice-title").text == (
-        "Cooking liquid" if "broth" in text else "Ingredient choices"
-    )
+    assert editor.select_one("summary .recipe-preview-selection").text == editor.select_one(
+        '[data-selected="true"] .recipe-choice-label'
+    ).text
     assert not card.select_one(".recipe-preview-choice-count")
     assert view["ingredient_groups"][1]["source_text"] == text
     assert view["ingredients"][1]["ingredient"] == options[1]["ingredient"]
@@ -457,7 +460,9 @@ def test_custom_and_legacy_choice_names_are_literal_and_independent_of_selection
     view = preview.build_recipe_preview({"url": URL, "options": {"scale": 2},
                                          "ingredient_option_selections": {"butter-choice": "simple"}})["recipe"]
     card = shared_preview_card(view)
-    assert shared_preview_card(view, editing=True).select_one(".recipe-preview-choice-title").text == "Cooking liquid for 2"
+    editor = shared_preview_card(view, editing=True)
+    assert editor.select_one(".recipe-preview-choice-options")["aria-label"].endswith("Cooking liquid for 2")
+    assert editor.select_one("summary .recipe-preview-selection").text == "butter"
     assert not card.select_one(".recipe-preview-choice-title")
     assert card.select_one(".recipe-preview-single summary")["aria-label"] == "Swap butter"
     assert card.select_one(".recipe-print-substitutes").text == " or 1/2 cup unsalted butter (melted) + egg (whisked)"

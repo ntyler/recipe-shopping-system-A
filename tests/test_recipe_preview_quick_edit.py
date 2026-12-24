@@ -2941,7 +2941,10 @@ def test_quick_combined_view_keeps_mobile_draft_and_edits_selected_bundle(monkey
         await click('Cancel', dialog);
         assert.equal(await snapshot(), edited);
 
-        const cumin = ingredients.locator('[data-quick-kind=component]').filter({hasText:'cumin'});
+        // The corn row also mentions cumin in its hidden print substitutions.
+        const cumin = ingredients.locator('[data-quick-kind=component]').filter({
+            has: page.getByRole('checkbox', {name:'Mark cumin as prepared',exact:true})
+        });
         await cumin.locator('.recipe-task-check').check();
         await render('Move bundle ingredient up', cumin);
         assert(await cumin.locator('.recipe-task-check').isChecked());
@@ -2991,6 +2994,27 @@ def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, t
         ],
     }
     run_quick_edit(monkeypatch, tmp_path, r"""
+        const editGroup = preview.locator('.recipe-preview-choice-group').last();
+        const summary = editGroup.locator('summary');
+        const expectHeading = async name => {
+            assert.equal((await summary.innerText()).replace(/\s+/g, ' '), name + ' Swap');
+            assert.equal(await summary.getAttribute('aria-label'), 'Swap ' + name);
+            assert.equal(await editGroup.locator('[data-selected=true] .recipe-choice-label').textContent(), name);
+        };
+        await expectHeading('chicken broth + Bouillon cubes');
+        await summary.click();
+        await expectHeading('chicken broth + Bouillon cubes');
+        for (const [id, name] of [['veg','vegetable broth'], ['mix','vegetable broth + water'],
+                                  ['stock','chicken broth + Bouillon cubes']]) {
+            const next = page.waitForResponse(base + '/api/recipe_preview');
+            await editGroup.locator('input[type=radio][value="'+id+'"]').check();
+            assert((await next).ok());
+            await ready();
+            assert.equal(await editGroup.locator('details[open]').count(),1);
+            await expectHeading(name);
+        }
+        await summary.click();
+        await expectHeading('chicken broth + Bouillon cubes');
         await render('Cancel', preview.locator('.recipe-preview-heading'));
         page.setDefaultTimeout(10000);
         const group = preview.locator('.recipe-swap-group').last();
@@ -3074,7 +3098,8 @@ def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path)
         assert.equal(await collapsed.count(), 0);
         assert.equal(await checks.count(), 3);
         assert.match(await expanded.innerText(), /ground cumin/);
-        assert(!await selection.isVisible());
+        assert(await selection.isVisible());
+        assert.equal(await selection.innerText(), 'corn');
         await checks.first().uncheck();
         await summary.press('Space');
         await collapsed.waitFor();
@@ -3183,7 +3208,8 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         assert.equal(await snapshot(),draft);
         await render('Done',dialog);
         assert.equal(saves,0);
-        assert.match(await list.locator('summary').innerText(),/Cornmeal blend.*Swap/s);
+        assert.match(await list.locator('summary').innerText(),/^Sweetened\s+Swap$/);
+        assert.equal(await list.locator('[role=radiogroup]').getAttribute('aria-label'),'Choose one bundle for Cornmeal blend');
         assert.equal(await list.locator('details[open] .recipe-preview-choice-option:visible').count(),2);
         assert.match(await page.locator('#recipeQuantityUpdateOverlay').innerText(),
             /Created 2 ingredient bundles\. Sweetened selected as default\./);
@@ -3202,8 +3228,9 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         assert((await response).ok());
         await ready();
         assert.equal(await list.locator('details[open]').count(),1);
+        assert.match(await list.locator('summary').innerText(),/^Plain\s+Swap$/);
         await list.locator('summary').click();
-        assert.equal(await selected.innerText(),'Plain');
+        assert(await selected.isHidden());
         assert.match(await list.locator(':scope > ul').innerText(),/1\/2\s*cup\s*white cornmeal/);
         await click('Save Changes');
         await click('Save Without PDF',page);

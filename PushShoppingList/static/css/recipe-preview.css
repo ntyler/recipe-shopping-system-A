@@ -283,8 +283,9 @@ body.recipe-preview-active { overflow: auto; }
     .recipe-preview-bundle > details { grid-area: 1 / 1 / auto / -1; }
     .recipe-preview-bundle > details > summary { gap: 7px; }
     .recipe-preview-bundle > ul { grid-column: 1 / -1; min-width: 0; margin-inline-start: var(--quick-indent, 25px); }
-    details[data-preview-choice]:not([open]) > summary > .recipe-preview-choice-title { display: none; }
-    details[data-preview-choice]:not([open]) > summary > .recipe-preview-selection { display: inline; }
+    .recipe-preview-selection { display: inline; }
+    /* A collapsed single already shows its name in the checklist beside Swap. */
+    .recipe-preview-single > details:not([open]) > summary > .recipe-preview-selection { display: none; }
 }
 .recipe-preview-choice-options { display: grid; gap: 8px; margin: 10px 0; }
 .recipe-preview-choice-option { min-width: 0; padding: 10px 12px; border: 1px solid var(--app-border); border-radius: 6px; }
@@ -1942,6 +1943,15 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
         .is-quick-editing .recipe-preview-choice-group details::details-content { grid-column: 1 / -1; }
         /* A closed disclosure has only one grid row. Keep its content box off the summary. */
         .is-quick-editing .recipe-preview-choice-group details:not([open])::details-content { display: none; }
+        @container quick-ingredients (max-width: 420px) {
+            /* Give the selected bundle and Swap the full line above the edit tools. */
+            .is-quick-editing .recipe-preview-bundle:not(.recipe-preview-single) {
+                > details > summary { grid-column: 1 / -1; }
+                > .quick-row-tools { grid-area: 2 / 1 / auto / -1; }
+                > details[open] { grid-row: 1 / span 3; }
+                > details::details-content { grid-row: 3; }
+            }
+        }
     }
     @supports not selector(details::details-content) {
         /* Older browsers lay out details as a single box. Reserve space beside the summary. */
@@ -2066,7 +2076,6 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     #recipePreviewPage .recipe-preview-choice-chevron, #recipePreviewPage .recipe-preview-option-heading { display: none; }
     #recipePreviewPage li.recipe-preview-choice-group { display: list-item; margin-left: 0; break-inside: avoid; }
     #recipePreviewPage .recipe-preview-choice-group summary { display: block; min-height: 0; margin: 0 0 .4mm; font-size: 1em; font-weight: 400; break-after: avoid; }
-    #recipePreviewPage .recipe-preview-bundle .recipe-preview-choice-title,
     #recipePreviewPage .recipe-preview-single summary { display: none; }
     #recipePreviewPage .recipe-preview-choice-print { display: inline; }
     #recipePreviewPage .recipe-preview-choice-title, #recipePreviewPage .recipe-preview-choice-print { color: #333; text-decoration: none; opacity: 1; }
@@ -2414,8 +2423,6 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     .recipe-preview-page .recipe-preview-ingredients .recipe-preview-single > details > summary {
         grid-area:1 / 2; margin:0; justify-self:end; min-width:0;
     }
-    .recipe-preview-page .recipe-preview-single > details > summary .recipe-preview-selection,
-    .recipe-preview-page .recipe-preview-single > details:not([open]) > summary .recipe-preview-choice-title { display:none; }
     .recipe-preview-page .recipe-preview-ingredients .recipe-preview-single > details::details-content {
         grid-column:1 / -1; min-width:0;
     }
@@ -2440,7 +2447,6 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
         }
         .recipe-swap { grid-column:3; }
     }
-    .recipe-swap-group > details > summary .recipe-preview-selection { display:inline; }
     .recipe-swap-group:not(.recipe-preview-single) > ul { grid-row:2; }
     .recipe-swap-group > details::details-content {
         grid-column:1 / -1; grid-row:3; min-width:0;

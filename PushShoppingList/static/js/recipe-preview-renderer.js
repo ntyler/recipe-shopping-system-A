@@ -121,19 +121,6 @@ function recipePreviewChoiceName(group) {
     return automatic || group.print_heading || group.requirement_label || group.source_text || recipeAutomaticChoiceLabel(group.options);
 }
 
-// Keep the authored wording for the editor. The preview shows the selected ingredients.
-function recipePreviewGroupHeading(group) {
-    if (group.choice_label_mode !== 'auto') {
-        const label = group.requirement_label?.trim();
-        // Older recipes may store the generated wording without a label mode.
-        if (label && (group.choice_label_mode === 'custom' || label !== recipeAutomaticChoiceLabel(group.options))) return label;
-        const source = group.source_text?.trim();
-        if (source && source.length <= 40 && !/^\d|\+|\bor\b/i.test(source)) return source;
-    }
-    const liquids = group.options.length && group.options.every(option => /\b(?:broth|stock|water)$/i.test(option.items[0]?.ingredient?.trim()));
-    return liquids ? 'Cooking liquid' : 'Ingredient choices';
-}
-
 function recipePreviewOptionHeading(option) {
     if (!option) return 'Choose an option';
     const names = option.items.map(item => item.ingredient).filter(Boolean);
@@ -312,6 +299,7 @@ function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), 
                     <span class="recipe-choice-label">${recipePreviewEscapeHtml(label)}</span>${option.is_default ? '<small class="recipe-preview-option-selected">Default</small>' : ''}
                 </label><ul>${rows}</ul></div>`;
         }).join('') : recipePreviewSwaps(group, alternatives, ingredientRow);
+        // The radio group describes the requirement. Swap always identifies the current selection.
         const groupLabel = editing ? 'Choose one ' + kind + ' for ' + recipePreviewChoiceName(group) : 'Alternatives to ' + selection;
         return `<li class="recipe-preview-choice-group recipe-preview-bundle${single ? ' recipe-preview-single' : ''}${editing ? '' : ' recipe-swap-group'}">
             <details data-preview-choice="${recipePreviewEscapeAttribute(group.requirement_id)}" ${editing ? '' : 'name="recipe-ingredient-swap"'} ${expandedChoices.has(group.requirement_id) ? 'open' : ''}>
@@ -319,7 +307,6 @@ function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), 
                 <span class="recipe-preview-choice-chevron" aria-hidden="true">›</span>
                 ${single ? '' : `<span class="recipe-preview-choice-print">${recipePreviewEscapeHtml(heading)}</span>`}
                 ${editing || !single ? `<span class="recipe-preview-selection">${recipePreviewEscapeHtml(selection)}</span>` : ''}
-                ${editing ? `<span class="recipe-preview-choice-title">${recipePreviewEscapeHtml(recipePreviewGroupHeading(group))}</span>` : ''}
                 <span class="recipe-swap">Swap ${recipePreviewIcon('chevronUp')}</span>
             </summary>
             <div class="recipe-preview-choice-options" role="${editing ? 'radiogroup' : 'group'}" aria-label="${recipePreviewEscapeAttribute(groupLabel)}">${options}</div></details>
