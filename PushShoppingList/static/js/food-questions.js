@@ -285,7 +285,8 @@ window.foodQuestions = (() => {
 
     // Select the voice explicitly so the sharing notice matches playback.
     const isOnlineVoice = voice => voice.localService !== true;
-    function questionVoice(synth, language, preferOnline) {
+    const voiceKey = v => JSON.stringify([v.voiceURI,v.name,v.lang]);
+    function questionVoice(synth, language, preferOnline, localChoice) {
         const unsupported = {error:'Read aloud is unavailable on this device.'};
         if (!synth?.speak || !synth.cancel || !window.SpeechSynthesisUtterance) return unsupported;
         try {
@@ -302,11 +303,19 @@ window.foodQuestions = (() => {
             if (!matching.length) return {error:'No ' + language.name + ' voice is available. Try another browser or install a voice for this language.'};
             const preferred = matching.filter(v => isOnlineVoice(v) === preferOnline);
             const voices = preferred.length ? preferred : matching;
-            for (const locale of [target,...navigator.languages]) {
-                const voice = voices.find(v => normalize(v.lang) === normalize(locale));
-                if (voice) return {voice};
+            const local = matching.filter(v => !isOnlineVoice(v));
+            // An explicit local choice can never select a remote voice, even after voiceschanged.
+            const chosen = local.find(v => voiceKey(v) === localChoice);
+            if (chosen && !isOnlineVoice(voices[0])) return {voice:chosen,local};
+            for (const locale of [target,...(navigator.languages || [])]) {
+                const candidates = voices.filter(v => normalize(v.lang) === normalize(locale));
+                if (!candidates.length) continue;
+                // WebKit can mark every voice as default, including novelty voices.
+                const voice = candidates.find(v => /^com\.apple\.voice\.(compact|enhanced|premium)\./i.test(v.voiceURI))
+                    || candidates.find(v => v.default) || candidates[0];
+                return {voice,local};
             }
-            return {voice:voices.find(v => v.default) || voices[0]};
+            return {voice:voices.find(v => v.default) || voices[0],local};
         } catch {
             return unsupported;
         }
@@ -356,20 +365,35 @@ window.foodQuestions = (() => {
         controls.append(reader,tip,shareNote,note,consent);
         const help = bindRecipePreviewActionHelp(button,tip,signal,() => !button.matches(':disabled'));
         const synth = window.speechSynthesis;
-        const selectedVoice = () => questionVoice(synth,language,autoShare.checked);
+        const selectedVoice = () => questionVoice(synth,language,autoShare.checked,speechOptions.localVoices.get(language.code));
         const failure = 'Unable to read this question aloud. Please try again.';
-        let active, onlineDisclosed;
+        let active, onlineDisclosed, started, timer;
+        const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+            (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+        const sound = details('No sound?');
+        sound.className = 'fq-speech-note fq-sound-help';
+        sound.hidden = !ios && !matchMedia('(pointer: coarse)').matches;
+        sound.append(el('div', (ios ? 'Try turning off Silent Mode. ' : '') +
+            'Check media volume and Bluetooth output. You can also select the question and use your device’s Read Aloud command.'));
+        const picker = field(sound,'Voice on this device',select({}));
+        picker.onchange = () => {
+            speechOptions.localVoices.set(language.code,picker.value);
+            stop();
+            update('Voice changed. Tap Read aloud to try it.',true);
+        };
+        controls.append(sound);
 
         function update(announcement='', failed=false) {
-            const {voice,error:unavailable} = active || selectedVoice();
-            const online = !!voice && isOnlineVoice(voice);
+            const {voice,error:unavailable,local=[]} = selectedVoice();
+            const currentVoice = active?.voice || voice;
+            const online = !!currentVoice && isOnlineVoice(currentVoice);
             onlineDisclosed = online && autoShare.checked;
             autoShare.disabled = !!unavailable;
             shareNote.textContent = !autoShare.checked
                 ? 'Use an online voice when available and share this question without a separate confirmation.'
                 : online
                 ? 'Read aloud sends this question, including any private terms, to your browser’s speech provider.'
-                : 'No online voice is available for this language. Read aloud uses a voice on your device.';
+                : 'Read aloud uses a voice on your device.';
             autoShare.setAttribute('aria-describedby',unavailable ? note.id : shareNote.id);
             autoShare.parentElement.title = unavailable || shareNote.textContent;
             shareNote.hidden = !!unavailable || !autoShare.checked;
@@ -381,11 +405,18 @@ window.foodQuestions = (() => {
                 button.removeAttribute('aria-controls');
                 button.removeAttribute('aria-expanded');
             }
-            button.disabled = !!unavailable;
+            picker.parentElement.hidden = online || local.length < 2;
+            if (!picker.parentElement.hidden) {
+                picker.replaceChildren(...local.map(v => new Option([v.name,v.lang].filter(Boolean).join(' · '),voiceKey(v))));
+                picker.value = voiceKey(currentVoice);
+            }
+            if (failed || unavailable) sound.hidden = false;
+            if (failed) sound.open = true;
+            button.disabled = !!unavailable && !active;
             button.classList.toggle('is-reading',!!active);
             button.innerHTML = recipeEditSvgIcon(active ? 'stop' : 'speaker');
-            button.append(active ? 'Stop' : 'Read aloud');
-            button.setAttribute('aria-label',(active ? 'Stop reading' : 'Read aloud') + ' in ' + language.name);
+            button.append(active ? started ? 'Stop' : 'Starting…' : 'Read aloud');
+            button.setAttribute('aria-label',(active ? started ? 'Stop reading' : 'Cancel playback' : 'Read aloud') + ' in ' + language.name);
             tip.textContent = active ? 'Stop reading this question.' : onlineDisclosed
                 ? 'Share this question online and read it aloud.' : online
                 ? 'Review this question before sharing it with an online voice.'
@@ -418,6 +449,7 @@ window.foodQuestions = (() => {
             dismiss();
             if (!active) return;
             // Invalidate first. Cancel can dispatch an error immediately or after a new start.
+            clearTimeout(timer);
             active = stopCurrentReading = null;
             try {
                 synth.cancel();
@@ -451,18 +483,42 @@ window.foodQuestions = (() => {
                 const utterance = new SpeechSynthesisUtterance(text);
                 utterance.voice = voice;
                 utterance.lang = voice.lang;
-                function finish(failed) {
+                function finish(error='') {
                     if (active !== utterance) return;
+                    clearTimeout(timer);
                     active = stopCurrentReading = null;
-                    update(failed ? failure : 'Reading finished.',failed);
+                    update(error || 'Reading finished.',!!error);
                 }
-                utterance.onend = () => finish(false);
-                utterance.onerror = () => finish(true);
+                function timeout(message,ms) {
+                    clearTimeout(timer);
+                    timer = setTimeout(() => {
+                        if (active !== utterance) return;
+                        stop();
+                        update(message,true);
+                    },ms);
+                }
+                function speaking() {
+                    if (active !== utterance) return;
+                    if (!started) {
+                        started = true;
+                        update('Reading in ' + language.name + '.');
+                    }
+                    // Some mobile engines never dispatch end after an interruption.
+                    timeout('Playback stalled. Tap Read aloud to retry.',Math.max(45000,text.length*250));
+                }
+                utterance.onstart = utterance.onboundary = speaking;
+                utterance.onend = () => finish(started ? '' : 'The browser did not confirm playback. Try another voice.');
+                utterance.onerror = () => finish(failure);
                 active = utterance;
+                started = false;
                 stopCurrentReading = stop;
-                update('Reading in ' + language.name + '.');
+                update('Starting playback.');
+                timeout('Speech didn’t start. Tap Read aloud to retry.',8000);
+                // Keep both calls inside the tap, including after an interrupted or paused session.
+                if (synth.paused) synth.resume();
                 synth.speak(utterance);
             } catch {
+                clearTimeout(timer);
                 active = stopCurrentReading = null;
                 update(failure,true);
             }
@@ -552,7 +608,7 @@ window.foodQuestions = (() => {
         let preferenceWrites = Promise.resolve();
         const translations = new Map();
         // Keep an opt-out across question edits and language changes until the dialog closes.
-        const speechOptions = {autoShare:true};
+        const speechOptions = {autoShare:true,localVoices:new Map()};
         let selected = new Set(), outdated=false;
         const chosen = () => (report.concerns || []).filter(c => selected.has(c.id));
         const invalidate = () => box.close();

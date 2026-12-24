@@ -108,6 +108,11 @@ dialog.fq-dialog button.fq-read.is-reading {
 }
 .fq-dialog .fq-read:disabled { cursor: not-allowed; }
 .fq-dialog .fq-speech-note { flex-basis: 100%; font-size: 12px; color: var(--app-muted); }
+.fq-dialog details.fq-sound-help { min-width: 0; border: 0; padding: 0; font-size: 12px; }
+.fq-dialog .fq-sound-help summary { color: var(--app-text); }
+.fq-dialog .fq-sound-help label { margin-top: 8px; }
+.fq-dialog .fq-sound-help label[hidden] { display: none; }
+.fq-dialog .fq-sound-help select { text-overflow: ellipsis; }
 .fq-dialog .fq-online-confirm {
     flex: 1 0 100%; min-width: 0; display: grid; gap: 7px; padding: 12px;
     background: var(--app-surface); border: 1px solid var(--app-border-strong);

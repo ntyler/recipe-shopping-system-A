@@ -254,6 +254,8 @@ def inject_private_recipe_url_builders():
         "recipe_cover_image_url": recipe_cover_image_url,
         "restaurant_source_logo_url": restaurant_source_logo_url,
         "pdf_publication_js_version": static_asset_version("js/pdf-publication.js"),
+        "food_questions_js_version": static_asset_version("js/food-questions.js"),
+        "food_questions_css_version": static_asset_version("css/food-questions.css"),
         "recipe_preview_css_version": static_asset_version("css/recipe-preview.css"),
         "recipe_preview_js_version": static_asset_version("js/recipe-preview.js"),
         "recipe_preview_renderer_js_version": static_asset_version("js/recipe-preview-renderer.js"),

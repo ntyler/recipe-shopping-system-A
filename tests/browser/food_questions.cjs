@@ -1,10 +1,12 @@
-const {chromium} = require(process.argv[1]);
+const {chromium,webkit,devices} = require(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2];
-const {master,many,mixed,sizes,languages,scanner,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 (async () => {
-    const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
-    const context = await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce',hasTouch:!!mixed});
+    const browser = phone && process.env.AI_PANTRY_BROWSER_CHANNEL === 'webkit' ? await webkit.launch()
+        : await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
+    const context = await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce',hasTouch:!!mixed,
+        ...phone && devices['iPhone 13']});
     // Verify exact copy content without replacing the desktop clipboard.
     await context.addInitScript(({unsupported,delayed}) => {
         let text;
@@ -26,7 +28,9 @@ const {master,many,mixed,sizes,languages,scanner,...cookie} = JSON.parse(require
                 if (this.fail) throw Error('Speech unavailable');
                 this.spoken.push(question);
                 this.current = question;
+                if (!this.stalled && !this.paused) question.onstart?.();
             },
+            resume() { this.paused = false; },
             cancel() { this.current = null; },
             finish(event) {
                 const last = this.current;
@@ -187,6 +191,62 @@ const {master,many,mixed,sizes,languages,scanner,...cookie} = JSON.parse(require
         assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
         const snapshot = () => page.evaluate(()=>recipeEditorCurrentSaveSnapshot());
         const original = await snapshot();
+        if (phone) {
+            await page.evaluate(() => {
+                const synth = speechSynthesis;
+                synth.paused = true;
+                synth.voices = [
+                    {lang:'en-US',name:'Novelty',voiceURI:'com.apple.speech.synthesis.voice.Novelty'},
+                    {lang:'en-US',name:'Samantha',voiceURI:'com.apple.voice.compact.en-US.Samantha'},
+                    {lang:'es-ES',name:'Spanish',voiceURI:'es'}
+                ].map(v => ({...v,default:true,localService:true}));
+            });
+            await row.locator('.fq-trigger').tap();
+            await read.tap();
+            await stop.waitFor();
+            await checkSpeech('en-US',true);
+            assert.equal(await page.evaluate(()=>speechSynthesis.current.voice.name),'Samantha');
+            assert(await onlineNotice.isHidden());
+            await page.evaluate(()=>speechSynthesis.finish('onend'));
+            await page.evaluate(()=>{ speechSynthesis.stalled=true; });
+            await read.tap();
+            const starting = button(dialog,'Cancel playback in English');
+            await starting.waitFor();
+            assert(await stop.isHidden());
+            await capture('phone-starting',false);
+            await dialog.getByText(/Speech didn’t start/).waitFor({timeout:12000});
+            await silent();
+            assert(await read.isEnabled());
+            const picker = dialog.getByLabel('Voice on this device');
+            assert.equal(await picker.locator('option').count(),2);
+            await picker.scrollIntoViewIfNeeded();
+            await capture('phone-retry',false);
+            await picker.selectOption({index:0});
+            await read.tap();
+            await page.evaluate(()=>{
+                speechSynthesis.spoken[1].onstart();
+                speechSynthesis.spoken[1].onend();
+            });
+            assert(await starting.isVisible());
+            await page.evaluate(()=>speechSynthesis.current.onboundary());
+            await stop.waitFor();
+            assert.equal(await page.evaluate(()=>speechSynthesis.current.voice.name),'Novelty');
+            await stop.tap();
+            await silent();
+            await read.tap();
+            await starting.tap();
+            await silent();
+            await page.evaluate(()=>{ speechSynthesis.stalled=false; });
+            await read.tap();
+            await stop.waitFor();
+            await capture('phone-reading',false);
+            await button(dialog,'Close').tap();
+            await dialog.waitFor({state:'detached'});
+            await silent();
+            assert.equal(await snapshot(),original);
+            console.log(JSON.stringify({errors,base}));
+            return;
+        }
         if (scanner) {
             await require(scanner.script)({page,dialog,row,button,scanner,capture,shot,fit,checks});
             assert.equal(await snapshot(), original);

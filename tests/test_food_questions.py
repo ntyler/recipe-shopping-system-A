@@ -396,6 +396,15 @@ def test_expiration_and_contradictory_sources(kitchen):
     assert disputed["items"][0]["state"] == "potential_conflict"
 
 
+def test_phone_read_aloud_browser(kitchen):
+    cookie = kitchen.client.get_cookie(kitchen.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "food_questions.cjs"
+    result = run_browser(kitchen.app, f"require({json.dumps(str(script.resolve()))})",
+                         {"name":cookie.key, "value":cookie.value, "phone":True})
+    assert result["errors"] == []
+    assert not kitchen.events and not kitchen.usage
+
+
 def test_questions_browser(kitchen):
     k = kitchen
     cookie = k.client.get_cookie(k.app.config["SESSION_COOKIE_NAME"])
