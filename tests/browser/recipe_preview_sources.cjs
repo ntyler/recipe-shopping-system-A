@@ -45,7 +45,7 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
     const sourceHelp = preview.locator('#recipePreviewSourceHelp');
     const open = async (caption='Links & PDFs') => {
         await button(caption,preview).click();
-        await page.getByRole('dialog',{name:'Recipe Sources & PDFs',exact:true}).waitFor();
+        await page.getByRole('dialog',{name:'Links & PDFs',exact:true}).waitFor();
         assert(await sourceHelp.isHidden());
         await drawer.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
         assert(await drawer.evaluate(el => el.matches(':modal') && el.contains(document.activeElement)));
@@ -378,7 +378,7 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
                 await shot('mobile-documents');
             }
         }
-        await button('Close Recipe Sources & PDFs').click();
+        await button('Close Links & PDFs').click();
         await page.mouse.move(10,400);
         await drawer.waitFor({state:'hidden'});
         await page.setViewportSize({width:390,height:844});
