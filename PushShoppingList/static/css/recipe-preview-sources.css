@@ -26,11 +26,19 @@
         background: var(--app-primary-soft);
         border-color: var(--app-primary);
     }
-    html:has(#recipePreviewSourceDrawer[open]),
-    body:has(#recipePreviewSourceDrawer[open]),
-    body:has(#recipePreviewSourceDrawer[open]) :is(#appContent, .app-main-shell) {
-        overflow: hidden !important;
+    /* Reserve the root gutter inside the recipe shell throughout Preview.
+       The drawer and fixed mobile navigation then share a constant full viewport. */
+    html:has(body.recipe-preview-active #recipePreviewSourceDrawer) {
+        overflow: hidden;
         scrollbar-gutter: auto;
+    }
+    body.recipe-preview-active:has(#recipePreviewSourceDrawer) {
+        scrollbar-gutter: stable;
+    }
+    /* Lock scrolling without resetting #appContent's own stable gutter. */
+    body:has(#recipePreviewSourceDrawer[open]),
+    body:has(#recipePreviewSourceDrawer[open]) #appContent {
+        overflow: hidden;
     }
 }
 #recipeEditPanelSourceInformation .source-copy { display: none; }

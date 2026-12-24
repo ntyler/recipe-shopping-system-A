@@ -3,8 +3,16 @@ const assert = require('node:assert/strict');
 const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS;
 
 (async () => {
-    const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
-    const page = await browser.newPage({viewport:{width:1920,height:914}, permissions:['clipboard-read','clipboard-write']});
+    // Playwright normally hides the scrollbars whose dimensions we need to exercise.
+    const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome',
+        ignoreDefaultArgs:['--hide-scrollbars']});
+    const page = await browser.newPage({viewport:{width:1920,height:914}});
+    await page.addInitScript(() => {
+        let text;
+        Object.defineProperty(navigator,'clipboard',{value:{
+            writeText:async value => {text=value;},readText:async () => text
+        }});
+    });
     page.setDefaultTimeout(10000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -39,6 +47,60 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         if (screens) await page.screenshot({path:screens + '/' + name + '.png',animations:'disabled'});
     };
     const snapshot = () => page.evaluate(() => recipeEditorCurrentSaveSnapshot());
+    const layout = () => page.evaluate(() => {
+        const content = document.getElementById('appContent');
+        const targets = ['.app-sidebar','.app-topbar','.app-mobile-bottom-nav','.app-mobile-nav-link',
+            '#appContent','.recipe-preview-heading',
+            '.recipe-preview-actions','.recipe-preview-options','.recipe-preview-card','.recipe-preview-photo',
+            '.recipe-preview-summary h1','.preview-source-details','[data-preview-metric]',
+            '.recipe-preview-ingredients','.recipe-preview-equipment','.recipe-preview-instructions',
+            '.recipe-preview-nutrition','.recipe-preview-actions button','.recipe-task-check'];
+        const rects = {};
+        for (const selector of targets) {
+            rects[selector] = Array.from(document.querySelectorAll(selector), node => {
+                const {x,y,width,height} = node.getBoundingClientRect();
+                return [x,y,width,height];
+            });
+        }
+        for (const node of [document.documentElement,content]) {
+            if (node.scrollWidth > node.clientWidth) throw Error('Horizontal overflow on ' + node.tagName);
+        }
+        return {contentWidth:content.clientWidth,
+            scroll:[window.scrollX,window.scrollY,content.scrollLeft,content.scrollTop],rects};
+    });
+    const content = page.locator('#appContent');
+    const checkOverlay = async (width,height,{testScroll=false,fits=false}={}) => {
+        await page.setViewportSize({width,height});
+        await button('Source Details',preview).scrollIntoViewIfNeeded();
+        // The mobile options panel animates when crossing the desktop breakpoint.
+        await preview.locator('#recipePreviewOptions').evaluate(el =>
+            Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
+        const before = await layout();
+        if (fits) assert(await content.evaluate(el => el.scrollHeight === el.clientHeight));
+        await open();
+        assert.deepEqual(await layout(),before);
+        assert.equal(await content.evaluate(el => getComputedStyle(el).overflowY),'hidden');
+        const box = await drawer.boundingBox();
+        assert.equal(box.x + box.width,width);
+        assert.equal(box.width,width <= 600 ? width : 460);
+        if (testScroll) {
+            await page.mouse.move(600,400);
+            await page.mouse.wheel(0,150);
+            await drawer.locator('#recipePreviewSourceContent').hover();
+            await page.mouse.wheel(0,150);
+            await page.waitForFunction(() => document.getElementById('recipePreviewSourceContent').scrollTop > 0);
+            assert.deepEqual(await layout(),before);
+            await page.mouse.click(600,400);
+        } else await button('Done').click();
+        await drawer.waitFor({state:'hidden'});
+        assert.deepEqual(await layout(),before);
+        assert.equal(await content.evaluate(el => getComputedStyle(el).overflowY),'auto');
+        if (testScroll) {
+            await page.mouse.wheel(0,150);
+            await page.waitForFunction(y => document.getElementById('appContent').scrollTop > y,before.scroll[3]);
+            await content.evaluate(el => {el.scrollTop=0;});
+        }
+    };
     const editLink = async (name, value) => {
         await button(name).click();
         const input = drawer.getByRole('textbox',{name:'Source URL', exact:true});
@@ -56,7 +118,12 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         assert.match(page.url(), /recipe\/edit.*#recipe-preview/);
         assert.match(await page.title(), /Papas/);
         assert.equal(await page.locator('vite-error-overlay, nextjs-portal').count(),0);
+        await page.evaluate(() => document.fonts.ready);
+        const before = await layout();
+        await shot('before');
         await open();
+        await shot('open');
+        assert.deepEqual(await layout(),before);
         assert.equal(await drawer.locator('[data-restaurant-field=name]').textContent(),'Pisco Mar');
         assert.match(await drawer.locator('[data-restaurant-detail-row=phone]').getAttribute('href'),/^tel:317/);
         assert.match(await drawer.locator('[data-restaurant-action=map]').getAttribute('href'),/Allisonville/);
@@ -70,8 +137,18 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         }
         await page.keyboard.press('Escape');
         await drawer.waitFor({state:'hidden'});
+        await shot('after');
+        assert.deepEqual(await layout(),before);
         assert(await button('Source Details',preview).evaluate(el => el === document.activeElement));
         assert.equal(await snapshot(),draft);
+        await checkOverlay(1366,640,{testScroll:true});
+        await checkOverlay(1440,2000,{fits:true});
+        await page.evaluate(() => window.aiPantryTheme.setPreference('light'));
+        await checkOverlay(820,844);
+        await checkOverlay(390,844);
+        await page.evaluate(() => window.aiPantryTheme.setPreference('dark'));
+        await page.setViewportSize({width:1920,height:914});
+        await content.evaluate(el => {el.scrollTop=0;});
         await open();
         const [sourceTab] = await Promise.all([page.waitForEvent('popup'), link('Open Source PDF').click()]);
         await sourceTab.waitForURL(/recipe_archive_pdf/, {waitUntil:'commit'});
@@ -102,15 +179,18 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         await shot('desktop-open');
         await button('Done').click();
         await drawer.waitFor({state:'hidden'});
-        const beforeScroll = await page.locator('#appContent').evaluate(el => (el.scrollTop = 80,el.scrollTop));
+        await content.evaluate(el => {el.scrollTop=80;});
+        const scrolled = await layout();
+        assert(scrolled.scroll[3] > 0);
         await open();
+        assert.deepEqual(await layout(),scrolled);
         await drawer.locator('.recipe-edit-source-documents-advanced summary').click();
         assert(await button('Refresh Source PDF cloud upload').isEnabled());
         await drawer.locator('.recipe-edit-source-documents-advanced summary').click();
         await button('Done').click();
         await drawer.waitFor({state:'hidden'});
-        assert.equal(await page.locator('#appContent').evaluate(el => el.scrollTop),beforeScroll);
-        await page.locator('#appContent').evaluate(el => el.scrollTop = 0);
+        assert.deepEqual(await layout(),scrolled);
+        await content.evaluate(el => {el.scrollTop=0;});
         await open();
         for (const width of [820,390,320]) {
             await page.setViewportSize({width,height:844});
