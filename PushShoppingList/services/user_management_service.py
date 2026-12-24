@@ -35,6 +35,14 @@ def ticket_counts():
     return submitted, pending, assigned
 
 
+def _access_labels(value):
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, list):
+        return [label for label in value if isinstance(label, str)]
+    return []
+
+
 def activity(owner, target=None):
     events = []
     for entry in reversed(support.load_audit_entries(strict=True)):
@@ -57,16 +65,17 @@ def activity(owner, target=None):
         row = support.audit_entry_for_render(entry)
         events.append({
             "at": row["timestamp"], "action": label, "target": row["target_email"],
+            "target_id": row["target_user_id"],
             "actor": row["admin_email"] if owner else row["admin_public_email"],
             "reason": row["reason"],
-            "before": entry.get("previous_access", []) if owner else [],
-            "after": entry.get("current_access", []) if owner else [],
+            "before": _access_labels(entry.get("previous_access")) if owner else [],
+            "after": _access_labels(entry.get("current_access")) if owner else [],
         })
     return sorted(events, key=lambda event: event["at"], reverse=True)
 
 
 def review_summary(selected):
-    """Only called after a successful, audited review. Never open the actor's workspace."""
+    """Read the selected account after self-access or an audited administrator review."""
     uid = selected["user_id"]
     summary = {
         "account": selected,

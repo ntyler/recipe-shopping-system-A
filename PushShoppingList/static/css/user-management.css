@@ -105,7 +105,19 @@
     & :is(td,th):last-child { width: 78px; text-align: center; }
     & small { display: block; color: var(--app-muted); font-size: 13px; font-weight: 400; }
     & .um-person { display: flex; align-items: center; gap: 12px; color: var(--app-text-strong); text-align: left; }
-    & .um-person > div { min-width: 0; }
+    & .um-person > :last-child { min-width: 0; }
+    & button.um-person {
+        border: 0; padding: 0; justify-content: start; overflow-wrap: anywhere;
+        color: var(--app-text-strong);
+    }
+    & button.um-person:hover strong { text-decoration: underline; }
+    & .um-account-filter {
+        display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center;
+        border: var(--line); background: var(--app-surface-soft); padding: 10px 14px;
+        border-radius: 10px; margin: 14px 0;
+    }
+    & .um-account-filter strong { flex: 1 1 180px; min-width: 0; }
+    & .um-account-filter button { font-size: 14px; }
     & .um-person strong { font-size: 15px; }
     & .um-avatar {
         display: grid;
@@ -268,7 +280,17 @@
     & .um-support-form label { display: grid; flex: 1 1 240px; min-width: 0; gap: 6px; }
     & .um-support-form :is(select,input) { width: 100%; text-overflow: ellipsis; }
     & .um-support-form label:first-child { flex-basis: 180px; }
-    & [data-drawer] { padding-top: 0; }
+    & [data-drawer] { padding-top: 0; overflow-y: auto; overscroll-behavior: contain; }
+    & [data-confirm] { overflow-y: auto; overscroll-behavior: contain; }
+    & .um-history { margin-top: 16px; border-top: var(--line); padding: 0; }
+    & .um-history > summary { padding-block: 14px; font-size: 16px; color: var(--app-text-strong); }
+    & .um-history > summary small { margin: 3px 0 0 18px; }
+    & .um-history summary::marker { color: var(--green); }
+    & .um-history .um-events details { padding: 10px 0; }
+    & .um-history .um-events details:first-child { border-top: var(--line); }
+    & .um-history .um-events summary small { margin-top: 1px; }
+    & .um-history .um-events details > p { padding: 8px 10px; background: var(--app-surface-soft); border-radius: 6px; }
+    & .um-history > .um-link { min-height: 44px; padding-left: 0; }
     & [data-drawer] > .um-between {
         position: sticky; top: 0; z-index: 1; padding-block: 12px;
         background: var(--app-surface); border-bottom: var(--line);

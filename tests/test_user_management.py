@@ -117,7 +117,9 @@ def test_permissions_and_history(rules_app, directory):
         assert all(not row["action"] and "grantor" not in row for row in data["users"])
         assert post(client, data["csrf"], "grant", "ella").status_code == 403
         assert post(client, data["csrf"], "revoke", "granted").status_code == 403
-    detail = post(client, data["csrf"], "review", "user-b", "Check email verification")
+    # Use a different support admin here. The last loop iteration is the account holder.
+    reviewer = signed_in(rules_app, "configured")
+    detail = post(reviewer, reviewer.get(URL).json["csrf"], "review", "user-b", "Check email verification")
     assert len(detail.json["history"]) == 1
     assert detail.json["membership"]["label"] == "Plus Plan"
     assert detail.json["usage"]["requests"] == 0
@@ -136,6 +138,91 @@ def test_permissions_and_history(rules_app, directory):
     assert [e["action"] for e in events] == ["Admin revoked"] * 3 + ["Account reviewed", "Admin granted"]
     assert events[1]["after"] == ["Configured Admin"]
     assert events[-1]["before"] == ["User"] and events[-1]["reason"] == "Support rotation"
+
+
+@pytest.mark.parametrize("uid", ["user-a", "configured", "granted"])
+def test_self_access_has_no_side_effects(rules_app, directory, uid):
+    client = signed_in(rules_app, uid)
+    user = accounts.find_user_by_id(uid)
+    support.record_support_access(user, user, "Historical self-review")
+    entries = support.load_audit_entries()
+    initial = client.get(URL).json
+    token = initial["csrf"]
+    headers = {"X-CSRF-Token": token}
+    request = {"action": "review", "id": uid}
+    assert client.post(URL, json=request).status_code == 403
+    assert client.post(URL, json=request, headers={**headers, "Origin": "https://other.invalid"}).status_code == 403
+    for payload in (request, {**request, "reason": "Old client still supplies a reason"}):
+        response = client.post(URL, json=payload, headers=headers)
+        assert response.status_code == 200 and response.cache_control.no_store
+        assert response.json["account"]["user_id"] == uid
+        assert [e["reason"] for e in response.json["history"]] == ["Historical self-review"]
+        assert response.json["history"][0]["target_id"] == uid
+        assert "private-secret" not in response.get_data(as_text=True)
+        assert "private-password" not in response.get_data(as_text=True)
+    legacy = client.post("/account/admin-support", data={"target_user_id": uid, "csrf_token": token})
+    assert legacy.status_code == 302
+    assert client.get(URL).json["previous"]["user_id"] == uid
+    assert support.load_audit_entries() == entries
+    assert not directory
+
+
+def test_forged_self_review_and_missing_reasons_are_rejected(rules_app, directory):
+    client = signed_in(rules_app, "user-a")
+    token = client.get(URL).json["csrf"]
+    for invalid in (None, " ", [], "x" * 301):
+        response = client.post(URL, json={"action": "review", "id": "user-b", "me": True,
+            "self": True, "actor": "user-b", "reason": invalid}, headers={"X-CSRF-Token": token})
+        assert response.status_code == 400 and "account" not in response.json
+    for action in ("review", "grant", "revoke", "resend", "grant_testing", "revoke_testing"):
+        assert client.post(URL, json={"action": action, "id": "user-b", "self_review": True},
+                           headers={"X-CSRF-Token": token}).status_code == 400
+    client.post("/account/admin-support", data={"target_user_id": "user-b", "csrf_token": token})
+    assert "previous" not in client.get(URL).json
+    assert not directory and not support.load_audit_entries()
+
+
+def test_history_scope_and_plan_switches(rules_app, directory):
+    client = signed_in(rules_app, "user-a")
+    token = client.get(URL).json["csrf"]
+    admin = accounts.find_user_by_id("user-a")
+    user = accounts.find_user_by_id("granted")
+    # An old address may now be held by someone else.
+    support.record_support_access(admin, dict(user, email=admin["email"]), "Different account")
+    support.record_support_access(admin, dict(admin, email="former@example.com"), "Earlier review")
+    assert [n["reason"] for n in support.support_access_notices_for_user(admin)] == ["Earlier review"]
+    assert post(client, token, "grant_testing", "granted").status_code == 200
+    path = "/account/plan-testing"
+    response = client.post(path, headers={"X-CSRF-Token": token},
+                           json={"plan": "free", "mode": "100"})
+    assert response.status_code == 200
+    before = response.json["dashboard"]["plan_testing"]
+    events = post(client, token, "review", "user-a", "").json["history"]
+    assert [e["target_id"] for e in events] == ["user-a", "user-a"]
+    assert events[0]["action"] == "Testing plan changed" and events[0]["before"] == ["Admin Unlimited"]
+    assert events[0]["after"] == ["Free (100% simulated)"] and not events[0]["reason"]
+    assert events[1]["reason"] == "Earlier review"
+    assert client.get(path).json["dashboard"]["plan_testing"] == before
+    secondary = signed_in(rules_app, "granted")
+    secondary_token = secondary.get(URL).json["csrf"]
+    visible = post(secondary, secondary_token, "review", "granted", "").json["history"]
+    assert [e["reason"] for e in visible] == ["Different account"]
+    assert not visible[0]["before"] and not visible[0]["after"]
+    assert not directory
+
+
+def test_review_preserves_older_activity_and_email_only_notices(rules_app, directory):
+    client = signed_in(rules_app, "user-a")
+    admin = accounts.find_user_by_id("user-a")
+    legacy = {"action": support.AUDIT_ACTION, "target_email": admin["email"], "reason": "Legacy review"}
+    previous = [dict(legacy, audit_id=str(i)) for i in range(500)]
+    support.save_audit_entries(previous)
+    response = post(client, client.get(URL).json["csrf"], "review", "user-b", "Review membership")
+    assert response.status_code == 200
+    assert support.load_audit_entries()[:-1] == previous
+    assert support.support_access_notices_for_user(admin)[0]["reason"] == "Legacy review"
+    assert [e["reason"] for e in response.json["history"]] == ["Review membership"]
+    assert directory == ["user-b"]
 
 
 def test_review_uses_only_target_monthly_totals(rules_app, directory):
@@ -191,6 +278,26 @@ def test_legacy_support_and_admin_link(rules_app, directory):
     assert owner.get(URL).json["previous"]["user_id"] == "user-b"
     assert "previous" not in owner.get(URL).json
     assert directory == ["user-b"]
+
+
+def test_activity_drawer_browser(rules_app, directory):
+    owner = accounts.find_user_by_id("user-a")
+    for index in range(12):
+        support.record_support_access(owner, owner, f"Historical review {index + 1}")
+    support.record_support_access(owner, dict(accounts.find_user_by_id("ella"), email=owner["email"]),
+                                  "Different account with the same email")
+    cookies = {}
+    for uid in ("user-a", "configured"):
+        client = signed_in(rules_app, uid)
+        cookie = client.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+        cookies[uid] = {"name": cookie.key, "value": cookie.value}
+    scenario = Path(__file__).with_name("browser") / "account_activity.cjs"
+    report = run_browser(rules_app, f"require({json.dumps(str(scenario.resolve()))})", {
+        "cookies": cookies, "screens": os.getenv("SETTINGS_CONTACT_QA"),
+    })
+    assert report["errors"] == []
+    assert directory == ["user-b"]
+    assert len(support.load_audit_entries()) == 14
 
 
 def test_directory_browser(rules_app, directory):

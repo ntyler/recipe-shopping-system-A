@@ -715,14 +715,13 @@ def user_management():
         return management_response(403, error="Administrator access is required.")
     if request.method == "GET":
         directory = management.directory(actor)
-        # A form submitted from a page opened before the migration has already
-        # been audited. Return that snapshot once without triggering a second review.
+        # The legacy form already handled the review. Return its snapshot once.
         previous = session.pop("admin_support_selected_user", None)
         if previous:
             directory["previous"] = previous
         directory["errors"] = session.pop("admin_support_errors", [])
         return management_response(csrf=management.csrf_token(), **directory)
-    if not management.valid_token(request.headers.get("X-CSRF-Token")):
+    if not same_origin() or not management.valid_token(request.headers.get("X-CSRF-Token")):
         return management_response(403, error="Refresh User Management before trying again.")
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or body.get("action") not in ("review", "grant", "revoke", "resend", "grant_testing", "revoke_testing"):
@@ -730,15 +729,15 @@ def user_management():
     action = body["action"]
     if action in ("grant", "revoke", "grant_testing", "revoke_testing") and not can_manage_admin_access(actor):
         return management_response(403, error="Only the main admin can change admin access.")
-    uid, reason = body.get("id"), body.get("reason")
-    if not isinstance(uid, str) or not isinstance(reason, str) or not reason.strip() or len(reason) > 300:
+    uid, reason = body.get("id"), body.get("reason", "")
+    # The review service checks the target identity before requiring a reason.
+    if (not isinstance(uid, str) or not uid.strip() or not isinstance(reason, str)
+            or len(reason) > 300 or (action != "review" and not reason.strip())):
         return management_response(400, error="Choose an account and enter a reason of up to 300 characters.")
     if action == "review":
         result = open_admin_support_record(actor, uid, reason)
     elif action in ("grant_testing", "revoke_testing"):
         from PushShoppingList.services.admin_support_service import update_plan_testing
-        if not same_origin():
-            return management_response(403, error="Reload User Management.")
         result = update_plan_testing(actor, uid, action == "grant_testing", reason)
     elif action == "resend":
         result = verification.request_email(uid, actor=actor, reason=reason)
@@ -754,7 +753,7 @@ def user_management():
         provider=result["selected_user"]["provider_label"],
         **management.review_summary(result["selected_user"]),
         notice_failed=bool(notice.get("configured") and not notice.get("ok")),
-        history=management.activity(can_manage_admin_access(actor), target=uid),
+        history=management.activity(can_manage_admin_access(actor), target=result["selected_user"]["user_id"]),
     )
 
 
@@ -767,7 +766,7 @@ def open_admin_support_record_route():
         flash("Admin access is required.", "error")
         return redirect(url_for("main_bp.index", _anchor="userAccountSection"))
 
-    if not management.valid_token(request.form.get("csrf_token")):
+    if not same_origin() or not management.valid_token(request.form.get("csrf_token")):
         return management_response(403, error="Refresh User Management before trying again.")
     reason = request.form.get("support_reason", "")
     result = open_admin_support_record(

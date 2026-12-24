@@ -94,7 +94,7 @@ def append_audit_entry(entry):
     with accounts._users_registry_write_lock():
         entries = load_audit_entries(strict=True)
         entries.append(entry)
-        save_audit_entries(entries[-500:])
+        save_audit_entries(entries)
     return entry
 
 
@@ -138,8 +138,13 @@ def support_access_notices_for_user(user, limit=2):
 
         target_user_id = str(entry.get("target_user_id") or "").strip()
         target_email = str(entry.get("target_email") or "").strip().lower()
-        if (user_id and target_user_id == user_id) or (email and target_email == email):
-            notices.append((index, audit_entry_for_render(entry)))
+        # An address can be reassigned. Only fall back to it for legacy notices with no target ID.
+        if target_user_id:
+            if target_user_id != user_id:
+                continue
+        elif not email or target_email != email:
+            continue
+        notices.append((index, audit_entry_for_render(entry)))
 
     sorted_notices = sorted(
         notices,
@@ -315,7 +320,7 @@ def safe_account_detail(user):
     return detail
 
 
-def record_support_access(admin_user, target_user, reason, *, action=AUDIT_ACTION):
+def record_support_access(admin_user, target_user, reason, *, action=AUDIT_ACTION, change=None):
     actor_private_email = str((admin_user or {}).get("email") or "")
     created_at = now_iso()
     target_user_email = str((target_user or {}).get("email") or "")
@@ -334,6 +339,8 @@ def record_support_access(admin_user, target_user, reason, *, action=AUDIT_ACTIO
         "targetUserEmail": target_user_email,
         "reason": normalize_reason(reason),
     }
+    if change:
+        entry["previous_access"], entry["current_access"] = [change[0]], [change[1]]
     return append_audit_entry(entry)
 
 
@@ -422,19 +429,20 @@ def open_admin_support_record(admin_user, target_user_id, reason):
             "errors": ["Admin access is required."],
         }
 
-    reason = normalize_reason(reason)
-    if not reason:
-        return {
-            "ok": False,
-            "errors": ["Enter a support reason before opening a user account record."],
-        }
-
     target_user = find_support_target(target_user_id)
     if not target_user:
         return {
             "ok": False,
             "errors": ["Choose a user account to review."],
         }
+
+    # Use the authenticated actor and resolved registry entry for both JSON and legacy reviews.
+    if admin_user.get("user_id") and admin_user["user_id"] == target_user["user_id"]:
+        return {"ok": True, "selected_user": safe_account_detail(target_user)}
+
+    reason = normalize_reason(reason)
+    if not reason:
+        return {"ok": False, "errors": ["Enter a support reason before opening a user account record."]}
 
     audit_entry = record_support_access(admin_user, target_user, reason)
     rendered_audit_entry = audit_entry_for_render(audit_entry)
@@ -469,7 +477,8 @@ def update_plan_testing(actor, uid, enabled, reason):
             target.pop("plan_testing_grant", None)
         save_users(payload)
         try:
-            record_support_access(owner, target, reason, action=access.GRANT if enabled else access.REVOKE)
+            record_support_access(owner, target, reason, action=access.GRANT if enabled else access.REVOKE,
+                                  change=("Disabled", access.LABEL) if enabled else (access.LABEL, "Disabled"))
         except Exception:
             latest = load_users()
             stored = accounts.find_user_by_id_in_payload(latest, uid)

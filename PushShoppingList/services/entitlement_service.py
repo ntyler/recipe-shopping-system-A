@@ -103,6 +103,14 @@ def _for_login(user):
     return dict(settings, owner=uid, grant=grant)
 
 
+def _audit_label(settings):
+    name = plans()[settings["plan"]]
+    mode = settings["mode"]
+    if mode == "normal":
+        return name
+    return f"{name} (custom simulation)" if mode == "custom" else f"{name} ({mode}% simulated)"
+
+
 def change_plan(data):
     from .admin_support_service import record_support_access
     user = accounts.current_user()
@@ -111,13 +119,13 @@ def change_plan(data):
         raise PlanError("Plan testing access is required.")
     settings = validate_settings(data)
     expires = time.time() + current_app.permanent_session_lifetime.total_seconds()
+    previous = current_policy(user["user_id"])
     with _sessions() as db:
         db.execute("DELETE FROM testing WHERE expires<=? OR login=?", (time.time(), _login()))
         if settings["plan"] != UNLIMITED:
             db.execute("INSERT INTO testing VALUES (?,?,?,?,?)",
                        (_login(), user["user_id"], grant, json.dumps(settings), expires))
-        mode = settings["mode"]
-        record_support_access(user, user, f"{plans()[settings['plan']]} · usage {mode}", action=SWITCH)
+        record_support_access(user, user, "", action=SWITCH, change=(_audit_label(previous), _audit_label(settings)))
     g.plan_policy = dict(settings, owner=user["user_id"], grant=grant)
 
 

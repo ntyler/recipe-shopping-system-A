@@ -38,8 +38,13 @@
                 <label>Account<select required name="target_user_id"><option value="">Choose account</option></select></label>
                 <button type="submit" class="um-primary">Open Support Record</button>
             </form>
-            <p>Account reviews are read-only. You’ll be asked for a reason, which the account holder can see.</p>
+            <p>Open your own record directly. To review another account, enter a reason the account holder can see.</p>
             <h4>Recent support access</h4>
+        </div>
+        <div class="um-account-filter" data-account-filter hidden>
+            <strong data-filter-target></strong>
+            <button type="button" data-return-record>Back to account details</button>
+            <button type="button" class="um-link" data-remove-account>Remove filter</button>
         </div>
         <div class="um-toolbar">
             <label class="um-search">{{ svg_icon("search") }}<input type="search" aria-label="Search name or email" placeholder="Search name or email" data-search></label>
@@ -78,18 +83,18 @@
         </details>
     </div>
     <div id="managementActions" popover aria-label="User actions"></div>
-    <dialog data-confirm aria-labelledby="confirmTitle">
+    <dialog data-confirm aria-labelledby="confirmTitle" aria-describedby="managementWarning">
         <form>
             <div class="um-between"><h4 id="confirmTitle"></h4><button type="button" data-close aria-label="Close">×</button></div>
             <div data-person></div>
-            <p data-warning></p>
+            <p data-warning id="managementWarning"></p>
             <label>Reason <textarea name="support_reason" required maxlength="300" autofocus rows="3"></textarea></label>
             <p data-error role="alert"></p>
             <div class="um-end"><button type="button" data-close>Cancel</button><button type="submit" class="um-primary"></button></div>
         </form>
     </dialog>
     <dialog data-drawer aria-labelledby="recordTitle">
-        <div class="um-between"><h4 id="recordTitle">Account details</h4><button type="button" data-close aria-label="Close">×</button></div>
+        <div class="um-between"><h4 id="recordTitle">Account details</h4><button type="button" autofocus data-close aria-label="Close">×</button></div>
         <div data-record></div>
     </dialog>
 </section>

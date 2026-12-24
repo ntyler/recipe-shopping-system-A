@@ -14,6 +14,9 @@
     const actions = find("#managementActions");
     const confirm = find("[data-confirm]");
     const drawer = find("[data-drawer]");
+    const accountFilter = find("[data-account-filter]");
+    const backToRecord = find("[data-return-record]");
+    let scopedReview, opener, menuTrigger;
     const form = confirm.querySelector("form");
     const reason = form.querySelector("textarea");
     const submit = form.querySelector("[type=submit]");
@@ -47,8 +50,13 @@
         if (Number.isNaN(date.valueOf())) return "";
         return new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     }
-    function person(user) {
-        const box = element("div", undefined, "um-person");
+    function person(user, interactive = false) {
+        const box = interactive ? button("", event => promptFor(user, "review", "", event.currentTarget), "um-person") :
+            element("div", undefined, "um-person");
+        if (interactive) {
+            box.setAttribute("aria-label", "View details for " + user.name);
+            box.dataset.accountId = user.id;
+        }
         const initials = user.name.split("@")[0].trim().split(/\s+/).slice(0,2).map(s => s[0]).join("");
         const avatar = element("span", initials.toUpperCase() || "?", "um-avatar");
         if (user.avatar) {
@@ -58,7 +66,7 @@
             image.src = "/static/" + user.avatar;
             avatar.append(image);
         }
-        const info = element("div");
+        const info = element("span");
         const name = element("strong", user.name);
         if (user.me) name.append(element("span", "You", "um-you"));
         info.append(name, element("small", user.email || "No email"));
@@ -82,19 +90,23 @@
         }
         return box;
     }
-    function eventList(events) {
+    function eventList(events, compact = false) {
         const list = element("div", undefined, "um-events");
         for (const event of events) {
             const item = element("details");
             const header = element("summary");
-            header.append(element("strong", event.action), element("span", event.target),
-                element("small", date(event.at)));
-            item.append(header, element("small", "By " + (event.actor || "Unknown administrator")));
-            if (event.action.startsWith("Admin ")) {
-                item.append(element("p", (event.before.join(" + ") || "Not recorded") +
-                    " → " + (event.after.join(" + ") || "Not recorded")));
-            }
-            item.append(element("p", event.reason || "No reason recorded"));
+            const actor = element("small", "By " + (event.actor || "Unknown administrator"));
+            header.append(element("strong", event.action));
+            if (!compact && event.target) header.append(element("span", event.target));
+            header.append(element("small", date(event.at)));
+            item.append(header);
+            if (compact) header.append(actor);
+            else item.append(actor);
+            const before = event.before?.join(" + ");
+            const after = event.after?.join(" + ");
+            if (before || after) item.append(element("p", (before || "Not recorded") + " → " + (after || "Not recorded")));
+            if (event.reason) item.append(element("p", event.reason));
+            if (compact && !before && !after && !event.reason) item.append(element("p", "No further details recorded."));
             list.append(item);
         }
         return list;
@@ -109,6 +121,27 @@
         for (const [key, value] of entries) list.append(element("dt", key), element("dd", value));
         return list;
     }
+    function activitySection(user, detail) {
+        const events = detail.history;
+        const section = element("details", undefined, "um-history");
+        const summary = element("summary");
+        summary.append(element("strong", "Administrative Activity (" + events.length + ")"));
+        if (events.length) {
+            const recent = events.length > 5 ? " · Showing 5 most recent" : "";
+            summary.append(element("small", "Last activity · " + date(events[0].at, "Date unavailable") + recent));
+        }
+        section.append(summary);
+        if (events.length) section.append(eventList(events.slice(0, 5), true));
+        else section.append(element("p", "No administrative activity has been recorded for this account."));
+        section.append(button("View full activity history →", () => {
+            opener = null;
+            drawer.close();
+            choose("events", {user, detail});
+            backToRecord.focus();
+            accountFilter.scrollIntoView({block:"nearest"});
+        }, "um-link"));
+        return section;
+    }
     function showRecord(user, detail) {
         const body = find("[data-record]");
         find("#recordTitle").textContent = destination === "support" ? "Support record" : "Account details";
@@ -118,32 +151,39 @@
         const fields = [
             ["Username", account.username || "Not set"],
             ["User ID", user.id], ["Sign-in provider", detail.provider || "Unknown"],
-            ["Account status", user.status.replaceAll("_"," ")], ["Email verified", user.verified ? "Yes" : "No"],
+            ["Account status", user.status.replaceAll("_"," ")], ["Created", date(user.created)],
+            ["Last sign-in", date(user.login, "Never recorded")],
+            ["Notifications", account.notifications_enabled ? "Enabled" : "Disabled"]
+        ];
+        const security = [
+            ["Email verified", user.verified ? "Yes" : "No"],
             ["Verified on", date(user.verified_at, "Not recorded")],
             ["Verification requested", date(user.requested_at, "Not recorded")],
             ["Phone verified", account.phone_verified ? "Yes" : "No"],
-            ["Notifications", account.notifications_enabled ? "Enabled" : "Disabled"],
-            ["Backup codes remaining", account.two_factor_backup_codes_remaining],
-            ["2FA", user.mfa ? "Enabled" : "Disabled"], ["Created", date(user.created)],
-            ["Last sign-in", date(user.login, "Never recorded")]
+            ["2FA", user.mfa ? "Enabled" : "Disabled"],
+            ["Backup codes remaining", account.two_factor_backup_codes_remaining]
         ];
         if (data.owner && user.sources.includes("Granted Admin")) {
             fields.push(["Granted by", user.grantor || "Unknown"], ["Granted on", date(user.granted)]);
         }
-        const history = element("h5", data.owner ? "Access history" : "Account reviews");
+        const history = activitySection(user, detail);
         const sessions = element("h5", "Device status");
         const activity = element("h5", "Membership & usage");
-        const sections = {activity, sessions, history};
+        const sections = {activity, sessions, history:history.querySelector("summary")};
         const jump = heading => {
-            heading.tabIndex = -1;
+            if (heading === sections.history) history.open = true;
+            else heading.tabIndex = -1;
             heading.focus({preventScroll:true});
-            heading.scrollIntoView({block:"start"});
+            const top = heading.getBoundingClientRect().top - drawer.getBoundingClientRect().top;
+            drawer.scrollTop += top - drawer.firstElementChild.offsetHeight - 12;
         };
         const links = element("div", undefined, "um-jumps");
         for (const section of Object.values(sections)) {
-            links.append(button(section.textContent, () => jump(section), "um-link"));
+            const label = section === sections.history ? "Administrative Activity" : section.textContent;
+            links.append(button(label, () => jump(section), "um-link"));
         }
-        body.append(links, facts(fields), element("h5", "Support tickets"));
+        body.append(links, element("h5", "Account overview"), facts(fields),
+            element("h5", "Security & verification"), facts(security), element("h5", "Support tickets"));
         if (user.submitted === null) {
             body.append(element("p", "Ticket counts are unavailable."));
         } else {
@@ -170,27 +210,33 @@
         if (!devices?.length) body.append(element("p", devices ? "No recent device reports." : "Device reports unavailable."));
         for (const device of devices || []) {
             body.append(facts([
-                [device.device_label, device.activity_label], ["Last active", date(device.last_active_at)],
+                [device.device_label || "Unknown device", device.activity_label || "Not recorded"],
+                ["Last active", date(device.last_active_at)],
                 ["Last report", date(device.timestamp)],
             ]));
             if (device.matched_identity_from_device) body.append(element("small", "Matched by device ID"));
         }
-        body.append(history, eventList(detail.history));
+        body.append(history);
         drawer.showModal();
         drawer.scrollTop = 0;
         if (sections[destination]) jump(sections[destination]);
     }
     const titles = {grant_testing:"Grant plan testing", revoke_testing:"Revoke plan testing", review:"View details", grant:"Grant admin access", revoke:"Revoke admin access", resend:"Resend verification email"};
-    function promptFor(user, kind, section = "") {
+    function promptFor(user, kind, section = "", trigger = document.activeElement) {
+        if (saving || loading) return;
         destination = section;
+        opener = actions.matches(":popover-open") ? menuTrigger : trigger;
         if (actions.matches(":popover-open")) actions.hidePopover();
         selected = user;
         action = kind;
         form.reset();
         error.textContent = "";
-        find("#confirmTitle").textContent = {
-            support:"Open support record", sessions:"View devices", activity:"Membership & usage",
-        }[section] || titles[kind];
+        if (kind === "review" && user.me) {
+            submitAction(true);
+            return;
+        }
+        find("#confirmTitle").textContent = kind === "review" ? "Review Account" : titles[kind];
+        reason.placeholder = kind === "review" ? "For example, investigating a reported membership or account access issue." : "";
         find("[data-person]").replaceChildren(person(user), roles(user));
         const warning = find("[data-warning]");
         if (kind === "grant_testing" || kind === "revoke_testing") {
@@ -200,7 +246,7 @@
         } else if (kind === "resend") {
             warning.textContent = "Send a new verification link to this account? Your reason will be recorded. Only the recipient can verify the address.";
         } else if (kind === "review") {
-            warning.textContent = "This review and your reason will be recorded and visible to the account holder. An email notice is sent when configured.";
+            warning.textContent = "You are about to view another user’s private account information. This action and your reason will be recorded for accountability. The account holder can see the review and your reason. An email notice is sent when configured.";
         } else {
             warning.textContent = (kind === "grant"
                 ? "This person will have administrator access to accounts and the support queue."
@@ -210,16 +256,17 @@
                 (user.assigned === null ? " Open ticket count unavailable." : " Open tickets assigned to this account: " + user.assigned + ".") +
                 " Assignments will stay unchanged.";
         }
-        submit.textContent = kind === "review" ? "Open record" : titles[kind];
+        submit.textContent = kind === "review" ? "Open Account Details" : titles[kind];
         submit.classList.toggle("um-revoke", kind === "revoke");
         submit.disabled = true;
         confirm.showModal();
         reason.focus();
     }
     function menu(user, anchor) {
+        menuTrigger = anchor;
         if (actions.matches(":popover-open")) actions.hidePopover();
         actions.replaceChildren(button(titles.review, () => promptFor(user,"review")));
-        for (const [label, section] of [["Open support record", "support"], ["View devices", "sessions"], ["Membership & usage", "activity"]]) {
+        for (const [label, section] of [["Open support record", "support"], ["View devices", "sessions"], ["Membership & usage", "activity"], ["Administrative Activity", "history"]]) {
             actions.append(button(label, () => promptFor(user, "review", section)));
         }
         if (user.can_resend) actions.append(button(titles.resend, () => promptFor(user,"resend")));
@@ -255,7 +302,7 @@
                 td.append(child);
                 return td;
             }
-            cell(person(user));
+            cell(person(user, true));
             cell(roles(user));
             const state = element("span", {active:"Active",pending:"Pending verification",inactive:"Inactive"}[user.state], "um-state");
             state.classList.toggle("um-ok", user.active);
@@ -279,6 +326,7 @@
             const trigger = button("•••", () => menu(user, trigger), "um-more");
             trigger.setAttribute("aria-label", "Actions for " + user.name);
             trigger.setAttribute("aria-controls", actions.id);
+            trigger.dataset.accountId = user.id;
             cell(trigger);
         }
         return table;
@@ -479,9 +527,16 @@
     support.querySelector("form").onsubmit = event => {
         event.preventDefault();
         const user = data.users.find(item => item.id === account.value);
-        if (user) promptFor(user, "review", "support");
+        if (user) promptFor(user, "review", "support", event.submitter || account);
     };
-    function choose(key) {
+    function setAccountScope(review) {
+        // Keep only the open review in memory while the user navigates its filtered log.
+        scopedReview = review;
+        accountFilter.hidden = !review;
+        find("[data-filter-target]").textContent = review ? "Activity for " + review.user.name : "";
+    }
+    function choose(key, review = null) {
+        setAccountScope(review);
         message.textContent = "";
         reset();
         view = ["active","inactive","pending"].includes(key) ? "all" : key;
@@ -546,6 +601,7 @@
         }
         const events = view === "events" || view === "support";
         const rows = events ? data.events.filter(e =>
+            (!scopedReview || e.target_id === scopedReview.user.id) &&
             (view !== "support" || e.action === "Account reviewed") &&
             (!rules.actor || rules.actor === e.actor) && (!rules.action || rules.action === e.action) &&
             (!rules.from || day(e.at) >= rules.from) && (!rules.through || day(e.at) <= rules.through) &&
@@ -583,7 +639,10 @@
         directory.inert = true;
         message.textContent = "Loading accounts…";
         try {
-            data = await request();
+            const latest = await request();
+            if (scopedReview && (latest.csrf !== data?.csrf || latest.owner !== data.owner ||
+                    !latest.users.some(user => user.id === scopedReview.user.id))) setAccountScope(null);
+            data = latest;
             for (const key of ["action","actor"]) {
                 const select = find('[data-key="' + key + '"]');
                 const value = select.value;
@@ -606,7 +665,7 @@
                 const user = data.users.find(item => item.id === previous.user_id);
                 destination = "";
                 if (user && previous.workspace) showRecord(user, {
-                    account:previous, provider:previous.provider_label, history:data.events.filter(item => item.target === user.email),
+                    account:previous, provider:previous.provider_label, history:data.events.filter(item => item.target_id === user.id),
                 });
                 else if (user) {
                     search.value = user.email;
@@ -615,6 +674,7 @@
             }
         } catch {
             directory.hidden = true;
+            setAccountScope(null);
             data = null;
             account.length = 1;
             lookup.value = "";
@@ -630,35 +690,69 @@
     }
     reason.oninput = () => { submit.disabled = !reason.value.trim() || saving; };
     confirm.oncancel = event => { if (saving) event.preventDefault(); };
-    form.onsubmit = async event => {
+    form.onsubmit = event => {
         event.preventDefault();
-        if (saving || !reason.value.trim()) return;
+        if (reason.value.trim()) submitAction(false);
+    };
+    async function submitAction(selfReview) {
+        if (saving) return;
         saving = true;
         error.textContent = "";
         form.querySelectorAll("button,textarea").forEach(el => el.disabled = true);
         try {
+            const {csrf, owner} = data;
             const result = await request({
-                method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":data.csrf},
+                method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},
                 body:JSON.stringify({action, id:selected.id, reason:reason.value.trim()})
             });
-            confirm.close();
+            if (confirm.open) confirm.close();
             await refresh(result.message);
-            if (action === "review" && data) {
+            if (action === "review" && data?.csrf === csrf && data.owner === owner) {
                 const latest = data.users.find(user => user.id === selected.id);
                 if (latest && !root.hidden && root.getClientRects().length) showRecord(latest, result);
             }
         } catch (err) {
-            error.textContent = err instanceof SyntaxError ? "Check the activity log before retrying." : err.message;
+            const target = selfReview ? message : error;
+            target.textContent = err instanceof SyntaxError ? "Check the activity log before retrying." : err.message;
         } finally {
             saving = false;
             form.querySelectorAll("button,textarea").forEach(el => el.disabled = false);
         }
+    }
+    drawer.onclose = () => {
+        if (drawer.open) return;
+        find("[data-record]").replaceChildren();
+        // A directory refresh replaces the table row that opened the dialog.
+        const target = opener?.dataset.accountId ? all("[data-account-id]").find(el =>
+            el.dataset.accountId === opener.dataset.accountId && el.className === opener.className) : opener;
+        if (!root.hidden) target?.focus({preventScroll:true});
+        opener = null;
     };
-    drawer.onclose = () => find("[data-record]").replaceChildren();
+    find("[data-remove-account]").onclick = () => {
+        setAccountScope(null);
+        page = 0;
+        render();
+        search.focus();
+    };
+    backToRecord.onclick = async () => {
+        if (!scopedReview || loading) return;
+        const review = scopedReview;
+        // Revalidate admin access and the current login before restoring the already reviewed snapshot.
+        await refresh();
+        if (review !== scopedReview || root.hidden) return;
+        opener = backToRecord;
+        destination = "history";
+        showRecord(data.users.find(user => user.id === review.user.id), {
+            ...review.detail, history:data.events.filter(event => event.target_id === review.user.id)
+        });
+    };
+    new MutationObserver(() => {
+        if (root.hidden && scopedReview) setAccountScope(null);
+    }).observe(root, {attributes:true, attributeFilter:["hidden"]});
     all("[data-close]").forEach(btn => btn.onclick = () => btn.closest("dialog").close());
     all("[data-summary],[data-view]").forEach(btn => btn.onclick = () => choose(btn.dataset.summary || btn.dataset.view));
     refine.onclick = () => showFilters(filters.hidden);
-    find("[data-clear]").onclick = () => choose(view);
+    find("[data-clear]").onclick = () => choose(view, scopedReview);
     search.oninput = sort.onchange = filters.onchange = () => { page = 0; render(); };
     all("[data-page]").forEach(btn => btn.onclick = () => {
         page += Number(btn.dataset.page);

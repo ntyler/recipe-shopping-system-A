@@ -784,10 +784,14 @@ def test_admin_support_view_is_admin_only_reasoned_and_audited():
     assert "update_account_admin_access" in route
     assert 'name="admin_access_action"' not in support_template
     assert "settingsUserManagementPanel" in support_template
-    assert 'name="csrf_token"' in support_template
+    assert 'data-token="{{ csrf_token }}"' in support_template
+    assert '{% include "sections/guest_cleanup.html" %}' in support_template
+    cleanup = (ROOT / "PushShoppingList/templates/sections/guest_cleanup.html").read_text(encoding="utf-8")
+    assert 'name="csrf_token"' in cleanup and "required" in cleanup
     assert "Activity Log" in directory
-    assert 'name="support_reason"' in directory and 'name="support_reason"' not in support_template
-    assert "required" in support_template
+    assert 'name="support_reason" required' in directory and 'name="support_reason"' not in support_template
+    management = (ROOT / "PushShoppingList/static/js/user-management.js").read_text(encoding="utf-8")
+    assert "X-CSRF-Token" in management and "management.valid_token" in route
     assert "open_admin_support_record_route" in route
     assert "if not active_admin(admin_user)" in route
     assert "record_support_access" in service
