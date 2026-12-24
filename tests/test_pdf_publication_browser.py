@@ -95,6 +95,7 @@ def test_published_pdf_matches_preview(library, rules_app, monkeypatch, tmp_path
             images[0].save(Path(os.environ["RECIPE_PDF_QA"]) / f"recipe-{name}.png")
         for name, content in (("selected",documents[3]), ("substitutes",documents[5])):
             (Path(os.environ["RECIPE_PDF_QA"]) / f"ingredients-{name}.pdf").write_bytes(content)
+    assert all("Print substitutes" not in text for text in texts)
     assert "Serve chilled." in texts[0] and "2/5" in texts[0] and "Nutrition" in texts[0]
     assert all("Serve chilled." not in text and "8 servings" in text for text in texts[2:])
     assert "2/5" in texts[3] and "3/5" in texts[-1]

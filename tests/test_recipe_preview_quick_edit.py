@@ -2977,6 +2977,86 @@ def test_quick_combined_view_keeps_mobile_draft_and_edits_selected_bundle(monkey
     """)
 
 
+def test_print_substitutes_footer_shares_preview_preference(monkeypatch, tmp_path):
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(9000);
+        const ingredients = preview.locator('.recipe-preview-ingredients');
+        const footer = ingredients.locator(':scope > ul + .recipe-preview-ingredient-footer');
+        const toggle = footer.getByRole('checkbox', {name:'Print substitutes'});
+        const controls = preview.locator('[data-preview-option=print_substitutes]');
+        const expectBoth = async value => {
+            assert.deepEqual(await controls.evaluateAll(nodes => nodes.map(el => el.checked)), [value,value]);
+        };
+        const patches = [];
+        const preference = request => request.method() === 'PATCH'
+            && new URL(request.url()).pathname === '/api/account/recipe-pdf-preferences';
+        page.on('request', request => {
+            if (preference(request)) patches.push(request.postDataJSON().changes);
+        });
+        const saved = () => page.waitForResponse(r => preference(r.request()) && r.ok());
+        const tasks = () => ingredients.locator('.recipe-task-check').evaluateAll(nodes => nodes.map(el => el.checked));
+        const initialTasks = await tasks();
+        await expectBoth(false);
+        assert.equal(await footer.locator('label').getAttribute('title'),
+            'Include alternative ingredients and combinations in the printed recipe and PDF.');
+        await toggle.focus();
+        await Promise.all([saved(), toggle.press('Space')]);
+        await expectBoth(true);
+        assert(await toggle.evaluate(el => document.activeElement === el));
+        assert.deepEqual(await tasks(), initialTasks);
+        assert.equal(await snapshot(), draft);
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        await expectBoth(true);
+        await render('3x');
+        await expectBoth(true);
+        for (const view of ['Combined','Detailed']) {
+            await Promise.all([saved(), click(view)]);
+            await expectBoth(true);
+        }
+        await page.emulateMedia({media:'print'});
+        assert(await footer.isHidden());
+        await page.emulateMedia({media:'screen'});
+        await page.setViewportSize({width:390, height:844});
+        assert(await toggle.isVisible());
+        const x = async locator => (await locator.boundingBox()).x;
+        assert.equal(await x(toggle), await x(ingredients.locator('.recipe-task-check').first()));
+        await Promise.all([saved(), footer.locator('label').click()]);
+        await expectBoth(false);
+        assert.deepEqual(patches.filter(p => 'print_substitutes' in p),
+            [{print_substitutes:true}, {print_substitutes:false}]);
+        assert.equal(await snapshot(), draft);
+        assert.equal(saves, 0);
+    """)
+
+
+def test_print_substitutes_footer_follows_first_choice_and_undo(monkeypatch, tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
+    ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
+    for item in ingredients:
+        for key in ("substitutions", "selection_required", "default_option_id"):
+            item.pop(key, None)
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        page.setDefaultTimeout(9000);
+        const footer = preview.locator('.recipe-preview-ingredient-footer');
+        const toolbar = preview.locator('#recipePreviewOptions [data-preview-option=print_substitutes]');
+        assert.equal(await footer.count(), 0);
+        await toolbar.check();
+        await click('Add choice group');
+        await dialog.locator('[data-choice-label]').fill('Soup base');
+        const fields = dialog.locator('[data-choice-field=ingredient]');
+        await fields.nth(0).fill('chicken broth');
+        await fields.nth(1).fill('vegetable broth');
+        await render('Done', dialog);
+        assert(await footer.getByRole('checkbox').isChecked());
+        await render('Undo');
+        assert.equal(await footer.count(), 0);
+        assert(await toolbar.isChecked());
+        await render('Redo');
+        assert(await footer.getByRole('checkbox').isChecked());
+        assert.equal(saves, 0);
+    """, ingredients=ingredients)
+
+
 def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, tmp_path):
     fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
     ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]

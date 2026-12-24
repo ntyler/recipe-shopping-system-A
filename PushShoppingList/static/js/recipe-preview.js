@@ -6,6 +6,7 @@ const RECIPE_PDF_DEFAULTS = {
     show_favorites_rating: true, combine_ingredients: false,
 };
 const RECIPE_PREVIEW_SAVED_OPTIONS = Object.keys(RECIPE_PDF_DEFAULTS);
+const RECIPE_PRINT_SUBSTITUTES_CONTROL = `<label title="Include alternative ingredients and combinations in the printed recipe and PDF."><input type="checkbox" data-preview-option="print_substitutes">Print substitutes</label>`;
 
 function recipePreviewPreferencesKey() {
     const {isGuestDemo, viewerUserId} = document.body.dataset;
@@ -616,7 +617,7 @@ async function openIntegratedRecipePreview({history = true} = {}) {
                     <label><input type="checkbox" data-preview-option="show_image" checked>Recipe image</label>
                     <label><input type="checkbox" data-preview-option="show_nutrition" checked>Nutrition</label>
                     <label title="Include bundle headings and the source breakdown for combined amounts"><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label>
-                    <label title="Include alternatives next to the selected ingredients"><input type="checkbox" data-preview-option="print_substitutes">Print substitutes</label>
+                    ${RECIPE_PRINT_SUBSTITUTES_CONTROL}
                     <label><input type="checkbox" data-preview-option="print_notes">Print Notes</label>
                     <label><input type="checkbox" data-preview-option="show_favorites_rating" checked>Favorites &amp; Rating</label>
                 </div>
@@ -902,6 +903,11 @@ function renderIntegratedRecipePreview(state) {
         combined: recipePreviewCombined(state),
         recipeNotes: state.draft.recipe_notes, notesBusy: state.notesBusy, editing: Boolean(state.quick),
     });
+    // Keep the preference outside the replaceable list and the shared PDF renderer.
+    if (r.ingredient_groups?.some(group => group.is_choice)) {
+        state.page.querySelector('.recipe-preview-ingredients').insertAdjacentHTML('beforeend',
+            `<div class="recipe-preview-ingredient-footer">${RECIPE_PRINT_SUBSTITUTES_CONTROL}</div>`);
+    }
     const input = state.page.querySelector('#recipePreviewServings');
     const title = state.page.querySelector('.recipe-preview-summary h1');
     title.insertAdjacentHTML('afterend', '<button type="button" class="recipe-preview-plan-button" data-preview-action="meal-plan" aria-controls="recipePreviewMealPanel">Add to Meal Plan</button>');
