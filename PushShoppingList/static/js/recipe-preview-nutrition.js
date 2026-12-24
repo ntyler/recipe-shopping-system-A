@@ -41,9 +41,12 @@ function unitOptions(unit) {
 // The preview formats converted numbers for reading. Only invert an actual
 // change, using decimal digits so repeated display toggles cannot round the draft.
 function storageAmount(number, model, sourceMode) {
+    // For whole-recipe nutrition multiply by the original count directly.
+    // Dividing by the rounded decimal representation of 1/count loses precision.
+    const factor = sourceMode === 'per_weight' ? model.nutrition_display_factor : null;
     if (!sourceMode || sourceMode === model.nutrition_mode) return number;
-    const count = String(model.base_servings).match(/^\d+(?:\.\d+)?/)?.[0];
-    if (!count || !(Number(count) > 0) || model.nutrition_modes.length !== 2) return null;
+    const count = factor || String(model.base_servings).match(/\d+(?:\.\d+)?/)?.[0];
+    if (!count || !(Number(count) > 0) || (!factor && model.nutrition_modes.length !== 2)) return null;
     const decimal = value => {
         const [whole, fraction = ''] = value.split('.');
         return [BigInt(whole + fraction), 10n ** BigInt(fraction.length)];

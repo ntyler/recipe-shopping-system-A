@@ -22,7 +22,12 @@ def library(rules_app, reviewed, monkeypatch):
     monkeypatch.setattr(edit, "load_recipe_ingredients", quantities.load_recipe_ingredients)
     with rules_app.test_request_context("/"):
         session["user_id"] = "user-a"
-        for index, servings in enumerate(("4 servings", "6", "3 portions", "4–6", "", "2.5")):
+        nutrition = [
+            ("4 servings", "659 kcal", "per serving"), ("6", "1,800 kcal", "whole recipe"),
+            ("3 portions", "329.5 kcal", "per portion"), ("4–6", "200 kcal", "per 100 g"),
+            ("", "425 kcal", "whole recipe"), ("2.5", "340 kcal", ""),
+        ]
+        for index, (servings, calories, basis) in enumerate(nutrition):
             url = f"https://example.com/dish{index}"
             edit.save_recipe_output(url, {
                 "source_url": url, "recipe_title": "Papas a la Huancaína" if not index else f"Recipe {index}",
@@ -31,7 +36,7 @@ def library(rules_app, reviewed, monkeypatch):
                 "ingredients": [{"ingredient": "potatoes", "quantity": "4", "unit": "piece"},
                                 {"ingredient": "crema" if not index else "milk", "quantity": "1", "unit": "cup"}],
                 "instructions": ["Boil the potatoes and serve with the sauce."],
-                "nutrition": {"calories": "659 kcal", "serving_basis": "per serving"},
+                "nutrition": {"calories": calories, "serving_basis": basis},
             })
     return reviewed
 

@@ -37,6 +37,9 @@ from PushShoppingList.services.recipe_quantity_service import (
     scale_servings,
 )
 from PushShoppingList.services.recipe_url_service import recipe_cover_image_url
+from PushShoppingList.services.recipe_nutrition_basis import (
+    PORTION_WEIGHTS, RECIPE_WEIGHTS, nutrition_factors, serving_count,
+)
 
 
 class RecipePreviewError(ValueError):
@@ -176,41 +179,55 @@ def preview_ingredient_groups(recipe, rows, selected, scale, type_registry=None)
             for requirement in ingredient_requirements(recipe)]
 
 
-def preview_nutrition(recipe, scale, requested_mode):
-    source = recipe.get("nutrition")
-    if isinstance(source, list):
-        rows = [
-            {"key": text(row.get("key") or row.get("name") or row.get("label")),
-             "value": text(row.get("value"))}
-            for row in source if isinstance(row, dict)
-        ]
-    else:
-        rows = recipe_edit_service.normalize_nutrition_rows(source)
+def _nutrition_source(recipe):
+    rows = recipe_edit_service.normalize_nutrition_rows(recipe.get("nutrition"))
     basis = next((text(row.get("value")) for row in rows if row.get("key") == "serving_basis"), "")
     basis = basis or text(recipe.get("nutrition_serving_basis"))
-    normalized_basis = basis.lower().strip()
-    whole_recipe = bool(re.fullmatch(r"(?:per |for (?:the )?)?(?:whole|full|entire|total) recipe", normalized_basis))
-    per_serving = normalized_basis in {"per serving", "per portion", "1 serving", "one serving"}
-    source_mode = "whole_recipe" if whole_recipe else "per_serving" if per_serving else None
-    count_match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(?:servings?|portions?|people)?", text(recipe_base_servings(recipe)), re.I)
-    count = Decimal(count_match[1]) if count_match else None
-    valid_count = count is not None and count > 0
-    modes = (["per_serving", "whole_recipe"] if valid_count else [source_mode]) if source_mode else []
-    mode = requested_mode if requested_mode in modes else source_mode
-    notice = ("Set the saved nutrition basis to per serving or whole recipe to enable conversion." if not source_mode
-              else "Set a valid base serving count to convert nutrition between per serving and whole recipe." if not valid_count else "")
-    factor = Decimal(1)
+    source_mode, factors = nutrition_factors(recipe, basis, recipe_base_servings(recipe))
+    return rows, basis, source_mode, factors
+
+
+def library_energy(recipe):
+    """Send only the unrounded 1x energy amounts. The card scales only the batch."""
+    rows, basis, _, factors = _nutrition_source(recipe)
+    raw = next((text(row["value"]) for row in rows
+                if text(row["key"]).lower() in {"calories", "energy", "caloriecontent", "caloriescontent"}
+                and text(row["value"])), "")
+    match = re.fullmatch(r"(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:k?cal|calories?)?", raw, re.I)
+    count = serving_count(recipe_base_servings(recipe))
+    result = {"serving_basis": basis, "calories": None, "energy": "",
+              "base_serving_count": float(count) if count and math.isfinite(float(count)) else None}
+    if not match:
+        # Preserve explicitly labeled values such as kJ and upper bounds without
+        # interpreting them as exact kcal or exposing invalid numerical strings.
+        if re.fullmatch(r"[<>≤≥]?\s*\d+(?:\.\d+)?\s*(?:kj|k?cal|calories?)", raw, re.I):
+            result["energy"] = raw
+        return result
+    amount = Decimal(match[1].replace(",", ""))
+    values = {mode: float(amount * factor) for mode, factor in factors.items()}
+    if not math.isfinite(float(amount)) or any(not math.isfinite(v * 1000) for v in values.values()):
+        return result
+    result.update(energy=f"{match[1]} kcal", calories=values.get("per_serving", float(amount)),
+                  kcal_per_serving=values.get("per_serving"), kcal_at_base=values.get("whole_recipe"))
+    return result
+
+
+def preview_nutrition(recipe, scale, requested_mode):
+    rows, basis, source_mode, factors = _nutrition_source(recipe)
+    modes = [key for key in ("per_serving", "whole_recipe") if key in factors]
+    mode = requested_mode if requested_mode in modes else next(iter(modes), None)
+    notice = ("Set a known nutrition basis and any required serving weight to enable conversion." if not source_mode
+              else "Set a valid base serving count to convert nutrition between per serving and whole recipe." if len(modes) < 2 else "")
+    factor = factors.get(mode, Decimal(1))
     if mode == "whole_recipe":
-        factor = Decimal(str(scale)) * (count if per_serving else 1)
-    elif mode == "per_serving" and whole_recipe:
-        factor = Decimal(1) / count
+        factor *= Decimal(str(scale))
     result = []
     for row in rows:
         key, value = text(row.get("key")), text(row.get("value"))
         if not key or not value or key == "serving_basis":
             continue
         if factor != 1:
-            match = re.fullmatch(r"([<>≤≥]?)\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(kcal|cal|kj|g|mg|mcg|µg|μg|ug|iu)?", value, re.I)
+            match = re.fullmatch(r"([<>≤≥]?)\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(kcal|cal|calories?|kj|g|mg|mcg|µg|μg|ug|iu)?", value, re.I)
             if match:
                 number = Decimal(match[2].replace(",", "")) * factor
                 formatted = format(Decimal(format(number, ".10g")), "f")
@@ -221,7 +238,7 @@ def preview_nutrition(recipe, scale, requested_mode):
                 value = f"Not converted (saved: {value})"
         result.append({"key": key, "value": value})
     label = {"per_serving": "Per serving", "whole_recipe": "Whole recipe"}.get(mode, basis or "Serving basis not specified")
-    return result, label, mode, modes, notice, source_mode
+    return result, label, mode, modes, notice, source_mode, format(factor, "f")
 
 
 def preview_nutrition_summary(rows):
@@ -365,6 +382,12 @@ def prepare_recipe_preview(payload):
     if draft is not None and not isinstance(draft, dict):
         raise RecipePreviewError("Recipe draft must be an object.")
     if draft:
+        # The editor submits nutrient rows. Retain the saved weight reference
+        # when these rows replace the stored nutrition dictionary.
+        if isinstance(saved.get("nutrition"), dict) and "nutrition" in draft:
+            for key in PORTION_WEIGHTS + RECIPE_WEIGHTS:
+                if key in saved["nutrition"]:
+                    recipe.setdefault(key, saved["nutrition"][key])
         allowed = {
             "recipe_title", "display_name", "description", "source_url", "author", "author_name",
             "recipe_author", "cuisine", "cuisine_tags", "dietary_preferences", "dietary_preference", "recipe_categories", "categories", "prep_time_group",
@@ -386,7 +409,7 @@ def project_recipe_preview(payload, url, saved, recipe):
     options = preview_options(payload.get("options"), recipe)
     type_registry = ingredient_type_service.ingredient_type_registry_payload()
     resolved, selected = resolve_preview_recipe(recipe, options["scale"], payload.get("ingredient_option_selections"), type_registry)
-    nutrition, basis, nutrition_mode, nutrition_modes, nutrition_notice, source_mode = preview_nutrition(
+    nutrition, basis, nutrition_mode, nutrition_modes, nutrition_notice, source_mode, factor = preview_nutrition(
         recipe, options["scale"], options["nutrition_mode"]
     )
     cover = saved.get("cover_image") if isinstance(saved.get("cover_image"), dict) else {}
@@ -447,6 +470,7 @@ def project_recipe_preview(payload, url, saved, recipe):
         "nutrition_basis": basis,
         "nutrition_mode": nutrition_mode,
         "nutrition_source_mode": source_mode,
+        "nutrition_display_factor": factor,
         "nutrition_modes": nutrition_modes,
         "nutrition_notice": nutrition_notice,
         "nutrition_context": (("Total for " if nutrition_mode == "whole_recipe" else "Per serving · Makes " if nutrition_mode == "per_serving" else "Recipe yield: ")

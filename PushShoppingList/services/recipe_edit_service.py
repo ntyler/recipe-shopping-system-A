@@ -150,6 +150,7 @@ from PushShoppingList.services.recipe_quantity_service import effective_recipe_q
 from PushShoppingList.services.recipe_quantity_service import recipe_base_ingredient_quantity
 from PushShoppingList.services.recipe_quantity_service import recipe_base_ingredient_unit
 from PushShoppingList.services.recipe_quantity_service import recipe_base_servings
+from PushShoppingList.services.recipe_nutrition_basis import PORTION_WEIGHTS, RECIPE_WEIGHTS, is_portion_basis
 from PushShoppingList.services.recipe_quantity_service import update_recipe_quantity
 from PushShoppingList.services.recipe_image_progress_service import finish_recipe_image_progress
 from PushShoppingList.services.recipe_image_progress_service import start_recipe_image_progress
@@ -3748,8 +3749,8 @@ def editable_restaurant_usage_calories(recipe_data):
     nutrition = recipe_data.get("nutrition") if isinstance(recipe_data, dict) else {}
     if not isinstance(nutrition, dict):
         return ""
-    serving_basis = clean_recipe_menu_text(nutrition.get("serving_basis")).casefold()
-    if serving_basis and "serving" not in serving_basis:
+    serving_basis = nutrition.get("serving_basis") or recipe_data.get("nutrition_serving_basis")
+    if not nutrition.get("calories_per_serving") and not is_portion_basis(serving_basis):
         return ""
     calories = clean_recipe_menu_text(
         nutrition.get("calories_per_serving")
@@ -7992,6 +7993,13 @@ def save_editable_recipe(original_url, payload, require_existing=False, *, previ
             or ""
         ).strip(),
     }
+    # Import jobs attach provenance alongside the rows. Keep it with the saved
+    # recipe instead of leaving the menu stub's "not_generated" placeholder.
+    inference = payload.get("nutrition_inference")
+    if (isinstance(inference, dict) and inference.get("status") == "generated"
+            and inference.get("calories") and inference["calories"] == recipe_data["nutrition"].get("calories")
+            and inference.get("serving_basis") == recipe_data["nutrition"].get("serving_basis")):
+        recipe_data["nutrition_inference"] = deepcopy(inference)
     if "source_edits" in payload:
         # Standalone source controls edit references, never shared restaurant
         # fields or browser-supplied storage paths. Keep the legacy API intact.
@@ -9896,7 +9904,7 @@ def estimate_recipe_nutrition(payload):
             "error": "Missing OPENAI_API_KEY environment variable.",
         }
 
-    serving_basis = recipe_nutrition_serving_basis(payload.get("nutrition"))
+    serving_basis = recipe_nutrition_serving_basis(payload.get("nutrition"), payload.get("nutrition_serving_basis"))
     prompt = build_nutrition_estimate_prompt(payload, serving_basis)
     model, _model_source = job_model_value_for_env(
         "OPENAI_NUTRITION_MODEL",
@@ -9962,11 +9970,15 @@ def estimate_recipe_nutrition(payload):
     rows = [{"key": "serving_basis", "value": serving_basis}]
     for key in NUTRITION_ESTIMATE_FIELDS:
         value = normalize_estimated_nutrition_value(key, nutrition.get(key))
-        rows.append({"key": key, "value": value})
+        if key == "calories" and not re.fullmatch(r"\d+(?:,\d{3})*(?:\.\d+)?\s*kcal", value, re.I):
+            return {"ok": False, "error": "Nutrition estimation did not return a usable calorie amount."}
+        if value:
+            rows.append({"key": key, "value": value})
 
     return {
         "ok": True,
         "nutrition": rows,
+        "model": model,
     }
 
 
@@ -10984,53 +10996,44 @@ def save_uploaded_recipe_detail_image_file(recipe_url, image_kind, target, uploa
     return f"{STEP_IMAGE_URL_PREFIX}/{filename}"
 
 
-def recipe_nutrition_serving_basis(nutrition_rows):
-    if isinstance(nutrition_rows, dict):
-        return str(nutrition_rows.get("serving_basis") or "per serving").strip() or "per serving"
-
-    if isinstance(nutrition_rows, list):
-        for row in nutrition_rows:
-            if not isinstance(row, dict):
-                continue
-
-            key = str(row.get("key") or row.get("label") or "").strip().lower()
-            if key == "serving_basis":
-                return str(row.get("value") or "per serving").strip() or "per serving"
-
-    return "per serving"
+def recipe_nutrition_serving_basis(nutrition_rows, fallback=None):
+    # Only new estimates have a default target. Existing values keep their basis.
+    for row in normalize_nutrition_rows(nutrition_rows):
+        if row["key"].lower() == "serving_basis" and row["value"].strip():
+            return row["value"].strip()
+    return str(fallback or "").strip() or "per serving"
 
 
 def build_nutrition_estimate_prompt(recipe, serving_basis):
+    # Empty field values describe the schema without seeding plausible answers.
+    schema = {"nutrition": dict.fromkeys(NUTRITION_ESTIMATE_FIELDS, "")}
     recipe_payload = {
         "title": str(recipe.get("recipe_title") or recipe.get("display_name") or "").strip(),
-        "servings": str(recipe.get("servings") or "").strip(),
+        "servings": str(recipe_base_servings(recipe) or "").strip(),
         "serving_basis": serving_basis,
-        "ingredients": nutrition_prompt_ingredients(recipe.get("ingredients", [])),
+        "ingredients": nutrition_prompt_ingredients(recipe.get("ingredients", []), recipe),
         "equipment": sanitize_text_list(recipe.get("equipment", [])),
         "instructions": nutrition_prompt_instructions(recipe.get("instructions", [])),
     }
+    nutrition = recipe.get("nutrition")
+    for source in (nutrition if isinstance(nutrition, dict) else {}, recipe):
+        for key in PORTION_WEIGHTS + RECIPE_WEIGHTS:
+            if source.get(key):
+                recipe_payload[key] = str(source[key]).strip()
 
     return f"""
 Estimate the nutrition values for this recipe.
 
-Return ONLY valid JSON with this exact shape:
-{{
-  "nutrition": {{
-    "calories": "659 kcal",
-    "carbohydrates": "57 g",
-    "protein": "17 g",
-    "fat": "40 g",
-    "saturated_fat": "16 g",
-    "cholesterol": "37 mg",
-    "sodium": "649 mg",
-    "fiber": "3 g",
-    "sugar": "0.2 g"
-  }}
-}}
+Return ONLY valid JSON using this schema. Replace empty fields with recipe-specific estimates.
+{json.dumps(schema, ensure_ascii=False, indent=2)}
 
 Rules:
 - Estimate values for the serving basis: {serving_basis}.
-- Use the recipe servings to divide the full recipe when servings are available.
+- Calculate the entire recipe from the supplied ingredients first.
+- Divide by the original serving count exactly once for per-serving estimates only.
+- For whole-recipe estimates keep the full totals. For a weight reference use the
+  stated weight only when the yield weight is known. Never invent a serving count.
+- If the requested basis cannot be calculated, leave the amounts empty.
 - Use the provided ingredient quantities, units, and preparation details.
 - Use common USDA-style approximations when exact brands are unknown.
 - Do not invent extra ingredients.
@@ -11045,7 +11048,7 @@ Recipe JSON:
 """
 
 
-def nutrition_prompt_ingredients(ingredients):
+def nutrition_prompt_ingredients(ingredients, recipe=None):
     if not isinstance(ingredients, list):
         return []
 
@@ -11058,8 +11061,8 @@ def nutrition_prompt_ingredients(ingredients):
 
         rows.append({
             "ingredient": str(item.get("ingredient") or "").strip(),
-            "quantity": str(item.get("quantity") or "").strip(),
-            "unit": str(item.get("unit") or "").strip(),
+            "quantity": str(recipe_base_ingredient_quantity(item, recipe) or "").strip(),
+            "unit": str(recipe_base_ingredient_unit(item, recipe) or "").strip(),
             "preparation": str(item.get("preparation") or "").strip(),
             "original_text": str(item.get("original_text") or "").strip(),
         })
@@ -11089,13 +11092,18 @@ def nutrition_prompt_instructions(instructions):
 
 
 def normalize_estimated_nutrition_value(key, value):
-    if value is None:
+    if value is None or isinstance(value, bool):
         return ""
 
     if isinstance(value, dict):
-        amount = str(value.get("amount") or value.get("value") or "").strip()
+        amount = value.get("amount") if value.get("amount") is not None else value.get("value")
+        if amount is None or not str(amount).strip():
+            return ""
         unit = str(value.get("unit") or "").strip()
-        return f"{amount} {unit}".strip()
+        value = f"{amount} {unit}".strip()
+
+    if isinstance(value, str) and re.fullmatch(r"\d+(?:\.\d+)?", value.strip()):
+        value = float(value)
 
     if isinstance(value, (int, float)):
         if key == "calories":
@@ -12328,6 +12336,16 @@ def normalize_instruction_rows(value):
 
 
 def normalize_nutrition_rows(nutrition, include_defaults=False):
+    if isinstance(nutrition, list):
+        rows = []
+        for row in nutrition:
+            if not isinstance(row, dict):
+                continue
+            key = str(row.get("key") or row.get("name") or row.get("label") or "").strip()
+            value = row.get("value")
+            if key and isinstance(value, (str, int, float)) and not isinstance(value, bool):
+                rows.append({**row, "key": key, "value": str(value).strip()})
+        return rows
     if not isinstance(nutrition, dict):
         return []
 
@@ -12342,11 +12360,10 @@ def normalize_nutrition_rows(nutrition, include_defaults=False):
 
     if include_defaults:
         for key in DEFAULT_MANUAL_NUTRITION_FIELDS:
-            fallback = "per serving" if key == "serving_basis" else ""
             rows.append({
                 **(row_metadata.get(key) if isinstance(row_metadata.get(key), dict) else {}),
                 "key": key,
-                "value": amount(nutrition.get(key), fallback),
+                "value": amount(nutrition.get(key)),
             })
             included.add(key)
 
@@ -12361,6 +12378,8 @@ def normalize_nutrition_rows(nutrition, include_defaults=False):
         })
         included.add(key)
 
+    if not amount(nutrition.get("calories")) and amount(nutrition.get("energy")):
+        rows.append({"key": "energy", "value": amount(nutrition["energy"])})
     other = nutrition.get("other", [])
     if isinstance(other, list):
         for item in other:
@@ -13273,7 +13292,9 @@ def sanitize_nutrition(value, existing_value=None):
     if not isinstance(value, list):
         return {}
 
-    nutrition = {}
+    # Weight references are metadata, not editable nutrient rows.
+    nutrition = {key: existing_value[key] for key in PORTION_WEIGHTS + RECIPE_WEIGHTS
+                 if isinstance(existing_value, dict) and key in existing_value}
     other = []
     row_metadata = {}
     existing_rows = normalize_nutrition_rows(existing_value or {})

@@ -153,6 +153,7 @@ from PushShoppingList.services.recipe_quantity_service import ingredient_key
 from PushShoppingList.services.recipe_quantity_service import recipe_base_ingredient_quantity
 from PushShoppingList.services.recipe_quantity_service import recipe_base_ingredient_unit
 from PushShoppingList.services.recipe_quantity_service import recipe_base_servings
+from PushShoppingList.services.recipe_preview_service import library_energy
 from PushShoppingList.services.recipe_quantity_service import scaled_recipe_metadata_matches
 from PushShoppingList.services.recipe_extract_service import OUTPUT_FOLDER
 from PushShoppingList.services.recipe_extract_service import STORE_SECTION_ORDER
@@ -4552,7 +4553,6 @@ def recipe_library_card(row, saved, meta):
             item = item.get("ingredient") or item.get("name") or item.get("original_text")
         if isinstance(item, str) and item.strip():
             ingredients.setdefault(ingredient_key(item), item.strip())
-    energy = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(?:k?cal|calories?)?", str(row["calories"]).strip(), re.I)
     inferred = row["ai_inferred"] or row["source_type"] == "menu_item_inferred"
 
     def document_url(slot, kind):
@@ -4587,8 +4587,7 @@ def recipe_library_card(row, saved, meta):
         "ingredients": ingredients,
         "time": recipe_card_cook_time_label({"cook_time": duration}),
         "minutes": duration_minutes(duration),
-        "energy": recipe_card_calories_label(row["calories"]),
-        "calories": float(energy[1]) if energy else None,
+        **library_energy(saved),
         "added": saved.get("created_at") or saved.get("imported_at") or row.get("added_at"),
         "updated": saved.get("updated_at") or saved.get("last_modified"),
         "full_image": cover.get("src"),

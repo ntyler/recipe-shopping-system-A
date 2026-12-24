@@ -9924,9 +9924,6 @@ def infer_food_image_recipe(recipe_url, upload_path, mime_type, filename, user_d
         "fiber": clean_recipe_text(nutrition_source.get("fiber") or ""),
         "sodium": clean_recipe_text(nutrition_source.get("sodium") or ""),
     }
-    if parsed["nutrition"].get("calories") and not parsed["nutrition"].get("serving_basis"):
-        parsed["nutrition"]["serving_basis"] = "per serving"
-
     extraction_confidence = parse_confidence(parsed.get("extraction_confidence"))
     parsed["extraction_confidence"] = extraction_confidence if extraction_confidence is not None else 0.55
 

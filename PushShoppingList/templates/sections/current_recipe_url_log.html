@@ -173,7 +173,10 @@
                         {% for star in range(1,6) %}<button type="button" data-star="{{ star }}" aria-label="Rate {{ star }} out of 5">★</button>{% endfor %}
                     </div>
                     <span data-time>{{ shell.svg_icon("clock") }}<span></span></span>
-                    <span data-energy></span>
+                </div>
+                <div class="rl-energy" data-energy hidden>
+                    <span data-energy-serving></span>
+                    <span data-energy-total aria-live="polite"></span>
                 </div>
                 <div class="rl-labels">
                     <span data-category></span>

@@ -341,7 +341,6 @@ window.recipeLibrary = (() => {
         });
         find("[data-time]").hidden = !row.time;
         find("[data-time] span").textContent = row.time;
-        find("[data-energy]").textContent = row.energy;
         find("[data-category]").textContent = row.category;
         find("[data-inferred]").hidden = !row.ai_inferred;
         const stub = row.needs_ai_recipe || row.source_type === "menu_item_stub";
@@ -382,7 +381,7 @@ window.recipeLibrary = (() => {
         find('[data-menu="book"] span').textContent = row.book;
         each("[data-cookbook-id]", el => el.hidden = el.dataset.cookbookId === row.cookbook_id);
         find('[data-popup="book"] strong').hidden = !find('[data-cookbook-id]:not([hidden])');
-        bindScale(find(".rl-scale"), row);
+        bindScale(find(".rl-scale"), row, find("[data-energy]"));
         find("[data-description]").textContent = row.description;
         find("[data-basis]").textContent = row.serving_basis ? "Serving basis · " + row.serving_basis : "";
         details(card,expanded.has(row.url));
@@ -400,15 +399,38 @@ window.recipeLibrary = (() => {
         return card;
     }
 
-    function bindScale(control, row) {
+    const energyNumber = new Intl.NumberFormat("en-US", {maximumSignificantDigits:10});
+    function bindEnergy(container, row) {
+        const serving = container.querySelector("[data-energy-serving]");
+        const total = container.querySelector("[data-energy-total]");
+        const single = row.kcal_per_serving;
+        const batch = row.kcal_at_base;
+        const fmt = energyNumber.format;
+        if (Number.isFinite(single)) serving.textContent = fmt(single) + " kcal / serving";
+        else if (!Number.isFinite(batch) && row.energy) {
+            serving.textContent = row.energy + " · " + (row.serving_basis || "Basis unspecified");
+        }
+        container.hidden = !serving.textContent && !Number.isFinite(batch);
+        return quantity => {
+            if (!Number.isFinite(batch)) return;
+            const value = batch * quantity;
+            const amount = Number.isFinite(value) ? fmt(value) + " kcal total" : "";
+            if (total.textContent !== amount) total.textContent = amount;
+            const count = row.base_serving_count * quantity;
+            total.title = Number.isFinite(single) && count > 0
+                ? fmt(count) + (count === 1 ? " serving × " : " servings × ") + fmt(single) + " kcal per serving"
+                : fmt(batch) + " kcal × " + fmt(quantity) + (quantity === 1 ? " batch" : " batches");
+        };
+    }
+
+    function bindScale(control, row, energy) {
         const field = control.querySelector("[data-servings]");
         const scale = control.querySelector("select");
         const reset = control.querySelector("[data-reset-scale]");
         const status = control.querySelector("[data-scale-status]");
         const text = String(row.base_servings ?? "").trim();
-        // Ranges and free-form yields such as "2 dozen cookies" aren't counts.
-        const base = /^(?:serves\s+)?\d+(?:\.\d+)?\s*(?:servings?|portions?|people)?$/i.test(text)
-            ? recipeEditServingsParts(text).number : null;
+        const updateEnergy = bindEnergy(energy, row);
+        const base = row.base_serving_count;
         const editable = Number.isFinite(base) && base > 0;
         const current = () => scaleChanges.get(row.url)?.quantity ?? row.quantity;
         const count = quantity => Number(formatRecipeScaledNumber(base * quantity));
@@ -427,6 +449,7 @@ window.recipeLibrary = (() => {
         fallback.textContent = text || "Not set";
 
         function display(quantity, error = "") {
+            updateEnergy(quantity);
             // Keep the full ratio in the option value. Rounding a label such as
             // 1.1667x must never turn 7 servings back into 7.0002 on reload.
             scale.querySelector("[data-custom]")?.remove();
@@ -480,7 +503,7 @@ window.recipeLibrary = (() => {
         }
         field.oninput = () => {
             field.dataset.draft = "1";
-            if (field.value && field.validity.valid) display(field.valueAsNumber / base);
+            display(field.value && field.validity.valid ? field.valueAsNumber / base : current());
         };
         field.onblur = commit;
         field.onkeydown = event => {

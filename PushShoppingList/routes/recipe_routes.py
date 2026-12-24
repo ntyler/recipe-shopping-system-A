@@ -44,6 +44,7 @@ from PushShoppingList.services.file_lock_service import workspace_write_lock
 from PushShoppingList.services.ingredient_unit_service import unit_registry_payload
 from PushShoppingList.services.ingredient_type_service import ingredient_type_registry_payload
 from PushShoppingList.services.recipe_extract_service import extract_recipe_from_upload
+from PushShoppingList.services.recipe_nutrition_basis import is_portion_basis
 from PushShoppingList.services.recipe_extract_service import extract_recipe_cover_image_from_upload
 from PushShoppingList.services.recipe_extract_service import extract_recipe_from_url
 from PushShoppingList.services.recipe_extract_service import extract_menu_recipes_from_upload
@@ -369,73 +370,22 @@ def _extract_nutrition_text_value(value):
 
 
 def _has_per_serving_estimate(nutrition):
-    if isinstance(nutrition, dict):
-        serving_basis = _extract_nutrition_text_value(nutrition.get("serving_basis"))
-        calories = _extract_nutrition_text_value(nutrition.get("calories"))
-        return bool(calories and (serving_basis or "per serving"))
-
-    if isinstance(nutrition, list):
-        serving_basis = ""
-        calories = ""
-
-        for item in nutrition:
-            if not isinstance(item, dict):
-                continue
-
-            key = str(item.get("key") or "").strip().lower()
-            value = _extract_nutrition_text_value(item.get("value"))
-
-            if key == "serving_basis":
-                serving_basis = value
-            elif key == "calories":
-                calories = value
-
-        return bool(calories and (serving_basis or "per serving"))
-
-    return False
-
-
-def _recipe_with_default_serving_basis(recipe):
-    recipe = dict(recipe) if isinstance(recipe, dict) else {}
-    nutrition = recipe.get("nutrition")
-
-    if isinstance(nutrition, dict):
-        nutrition = dict(nutrition)
-        if _extract_nutrition_text_value(nutrition.get("calories")) and not _extract_nutrition_text_value(nutrition.get("serving_basis")):
-            nutrition["serving_basis"] = "per serving"
-        recipe["nutrition"] = nutrition
-        return recipe
-
-    if isinstance(nutrition, list):
-        rows = [
-            dict(item)
-            for item in nutrition
-            if isinstance(item, dict)
-        ]
-        has_calories = False
-        has_serving_basis = False
-        for row in rows:
-            key = str(row.get("key") or "").strip().lower()
-            value = _extract_nutrition_text_value(row.get("value"))
-            if key == "calories" and value:
-                has_calories = True
-            elif key == "serving_basis" and value:
-                has_serving_basis = True
-        if has_calories and not has_serving_basis:
-            rows.insert(0, {"key": "serving_basis", "value": "per serving"})
-        recipe["nutrition"] = rows
-        return recipe
-
-    return recipe
+    # Existing nutrition must not be overwritten by an automatic estimate,
+    # even when the source didn't specify the basis.
+    return bool(_nutrition_row_value_any(
+        _nutrition_rows_from_value(nutrition), "calories", "energy", "caloriecontent", "caloriescontent"
+    ))
 
 
 def _nutrition_rows_from_value(nutrition):
     if isinstance(nutrition, list):
-        return [
-            {"key": str(item.get("key") or ""), "value": str(item.get("value") or "")}
-            for item in nutrition
-            if isinstance(item, dict) and str(item.get("key") or "").strip()
-        ]
+        rows = []
+        for item in nutrition:
+            if isinstance(item, dict):
+                key = str(item.get("key") or item.get("name") or item.get("label") or "").strip()
+                if key:
+                    rows.append({"key": key, "value": _extract_nutrition_text_value(item.get("value"))})
+        return rows
 
     if isinstance(nutrition, dict):
         rows = []
@@ -449,7 +399,7 @@ def _nutrition_rows_from_value(nutrition):
                     if name or item_value:
                         rows.append({"key": name or "other", "value": item_value})
                 continue
-            if str(value or "").strip():
+            if not str(key).startswith("_") and _extract_nutrition_text_value(value):
                 rows.append({"key": str(key), "value": str(value)})
         return rows
 
@@ -527,14 +477,15 @@ def _menu_nutrition_inference_from_rows(rows, model=""):
         **field_values,
         "other": other,
         "servings": field_values["serving_basis"],
-        "calories_per_serving": _nutrition_number(field_values["calories"]),
+        "calories_per_serving": (_nutrition_number(field_values["calories"])
+                                 if is_portion_basis(field_values["serving_basis"]) else None),
         "protein_g": _nutrition_number(field_values["protein"]),
         "carbs_g": _nutrition_number(field_values["carbohydrates"]),
         "fat_g": _nutrition_number(field_values["fat"]),
         "sodium_mg": _nutrition_number(field_values["sodium"]),
         "model": str(model or active_openai_model("OPENAI_NUTRITION_MODEL", MODEL)),
         "generated_at": _utc_now_iso(),
-        "notes": ["Estimated per serving basis was generated lazily."],
+        "notes": ["Estimated from recipe ingredients using the stated nutrition basis."],
     }
 
 
@@ -568,7 +519,6 @@ def _menu_pdf_generation_from_result(existing, result):
 
 
 def _existing_nutrition_success(recipe, recipe_url=""):
-    recipe = _recipe_with_default_serving_basis(recipe)
     nutrition = recipe.get("nutrition")
     rows = _nutrition_rows_from_value(nutrition)
     return {
@@ -598,13 +548,6 @@ def _is_uploaded_recipe_nutrition_complete(url):
 
     recipe_payload = recipe_data.get("recipe") if isinstance(recipe_data, dict) else {}
     if _has_per_serving_estimate(recipe_payload.get("nutrition")):
-        normalized_recipe = _recipe_with_default_serving_basis(recipe_payload)
-        if normalized_recipe != recipe_payload:
-            try:
-                save_editable_recipe(url, normalized_recipe)
-                print(f"[recipe_pdf] action=default_serving_basis_saved url={url}")
-            except Exception as exc:
-                print(f"[recipe_pdf] action=default_serving_basis_save_failed url={url} error={exc}")
         IMAGE_RECIPE_WORKFLOW_STATES[key] = {
             **state,
             "estimate_per_serving_completed": True,
@@ -694,7 +637,7 @@ def ensure_uploaded_recipe_nutrition_estimate(recipe_url):
         "nutrition": estimate_result.get("nutrition", []),
         "nutrition_inference": _menu_nutrition_inference_from_rows(
             estimate_result.get("nutrition", []),
-            model=str(os.getenv("OPENAI_NUTRITION_MODEL", MODEL)),
+            model=estimate_result.get("model") or str(os.getenv("OPENAI_NUTRITION_MODEL", MODEL)),
         ),
     }
     with workspace_write_lock("recipe-imports"):
@@ -1025,7 +968,7 @@ def ensure_menu_recipe_serving_basis_estimate(recipe_url, recipe_result):
         "nutrition": estimate_result.get("nutrition", []),
         "nutrition_inference": _menu_nutrition_inference_from_rows(
             estimate_result.get("nutrition", []),
-            model=str(os.getenv("OPENAI_NUTRITION_MODEL", MODEL)),
+            model=estimate_result.get("model") or str(os.getenv("OPENAI_NUTRITION_MODEL", MODEL)),
         ),
     }
     with workspace_write_lock("recipe-imports"):
@@ -3364,7 +3307,6 @@ def api_estimate_per_serving_route():
         saved_recipe = saved_recipe if isinstance(saved_recipe, dict) else {}
 
     if saved_recipe and _has_per_serving_estimate(saved_recipe.get("nutrition")):
-        saved_recipe = _recipe_with_default_serving_basis(saved_recipe)
         _mark_uploaded_recipe_nutrition_estimated(recipe_url, True)
         result = _existing_nutrition_success(saved_recipe, recipe_url)
         result["model_used"] = nutrition_model
@@ -3392,7 +3334,6 @@ def api_estimate_per_serving_route():
         })), 400
 
     if _has_per_serving_estimate(recipe.get("nutrition") if isinstance(recipe, dict) else None):
-        recipe = _recipe_with_default_serving_basis(recipe)
         if recipe_url:
             save_result = save_editable_recipe(recipe_url, recipe)
             if not save_result.get("ok"):
@@ -3420,6 +3361,9 @@ def api_estimate_per_serving_route():
         updated_recipe = {
             **recipe,
             "nutrition": result.get("nutrition", []),
+            "nutrition_inference": _menu_nutrition_inference_from_rows(
+                result.get("nutrition", []), model=result.get("model") or nutrition_model,
+            ),
         }
         save_result = save_editable_recipe(recipe_url, updated_recipe)
         if not save_result.get("ok"):
@@ -4431,9 +4375,6 @@ def api_recipe_route():
     if top_level_recipe_id and not nested_recipe_id:
         recipe_payload = {**recipe_payload, "recipe_id": top_level_recipe_id}
 
-    if _is_uploaded_recipe_url(original_url) and isinstance(recipe_payload, dict):
-        recipe_payload = _recipe_with_default_serving_basis(recipe_payload)
-
     from PushShoppingList.services.recipe_preview_service import RecipePreviewError
     try:
         image_args = {"preview_images": data["preview_images"]} if "preview_images" in data else {}
@@ -4627,8 +4568,6 @@ def api_recipe_review_store_sections_route():
 
     if bool(data.get("apply")):
         recipe_to_save = result.get("recipe") if isinstance(result.get("recipe"), dict) else recipe_payload
-        if _is_uploaded_recipe_url(recipe_url) and isinstance(recipe_to_save, dict):
-            recipe_to_save = _recipe_with_default_serving_basis(recipe_to_save)
         save_result = save_editable_recipe(recipe_url, recipe_to_save)
         if not save_result.get("ok"):
             status = 400
@@ -4738,7 +4677,6 @@ def api_recipe_nutrition_estimate_route():
     recipe = data.get("recipe", data)
     force_estimate = bool(data.get("force_estimate") or data.get("force"))
     if not force_estimate and _has_per_serving_estimate(recipe.get("nutrition") if isinstance(recipe, dict) else None):
-        recipe = _recipe_with_default_serving_basis(recipe)
         return jsonify(with_openai_usage_dashboard(_existing_nutrition_success(recipe))), 200
 
     result = estimate_recipe_nutrition(recipe)

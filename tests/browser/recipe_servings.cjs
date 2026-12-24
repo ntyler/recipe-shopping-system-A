@@ -31,7 +31,7 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
     const first = card(0);
     const shot = async name => {
         if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({
-            path:process.env.RECIPE_SCREENSHOTS+"/servings-"+name+".png", animations:"disabled"
+            path:process.env.RECIPE_SCREENSHOTS+"/nutrition-"+name+".png", animations:"disabled"
         });
     };
     try {
@@ -44,25 +44,45 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         await first.scrollIntoViewIfNeeded();
         const field = first.locator("[data-servings]");
         const scale = first.locator("select");
+        const energy = async (n, serving, total) => {
+            const row = card(n).locator("[data-energy]");
+            assert.ok(await row.isVisible());
+            assert.equal(await row.locator("[data-energy-serving]").textContent(), serving);
+            assert.equal(await row.locator("[data-energy-total]").textContent(), total);
+        };
+        const papas = count => energy(0, "659 kcal / serving", (659*count).toLocaleString("en-US")+" kcal total");
         const check = async (n, target, multiplier) => {
             const select = card(n).locator("select");
             await card(n).locator('select[data-last-saved-value="'+multiplier+'"]').waitFor();
             assert.equal(await card(n).locator("[data-servings]").inputValue(), String(target));
             assert.equal(Number(await select.inputValue()), multiplier);
+            if (n === 0) await papas(target);
         };
         const enter = async (input, value, key = "Enter") => {
             await input.fill(String(value));
             await input.press(key);
         };
         await check(0,4,1);
+        await energy(1,"300 kcal / serving","1,800 kcal total");
+        await energy(2,"329.5 kcal / serving","988.5 kcal total");
+        await energy(3,"200 kcal · per 100 g","");
+        await energy(4,"","425 kcal total");
+        await energy(5,"340 kcal · Basis unspecified","");
+        assert.ok(await card(6).locator("[data-energy]").isHidden());
         await shot("default");
+        await enter(field,8);
+        await check(0,8,2);
+        assert.match(await first.locator("[data-energy-total]").getAttribute("title"), /8 servings × 659 kcal/);
+        await shot("double");
         await field.fill("7");
+        await papas(7);
         assert.equal(await scale.inputValue(),"1.75");
         await field.press("Enter");
         await check(0,7,1.75);
         await shot("after");
         await first.locator("[data-action=details]").click();
         assert.ok(await field.isHidden());
+        await papas(7);
         await first.locator("[data-action=details]").click();
         await check(0,7,1.75);
         await page.setViewportSize({width:1920,height:1000});
@@ -71,6 +91,11 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         await scale.selectOption({label:"2x"});
         await check(0,8,2);
         await first.locator("[data-reset-scale]").click();
+        await check(0,4,1);
+        await page.reload();
+        await first.waitFor();
+        await papas(4);
+        if (await field.isHidden()) await first.locator("[data-action=details]").click();
         await check(0,4,1);
         const beforeInvalid = writes.length;
         for (const value of ["","0","-5","4001"]) {
@@ -110,9 +135,18 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         await page.reload();
         await check(1,7,7/6);
         await check(2,10,10/3);
+        await energy(1,"300 kcal / serving","2,100 kcal total");
+        await energy(2,"329.5 kcal / serving","3,295 kcal total");
+        await papas(5.5);
         await page.evaluate(() => window.aiPantryTheme.setPreference("light"));
         await shot("list");
         await root.locator("[data-view=grid]").click();
+        await page.setViewportSize({width:820,height:1024});
+        await papas(5.5);
+        await shot("tablet-light");
+        await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
+        await shot("tablet-dark");
+        await page.evaluate(() => window.aiPantryTheme.setPreference("light"));
         await page.setViewportSize({width:390,height:844});
         await first.locator("[data-action=details]").click();
         await enter(field,8);
@@ -121,6 +155,8 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         await check(0,7,1.75);
         await first.scrollIntoViewIfNeeded();
         await shot("phone");
+        await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
+        await shot("phone-dark");
         assert.ok(await first.evaluate(el => el.scrollWidth <= el.clientWidth));
         await page.setViewportSize({width:320,height:720});
         await first.locator(".rl-scale").scrollIntoViewIfNeeded();
@@ -144,6 +180,11 @@ const cookie = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
         assert.match(await potatoes.innerText(),/7\s+pieces?\s*potatoes/i);
         assert.equal(await page.locator("#recipePreviewServings").inputValue(),"7");
         assert.equal(await page.locator("#recipeEditServings").inputValue(),"4 servings");
+        const nutrition = page.locator("[data-preview-nutrition]");
+        await nutrition.getByText("659 kcal", {exact:true}).first().waitFor();
+        await nutrition.locator('[data-preview-nutrition-mode="whole_recipe"]').click();
+        await nutrition.getByText(/4,?613 kcal/).first().waitFor();
+        await shot("preview-total");
         await page.goto(base + "/recipe/edit?viewer_user_id=user-a&url=" +
             encodeURIComponent("https://example.com/dish1") + "#recipe-preview");
         const milk = page.locator("li[data-preview-requirement-id]").filter({hasText:/milk/i}).first();

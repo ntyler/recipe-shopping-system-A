@@ -3361,7 +3361,7 @@ def run_menu_deferred_heavy_tasks_job(job_id, payload):
                 "nutrition": estimate_result.get("nutrition", []),
                 "nutrition_inference": _menu_nutrition_inference_from_rows(
                     estimate_result.get("nutrition", []),
-                    model=nutrition_model,
+                    model=estimate_result.get("model") or nutrition_model,
                 ),
             }
             with workspace_write_lock("recipe-imports"):
@@ -3906,7 +3906,7 @@ def run_cookbook_infer_missing_details_job(job_id, payload):
                     "nutrition": estimate_result.get("nutrition", []),
                     "nutrition_inference": _menu_nutrition_inference_from_rows(
                         estimate_result.get("nutrition", []),
-                        model=nutrition_model,
+                        model=estimate_result.get("model") or nutrition_model,
                     ),
                 }
                 with workspace_write_lock("recipe-imports"):
@@ -4767,7 +4767,6 @@ def run_estimate_per_serving_job(job_id, payload):
     from PushShoppingList.routes.recipe_routes import _has_per_serving_estimate
     from PushShoppingList.routes.recipe_routes import _mark_uploaded_recipe_nutrition_estimated
     from PushShoppingList.routes.recipe_routes import _menu_nutrition_inference_from_rows
-    from PushShoppingList.routes.recipe_routes import _recipe_with_default_serving_basis
     from PushShoppingList.routes.recipe_routes import estimate_recipe_nutrition
     from PushShoppingList.routes.recipe_routes import load_editable_recipe
     from PushShoppingList.routes.recipe_routes import save_editable_recipe
@@ -4800,7 +4799,6 @@ def run_estimate_per_serving_job(job_id, payload):
         saved_recipe = saved_recipe if isinstance(saved_recipe, dict) else {}
 
     if saved_recipe and _has_per_serving_estimate(saved_recipe.get("nutrition")):
-        saved_recipe = _recipe_with_default_serving_basis(saved_recipe)
         with workspace_write_lock("recipe-imports"):
             _mark_uploaded_recipe_nutrition_estimated(recipe_url, True)
         result = _existing_nutrition_success(saved_recipe, recipe_url)
@@ -4814,7 +4812,6 @@ def run_estimate_per_serving_job(job_id, payload):
         return fail_job(job_id, "Recipe payload is required.")
 
     if _has_per_serving_estimate(recipe.get("nutrition") if isinstance(recipe, dict) else None):
-        recipe = _recipe_with_default_serving_basis(recipe)
         if recipe_url:
             with workspace_write_lock("recipe-imports"):
                 save_result = save_editable_recipe(recipe_url, recipe)
@@ -4833,7 +4830,7 @@ def run_estimate_per_serving_job(job_id, payload):
             "nutrition": result.get("nutrition", []),
             "nutrition_inference": _menu_nutrition_inference_from_rows(
                 result.get("nutrition", []),
-                model=nutrition_model,
+                model=result.get("model") or nutrition_model,
             ),
         }
         with workspace_write_lock("recipe-imports"):

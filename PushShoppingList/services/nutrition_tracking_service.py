@@ -22,6 +22,7 @@ from typing import Mapping
 
 from PushShoppingList.services import durable_document_runtime_service as durable_runtime
 from PushShoppingList.services.file_lock_service import workspace_write_lock
+from PushShoppingList.services.recipe_nutrition_basis import nutrition_factors
 from PushShoppingList.services.storage_service import scoped_package_path
 
 
@@ -651,22 +652,21 @@ def build_recipe_nutrition_snapshot(
     basis_text = _clean_text(
         nutrition_mapping.get("serving_basis")
         or recipe.get("nutrition_serving_basis")
-        or "per serving"
+        or ""
     ).lower()
-    whole_recipe_basis = any(token in basis_text for token in ("whole", "full", "entire", "total recipe"))
-    basis = "whole_recipe" if whole_recipe_basis else "per_serving"
-
-    resolved_base = _parse_serving_count(base_servings)
-    if resolved_base is None:
-        scaling = recipe.get("scaling") if isinstance(recipe.get("scaling"), Mapping) else {}
-        resolved_base = _parse_serving_count(scaling.get("base_servings"))
-    if resolved_base is None:
-        resolved_base = _parse_serving_count(
-            recipe.get("servings") or recipe.get("yield") or recipe.get("recipeYield")
+    scaling = recipe.get("scaling") if isinstance(recipe.get("scaling"), Mapping) else {}
+    raw_base = (base_servings or scaling.get("base_servings") or recipe.get("servings")
+                or recipe.get("yield") or recipe.get("recipeYield"))
+    basis, factors = nutrition_factors(recipe, basis_text, raw_base)
+    if "per_serving" not in factors:
+        raise NutritionValidationError(
+            "Set a valid nutrition basis and serving yield before logging this recipe.", field="nutrition"
         )
-    if resolved_base is None:
-        resolved_base = 1
-
+    resolved_base = _parse_serving_count(raw_base) or 1
+    if basis == "per_weight":
+        # Historical snapshots store canonical per-serving or whole-recipe amounts.
+        source_nutrition = {k: v * float(factors["per_serving"]) for k, v in source_nutrition.items()}
+        basis = "per_serving"
     multiplier = selected / resolved_base if basis == "whole_recipe" else selected
     scaled = normalize_nutrition({
         nutrient: _compact_number(amount * multiplier, digits=3)
