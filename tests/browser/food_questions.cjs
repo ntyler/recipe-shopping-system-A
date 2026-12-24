@@ -1,7 +1,7 @@
 const {chromium} = require(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2];
-const {master,many,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const {master,many,mixed,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 (async () => {
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
     const context = await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'});
@@ -61,6 +61,31 @@ const {master,many,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'ut
         assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
         const snapshot = () => page.evaluate(()=>recipeEditorCurrentSaveSnapshot());
         const original = await snapshot();
+        if (mixed) {
+            await page.locator('.food-review-toggle').click();
+            const cards = bar.locator('[data-finding]');
+            const three = cards.first(), conflict = cards.last();
+            assert.equal(await cards.count(),2);
+            assert.equal(await three.locator('.food-check-chips .fq-chip').count(),3);
+            assert.equal(await three.locator('.food-check-chips button').count(),0);
+            await button(three,'View 3 dietary checks').click();
+            assert.equal(await three.locator('.food-check-row:visible').count(),3);
+            await button(three,'Hide 3 dietary checks').click();
+            const warning = await conflict.locator(':scope > .food-conflict').innerText();
+            for (const name of ['Ginger','Garlic','Onion','Cumin']) assert(warning.includes(name),warning);
+            assert.equal(await conflict.locator('.food-check-chips .fq-chip').count(),3);
+            assert(await button(conflict,'+2 more').isVisible());
+            await button(conflict,'View 5 dietary checks').click();
+            assert.equal(await conflict.locator('.food-check-row .food-conflict').count(),4);
+            assert.equal(await conflict.locator('.food-check-row').filter({hasText:'Verify'}).count(),1);
+            assert.match(await conflict.innerText(),/Formulation varies/);
+            assert.match(await conflict.innerText(),/Matched/);
+            await page.setViewportSize({width:320,height:844});
+            assert(await bar.evaluate(el => el.scrollWidth <= el.clientWidth+1));
+            assert.equal(await snapshot(),original);
+            console.log(JSON.stringify({errors,base}));
+            return;
+        }
         if (many) {
             await page.setViewportSize({width:1440,height:1024});
             const capture = async name => {
@@ -121,12 +146,78 @@ const {master,many,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'ut
             assert.equal(await snapshot(),original);
             if (!await bar.isVisible()) await page.locator('.food-review-toggle').click();
             const finding = name => bar.locator('[data-finding]').filter({has:page.getByText(name,{exact:true})});
-            await button(finding('Crema de Huancaína sauce'),'Ask about this ingredient').click();
+            const cubes = finding('Bouillon cubes'), sauce = finding('Crema de Huancaína sauce');
+            const view = card => button(card,'View 16 dietary checks');
+            const hide = card => button(card,'Hide 16 dietary checks');
+            const captureCards = async (name, target) => {
+                await page.mouse.move(1,1);
+                assert(await bar.evaluate(el => [el,...el.querySelectorAll('[data-finding],.food-check-details')]
+                    .every(n => n.scrollWidth <= n.clientWidth+1)));
+                if (process.env.RECIPE_SCREENSHOTS) {
+                    // Keep the sticky toolbar clear of the captured card.
+                    await target.evaluate(el => {
+                        el.scrollIntoView({block:'start',behavior:'instant'});
+                        document.getElementById('appContent').scrollTop -=
+                            document.querySelector('.recipe-preview-heading').offsetHeight + 12;
+                    });
+                    await target.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/review-'+name+'.png',animations:'disabled'});
+                }
+            };
+            assert.match(await page.title(),/Papas/);
+            assert.deepEqual(await bar.locator('.food-review-counts b').allTextContents(),['0','0','2','0']);
+            for (const card of [cubes,sauce]) {
+                assert.equal(await view(card).getAttribute('aria-expanded'),'false');
+                assert.deepEqual(await card.locator('.fq-chip').allTextContents(),['Gluten','Citric acid','Nitrates']);
+                assert.equal(await card.locator('input').count(),0);
+                assert.equal(await card.locator('.food-check-row:visible').count(),0);
+                assert.equal(await button(card,'+13 more').getAttribute('aria-controls'),
+                    await card.locator('.food-check-details').getAttribute('id'));
+                assert.equal((await card.innerText()).match(/Formulation varies/g)?.length,1);
+            }
+            const activity = [];
+            const track = request => { if (request.method() !== 'GET' || request.url().includes('/api/')) activity.push(request.url()); };
+            page.on('request',track);
+            const pdf = page.locator('.recipe-pdf-indicator').first();
+            const pdfStatus = await pdf.textContent();
+            await page.setViewportSize({width:1920,height:1080});
+            await captureCards('collapsed',bar.locator('.food-review-findings'));
+            await button(cubes,'+13 more').click();
+            assert(await hide(cubes).evaluate(n => n === document.activeElement));
+            assert.equal(await cubes.locator('.food-check-row:visible').count(),16);
+            assert.equal((await cubes.innerText()).match(/Formulation varies/g)?.length,1);
+            assert.match(await cubes.innerText(),/chicken broth \+ Bouillon cubes → Bouillon cubes/);
+            assert(await view(sauce).isVisible());
+            await captureCards('expanded',cubes);
+            await view(sauce).press('Enter');
+            assert.equal(await bar.locator('.food-check-row:visible').count(),32);
+            await hide(cubes).press('Space');
+            assert(await view(cubes).isVisible() && await hide(sauce).isVisible());
+            await button(bar,'Flagged only').click();
+            assert(await view(cubes).isVisible() && await hide(sauce).isVisible());
+            await button(bar,'Flagged only').click();
+            await hide(sauce).click();
+            for (const width of [820,390,320]) {
+                await page.setViewportSize({width,height:844});
+                await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
+                await captureCards('collapsed-'+width,bar.locator('.food-review-findings'));
+                await view(cubes).click();
+                assert.equal(await cubes.locator('.food-check-row:visible').count(),16);
+                if (process.env.RECIPE_SCREENSHOTS) await page.setViewportSize({width,height:1300});
+                await captureCards('expanded-'+width,cubes);
+                await hide(cubes).click();
+            }
+            await view(sauce).click();
+            page.off('request',track);
+            assert.deepEqual(activity,[]);
+            assert.equal(await pdf.textContent(),pdfStatus);
+            assert.equal(await snapshot(),original);
+            await button(sauce,'Ask about this ingredient').click();
             await dialog.getByText('3 selected').waitFor();
             assert.match(await primary.innerText(),/Crema de Huancaína sauce/i);
             assert.doesNotMatch(await primary.innerText(),/bouillon/i);
             assert(!('bundle' in (await shared()).ingredients[0]));
             await button(dialog,'Close').click();
+            assert(await hide(sauce).isVisible() && await view(cubes).isVisible());
             await page.setViewportSize({width:390,height:844});
             await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
             await button(finding('Bouillon cubes'),'Ask about this ingredient').click();

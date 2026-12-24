@@ -52,8 +52,8 @@ function reviewEntries(groups, data) {
                 if (!row || !labels[row.status] || !Array.isArray(row.checks) || !Array.isArray(row.issues)) return null;
                 const entry = {index, group, option, component, selected, row, kind:reviewKind(row, selected)};
                 entries.push(entry);
-                for (const nested of row.nested_alternatives || []) {
-                    entries.push({...entry, parent:entry, row:nested, selected:false, kind:reviewKind(nested, false)});
+                for (const [child,nested] of (row.nested_alternatives || []).entries()) {
+                    entries.push({...entry, parent:entry, child, row:nested, selected:false, kind:reviewKind(nested, false)});
                 }
             }
         }
@@ -91,6 +91,116 @@ function findingLabel(entry) {
     return !entry.selected && entry.kind === 'review' ? 'Alternative needs review' : choiceLabels[entry.kind];
 }
 
+function checkReason(issue, name) {
+    const chain = issue.chain || [];
+    // The ingredient is already named in the card header.
+    const path = chain.length > 1 && chain[0] === name ? chain.slice(1) : chain;
+    return path.join(' → ') || (issue.term && 'Matched “' + issue.term + '”') ||
+        issue.source || issue.label;
+}
+
+function checkStatus(issue) {
+    if (issue.outcome === 'blocked') return 'Confirmed conflict';
+    return {potential_conflict:'Potential conflict',cross_contact:'Cross-contact risk'}[issue.state] ||
+        actions[issue.outcome] || 'Review';
+}
+
+function checkLabel(issue, name) {
+    const rule = issue.label;
+    const simple = [name, 'No ' + name].some(text => text.toLowerCase() === rule.toLowerCase());
+    return simple ? rule.charAt(0).toUpperCase() + rule.slice(1) : name;
+}
+
+function renderCheckList(details, row, groups, scope) {
+    const heading = node('div', '', 'food-check-heading');
+    heading.append(node('strong','Dietary rule'), node('strong','Status'));
+    details.append(heading);
+    for (const [reason,checks] of groups) {
+        // A shared reason is already visible above the disclosure. With mixed
+        // reasons, group the corresponding rules under each explanation once.
+        if (groups.size > 1) details.append(node('div',reason,'food-check-reason'));
+        const sources = new Set(checks.map(check => check.evidence));
+        for (const {issue, title, evidence} of checks) {
+            const line = node('div', '', 'food-check-row');
+            const rule = issue.label;
+            const label = node('div', title);
+            const status = node('strong', checkStatus(issue));
+            if (rule.toLowerCase() !== title.toLowerCase() && rule !== reason) label.append(node('small',rule));
+            if (sources.size > 1 && evidence) label.append(node('small',evidence));
+            if (issue.outcome === 'blocked') status.className = 'food-conflict';
+            line.append(label, status);
+            details.append(line);
+        }
+        if (sources.size === 1 && checks[0].evidence) details.append(node('small',checks[0].evidence));
+    }
+    for (const check of row.checks) details.append(node('small',
+        (check.shopping ? 'Shopping reminder · ' : '') + explanation(check,scope)));
+    if (row.location) {
+        const path = row.location.split(' → ');
+        if (path[1]?.startsWith(path[0] + ' + ')) path.shift();
+        details.append(node('small','Location · ' + path.join(' → ')));
+    }
+}
+
+function renderChecks(card, row, scope, id, open, onChange) {
+    const {issues} = row;
+    const checks = row.concerns || issues.map((issue,i) => ({name:issue.label, issues:[i]}));
+    if (!checks.length) return;
+    const groups = new Map();
+    const blocked = new Set();
+    for (const check of checks) {
+        for (const index of check.issues) {
+            const issue = issues[index];
+            const title = checkLabel(issue,check.name);
+            if (issue.outcome === 'blocked') {
+                blocked.add(title.toLowerCase() === issue.label.toLowerCase() ? title : issue.label + ' (' + title + ')');
+            }
+            const reason = checkReason(issue,row.name);
+            const evidence = [issue.source !== reason && issue.source,
+                issue.provenance?.replace(/^ai · /,'AI assessment · '), issue.profiles !== scope && issue.profiles]
+                .filter(Boolean).join(' · ');
+            if (!groups.has(reason)) groups.set(reason,[]);
+            groups.get(reason).push({issue, title, evidence});
+        }
+    }
+    if (blocked.size) {
+        card.append(node('strong', 'Confirmed conflict · ' + [...blocked].join(', '), 'food-conflict'));
+    }
+    const risks = new Set(issues.filter(issue => issue.outcome !== 'blocked' &&
+        ['potential_conflict','cross_contact'].includes(issue.state)).map(checkStatus));
+    const summary = groups.size === 1 ? groups.keys().next().value : 'Review the individual checks for details.';
+    card.append(node('div', [...risks,summary].join(' · '), 'food-check-summary'));
+
+    const chips = node('div', '', 'food-check-chips');
+    for (const check of checks.slice(0,3)) chips.append(node('span', check.name, 'fq-chip'));
+    const details = node('div', '', 'food-check-details');
+    details.id = id;
+    const count = checks.length + (checks.length === 1 ? ' dietary check' : ' dietary checks');
+    const toggle = button('', () => setOpen(details.hidden));
+    toggle.className = 'food-check-toggle';
+    toggle.setAttribute('aria-controls',id);
+    if (checks.length > 3) {
+        const more = button('+' + (checks.length - 3) + ' more', () => {
+            setOpen(true);
+            toggle.focus({preventScroll:true});
+        });
+        more.setAttribute('aria-controls',id);
+        chips.append(more);
+    }
+    function setOpen(value) {
+        if (value && !details.childElementCount) renderCheckList(details,row,groups,scope);
+        details.hidden = !value;
+        chips.hidden = value;
+        toggle.setAttribute('aria-expanded',String(value));
+        chips.querySelector('button')?.setAttribute('aria-expanded',String(value));
+        toggle.innerHTML = recipeEditSvgIcon('chevron-down');
+        toggle.append((value ? 'Hide ' : 'View ') + count);
+        onChange(value);
+    }
+    card.append(chips,toggle,details);
+    setOpen(open);
+}
+
 function choiceDescription(findings, scope, selectionClear) {
     const name = option => option.label && option.label !== 'Original'
         ? option.label : option.items.map(item => item.ingredient).join(' + ');
@@ -115,6 +225,8 @@ function choiceDescription(findings, scope, selectionClear) {
 
 export function createFoodReview(state, signal) {
     const {page} = state;
+    const openChecks = new Set();
+    let reviewProfile;
     let contexts = new WeakMap();
     let focusFirst = !!state.openFoodReview;
     let expanded = focusFirst, hasRules, projecting = false;
@@ -255,6 +367,15 @@ export function createFoodReview(state, signal) {
         // Each occurrence has a single primary status. Secondary purchasing
         // checks remain in the ingredient's details until that issue is resolved.
         flags = rows.filter(entry => entry.kind in categories);
+        const profile = data.profile_key || scope;
+        if (reviewProfile !== profile) openChecks.clear();
+        reviewProfile = profile;
+        for (const entry of flags) {
+            entry.reviewKey = JSON.stringify([state.url, entry.group.requirement_id, entry.option.id,
+                entry.component, entry.row.name, entry.child, entry.parent && entry.row.location]);
+        }
+        const active = new Set(flags.map(entry => entry.reviewKey));
+        for (const key of openChecks) if (!active.has(key)) openChecks.delete(key);
         shopping = rows.filter(entry => entry.kind === 'shopping');
         current = 0;
     }
@@ -577,23 +698,23 @@ export function createFoodReview(state, signal) {
         const owners = new Map();
         const alternatives = new Set();
         if (count) panel.append(node('strong', count + ' ingredient conflict' + (count === 1 ? '' : 's') + ' detected'));
-        for (const entry of flags) {
+        for (const [index,entry] of flags.entries()) {
             const {row, group, selected} = entry;
             const item = node('div');
             item.dataset.finding = findingKind(entry);
-            item.append(node('strong', (selected ? '' : findingLabel(entry) + ' · ') + row.name));
-            if (assessment) item.append(ask(entry, 'Ask about this ingredient'));
+            const header = node('div', '', 'food-finding-header');
+            const heading = node('strong');
+            heading.innerHTML = warningIcon;
+            heading.append((selected ? '' : findingLabel(entry) + ' · ') + row.name);
+            header.append(heading);
+            if (assessment) header.append(ask(entry, 'Ask about this ingredient'));
+            item.append(header);
+            const key = entry.reviewKey;
+            renderChecks(item,row,scope,'food-checks-' + index,openChecks.has(key),
+                value => value ? openChecks.add(key) : openChecks.delete(key));
             for (const issue of row.issues) {
-                const chain = issue.chain?.join(' → ');
-                if (issue.outcome === 'blocked') {
-                    if (chain) item.append(node('div', chain));
-                    item.append(node('div', 'Violates active ' + issue.label + ' rule'));
-                } else item.append(node('div', explanation(issue,scope)));
-                if (issue.provenance && /^(ai|Typical formulation|user|admin|Recorded answer) · /.test(issue.provenance))
-                    item.append(node('small',issue.provenance.replace(/^ai · /,'AI assessment · ')));
                 for (const [id,name] of Object.entries(issue.owners || {})) owners.set(id,name);
             }
-            if (row.location) item.append(node('small','Location · ' + row.location));
             panel.append(item);
             if (selected && group.is_choice) {
                 for (const option of group.options) {

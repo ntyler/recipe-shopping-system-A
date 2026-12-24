@@ -72,15 +72,18 @@ def components(entries, include_alternatives):
     return collected
 
 
-def concerns_for(key, row, allowed):
+def concerns_for(key, row, allowed, *, preview=False):
     """Keep a compound rule together and never use a private label as provider input."""
     from .dietary_preferences import HEALTH, classify
     found = {}
-    for issue in row["issues"]:
+    indexes = {}
+    for index, issue in enumerate(row["issues"]):
         terms = {" ".join(term.split()).casefold(): " ".join(term.split())
                  for term in issue.get("terms", []) if term.strip()}
         category = issue["category"]
         identity = answers.fingerprint([key, category, sorted(terms) or [issue["label"].casefold()]])
+        if preview:
+            indexes.setdefault(identity, []).append(index)
         state = ("confirmed_conflict" if issue["outcome"] == "blocked" else issue.get("state", "unknown"))
         if state not in ("confirmed_conflict", "cross_contact", "potential_conflict"):
             state = "unknown"
@@ -106,9 +109,13 @@ def concerns_for(key, row, allowed):
         previous = found.get(identity)
         if not previous or ingredient_relationships.RANK[state] > ingredient_relationships.RANK[previous["state"]]:
             found[identity] = concern
-    return sorted(found.values(), key=lambda c: (
+    ordered = sorted(found.values(), key=lambda c: (
         -ingredient_relationships.RANK[c["state"]],
         not any(t["allergen"] or t["food"] == "gluten" for t in c["topics"])))
+    if preview:
+        # Only the display name and references to the original findings belong on the card.
+        return [dict(name=c["name"], issues=indexes[c["id"]]) for c in ordered]
+    return ordered
 
 
 def selected_concerns(body, concerns):

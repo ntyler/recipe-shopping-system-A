@@ -146,6 +146,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await button(ai,'Enable AI checks').click();
             await ai.getByText(/teriyaki sauce · AI assessed/i).waitFor();
             await status('review',1,true);
+            await button(bar,'View 1 dietary check').click();
             assert.match(await bar.innerText(),/Cooking liquid → Fish broth → Teriyaki sauce/);
             assert.match(await bar.innerText(),/AI assessment · Recipes vary/);
             assert.match(await bar.innerText(),/Soy Sauce.*Wheat.*Gluten/i);
@@ -211,9 +212,13 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await status('conflict',1,true);
             assert.equal(await row.getAttribute('data-food-status'),'conflict');
             assert.match(await bar.innerText(), /1 ingredient conflict detected/i);
-            assert.match(await bar.innerText(), /Cooking liquid → Fish broth → Wheat/);
+            assert.match(await bar.innerText(), /Confirmed conflict · No Gluten/i);
             assert.match(await bar.innerText(), /Contains Gluten/i);
-            assert.match(await bar.innerText(), /No Gluten/);
+            assert.equal(await bar.locator('.food-check-chips .fq-chip').count(),1);
+            assert.equal(await bar.locator('.food-check-chips button').count(),0);
+            await button(bar,'View 1 dietary check').click();
+            assert.match(await bar.innerText(), /Cooking liquid → Fish broth → Wheat/);
+            await button(bar,'Hide 1 dietary check').click();
             await row.locator('.food-review-reason').filter({hasText:'Contains Gluten'}).waitFor();
             await row.locator('.fq-trigger').click();
             const question = page.locator('.fq-dialog[open]');
@@ -937,6 +942,10 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await group.locator('input[value=mix]').check();
             await count('selected');
             assert.equal(await bar.locator('[data-kind=alternative]').count(),0);
+            assert.equal(await bar.locator('.food-check-chips .fq-chip').count(),2);
+            assert.equal(await bar.locator('.food-check-chips button').count(),0);
+            await button(bar,'View 2 dietary checks').click();
+            assert.equal(await bar.locator('.food-check-row:visible').count(),2);
             await page.evaluate(() => window.aiPantryTheme.setPreference('light'));
             await bar.evaluate(el => el.scrollIntoView({block:'start'}));
             await shot('selected');
@@ -964,6 +973,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await button(profile,'Use selection').click();
             await count('selected');
             assert.match(await bar.innerText(),/Alex/);
+            assert(await button(bar,'View 2 dietary checks').isVisible());
             await picker();
             await profile.locator('input[name=all]').check();
             await button(profile,'Use selection').click();

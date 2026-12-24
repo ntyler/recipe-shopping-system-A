@@ -84,6 +84,18 @@ def inspect_item(item, rules, household=None, *, structured=False, include_rule_
     return row
 
 
+def _component_review(item, rules, household, structured):
+    # Only the interactive preview supplies a household. Library summaries
+    # and saved recipes do not need the question dialog's presentation data.
+    row = inspect_item(item, rules, household, structured=structured, include_rule_terms=household is not None)
+    if household is not None and row["issues"]:
+        from .food_questions import concerns_for
+        row["concerns"] = concerns_for(food_answers.identity(item), row, set(), preview=True)
+        for issue in row["issues"]:
+            issue.pop("terms", None)
+    return row
+
+
 def _nested_alternatives(item, rules, household, path, depth=0):
     if depth >= 24:
         return
@@ -94,7 +106,7 @@ def _nested_alternatives(item, rules, household, path, depth=0):
             continue
         child_path = [*path, label, ingredient_option_service.ingredient_name(child)]
         if not selected:
-            row = inspect_item(child, rules, household, structured=True)
+            row = _component_review(child, rules, household, structured=True)
             if row["status"] != "clear":
                 yield dict(row, location=" → ".join(filter(None, child_path)),
                            question_item={k: v for k, v in child.items() if k in (
@@ -105,7 +117,7 @@ def _nested_alternatives(item, rules, household, path, depth=0):
 
 def _component(item, group, option, rules, household=None, *, alternatives=True):
     choice = len(group["options"]) > 1
-    row = inspect_item(item, rules, household, structured=choice)
+    row = _component_review(item, rules, household, structured=choice)
     path = [group.get("requirement_label") or group.get("source_text"), option.get("label")] if choice else []
     path.append(row["name"])
     row["location"] = " → ".join(filter(None, path))
@@ -149,7 +161,8 @@ def _summary(recipe, rules, *, include_alternatives):
 def preview(groups):
     household, rules, label = profile_context()
     assessment = ingredient_assessments.report(groups, rules)
-    return dict(scope=label, has_active_rules=any(rules.values()), assessment=assessment, groups=[
+    return dict(scope=label, profile_key=food_answers.fingerprint(household.selection),
+                has_active_rules=any(rules.values()), assessment=assessment, groups=[
         {option["id"]: [_component(item, group, option, rules, household)
                         for item in option["items"]]
          for option in group["options"]} for group in groups])

@@ -202,6 +202,37 @@ def test_concerns_keep_rules_together_and_reminders_separate(kitchen, tmp_path):
     assert call(kitchen, **payload({"ingredient":"Water"}))["concerns"] == []
 
 
+def test_review_cards_reuse_question_order_without_exporting_rule_terms(many_checks):
+    report = call(many_checks)
+    data = many_checks.client.post("/api/recipe_preview", json={"url": URL, "include_food_review": True}).json
+    card = next(iter(data["food_review"]["groups"][0].values()))[0]
+    assert [c["name"] for c in card["concerns"]] == [c["name"] for c in report["concerns"]]
+    assert sorted(i for c in card["concerns"] for i in c["issues"]) == list(range(len(card["issues"])))
+    assert all(set(c) == {"name", "issues"} for c in card["concerns"])
+    assert all("terms" not in issue for issue in card["issues"])
+    assert "concerns" not in json.dumps(data["recipe"])
+    assert not many_checks.events and not many_checks.calls
+
+
+def test_mixed_check_cards_browser(kitchen, tmp_path):
+    rules = [dict(label="No " + name, terms=[name.lower()]) for name in
+             ("Ginger", "Garlic", "Onion", "Cumin", "Citric acid")]
+    (data_dir(tmp_path) / "food_rules.json").write_text(json.dumps({"avoid":rules}))
+    with kitchen.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = editor.load_recipe_output(URL)
+        editor.save_recipe_output(URL, {**recipe, "ingredients":[
+            dict(ingredient="Ginger garlic onion"),
+            dict(ingredient=SAUCE + " with ginger garlic onion and cumin"),
+        ]})
+    cookie = kitchen.client.get_cookie(kitchen.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "food_questions.cjs"
+    result = run_browser(kitchen.app, f"require({json.dumps(str(script.resolve()))})",
+                         {"name":cookie.key, "value":cookie.value, "mixed":True})
+    assert result["errors"] == []
+    assert not kitchen.events and not kitchen.calls
+
+
 def test_many_checks_browser(many_checks):
     k = many_checks
     with k.app.test_request_context("/"):

@@ -111,11 +111,12 @@ dialog.fq-dialog button:not(.fq-primary-btn) { background: var(--app-surface); c
 }
 .fq-dialog .fq-options { margin-block: 10px 3px; flex-wrap: wrap; }
 .fq-dialog .fq-options.is-expanded { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: stretch; }
-.fq-dialog label.fq-chip {
-    display: flex; gap: 7px; align-items: center; cursor: pointer; border-radius: 8px;
-    border: 1px solid var(--app-border-strong); padding: 6px 9px; min-height: 32px;
+.fq-dialog label.fq-chip, .food-check-chips .fq-chip {
+    display: flex; gap: 7px; align-items: center; border-radius: 8px;
+    border: 1px solid var(--app-border-strong);
     max-width: 100%; background: var(--app-surface);
 }
+.fq-dialog label.fq-chip { cursor: pointer; padding: 6px 9px; min-height: 32px; }
 .fq-dialog .fq-chip input[type=checkbox] { flex: none; min-height: 0; }
 .fq-dialog .fq-chip:has(:checked) {
     background: color-mix(in srgb,var(--app-primary-hover) 10%,var(--app-surface));
