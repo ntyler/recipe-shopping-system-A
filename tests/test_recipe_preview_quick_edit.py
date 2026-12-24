@@ -1060,7 +1060,7 @@ def test_pdf_popup_blocked_download_and_retry(monkeypatch, tmp_path):
         page.on('download', d => downloads.push(d));
         page.on('popup', tab => tabs.push(tab));
         const sheet = page.getByRole('dialog', {name:'Recipe PDF'});
-        const button = preview.locator('[data-preview-action=preview-pdf]');
+        const button = preview.getByRole('button', {name:'Preview PDF', exact:true});
         const notice = preview.locator('.recipe-pdf-status');
         let requests = 0;
         await page.route(base + '/api/recipe_preview/pdf', route => {
@@ -1116,7 +1116,7 @@ def test_pdf_popup_cancellation_and_viewer_unavailable(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         page.setDefaultTimeout(8000);
         await render('Cancel', preview.locator('.recipe-preview-heading'));
-        const button = preview.locator('[data-preview-action=preview-pdf]');
+        const button = preview.getByRole('button', {name:'Preview PDF', exact:true});
         const tabs = [], downloads = [];
         page.on('popup', p => tabs.push(p));
         page.on('download', d => downloads.push(d));
@@ -1322,7 +1322,7 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         }, y);
         await page.emulateMedia({reducedMotion: 'reduce'});
-        for (const width of [1920, 1440, 1200, 1151, 1024, 820, 768, 701, 700, 600, 441, 430, 414, 390, 375, 360, 320]) {
+        for (const width of [1920, 1440, 1200, 1151, 1024, 820, 768, 701, 700, 600, 501, 500, 441, 430, 414, 390, 375, 360, 320]) {
             await page.setViewportSize({width, height: 720});
             await scrollTo(0);
             const top = (await content.boundingBox()).y;
@@ -1342,22 +1342,22 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                     const {y, width, height} = button.getBoundingClientRect();
                     return {name: button.getAttribute('aria-label'), title: button.title, y, width, height,
                         icon: button.querySelector('svg')?.getBoundingClientRect().width,
-                        label: button.querySelector('.recipe-preview-action-label').getClientRects().length > 0};
+                        label: Boolean(button.querySelector('.recipe-preview-action-label')?.getClientRects().length)};
                 }));
-                const inOptions = width <= 440;
+                const inOptions = width <= 500;
                 assert.deepEqual(actions.map(a => a.name), ['AI Tools', 'Undo','Redo', 'Back to Editor',
                     ...(editing ? ['Cancel', 'Save Changes'] : ['Quick Edit']),
-                    ...(mobile ? ['Preview Options'] : []), ...(width >= 1366 ? ['Preview PDF', 'Update PDF'] : []),
-                    ...(inOptions ? [] : ['Open PDF', 'Print'])]);
-                const titles = {'Open PDF':'Open the saved recipe PDF with its saved print settings in a new tab',
-                    'Update PDF':'Publish the recipe and these print settings to its permanent link',
+                    ...(mobile ? ['Preview Options'] : []),
+                    ...(inOptions ? [] : ['Preview PDF', 'PDF actions', 'Print'])]);
+                const titles = {
                     'Preview PDF':'Temporary PDF with your current edits and print options. Nothing is published.',
                     Undo:editing ? 'Nothing to undo' : 'Undo Change to 24 servings', Redo:'Nothing to redo'};
                 assert(actions.every(a => a.title === (titles[a.name] || a.name)
-                    && a.label === (!mobile && (width > 1520 || !['Undo','Redo'].includes(a.name)))), 'Labels at ' + width);
+                    && a.label === (a.name !== 'PDF actions' && !mobile && (width > 1520 || !['Undo','Redo'].includes(a.name)))), 'Labels at ' + width);
                 if (inOptions) {
                     await click('Preview Options',heading);
                     assert(await options.locator('[data-preview-action=pdf]').isVisible());
+                    assert(await options.locator('[data-pdf-menu-toggle]').isVisible());
                     assert(await options.locator('[data-preview-action=print]').isVisible());
                     await click('Collapse preview options',options);
                 }
@@ -1367,7 +1367,7 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                     assert(box.height >= 76 && box.height <= 86, 'Save and PDF status row at ' + width + ': ' + box.height);
                     // Desktop scrollbars can leave less than 7 × 44px at 320px.
                     const minimum = box.width < actions.length * 44 ? 40 : 44;
-                    assert(actions.every(a => a.width >= minimum && a.height >= 44 && a.icon > 0));
+                    assert(actions.every(a => a.width >= minimum && a.height >= 44 && a.icon > 0), 'Tap targets at ' + width);
                 }
                 return box.height;
             };
@@ -3771,7 +3771,7 @@ const assert = require('node:assert/strict');
         };
         const snapshot = () => page.evaluate(() => recipeEditorCurrentSaveSnapshot());
         const openPdf = async (source = page) => {
-            const button = source.locator('[data-preview-action=preview-pdf]');
+            const button = source.getByRole('button', {name:'Preview PDF', exact:true});
             if (!await button.isVisible()) await source.locator('[data-preview-action=options]').click();
             const [tab] = await Promise.all([source.waitForEvent('popup', {timeout:6000}), button.click()]);
             await tab.waitForURL(/^blob:/, {waitUntil:'commit', timeout:8000});

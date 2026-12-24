@@ -660,9 +660,35 @@ def test_missing_pdf_offers_creation_without_publishing(monkeypatch, tmp_path):
         });
         await page.context().route('https://public.example.com/test.pdf',
             route => route.fulfill({contentType:'text/plain',body:'Mock publication'}));
-        await preview.getByRole('button',{name:'Preview PDF',exact:true}).waitFor();
-        const open = preview.getByRole('button',{name:'Open PDF',exact:true});
-        await open.click();
+        const button = name => preview.getByRole('button',{name,exact:true});
+        const toggle = button('PDF actions');
+        const menu = preview.getByRole('menu',{name:'Recipe PDF'});
+        const item = name => menu.getByRole('menuitem',{name,exact:true});
+        assert(await button('Preview PDF').isVisible());
+        const requests = [];
+        await page.route(base + '/api/recipe_preview/pdf', route => {
+            requests.push(route.request().postDataJSON());
+            return route.fulfill({contentType:'application/pdf',body:'%PDF-test'});
+        });
+        await toggle.press('ArrowDown');
+        assert(await item('Preview current recipe').evaluate(el => el === document.activeElement));
+        assert(await item('Open shared PDF').isDisabled());
+        assert(await item('Copy PDF link').isDisabled());
+        await page.keyboard.press('End');
+        assert(await item('Create shared PDF').evaluate(el => el === document.activeElement));
+        await page.keyboard.press('ArrowUp');
+        assert(await item('Download PDF').evaluate(el => el === document.activeElement));
+        const [file] = await Promise.all([page.waitForEvent('download'),page.keyboard.press('Enter')]);
+        assert.equal(file.suggestedFilename(),'Corn Spoon Bread - AI Pantry.pdf');
+        assert.equal(requests.length,1);
+        assert.equal(requests[0].options.scale,2);
+        assert.equal(requests[0].recipe.description,'Earlier editor draft');
+        assert(await menu.isHidden());
+        await toggle.click();
+        await preview.locator('[data-pdf-state]').click();
+        assert(await menu.isHidden());
+        await toggle.click();
+        await item('Create shared PDF').click();
         const confirm = page.locator('dialog.recipe-pdf-consent');
         await confirm.getByRole('heading',{name:'Create a shared PDF?'}).waitFor();
         await confirm.getByRole('button',{name:'Cancel'}).click();

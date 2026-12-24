@@ -82,7 +82,7 @@ pdfButton.dataset.previewAction='pdf';
             assert.equal(ctx.loadRecipePreviewPreferences().print_notes,options.print_notes);
             assert.equal(ctx.loadRecipePreviewPreferences().show_favorites_rating,options.show_favorites_rating);
             revoked = null;
-            await ctx.openRecipePreviewPdf(ctx.state, pdfButton);
+            await ctx.openRecipePreviewPdf(ctx.state);
             assert.equal(request.url,'/api/recipe_preview/pdf');
             assert.equal(request.cache,'no-store');
             const payload=JSON.parse(request.body);
@@ -97,7 +97,7 @@ pdfButton.dataset.previewAction='pdf';
             tab.closed = true;
             checkClosed();
             assert.equal(revoked,'blob:recipe');
-            assert.equal(pdfButton.disabled,false);
+            assert.equal(ctx.state.pdfBusy,false);
         }
     }
     assert.equal(openCalls,192);

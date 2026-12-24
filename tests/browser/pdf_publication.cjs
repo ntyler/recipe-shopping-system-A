@@ -73,11 +73,12 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await preview.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
         assert.equal(new URL(editor.url()).searchParams.get("url"),recipe);
         assert.ok((await preview.innerText()).includes(title));
-        await preview.getByRole("button",{name:"Preview PDF",exact:true}).waitFor();
+        const error = preview.getByRole("button",{name:"PDF error",exact:true});
+        await error.waitFor();
         await shot(editor,"publication-preview");
         const open = preview.getByRole("button",{name:"Open PDF",exact:true});
-        const copy = preview.getByRole("button",{name:"Copy PDF Link",exact:true});
-        assert.equal(await copy.isVisible(),false);
+        const toggle = preview.getByRole("button",{name:"PDF actions",exact:true});
+        const copy = preview.getByRole("menuitem",{name:"Copy PDF link",exact:true});
         for (const cached of [false,true]) {
             // Only the initial repair should tell other tabs to refresh.
             if (cached) {
@@ -86,7 +87,9 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
             }
             let popup, response;
             if (!cached) {
-                await preview.getByRole("button",{name:"Update PDF", exact:true}).click();
+                await error.click();
+                assert(await copy.isDisabled());
+                await preview.getByRole("menuitem",{name:"Retry PDF update", exact:true}).click();
                 const updated = editor.waitForResponse(base + "/pdfs/publication/settings",{timeout:60000});
                 await editor.getByRole("button",{name:"Save and publish"}).click();
                 response = await updated;
@@ -106,6 +109,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
                 await popup.close();
             }
             await editor.evaluate(() => { window.copiedLink = null; });
+            await toggle.click();
             await copy.click();
             await editor.waitForFunction(() => window.copiedLink);
             assert.equal(await editor.evaluate(() => window.copiedLink),publicUrl);
@@ -136,10 +140,11 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await library.waitForFunction(() => window.copiedLink);
         assert.equal(await library.evaluate(() => window.copiedLink),publicUrl);
         await editor.reload();
-        await copy.waitFor();
+        await open.waitFor();
         await shot(editor,"permanent-link");
         await editor.setViewportSize({width:390,height:844});
         await preview.locator('[data-preview-action="options"]').click();
+        await toggle.click();
         await copy.click();
         await editor.waitForFunction(() => window.copiedLink);
         assert.equal(await editor.evaluate(() => window.copiedLink),publicUrl);

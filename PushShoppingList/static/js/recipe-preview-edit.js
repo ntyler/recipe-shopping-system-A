@@ -692,7 +692,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             }
             if (result.pdfError) {
                 state.pdfFailed = true;
-                message += ' ' + result.pdfError + ' Retry with Update PDF.';
+                message += ' ' + result.pdfError + ' Open PDF actions to retry.';
             } else if (result.publishPdf) {
                 report('Checking the shared PDF…');
                 try {
@@ -700,7 +700,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                     message += ' Shared PDF ready.';
                 } catch (error) {
                     state.pdfFailed = true;
-                    message += ' Could not update the shared PDF. ' + error.message + ' Retry with Update PDF.';
+                    message += ' Could not update the shared PDF. ' + error.message + ' Open PDF actions to retry.';
                 }
             }
         } catch (error) {

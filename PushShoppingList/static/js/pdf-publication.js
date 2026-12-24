@@ -90,7 +90,7 @@
             let url = navigate && payload.url ? await lookup(payload, csrf, signal, data => { outdated = data.outdated; }) : "";
             let data;
             if (navigate && !url) {
-                if (!signal?.aborted) report("No verified PDF is available. Use Update PDF in Recipe Preview.");
+                if (!signal?.aborted) report("No verified PDF is available. Check PDF actions in Recipe Preview.");
                 return {missing:true};
             }
             if (!navigate) {

@@ -8,7 +8,10 @@ def test_saved_pdf_never_falls_back_to_a_temporary_preview(monkeypatch, tmp_path
         page.setDefaultTimeout(7000);
         let sessions = 0, publications = 0, temporary = 0;
         const status = preview.locator('.recipe-pdf-status');
-        const open = preview.getByRole('button', {name:'Open PDF',exact:true});
+        const open = async () => {
+            await click('PDF actions');
+            await preview.getByRole('menuitem', {name:'Open shared PDF',exact:true}).click();
+        };
         const published = 'https://public.example.test/recipe-pdfs/saved.pdf';
         await page.addInitScript(() => { window.open = () => null; });
         await page.route(base + '/api/recipe_preview/pdf', route => {
@@ -39,7 +42,7 @@ def test_saved_pdf_never_falls_back_to_a_temporary_preview(monkeypatch, tmp_path
         await page.route('**/js/pdf-publication.js*', route => route.abort(), {times:1});
         await page.goto(base + '/test-quick-edit#recipe-preview');
         await ready();
-        await open.click();
+        await open();
         await status.filter({hasText:/Reload.*Preview PDF/}).waitFor();
         assert.equal(sessions,0);
         assert.equal(publications,0);
@@ -52,9 +55,9 @@ def test_saved_pdf_never_falls_back_to_a_temporary_preview(monkeypatch, tmp_path
         await page.reload();
         await ready();
         await click('Preview Options');
-        const label = preview.locator('[data-preview-action=preview-pdf] .recipe-preview-action-label');
+        const label = preview.locator('[data-preview-action=pdf] .recipe-preview-action-label');
         assert(await label.isVisible());
-        await open.click();
+        await open();
         await status.filter({hasText:/Account changed/}).waitFor();
         assert.equal(publications,0);
         await click('Retry', status);
