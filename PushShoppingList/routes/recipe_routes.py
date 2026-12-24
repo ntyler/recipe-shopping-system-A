@@ -695,7 +695,7 @@ def create_recipe_pdf_from_url(recipe_url, *, overwrite_r2=False):
         if overwrite_r2
         else create_editable_recipe_pdf(recipe_url)
     )
-    if result.get("ok"):
+    if result.get("ok") and not result.get("reused"):
         try:
             loaded_recipe = load_editable_recipe(recipe_url) or {}
             recipe_payload = loaded_recipe.get("recipe") if isinstance(loaded_recipe, dict) else {}
@@ -4378,12 +4378,21 @@ def api_recipe_route():
     from PushShoppingList.services.recipe_preview_service import RecipePreviewError
     try:
         image_args = {"preview_images": data["preview_images"]} if "preview_images" in data else {}
+        if "pdf_settings" in data:
+            from PushShoppingList.routes.account_routes import same_origin
+            from PushShoppingList.services.user_management_service import valid_token
+            user = current_public_user()
+            if (not user or request.headers.get("X-Viewer-User-Id") != user["user_id"]
+                    or not same_origin() or not valid_token(request.headers.get("X-CSRF-Token"))):
+                return jsonify(ok=False, message="Reload the recipe before saving PDF settings."), 403
+            image_args["pdf_settings"] = data["pdf_settings"] or {}
         if "expected_revision" in data:
             image_args["expected_revision"] = data["expected_revision"] or ""
         with workspace_write_lock("recipe-editor"):
             result = save_editable_recipe(original_url, recipe_payload, require_existing=True, **image_args)
     except RecipePreviewError as exc:
-        return jsonify(ok=False, success=False, error="invalid_preview_image", message=str(exc)), exc.status
+        code = "invalid_pdf_settings" if "pdf_settings" in data else "invalid_preview_image"
+        return jsonify(ok=False, success=False, error=code, message=str(exc)), exc.status
     except EquipmentLinkError as exc:
         return jsonify(ok=False, success=False, error="equipment_selection_invalid",
                        message=str(exc), field_errors={"equipment": str(exc)}), 400
@@ -4919,8 +4928,14 @@ def api_recipe_preview_route():
         if user:
             from PushShoppingList.services.user_management_service import csrf_token
             from PushShoppingList.services.pdf_publication_service import verified_preview_link
+            from PushShoppingList.services import recipe_pdf_settings
+            from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
             result["pdf_publication"] = {"csrf": csrf_token(), "viewer_user_id": user["user_id"]}
             url = str(payload.get("original_url") or payload.get("url") or "").strip()
+            saved = load_recipe_output_metadata(url) or {}
+            if saved.get("source_url") == url and not (saved.get("generated_pdf_private") or saved.get("generated_pdf_detached")):
+                result["pdf_publication"].update(settings=recipe_pdf_settings.saved_settings(saved),
+                                                 settings_revision=recipe_pdf_settings.revision(saved))
             link = verified_preview_link(user, url)
             if link:
                 result["pdf_publication"]["public_url"] = link
@@ -4958,6 +4973,9 @@ def api_recipe_preview_pdf_route():
     from PushShoppingList.services.recipe_preview_service import (
         RecipePreviewError, create_recipe_preview_pdf,
     )
+    viewer = request.headers.get("X-Viewer-User-Id")
+    if viewer and (current_public_user() or {}).get("user_id") != viewer:
+        return jsonify(ok=False, error="Account changed. Reload the recipe."), 403
     try:
         content, title = create_recipe_preview_pdf(request.get_json(silent=True) or {})
     except RecipePreviewError as exc:

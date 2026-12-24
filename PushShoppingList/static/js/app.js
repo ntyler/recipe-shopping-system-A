@@ -62062,7 +62062,7 @@ function promptRecipeMissingPdfOnSave() {
     });
 }
 
-async function saveRecipeEditor(event, previewImages = []) {
+async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
     if (event) {
         event.preventDefault();
     }
@@ -62095,6 +62095,7 @@ async function saveRecipeEditor(event, previewImages = []) {
     let coreSaveSucceeded = false;
     let followUpStage = "saving the recipe";
     let recipeForEditor = null;
+    let publishAfterSave = false;
     let savedIdentity = null;
     let savedIdentityApplied = false;
     let savedBaselineSnapshot = "";
@@ -62123,7 +62124,25 @@ async function saveRecipeEditor(event, previewImages = []) {
             return false;
         }
 
-        const shouldCreatePdf = pdfSaveChoice === "create";
+        if (previewSave && !payload.recipe.source_edits?.generated?.remove
+                && (pdfSaveChoice === "create" || recipeHasGeneratedCloudflarePdf(payload.recipe))) {
+            const settings = await planRecipePdfSettings(previewSave.state, {
+                create: pdfSaveChoice === "create", explicit: previewSave.explicit,
+            });
+            if (settings === false) {
+                setRecipeEditStatus("Save canceled. Your changes are still on this page.");
+                return false;
+            }
+            if (settings) {
+                payload.pdf_settings = settings;
+                // Uploaded recipes still need the creation job's nutrition preflight.
+                publishAfterSave = !payload.recipe.regenerate_pdf
+                    && !(pdfSaveChoice === "create" && isUploadedRecipeSourceUrl(payload.original_url));
+            }
+        }
+        // Quick Edit finishes pending cover changes after the recipe write. Publish
+        // once they are saved, so the shared link uses the final image as well.
+        const shouldCreatePdf = pdfSaveChoice === "create" && !publishAfterSave;
         const pdfCreationReason = payload.recipe.regenerate_pdf ? "regenerate" : shouldCreatePdf ? "missing_pdf" : "";
         const progressItems = buildRecipeSaveProgressItems(payload.recipe);
         let refreshProgressIndex = progressItems.length - 1;
@@ -62167,6 +62186,8 @@ async function saveRecipeEditor(event, previewImages = []) {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
+                ...(payload.pdf_settings && {"X-CSRF-Token": previewSave.state.publication.csrf,
+                    "X-Viewer-User-Id": document.body.dataset.viewerUserId}),
             },
             credentials: "same-origin",
             body: JSON.stringify(payload),
@@ -62367,7 +62388,8 @@ async function saveRecipeEditor(event, previewImages = []) {
     }
 
     // Programmatic saves need to distinguish validation/cancel from a committed write.
-    if (!event && coreSaveSucceeded) return {sourceUrl: savedIdentity.source_url, recipe: recipeForEditor};
+    if (!event && coreSaveSucceeded) return {sourceUrl: savedIdentity.source_url, recipe: recipeForEditor,
+        publishPdf: publishAfterSave};
     return false;
 }
 

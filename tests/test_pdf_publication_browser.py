@@ -2,7 +2,10 @@
 
 import json
 import os
+import base64
 from pathlib import Path
+
+import pytest
 
 from flask import Response, session
 
@@ -18,6 +21,78 @@ PRINT = extract.write_recipe_page_pdf
 TITLE = "Papas a la Huancaína"
 URL = "https://fromtherestaurant.com/pisco-mar/menu/9546-Allisonville-Rd/#category=1&menu_item=menu-item-1-Papa_Potatoe_a_la_Huancaina"
 OTHER = "https://piscomarindy.com/Menu.html?menu_item=menu-item-1-Papa_Potato_a_la_huancaina"
+
+
+@pytest.mark.skipif(os.environ.get("AI_PANTRY_TEST_PDF") != "1", reason="Requires the real PDF renderer")
+def test_published_pdf_matches_preview(library, rules_app, monkeypatch, tmp_path):
+    pdfium = pytest.importorskip("pypdfium2")
+    from PIL import Image, ImageChops
+    from io import BytesIO
+
+    monkeypatch.setattr(checks, "URL", URL)
+    monkeypatch.setattr(extract, "RAW_FOLDER", tmp_path)
+    monkeypatch.setattr(r2, "has_required_r2_config", lambda: True)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        path = Path(edit.recipe_pdf_path(URL, health.GENERATED))
+        path.write_bytes(BAD)
+        picture = BytesIO()
+        if os.environ.get("AI_PANTRY_TEST_DISH"):
+            picture.write(Path(os.environ["AI_PANTRY_TEST_DISH"]).read_bytes())
+        else:
+            Image.new("RGB", (240, 240), "#edbe34").save(picture, format="WEBP")
+        image = "data:image/webp;base64," + base64.b64encode(picture.getvalue()).decode()
+        seed_recipe(URL, recipe_title=TITLE, generated_pdf_path=str(path),
+                    cover_image={"src": image}, favorite=True, rating=2, recipe_notes=["Serve chilled."],
+                    description="A classic Peruvian appetizer of tender potatoes served with a creamy, mildly spicy huancaína cheese sauce.",
+                    ingredients=[{"quantity": quantity, "unit": unit, "ingredient": item} for quantity, unit, item in (
+                        ("4", "pieces", "potatoes"), ("1", "cup", "crema"), ("2", "cups", "chicken broth"),
+                        ("1", "piece", "yellow onion"), ("2", "tablespoons", "olive oil"))],
+                    equipment=[{"equipment": "large pot"}, {"equipment": "blender"}],
+                    instructions=[{"instruction": line} for line in (
+                        "Boil the cubed potatoes until tender.", "Cook the onion in olive oil.",
+                        "Blend the sauce until smooth.", "Serve the potatoes with the sauce.")],
+                    servings="4 servings", prep_time="25 min", cook_time="30 min", total_time="55 min",
+                    nutrition={"calories": "659 kcal"}, cuisine_tags=["Peruvian"])
+    cloud = checks.mock_cloud(rules_app, path, monkeypatch, BAD)
+    documents = []
+
+    def render(url, html, source, destination, **kwargs):
+        PRINT(url, html, source, destination, **kwargs)
+        documents.append(destination.read_bytes())
+
+    monkeypatch.setattr(extract, "write_recipe_page_pdf", render)
+
+    @rules_app.get("/test-shared-pdf")
+    def shared():
+        return Response(cloud["data"], mimetype="application/pdf")
+
+    cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "pdf_settings.cjs"
+    result = run_browser(rules_app, script.read_text(encoding="utf-8"), {
+        "cookie": {"name": cookie.key, "value": cookie.value}, "recipe": URL,
+        "publicUrl": next(r["public_url"] for r in library.get(LIBRARY).json["pdfs"] if r["recipe"] == URL),
+    })
+    assert not result["errors"]
+    assert len(documents) == 5 and cloud["uploads"] == 3
+    assert path.read_bytes() == cloud["data"] == documents[-1]
+    pages, texts = [], []
+    for content in documents:
+        with pdfium.PdfDocument(content) as pdf:
+            texts.append(" ".join(" ".join(page.get_textpage().get_text_range().split()) for page in pdf))
+            pages.append([page.render(scale=1.2).to_pil().convert("RGB") for page in pdf])
+    if os.getenv("RECIPE_PDF_QA"):
+        for name, images in zip(("preview", "published", "updated"), pages[2:]):
+            images[0].save(Path(os.environ["RECIPE_PDF_QA"]) / f"recipe-{name}.png")
+    assert "Serve chilled." in texts[0] and "2/5" in texts[0] and "Nutrition" in texts[0]
+    assert all("Serve chilled." not in text and "2/5" in text for text in texts[2:])
+    assert "Nutrition" in texts[3] and "Nutrition" not in texts[4]
+    for index in (0, 2):
+        assert texts[index] == texts[index + 1]
+        assert len(pages[index]) == len(pages[index + 1])
+        for preview, published in zip(pages[index], pages[index + 1]):
+            assert preview.size == published.size
+            assert not ImageChops.difference(preview, published).getbbox()
 
 
 def test_preview_replaces_error_in_existing_library_tab(library, rules_app, monkeypatch, tmp_path):

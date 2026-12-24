@@ -23,7 +23,9 @@
 
     async function request(payload, csrf, signal, lookupOnly = false) {
         const token = await sessionToken(csrf, signal);
-        const response = await fetch(lookupOnly ? "/pdfs/publication/link" : "/pdfs/publication", {
+        const endpoint = lookupOnly ? "/pdfs/publication/link" :
+            payload.settings ? "/pdfs/publication/settings" : "/pdfs/publication";
+        const response = await fetch(endpoint, {
             method:"POST", signal, cache:"no-store", redirect:"error",
             headers:{Accept:"application/json", "Content-Type":"application/json", "X-CSRF-Token":token,
                 "X-Viewer-User-Id":viewer || ""},
@@ -113,7 +115,7 @@
         }
     }
 
-    window.recipePublication = {open, lookup, request, changed, signedIn};
+    window.recipePublication = {open, lookup, request, changed, signedIn, verifiedUrl};
     if (signedIn) document.addEventListener("click", event => {
         const card = event.target.closest("[data-publish-recipe]");
         if (!card || event.defaultPrevented) return;

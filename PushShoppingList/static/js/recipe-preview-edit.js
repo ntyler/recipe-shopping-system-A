@@ -650,7 +650,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
     }, {signal});
     window.addEventListener('beforeprint', () => page.querySelector('.quick-inline')?.blur(), {signal});
 
-    async function commit() {
+    async function commit(explicit = false) {
         if (saving) return;
         const pending = [...images].map(([row,change]) => ({...change, index:row ? rows(change.kind).indexOf(row) : 0}))
             .filter(change => change.index >= 0);
@@ -664,7 +664,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
             // them in the same save as their recipe, never on a second AI call.
             const generated = pending.filter(change => change.candidate)
                 .map(({index,candidate}) => ({index,...candidate}));
-            const result = await saveRecipeEditor(undefined,generated);
+            const result = await saveRecipeEditor(undefined,generated, {state, explicit:explicit === true});
             if (!result) {
                 const summary = byId('recipeEditValidationSummary');
                 const errors = summary.hidden ? '' : [...summary.querySelectorAll('li')].map(el => el.textContent).join(' ');
@@ -685,6 +685,16 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                 report('Updating images…');
                 const ok = await saveImage(change);
                 if (!ok) message += ` The ${change.kind} image was not updated.`;
+            }
+            if (result.publishPdf) {
+                report('Checking the shared PDF…');
+                setPreviewPdfLink(state, '');
+                try {
+                    await publishRecipePreviewSettings(state);
+                    message += ' Shared PDF ready.';
+                } catch (error) {
+                    message += ' Could not update the shared PDF. ' + error.message + ' Retry with Open PDF.';
+                }
             }
         } catch (error) {
             if (saved) message = 'Recipe saved. Image update failed. ' + error.message;
@@ -981,7 +991,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         notes.after(reflection);
         decorateRows('reflection',reflection,':scope > div');
     }
-    state.quick = {commit, dirty, foodReview, prepareChoiceReveal, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
+    state.quick = {commit, dirty, previousScale, foodReview, prepareChoiceReveal, decorate, decorateIngredients, decorateNutritionValues: nutrition.decorateValues, leave, editableIngredient, refresh, images,
         hasPendingImage: kind => [...images.values()].some(change => change.kind === kind)};
     globalThis.recipeEditHistory?.begin({
         refresh,

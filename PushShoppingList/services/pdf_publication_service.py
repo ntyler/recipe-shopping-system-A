@@ -21,7 +21,7 @@ from PushShoppingList.services.file_lock_service import workspace_write_lock
 
 GENERATED = health.GENERATED
 Conflict = trash.Conflict
-LAYOUT = 1
+LAYOUT = 2
 
 
 def journal(user, pdf):
@@ -376,9 +376,24 @@ def publish(user, pdf, saved, path, *, force=False):
         raise
 
 
-def execute(user, *, url="", key="", approval="", review=False, interactive=False, force=False, verify=False):
+def save_settings(user, url, settings):
+    """Commit only print preferences, preserving recipe edits and all PDF references."""
+    from PushShoppingList.services import recipe_pdf_settings
+
+    with workspace_write_lock("recipe-editor"), edit._RECIPE_OUTPUT_WRITE_LOCK:
+        state = trash.load(user)
+        _, saved, _ = source(user, url, state, library.documents(user, state))
+        profile = recipe_pdf_settings.validate_save(saved, edit.load_recipe_output(url), settings)
+        if profile != saved.get(recipe_pdf_settings.FIELD):
+            edit.save_recipe_output(url, {**saved, recipe_pdf_settings.FIELD: profile})
+
+
+def execute(user, *, url="", key="", approval="", review=False, interactive=False, force=False, verify=False,
+            settings=None):
     """Publish on creation or Open PDF. Only the manual sharing dialog requests a preview."""
     with workspace_write_lock("pdf-publication", timeout_seconds=2):
+        if settings is not None:
+            save_settings(user, url, settings)
         # A save, worker or another tab may have finished since the initial lookup.
         reuse = not (approval or review or force or verify)
         if reuse and url:

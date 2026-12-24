@@ -306,6 +306,32 @@ def test_explicit_selected_option_and_stale_selection_fallback(recipe):
     assert stale["ingredient_option_selections"]["butter-choice"] == "bundle"
 
 
+def test_saved_print_settings_match_preview_projection(recipe, monkeypatch, tmp_path):
+    from PushShoppingList.services import recipe_pdf_settings as settings
+    monkeypatch.setattr(preview.recipe_edit_service, "active_user_id", lambda: "owner")
+    recipe["recipe_notes"] = ["Chill before serving."]
+    options = preview.preview_options({"scale":3, "combine_ingredients":True, "text_size":"smaller",
+                                       "show_image":False, "print_notes":True, "print_bundle_info":False,
+                                       "nutrition_mode":"whole_recipe"})
+    payload = {"options": options, "ingredient_option_selections":{"butter-choice":"simple"}}
+    recipe[settings.FIELD] = settings.validate_save(recipe, recipe, {
+        **payload, "approved":["print_notes","show_favorites_rating"], "revision":settings.revision(recipe)})
+    evidence = preview.recipe_extract_service._recipe_pdf_expected_evidence(recipe)
+    assert "butter" in evidence["ingredients"] and "source butter" not in evidence["ingredients"]
+    expected = preview.build_recipe_preview({"url":URL, **payload})
+    assert preview.build_recipe_preview({"url":URL, "use_saved_pdf_settings":True}) == expected
+    def render(url, response, resolved):
+        assert response["options"] == expected["options"]
+        assert response["ingredient_option_selections"] == expected["ingredient_option_selections"]
+        for field in ("servings", "nutrition", "saved_recipe_notes", "rating", "favorite", "combined_ingredients"):
+            assert response["recipe"][field] == expected["recipe"][field]
+        assert resolved["servings"] == "12 servings"
+        assert [i["ingredient"] for i in resolved["ingredients"]] == ["egg", "butter"]
+        return preview.BytesIO(b"fixture"), "Preview fixture"
+    monkeypatch.setattr(preview, "_render_pdf", render)
+    preview.render_saved_recipe_pdf(URL, recipe, tmp_path / "fixture.pdf")
+
+
 @pytest.mark.parametrize("selected, names", [("bundle", ["corn", "cumin", "onion"]), ("simple", ["corn"])])
 def test_preview_retains_original_corn_requirement_in_print_and_shows_short_headings(recipe, selected, names):
     source = "1 cup fresh or frozen corn"

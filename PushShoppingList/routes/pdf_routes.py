@@ -131,7 +131,13 @@ def process_document(user, pdf, history, approval, single, scanning=False):
                 current = health_documents(user).get(health.identity(user, pdf))
                 if not current or health.version(current) != health.version(pdf):
                     raise trash.Conflict("The document changed. Check the stored copies again.")
-                publication.record_verified(user, current, result)
+                # A repair may have simply copied old bytes. It cannot upgrade
+                # a past layout or approve new settings without rendering them.
+                entry = publication.record(user, current)
+                if ("regenerate" in previous.get("steps", []) or
+                        (publication.current_revision(entry, current["info"])
+                         and entry.get("sha256") == result["checks"]["local"].get("sha256"))):
+                    publication.record_verified(user, current, result)
         except (trash.Conflict, TimeoutError):
             repair.update(outcome="partial", message="Replacement saved. Check cloud storage again.")
     return health.remember(history, user, pdf, result, repair)
@@ -373,9 +379,11 @@ def publication_session():
 
 
 @pdf_bp.post("/pdfs/publication/link", defaults={"lookup": True})
+@pdf_bp.post("/pdfs/publication/settings", defaults={"save_settings": True})
 @pdf_bp.post("/pdfs/publication")
-def publish_pdf(lookup=False):
+def publish_pdf(lookup=False, save_settings=False):
     from PushShoppingList.routes.account_routes import same_origin
+    from PushShoppingList.services.recipe_preview_service import RecipePreviewError
 
     user = require_pdf_account(wants_json=True)
     if not isinstance(user, dict):
@@ -385,6 +393,14 @@ def publish_pdf(lookup=False):
     if request.headers.get("X-Viewer-User-Id", user["user_id"]) != user["user_id"]:
         return jsonify(error="Account changed. Reload the recipe."), 403
     payload = request.get_json(silent=True)
+    settings = None
+    if save_settings:
+        if request.headers.get("X-Viewer-User-Id") != user["user_id"]:
+            return jsonify(error="Account changed. Reload the recipe."), 403
+        if (not isinstance(payload, dict) or set(payload) != {"url", "settings"}
+                or not isinstance(payload["settings"], dict)):
+            return jsonify(error="Select a saved recipe and PDF settings."), 400
+        settings = payload.pop("settings")
     if not isinstance(payload, dict) or set(payload) - {"url", "id", "approval", "plan", "preference", "action"} or not all(
             isinstance(value, str) for value in payload.values()):
         return jsonify(error="Use a saved recipe or a library document."), 400
@@ -414,11 +430,14 @@ def publish_pdf(lookup=False):
             publication.preference(user, payload.get("id"), payload["preference"] == "private")
             return jsonify(ok=True)
         result = publication.execute(user, url=payload.get("url", ""), key=payload.get("id", ""),
+                                     settings=settings,
                                      approval=payload.get("approval", ""), interactive=True,
                                      review=payload.get("action") == "review", verify=payload.get("action") == "verify")
         if "confirmation" in result:
             return jsonify(result)
         return jsonify(ok=True, cached=result["cached"], reused=result.get("reused", False), public_url=result["public_url"])
+    except RecipePreviewError as exc:
+        return jsonify(error=str(exc)), exc.status
     except (trash.Conflict, repairs.RepairStopped) as exc:
         return jsonify(error=str(exc)), 409
     except TimeoutError:

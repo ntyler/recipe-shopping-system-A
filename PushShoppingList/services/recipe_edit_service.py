@@ -5745,10 +5745,12 @@ def _pdf_records(include_local):
             yield _read_recipe_output_json(path)
 
 
-def recipe_pdf_revision(data):
+def recipe_pdf_revision(data, pdf_kind=PDF_KIND_GENERATED_RECIPE):
     # Both PDFs for a recipe share one record. Uploading one must not
     # invalidate the other document's checks or an approved batch.
     fields = {k: v for k, v in data.items() if "pdf" not in k and "cloudflare" not in k}
+    if pdf_kind == PDF_KIND_GENERATED_RECIPE and "generated_pdf_settings" in data:
+        fields["generated_pdf_settings"] = data["generated_pdf_settings"]
     return hashlib.sha256(json.dumps(fields, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -5758,8 +5760,13 @@ def generated_pdf_content_revision(data):
     Keep the full revision for write locks, review approvals and legacy journals.
     Unknown fields still invalidate a published document.
     """
-    excluded = {"_editor_version", "updated_at", "created_at", "cover_image_prompt",
-                "recipe_notes", "recipe_note_sections", "source_notes", "rating", "favorite"}
+    excluded = {"_editor_version", "updated_at", "created_at", "cover_image_prompt"}
+    profile = data.get("generated_pdf_settings")
+    options = profile.get("options") if isinstance(profile, dict) else None
+    if not isinstance(options, dict) or options.get("print_notes") is not True:
+        excluded.update(("recipe_notes", "recipe_note_sections", "source_notes"))
+    if not isinstance(options, dict) or options.get("show_favorites_rating") is not True:
+        excluded.update(("rating", "favorite"))
     return recipe_pdf_revision({k: v for k, v in data.items() if k not in excluded})
 
 
@@ -5774,11 +5781,13 @@ def list_recipe_pdf_storage_metadata(*, include_local=False):
         if not source_url:
             continue
 
-        revision = recipe_pdf_revision(recipe_data) if include_local else ""
+        revision = recipe_pdf_revision(recipe_data, PDF_KIND_WEBPAGE_BACKUP) if include_local else ""
         recipe_id = recipe_data.get("recipe_uuid") or recipe_data.get("recipe_id")
         saved = names.get(normalize_recipe_url_key(source_url))
         title = saved.get("name") if isinstance(saved, dict) else ""
         for pdf_kind in (PDF_KIND_WEBPAGE_BACKUP, PDF_KIND_GENERATED_RECIPE):
+            if include_local and pdf_kind == PDF_KIND_GENERATED_RECIPE and "generated_pdf_settings" in recipe_data:
+                revision = recipe_pdf_revision(recipe_data)
             metadata = normalize_recipe_pdf_storage_metadata(recipe_data, pdf_kind)
             public_url = metadata.get("public_url", "")
             object_key = metadata.get("object_key", "")
@@ -7771,7 +7780,8 @@ def delete_generated_recipe_pdf_for_recipe_deletion(
     }
 
 
-def save_editable_recipe(original_url, payload, require_existing=False, *, preview_images=(), expected_revision=None):
+def save_editable_recipe(original_url, payload, require_existing=False, *, preview_images=(), expected_revision=None,
+                         pdf_settings=None):
     original_url = str(original_url or "").strip()
 
     if not original_url:
@@ -8063,6 +8073,9 @@ def save_editable_recipe(original_url, payload, require_existing=False, *, previ
     recipe_data = migrate_recipe_ingredient_options(recipe_data)
     # An empty equipment list from the editor can be a deliberate deletion.
     normalize_extracted_equipment_fields(recipe_data, infer_missing="equipment" not in payload)
+    if pdf_settings is not None:
+        from PushShoppingList.services import recipe_pdf_settings
+        recipe_data[recipe_pdf_settings.FIELD] = recipe_pdf_settings.validate_save(existing_data, recipe_data, pdf_settings)
     log_recipe_pdf_fields("save_editable_recipe:before_write", recipe_data)
     from contextlib import ExitStack
     with ExitStack() as artifacts:

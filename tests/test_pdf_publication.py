@@ -43,6 +43,61 @@ def test_publish_repair_reopen(damaged, library, rules_app, monkeypatch):
         assert not publication.verified_preview_link(checks.USER, URL)
 
 
+def test_pdf_settings_are_guarded_and_consent_is_per_recipe(damaged, library, rules_app, monkeypatch):
+    from PushShoppingList.services import recipe_pdf_settings as settings
+    from PushShoppingList.services.recipe_preview_service import preview_options
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(URL)
+        saved.update(recipe_notes=["Private note"], rating=2, favorite=True)
+        edit.save_recipe_output(URL, saved)
+        revision = settings.revision(saved)
+    headers = {"X-CSRF-Token": library.get(LIBRARY).json["csrf"], "X-Viewer-User-Id": "user-a"}
+    options = preview_options({"print_notes": True, "text_size": "larger", "scale": 2})
+    body = dict(revision=revision, options=options, ingredient_option_selections={},
+                approved=["print_notes", "show_favorites_rating"])
+
+    def save(data, auth=headers):
+        return library.post(ENDPOINT + "/settings", json={"url":URL, "settings":data}, headers=auth)
+
+    assert save(body, {}).status_code == 403
+    assert save(body, {**headers, "X-Viewer-User-Id":"user-b"}).status_code == 403
+    assert post(library, url=URL, settings=body).status_code == 400
+    for changes in ({"approved":[]}, {"approved":["print_notes"]}, {"recipe":{"description":"draft"}},
+                    {"options":{**options, "scale":False}}, {"options":{**options, "print_notes":"yes"}},
+                    {"options":{**options, "url":URL}}, {"options":{**options, "nutrition_mode":[]}}):
+        assert save({**body, **changes}).status_code == 400
+    assert save({**body, "ingredient_option_selections":{"fake":"bad"}}).status_code == 409
+    assert not cloud["uploads"] and damaged.read_bytes() == BAD
+    published = save(body)
+    assert published.status_code == 200, published.json
+    assert save(body).status_code == 409  # a second tab still holds the pre-approval revision
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        current = edit.load_recipe_output_metadata(URL)
+        assert settings.saved_settings(current)["options"] == options
+        assert settings.saved_settings({**current, "source_url":"https://different.example"}) is None
+        assert edit.recipe_edit_revision(current) == edit.recipe_edit_revision(saved)
+        rev = edit.generated_pdf_content_revision(current)
+        for key, value in (("recipe_notes", ["Updated"]), ("favorite", False), ("rating", 5)):
+            assert rev != edit.generated_pdf_content_revision({**current, key:value})
+        body.update(revision=settings.revision(current), approved=[])
+        session["user_id"] = "user-b"
+        assert settings.saved_settings(current) is None
+    assert save(body).json["reused"] and cloud["uploads"] == 1
+    body["options"] = {**options, "print_notes":False, "show_favorites_rating":False}
+    assert not save(body).json["reused"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        current = edit.load_recipe_output_metadata(URL)
+        assert settings.saved_settings(current)["options"] == body["options"]
+        edit.save_recipe_output(URL, {**current, "rating":5, "recipe_notes":["Do not share"]})
+        assert publication.verified_preview_link(checks.USER, URL) == published.json["public_url"]
+        body.update(revision=settings.revision(current), options=options)
+    assert save(body).status_code == 400  # re-enabling personal fields requires approval again
+
+
 def test_five_opens_are_read_only_even_after_a_non_printed_edit(damaged, library, rules_app, monkeypatch):
     cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
     link = post(library, url=URL).json["public_url"]

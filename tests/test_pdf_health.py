@@ -283,9 +283,10 @@ def mock_cloud(rules_app, damaged, monkeypatch, initial):
         return {"ok": True, "bytes": cloud["data"][:limit]}
     def upload(path, **kwargs):
         assert kwargs["object_key"] == key and kwargs["validation"]["ok"] and kwargs["validated"]
-        assert kwargs["overwrite"] is (initial is not None)
-        assert kwargs["expected_etag"] == ("first" if initial is not None else None)
-        cloud.update(data=path.read_bytes(), etag="second", uploads=cloud["uploads"] + 1)
+        assert kwargs["overwrite"] is (cloud["data"] is not None)
+        assert kwargs["expected_etag"] == (cloud["etag"] if cloud["data"] is not None else None)
+        cloud.update(data=path.read_bytes(), etag="second" if not cloud["uploads"] else str(cloud["uploads"] + 2),
+                     uploads=cloud["uploads"] + 1)
         return {**head(key), "verified": True}
     monkeypatch.setattr(r2, "head_pdf_object", head)
     monkeypatch.setattr(r2, "read_pdf_object_bytes", read)

@@ -6291,6 +6291,16 @@ def pdf_evidence_is_present(evidence, normalized_pdf_text):
 
 def _recipe_pdf_expected_evidence(expected_recipe=None, expected_title=""):
     recipe = expected_recipe if isinstance(expected_recipe, dict) else {}
+    if recipe.get("generated_pdf_settings"):
+        # A combined list can omit the authored heading entirely. Verify against
+        # the actual saved choice, never against every possible alternative.
+        from PushShoppingList.services.recipe_pdf_settings import saved_settings
+        from PushShoppingList.services.ingredient_option_service import resolve_ingredient_requirements
+        settings = saved_settings(recipe)
+        if settings and settings["ingredient_option_selections"]:
+            choices = resolve_ingredient_requirements(recipe, settings["ingredient_option_selections"])
+            if not choices["selection_needed"]:
+                recipe = {**recipe, "ingredients": choices["items"]}
     title = (
         expected_title
         or recipe.get("recipe_title")

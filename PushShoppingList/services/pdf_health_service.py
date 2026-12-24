@@ -137,7 +137,7 @@ def recipe(pdf):
     saved = edit.load_recipe_output_metadata(pdf["recipe_url"]) or {}
     if saved.get("source_url") != pdf["recipe_url"]:
         return {}
-    if pdf["info"].get("revision") and edit.recipe_pdf_revision(saved) != pdf["info"]["revision"]:
+    if pdf["info"].get("revision") and edit.recipe_pdf_revision(saved, kind(pdf)) != pdf["info"]["revision"]:
         raise ValueError("Recipe changed since the library was loaded.")
     return saved
 

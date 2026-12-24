@@ -21,6 +21,7 @@ from PushShoppingList.services import cuisine_category_service
 from PushShoppingList.services import ingredient_type_service
 from PushShoppingList.services import recipe_edit_service
 from PushShoppingList.services import recipe_extract_service
+from PushShoppingList.services.ingredient_unit_service import normalize_recipe_unit_fields
 from PushShoppingList.services.recipe_ingredient_totals import combined_ingredients
 from PushShoppingList.services.ingredient_option_service import (
     IngredientOptionSelectionRequired,
@@ -400,6 +401,9 @@ def prepare_recipe_preview(payload):
         recipe.update({key: deepcopy(value) for key, value in draft.items() if key in allowed})
         if "instructions" in draft:
             recipe["instructions"] = preview_instruction_rows(draft["instructions"], saved.get("instructions", []))
+    if payload.get("use_saved_pdf_settings") is True:
+        from PushShoppingList.services.recipe_pdf_settings import saved_settings
+        payload = {**payload, **(saved_settings(saved) or {})}
     return project_recipe_preview(payload, url, saved, recipe)
 
 
@@ -483,6 +487,9 @@ def project_recipe_preview(payload, url, saved, recipe):
     resolved["cover_image"] = deepcopy(cover)
     resolved["instructions"] = instructions
     resolved["recipe_title"] = view["title"]
+    # This is already a resolved list. Validators must not apply stored choices
+    # a second time to an export, especially when previewing an unsaved choice.
+    resolved.pop("generated_pdf_settings", None)
     response = {"ok": True, "recipe": view, "options": options, "ingredient_option_selections": selected}
     return response, resolved
 
@@ -571,16 +578,28 @@ def create_recipe_preview_pdf(payload):
 
 
 def render_saved_recipe_pdf(url, saved, destination):
-    """Use the print layout at normal scale, without any private preview state."""
+    """Project only persisted recipe fields, with the same options and print renderer as Preview PDF."""
+    from PushShoppingList.services.recipe_pdf_settings import saved_settings
+
+    settings = saved_settings(saved) or {"options": {
+        "scale": 1, "print_notes": False, "show_favorites_rating": False,
+    }}
     recipe = deepcopy(saved)
-    for field in ("recipe_notes", "recipe_note_sections", "source_notes", "rating", "favorite"):
-        recipe.pop(field, None)
+    if not settings["options"]["print_notes"]:
+        for field in ("recipe_notes", "recipe_note_sections", "source_notes"):
+            recipe.pop(field, None)
+    if not settings["options"]["show_favorites_rating"]:
+        recipe.pop("rating", None)
+        recipe.pop("favorite", None)
     recipe.setdefault("recipe_title", recipe.get("title") or recipe.get("name"))
-    recipe["display_name"] = recipe["recipe_title"]
-    options = {"print_notes": False, "show_favorites_rating": False, "scale": 1}
-    response, resolved = project_recipe_preview({"options": options}, url, recipe, recipe)
+    recipe["source_url"] = recipe.get("document_source_url", url)
+    # The editor normalizes legacy units when opening a recipe. Apply the same
+    # conversion on a copy so printing never rewrites the authored quantities.
+    normalize_recipe_unit_fields(recipe, log_unrecognized=False)
+    response, resolved = project_recipe_preview(settings, url, recipe, recipe)
     # Never request arbitrary remote assets during unattended publication.
-    response["recipe"]["image_url"] = ""
+    if not re.match(r"^data:image/(?:png|jpeg|webp|gif);base64,", response["recipe"]["image_url"], re.I):
+        response["recipe"]["image_url"] = ""
     content, _ = _render_pdf(url, response, resolved)
     destination.write_bytes(content.getvalue())
 
