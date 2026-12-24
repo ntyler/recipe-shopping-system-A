@@ -464,7 +464,7 @@ def test_automatic_choice_title_in_shared_print_and_preview_renderer(recipe, tex
     card = shared_preview_card(view)
     editor = shared_preview_card(view, editing=True)
     assert editor.select_one(".recipe-preview-choice-options")["aria-label"] == f"Choose one option for {expected}"
-    assert not card.select_one(".recipe-preview-choice-print")
+    assert not card.select_one(".recipe-preview-selection")
     single = card.select_one(".recipe-preview-single")
     assert single.select_one(".recipe-swap").get_text(strip=True) == "Swap"
     assert len(single.select(".recipe-task-check")) == 1
@@ -1014,10 +1014,35 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
         assert "1cupfreshorfrozencorn" not in ingredients
         assert "unsaltedbutter4egg(Optional)" in ingredients
         assert "1cupcornfreshcuminonion" in ingredients
-        assert ingredients.count("unsaltedbutter") == 1
-        assert ("Usetogether" in ingredients) == details
+        # This fixture names the bundle after its first ingredient.
+        assert ingredients.count("unsaltedbutter") == 1 + int(details)
+        assert "Usetogether" not in ingredients
     assert ingredients.count("cumin") == 1
     assert recipe == original
+
+
+@pytest.mark.skipif(os.getenv("AI_PANTRY_TEST_PDF") != "1", reason="Requires the Chrome PDF renderer")
+def test_print_selected_bundle_title_and_scaled_components_once(recipe, monkeypatch, tmp_path):
+    from PyPDF2 import PdfReader
+
+    monkeypatch.setenv("RECIPE_PDF_TEMP_DIR", str(tmp_path))
+    title = "chicken broth + Bouillon cubes"
+    recipe["ingredients"] = [{
+        "ingredient": "chicken broth", "recipe_ingredient_id": "broth", "default_option_id": "stock",
+        "substitutions": [
+            {"ingredient": name, "quantity": amount, "unit": "cup", "alternative_id": "stock",
+             "alternative_label": title, "option_type": "original", "alternative_component_order": i}
+            for i, (name, amount) in enumerate([("chicken broth", "2"), ("Bouillon cubes", "1")])
+        ] + [{"ingredient": "vegetable broth", "quantity": "2", "unit": "cup",
+              "alternative_id": "veg", "option_type": "recipe_choice"}],
+    }]
+    stream, _ = preview.create_recipe_preview_pdf({"url": URL, "options": {
+        "scale": 2, "print_bundle_info": True, "print_substitutes": False}})
+    page, = PdfReader(stream).pages
+    text = "".join(page.extract_text().split())
+    assert text.count("chickenbroth+Bouilloncubes") == 1
+    assert text.count("4cupschickenbroth") == text.count("2cupsBouilloncubes") == 1
+    assert "Usetogether" not in text and "vegetablebroth" not in text
 
 
 def test_pdf_embeds_saved_cover_and_ignores_client_cover_path(recipe, monkeypatch):

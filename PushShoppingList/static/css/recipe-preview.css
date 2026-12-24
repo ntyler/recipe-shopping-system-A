@@ -280,13 +280,11 @@ body.recipe-preview-active { overflow: auto; }
 .recipe-preview-choice-chevron { width: 18px; flex: 0 0 18px; text-align: center; color: var(--app-muted); transition: transform .15s; }
 .recipe-preview-choice-group details[open] .recipe-preview-choice-chevron { transform: rotate(90deg); }
 .recipe-preview-choice-title, .recipe-preview-selection { overflow-wrap: anywhere; }
-.recipe-preview-selection, .recipe-preview-choice-print { display: none; }
 @media screen {
     .recipe-preview-ingredients li.recipe-preview-bundle { row-gap: 6px; }
     .recipe-preview-bundle > details { grid-area: 1 / 1 / auto / -1; }
     .recipe-preview-bundle > details > summary { gap: 7px; }
     .recipe-preview-bundle > ul { grid-column: 1 / -1; min-width: 0; margin-inline-start: var(--quick-indent, 25px); }
-    .recipe-preview-selection { display: inline; }
     /* A collapsed single already shows its name in the checklist beside Swap. */
     .recipe-preview-single > details:not([open]) > summary > .recipe-preview-selection { display: none; }
 }
@@ -2081,8 +2079,7 @@ body:has(.mobile-assignment[open]) { overflow: hidden; overscroll-behavior: none
     #recipePreviewPage li.recipe-preview-choice-group { display: list-item; margin-left: 0; break-inside: avoid; }
     #recipePreviewPage .recipe-preview-choice-group summary { display: block; min-height: 0; margin: 0 0 .4mm; font-size: 1em; font-weight: 400; break-after: avoid; }
     #recipePreviewPage .recipe-preview-single summary { display: none; }
-    #recipePreviewPage .recipe-preview-choice-print { display: inline; }
-    #recipePreviewPage .recipe-preview-choice-title, #recipePreviewPage .recipe-preview-choice-print { color: #333; text-decoration: none; opacity: 1; }
+    #recipePreviewPage .recipe-preview-choice-title, #recipePreviewPage .recipe-preview-selection { color: #333; text-decoration: none; opacity: 1; }
     #recipePreviewPage .recipe-preview-choice-options { display: block; margin: 0; }
     #recipePreviewPage .recipe-swap-group .recipe-preview-choice-options { display:none; }
     #recipePreviewPage .recipe-ingredient-toggle,

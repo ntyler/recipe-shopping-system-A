@@ -3154,8 +3154,16 @@ def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, t
         await change('small');
         assert.equal(await active.innerText(),'2 cups vegetable broth');
         await change('mix');
+        const printedHeading = async () => {
+            await page.emulateMedia({media:'print'});
+            const title = await trigger.innerText();
+            await page.emulateMedia({media:'screen'});
+            return title.trim();
+        };
+        assert.equal(await printedHeading(), mixTitle);
         await change('stock', 'keyboard');
         assert.equal(await group.locator('.recipe-preview-selection').innerText(), 'chicken broth + Bouillon cubes');
+        assert.equal(await printedHeading(), 'chicken broth + Bouillon cubes');
         assert.equal(await active.locator('.recipe-task-check').count(),2);
         assert.deepEqual(await ids(),['veg','mix','small']);
         assert(await group.evaluate(el => el.scrollWidth <= el.clientWidth+1));

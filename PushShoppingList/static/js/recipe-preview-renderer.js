@@ -285,10 +285,6 @@ function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), 
         const single = group.items.length === 1;
         const chosen = group.options.find(option => option.id === group.selected_option_id);
         const selection = recipePreviewOptionHeading(chosen);
-        const heading = chosen?.label && chosen.label !== 'Original' &&
-            !group.items.some(item => item.ingredient === chosen.label) &&
-            chosen.label !== group.items.map(item => item.ingredient).join(' + ')
-            ? chosen.label : 'Use together';
         const substitutes = single ? recipePreviewSubstitutes(group) : '';
         const active = group.items.map((item, i) => ingredientRow(item, i, true, '', substitutes)).join('');
         const kind = group.options.some(o => o.items.length > 1) ? 'bundle' : 'option';
@@ -308,7 +304,6 @@ function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), 
             <details data-preview-choice="${recipePreviewEscapeAttribute(group.requirement_id)}" ${editing ? '' : 'name="recipe-ingredient-swap"'} ${expandedChoices.has(group.requirement_id) ? 'open' : ''}>
             <summary aria-label="Swap ${recipePreviewEscapeAttribute(selection)}">
                 <span class="recipe-preview-choice-chevron" aria-hidden="true">›</span>
-                ${single ? '' : `<span class="recipe-preview-choice-print">${recipePreviewEscapeHtml(heading)}</span>`}
                 ${editing || !single ? `<span class="recipe-preview-selection">${recipePreviewEscapeHtml(selection)}</span>` : ''}
                 <span class="recipe-swap">Swap ${recipePreviewIcon('chevronUp')}</span>
             </summary>
