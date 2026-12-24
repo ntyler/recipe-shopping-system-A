@@ -107,7 +107,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await page.waitForFunction(() => !document.querySelector(".recipe-preview-single details[open]"));
         const swapTo = async (name) => {
             await swap.press("ArrowDown");
-            const target = broth.getByText("Use " + name, {exact:true});
+            const target = broth.getByRole("button", {name:"Use " + name, exact:true});
             await target.waitFor();
             const next = page.waitForResponse(base + "/api/recipe_preview");
             await page.keyboard.press("Space");

@@ -1680,13 +1680,14 @@ def test_preview_ai_report_and_generation_share_explicit_save(monkeypatch, tmp_p
 
         const choice = preview.locator('[data-preview-choice]').first();
         await choice.locator('summary').click();
-        const other = choice.locator('[data-preview-choice-option]:not(:checked)').first();
+        const other = choice.locator('[data-preview-swap]').first();
         const selected = await other.getAttribute('value');
         const changed = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
-        await other.check();
+        await other.click();
         await changed;
         await ready();
-        const selectedIds = () => preview.locator('[data-preview-choice-option]:checked').evaluateAll(nodes => nodes.map(n => n.value));
+        const selectedIds = () => preview.locator('.recipe-preview-bundle .recipe-task-row:first-child')
+            .evaluateAll(nodes => nodes.map(n => n.dataset.previewOptionId));
         const ids = await selectedIds();
         assert(ids.includes(selected));
         await page.route(base + '/api/recipe/infer_missing_details', route => {
@@ -2044,13 +2045,13 @@ def test_standard_preview_history_checklists_and_choices(monkeypatch, tmp_path):
         await act(undo);
         assert(!await tool.isChecked());
         const choice = group.locator('details[data-preview-choice]');
-        const option = () => choice.locator('[data-preview-choice-option]:checked').inputValue();
+        const option = () => group.locator(':scope > ul > li').first().getAttribute('data-preview-option-id');
         const first = await option();
         if (!await choice.evaluate(el => el.open)) await choice.locator('summary').click();
-        await act(choice.locator('[data-preview-choice-option]:not(:checked)').first());
+        await act(choice.locator('[data-preview-swap]').first());
         const other = await option();
         assert.notEqual(first,other);
-        assert.equal(await undo.getAttribute('title'),'Undo Change Default Bundle');
+        assert.equal(await undo.getAttribute('title'),'Undo Swap ingredient');
         await act(undo);
         assert.equal(await option(),first);
         assert.deepEqual(await checked(),[true,false,false]);
@@ -2896,7 +2897,7 @@ def test_combined_ingredients_reuse_checks_and_restore_after_quick_edit(monkeypa
         await mode('Detailed');
         await butter.locator('summary').click();
         const changed = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
-        await butter.locator('[data-preview-choice-option]').first().check();
+        await butter.locator('[data-preview-swap]').first().click();
         assert((await changed).ok());
         await ready();
         await mode('Combined');
@@ -2973,6 +2974,76 @@ def test_quick_combined_view_keeps_mobile_draft_and_edits_selected_bundle(monkey
     """)
 
 
+def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
+    ingredients = json.loads(fixture.read_text(encoding="utf-8"))["ingredients"]
+    ingredients[-1] = {
+        "ingredient":"chicken broth", "requirement_label":"chicken broth", "recipe_ingredient_id":"liquid",
+        "default_option_id":"stock", "substitutions":[
+            dict(ingredient=name, quantity=amount, unit="cup", alternative_id=key, alternative_label=label, optional=key == "veg",
+                 option_type="original" if key == "stock" else "recipe_choice", alternative_component_order=i)
+            for key, label, items in [
+                ("stock", "chicken broth + Bouillon cubes", [("chicken broth","2"), ("Bouillon cubes","1")]),
+                ("veg", "vegetable broth", [("vegetable broth","2")]),
+                ("mix", "vegetable broth + water", [("vegetable broth","1"), ("water","1")]),
+                ("small", "vegetable broth", [("vegetable broth","1")]),
+            ] for i, (name, amount) in enumerate(items)
+        ],
+    }
+    run_quick_edit(monkeypatch, tmp_path, r"""
+        await render('Cancel', preview.locator('.recipe-preview-heading'));
+        page.setDefaultTimeout(10000);
+        const group = preview.locator('.recipe-swap-group').last();
+        const trigger = group.locator('summary');
+        const active = group.locator(':scope > ul');
+        const ids = () => group.locator('[data-preview-swap]').evaluateAll(buttons => buttons.map(b => b.value));
+        const other = preview.locator('.recipe-swap-group').first();
+        const unrelated = preview.locator('.recipe-preview-ingredients > ul > .recipe-task-row input').first();
+        await unrelated.check();
+        await active.locator('input').first().check();
+        await other.locator('summary').click();
+        await trigger.press('ArrowDown');
+        assert.equal(await preview.locator('.recipe-swap-group details[open]').count(),1);
+        assert.equal((await trigger.innerText()).replace(/\s+/g, ' '), 'chicken broth + Bouillon cubes Swap');
+        assert.equal(await group.locator('input[type=radio], .recipe-preview-choice-title').count(),0);
+        assert.deepEqual(await ids(),['veg','mix','small']);
+        assert.match(await active.innerText(),/4 cups chicken broth.*2 cups Bouillon cubes/s);
+        assert.equal(await group.locator('details input[type=checkbox]').count(),0);
+        assert.equal(await group.locator('[data-preview-swap]:focus').getAttribute('value'),'veg');
+        await page.keyboard.press('ArrowDown');
+        assert.equal(await group.locator('[data-preview-swap]:focus').getAttribute('value'),'mix');
+        await page.keyboard.press('Escape');
+        assert(await trigger.evaluate(el => document.activeElement === el));
+        const change = async (id, clickRow=false) => {
+            await trigger.click();
+            const button = group.locator('[data-preview-swap][value="'+id+'"]');
+            const next = page.waitForResponse(base + '/api/recipe_preview');
+            if (clickRow) await button.locator('..').locator('li').first().click();
+            else await button.click();
+            assert((await next).ok());
+            await ready();
+            assert.equal(await group.locator('details[open]').count(),0);
+            assert.equal(await active.locator('li').first().getAttribute('data-preview-option-id'),id);
+            assert(await trigger.evaluate(el => document.activeElement === el));
+            assert.equal(await active.locator('input:checked').count(),0);
+            assert(await unrelated.isChecked());
+        };
+        await change('veg', true);
+        assert.deepEqual(await ids(),['stock','mix','small']);
+        assert.match(await active.innerText(),/^4 cups vegetable broth\s*Optional$/);
+        assert.equal(await active.locator('.recipe-preview-ingredient-type').innerText(),'Optional');
+        assert.equal(await group.locator('button[data-preview-swap][value=stock]').textContent(),'Use this combination');
+        await change('small');
+        assert.equal(await active.innerText(),'2 cups vegetable broth');
+        await change('mix');
+        await page.setViewportSize({width:390,height:940});
+        await change('stock');
+        assert.deepEqual(await ids(),['veg','mix','small']);
+        assert(await group.evaluate(el => el.scrollWidth <= el.clientWidth+1));
+        assert.equal(saves,0);
+    """, ingredients=ingredients)
+
+
 def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         const corn = preview.locator('.recipe-preview-choice-group').last();
@@ -3018,29 +3089,35 @@ def test_preview_selected_bundle_checklist_when_collapsed(monkeypatch, tmp_path)
         assert.match(await collapsed.innerText(), /3\s*cups\s*corn/);
         assert.deepEqual(await checked(), [false,true,false]);
 
-        const switchTo = async radio => {
+        const switchToOther = async () => {
             await summary.click();
-            await expanded.waitFor();
+            assert(await selection.isVisible());
+            assert(await collapsed.isVisible());
+            assert.equal(await corn.locator('input[type=radio], .recipe-preview-choice-title, .recipe-preview-option-selected').count(),0);
+            const swap = corn.locator('[data-preview-swap]');
+            assert.equal(await swap.count(), 1);
+            assert.equal(await corn.locator('details .recipe-task-check').count(), 0);
             const response = page.waitForResponse(r => r.url() === base + '/api/recipe_preview');
-            await radio.check();
+            await swap.click();
             assert((await response).ok());
             await ready();
-            await summary.click();
+            assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+            assert(await summary.evaluate(node => node === document.activeElement));
             await collapsed.waitFor();
         };
-        const radios = corn.locator('[data-preview-choice-option]');
-        await switchTo(radios.last());
+        await switchToOther();
         assert.equal(await selection.innerText(), 'frozen corn');
         assert.doesNotMatch(await corn.innerText(), /fresh|cumin/);
         assert.deepEqual(await checked(), [false,false]);
         await checks.first().check();
-        await switchTo(radios.first());
-        assert.deepEqual(await checked(), [false,true,false]);
-        await switchTo(radios.last());
-        assert.deepEqual(await checked(), [true,false]);
+        await switchToOther();
+        assert.deepEqual(await checked(), [false,false,false]);
+        await switchToOther();
+        assert.deepEqual(await checked(), [false,false]);
+        await checks.first().check();
 
         await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
-        assert.equal(await expanded.locator('.recipe-task-check').count(), 2);
+        assert.equal(await collapsed.locator('.recipe-task-check').count(), 2);
         await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
         assert.equal(await collapsed.locator('.recipe-task-check').count(), 2);
         assert.deepEqual(await checked(), [true,false]);
@@ -3136,7 +3213,8 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         assert.equal(await add.count(),0);
         await page.reload();
         await ready();
-        assert.equal(await selected.innerText(),'Plain');
+        assert.equal(await list.locator('summary').getAttribute('aria-label'),'Swap Plain');
+        assert.equal(await selected.count(),0);
         assert.match(await list.locator(':scope > ul').innerText(),/white cornmeal/);
         const choice = await page.evaluate(() => collectRecipeIngredientRows().at(-1));
         assert.equal(choice.substitutions[0].ingredient_id,id);
@@ -4055,7 +4133,7 @@ BUNDLES = r"""
         await preview.locator('[data-preview-action="edit"]:visible').waitFor();
         await ready();
         assert.equal(saves, 1);
-        assert.match(await component(first,0).innerText(), /8\s*egg/);
+        assert.match(await butter.locator(':scope > ul li').first().innerText(), /8\s*egg/);
         await page.reload();
         await ready();
         const selected = butter.locator('.recipe-preview-selection');
@@ -4066,12 +4144,14 @@ BUNDLES = r"""
         assert.doesNotMatch(await selectedRows.innerText(), /olive oil/);
         assert(await corn.locator(':scope > ul .recipe-task-check').first().isChecked());
         await butter.locator('summary').click();
-        assert(await checked(first));
-        assert.match(await first.locator('.recipe-preview-option-heading').innerText(), /Baking blend/);
-        assert.match(await component(first,0).innerText(), /4\s*egg/);
+        assert.equal(await butter.locator('[data-preview-swap]').count(), 2);
+        assert.doesNotMatch(await butter.locator('.recipe-preview-choice-options').innerText(), /Baking blend/);
+        assert.match(await selectedRows.innerText(), /4\s*egg/);
         await corn.locator('summary').click();
-        assert(await component(bundle(0,corn),0).locator('.recipe-task-check').isChecked());
-        assert.equal(await component(bundle(0,corn),1).locator('.recipe-task-check').isChecked(), false);
+        assert.equal(await butter.locator('details[open]').count(), 0);
+        const cornChecks = corn.locator(':scope > ul .recipe-task-check');
+        assert(await cornChecks.first().isChecked());
+        assert.equal(await cornChecks.nth(1).isChecked(), false);
         await render('Quick Edit');
         await click('Edit ingredient', butter);
         assert.equal(await dialog.locator('[data-choice-option-label]').first().inputValue(), 'Baking blend');

@@ -505,7 +505,7 @@ export function createFoodReview(state, signal) {
             if (!findings) continue;
             addWarning(details.parentElement, findings);
             for (const option of details.querySelectorAll('.recipe-preview-choice-option')) {
-                const id = option.querySelector('[data-preview-choice-option]').value;
+                const id = option.querySelector('[data-preview-choice-option], [data-preview-swap]').value;
                 addWarning(option, findings.filter(entry => entry.option.id === id));
             }
         }

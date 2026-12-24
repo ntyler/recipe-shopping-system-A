@@ -250,7 +250,27 @@ function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
     }).join('') || '<li>No ingredients specified.</li>';
 }
 
-function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), combined = false) {
+// The editor manages every option. The cooking checklist has just one active
+// list, with separate buttons for the remaining options in authored order.
+function recipePreviewSwaps(group, alternatives, ingredientRow) {
+    const esc = recipePreviewEscapeHtml;
+    return alternatives.map(option => {
+        const multiple = option.items.length > 1;
+        const compact = !multiple && group.items.length === 1;
+        const measure = multiple ? null : recipePreviewMeasure(option.items[0]);
+        const name = multiple ? 'this combination' : compact
+            ? recipePreviewAlternative(option, group.items) : measure.name;
+        const rows = option.items.map((item, i) => ingredientRow(item, i, false)).join('');
+        const detail = multiple ? recipePreviewAlternative(option, []) : compact ? '' : measure.amount;
+        const description = 'Use ' + name + (detail ? ', ' + detail : '');
+        return `<div class="recipe-preview-choice-option${compact ? ' recipe-swap-compact' : ''}" data-selected="false">
+            <button type="button" class="recipe-swap-label" data-preview-swap value="${recipePreviewEscapeAttribute(option.id)}"
+                aria-label="${recipePreviewEscapeAttribute(description)}">Use ${esc(name)}</button>
+            <ul>${rows}</ul></div>`;
+    }).join('');
+}
+
+function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), combined = false, editing = false) {
     const choices = new Map((recipe.ingredient_groups || []).filter(g => g.is_choice).map(g => [g.requirement_id,g]));
     const ingredientRow = (item, index, active = true, origin = '', substitutes = '') => {
         const {amount, name, notes} = recipePreviewMeasure(item);
@@ -263,45 +283,47 @@ function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), 
         const source = origin ? `<small class="recipe-total-source">${recipePreviewEscapeHtml(origin)}</small>` : '';
         const sourceIndex = combined ? ` data-preview-source-index="${index}"` : '';
         const note = notes ? `<small class="recipe-ingredient-note">${recipePreviewEscapeHtml(notes)}</small>` : '';
-        const description = recipePreviewEscapeHtml(name) + substitutes + buyAs + typeBadge + note;
+        const description = recipePreviewEscapeHtml(name) + buyAs + typeBadge + substitutes + note;
         return `<li${sourceIndex} data-preview-requirement-id="${recipePreviewEscapeAttribute(item.requirement_id || '')}" data-preview-option-id="${recipePreviewEscapeAttribute(item.option_id || '')}" data-preview-component="${Number(item.component_index ?? 0)}" class="${active ? 'recipe-task-row' : 'recipe-preview-option-item'}" data-preview-ingredient-type="${recipePreviewEscapeAttribute(typeKey)}">
             ${active ? `<input type="checkbox" class="recipe-task-check" aria-label="Mark ${recipePreviewEscapeAttribute(item.ingredient)} as prepared" data-task-key="${recipePreviewEscapeAttribute(key)}">` : ''}
             <div class="${active ? 'recipe-task-text' : 'recipe-preview-option-text'}"><span class="recipe-preview-amount">${recipePreviewEscapeHtml(amount)}</span> <span>${active ? description : `<span class="recipe-option-description">${description}</span>`}</span>${source}</div></li>`;
     };
     if (combined && recipe.combined_ingredients) return recipePreviewTotalsHtml(recipe, ingredientRow, choices);
     return (recipe.ingredient_groups || []).map(group => {
-        if (!group.is_choice) return group.items.map((item,index) => ingredientRow(item,index)).join('');
+        const alternatives = group.is_choice ? group.options.filter(o => o.id !== group.selected_option_id) : [];
+        if (!alternatives.length) return group.items.map((item,index) => ingredientRow(item,index)).join('');
         const single = group.items.length === 1;
-        const title = recipePreviewGroupHeading(group);
         const chosen = group.options.find(option => option.id === group.selected_option_id);
         const selection = recipePreviewOptionHeading(chosen);
         const heading = chosen?.label && chosen.label !== 'Original' &&
             !group.items.some(item => item.ingredient === chosen.label) &&
             chosen.label !== group.items.map(item => item.ingredient).join(' + ')
             ? chosen.label : 'Use together';
+        const substitutes = single ? recipePreviewSubstitutes(group) : '';
+        const active = group.items.map((item, i) => ingredientRow(item, i, true, '', substitutes)).join('');
         const kind = group.options.some(o => o.items.length > 1) ? 'bundle' : 'option';
-        const options = group.options.map(option => {
+        const options = editing ? group.options.map(option => {
             const selected = option.id === group.selected_option_id;
             const label = recipePreviewOptionHeading(option);
-            const substitutes = single && selected ? recipePreviewSubstitutes(group) : '';
-            const rows = option.items.map((item, i) => ingredientRow(item, i, selected, '', substitutes)).join('');
-            const alternative = option.items.length > 1 ? 'this combination' : recipePreviewAlternative(option, group.items);
-            const swap = single && !selected ? `<span class="recipe-swap-label">Use ${recipePreviewEscapeHtml(alternative)}</span>` : '';
+            const rows = selected ? active : option.items.map((item, i) => ingredientRow(item, i, false)).join('');
             return `<div class="recipe-preview-choice-option" data-selected="${selected}">
                 <label class="recipe-preview-option-heading" title="Choose this ${kind} as the recipe default">
                     <input type="radio" name="preview-choice-${recipePreviewEscapeAttribute(group.requirement_id)}" value="${recipePreviewEscapeAttribute(option.id)}" data-preview-choice-option data-preview-requirement="${recipePreviewEscapeAttribute(group.requirement_id)}" ${selected ? 'checked' : ''}>
-                    <span class="recipe-choice-label">${recipePreviewEscapeHtml(label)}</span>${swap}${option.is_default ? '<small class="recipe-preview-option-selected">Default</small>' : ''}
+                    <span class="recipe-choice-label">${recipePreviewEscapeHtml(label)}</span>${option.is_default ? '<small class="recipe-preview-option-selected">Default</small>' : ''}
                 </label><ul>${rows}</ul></div>`;
-        }).join('');
-        return `<li class="recipe-preview-choice-group recipe-preview-bundle${single ? ' recipe-preview-single' : ''}"><details data-preview-choice="${recipePreviewEscapeAttribute(group.requirement_id)}" ${expandedChoices.has(group.requirement_id) ? 'open' : ''}>
+        }).join('') : recipePreviewSwaps(group, alternatives, ingredientRow);
+        const groupLabel = editing ? 'Choose one ' + kind + ' for ' + recipePreviewChoiceName(group) : 'Alternatives to ' + selection;
+        return `<li class="recipe-preview-choice-group recipe-preview-bundle${single ? ' recipe-preview-single' : ''}${editing ? '' : ' recipe-swap-group'}">
+            <details data-preview-choice="${recipePreviewEscapeAttribute(group.requirement_id)}" ${editing ? '' : 'name="recipe-ingredient-swap"'} ${expandedChoices.has(group.requirement_id) ? 'open' : ''}>
             <summary aria-label="Swap ${recipePreviewEscapeAttribute(selection)}">
                 <span class="recipe-preview-choice-chevron" aria-hidden="true">›</span>
                 ${single ? '' : `<span class="recipe-preview-choice-print">${recipePreviewEscapeHtml(heading)}</span>`}
-                <span class="recipe-preview-selection">${recipePreviewEscapeHtml(selection)}</span>
-                <span class="recipe-preview-choice-title">${recipePreviewEscapeHtml(title)}</span>
+                ${editing || !single ? `<span class="recipe-preview-selection">${recipePreviewEscapeHtml(selection)}</span>` : ''}
+                ${editing ? `<span class="recipe-preview-choice-title">${recipePreviewEscapeHtml(recipePreviewGroupHeading(group))}</span>` : ''}
                 <span class="recipe-swap">Swap ${recipePreviewIcon('chevronUp')}</span>
             </summary>
-            <div class="recipe-preview-choice-options" role="radiogroup" aria-label="Choose one ${kind} for ${recipePreviewEscapeAttribute(recipePreviewChoiceName(group) || title)}">${options}</div></details>
+            <div class="recipe-preview-choice-options" role="${editing ? 'radiogroup' : 'group'}" aria-label="${recipePreviewEscapeAttribute(groupLabel)}">${options}</div></details>
+            ${editing ? '' : `<ul>${active}</ul>`}
             ${single ? '' : recipePreviewSubstitutes(group, 'Alternatively, use ')}</li>`;
     }).join('') || '<li>No ingredients specified.</li>';
 }
@@ -381,7 +403,7 @@ function recipePreviewCardHtml(r, context = {}) {
                     </div>`}
                     <button type="button" data-preview-action="shopping">${recipePreviewIcon('plus')}Shopping List</button>
                 </div>
-                <ul>${recipePreviewIngredientsHtml(r, url, expandedChoices, context.combined)}</ul>
+                <ul>${recipePreviewIngredientsHtml(r, url, expandedChoices, context.combined, context.editing)}</ul>
             </section>
             <section class="recipe-preview-equipment"><div class="recipe-preview-section-heading"><h2>Equipment</h2></div>${recipePreviewEquipmentHtml(r, url)}</section>
         <section class="recipe-preview-instructions"><h2>Instructions</h2><ol>${(r.instructions || []).map((step,index) => `<li data-preview-step-id="${recipePreviewEscapeAttribute(step.instruction_id || step.step_id || step.row_id || step.id || '')}"><span class="recipe-preview-step-number" aria-hidden="true">${index+1}</span><div>${step.section ? `<strong class="recipe-preview-step-section">${esc(step.section)}</strong>` : ''}${esc(step.instruction || step.text || '')}${recipePreviewInstructionMetadata(step)}</div></li>`).join('') || '<li>No instructions specified.</li>'}</ol></section>

@@ -513,7 +513,12 @@ function bindRecipePreviewAiTools(state) {
             // The status line above the card can change the browser's scroll anchor.
             if (value) scrollBeforeRequest = content.scrollTop;
             else {
-                content.scrollTop = scrollBeforeRequest;
+                // The caller restores the toolbar label after this callback.
+                // Let it finish unwrapping before restoring the reading position.
+                const top = scrollBeforeRequest;
+                queueMicrotask(() => {
+                    if (integratedRecipePreview === state && !state.aiBusy) content.scrollTop = top;
+                });
                 if (review?.hidden && document.getElementById('recipeEditAiAnalysisBackdrop')?.hidden) {
                     trigger.focus({preventScroll: true});
                 }
@@ -923,13 +928,12 @@ function renderIntegratedRecipePreview(state) {
 // Reuse the selected list, including its task keys and Quick Edit handlers.
 // Native details hides everything except its summary while collapsed.
 function syncRecipePreviewBundle(details) {
+    details.querySelector('summary')?.setAttribute('aria-expanded', String(details.open));
+    // Only Quick Edit moves the checklist into its full option editor.
     const option = details.querySelector('.recipe-preview-choice-option[data-selected="true"]');
     if (!option) return;
     const group = details.parentElement;
-    details.querySelector('summary').setAttribute('aria-expanded', String(details.open));
-    // Compact swaps leave the active task in place while the menu is open.
-    // Quick Edit needs the full option editor, including its component tools.
-    if (details.open && (!group.classList.contains('recipe-preview-single') || details.closest('.is-quick-editing'))) {
+    if (details.open) {
         const list = group.querySelector(':scope > ul');
         if (list) option.insertBefore(list, option.querySelector(':scope > .quick-action'));
     } else {
@@ -940,14 +944,7 @@ function syncRecipePreviewBundle(details) {
 
 function bindRecipePreviewChecklist(page, state) {
     for (const details of page.querySelectorAll('details[data-preview-choice]')) {
-        details.addEventListener('toggle', () => {
-            syncRecipePreviewBundle(details);
-            if (details.open && !state.quick && !state.printChoices && details.closest('.recipe-preview-single')) {
-                for (const other of page.querySelectorAll('.recipe-preview-single > details[open]')) {
-                    if (other !== details) other.open = false;
-                }
-            }
-        });
+        details.addEventListener('toggle', () => syncRecipePreviewBundle(details));
         details.addEventListener('keydown', event => {
             const summary = details.querySelector('summary');
             if (event.key === 'Escape' && details.open) {
@@ -955,10 +952,18 @@ function bindRecipePreviewChecklist(page, state) {
                 event.stopPropagation();
                 details.open = false;
                 summary.focus({preventScroll:true});
-            } else if (event.target === summary && event.key === 'ArrowDown') {
+            } else if (event.target === summary && event.key === 'ArrowDown' && state.quick) {
                 event.preventDefault();
                 details.open = true;
                 details.querySelector('[data-preview-choice-option]:not(:checked)')?.focus({preventScroll:true});
+            } else if (!state.quick && (event.target === summary || event.target.matches('[data-preview-swap]'))
+                && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+                event.preventDefault();
+                details.open = true;
+                const choices = [...details.querySelectorAll('[data-preview-swap]')].filter(b => b.getClientRects().length);
+                const index = choices.indexOf(event.target);
+                const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? choices.length - 1 : index - 1;
+                (choices[next] || summary).focus();
             }
         });
         syncRecipePreviewBundle(details);
@@ -995,7 +1000,7 @@ function syncRecipePreviewIngredientView(state) {
         button.setAttribute('aria-pressed', (button.dataset.ingredientView === 'combined') === combined);
     }
     section.querySelector(':scope > ul').innerHTML = recipePreviewIngredientsHtml(
-        state.model, state.url, state.expandedChoices, combined);
+        state.model, state.url, state.expandedChoices, combined, Boolean(state.quick));
     if (state.quick) state.quick.decorateIngredients(section);
     else state.foodReview?.decorate(section);
     bindRecipePreviewChecklist(section, state);
@@ -1323,52 +1328,53 @@ function recordRecipePreviewChecks(control, keys) {
         label:(control.checked ? 'Check ' : 'Uncheck ') + name});
 }
 
+async function selectRecipePreviewOption(state, control) {
+    const details = control.closest('details[data-preview-choice]');
+    const requirementId = details.dataset.previewChoice;
+    const optionId = control.value;
+    const rows = recipeEditIngredientRows().filter(row => {
+        const values = fieldValuesFromRow(row);
+        return values.ingredient || values.original_text;
+    });
+    let row = rows.find(row => {
+        const values = fieldValuesFromRow(row);
+        return String(values.ingredient_requirement_id || values.recipe_ingredient_id || values.row_id || values.id || '') === requirementId;
+    }) || rows[state.model.ingredient_groups.findIndex(group => group.requirement_id === requirementId)];
+    if (state.quick && row) row = state.quick.editableIngredient(row);
+    // Reuse the editor handler so parent/default/preferred flags and all
+    // ingredient views agree, including legacy rows without explicit IDs.
+    if (!applyRecipeIngredientOptionSelection(row, optionId)) {
+        renderIntegratedRecipePreview(state);
+        recipePreviewStatus('Unable to change this bundle. Please choose its default in the editor.', true);
+        return;
+    }
+    state.draft.ingredients = collectRecipeIngredientRows();
+    const swapping = !state.quick;
+    const cleared = [];
+    if (swapping) {
+        for (const check of details.parentElement.querySelectorAll('.recipe-task-check:checked')) {
+            cleared.push(check.dataset.taskKey);
+            resetRecipeTaskCheckbox(check);
+        }
+        details.open = false;
+    }
+    if (state.historyController) globalThis.recipeEditHistory?.record(
+        swapping ? 'Swap ingredient' : 'Change Default Bundle', undefined, undefined, cleared);
+    state.selections = {...state.selections, [requirementId]: optionId};
+    await refreshIntegratedRecipePreview();
+    if (integratedRecipePreview === state && state.projectionReady) {
+        if (swapping) state.page.querySelector(`details[data-preview-choice="${CSS.escape(requirementId)}"] > summary`)?.focus({preventScroll:true});
+        recipePreviewStatus(state.quick ? 'Ingredient updated. Save Changes to keep it.'
+            : 'Ingredient updated. Use Back to Editor, then Save Recipe to keep this change.');
+    }
+}
+
 async function handleRecipePreviewChange(event) {
     const state = integratedRecipePreview;
     if (!state) return;
     if (event.target.matches('[data-preview-prep-check]')) return toggleRecipePreviewPrepStep(event.target);
     if (event.target.matches('[data-preview-choice-option]') && event.target.checked) {
-        const requirementId = event.target.dataset.previewRequirement;
-        const optionId = event.target.value;
-        const rows = recipeEditIngredientRows().filter(row => {
-            const values = fieldValuesFromRow(row);
-            return values.ingredient || values.original_text;
-        });
-        let row = rows.find(row => {
-            const values = fieldValuesFromRow(row);
-            return String(values.ingredient_requirement_id || values.recipe_ingredient_id || values.row_id || values.id || '') === requirementId;
-        }) || rows[state.model.ingredient_groups.findIndex(group => group.requirement_id === requirementId)];
-        if (state.quick && row) row = state.quick.editableIngredient(row);
-        // Reuse the editor handler so parent/default/preferred flags and all
-        // ingredient views agree, including legacy rows without explicit IDs.
-        if (!applyRecipeIngredientOptionSelection(row, optionId)) {
-            renderIntegratedRecipePreview(state);
-            recipePreviewStatus('Unable to change this bundle. Please choose its default in the editor.', true);
-            return;
-        }
-        state.draft.ingredients = collectRecipeIngredientRows();
-        const details = event.target.closest('details');
-        // In the option editor and multi-item bundles, preserve the expanded
-        // editor and its per-option checklist while moving between options.
-        const swapping = !state.quick && details.closest('.recipe-preview-single');
-        const cleared = [];
-        if (swapping) {
-            for (const check of details.parentElement.querySelectorAll('.recipe-task-check:checked')) {
-                cleared.push(check.dataset.taskKey);
-                resetRecipeTaskCheckbox(check);
-            }
-            details.open = false;
-        }
-        if (state.historyController) globalThis.recipeEditHistory?.record(
-            swapping ? 'Swap ingredient' : 'Change Default Bundle', undefined, undefined, cleared);
-        state.selections = {...state.selections, [requirementId]: optionId};
-        await refreshIntegratedRecipePreview();
-        if (integratedRecipePreview === state && state.projectionReady) {
-            if (swapping) state.page.querySelector(`details[data-preview-choice="${CSS.escape(requirementId)}"] > summary`)?.focus({preventScroll:true});
-            recipePreviewStatus(state.quick ? 'Ingredient updated. Save Changes to keep it.'
-                : 'Ingredient updated. Use Back to Editor, then Save Recipe to keep this change.');
-        }
-        return;
+        return selectRecipePreviewOption(state, event.target);
     }
     if (event.target.matches('[data-preview-choice-check]')) {
         const group = event.target.closest('.recipe-preview-total');
@@ -1407,6 +1413,13 @@ async function handleRecipePreviewChange(event) {
 
 async function handleRecipePreviewClick(event) {
     const state = integratedRecipePreview;
+    // Allow clicking anywhere on an alternative, except its independent
+    // warning, question and help controls.
+    const option = event.target.closest('.recipe-swap-group .recipe-preview-choice-option');
+    if (state && option && !event.target.closest('button:not([data-preview-swap]), a, input, [role="button"]')) {
+        if (state.projectionReady) return selectRecipePreviewOption(state, option.querySelector('[data-preview-swap]'));
+        return;
+    }
     const button = event.target.closest('button');
     if (!state || !button) return;
     if (button.dataset.ingredientView && state.projectionReady) {
@@ -1904,7 +1917,9 @@ window.addEventListener('popstate', () => {
 window.addEventListener('beforeprint', () => {
     const state = integratedRecipePreview;
     if (!state || state.printChoices) return;
-    state.printChoices = [...state.page.querySelectorAll('details[data-preview-choice]')].map(node => ({node, open: node.open}));
+    state.printChoices = [...state.page.querySelectorAll('details[data-preview-choice]')]
+        .filter(node => !node.querySelector('[data-preview-swap]'))
+        .map(node => ({node, open: node.open}));
     state.printChoices.forEach(({node}) => {
         node.open = true;
         syncRecipePreviewBundle(node); // Print can start before the toggle event fires.

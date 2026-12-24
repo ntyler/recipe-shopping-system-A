@@ -22,7 +22,7 @@ URL = "https://example.test/preview-fixture"
 STATIC = Path(__file__).resolve().parents[1] / "PushShoppingList" / "static"
 
 
-def shared_preview_card(view, *, combined=False):
+def shared_preview_card(view, *, combined=False, editing=False):
     """Exercise the shipped template without starting or automating a browser."""
     node = shutil.which("node")
     if not node:
@@ -31,12 +31,13 @@ def shared_preview_card(view, *, combined=False):
         const fs = require('fs');
         const vm = require('vm');
         vm.runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));
-        const {model, combined} = JSON.parse(fs.readFileSync(0, 'utf8'));
-        process.stdout.write(recipePreviewCardHtml(model, {combined}));
+        const {model, combined, editing} = JSON.parse(fs.readFileSync(0, 'utf8'));
+        process.stdout.write(recipePreviewCardHtml(model, {combined, editing}));
     """
     rendered = subprocess.run(
         [node, "-e", script, str(STATIC / "js" / "recipe-preview-renderer.js")],
-        input=json.dumps({"model": view, "combined": combined}), text=True, encoding="utf-8", capture_output=True, check=True,
+        input=json.dumps({"model": view, "combined": combined, "editing": editing}),
+        text=True, encoding="utf-8", capture_output=True, check=True,
     ).stdout
     return BeautifulSoup(rendered, "html.parser")
 
@@ -44,6 +45,7 @@ def shared_preview_card(view, *, combined=False):
 def selected_ingredients(card):
     return card.select(
         ".recipe-preview-ingredients > ul > .recipe-task-row, "
+        ".recipe-swap-group > ul > .recipe-task-row, "
         '.recipe-preview-choice-option[data-selected="true"] .recipe-task-row'
     )
 
@@ -255,6 +257,8 @@ def test_buy_as_labels_follow_selected_bundle_and_escape_pdf_text(recipe):
     assert all('(Buy as: salted butter)' not in row.get_text() for row in selected_rows)
     selected = preview.build_recipe_preview({"url": URL, "ingredient_option_selections": {"butter-choice": "simple"}})
     assert selected["recipe"]["ingredients"][1]["buy_as_label"] == 'salted butter'
+    selected_row = shared_preview_card(selected["recipe"]).select_one(".recipe-swap-group > ul")
+    assert selected_row.select_one(".recipe-preview-buy-as").find_next_sibling(class_="recipe-print-substitutes")
     assert recipe == original
 
 
@@ -372,14 +376,24 @@ def test_preview_keeps_corn_wording_separate_from_selected_components(recipe, se
         assert not group["items"][1].get("quantity")
         assert group["items"][2]["notes"] == "chopped"
     card = shared_preview_card(view)
-    assert card.select_one(".recipe-preview-choice-options")["aria-label"].endswith("2 cups fresh or frozen corn")
+    editor = shared_preview_card(view, editing=True)
+    assert editor.select_one(".recipe-preview-choice-options")["aria-label"].endswith("2 cups fresh or frozen corn")
     assert bool(card.select_one(".recipe-preview-single")) == (selected == "simple")
     assert card.select_one(".recipe-print-substitutes").text == (
         "Alternatively, use 2 cups corn (frozen)" if selected == "bundle"
         else " or 2 cups corn (fresh) + cumin + 2 cups onion (chopped)"
     )
-    assert card.select_one(".recipe-preview-choice-title").text == "Ingredient choices"
-    assert card.select_one(".recipe-preview-selection").text == ("corn + 2 more" if selected == "bundle" else "corn")
+    assert editor.select_one(".recipe-preview-choice-title").text == "Ingredient choices"
+    assert not card.select_one(".recipe-preview-choice-title, .recipe-preview-option-selected, input[type=radio]")
+    swap, = card.select("button[data-preview-swap]")
+    assert swap["value"] != selected
+    if selected == "bundle":
+        assert card.select_one(".recipe-preview-selection").text == "corn + 2 more"
+        assert swap.text == "Use corn"
+    else:
+        assert not card.select_one(".recipe-preview-selection")
+        assert swap.text == "Use this combination"
+    assert len(card.select(".recipe-preview-option-item")) == (1 if selected == "bundle" else 3)
     assert not card.select_one(".recipe-preview-bundle > input")
     selected_rows = selected_ingredients(card)
     for substitute in card.select(".recipe-print-substitutes"):
@@ -417,14 +431,16 @@ def test_automatic_choice_title_in_shared_print_and_preview_renderer(recipe, tex
     original = deepcopy(recipe)
     view = preview.build_recipe_preview({"url": URL, "options": {"scale": scale}})["recipe"]
     card = shared_preview_card(view)
-    assert card.select_one(".recipe-preview-choice-options")["aria-label"] == f"Choose one option for {expected}"
+    editor = shared_preview_card(view, editing=True)
+    assert editor.select_one(".recipe-preview-choice-options")["aria-label"] == f"Choose one option for {expected}"
     assert not card.select_one(".recipe-preview-choice-print")
     single = card.select_one(".recipe-preview-single")
     assert single.select_one(".recipe-swap").get_text(strip=True) == "Swap"
     assert len(single.select(".recipe-task-check")) == 1
     assert len(single.select(".recipe-swap-label")) == len(options) - 1
     assert single.select_one(".recipe-print-substitutes").text.startswith(" or ")
-    assert card.select_one(".recipe-preview-choice-title").text == (
+    assert not single.select_one(".recipe-preview-choice-title")
+    assert editor.select_one(".recipe-preview-choice-title").text == (
         "Cooking liquid" if "broth" in text else "Ingredient choices"
     )
     assert not card.select_one(".recipe-preview-choice-count")
@@ -441,7 +457,8 @@ def test_custom_and_legacy_choice_names_are_literal_and_independent_of_selection
     view = preview.build_recipe_preview({"url": URL, "options": {"scale": 2},
                                          "ingredient_option_selections": {"butter-choice": "simple"}})["recipe"]
     card = shared_preview_card(view)
-    assert card.select_one(".recipe-preview-choice-title").text == "Cooking liquid for 2"
+    assert shared_preview_card(view, editing=True).select_one(".recipe-preview-choice-title").text == "Cooking liquid for 2"
+    assert not card.select_one(".recipe-preview-choice-title")
     assert card.select_one(".recipe-preview-single summary")["aria-label"] == "Swap butter"
     assert card.select_one(".recipe-print-substitutes").text == " or 1/2 cup unsalted butter (melted) + egg (whisked)"
     assert view["ingredient_groups"][1]["source_text"] == "1/2 cup butter or oil"
@@ -618,7 +635,7 @@ def test_pdf_visibility_text_size_and_escaping_preserve_projection(recipe, monke
     card = shared_preview_card(model)
     assert not card.find("script")
     assert card.h1.get_text() == "<script>unsafe</script>"
-    assert card.select_one(".recipe-preview-choice-title").get_text() == "source butter"
+    assert not card.select_one(".recipe-preview-choice-title")
     selected_text = " ".join(row.get_text() for row in selected_ingredients(card))
     assert all(value in selected_text for value in ("whisked", "room temperature", "unsalted butter"))
     assert model["nutrition"]
@@ -657,9 +674,9 @@ def test_print_bundle_info_controls_export_without_changing_projection(recipe, m
     model, options = captured["arguments"]
     assert options["print_bundle_info"] is enabled
     card = shared_preview_card(model)
-    assert card.select_one(".recipe-preview-choice-title").get_text() == "source butter"
+    assert not card.select_one(".recipe-preview-choice-title")
     assert "room temperature" in card.get_text()
-    assert "unsalted butter" in card.select_one('.recipe-preview-choice-option[data-selected="true"]').get_text()
+    assert "unsalted butter" in card.select_one('.recipe-swap-group > ul').get_text()
 
 
 def test_print_metadata_uses_saved_and_draft_categories(recipe):

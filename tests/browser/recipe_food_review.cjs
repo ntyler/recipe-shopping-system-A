@@ -475,6 +475,13 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await previewWarning.click();
             await group.locator('li[data-food-status=conflict]:focus').waitFor();
             assert(!await previewWarning.isVisible());
+            const alternative = group.locator('.recipe-preview-choice-option');
+            assert.equal(await alternative.count(), 1);
+            assert.equal(await alternative.locator('[data-preview-swap]').innerText(), 'Use this combination');
+            await alternative.locator('.food-choice-warning').click();
+            assert(await alternative.locator('li[data-food-status=conflict]:focus').isVisible());
+            assert.equal(await group.locator('.recipe-preview-selection').innerText(), 'Water');
+            assert.equal(await group.locator(':scope > ul .recipe-task-check:visible').count(), 2);
             await shield.click();
             await status('alternative',1,true);
             await button(bar,'View item').click();
