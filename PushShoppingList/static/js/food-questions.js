@@ -214,6 +214,11 @@ window.foodQuestions = (() => {
         }
         const followups = chosen.some(c => c.state === 'cross_contact')
             ? ['Is any equipment or cooking oil shared with other foods?'] : [];
+        if (report.items[0]?.history.some(r => r.scan && !r.expired) && chosen.some(c => c.state !== 'confirmed_conflict')) {
+            followups.push(report.recipient === 'manufacturer' || report.recipient === 'store'
+                ? 'Does this label match the current formulation, including any changes to allergen warnings?'
+                : 'Is this the exact product you use, and is anything else added during preparation?');
+        }
         return {primary:question,reason,followups};
     }
     // Supplement a broad question when the recipient would otherwise miss a check.
@@ -543,7 +548,7 @@ window.foodQuestions = (() => {
         document.body.append(box);
         const originalScroll = document.querySelector('#appContent')?.scrollTop;
         let report, current, generated, editing=false, changed=false, busy=false;
-        let reader, translation, languageCode = 'en';
+        let reader, translation, scanner, languageCode = 'en';
         let preferenceWrites = Promise.resolve();
         const translations = new Map();
         // Keep an opt-out across question edits and language changes until the dialog closes.
@@ -555,6 +560,7 @@ window.foodQuestions = (() => {
         channel?.addEventListener('message',invalidate);
         window.addEventListener('pantry-food-rules',invalidate);
         box.onclose = () => {
+            scanner?.dispose();
             translation?.abort();
             reader?.dispose();
             channel?.close();
@@ -600,8 +606,9 @@ window.foodQuestions = (() => {
             const data = await request('inspect');
             if (box.open) render(data);
         }
-        async function ai(type, extra, signal) {
-            let data = await request(type,{consent:true,...extra});
+        async function ai(type, extra, signal, upload) {
+            let data = upload ? await upload({...payload,context:report.context,action:type,consent:true,...extra})
+                : await request(type,{consent:true,...extra});
             const job = data.job;
             let stop, cancelled = false;
             if (signal?.aborted || !box.open) throw Error('Request cancelled.');
@@ -700,7 +707,11 @@ window.foodQuestions = (() => {
                 for (const change of report.changed) {
                     note.append(el('div',change.name + ' · ' + states[change.before] + ' → ' + states[change.after]));
                     if (change.resolved.length) note.append(el('div','No longer flagged · ' + change.resolved.join(', ')));
-                    if (change.remaining.length) note.append(el('div','Still flagged · ' + change.remaining.join(', ')));
+                    if (change.remaining.length > 4) {
+                        const flags = details('Still flagged ('+change.remaining.length+')');
+                        flags.append(el('p',change.remaining.join(', ')));
+                        note.append(flags);
+                    } else if (change.remaining.length) note.append(el('div','Still flagged · ' + change.remaining.join(', ')));
                 }
                 note.append(el('small','Based on your recorded information. Missing details cannot establish safety.'));
                 main.append(note);
@@ -766,7 +777,9 @@ window.foodQuestions = (() => {
                     draw();
                     viewport.scrollTop = 0;
                     return result.cached ? 'Reused a saved question.' : 'Review the wording before sharing.';
-                },'Preparing questions…'),'fq-primary-btn'),action('Record answer',() => edit(report.items[0])));
+                },'Preparing questions…'),'fq-primary-btn'),
+                window.foodLabelScanner.cameraButton(action('Scan Label',() => scan(report.items[0]))),
+                action('Record answer',() => edit(report.items[0])));
                 questions.append(buttons);
                 if (target.code !== 'en' && !translated) {
                     const masked = translationRequest(current,checks,originalExtra);
@@ -830,12 +843,20 @@ window.foodQuestions = (() => {
                 for (const record of item.history) {
                     const entry = el('div','','fq-record');
                     entry.append(el('strong',[record.business,record.location,record.date].filter(Boolean).join(' · ')),
-                        el('small',[sources[record.source],record.complete?'Complete':'Partial',record.expired?'Expired · Recheck':''].filter(Boolean).join(' · ')),
-                        el('p',record.answer));
-                    if (record.original && record.original !== record.answer) entry.append(el('small','Original response · '+record.original));
-                    for (const fact of record.facts) entry.append(el('div',kinds[fact.kind]+' · '+fact.value+' · '+fact.origin));
+                        el('small',[record.scan?'Scanned product label':sources[record.source],record.complete?'Complete':'Partial',record.expired?'Expired · Recheck':''].filter(Boolean).join(' · ')));
+                    if (record.scan) {
+                        entry.append(el('strong',record.product));
+                        const text = details('Label text · '+record.facts.length+' reviewed details');
+                        text.append(el('p',record.answer));
+                        entry.append(text);
+                    } else {
+                        entry.append(el('p',record.answer));
+                        if (record.original && record.original !== record.answer) entry.append(el('small','Original response · '+record.original));
+                        for (const fact of record.facts) entry.append(el('div',kinds[fact.kind]+' · '+fact.value+' · '+fact.origin));
+                    }
                     const buttons = el('div','','fq-actions');
-                    buttons.append(action('Edit answer',() => edit(item,record)),action('Delete answer',() => {
+                    buttons.append(record.scan ? action('Review label',() => scan(item,record)) :
+                        action('Edit answer',() => edit(item,record)),action(record.scan?'Delete scan':'Delete answer',() => {
                         if (!confirm('Remove this answer and its evidence from Food Review?')) return;
                         run(async () => {
                             const updated = await request('delete',{target:item.key,id:record.id,revision:record.revision,confirm:true});
@@ -849,6 +870,36 @@ window.foodQuestions = (() => {
                 }
                 main.append(history);
             }
+        }
+        function scan(item, record={}, mode='', draft={}) {
+            reader?.stop();
+            const previous = [...main.childNodes], heading = title.textContent, pos = viewport.scrollTop;
+            const trigger = document.activeElement, restoreDraft = editing;
+            const back = () => {
+                scanner?.dispose();
+                scanner = null;
+                title.textContent = heading;
+                main.replaceChildren(...previous);
+                viewport.scrollTop = pos;
+                trigger?.focus({preventScroll:true});
+                show('');
+            };
+            title.textContent = 'Scan product label';
+            show('');
+            main.replaceChildren();
+            viewport.scrollTop = 0;
+            scanner = window.foodLabelScanner.mount({
+                el,action,field,input,select,details,main,viewport,show,run,ai,request,back,
+                report,item,record,mode,draft,restoreDraft,
+                saved(updated) {
+                    changed = true;
+                    back();
+                    if (restoreDraft) {
+                        report = updated;
+                        draft.saved();
+                    } else render(updated);
+                }
+            });
         }
         function edit(item, record={}) {
             translation?.abort();
@@ -876,6 +927,22 @@ window.foodQuestions = (() => {
             date.max = localDate;
             const complete = field(fields,'Complete response',input('checkbox'),record.complete);
             main.append(fields);
+            let scanSaved = false;
+            const label = el('section','','fq-label-entry');
+            const tools = el('div','','fq-actions');
+            const hint = el('small','Scan packaging as separate evidence alongside this answer.');
+            const openLabel = mode => scan(report.items.find(row => row.key === target.value),{},mode,{
+                business:business.value,location:location.value,product:product.value,date:date.value,
+                saved() {
+                    scanSaved = true;
+                    confirmReview.checked = false;
+                    hint.textContent = 'Label saved separately. Your response is still a draft.';
+                }
+            });
+            tools.append(window.foodLabelScanner.cameraButton(action('Take Photo',() => openLabel('camera'))),
+                action('Upload Image',() => openLabel('upload')));
+            label.append(el('strong','Product Label'),tools,hint);
+            main.append(label);
             const answer = field(main,'Original response',input('textarea',4000),record.answer);
             answer.rows = 3;
             const notes = field(main,'Private notes (optional)',input('textarea',1000),record.notes);
@@ -924,7 +991,7 @@ window.foodQuestions = (() => {
                 rows,action('Add detail manually',() => factRow()),remaining);
             const confirmReview = field(main,'I reviewed the source and selected details.',input('checkbox'));
             main.addEventListener('input',event => {
-                if (event.target !== confirmReview) confirmReview.checked = false;
+                if (!scanner && event.target !== confirmReview) confirmReview.checked = false;
             },{signal:editListeners().signal});
             const buttons = el('div','','fq-actions');
             buttons.append(action('Save and recheck', () => {
@@ -941,7 +1008,7 @@ window.foodQuestions = (() => {
                     render(updated);
                     return 'Saved and rechecked.';
                 },'Rechecking food rules…');
-            },'fq-primary-btn'), action('Back',() => { show(''); render(report,true); }));
+            },'fq-primary-btn'), action('Back',() => { show(''); render(report,!scanSaved); }));
             main.append(buttons);
             answer.focus({preventScroll:true});
         }
@@ -952,10 +1019,15 @@ window.foodQuestions = (() => {
             return editController;
         }
         box.addEventListener('cancel', event => {
+            if (scanner) {
+                event.preventDefault();
+                if (!busy) scanner.back();
+                return;
+            }
             if (editing && !busy) {
                 event.preventDefault();
                 show('');
-                render(report,true);
+                render(report,!report.changed);
             }
         });
         run(inspect);

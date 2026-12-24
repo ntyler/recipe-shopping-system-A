@@ -1,0 +1,54 @@
+.fq-dialog .fl-camera { display: inline-flex; width: 16px; margin-inline-end: 6px; }
+.fq-dialog .fl-camera svg { width: 16px; height: 16px; }
+.fq-label-entry {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    padding-block: 10px; gap: 6px; border-block: 1px solid var(--app-border);
+}
+.fq-label-entry > small { flex-basis: 100%; }
+.fq-dialog .fl-root { min-width: 0; }
+.fq-dialog :is(.fl-page:not([hidden]),.fl-capture,.fl-viewer,.fl-camera-view,.fl-checks,.fl-list) {
+    display: grid; grid-template-columns: minmax(0,1fr); gap: 10px;
+}
+.fq-dialog .fl-page > .fq-line { padding: 0; }
+.fq-dialog .fl-page .fq-actions button[aria-pressed=true] {
+    color: var(--app-primary-hover); border-color: currentColor;
+    background: color-mix(in srgb,var(--app-primary-hover) 10%,transparent);
+}
+.fq-dialog .fl-page button:disabled { cursor: not-allowed; }
+.fq-dialog .fl-capture {
+    padding: 16px; background: var(--app-surface-soft); border: 1px dashed var(--app-border-strong);
+    border-radius: 12px; text-align: center;
+}
+.fq-dialog :is(.fl-capture,.fl-camera-view) .fq-actions { justify-content: center; }
+.fq-dialog .fl-camera-view { margin-bottom: 12px; }
+.fq-dialog .fl-camera-view video { width: 100%; max-height: 43dvh; background: #111; border-radius: 8px; }
+.fl-strip { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); gap: 10px; }
+.fl-photo { min-width: 0; }
+.fq-dialog .fl-photo button:not(.fl-thumb) { padding: 5px; min-height: 30px; font-size: 11px; }
+.fq-dialog button.fl-thumb { width: 100%; height: 115px; overflow: hidden; position: relative; padding: 0; margin-bottom: 4px; cursor: zoom-in; }
+.fl-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.fl-thumb span { position: absolute; left: 6px; top: 6px; background: #101c25; color: white; border-radius: 4px; padding: 2px 6px; }
+.fl-summary { display: flex; align-items: center; gap: 12px; }
+.fl-summary strong { font-size: 17px; }
+.fq-dialog .fl-summary button.fl-thumb { width: 68px; height: 64px; margin: 0; }
+.fl-zoom { overflow: auto; max-height: 61dvh; }
+.fl-zoom img { display: block; width: 100%; max-height: 60dvh; object-fit: contain; }
+.fl-zoom.fl-expanded img { width: auto; min-width: 170%; max-width: none; max-height: none; }
+.fq-dialog .fl-editor > :is(label,button,.fq-fields), .fq-dialog .fl-finding .fq-fields { margin-block: 9px; }
+.fq-dialog .fl-checks { padding: 12px; background: var(--app-surface-soft); border-radius: 10px; gap: 5px; }
+.fq-dialog .fl-checks .fq-line { padding-block: 3px; gap: 8px; }
+.fq-dialog .fl-checks .fq-line small { flex-shrink: 0; }
+.fq-dialog details.fl-check { padding: 4px 0; }
+.fl-check summary { color: var(--app-warning,#df9c20); }
+.fq-dialog .fl-list { gap: 4px; }
+.fq-dialog .fl-finding { border-bottom: 1px solid var(--app-border); display: flex; align-items: center; gap: 5px; justify-content: space-between; }
+.fq-dialog .fl-finding.is-open { display: block; }
+.fq-dialog .fl-finding details { border: 0; padding: 0; }
+.fq-dialog .fl-finding summary { color: var(--app-primary-hover); font-size: 12px; }
+.fq-dialog .fl-finding button { margin-bottom: 8px; }
+@media (max-width: 600px) {
+    .fq-dialog .fl-page .fq-actions > button { flex: 1 1 auto; min-width: 0; padding-inline: 6px; }
+    .fq-dialog .fl-photo button:not(.fl-thumb) { min-height: 40px; }
+    .fq-dialog .fl-page label.fq-check { min-height: 44px; }
+    .fq-dialog .fq-questions > .fq-actions button { padding-inline: 7px; }
+}

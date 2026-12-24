@@ -1,7 +1,7 @@
 const {chromium} = require(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2];
-const {master,many,mixed,sizes,languages,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const {master,many,mixed,sizes,languages,scanner,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 (async () => {
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
     const context = await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce',hasTouch:!!mixed});
@@ -187,6 +187,12 @@ const {master,many,mixed,sizes,languages,...cookie} = JSON.parse(require('node:f
         assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
         const snapshot = () => page.evaluate(()=>recipeEditorCurrentSaveSnapshot());
         const original = await snapshot();
+        if (scanner) {
+            await require(scanner.script)({page,dialog,row,button,scanner,capture,shot,fit,checks});
+            assert.equal(await snapshot(), original);
+            console.log(JSON.stringify({errors,base}));
+            return;
+        }
         if (languages) {
             const open = async () => {
                 await row.locator('.fq-trigger').click();

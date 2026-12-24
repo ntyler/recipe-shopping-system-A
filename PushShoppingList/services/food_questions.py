@@ -218,7 +218,7 @@ def describe(body, recipe, scope, who, items):
                    for e in (*links, *suggested) if e.get("target") and knowledge.clean(e["target"])][:24]
         children = [knowledge.identity(child) for selected, _, child in ingredient_relationships.child_groups(item)
                     if selected and isinstance(child, (dict, str))]
-        disclosures = [dict(kind=f["kind"], value=f["value"]) for r in history if not r["expired"]
+        disclosures = [dict(kind=f["kind"], value=f["value"]) for r in history if not r["expired"] and not r.get("scan")
                        for f in r["facts"]][:32]
         prompts.append(dict(name=name, alternative=alt, state=row["state"], topics=topics,
                             components=related, listed_ingredients=list(dict.fromkeys(filter(None, children)))[:32],
@@ -274,7 +274,7 @@ def describe(body, recipe, scope, who, items):
     return report
 
 
-def handle(body):
+def handle(body, uploads=None):
     action = body.get("action")
     if action == "progress":
         return jobs.progress(answers.text(body.get("job"), 64, True))
@@ -289,11 +289,14 @@ def handle(body):
         if action == "language" and "language" in body:
             languages.save(languages.restaurant_key(recipe, body.get("url"), who), body["language"])
             return dict(saved=body["language"])
-        if action in ("analyze", "save", "delete"):
+        if action in ("analyze", "save", "delete", "label", "review_label"):
             target = body.get("target")
             if target not in items or not any(row["key"] == target for row in report["items"]):
                 raise ValueError("Choose the ingredient this answer covers.")
             item = items[target][0]
+            if action in ("label", "review_label"):
+                from . import food_label_scanner
+                return food_label_scanner.handle(action, body, item, scope, uploads)
             if action != "analyze":
                 answers.change(body, item, scope, delete=action == "delete")
                 after = describe(body, recipe, scope, who, items)

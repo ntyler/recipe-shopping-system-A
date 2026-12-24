@@ -83,13 +83,19 @@ def evidence(item, target):
         if expired(record):
             continue
         active = True
+        if record.get("scan") and not record["complete"]:
+            unresolved = "Scanned product label incomplete. Check the full label"
         for fact in record["facts"]:
             kind, food = fact["kind"], knowledge.normalize(fact["value"])
             if kind == "excludes":
                 exclusions.add(food)
             elif kind in ("contains", "possible", "cross_contact"):
+                source = "Recorded answer"
+                if record.get("scan"):
+                    label = record["scan"]["products"][fact["product"]]["label"]
+                    source = "Scanned product label · " + " ".join(filter(None, [label["brand"], label["name"]]))
                 assertions.append(dict(kind=kind, target=food, verified=kind == "contains",
-                                       source="Recorded answer", evidence=record["date"]))
+                                       source=source, evidence=record["date"]))
             elif kind in ("unknown", "contradiction"):
                 unresolved = "Recorded answer needs clarification"
     if not active:
@@ -122,11 +128,14 @@ def validate_fact(fact, answer):
 
 
 def change(body, item, scope, *, delete=False):
+    from . import food_label_scanner
     uid, revision = body.get("id"), body.get("revision")
     name = identity(item)
     if not scope or not knowledge.identity(item) or body.get("confirm") is not True:
         raise ValueError("Confirm the source and reviewed information.")
-    if not delete:
+    if not delete and "products" in body:
+        record = food_label_scanner.handle("save", body, item, scope, None)
+    elif not delete:
         answer = text(body.get("answer"), 4000, True)
         day = date.fromisoformat(text(body.get("date"), 10, True))
         facts = body.get("facts")
@@ -155,16 +164,24 @@ def change(body, item, scope, *, delete=False):
                                   (uid, revision, scope, name)).fetchone()
             if not previous:
                 raise ValueError("This answer has changed or is unavailable. Reopen the question.")
+            old = json.loads(previous[0])
             if delete:
+                if old.get("scan"):
+                    food_label_scanner.update_links(db, uid, [])
                 db.execute("DELETE FROM food_answers WHERE id=?", (uid,))
                 return
-            old = json.loads(previous[0])
-            record["original"] = old.get("original", old["answer"])
-            if not analysis and answer == old["answer"]:
+            if bool(old.get("scan")) != bool(record.get("scan")):
+                raise ValueError("Edit the label and staff answer separately.")
+            if not record.get("scan"):
+                record["original"] = old.get("original", old["answer"])
+            if not record.get("scan") and not analysis and answer == old["answer"]:
                 record["analysis"] = old.get("analysis")
                 for fact in accepted:
                     for prior in old["facts"]:
                         if all(fact[k] == prior[k] for k in ("kind", "quote", "value")):
                             fact["origin"] = prior["origin"]
+        uid = uid or uuid.uuid4().hex
+        if record.get("scan"):
+            food_label_scanner.update_links(db, uid, record["scan"]["products"])
         db.execute("INSERT OR REPLACE INTO food_answers VALUES (?,?,?,?,?)",
-                   (uid or uuid.uuid4().hex, scope, name, uuid.uuid4().hex, json.dumps(record)))
+                   (uid, scope, name, uuid.uuid4().hex, json.dumps(record)))

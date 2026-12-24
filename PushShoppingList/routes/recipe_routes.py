@@ -1462,16 +1462,39 @@ def with_openai_usage_dashboard(result):
     }
 
 
+@recipe_bp.get("/api/food_rules/labels/<photo_id>")
+def food_label_photo(photo_id):
+    from PushShoppingList.services import food_label_scanner
+    if not active_user_id() or is_guest_session() or not current_user():
+        abort(401)
+    try:
+        response = Response(food_label_scanner.photo(photo_id), mimetype="image/jpeg")
+    except ValueError:
+        abort(404)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @recipe_bp.post("/api/food_rules/questions")
 def food_questions_route():
     from PushShoppingList.services import food_questions
     if not active_user_id() or is_guest_session() or not current_user():
         return jsonify(error="Sign in to manage food questions."), 401
-    body = request.get_json(silent=True)
-    if not isinstance(body, dict) or len(request.get_data()) > 1500000:
-        return jsonify(error="Check the question details."), 400
     try:
-        response = jsonify(ok=True, **food_questions.handle(body))
+        uploads = None
+        if request.mimetype == "multipart/form-data":
+            if not request.content_length or request.content_length > 25 * 1024 * 1024:
+                return jsonify(error="Choose up to 24 MB of photos per product."), 413
+            body = json.loads(request.form.get("payload", "{}"))
+            if not isinstance(body, dict) or body.get("action") != "label":
+                return jsonify(error="Choose label photos to analyze."), 400
+            uploads = request.files.getlist("photos")
+        else:
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict) or len(request.get_data()) > 1500000:
+                return jsonify(error="Check the question details."), 400
+        response = jsonify(ok=True, **food_questions.handle(body, uploads))
         response.cache_control.no_store = True
         return response
     except ValueError as exc:

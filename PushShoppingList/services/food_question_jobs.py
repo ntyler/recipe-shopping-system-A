@@ -92,24 +92,40 @@ def validate(action, result, data):
     return result
 
 
+def _model(action):
+    if action == "label":
+        from .recipe_extract_service import resolve_openai_model
+        return resolve_openai_model("vision").model
+    return model_value_for_env(knowledge.MODEL)[0]
+
+
 def generate(action, data):
     from .recipe_extract_service import build_openai_chat_payload, get_openai_client
-    model = model_value_for_env(knowledge.MODEL)[0]
-    prompt = PROMPTS[action]
-    if action == "translate":
-        data = data.copy()
-        code = languages.checked_code(data.pop("language", "es"), translation=True)
-        prompt = prompt.format(language=languages.LANGUAGES[code]["name"])
-    fmt = dict(type="json_schema", json_schema=dict(name="food_" + action, strict=True, schema=SCHEMAS[action]))
+    model = _model(action)
+    if action == "label":
+        from . import food_label_scanner as scanner
+        prompt, schema = scanner.PROMPT, scanner.SCHEMA
+        content = scanner.vision_input(data["photos"])
+    else:
+        prompt, schema = BASE + PROMPTS[action], SCHEMAS[action]
+        if action == "translate":
+            data = data.copy()
+            code = languages.checked_code(data.pop("language", "es"), translation=True)
+            prompt = prompt.format(language=languages.LANGUAGES[code]["name"])
+        content = json.dumps(data, ensure_ascii=False)
+    fmt = dict(type="json_schema", json_schema=dict(name="food_" + action, strict=True, schema=schema))
     body, _, model = build_openai_chat_payload(model, TYPE, [
-        dict(role="system", content=BASE + prompt),
-        dict(role="user", content=json.dumps(data, ensure_ascii=False))],
-        response_format=fmt, store=False, max_completion_tokens=4500)
-    response = throttled_chat_completion(get_openai_client(), body, action_name=TYPE, model=model)
+        dict(role="system", content=prompt), dict(role="user", content=content)],
+        response_format=fmt, store=False, max_completion_tokens=12000 if action == "label" else 4500)
+    options = {"kind": "vision"} if action == "label" else {}
+    response = throttled_chat_completion(get_openai_client(), body, action_name=TYPE, model=model, **options)
     record_openai_usage(response, TYPE, model=model, metadata={"source_kind": TYPE, "action": action})
     raw = response.choices[0].message.content
-    if not isinstance(raw, str) or len(raw) > 40000:
+    if not isinstance(raw, str) or len(raw) > (80000 if action == "label" else 40000):
         raise ValueError()
+    if action == "label":
+        label = scanner.validate(json.loads(raw), len(data["photos"]))
+        return dict(photos=data["photos"], label=label), model
     return validate(action, json.loads(raw), data), model
 
 
@@ -153,7 +169,7 @@ def submit(action, data, binding, *, refresh=False, cache_only=False):
     if len(json.dumps(data, ensure_ascii=False)) > 24000:
         raise ValueError("Select fewer ingredients or shorten the response.")
     task = dict(action=action, data=data, binding=binding)
-    key = answers.fingerprint([1, task, model_value_for_env(knowledge.MODEL)[0]])
+    key = answers.fingerprint([1, task, _model(action)])
     now = int(time.time())
     job_id = jobs.new_job_id()
     with knowledge.write() as db:

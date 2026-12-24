@@ -115,6 +115,10 @@ def write():
                 CREATE INDEX IF NOT EXISTS answers_for_source ON food_answers(scope, ingredient);
                 CREATE TABLE IF NOT EXISTS question_tasks(
                     fingerprint TEXT PRIMARY KEY, job TEXT UNIQUE, started INTEGER, request TEXT, result TEXT);
+                CREATE TABLE IF NOT EXISTS label_photos(
+                    id TEXT PRIMARY KEY, binding TEXT NOT NULL, touched INTEGER, jpeg BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS label_links(
+                    answer TEXT, photo TEXT, PRIMARY KEY(answer, photo));
                 CREATE TABLE IF NOT EXISTS question_languages(restaurant TEXT PRIMARY KEY, language TEXT NOT NULL);
             """)
             db.execute("BEGIN IMMEDIATE")
