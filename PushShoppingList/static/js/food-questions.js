@@ -276,9 +276,9 @@ window.foodQuestions = (() => {
     const post = data => window.ingredientAssessments.request(data,'/api/food_rules/questions');
     const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 
-    // Never let the browser pick an implicit default. Prefer an on-device voice
-    // even when an online voice is a closer regional match.
-    function questionVoice(synth, language) {
+    // Select the voice explicitly so the sharing notice matches playback.
+    const isOnlineVoice = voice => voice.localService !== true;
+    function questionVoice(synth, language, preferOnline) {
         const unsupported = {error:'Read aloud is unavailable on this device.'};
         if (!synth?.speak || !synth.cancel || !window.SpeechSynthesisUtterance) return unsupported;
         try {
@@ -287,8 +287,8 @@ window.foodQuestions = (() => {
             const matching = synth.getVoices().filter(v => v.lang &&
                 normalize(v.lang).split('-')[0] === target.split('-')[0]);
             if (!matching.length) return {error:'No ' + language.name + ' voice is available. Try another browser or install a voice for this language.'};
-            const local = matching.filter(v => v.localService === true);
-            const voices = local.length ? local : matching;
+            const preferred = matching.filter(v => isOnlineVoice(v) === preferOnline);
+            const voices = preferred.length ? preferred : matching;
             for (const locale of [target,...navigator.languages]) {
                 const voice = voices.find(v => normalize(v.lang) === normalize(locale));
                 if (voice) return {voice};
@@ -300,13 +300,13 @@ window.foodQuestions = (() => {
     }
 
     let stopCurrentReading;
-    function addQuestionReader(box, controls, text, language) {
+    function addQuestionReader(box, controls, text, language, speechOptions) {
         const controller = new AbortController();
         const {signal} = controller;
         const button = action('', toggle, 'fq-read');
         const reader = el('div','','fq-reader');
         reader.append(button);
-        const autoShare = field(reader,'Auto-share',input('checkbox'),false);
+        const autoShare = field(reader,'Auto-share',input('checkbox'),speechOptions.autoShare);
         autoShare.autocomplete = 'off';
         const shareNote = el('span','','fq-speech-note');
         shareNote.id = 'fq-share-note-' + language.tag;
@@ -342,20 +342,23 @@ window.foodQuestions = (() => {
         controls.append(reader,tip,shareNote,note,consent);
         const help = bindRecipePreviewActionHelp(button,tip,signal,() => !button.matches(':disabled'));
         const synth = window.speechSynthesis;
+        const selectedVoice = () => questionVoice(synth,language,autoShare.checked);
         const failure = 'Unable to read this question aloud. Please try again.';
-        let active;
+        let active, onlineDisclosed;
 
         function update(announcement='', failed=false) {
-            const {voice,error:unavailable} = active || questionVoice(synth,language);
-            const online = !!voice && voice.localService !== true;
+            const {voice,error:unavailable} = active || selectedVoice();
+            const online = !!voice && isOnlineVoice(voice);
+            onlineDisclosed = online && autoShare.checked;
             autoShare.disabled = !!unavailable;
-            if (unavailable) autoShare.checked = false;
-            shareNote.textContent = online
+            shareNote.textContent = !autoShare.checked
+                ? 'Use an online voice when available and share this question without a separate confirmation.'
+                : online
                 ? 'Read aloud sends this question, including any private terms, to your browser’s speech provider.'
-                : 'This voice runs on your device. Auto-share applies only if an online voice is needed.';
+                : 'No online voice is available for this language. Read aloud uses a voice on your device.';
             autoShare.setAttribute('aria-describedby',unavailable ? note.id : shareNote.id);
             autoShare.parentElement.title = unavailable || shareNote.textContent;
-            shareNote.hidden = !autoShare.checked;
+            shareNote.hidden = !!unavailable || !autoShare.checked;
             if (online && !active && !autoShare.checked) {
                 button.setAttribute('aria-controls',consent.id);
                 button.setAttribute('aria-expanded',String(!consent.hidden));
@@ -369,17 +372,19 @@ window.foodQuestions = (() => {
             button.innerHTML = recipeEditSvgIcon(active ? 'stop' : 'speaker');
             button.append(active ? 'Stop' : 'Read aloud');
             button.setAttribute('aria-label',(active ? 'Stop reading' : 'Read aloud') + ' in ' + language.name);
-            tip.textContent = active ? 'Stop reading this question.' : online && autoShare.checked
+            tip.textContent = active ? 'Stop reading this question.' : onlineDisclosed
                 ? 'Share this question online and read it aloud.' : online
                 ? 'Review this question before sharing it with an online voice.'
                 : 'Read this question aloud in its current language.';
             if (unavailable) help.hide();
-            button.setAttribute('aria-describedby',unavailable ? note.id : tip.id);
+            button.setAttribute('aria-describedby',unavailable ? note.id : onlineDisclosed && !active ? shareNote.id : tip.id);
             note.classList.toggle('sr-only',!unavailable && !failed);
             note.textContent = unavailable || announcement;
         }
-        // This checkbox belongs to the displayed question. Changing it never starts speech.
-        autoShare.addEventListener('change',() => update(),{signal});
+        autoShare.addEventListener('change',() => {
+            speechOptions.autoShare = autoShare.checked;
+            update();
+        },{signal});
         function dismiss(restoreFocus=false) {
             if (consent.hidden) return;
             consent.hidden = true;
@@ -410,14 +415,15 @@ window.foodQuestions = (() => {
         function toggle() {
             if (active) return stop();
             if (!consent.hidden) return dismiss();
-            play(autoShare.checked);
+            // A voice may appear before voiceschanged. Don't silently switch from local to online.
+            play(onlineDisclosed);
         }
         function play(approved) {
             if (signal.aborted || !button.isConnected) return;
-            const {voice} = questionVoice(synth,language);
+            const {voice} = selectedVoice();
             if (!voice) return update();
-            // The one-time confirmation and Auto-share both apply only to this question.
-            if (voice.localService !== true && !approved) {
+            if (isOnlineVoice(voice) && !approved) {
+                if (autoShare.checked) update();
                 quote.textContent = text;
                 consent.hidden = false;
                 button.setAttribute('aria-controls',consent.id);
@@ -474,6 +480,8 @@ window.foodQuestions = (() => {
         const originalScroll = document.querySelector('#appContent')?.scrollTop;
         let report, current, translated, spanish, generated, editing=false, changed=false, busy=false;
         let job, stop, reader, cancelled=false;
+        // Keep an opt-out across question edits and language changes until the dialog closes.
+        const speechOptions = {autoShare:true};
         let selected = new Set(), outdated=false;
         const chosen = () => (report.concerns || []).filter(c => selected.has(c.id));
         const invalidate = () => box.close();
@@ -640,7 +648,7 @@ window.foodQuestions = (() => {
                     draw();
                     return 'Spanish translation ready. Check names and restrictions before sharing.';
                 },'Translating…')));
-                reader = addQuestionReader(box,controls,message.primary,language);
+                reader = addQuestionReader(box,controls,message.primary,language,speechOptions);
                 primary.append(controls);
                 questions.replaceChildren(primary);
                 if (outdated) questions.prepend(el('small','Previous AI suggestion is out of date. Showing the updated local question.'));
