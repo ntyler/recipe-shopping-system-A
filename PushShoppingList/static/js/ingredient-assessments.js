@@ -114,21 +114,28 @@ window.ingredientAssessments = (() => {
             for (const [label, number] of [['Ingredients', rows.length - alternatives], ['Alternatives', alternatives],
                 ['Active rules',matrix.rules], ['Local checks',matrix.total], ['AI checks',count], ['Pending',matrix.counts.pending || 0]]) {
                 const stat = element('div');
-                stat.append(element('strong',String(number)), element('small',label));
+                const caption = number === 1 && label.endsWith('s') ? label.slice(0,-1) : label;
+                stat.append(element('strong',String(number)), element('small',caption));
                 stats.append(stat);
             }
             const all = rows.flatMap(row => row.checks);
             const conflicts = all.filter(c => c.outcome === 'blocked').length;
+            const present = all.filter(c => c.category === 'review' && c.presence === 'confirmed').length;
             const concerns = all.filter(c => ['potential_conflict','cross_contact'].includes(c.state)).length;
             const verify = rows.filter(r => r.checks.some(c => ['unknown','missing'].includes(c.outcome))).length;
             const number = (n, label) => n + ' ' + label + (n === 1 ? '' : 's');
-            report.append(stats,element('div',number(conflicts,'conflict') + ' · ' + number(concerns,'possible concern') + ' · ' +
+            report.append(stats,element('div',number(conflicts,'ingredient conflict') + ' · ' +
+                (present ? number(present,'review match') + ' · ' : '') + number(concerns,'possible concern') + ' · ' +
                 number(verify,'ingredient') + ' to verify'),
                 element('small', 'AI findings are unverified. No identified conflict does not establish compatibility.'));
             if (count < matrix.total) report.append(element('div','Incomplete AI coverage · ' +
                 Object.entries(matrix.counts).filter(([k]) => k !== 'assessed')
                     .map(([k,n]) => coverageLabels[k] + ' (' + n + ')').join(' · ')));
             if (!matrix.rules) report.append(element('div','No active rules for this selection.'));
+            if (matrix.configuration_conflicts?.length) {
+                report.append(element('strong','Conflicting food rules'));
+                for (const conflict of matrix.configuration_conflicts) report.append(element('div',conflict));
+            }
             for (const row of rows) {
                 const details = element('details');
                 details.append(element('summary',(row.alternative ? 'Alternative · ' : '') + row.ingredient + ' · ' +
@@ -140,7 +147,9 @@ window.ingredientAssessments = (() => {
                         const cell = element('div');
                         cell.className = 'rule-cell';
                         const ai = check.ai;
-                        const label = check.generic ? 'Verify composition' : results[check.state || check.outcome] || check.outcome;
+                        const label = check.presence === 'confirmed' && check.category === 'review'
+                            ? 'Present · Review required'
+                            : check.generic ? 'Verify composition' : results[check.state || check.outcome] || check.outcome;
                         const rule = element('div'), result = element('div'), analysis = element('div');
                         const inferred = check.source === 'Unverified AI rule analysis';
                         rule.append(element('strong',check.label),element('small',check.category + ' · ' + check.profiles));
@@ -181,7 +190,7 @@ window.ingredientAssessments = (() => {
     function mount(container, report, {signal, reload, expanded=false}={}) {
         if (!container || !report) return;
         const rows = report.ingredients;
-        const names = rows.map(row => row.name);
+        const names = [...new Set(rows.map(row => row.name))];
         const pending = rows.filter(row => row.job).map(row => row.job);
         const matrix = report.matrix && matrixView(container, report.matrix);
         const panel = element('details');
@@ -322,12 +331,12 @@ window.ingredientAssessments = (() => {
         if (report.enabled && names.length) {
             const incomplete = rows.filter(r => ['missing','failed','stale'].includes(r.state));
             if (incomplete.length) content.append(button('Check missing composition', () =>
-                run('bulk',incomplete.map(row => row.name)), message));
+                run('bulk',[...new Set(incomplete.map(row => row.name))]), message));
             content.append(button('Reassess composition only', () => run('reassess',names),message));
         }
         for (const row of rows) {
             const item = element('details');
-            item.append(element('summary',row.name + ' · ' + (states[row.state] || 'Needs review')));
+            item.append(element('summary',[row.name,row.variant,states[row.state] || 'Needs review'].filter(Boolean).join(' · ')));
             if (row.message) item.append(element('div',row.message));
             if (row.checked) {
                 item.append(element('small',[row.category, row.model, new Date(row.checked * 1000).toLocaleDateString(),
@@ -342,7 +351,7 @@ window.ingredientAssessments = (() => {
                 const decide = async action => {
                     const evidence = action === 'confirm' ? window.prompt('Enter the label or source confirming this ingredient contains ' + target + '.') : '';
                     if (action === 'confirm' && !evidence?.trim()) return;
-                    await request({action:'decide',name:row.name,target,decision:action,evidence});
+                    await request({action:'decide',name:row.name,target,decision:action,evidence,decision_scope:row.decision_scope});
                     refresh();
                 };
                 if (decision) {

@@ -262,7 +262,9 @@ function editChoices(original, refresh, newChoice, split) {
                 [data-quick-kind="ingredient"][data-quick-index="${index}"] > .quick-row-tools button:not(.food-choice-warning)`);
             target?.focus({preventScroll:true});
         }
-    }, split, integratedRecipePreview.url);
+    }, split, integratedRecipePreview.url, {
+        cuisine:integratedRecipePreview.model.cuisine, cooking_method:integratedRecipePreview.model.cooking_method
+    });
 }
 
 function updateStepReferences(kind, previous, next, sourceRow) {

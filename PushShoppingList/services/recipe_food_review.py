@@ -58,9 +58,9 @@ def inspect_item(item, rules, household=None, *, structured=False, include_rule_
                 # The question dialog needs the exact rule, even when labels coincide.
                 hit["terms"] = rule["terms"]
             issues.append(hit)
-    for label in result["blocked_by"]:
-        if not any(issue["label"] == label for issue in issues):
-            issues.append(dict(category="avoid", outcome="blocked", label=label))
+    # An incompatible set of rules prevents product eligibility, but says
+    # nothing about the contents of this particular ingredient.
+    conflicts = product_food_checks.configuration_conflicts(rules, household)
     review = recipe_view_ingredient_food_review(item)
     if structured and review.get("kind") == "ingredient_choice":
         review = {}
@@ -70,7 +70,7 @@ def inspect_item(item, rules, household=None, *, structured=False, include_rule_
     issues.sort(key=lambda hit: (hit.get("outcome") != "blocked", bool(hit.get("generic")),
                                 -ingredient_relationships.RANK.get(hit.get("state"), 0),
                                 hit["label"].casefold()))
-    status = "conflict" if result["blocked_by"] else "review" if issues else "clear"
+    status = "conflict" if any(i["outcome"] == "blocked" for i in issues) else "review" if issues else "clear"
     state = "no_identified_conflict"
     if status == "conflict":
         state = "confirmed_conflict"
@@ -79,7 +79,7 @@ def inspect_item(item, rules, household=None, *, structured=False, include_rule_
                       if any(issue.get("state") == s for issue in issues)), "unknown")
     elif result["checks"] and all(c.get("state") == "verified_compatible" for c in result["checks"]):
         state = "verified_compatible"
-    row = dict(name=name, status=status, state=state, issues=issues, checks=checks,
+    row = dict(name=name, status=status, state=state, issues=issues, checks=checks, configuration_conflicts=conflicts,
                options=[opt["ingredient"] for opt in review.get("options", []) if opt.get("ingredient")])
     if food_answers.history(item):
         row["has_answers"] = True
@@ -116,7 +116,7 @@ def _nested_alternatives(item, rules, household, path, depth=0):
                 yield dict(row, location=" → ".join(filter(None, child_path)),
                            question_item={k: v for k, v in child.items() if k in (
                                "ingredient", "name", "ingredient_id", "master_ingredient_id", "original_text",
-                               "preparation", "purchasable_item", *ingredient_relationships.COMPOSITION_FIELDS)})
+                               "preparation", "purchasable_item", *ingredient_relationships.EVIDENCE_FIELDS)})
         yield from _nested_alternatives(child, rules, household, child_path, depth + 1)
 
 
@@ -132,8 +132,7 @@ def _component(item, group, option, rules, household=None, *, alternatives=True,
 
 
 def summary(recipe, rules, *, include_alternatives=False):
-    with food_answers.using(food_answers.source_key(recipe if isinstance(recipe, dict) else {})), \
-            rule_analysis.using(rule_analysis.culinary_context(recipe if isinstance(recipe, dict) else {})):
+    with food_answers.for_recipe(recipe):
         return _summary(recipe, rules, include_alternatives=include_alternatives)
 
 
@@ -159,7 +158,9 @@ def _summary(recipe, rules, *, include_alternatives):
                         alternative_conflicts += 1
     labels = [row["name"] + ": " + "; ".join(dict.fromkeys(
         "Verify composition" if issue.get("generic") else issue["label"] for issue in row["issues"])) for row in flagged]
-    return dict(needs_review=bool(flagged), count=len(flagged),
+    conflicts = product_food_checks.configuration_conflicts(rules)
+    labels.extend("Rule conflict · " + conflict for conflict in conflicts)
+    return dict(needs_review=bool(flagged or conflicts), count=len(flagged), configuration_conflicts=conflicts,
                 conflicts=sum(row["status"] == "conflict" for row in flagged) - alternative_conflicts,
                 alternative_conflicts=alternative_conflicts,
                 marker="Food rule review: " + "; ".join(labels) if labels else "")
@@ -179,6 +180,7 @@ def _preview(groups):
     if assessment:
         assessment["matrix"] = dict(rule_analysis.matrix(groups, rules, household, evaluations), scope=label)
     return dict(scope=label, profile_key=food_answers.fingerprint(household.selection),
+                configuration_conflicts=product_food_checks.configuration_conflicts(rules, household),
                 has_active_rules=any(rules.values()), assessment=assessment, groups=[
         {option["id"]: [_component(item, group, option, rules, household, evaluation=evaluations.get(id(item)))
                         for item in option["items"]]
@@ -200,6 +202,7 @@ def ai_names(name):
 def check_components(items):
     household, rules, scope = profile_context()
     return dict(scope=scope, assessment=ingredient_assessments.report(items, rules),
+                configuration_conflicts=product_food_checks.configuration_conflicts(rules, household),
                 rows=[inspect_item(item, rules, household, structured=True) for item in items])
 
 

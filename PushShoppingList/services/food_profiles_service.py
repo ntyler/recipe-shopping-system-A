@@ -1,4 +1,5 @@
 """Private settings metadata. Product checks only receive effective_rules()."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import re
@@ -66,15 +67,92 @@ def effective_rules(rules, meta):
             for key in CATEGORIES}
 
 
+class RulesUnavailable(ProfileError):
+    def __init__(self):
+        super().__init__("Food rules unavailable. Retry or restore your saved Food Rules & Health settings.", 503)
+
+
+def _validate_saved_rules(doc):
+    """Reject damaged records before normalization can silently discard restrictions."""
+    check(isinstance(doc, dict))
+    keys = (*CATEGORIES, "required", "must_have", "avoids", "avoid_rules")
+    check(not doc or any(key in doc for key in keys))
+    for key in keys:
+        rows = doc.get(key, [])
+        check(isinstance(rows, list))
+        for row in rows:
+            check(isinstance(row, dict) and isinstance(row.get("label"), str) and row["label"].strip())
+            terms = row.get("terms")
+            check(isinstance(terms, (str, list)) and food.normalize_rule_terms(terms))
+            if isinstance(terms, list):
+                check(all(isinstance(t, str) and t.strip() for t in terms))
+    if "_dietary" in doc:
+        _, meta = unpack_document(doc)
+        check(isinstance(meta["revision"], str) and isinstance(meta["profiles"], list))
+        ids = set()
+        for key in CATEGORIES:
+            check(isinstance(meta["rows"][key], list))
+            for row in meta["rows"][key]:
+                check(isinstance(row["id"], str) and row["id"] and row["id"] not in ids)
+                check(type(row["independent"]) is bool and type(row.get("paused", False)) is bool)
+                ids.add(row["id"])
+        for profile in meta["profiles"]:
+            check(type(profile["enabled"]) is bool and isinstance(profile["rule_ids"], list))
+            check(set(profile["rule_ids"]) <= ids)
+
+
+def _validate_saved_household(state):
+    check(state["version"] == 1)
+    for key in ("members", "details", "shares", "lists"):
+        check(isinstance(state[key], dict))
+    check(not {"me", "*"}.intersection(state["members"]))
+    for member in state["members"].values():
+        check("_dietary" in member)
+        _validate_saved_rules(member)
+    for ids in [state["selection"], *state["lists"].values()]:
+        check(isinstance(ids, list) and ids and all(isinstance(i, str) and i for i in ids))
+        check(len(set(ids)) == len(ids) and ("*" not in ids or ids == ["*"]))
+    for details in state["details"].values():
+        check(isinstance(details, dict))
+    for shares in state["shares"].values():
+        for share in shares.values():
+            for ids in (share["to"], share.get("except", [])):
+                check(isinstance(ids, list) and all(isinstance(i, str) for i in ids))
+
+
+@contextmanager
+def saving_rules():
+    """Track a prior save without storing personal information in the marker."""
+    path = food.FOOD_RULES_FILE.with_name("food_rules.initialized")
+    created = not path.exists()
+    if created:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch(exist_ok=False)
+    try:
+        yield
+    except Exception:
+        # Under the food-rules write lock, roll back only our own first-save marker.
+        if created and not food.FOOD_RULES_FILE.exists():
+            path.unlink(missing_ok=True)
+        raise
+
+
 def read_document():
     try:
-        data = json.loads(food.FOOD_RULES_FILE.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        data = food.DEFAULT_FOOD_RULES
-    except (OSError, ValueError):
-        raise ProfileError("Couldn’t read your saved rules. No changes were made.", 409) from None
-    check(isinstance(data, dict))
-    return data
+        try:
+            data = json.loads(food.FOOD_RULES_FILE.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            # Account initialization seeds the two settings files together.
+            if any(food.FOOD_RULES_FILE.with_name(name).exists() for name in
+                   ("food_rules.before-personal-profiles.json", "rules_display.json", "food_rules.initialized")):
+                raise RulesUnavailable()
+            return food.deepcopy_rules(food.DEFAULT_FOOD_RULES)
+        _validate_saved_rules(data)
+        if "_household" in data:
+            _validate_saved_household(data["_household"])
+        return data
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise RulesUnavailable() from None
 
 
 def unpack_document(data):
@@ -424,5 +502,6 @@ def save_settings(incoming, metadata=None, approvals=None, *, edit_person=None):
         if household:
             return household.save_editor(rules, meta, approvals or {})
         meta["revision"] = uuid4().hex
-        atomic_write_json(food.FOOD_RULES_FILE, {**rules, "_dietary": meta})
+        with saving_rules():
+            atomic_write_json(food.FOOD_RULES_FILE, {**rules, "_dietary": meta})
     return effective_rules(rules, meta)

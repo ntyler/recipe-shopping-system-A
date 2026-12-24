@@ -3805,10 +3805,7 @@ def product_page_ai_payload(html_text):
 
 
 def product_analysis_rules_payload():
-    try:
-        food_rules = load_food_rules()
-    except Exception:
-        food_rules = {"require": [], "avoid": []}
+    food_rules = load_food_rules()
 
     try:
         rules_display = load_rules_display()

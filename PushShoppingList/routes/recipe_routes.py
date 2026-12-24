@@ -112,6 +112,7 @@ from PushShoppingList.services.cookbook_service import resolve_cookbook_destinat
 from PushShoppingList.services.cookbook_service import stored_category_metadata
 from PushShoppingList.services.cookbook_service import update_cookbook_recipe_categories
 from PushShoppingList.services.food_rules_service import load_food_rules
+from PushShoppingList.services.food_profiles_service import RulesUnavailable
 from PushShoppingList.services.food_rules_service import shopping_item_food_rule_status
 from PushShoppingList.services.food_review_alternative_service import suggest_food_review_alternatives
 from PushShoppingList.services import recipe_source_edits
@@ -1500,7 +1501,7 @@ def food_questions_route():
         response = jsonify(ok=True, **food_questions.handle(body, uploads))
         response.cache_control.no_store = True
         return response
-    except PlanError:
+    except (PlanError, RulesUnavailable):
         raise
     except ValueError as exc:
         return jsonify(error=str(exc)[:180]), 400
@@ -1528,19 +1529,28 @@ def food_assessments():
             if not job or job["user_id"] != active_user_id() or job["job_type"] != knowledge.TYPE:
                 return jsonify(error="Assessment unavailable."), 404
             return jsonify({k: job[k] for k in ("status", "progress_percent", "completed_items", "total_items", "error_message")})
+        # Revoking consent remains available even if the rules cannot be read.
+        disabling = action == "settings" and body.get("enabled") is False
+        if not disabling:
+            rules = load_food_rules()
         if action == "settings":
             if type(body.get("enabled")) is not bool or (body["enabled"] and body.get("consent") is not True):
                 return jsonify(error="Confirm the data sharing notice."), 400
             knowledge.settings(body["enabled"], body.get("custom") is True, body.get("options"))
+            if disabling:
+                try:
+                    rules = load_food_rules()
+                except RulesUnavailable as exc:
+                    return jsonify(ok=True, assessment=None, jobs=[], pending=[], warning=str(exc))
         elif action == "decide":
-            knowledge.decide(body.get("name"), body.get("target"), body.get("decision"), body.get("evidence", ""))
+            knowledge.decide(body.get("name"), body.get("target"), body.get("decision"), body.get("evidence", ""),
+                             scope=body.get("decision_scope", ""))
         elif action not in ("inspect", "check", "reassess", "bulk", "analyze", "refresh_rules"):
             return jsonify(error="Unknown assessment action."), 400
         names = body.get("names", [])
         if not isinstance(names, list) or len(names) > 600 or any(not knowledge.clean(n) for n in names):
             raise ValueError("Use up to 600 short ingredient names.")
         names = list(dict.fromkeys(knowledge.normalize(n) for n in names))
-        rules = load_food_rules()
         jobs = []
         if action in ("check", "reassess", "bulk", "analyze", "refresh_rules"):
             manual = action != "check"
@@ -1557,7 +1567,7 @@ def food_assessments():
         response = jsonify(ok=True, assessment=report, jobs=jobs, pending=knowledge.pending_jobs())
         response.cache_control.no_store = True
         return response
-    except PlanError:
+    except (PlanError, RulesUnavailable):
         raise
     except (ValueError, TypeError):
         return jsonify(error="Check the assessment details, source and consent settings."), 400
@@ -4924,7 +4934,8 @@ def recipe_food_review_route():
         def draft_fields(row):
             from PushShoppingList.services.ingredient_relationships import COMPOSITION_FIELDS
             result = {k: v[:500] for k, v in row.items() if k in fields and isinstance(v, str)}
-            for key in ("ingredient_id", "master_ingredient_id", *COMPOSITION_FIELDS):
+            for key in ("ingredient_id", "master_ingredient_id", *COMPOSITION_FIELDS,
+                        *recipe_food_review.ingredient_assessments.PRODUCT_FIELDS):
                 if key in row:
                     result[key] = row[key]
             return result
@@ -4933,16 +4944,18 @@ def recipe_food_review_route():
         if components is not None:
             if not isinstance(components, list) or len(components) > 100 or not all(isinstance(c, dict) for c in components):
                 raise ValueError
-            with recipe_food_review.food_answers.for_url(url):
+            with recipe_food_review.food_answers.for_url(url, culinary=data.get("culinary")):
                 return jsonify(ok=True, **recipe_food_review.check_components([draft_fields(c) for c in components]))
         item = draft_fields(data["item"])
         if data.get("kept") == item.get("ingredient") and item.get("ingredient"):
             item["food_review"] = dict(status="reviewed", kind="ingredient_choice", original_ingredient=data["kept"])
         options = data.get("choices")
         names = [v for v in options[:8] if isinstance(v, str)] if isinstance(options, list) else []
-        with recipe_food_review.food_answers.for_url(url):
+        with recipe_food_review.food_answers.for_url(url, culinary=data.get("culinary")):
             return jsonify(ok=True, **recipe_food_review.suggestions(
                 item, ai=ai, choices=names, structured=data.get("structured") is True))
+    except RulesUnavailable:
+        raise
     except (ValueError, TypeError, RecursionError):
         return jsonify(ok=False, error="Could not check this ingredient. Check its name and your profile."), 400
 
@@ -4963,12 +4976,7 @@ def api_recipe_preview_route():
                 url = payload.get("original_url") or payload.get("url")
                 saved = load_recipe_output_metadata(url) or {}
                 answers = recipe_food_review.food_answers
-                with answers.using(answers.source_key(saved, url)):
-                    from PushShoppingList.services.rule_analysis import culinary_context
-                    view = result["recipe"]
-                    context = culinary_context({**saved, **view, "cuisine_tags": [],
-                                                "cuisine": view.get("cuisine") or saved.get("cuisine_tags") or saved.get("cuisine"),
-                                                "cooking_method": view.get("cooking_method") or saved.get("cooking_method")})
+                with answers.for_recipe(saved, url=url, culinary=result["recipe"]) as context:
                     result["food_review"] = recipe_food_review.preview(result["recipe"]["ingredient_groups"], context)
                 result["food_review"]["recipient"] = recipient(saved, url)
             except (ValueError, KeyError, TypeError, OSError):

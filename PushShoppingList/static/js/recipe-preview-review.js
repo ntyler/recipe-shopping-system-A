@@ -220,7 +220,7 @@ export function createFoodReview(state, signal) {
     let reviewProfile;
     let contexts = new WeakMap();
     let focusFirst = !!state.openFoodReview;
-    let expanded = focusFirst, hasRules, projecting = false;
+    let expanded = focusFirst, hasRules, projecting = false, configurationConflicts = [];
     let shopping = [], shoppingOpen = false;
     let entries = [], flags = [], scope, checkedAt, stale = false, pending, debounce, messageTimer;
     let filter = '', current = 0, revealedId, detailed = false, dirty = false;
@@ -230,6 +230,7 @@ export function createFoodReview(state, signal) {
     function ask(entry, label, read) {
         return window.foodQuestions.button(() => ({
             url:state.url, title:state.model.title, cuisine:state.model.cuisine,
+            culinary:{cuisine:state.model.cuisine, cooking_method:state.model.cooking_method},
             bundle:entry && !entry.parent && entry.option.items.length > 1
                 ? entry.option.items.map(item => item.ingredient) : undefined,
             method:(state.draft?.instructions || []).map?.(s => s.instruction || s).join(' '),
@@ -289,7 +290,7 @@ export function createFoodReview(state, signal) {
         const count = counts();
         const {selectedReviews} = count;
         const kind = busy ? 'checking' : stale ? 'error' : !checkedAt ? 'unchecked'
-            : count.selected ? 'conflict' : selectedReviews ? 'review' : flags.length ? 'alternative'
+            : count.selected ? 'conflict' : selectedReviews || configurationConflicts.length ? 'review' : flags.length ? 'alternative'
             : shopping.length ? 'shopping'
             : hasRules === true ? 'clear' : 'unchecked';
         const matrix = assessment?.matrix;
@@ -301,7 +302,7 @@ export function createFoodReview(state, signal) {
             error:['shield-alert', 'Check failed. Retry Food Review.'],
             unchecked:['shield', hasRules === false ? 'No active food rules' : 'Rule status unavailable'],
             conflict:['shield-x', 'Selected ingredient conflict'],
-            review:['shield-alert', 'Selected ingredients need review'],
+            review:['shield-alert', configurationConflicts.length ? 'Conflicting food rules need review' : 'Selected ingredients need review'],
             alternative:['shield-info', 'Only alternatives are flagged. No matching conflicts detected for your selection.'],
             shopping:['shield-info', 'Shopping reminders only'],
             clear:limited ? ['shield','No local matches. AI rule coverage incomplete.'] : ['shield-check', 'No findings'],
@@ -356,6 +357,7 @@ export function createFoodReview(state, signal) {
         assessment = data.assessment;
         recipient = data.recipient;
         hasRules = data.has_active_rules;
+        configurationConflicts = data.configuration_conflicts || [];
         checkedAt = new Date();
         // Each occurrence has a single primary status. Secondary purchasing
         // checks remain in the ingredient's details until that issue is resolved.
@@ -755,6 +757,10 @@ export function createFoodReview(state, signal) {
             status.append(checkedAt ? 'Results outdated. ' : 'Not checked. ', 'Couldn’t check food rules. ',
                 button('Retry', retry));
         }
+        if (!stale && configurationConflicts.length) {
+            bar.append(node('strong','Conflicting food rules'));
+            for (const conflict of configurationConflicts) bar.append(node('div',conflict));
+        }
         if (flags.length || shopping.length) {
             const grid = node('div', '', 'food-review-counts');
             const totals = counts();
@@ -772,7 +778,7 @@ export function createFoodReview(state, signal) {
             bar.append(grid);
             if (!stale && flags.length) renderFindings(totals.selected);
         }
-        if (!flags.length && !stale) {
+        if (!flags.length && !stale && !configurationConflicts.length) {
             bar.append(shield.hasAttribute('data-local-only') ? node('div','No identified conflict in available evidence. AI rule coverage is incomplete.')
                 : hasRules === true ? node('div','No ingredient conflicts or unresolved reviews.','food-review-clear')
                 : node('div',hasRules === false ? 'No active food rules for this profile.' : 'Rule status unavailable.'));
@@ -1139,6 +1145,7 @@ export function mountFoodReview(form, context, read, update, component) {
             const response = await fetch('/api/recipe_preview/food-review', {method:'POST',
                 headers:{'Content-Type':'application/json'}, signal:token.signal,
                 body:JSON.stringify({url:state.url, ai:useAI, structured:component, kept:form.dataset.keptWording,
+                    culinary:{cuisine:state.model.cuisine, cooking_method:state.model.cooking_method},
                     choices:working() || row.choice ? [] : row.options,
                     item:{...recipeIngredientComposition(item), ingredient_id:item.ingredient_id,
                         ingredient:item.ingredient, quantity:item.quantity, unit:item.unit,

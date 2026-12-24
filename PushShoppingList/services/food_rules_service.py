@@ -128,23 +128,13 @@ class PersonalRules(dict):
 
 
 def load_food_rules(*, people=None, list_id=None):
-    if people and not FOOD_RULES_FILE.exists():
-        from PushShoppingList.services.personal_profiles import Household
-        return Household(DEFAULT_FOOD_RULES).effective(people)
-    if not FOOD_RULES_FILE.exists():
-        return deepcopy_rules(DEFAULT_FOOD_RULES)
-
-    try:
-        data = json.loads(FOOD_RULES_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return deepcopy_rules(DEFAULT_FOOD_RULES)
-
-    if not isinstance(data, dict):
-        return deepcopy_rules(DEFAULT_FOOD_RULES)
-
-    if "_household" in data or people:
+    from .food_profiles_service import read_document
+    data = read_document()
+    if "_household" in data or people is not None:
         from PushShoppingList.services.personal_profiles import Household
         household = Household(data)
+        if people is not None:
+            household.targets(people)
         result = PersonalRules(household.effective(people, list_id))
         if not list_id and not people and "current" in household.state["lists"]:
             result.current_list = PersonalRules(household.effective(list_id="current"))

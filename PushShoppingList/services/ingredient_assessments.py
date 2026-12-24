@@ -73,7 +73,40 @@ def identity(item):
     return clean(" · ".join(values))
 
 
-def candidates(items, depth=0):
+PRODUCT_FIELDS = ("upc", "gtin", "barcode", "product_id", "sku", "formulation", "formulation_version")
+
+
+def product_fields(item):
+    return {key: item[key] for key in PRODUCT_FIELDS if item.get(key) not in (None, "")}
+
+
+def decision_scope(item):
+    """Keep product identifiers and selected composition local, outside AI names."""
+    from . import food_answers, ingredient_relationships
+    if not isinstance(item, dict):
+        return ""
+    if (product_fields(item) or item.get("brand")
+            or any(item.get(k) for k in ingredient_relationships.CHILD_FIELDS)):
+        return food_answers.fingerprint([food_answers.identity(item), normalize(str(item.get("brand") or ""))])
+    return ""
+
+
+def _decision_key(name, scope):
+    # The existing decisions primary key accepts scoped keys alongside legacy
+    # generic names. A scoped decision never falls back to a generic decision.
+    if not isinstance(scope, str) or (scope and not re.fullmatch(r"[0-9a-f]{64}", scope)):
+        raise ValueError("Refresh the ingredient assessment.")
+    return f"[product:{scope}]{name}" if scope else name
+
+
+def decisions_for(item, data):
+    records = data.get("decisions", {})
+    if not records:
+        return {}
+    return records.get(_decision_key(identity(item), decision_scope(item)), {})
+
+
+def _candidate_items(items, depth=0):
     from .ingredient_relationships import child_groups
     if depth >= 24:
         return
@@ -87,8 +120,13 @@ def candidates(items, depth=0):
         if not item.get("is_choice_container"):
             name = identity(item)
             if name:
-                yield name
-        yield from candidates((child for _, _, child in child_groups(item)), depth + 1)
+                yield name, item
+        yield from _candidate_items((child for _, _, child in child_groups(item)), depth + 1)
+
+
+def candidates(items):
+    for name, _ in _candidate_items(items):
+        yield name
 
 
 def terms_for(rules):
@@ -258,12 +296,12 @@ def status(name, data, terms=()):
     return "missing", ""
 
 
-def describe(name, data, terms=()):
+def describe(name, data, terms=(), *, scope=""):
     state, message = status(name, data, terms)
     row = data.get("rows", {}).get(name, {})
-    decisions = data.get("decisions", {}).get(name, {})
+    decisions = data.get("decisions", {}).get(_decision_key(name, scope), {})
     return dict(name=name, state=state, message=message if state != "pending" else "",
-                job=message if state == "pending" else "", decisions=decisions,
+                job=message if state == "pending" else "", decisions=decisions, decision_scope=scope,
                 **{k: v for k, v in row.items() if k != "terms"})
 
 
@@ -278,7 +316,16 @@ def report(items, rules):
     if not data:
         return None
     terms = terms_for(rules) if data.get("custom") else []
-    names = list(dict.fromkeys(candidates(items)))
+    variants = {}
+    for name, item in _candidate_items(items):
+        scope = decision_scope(item)
+        if (name, scope) not in variants:
+            row = describe(name, data, terms, scope=scope)
+            if scope:
+                identifier = next((f"{k.upper()} {str(item[k])[:32]}" for k in PRODUCT_FIELDS
+                                   if k != "formulation" and item.get(k)), "")
+                row["variant"] = " · ".join(filter(None, [identifier, f"Formulation {scope[:6]}"]))
+            variants[name, scope] = row
     from .entitlement_service import has_unlimited_access
     from . import rule_analysis
     specs = rule_analysis.specifications(rules, data["custom"])
@@ -286,25 +333,26 @@ def report(items, rules):
                 custom_term_count=len(terms), term_batches=len(term_batches(terms)),
                 options=data["options"], max_daily=AUTO_LIMIT, eligible=len(specs), context=rule_analysis.CONTEXT.get(),
                 active=any(rules.values()),
-                ingredients=[describe(n, data, terms) for n in names])
+                ingredients=list(variants.values()))
 
 
-def decide(name, target, action, evidence=""):
+def decide(name, target, action, evidence="", *, scope=""):
     data = snapshot()
     if action not in ("reject", "confirm", "restore"):
         raise ValueError("Choose an assessment decision.")
     row = data.get("rows", {}).get(name, {})
-    previous = data.get("decisions", {}).get(name, {})
+    key = _decision_key(name, scope)
+    previous = data.get("decisions", {}).get(key, {})
     if target not in {edge["target"] for edge in row.get("edges", [])} | set(previous):
         raise ValueError("Refresh the ingredient assessment.")
     if action == "confirm" and not clean(evidence, 300):
         raise ValueError("Enter the source confirming that the ingredient contains this component.")
     with write() as db:
         if action == "restore":
-            db.execute("DELETE FROM decisions WHERE name=? AND target=?", (name, target))
+            db.execute("DELETE FROM decisions WHERE name=? AND target=?", (key, target))
         else:
             db.execute("INSERT OR REPLACE INTO decisions VALUES (?,?,?,?,?)",
-                       (name, target, action, clean(evidence, 300), int(time.time())))
+                       (key, target, action, clean(evidence, 300), int(time.time())))
 
 
 def evidence(item, target, *, require_coverage=True):
@@ -313,7 +361,7 @@ def evidence(item, target, *, require_coverage=True):
     name = identity(item)
     edges = []
     row = data.get("rows", {}).get(name, {})
-    decisions = data.get("decisions", {}).get(name, {})
+    decisions = decisions_for(item, data)
     for other, decision in decisions.items():
         if decision["action"] == "confirm":
             edges.append(dict(kind="contains", target=other, source="user", verified=True,

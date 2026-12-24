@@ -39,12 +39,36 @@ def using(key):
 
 
 @contextmanager
-def for_url(url):
-    from .recipe_edit_service import load_recipe_output_metadata
+def for_recipe(recipe, *, url="", scope=None, culinary=None):
+    """Use the saved source for answers and only the current draft for editable context."""
     from . import rule_analysis
+    saved = recipe if isinstance(recipe, dict) else {}
+    view = dict(saved)
+    if isinstance(culinary, dict):
+        # Don't let stale category aliases put the old cuisine back into a draft.
+        fields = (("cuisine_tags", "cuisine"), ("cooking_method",))
+        for aliases in fields:
+            field = next((key for key in aliases if key in culinary), None)
+            if field is None:
+                continue
+            for key in aliases:
+                view.pop(key, None)
+            for category in ("recipe_categories", "categories"):
+                if isinstance(view.get(category), dict):
+                    view[category] = {k: v for k, v in view[category].items() if k not in aliases}
+            view[field] = culinary[field]
+    context = rule_analysis.culinary_context(view)
+    with using(source_key(saved, url) if scope is None else scope), rule_analysis.using(context):
+        yield context
+
+
+@contextmanager
+def for_url(url, *, culinary=None, draft=""):
+    from .recipe_edit_service import load_recipe_output_metadata
     recipe = load_recipe_output_metadata(url) if isinstance(url, str) and url else None
-    with using(source_key(recipe, url) if recipe else ""), rule_analysis.using(rule_analysis.culinary_context(recipe)):
-        yield
+    scope = fingerprint(["draft", draft]) if not url and isinstance(draft, str) and draft else ""
+    with for_recipe(recipe, url=url, scope=None if recipe else scope, culinary=culinary) as context:
+        yield context
 
 
 def identity(item):
@@ -56,8 +80,12 @@ def identity(item):
             value = {"ingredient": value}
         if depth >= 24 or not isinstance(value, dict):
             raise ValueError("Check the ingredient composition.")
-        return [knowledge.identity(value), knowledge.normalize(str(value.get("preparation") or "")),
-                [composition(child, depth + 1) for selected, _, child in child_groups(value) if selected]]
+        parts = [knowledge.identity(value), knowledge.normalize(str(value.get("preparation") or "")),
+                 [composition(child, depth + 1) for selected, _, child in child_groups(value) if selected]]
+        product = knowledge.product_fields(value)
+        if product:
+            parts.append(product)
+        return parts
     return fingerprint(composition(item, 0))
 
 
@@ -108,7 +136,7 @@ def evidence(item, target):
         unresolved = "Recorded answers disagree. Recheck with the source"
         for edge in assertions:
             if edge["target"] in disputed and edge["kind"] == "contains":
-                edge.update(kind="possible", verified=False)
+                edge.update(kind="possible", verified=False, disputed=True)
     # Only exact, explicit exclusions can resolve a generic formulation question.
     # Never suppress positive evidence, cross-contact, or incomplete assessment states.
     return assertions, target in exclusions and not unresolved, unresolved

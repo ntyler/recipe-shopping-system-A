@@ -8,7 +8,7 @@ from PushShoppingList.services.food_rules_service import load_food_rules
 from PushShoppingList.services.food_rules_service import shopping_rules
 from PushShoppingList.services.dietary_preferences import preview_dietary_rules
 from PushShoppingList.services.dietary_organizer import organize_rules
-from PushShoppingList.services.food_profiles_service import save_settings, ProfileError
+from PushShoppingList.services.food_profiles_service import save_settings, ProfileError, RulesUnavailable
 from PushShoppingList.services.home_address_service import load_home_address
 from PushShoppingList.services.home_address_service import save_home_address
 from PushShoppingList.services.product_selection_service import clear_product_choices
@@ -143,11 +143,10 @@ def check_draft_ingredients():
         return jsonify(ok=False, error="Choose up to 1000 ingredients."), 400
     try:
         from PushShoppingList.services import food_answers
-        source = food_answers.for_url(data.get("url"))
-        if not data.get("url") and isinstance(data.get("draft"), str) and data["draft"]:
-            source = food_answers.using(food_answers.fingerprint(["draft", data["draft"]]))
-        with source:
+        with food_answers.for_url(data.get("url"), draft=data.get("draft"), culinary=data.get("culinary")):
             response = jsonify(ok=True, **check_components(items))
+    except RulesUnavailable:
+        raise
     except (ValueError, TypeError, RecursionError):
         return jsonify(ok=False, error="Check ingredient names and nested choices."), 400
     response.cache_control.no_store = True

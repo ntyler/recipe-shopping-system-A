@@ -3,7 +3,7 @@ import math
 import operator
 import re
 
-from PushShoppingList.services import ingredient_relationships as relationships
+from PushShoppingList.services import ingredient_assessments, ingredient_relationships as relationships
 
 CATEGORIES = ("require", "avoid", "review", "prefer")
 MASS_MG = {"g": 1000, "mg": 1, "mcg": .001, "µg": .001, "μg": .001}
@@ -60,7 +60,7 @@ def food_match(text, term):
         return hit
 
 
-def _sources(product):
+def _source_values(product):
     for key, source in SOURCES.items():
         value = product.get(key)
         if key == "ingredients" and isinstance(value, list):
@@ -77,11 +77,26 @@ def _sources(product):
                 yield source, text
 
 
+def _sources(product):
+    """Retain the product scope when splitting a shopping label into sources."""
+    scope = ingredient_assessments.product_fields(product)
+    if product.get("brand"):
+        scope["brand"] = product["brand"]
+    if any(product.get(k) for k in ("name", "product_name", "title")):
+        label = product.get("ingredients") or product.get("ingredients_text") or product.get("ingredient_statement")
+        if label:
+            scope.setdefault("formulation", label)
+    for source, value in _source_values(product):
+        if scope:
+            value = {**scope, **(value if isinstance(value, dict) else {"ingredient": value})}
+        yield source, value
+
+
 def _label(value):
     if isinstance(value, str):
         return value
-    return " ".join(str(value[k]) for k in ("ingredient", "name", "original_text", "preparation",
-                                             "purchasable_item", "notes") if value.get(k))
+    return " ".join(str(value[k]) for k in ("ingredient", "name", "original_text",
+                                             "purchasable_item") if value.get(k))
 
 
 def _number(value):
@@ -130,12 +145,30 @@ def _nutrient(product, limit):
     return None, ""
 
 
-def conflicting_terms(rules):
+def contradictions(rules):
     # Required terms are alternatives. Only flag a hard contradiction when
     # every way to satisfy the requirement is explicitly avoided.
-    avoid = {_words(t) for rule in rules.get("avoid", []) for t in rule["terms"]}
-    return [rule["label"] for rule in rules.get("require", [])
-            if rule["terms"] and all(_words(t) in avoid for t in rule["terms"])]
+    avoid = [(r, {_words(t) for t in r["terms"]}) for r in rules.get("avoid", [])]
+    excluded = set().union(*(terms for _, terms in avoid))
+    for required in rules.get("require", []):
+        terms = {_words(t) for t in required["terms"]}
+        if terms and terms <= excluded:
+            yield required, [r for r, blocked in avoid if terms & blocked]
+
+
+def conflicting_terms(rules):
+    return [rule["label"] for rule, _ in contradictions(rules)]
+
+
+def configuration_conflicts(rules, household=None):
+    def describe(rule):
+        if not household or not rule.get("sources"):
+            return rule["label"]
+        return ", ".join(f'{s["label"]} ({household.names(s["people"])}, owner {household.names([s["owner"]])})'
+                         for s in rule["sources"])
+
+    return [f'Required · {describe(required)} / Avoid · {", ".join(map(describe, avoided))}'
+            for required, avoided in contradictions(rules)]
 
 
 def evaluate_product(product, rules):
@@ -178,7 +211,7 @@ def evaluate_product(product, rules):
                     for name, value in sources:
                         if category in ("avoid", "review"):
                             hit = relationships.assess(value, candidate, term_matches, coverage=name.startswith("Ingredient"))
-                            if hit and (not evidence or relationships.RANK[hit.state] > relationships.RANK[evidence.state]):
+                            if hit and relationships.strongest((evidence, hit)) is hit:
                                 evidence, evidence_source = hit, name
                             if hit and not hit.possible:
                                 term, source = hit.term, name
@@ -189,11 +222,12 @@ def evaluate_product(product, rules):
                     if term:
                         break
                     unknown |= not has_ingredients
-            if category in ("avoid", "review") and not term and len(rule["terms"]) == 1:
+            if category in ("avoid", "review") and len(rule["terms"]) == 1:
                 target = _words(rule["terms"][0])
                 if target + " free" in verified:
-                    evidence = relationships.Evidence(target, "verified_compatible",
+                    exception = relationships.Evidence(target, "verified_compatible",
                                                        ("Verified free from " + target.title(),), "Product attributes")
+                    evidence = relationships.reconcile_exception(evidence, exception)
                     unknown = False
             if term:
                 outcome = matches[category]
@@ -217,9 +251,14 @@ def evaluate_product(product, rules):
                      "term": term, "source": source}
             if evidence:
                 check.update(state=evidence.state, chain=evidence.chain, provenance=evidence.provenance)
+                if evidence.state == "confirmed_conflict":
+                    check["presence"] = "confirmed"
+                    if category == "review":
+                        check["state"] = "review"
                 if evidence.state == "unknown" and evidence.provenance == "Ingredient assessment":
                     check["generic"] = True
-            if ingredients and category in ("avoid", "review") and outcome != "blocked":
+            if (ingredients and category in ("avoid", "review") and outcome != "blocked"
+                    and not (evidence and evidence.warning)):
                 rule_analysis.reconcile(check, rule, ingredients)
                 if check["outcome"] != outcome:
                     if outcome == "unknown":

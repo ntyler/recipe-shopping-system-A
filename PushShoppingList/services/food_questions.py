@@ -197,7 +197,7 @@ def describe(body, recipe, scope, who, items):
         if body.get("whole") and row["status"] == "clear" and not history:
             continue
         name = knowledge.identity(item)
-        details = knowledge.describe(name, db)
+        details = knowledge.describe(name, db, scope=knowledge.decision_scope(item))
         food = dict(key=key, name=row["name"], state=row["state"], alternative=alt,
                     labels=list(dict.fromkeys(i["label"] for i in row["issues"])), history=history)
         rows.append(food)
@@ -280,8 +280,7 @@ def handle(body, uploads=None):
         return jobs.progress(answers.text(body.get("job"), 64, True))
     recipe, scope, who = context(body)
     items = components(body.get("items"), body.get("include_alternatives") is True)
-    from . import rule_analysis
-    with answers.using(scope), rule_analysis.using(rule_analysis.culinary_context(recipe)):
+    with answers.for_recipe(recipe, scope=scope, culinary=body.get("culinary")):
         report = describe(body, recipe, scope, who, items)
         if action == "inspect":
             return report

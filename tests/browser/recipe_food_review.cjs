@@ -127,7 +127,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             console.log(JSON.stringify({errors,warnings,base}));
             return;
         }
-        if (scenario === 'matrix' || scenario === 'composition-retry') {
+        if (['matrix', 'composition-retry', 'review-integrity'].includes(scenario)) {
             page.setDefaultTimeout(16000);
             const warnings = [], requests = [];
             page.on('console', msg => {
@@ -188,6 +188,23 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await tool('Food Rules Analysis Report');
             const report = bar.locator('.rule-matrix');
             await report.locator('details').first().waitFor();
+            if (scenario === 'review-integrity') {
+                await report.locator('details > summary').first().click();
+                await report.getByText('Present · Review required', {exact:true}).waitFor();
+                assert.match(await report.innerText(), /Conflicting food rules/);
+                assert.match(await report.innerText(), /0 ingredient conflicts · 1 review match/);
+                assert.match(await report.innerText(), /My Profile/);
+                assert.doesNotMatch(await report.innerText(), /Confirmed conflict/i);
+                for (const width of [1440, 390]) {
+                    await page.setViewportSize({width, height:844});
+                    await report.evaluate(el => el.scrollTop = el.scrollHeight);
+                    assert(await report.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+                    await shot('integrity-' + width);
+                }
+                assert.deepEqual(requests, []);
+                console.log(JSON.stringify({errors, warnings, base}));
+                return;
+            }
             assert.match(await report.innerText(),/Incomplete AI coverage/);
             await button(report,'Close').click();
             await page.waitForTimeout(900);

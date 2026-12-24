@@ -54,6 +54,10 @@ class Household:
             roster = sorted((pid, self.people[pid]["name"]) for pid in self.active)
             self.revision = uuid5(NAMESPACE_URL, self.revision + repr(roster)).hex
         chosen = self.state["selection"]
+        # A known archived member follows the existing archive workflow.
+        # A missing roster entry cannot establish whose restrictions to apply.
+        if chosen != [EVERYONE] and any(pid not in self.people for pid in chosen):
+            raise profiles.RulesUnavailable()
         self.selection = chosen if chosen == [EVERYONE] else [p for p in chosen if p in self.active] or [OWNER]
         self.state["selection"] = self.selection
         self.single = (self.selection[0] if len(self.selection) == 1
@@ -159,7 +163,8 @@ class Household:
         revision = uuid4().hex
         for doc in self.docs.values():
             doc["_dietary"]["revision"] = revision
-        atomic_write_json(path, {**self.original, **self.docs[OWNER], "_household": self.state})
+        with profiles.saving_rules():
+            atomic_write_json(path, {**self.original, **self.docs[OWNER], "_household": self.state})
         self.revision = revision
 
     def snapshot(self):

@@ -53378,7 +53378,8 @@ function handleRecipeIngredientThumbnailError(image) {
 }
 
 function recipeIngredientComposition(item) {
-    const fields = ['sub_ingredients','subingredients','components','ingredients','ingredient_groups','composition_status'];
+    const fields = ['sub_ingredients','subingredients','components','ingredients','ingredient_groups','composition_status',
+        'brand','upc','gtin','barcode','product_id','sku','formulation','formulation_version'];
     return Object.fromEntries(fields.filter(key => item[key] != null).map(key => [key,item[key]]));
 }
 
@@ -60457,6 +60458,10 @@ async function checkEditorFoodReview() {
     const assessments = document.getElementById('recipeEditorAssessments');
     const url = recipeEditorCurrentUrl();
     const draft = url ? '' : window.foodQuestions.draftId(assessments);
+    const culinary = {
+        cuisine_tags:document.getElementById('recipeEditCuisineTags') ? recipeEditCuisineTagValues() : undefined,
+        cooking_method:document.getElementById('recipeEditCategoryCookingMethod')?.value
+    };
     const expanded = assessments?.querySelector('details')?.open;
     assessments?.replaceChildren();
     const rows = recipeEditIngredientRows();
@@ -60479,18 +60484,23 @@ async function checkEditorFoodReview() {
     if (!items.length) return;
     try {
         const response = await fetch('/api/food_rules/ingredients', {method:'POST',signal:controller.signal,
-            headers:{'Content-Type':'application/json'},body:JSON.stringify({items,url,draft})});
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({items,url,draft,culinary})});
         const data = await response.json();
         if (controller.signal.aborted || document.body.classList.contains('recipe-preview-active')) return;
         if (!response.ok || !data.ok || data.rows?.length !== items.length) throw Error('Could not review ingredients.');
         if (assessments) window.ingredientAssessments.mount(assessments, data.assessment,
             {signal:controller.signal, expanded});
+        if (assessments && data.configuration_conflicts?.length) {
+            const warning = document.createElement('div');
+            warning.textContent = 'Conflicting food rules · ' + data.configuration_conflicts.join(' · ');
+            assessments.prepend(warning);
+        }
         const selected = rows.map(() => []);
         const panel = document.getElementById('recipeEditIngredientViewChoices');
         panel?.querySelectorAll('[data-choice-finding],.fq-trigger').forEach(el => el.remove());
         const sources = items.map((item,i) => ({item,alternative:!locations[i].selected}));
         const ask = (list, label, whole=false) => window.foodQuestions.button(() => ({
-            url,draft,items:list,whole,include_alternatives:!whole
+            url,draft,culinary,items:list,whole,include_alternatives:!whole
         }), label);
         if (assessments && data.assessment && data.rows.some(r => r.status !== 'clear' || r.has_answers))
             assessments.append(ask(sources,'Generate questions for this recipe',true));
@@ -60523,6 +60533,10 @@ window.addEventListener('storage', event => {
     if (event.key === 'pantry-food-rules-version') window.dispatchEvent(new Event('pantry-food-rules'));
 });
 window.addEventListener('pantry-food-rules', scheduleEditorFoodReview);
+document.addEventListener('change', event => {
+    if (['recipeEditCuisineTags','recipeEditCategoryCuisine','recipeEditCategoryCookingMethod'].includes(event.target.id))
+        scheduleEditorFoodReview();
+});
 if (window.BroadcastChannel) {
     const channel = new BroadcastChannel('pantry-food-rules');
     channel.onmessage = scheduleEditorFoodReview;

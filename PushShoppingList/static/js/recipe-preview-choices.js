@@ -244,7 +244,7 @@ function seedChoices(row, {item, choice, extra}) {
     writeRecipeChoiceGroups(row, groups, groups[index]?.id ?? null);
 }
 
-function watchChoices(form, row, url) {
+function watchChoices(form, row, url, culinary) {
     const box = form.closest('dialog');
     const message = form.querySelector('[data-bundle-check]');
     let timer, pending;
@@ -262,7 +262,7 @@ function watchChoices(form, row, url) {
         try {
             const response = await fetch('/api/recipe_preview/food-review', {method:'POST',
                 headers:{'Content-Type':'application/json'}, signal:request.signal,
-                body:JSON.stringify({url, components})});
+                body:JSON.stringify({url, components, culinary})});
             const data = await response.json();
             if (request.signal.aborted) return;
             if (!response.ok || !data.ok) throw Error();
@@ -290,7 +290,7 @@ function watchChoices(form, row, url) {
 
 // Stage both new and existing groups in detached canonical rows. Only Done
 // copies the finished bundles to the Quick Edit draft.
-export function choiceDialog(item, newChoice, apply, split, url) {
+export function choiceDialog(item, newChoice, apply, split, url, culinary) {
     const draftHost = document.createDocumentFragment();
     const row = item ? addRecipeIngredientRow(item, {draftHost}) : addRecipeChoiceGroup({draftHost});
     if (split) seedChoices(row, split);
@@ -344,7 +344,7 @@ export function choiceDialog(item, newChoice, apply, split, url) {
                 updateName();
                 field.focus();
             };
-            bindBundles(form.querySelector('.recipe-choices-view'), row, split ? watchChoices(form, row, url) : null, updateName);
+            bindBundles(form.querySelector('.recipe-choices-view'), row, split ? watchChoices(form, row, url, culinary) : null, updateName);
             if (split) form.querySelector('button[type=submit]').textContent = 'Apply choices';
             form.addEventListener('focusin', event => {
                 if (box.querySelector('#recipeIngredientMasterMenu') && !event.target.recipeIngredientDraft) closeRecipeEditRowMenus();

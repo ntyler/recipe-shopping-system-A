@@ -370,6 +370,14 @@ def create_app(config=None):
 
     from PushShoppingList.services import entitlement_service as entitlements
 
+    from PushShoppingList.services.food_profiles_service import RulesUnavailable
+
+    @app.errorhandler(RulesUnavailable)
+    def food_rules_unavailable(exc):
+        if request.path.startswith("/api/"):
+            return jsonify(ok=False, error=str(exc), code="food_rules_unavailable"), exc.status
+        return str(exc), exc.status, {"Content-Type": "text/plain; charset=utf-8"}
+
     @app.errorhandler(entitlements.PlanError)
     def plan_error(exc):
         return jsonify(ok=False, success=False, error=str(exc), message=str(exc),

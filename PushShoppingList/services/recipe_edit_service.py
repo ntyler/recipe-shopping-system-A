@@ -51,7 +51,7 @@ from PushShoppingList.services.cookbook_service import recipe_cookbook_assignmen
 from PushShoppingList.services.ingredient_text_review_service import annotate_ingredients_for_food_review
 from PushShoppingList.services.recipe_choice_detection import choice_review
 from PushShoppingList.services.ingredient_option_service import migrate_ingredient_requirement
-from PushShoppingList.services.ingredient_relationships import COMPOSITION_FIELDS
+from PushShoppingList.services.ingredient_relationships import EVIDENCE_FIELDS
 from PushShoppingList.services.ingredient_option_service import ingredient_requirements
 from PushShoppingList.services.ingredient_option_service import migrate_recipe_ingredient_options
 from PushShoppingList.services.ingredient_option_service import original_option_id
@@ -12150,6 +12150,7 @@ def normalize_edit_ingredients(ingredients, recipe_url=None):
             "confidence": item.get("confidence") or "",
             "match_status": item.get("match_status") or "",
             **recipe_ingredient_match_metadata(item),
+            **{key: deepcopy(item[key]) for key in EVIDENCE_FIELDS if key in item},
             "inferred": truthy(item.get("inferred")),
             "warning": item.get("warning") or "",
             "food_review": normalize_food_review_payload(item.get("food_review")),
@@ -12450,7 +12451,7 @@ def normalize_ingredient_substitutions(value, existing_value=None, parent_item=N
             merged_option = {**existing, **option}
             if (option.get("ingredient") and instruction_match_text_key(option["ingredient"])
                     != instruction_match_text_key(existing.get("ingredient"))):
-                for field in COMPOSITION_FIELDS:
+                for field in EVIDENCE_FIELDS:
                     if field not in option:
                         merged_option.pop(field, None)
             if "quantity" in option and not str(option.get("quantity") or "").strip():
@@ -12903,7 +12904,7 @@ def sanitize_ingredients(value, existing_value=None):
             "ingredient_image_generated_at": ingredient_image_generated_at,
             "ingredient_image_prompt": ingredient_image_prompt,
         }
-        for field in COMPOSITION_FIELDS:
+        for field in EVIDENCE_FIELDS:
             if field in item:
                 row[field] = deepcopy(item[field])
             elif name == existing.get("ingredient") and field in existing:

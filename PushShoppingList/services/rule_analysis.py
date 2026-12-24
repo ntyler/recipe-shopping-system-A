@@ -121,7 +121,7 @@ def reconcile(check, rule, values):
     """An inference can only add a review. It cannot certify, block or remove a finding."""
     from . import food_answers
     data = knowledge.snapshot()
-    if not data.get("pairs") or check.get("state") in ("verified_compatible", "confirmed_conflict"):
+    if not data.get("pairs") or check.get("state") in ("verified_compatible", "confirmed_conflict", "review"):
         return
     category = check["category"]
     rid = key(category, rule)
@@ -131,7 +131,8 @@ def reconcile(check, rule, values):
         row = data["pairs"].get((name, CONTEXT.get(), rid))
         if not current(row, data) or category not in ("avoid", "review"):
             continue
-        if any(knowledge.normalize(t) in data["decisions"].get(name, {}) for t in rule["terms"]):
+        decisions = knowledge.decisions_for(item, data)
+        if any(knowledge.normalize(t) in decisions for t in rule["terms"]):
             continue
         if isinstance(item, dict) and any(food_answers.evidence(item, knowledge.normalize(t))[1]
                                           for t in rule["terms"]):
@@ -148,7 +149,7 @@ def reconcile(check, rule, values):
 
 def matrix(items, rules, household, evaluations):
     """Local comparison and AI coverage are independent, including for unflagged items."""
-    from .product_food_checks import evaluate_product, CATEGORIES
+    from .product_food_checks import evaluate_product, CATEGORIES, configuration_conflicts
     from .ingredient_relationships import child_groups
     data = knowledge.snapshot()
     if not data:
@@ -173,11 +174,12 @@ def matrix(items, rules, household, evaluations):
             if not depth:
                 evaluations[id(item)] = result
             cells = []
+            decisions = knowledge.decisions_for(item, data)
             for (rid, rule), check in zip(ordered, result["checks"]):
                 info = pair_info(name, CONTEXT.get(), rid, data, rid in specs)
                 coverage = info["coverage"]
                 counts[coverage] = counts.get(coverage, 0) + 1
-                if any(knowledge.normalize(t) in data["decisions"].get(name, {}) for t in rule["terms"]):
+                if any(knowledge.normalize(t) in decisions for t in rule["terms"]):
                     info = dict(coverage=coverage, decision="User decision takes precedence")
                 cells.append(dict(check, profiles=household.names(rule["people"]), ai=info))
             rows.append(dict(ingredient=display, alternative=alternative, path=path, checks=cells))
@@ -190,4 +192,5 @@ def matrix(items, rules, household, evaluations):
                 visit(item, option["id"] != group.get("selected_option_id", group["options"][0]["id"]),
                       option.get("label", "") if len(group["options"]) > 1 else "")
     return dict(rows=rows, counts=counts, checked=now, rules=len(ordered),
+                configuration_conflicts=configuration_conflicts(rules, household),
                 total=sum(counts.values()), context=CONTEXT.get())
