@@ -372,8 +372,9 @@ def publication_session():
     return jsonify(csrf=management.csrf_token(), viewer_user_id=user["user_id"]), 200, {"Cache-Control": "private, no-store"}
 
 
+@pdf_bp.post("/pdfs/publication/link", defaults={"lookup": True})
 @pdf_bp.post("/pdfs/publication")
-def publish_pdf():
+def publish_pdf(lookup=False):
     from PushShoppingList.routes.account_routes import same_origin
 
     user = require_pdf_account(wants_json=True)
@@ -381,11 +382,21 @@ def publish_pdf():
         return user
     if not same_origin() or not management.valid_token(request.headers.get("X-CSRF-Token")):
         return jsonify(error="Refresh your recipe to continue."), 403
+    if request.headers.get("X-Viewer-User-Id", user["user_id"]) != user["user_id"]:
+        return jsonify(error="Account changed. Reload the recipe."), 403
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict) or set(payload) - {"url", "id", "approval", "plan", "preference", "action"} or not all(
             isinstance(value, str) for value in payload.values()):
         return jsonify(error="Use a saved recipe or a library document."), 400
-    if "action" in payload and (payload["action"] != "review" or set(payload) != {"action", "id"}):
+    if lookup:
+        # POST keeps recipe URLs out of request logs. A miss never starts a job.
+        if not payload.get("url") or set(payload) - {"url", "id"} or ("id" in payload and not payload["id"]):
+            return jsonify(error="Select a saved recipe."), 400
+        cached = publication.verified_result(user, payload["url"], key=payload.get("id", ""))
+        return jsonify(ok=True, reused=bool(cached), public_url=cached["public_url"] if cached else ""), 200, {
+            "Cache-Control": "private, no-store"
+        }
+    if "action" in payload and (payload["action"] not in ("review", "verify") or set(payload) != {"action", "id"}):
         return jsonify(error="Select one document to review."), 400
     if "plan" in payload and (not is_admin_user(user) or payload["plan"] not in ("missing", "outdated")):
         return jsonify(error="This library operation is unavailable."), 403
@@ -404,10 +415,10 @@ def publish_pdf():
             return jsonify(ok=True)
         result = publication.execute(user, url=payload.get("url", ""), key=payload.get("id", ""),
                                      approval=payload.get("approval", ""), interactive=True,
-                                     review=payload.get("action") == "review")
+                                     review=payload.get("action") == "review", verify=payload.get("action") == "verify")
         if "confirmation" in result:
             return jsonify(result)
-        return jsonify(ok=True, cached=result["cached"], public_url=result["public_url"])
+        return jsonify(ok=True, cached=result["cached"], reused=result.get("reused", False), public_url=result["public_url"])
     except (trash.Conflict, repairs.RepairStopped) as exc:
         return jsonify(error=str(exc)), 409
     except TimeoutError:

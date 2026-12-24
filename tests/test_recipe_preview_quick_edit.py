@@ -3528,8 +3528,8 @@ const assert = require('node:assert/strict');
             if (origin !== base) return route.abort();
             if (pathname === '/api/device-status') return route.fulfill({json:{ok:true}});
             if (pathname === '/api/account/recipe-pdf-preferences' && request.method() === 'PATCH') return route.continue();
-            // Preview and the full editor's draft ingredient review are read-only POSTs.
-            if (request.method() !== 'GET' && !['/api/recipe_preview','/api/food_rules/ingredients'].includes(pathname)) {
+            // Preview, the saved PDF lookup and the draft ingredient review are read-only POSTs.
+            if (request.method() !== 'GET' && !['/api/recipe_preview','/api/food_rules/ingredients','/pdfs/publication/link'].includes(pathname)) {
                 if (pathname === '/api/recipe') saves++;
                 else {
                     errors.push('Unexpected write: ' + pathname);

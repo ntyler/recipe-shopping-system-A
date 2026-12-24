@@ -5751,6 +5751,17 @@ def recipe_pdf_revision(data):
     return hashlib.sha256(json.dumps(fields, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def generated_pdf_content_revision(data):
+    """Ignore editor bookkeeping and fields removed by render_saved_recipe_pdf.
+
+    Keep the full revision for write locks, review approvals and legacy journals.
+    Unknown fields still invalidate a published document.
+    """
+    excluded = {"_editor_version", "updated_at", "created_at", "cover_image_prompt",
+                "recipe_notes", "recipe_note_sections", "source_notes", "rating", "favorite"}
+    return recipe_pdf_revision({k: v for k, v in data.items() if k not in excluded})
+
+
 def list_recipe_pdf_storage_metadata(*, include_local=False):
     rows = []
     names = load_recipe_url_meta() if include_local else {}
@@ -5786,6 +5797,8 @@ def list_recipe_pdf_storage_metadata(*, include_local=False):
                 "source_url": source_url,
                 "pdf_kind": pdf_kind,
                 "pdf_filename": filename,
+                **({"content_revision": generated_pdf_content_revision(recipe_data)}
+                   if include_local and pdf_kind == PDF_KIND_GENERATED_RECIPE else {}),
                 **({"revision": revision, "recipe_id": recipe_id,
                     "private": pdf_kind == PDF_KIND_GENERATED_RECIPE and bool(recipe_data.get("generated_pdf_private")),
                     "local_expected": recipe_data.get(

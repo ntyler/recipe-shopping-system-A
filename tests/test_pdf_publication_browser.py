@@ -1,10 +1,12 @@
 """Browser-to-disk regression for an existing, damaged, permanently shared recipe PDF."""
 
+import json
 import os
 from pathlib import Path
 
 from flask import Response, session
 
+from PushShoppingList.services import pdf_publication_service as publication
 import test_pdf_health as checks
 from test_ingredient_image_lightbox import run_browser
 from test_pdf_health import BAD, LIBRARY, edit, extract, health, isolate, library, r2, rules_app
@@ -101,3 +103,58 @@ def test_preview_replaces_error_in_existing_library_tab(library, rules_app, monk
     assert after[target]["health"]["status"] == "healthy"
     for key in ((URL, health.SOURCE), (OTHER, health.GENERATED)):
         assert after[key] == before[key]
+
+
+def test_corn_spoon_bread_saved_pdf_reuse(library, rules_app, monkeypatch, tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "corn_spoon_bread_requirements.json"
+    recipe = json.loads(fixture.read_text(encoding="utf-8"))
+    url = recipe["source_url"]
+    monkeypatch.setattr(checks, "URL", url)
+    monkeypatch.setattr(r2, "has_required_r2_config", lambda: True)
+    monkeypatch.setattr(extract, "RAW_FOLDER", tmp_path)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        path = Path(edit.recipe_pdf_path(url, health.GENERATED))
+        seed_recipe(url, recipe_title=recipe["recipe_title"], ingredients=recipe["ingredients"][:4],
+                    instructions=[{"instruction": "Mix the ingredients."}, {"instruction": "Bake until golden."}],
+                    equipment=[{"equipment": "mixing bowl"}], generated_pdf_path=str(path),
+                    description="Corn spoon bread with a tender center.", servings="12 servings",
+                    prep_time="5 min", cook_time="40 min", total_time="45 min", level="Easy")
+
+    def document(amount):
+        return one_page_text_pdf(f"Corn Spoon Bread. Ingredients: {amount} cup yellow cornmeal, "
+                                 "all-purpose flour, sugar, baking powder. Mix the ingredients. Bake until golden.")
+
+    path.write_bytes(document("3/4"))
+    cloud = checks.mock_cloud(rules_app, path, monkeypatch, path.read_bytes())
+    renders = []
+
+    def render(pdf, saved, dest):
+        amount = saved["ingredients"][0]["quantity"]
+        renders.append(amount)
+        dest.write_bytes(document(amount))
+
+    monkeypatch.setattr(publication.repairs, "render", render)
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        initial = publication.execute(checks.USER, url=url)
+        assert initial["cached"]
+    renders.clear()
+    opened = []
+
+    @rules_app.get("/test-corn-pdf")
+    def serve_copy():
+        opened.append((path.stat().st_mtime_ns, cloud["data"]))
+        return Response(cloud["data"], mimetype="application/pdf")
+
+    cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "pdf_reuse.cjs"
+    result = run_browser(rules_app, script.read_text(encoding="utf-8"), {
+        "cookie": {"name": cookie.key, "value": cookie.value}, "recipe": url, "publicUrl": initial["public_url"],
+    })
+    assert result["errors"] == []
+    assert renders == ["1/2"] and cloud["uploads"] == 1
+    # Five regular opens, one with a draft and one from Source Details.
+    assert len(opened) == 9 and len(set(opened[:7])) == len(set(opened[7:])) == 1
+    assert opened[0][1] == document("3/4") and opened[-1][1] == document("1/2")
+    assert opened[0][0] != opened[-1][0]

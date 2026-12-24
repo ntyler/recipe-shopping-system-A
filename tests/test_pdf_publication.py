@@ -43,6 +43,155 @@ def test_publish_repair_reopen(damaged, library, rules_app, monkeypatch):
         assert not publication.verified_preview_link(checks.USER, URL)
 
 
+def test_five_opens_are_read_only_even_after_a_non_printed_edit(damaged, library, rules_app, monkeypatch):
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    link = post(library, url=URL).json["public_url"]
+    row = row_for(library)
+    headers = {"X-CSRF-Token": library.get(LIBRARY).json["csrf"], "X-Viewer-User-Id": "user-a"}
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(URL)
+        edit.save_recipe_output(URL, {**saved, "recipe_notes": ["For me only"], "favorite": True,
+                                     "_editor_version": "new", "updated_at": "later"})
+        files = [damaged, edit.recipe_output_json_path(URL, output_folder=edit.OUTPUT_FOLDER),
+                 health.cache_path(checks.USER), publication.trash.root(checks.USER) / "publication" / (row["id"] + ".json")]
+
+    def snapshot():
+        return [(path.stat().st_mtime_ns, path.read_bytes()) for path in files]
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Reading the saved PDF should not publish, scan, write, render or reverify")
+
+    before = snapshot()
+    for module, names in [
+        (publication, ["publish", "atomic_write_json"]), (publication.library, ["documents"]),
+        (health, ["check", "cloud_check", "inspect_file", "remember"]),
+        (publication.repairs, ["render", "verify_public"]), (edit, ["save_recipe_output", "recipe_output_index"]),
+        (r2, ["head_pdf_object", "read_pdf_object_bytes", "upload_pdf"]),
+    ]:
+        for name in names:
+            monkeypatch.setattr(module, name, unexpected)
+    for i in range(5):
+        body = {"url": URL, "id": row["id"]} if i % 2 else {"url": URL}
+        response = library.post(ENDPOINT + "/link", json=body, headers=headers)
+        assert response.cache_control.no_store
+        assert response.json == {"ok": True, "reused": True, "public_url": link}
+    # A second tab may already have completed a publication after a lookup miss.
+    assert library.post(ENDPOINT, json={"url": URL}, headers=headers).json["reused"]
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert publication.background(URL)["reused"]
+        assert publication.existing_link(checks.USER, URL)["public_url"] == link
+    assert before == snapshot() and cloud["uploads"] == 1
+
+
+def test_lookup_requires_current_account_and_document(damaged, library, rules_app, monkeypatch):
+    mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    link = post(library, url=URL).json["public_url"]
+    headers = {"X-CSRF-Token": library.get(LIBRARY).json["csrf"], "X-Viewer-User-Id": "user-a"}
+    endpoint = ENDPOINT + "/link"
+    assert library.post(endpoint, json={"url": URL}).status_code == 403
+    assert library.post(endpoint, json={"url": URL}, headers={**headers, "X-Viewer-User-Id": "user-b"}).status_code == 403
+    assert library.post(endpoint, json={"url": URL, "action": "verify"}, headers=headers).status_code == 400
+    assert rules_app.test_client().post(endpoint, json={"url": URL}, headers={**headers, "Accept": "application/json"}).status_code == 401
+
+    def lookup(**kwargs):
+        response = library.post(endpoint, json={"url": URL, **kwargs}, headers=headers)
+        assert response.status_code == 200
+        return response.json["public_url"]
+
+    assert lookup() == link and not lookup(id="another-document")
+    key = row_for(library)["id"]
+    for field in ("trash", "pending_cloud_trash"):
+        with monkeypatch.context() as scoped:
+            scoped.setattr(publication.trash, "load", lambda user: {"trash": {}, field: {key: {}}})
+            assert not lookup()
+    for status in ("missing", "invalid", "denied", "corrupted"):
+        with monkeypatch.context() as scoped:
+            history = health.history(checks.USER)
+            history["documents"][key]["checks"]["public"]["status"] = status
+            scoped.setattr(health, "history", lambda user: history)
+            assert not lookup()
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(URL)
+    for changes in ({"generated_pdf_private": True}, {"generated_pdf_detached": True},
+                    {"generated_cloudflare_pdf_url": "https://another.example.com/not-mine.pdf"},
+                    {"ingredients": ["chopped fresh lemons"]}):
+        with rules_app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            edit.save_recipe_output(URL, {**saved, **changes})
+        assert not lookup()
+
+
+def test_layout_update_renders_once_then_reuses(damaged, library, rules_app, monkeypatch):
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    link = post(library, url=URL).json["public_url"]
+    monkeypatch.setattr(publication, "LAYOUT", publication.LAYOUT + 1)
+    renders = []
+
+    def render(pdf, saved, destination):
+        renders.append(pdf["recipe_url"])
+        destination.write_bytes(GOOD)
+
+    monkeypatch.setattr(publication.repairs, "render", render)
+    assert row_for(library)["cloud_state"] == "outdated"
+    assert post(library, url=URL).json["public_url"] == link
+    assert post(library, url=URL).json["reused"]
+    assert renders == [URL] and cloud["uploads"] == 1
+
+
+def test_health_check_invalidates_disappeared_link_and_recovers_without_rendering(damaged, library, rules_app, monkeypatch):
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, None)
+    link = post(library, url=URL).json["public_url"]
+    row = row_for(library)
+    stamp = damaged.stat().st_mtime_ns
+    monkeypatch.setattr(publication.repairs, "render", lambda *args: pytest.fail("Local PDF is still current"))
+    cloud["data"] = None
+    with monkeypatch.context() as offline:
+        public_stub(offline, 404, lambda: b"")
+        assert checks.scan(library, row)["checks"]["public"]["status"] == "missing"
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert not publication.verified_preview_link(checks.USER, URL)
+    assert post(library, url=URL).json["public_url"] == link
+    assert post(library, url=URL).json["reused"]
+    assert cloud["uploads"] == 2 and damaged.stat().st_mtime_ns == stamp
+    # The explicit library verification action must still check the remote copy.
+    assert not post(library, id=row["id"], action="verify").json["reused"]
+    assert cloud["uploads"] == 2
+
+
+def test_two_tabs_cannot_publish_twice(damaged, library, rules_app, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    entered, release = Event(), Event()
+    original = publication.publish
+
+    def pause(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(publication, "publish", pause)
+    headers = {"X-CSRF-Token": library.get(LIBRARY).json["csrf"]}
+    other = rules_app.test_client()
+    cookie = library.get_cookie(rules_app.config["SESSION_COOKIE_NAME"])
+    other.set_cookie(cookie.key, cookie.value)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        first = executor.submit(other.post, ENDPOINT, json={"url": URL}, headers=headers)
+        try:
+            assert entered.wait(10)
+            assert library.post(ENDPOINT, json={"url": URL}, headers=headers).status_code == 409
+        finally:
+            release.set()
+        assert first.result().status_code == 200
+    assert library.post(ENDPOINT, json={"url": URL}, headers=headers).json["reused"]
+    assert cloud["uploads"] == 1
+
+
 MENU_URL = "https://menu.example.com/Menu.html?menu_item=menu-item-1-Papa_Potato_a_la_huancaina"
 MENU_STUB = {"source_url": MENU_URL, "recipe_title": "Papas a la Huancaína",
              "menu_item_name": "Papas a la Huancaína", "recipe_status": "stub",

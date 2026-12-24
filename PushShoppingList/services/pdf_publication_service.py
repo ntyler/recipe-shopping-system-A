@@ -39,6 +39,13 @@ def record(user, pdf):
     return {"status": "failed"}
 
 
+def current_revision(entry, info):
+    if entry.get("layout") != LAYOUT or not entry.get("revision"):
+        return False
+    return (entry["revision"] == info.get("revision") or
+            bool(entry.get("content_revision") and entry["content_revision"] == info.get("content_revision")))
+
+
 def cloud_state(user, pdf, result):
     """Read-only projection. Opening the library never probes or writes R2."""
     if pdf["info"].get("private"):
@@ -55,7 +62,7 @@ def cloud_state(user, pdf, result):
         return "missing"
     if any(c.get("status") in ("invalid", "corrupted", "broken", "denied") for c in (cloud, public)):
         return "failed"
-    if entry.get("revision") and (entry["revision"] != pdf["info"].get("revision") or entry.get("layout") != LAYOUT):
+    if entry.get("revision") and not current_revision(entry, pdf["info"]):
         return "outdated"
     if cloud.get("status") == public.get("status") == "healthy" and cloud.get("sha256"):
         if any(c and c.get("sha256") != cloud["sha256"] for c in (public, checks.get("local"))):
@@ -80,45 +87,60 @@ def preference(user, key, private):
         atomic_write_json(journal(user, pdf), {"status": "local"})
 
 
-def verified_preview_link(user, url):
-    """Show only the last verified generated link for this exact saved recipe.
+def verified_result(user, url, *, key=""):
+    """Resolve one generated document using only local, previously verified evidence.
 
     Reading a recipe must never enumerate the library, publish a file or contact R2.
     """
     if not url or not user.get("user_id") or storage.active_user_id() != user["user_id"]:
-        return ""
+        return None
     try:
+        path = edit.recipe_pdf_path(url, GENERATED)
         pdf = {"recipe_url": url, "storage": "workspace", "info": {"pdf_kind": GENERATED},
-               "pdf_filename": edit.recipe_pdf_path(url, GENERATED).name}
+               "pdf_filename": path.name}
+        identity = health.identity(user, pdf)
+        if (key and key != identity) or path.is_symlink() or path.parent.is_symlink():
+            return None
         entry = record(user, pdf)
         if entry.get("status") != "synced" or entry.get("layout") != LAYOUT:
-            return ""
-        key = health.identity(user, pdf)
+            return None
         state = trash.load(user)
-        if key in state["trash"] or key in state.get("pending_cloud_trash", {}):
-            return ""
+        if identity in state["trash"] or identity in state.get("pending_cloud_trash", {}):
+            return None
         saved = health.recipe(pdf)
-        if (not saved or saved.get("generated_pdf_detached") or saved.get("generated_pdf_private")
-                or edit.recipe_pdf_revision(saved) != entry.get("revision")):
-            return ""
+        if not saved or saved.get("generated_pdf_detached") or saved.get("generated_pdf_private"):
+            return None
+        info = pdf["info"]
+        info["revision"] = edit.recipe_pdf_revision(saved)
+        if entry.get("revision") != info["revision"]:
+            info["content_revision"] = edit.generated_pdf_content_revision(saved)
+        if not current_revision(entry, info):
+            return None
         meta = edit.normalize_recipe_pdf_storage_metadata(saved, GENERATED)
         pdf.update(r2_object_key=meta["object_key"], r2_public_url=meta["public_url"])
         pdf["info"].update(meta)
         digest = entry.get("sha256")
-        checks = health.history(user)["documents"].get(key, {}).get("checks", {})
+        checks = health.history(user)["documents"].get(identity, {}).get("checks", {})
         if (not digest or meta.get("sha256") != digest or repairs.generated_reference_conflict(saved, pdf)
                 or any(checks.get(name, {}).get("sha256") != digest or checks[name].get("status") != "healthy"
                        for name in ("cloud", "public"))):
-            return ""
-        if meta["public_url"] == health.public_destination(repairs.canonical_key(pdf)):
-            return meta["public_url"]
+            return None
+        if meta["public_url"] and meta["public_url"] == health.public_destination(repairs.canonical_key(pdf)):
+            return edit.recipe_pdf_cloudflare_result(url, meta, True, pdf_path=path, pdf_kind=GENERATED)
     except (Conflict, OSError, ValueError, KeyError, TypeError):
         pass  # An unavailable PDF must not prevent viewing the recipe.
-    return ""
+    return None
+
+
+def verified_preview_link(user, url):
+    return (verified_result(user, url) or {}).get("public_url", "")
 
 
 def existing_link(user, url):
     """Legacy GETs may read an existing verified copy but never start a publication."""
+    cached = verified_result(user, url)
+    if cached:
+        return cached
     try:
         state = trash.load(user)
         pdf, saved, _ = source(user, url, state, library.documents(user, state))
@@ -250,8 +272,7 @@ def stage_local(user, pdf, saved, path, entry, *, force=False):
         if not local.get("menu_archive") or local["sha256"] != pdf["archive_sha256"]:
             raise Conflict("The menu PDF changed. Reopen it before publishing.")
         return local
-    if (not force and entry.get("revision") == edit.recipe_pdf_revision(saved)
-            and entry.get("layout") == LAYOUT and local["status"] == "healthy"
+    if (not force and current_revision(entry, pdf["info"]) and local["status"] == "healthy"
             and local["sha256"] == entry.get("sha256")):
         return local
     before = library.local_facts(path)
@@ -282,6 +303,7 @@ def record_verified(user, pdf, result, *, expected=None):
         raise Conflict("The stored copies changed during verification. Check cloud storage and retry.")
     atomic_write_json(journal(user, pdf), {
         "status": "synced", "layout": LAYOUT, "revision": pdf["info"]["revision"],
+        "content_revision": pdf["info"].get("content_revision"),
         "sha256": digest, "verified": shares.now_iso(),
     })
 
@@ -354,13 +376,23 @@ def publish(user, pdf, saved, path, *, force=False):
         raise
 
 
-def execute(user, *, url="", key="", approval="", review=False, interactive=False, force=False):
+def execute(user, *, url="", key="", approval="", review=False, interactive=False, force=False, verify=False):
     """Publish on creation or Open PDF. Only the manual sharing dialog requests a preview."""
     with workspace_write_lock("pdf-publication", timeout_seconds=2):
+        # A save, worker or another tab may have finished since the initial lookup.
+        reuse = not (approval or review or force or verify)
+        if reuse and url:
+            cached = verified_result(user, url, key=key)
+            if cached:
+                return {**cached, "reused": True}
         state = trash.load(user)
         items = library.documents(user, state)
         if key and not url:
             url = (items.get(key) or {}).get("recipe_url", "")
+            if reuse:
+                cached = verified_result(user, url, key=key)
+                if cached:
+                    return {**cached, "reused": True}
         pdf, saved, path = source(user, url, state, items, allow_archive=interactive)
         if key and health.identity(user, pdf) != key:
             raise Conflict("The generated document changed. Refresh your library.")

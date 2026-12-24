@@ -16,7 +16,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
             });
         });
         await context.addCookies([{...cookie,url:base}]);
-        const errors = [], payloads = [];
+        const errors = [], payloads = [], lookups = [];
         context.on("page", page => {
             page.on("pageerror", error => errors.push(error.message));
             page.on("console", msg => { if (["error","warning"].includes(msg.type())) errors.push(msg.text()); });
@@ -31,6 +31,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
                 return route.fulfill({contentType:"application/javascript",body:""});
             if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
             if (pathname === "/pdfs/publication") payloads.push(req.postDataJSON());
+            if (pathname === "/pdfs/publication/link") lookups.push(req.postDataJSON());
             if (pathname === "/api/recipe_preview/pdf") errors.push("Unexpected temporary PDF");
             return route.continue();
         });
@@ -78,29 +79,29 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         const copy = preview.getByRole("button",{name:"Copy PDF Link",exact:true});
         assert.equal(await copy.isVisible(),false);
         for (const cached of [false,true]) {
-            // The first publication refreshes without any interaction. The second should
-            // defer its refresh until the library's open report has been dismissed.
+            // Only the initial repair should tell other tabs to refresh.
             if (cached) {
                 await showReport();
                 assert.equal(await finding.count(),0);
             }
             const [popup,response] = await Promise.all([
-                editor.waitForEvent("popup"), editor.waitForResponse(base + "/pdfs/publication",{timeout:60000}),
+                editor.waitForEvent("popup"), editor.waitForResponse(base + "/pdfs/publication" + (cached ? "/link" : ""),{timeout:60000}),
                 open.click({clickCount:2})
             ]);
             const result = await response.json();
             assert.ok(response.ok(), JSON.stringify(result));
             assert.equal(result.public_url,publicUrl);
-            assert.equal(result.cached,cached);
+            assert.equal(result.reused,cached);
             await popup.waitForURL(publicUrl,{waitUntil:"commit"});
             await popup.close();
+            await editor.evaluate(() => { window.copiedLink = null; });
             await copy.click();
+            await editor.waitForFunction(() => window.copiedLink);
             assert.equal(await editor.evaluate(() => window.copiedLink),publicUrl);
             if (cached) {
                 assert.ok(await report.isVisible());
-                const refreshed = library.waitForResponse(r => new URL(r.url()).pathname === "/sections/shared-recipe-pdfs");
                 await closeReport();
-                assert.ok((await refreshed).ok());
+                assert.equal(await preview.locator(".recipe-pdf-status").innerText(),"");
             }
             await target.getByText("Synced",{exact:true}).waitFor();
             assert.equal(await search.inputValue(),title);
@@ -115,15 +116,25 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
             assert.equal(await root.locator("[data-state=attention] span").textContent(),"0");
             assert.equal(await root.locator("[data-state=recipes] span").textContent(),"2");
         }
+        const [libraryTab] = await Promise.all([
+            library.waitForEvent("popup"),target.getByRole("link",{name:"Open PDF",exact:true}).click()
+        ]);
+        await libraryTab.waitForURL(publicUrl,{waitUntil:"commit"});
+        await libraryTab.close();
+        await target.getByRole("button",{name:"Copy Link",exact:true}).click();
+        await library.waitForFunction(() => window.copiedLink);
+        assert.equal(await library.evaluate(() => window.copiedLink),publicUrl);
         await editor.reload();
         await copy.waitFor();
         await shot(editor,"permanent-link");
         await editor.setViewportSize({width:390,height:844});
         await preview.locator('[data-preview-action="options"]').click();
         await copy.click();
+        await editor.waitForFunction(() => window.copiedLink);
         assert.equal(await editor.evaluate(() => window.copiedLink),publicUrl);
         await shot(editor,"permanent-link-mobile");
-        assert.deepEqual(payloads,[{url:recipe},{url:recipe}]);
+        assert.deepEqual(payloads,[{url:recipe}]);
+        assert.equal(lookups.filter(payload => payload.url === recipe && payload.id).length,2);
         await shot(library,"publication-synced");
         await library.setViewportSize({width:390,height:844});
         await target.evaluate(element => element.scrollIntoView({block:"center",behavior:"instant"}));

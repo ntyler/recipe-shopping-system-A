@@ -94,7 +94,7 @@
                 if (running || busy) return;
                 if (!window.recipePublication) return notify("Reload the page to open the saved PDF.");
                 if (dialog.open) dialog.close();
-                window.recipePublication.open({id:row.id}, csrf, notify);
+                window.recipePublication.open({id:row.id, url:row.recipe}, csrf, notify);
             };
         }
         return anchor;
@@ -522,6 +522,14 @@
     async function copy(row, url = row.public_url || active(row)?.share_url) {
         if (!url || blocked(row, url === row.public_url ? "public" : "app") ||
             (url === row.public_url && ["pending","failed","outdated","missing"].includes(row.cloud_state))) return manage(row);
+        if (generated(row) && url === row.public_url) {
+            try {
+                url = await window.recipePublication.lookup({id:row.id, url:row.recipe}, csrf);
+                if (!url) return notify("Open PDF to check the saved document before copying.");
+            } catch {
+                return notify("Could not check the saved link. Reload the library and try again.");
+            }
+        }
         try {
             await navigator.clipboard.writeText(url);
             if (dialog.open) dialog.close();

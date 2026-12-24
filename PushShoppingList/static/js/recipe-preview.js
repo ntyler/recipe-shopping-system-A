@@ -1237,11 +1237,20 @@ async function handleRecipePreviewClick(event) {
             break;
         case 'copy-pdf-link': {
             if (!state.pdfLink || state.accountChanged || state.pdfBusy) return;
+            let link;
             try {
-                await navigator.clipboard.writeText(state.pdfLink);
+                link = await window.recipePublication.lookup({url:state.url}, state.publication?.csrf);
+                if (state !== integratedRecipePreview || state.accountChanged) return;
+                setPreviewPdfLink(state, link);
+                if (!state.pdfLink) return recipePreviewStatus('Open PDF to check the saved document before copying.', true);
+            } catch {
+                return recipePreviewStatus('Could not check the saved link. Reload the recipe and try again.', true);
+            }
+            try {
+                await navigator.clipboard.writeText(link);
                 recipePreviewStatus('Permanent PDF link copied.');
             } catch {
-                window.prompt('Copy the permanent PDF link', state.pdfLink);
+                window.prompt('Copy the permanent PDF link', link);
             }
             return;
         }
@@ -1409,7 +1418,14 @@ async function requestRecipePreviewPdf(state, signal, inline = false) {
     return {blob, filename, options: payload.options};
 }
 
-function reserveRecipePdfTab() {
+function showRecipePdfProgress(tab) {
+    tab.document.title = 'Preparing PDF…';
+    const body = tab.document.body;
+    body.style.cssText = 'margin:0;display:grid;place-content:center;text-align:center;gap:12px;min-height:100vh;color-scheme:light dark;font:16px system-ui;accent-color:#32b67c';
+    body.innerHTML = '<label for="progress">Preparing PDF…</label><progress id="progress"></progress>';
+}
+
+function reserveRecipePdfTab({quiet = false} = {}) {
     // Keep a handle for navigation and error cleanup. Sever the child's
     // access to the recipe before fetching anything or loading the PDF.
     let tab;
@@ -1417,10 +1433,7 @@ function reserveRecipePdfTab() {
         tab = window.open('about:blank', '_blank');
         if (!tab || tab === window || tab.closed) return null;
         tab.opener = null;
-        tab.document.title = 'Preparing PDF…';
-        const body = tab.document.body;
-        body.style.cssText = 'margin:0;display:grid;place-content:center;text-align:center;gap:12px;min-height:100vh;color-scheme:light dark;font:16px system-ui;accent-color:#32b67c';
-        body.innerHTML = '<label for="progress">Preparing PDF…</label><progress id="progress"></progress>';
+        if (!quiet) showRecipePdfProgress(tab);
         return tab;
     } catch {
         tab?.close();
@@ -1474,6 +1487,7 @@ async function openSavedRecipePdf(state, button) {
     state.page.querySelector('[data-preview-action="options"][aria-expanded="true"]')?.click();
     const notice = state.page.querySelector('.recipe-pdf-status');
     clearTimeout(state.pdfNoticeTimer);
+    notice.replaceChildren();
     const report = (message, failed = false) => {
         if (!failed) {
             notice.textContent = message;
