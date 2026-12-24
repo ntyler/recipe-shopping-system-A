@@ -15,10 +15,9 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
         const speech = Object.assign(new EventTarget(),{
             voices:[], spoken:[], current:null,
             getVoices() { return this.voices; },
-            load(local=['en-GB','en-US','es-MX']) {
+            load(local=['en-GB','en-US','es-MX'],online=['en-US','es-ES']) {
                 this.voices = [
-                    {lang:'en-US',localService:false,default:true},
-                    {lang:'es-ES',localService:false},
+                    ...online.map(lang => ({lang,localService:false,default:lang==='en-US'})),
                     ...local.map(lang => ({lang,localService:true}))
                 ];
                 this.dispatchEvent(new Event('voiceschanged'));
@@ -63,21 +62,23 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
     const checks = dialog.locator('.fq-options input');
     const selected = dialog.locator('.fq-tally small');
     const rules = dialog.locator('.fq-rule');
-    const capture = async name => {
+    const capture = async (name, fromTop=true) => {
         await fit();
-        await dialog.locator('.fq-view').evaluate(view => {view.scrollTop=0;});
+        if (fromTop) await dialog.locator('.fq-view').evaluate(view => {view.scrollTop=0;});
         if (process.env.RECIPE_SCREENSHOTS)
             await dialog.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/fq-'+name+'.png',animations:'disabled'});
     };
     const read = button(dialog,'Read aloud in English'), stop = button(dialog,'Stop reading in English');
     const spanish = button(dialog,'Read aloud in Spanish');
+    const consent = dialog.getByRole('group',{name:'Use an online Spanish voice?'});
+    const approve = button(consent,'Share and read once');
     const silent = async () => assert(await page.evaluate(() => !speechSynthesis.current));
-    async function checkSpeech(lang='en-US') {
+    async function checkSpeech(lang='en-US',local=true) {
         const spoken = await page.evaluate(() => {
             const u = speechSynthesis.current;
             return [u.text,u.lang,u.voice.lang,u.voice.localService];
         });
-        assert.deepEqual(spoken,[await dialog.locator('.fq-primary p').textContent(),lang,lang,true]);
+        assert.deepEqual(spoken,[await dialog.locator('.fq-primary p').textContent(),lang,lang,local]);
     }
     async function checkReader() {
         const requests = [];
@@ -88,7 +89,7 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
         };
         page.on('request',track);
         assert(await read.isDisabled());
-        await dialog.getByText('No local English voice is available on this device.').waitFor();
+        await dialog.getByText(/No English voice is available/).waitFor();
         await page.evaluate(() => speechSynthesis.load());
         assert.equal(await page.evaluate(() => speechSynthesis.spoken.length),0);
         await page.mouse.move(0,0);
@@ -312,9 +313,38 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await dialog.getByLabel('Gluten',{exact:true}).uncheck();
             await button(dialog,'Translate to Spanish · AI').click();
             await dialog.getByText('¿Pueden comprobar si contiene citric acid?').waitFor();
-            await page.evaluate(() => speechSynthesis.load(['en-US']));
+            await page.evaluate(() => speechSynthesis.load(['en-US'],['fr-FR']));
             assert(await spanish.isDisabled());
-            await dialog.getByText('No local Spanish voice is available on this device.').waitFor();
+            await dialog.getByText(/No Spanish voice is available/).waitFor();
+            await page.evaluate(() => speechSynthesis.load(['en-US']));
+            assert(await spanish.isEnabled());
+            const spokenBefore = await page.evaluate(() => speechSynthesis.spoken.length);
+            await spanish.click();
+            await consent.waitFor();
+            assert.equal(await consent.locator('q').textContent(),await primary.textContent());
+            assert(await button(consent,'Cancel').evaluate(el => el === document.activeElement));
+            await capture('online-confirm');
+            await button(consent,'Cancel').click();
+            await silent();
+            await spanish.press('Enter');
+            await consent.waitFor();
+            await page.keyboard.press('Escape');
+            assert(await dialog.isVisible() && await consent.isHidden());
+            assert(await spanish.evaluate(el => el === document.activeElement));
+            await spanish.click();
+            assert.equal(await page.evaluate(() => speechSynthesis.spoken.length),spokenBefore);
+            await approve.click();
+            await checkSpeech('es-ES',false);
+            await button(dialog,'Stop reading in Spanish').click();
+            await silent();
+            await spanish.click();
+            await consent.waitFor();
+            assert.equal(await page.evaluate(() => speechSynthesis.spoken.length),spokenBefore+1);
+            const stale = await approve.elementHandle();
+            await button(dialog,'Show original').click();
+            await stale.evaluate(el => el.click());
+            await silent();
+            await button(dialog,'Show Spanish').click();
             await page.evaluate(() => speechSynthesis.load());
             await spanish.click();
             await checkSpeech('es-MX');
@@ -458,8 +488,21 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
         });
         await fit();
         await shot('mobile');
+        await page.evaluate(() => speechSynthesis.load(['en-US']));
         await spanish.click();
-        await checkSpeech('es-MX');
+        await consent.waitFor();
+        await silent();
+        await fit();
+        assert.equal(await consent.locator('q').textContent(),'¿Qué usan para espesar la salsa?');
+        await page.waitForFunction(() => {
+            const consent = document.querySelector('.fq-online-confirm');
+            const viewport = consent.closest('.fq-view').getBoundingClientRect();
+            const box = consent.getBoundingClientRect();
+            return box.top >= viewport.top && box.bottom <= viewport.bottom;
+        });
+        await capture('online-mobile',false);
+        await approve.click();
+        await checkSpeech('es-ES',false);
         await capture('spanish');
         await button(dialog,'Show original').click();
         await silent();

@@ -276,17 +276,19 @@ window.foodQuestions = (() => {
     const post = data => window.ingredientAssessments.request(data,'/api/food_rules/questions');
     const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 
-    // Only use voices the browser identifies as local. Leaving voice unset can
-    // send a question (including private terms) to the default online service.
-    function localVoice(synth, language) {
+    // Never let the browser pick an implicit default. Prefer an on-device voice
+    // even when an online voice is a closer regional match.
+    function questionVoice(synth, language) {
         const unsupported = {error:'Read aloud is unavailable on this device.'};
         if (!synth?.speak || !synth.cancel || !window.SpeechSynthesisUtterance) return unsupported;
         try {
             const normalize = tag => tag.toLowerCase().replaceAll('_','-');
             const target = normalize(language.tag);
-            const voices = synth.getVoices().filter(v => v.localService === true &&
+            const matching = synth.getVoices().filter(v => v.lang &&
                 normalize(v.lang).split('-')[0] === target.split('-')[0]);
-            if (!voices.length) return {error:'No local ' + language.name + ' voice is available on this device.'};
+            if (!matching.length) return {error:'No ' + language.name + ' voice is available. Try another browser or install a voice for this language.'};
+            const local = matching.filter(v => v.localService === true);
+            const voices = local.length ? local : matching;
             for (const locale of [target,...navigator.languages]) {
                 const voice = voices.find(v => normalize(v.lang) === normalize(locale));
                 if (voice) return {voice};
@@ -298,7 +300,7 @@ window.foodQuestions = (() => {
     }
 
     let stopCurrentReading;
-    function addQuestionReader(controls, text, language) {
+    function addQuestionReader(box, controls, text, language) {
         const controller = new AbortController();
         const {signal} = controller;
         const button = action('', toggle, 'fq-read');
@@ -309,26 +311,75 @@ window.foodQuestions = (() => {
         const note = el('span','','fq-speech-note');
         note.id = tip.id + '-status';
         note.setAttribute('role','status');
-        controls.append(button,tip,note);
+        const consent = el('div','','fq-online-confirm');
+        consent.id = tip.id + '-consent';
+        consent.hidden = true;
+        consent.setAttribute('role','group');
+        const heading = el('strong','Use an online ' + language.name + ' voice?');
+        heading.id = consent.id + '-title';
+        const explanation = el('span','Your browser will send only this question to its speech provider, including any private terms in it.');
+        explanation.id = consent.id + '-description';
+        const quote = el('q');
+        quote.lang = language.tag;
+        quote.id = consent.id + '-question';
+        consent.setAttribute('aria-labelledby',heading.id);
+        consent.setAttribute('aria-describedby',explanation.id + ' ' + quote.id);
+        const cancel = action('Cancel',() => dismiss(true));
+        const approve = action('Share and read once',() => {
+            if (consent.hidden || signal.aborted) return;
+            dismiss(true);
+            play(true);
+        },'fq-primary-btn');
+        const choices = el('div','','fq-actions');
+        choices.append(cancel,approve);
+        consent.append(heading,explanation,quote,choices);
+        controls.append(button,tip,note,consent);
         const help = bindRecipePreviewActionHelp(button,tip,signal,() => !button.matches(':disabled'));
         const synth = window.speechSynthesis;
         const failure = 'Unable to read this question aloud. Please try again.';
         let active;
 
         function update(announcement='', failed=false) {
-            const unavailable = !active && localVoice(synth,language).error;
+            const {voice,error:unavailable} = active ? {} : questionVoice(synth,language);
+            const online = voice && voice.localService !== true;
+            if (online) {
+                button.setAttribute('aria-controls',consent.id);
+                button.setAttribute('aria-expanded',String(!consent.hidden));
+            } else {
+                dismiss();
+                button.removeAttribute('aria-controls');
+                button.removeAttribute('aria-expanded');
+            }
             button.disabled = !!unavailable;
             button.classList.toggle('is-reading',!!active);
             button.innerHTML = recipeEditSvgIcon(active ? 'stop' : 'speaker');
             button.append(active ? 'Stop' : 'Read aloud');
             button.setAttribute('aria-label',(active ? 'Stop reading' : 'Read aloud') + ' in ' + language.name);
-            tip.textContent = active ? 'Stop reading this question.' : 'Read this question aloud in its current language.';
+            tip.textContent = active ? 'Stop reading this question.' : online
+                ? 'Review this question before sharing it with an online voice.'
+                : 'Read this question aloud in its current language.';
             if (unavailable) help.hide();
             button.setAttribute('aria-describedby',unavailable ? note.id : tip.id);
             note.classList.toggle('sr-only',!unavailable && !failed);
             note.textContent = unavailable || announcement;
         }
+        function dismiss(restoreFocus=false) {
+            if (consent.hidden) return;
+            consent.hidden = true;
+            quote.textContent = '';
+            button.setAttribute('aria-expanded','false');
+            if (restoreFocus) {
+                button.focus({preventScroll:true});
+                help.hide();
+            }
+        }
+        box.addEventListener('cancel',event => {
+            if (consent.hidden) return;
+            event.preventDefault();
+            dismiss(true);
+        },{signal});
         function stop() {
+            dismiss();
             if (!active) return;
             // Invalidate first. Cancel can dispatch an error immediately or after a new start.
             active = stopCurrentReading = null;
@@ -341,9 +392,23 @@ window.foodQuestions = (() => {
         }
         function toggle() {
             if (active) return stop();
+            if (!consent.hidden) return dismiss();
+            play(false);
+        }
+        function play(approved) {
             if (signal.aborted || !button.isConnected) return;
-            const {voice} = localVoice(synth,language);
+            const {voice} = questionVoice(synth,language);
             if (!voice) return update();
+            // Approval is scoped to this exact text and click, never persisted.
+            if (voice.localService !== true && !approved) {
+                quote.textContent = text;
+                consent.hidden = false;
+                button.setAttribute('aria-controls',consent.id);
+                button.setAttribute('aria-expanded','true');
+                cancel.focus({preventScroll:true});
+                consent.scrollIntoView({block:'nearest'});
+                return;
+            }
             stopCurrentReading?.();
             try {
                 const utterance = new SpeechSynthesisUtterance(text);
@@ -558,7 +623,7 @@ window.foodQuestions = (() => {
                     draw();
                     return 'Spanish translation ready. Check names and restrictions before sharing.';
                 },'Translating…')));
-                reader = addQuestionReader(controls,message.primary,language);
+                reader = addQuestionReader(box,controls,message.primary,language);
                 primary.append(controls);
                 questions.replaceChildren(primary);
                 if (outdated) questions.prepend(el('small','Previous AI suggestion is out of date. Showing the updated local question.'));

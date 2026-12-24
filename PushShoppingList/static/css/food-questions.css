@@ -105,6 +105,14 @@ dialog.fq-dialog button.fq-read.is-reading {
 }
 .fq-dialog .fq-read:disabled { cursor: not-allowed; }
 .fq-dialog .fq-speech-note { flex-basis: 100%; font-size: 12px; color: var(--app-muted); }
+.fq-dialog .fq-online-confirm {
+    flex: 1 0 100%; min-width: 0; display: grid; gap: 7px; padding: 12px;
+    background: var(--app-surface); border: 1px solid var(--app-border-strong);
+    border-radius: 8px; font-size: 13px; scroll-margin-block: 10px;
+}
+.fq-dialog .fq-online-confirm > span { color: var(--app-muted); }
+.fq-dialog .fq-online-confirm q { font-weight: 500; overflow-wrap: anywhere; }
+.fq-dialog .fq-online-confirm .fq-actions { justify-content: flex-end; margin-top: 3px; }
 .fq-dialog .recipe-edit-metadata-tooltip {
     --recipe-editor-surface: var(--app-surface);
     --recipe-editor-border: var(--app-border-strong);
