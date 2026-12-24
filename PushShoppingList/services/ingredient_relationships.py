@@ -205,20 +205,46 @@ def child_groups(item):
                     yield bundle is selected, " → ".join(str(p) for p in path if p), component
 
 
-FACILITY = re.compile(r"\b(?:shared equipment|shared (?:production )?line|(?:facility|equipment|line) "
+FACILITY = re.compile(r"\b(?:shared equipment|same equipment as|equipment shared with|shared (?:production )?line|(?:facility|equipment|line) "
                       r"(?:with|(?:that |which )?(?:also )?(?:handles|processes|uses))|cross contact)\b")
-CONDITIONAL = re.compile(r"\b(?:optional(?:ly)?|if desired|if using|may (?:contain|include)|possible traces of|"
+CONDITIONAL = re.compile(r"\b(?:optional(?:ly)?|if desired|if using|may (?:also )?(?:contain|include)|may be present|possible traces of|"
                          r"serve(?:d)? with|substitute|instead of|alternatively|or use)\b")
 POSITIVE = re.compile(r"^(?:ingredients?\s*:|(?:contains?|includes?|made with|prepared with|coated in|fried in)\b)")
 CLAUSE_BREAK = re.compile(
-    r"[;\n]|\.(?!\d)|(?:,\s*|\s+(?:but|and)\s+)(?=contains?\b|includes?\b|may (?:contain|include)\b|"
-    r"optional(?:ly)?\b|serve(?:d)? with\b|substitute\b|(?:made|manufactured|processed|packed) (?:in|on)\b|"
+    r"[;\n]|\.(?!\d)|(?:,\s*|\s+(?:but|and)\s+)(?=contains?\b|includes?\b|may (?:also )?(?:contain|include)\b|"
+    r"traces of\b|optional(?:ly)?\b|serve(?:d)? with\b|substitute\b|(?:made|manufactured|processed|packed) (?:in|on)\b|"
     r"shared (?:equipment|line)\b)")
+
+
+_ALTERNATIVE = re.compile(r"\band\s*/\s*or\b")
+
+
+def _clauses(value):
+    for clause in CLAUSE_BREAK.split(value):
+        if ("/" not in clause or not _ALTERNATIVE.search(clause)
+                or FACILITY.search(clause) or CONDITIONAL.search(clause)):
+            yield clause
+            continue
+        # Bound the conditional to the affected part of a declaration. Keep
+        # both sides of the list eligible for independent positive evidence.
+        # A parenthesized list can have more than two candidate sources.
+        # Outside it, preserve independent comma-separated ingredients.
+        for group in re.split(r"(\([^()]*\))", clause):
+            parts = [group[1:-1]] if group.startswith("(") and group.endswith(")") else group.split(",")
+            for part in parts:
+                if not _ALTERNATIVE.search(part):
+                    yield part
+                    continue
+                # Resolve an explicit coordinated negation before marking
+                # positive choices as optional.
+                text = ingredient_terms.contextualize(_ALTERNATIVE.sub("or", part.strip()))
+                if text:
+                    yield "optional " + text
 
 
 def text_evidence(value, target, topic, literal, *, prose=False, ingredient=True):
     """Classify local clauses before applying the same vocabulary to each."""
-    for clause in CLAUSE_BREAK.split(value):
+    for clause in _clauses(value):
         clause = ingredient_terms.contextualize(clause.strip())
         if not clause:
             continue
@@ -238,6 +264,8 @@ def text_evidence(value, target, topic, literal, *, prose=False, ingredient=True
                 alias = ingredient_terms.additive(clause, target, literal)
                 if alias:
                     hit = Evidence(target, "confirmed_conflict", alias, "Food Standards Agency additive index")
+                elif (other := ingredient_terms.SHORT_NAMES.get(target)) and literal(clause, other):
+                    hit = Evidence(target, "confirmed_conflict", (other, target), "FDA ingredient terminology")
         if not hit:
             continue
         if FACILITY.search(clause):

@@ -1,0 +1,604 @@
+{
+  "matrix": [
+    {
+      "n": 5,
+      "top_cells": 85,
+      "total": 85,
+      "unique": 5,
+      "eligible": 85,
+      "reused": 17,
+      "unresolved": 31,
+      "states": {
+        "N": 50,
+        "F": 1,
+        "U": 30,
+        "M": 1,
+        "P": 3
+      },
+      "profiles": 85,
+      "explained": [
+        5,
+        5
+      ],
+      "audited": 6,
+      "mismatches": [],
+      "local_only": [],
+      "missing": 0,
+      "ms": 33.6,
+      "actual_requests": 0,
+      "estimated_pairs": {
+        "requests": 2,
+        "inputs": 1910,
+        "outputs": 2720,
+        "usd": {
+          "legacy": "0.00191850",
+          "nano": "0.003782",
+          "mini": "0.01367250",
+          "current": "0.091150"
+        }
+      }
+    },
+    {
+      "n": 10,
+      "top_cells": 170,
+      "total": 170,
+      "unique": 10,
+      "eligible": 170,
+      "reused": 17,
+      "unresolved": 65,
+      "states": {
+        "N": 101,
+        "F": 1,
+        "U": 61,
+        "M": 4,
+        "P": 3
+      },
+      "profiles": 170,
+      "explained": [
+        8,
+        8
+      ],
+      "audited": 10,
+      "mismatches": [],
+      "local_only": [],
+      "missing": 0,
+      "ms": 60.6,
+      "actual_requests": 0,
+      "estimated_pairs": {
+        "requests": 5,
+        "inputs": 4761,
+        "outputs": 6120,
+        "usd": {
+          "legacy": "0.00438615",
+          "nano": "0.0086022",
+          "mini": "0.03111075",
+          "current": "0.207405"
+        }
+      }
+    },
+    {
+      "n": 25,
+      "top_cells": 425,
+      "total": 425,
+      "unique": 24,
+      "eligible": 425,
+      "reused": 34,
+      "unresolved": 66,
+      "states": {
+        "N": 341,
+        "F": 2,
+        "U": 61,
+        "M": 4,
+        "P": 16,
+        "X": 1
+      },
+      "profiles": 425,
+      "explained": [
+        23,
+        23
+      ],
+      "audited": 25,
+      "mismatches": [],
+      "local_only": [],
+      "missing": 0,
+      "ms": 122.4,
+      "actual_requests": 0,
+      "estimated_pairs": {
+        "requests": 12,
+        "inputs": 11446,
+        "outputs": 15640,
+        "usd": {
+          "legacy": "0.01110090",
+          "nano": "0.0218392",
+          "mini": "0.07896450",
+          "current": "0.526430"
+        }
+      }
+    },
+    {
+      "n": 50,
+      "top_cells": 850,
+      "total": 850,
+      "unique": 48,
+      "eligible": 850,
+      "reused": 34,
+      "unresolved": 99,
+      "states": {
+        "N": 722,
+        "F": 3,
+        "U": 91,
+        "M": 7,
+        "P": 26,
+        "X": 1
+      },
+      "profiles": 850,
+      "explained": [
+        37,
+        37
+      ],
+      "audited": 40,
+      "mismatches": [],
+      "local_only": [],
+      "missing": 0,
+      "ms": 234.1,
+      "actual_requests": 0,
+      "estimated_pairs": {
+        "requests": 24,
+        "inputs": 22906,
+        "outputs": 31960,
+        "usd": {
+          "legacy": "0.02261190",
+          "nano": "0.0445312",
+          "mini": "0.16099950",
+          "current": "1.073330"
+        }
+      }
+    },
+    {
+      "n": 100,
+      "top_cells": 1700,
+      "total": 1972,
+      "unique": 106,
+      "eligible": 1955,
+      "reused": 34,
+      "unresolved": 107,
+      "states": {
+        "N": 1794,
+        "F": 5,
+        "U": 94,
+        "M": 10,
+        "P": 66,
+        "X": 3
+      },
+      "profiles": 1972,
+      "explained": [
+        84,
+        84
+      ],
+      "audited": 92,
+      "mismatches": [
+        [
+          "Stevia extract",
+          "N8",
+          "P"
+        ],
+        [
+          "Soup base>Broth>Wheat starch",
+          "P14",
+          "U"
+        ]
+      ],
+      "local_only": [
+        "Vegetable oil (soybean and/or canola)"
+      ],
+      "missing": 0,
+      "ms": 648.7,
+      "actual_requests": 0,
+      "estimated_pairs": {
+        "requests": 53,
+        "inputs": 50601,
+        "outputs": 71400,
+        "usd": {
+          "legacy": "0.05043015",
+          "nano": "0.0993702",
+          "mini": "0.35925075",
+          "current": "2.395005"
+        }
+      }
+    }
+  ],
+  "scenarios": {
+    "recipe25": {
+      "distinct": 25,
+      "rules": 17,
+      "joint": {
+        "requests": 13,
+        "inputs": 20175,
+        "outputs": 19000,
+        "usd": {
+          "legacy": "0.01442625",
+          "nano": "0.0277850",
+          "mini": "0.10063125",
+          "current": "0.670875"
+        }
+      },
+      "pairs": {
+        "requests": 13,
+        "inputs": 12401,
+        "outputs": 17000,
+        "usd": {
+          "legacy": "0.01206015",
+          "nano": "0.0237302",
+          "mini": "0.08580075",
+          "current": "0.572005"
+        }
+      },
+      "composition": {
+        "requests": 3,
+        "inputs": 2237,
+        "outputs": 2000,
+        "usd": {
+          "legacy": "0.00153555",
+          "nano": "0.0029474",
+          "mini": "0.01067775",
+          "current": "0.071185"
+        }
+      },
+      "changed_rule": {
+        "requests": 3,
+        "inputs": 1838,
+        "outputs": 1000,
+        "usd": {
+          "legacy": "0.00087570",
+          "nano": "0.0016176",
+          "mini": "0.00587850",
+          "current": "0.039190"
+        }
+      },
+      "composition_first": {
+        "requests": 6,
+        "usd": "0.02811600"
+      },
+      "tiered": {
+        "requests": 15,
+        "usd": "0.17131125"
+      }
+    },
+    "recipe50": {
+      "distinct": 50,
+      "rules": 50,
+      "joint": {
+        "requests": 71,
+        "inputs": 52635,
+        "outputs": 104000,
+        "usd": {
+          "legacy": "0.07029525",
+          "nano": "0.1405270",
+          "mini": "0.50747625",
+          "current": "3.383175"
+        }
+      },
+      "pairs": {
+        "requests": 71,
+        "inputs": 49642,
+        "outputs": 100000,
+        "usd": {
+          "legacy": "0.06744630",
+          "nano": "0.1349284",
+          "mini": "0.48723150",
+          "current": "3.248210"
+        }
+      },
+      "composition": {
+        "requests": 5,
+        "inputs": 3847,
+        "outputs": 4000,
+        "usd": {
+          "legacy": "0.00297705",
+          "nano": "0.0057694",
+          "mini": "0.02088525",
+          "current": "0.139235"
+        }
+      },
+      "changed_rule": {
+        "requests": 5,
+        "inputs": 3182,
+        "outputs": 2000,
+        "usd": {
+          "legacy": "0.00167730",
+          "nano": "0.0031364",
+          "mini": "0.01138650",
+          "current": "0.075910"
+        }
+      },
+      "composition_first": {
+        "requests": 20,
+        "usd": "0.12036525"
+      },
+      "tiered": {
+        "requests": 79,
+        "usd": "0.84273625"
+      }
+    },
+    "added": {
+      "distinct": 4,
+      "rules": 17,
+      "joint": {
+        "requests": 2,
+        "inputs": 3106,
+        "outputs": 3040,
+        "usd": {
+          "legacy": "0.00228990",
+          "nano": "0.0044212",
+          "mini": "0.01600950",
+          "current": "0.106730"
+        }
+      },
+      "pairs": {
+        "requests": 2,
+        "inputs": 1910,
+        "outputs": 2720,
+        "usd": {
+          "legacy": "0.00191850",
+          "nano": "0.003782",
+          "mini": "0.01367250",
+          "current": "0.091150"
+        }
+      },
+      "composition": {
+        "requests": 1,
+        "inputs": 684,
+        "outputs": 320,
+        "usd": {
+          "legacy": "0.0002946",
+          "nano": "0.0005368",
+          "mini": "0.001953",
+          "current": "0.01302"
+        }
+      },
+      "changed_rule": {
+        "requests": 1,
+        "inputs": 551,
+        "outputs": 160,
+        "usd": {
+          "legacy": "0.00017865",
+          "nano": "0.0003102",
+          "mini": "0.00113325",
+          "current": "0.007555"
+        }
+      },
+      "composition_first": {
+        "requests": 2,
+        "usd": "0.00571875"
+      },
+      "tiered": {
+        "requests": 3,
+        "usd": "0.04111450"
+      }
+    },
+    "one_change": {
+      "distinct": 1,
+      "rules": 17,
+      "joint": {
+        "requests": 1,
+        "inputs": 1539,
+        "outputs": 760,
+        "usd": {
+          "legacy": "0.00068685",
+          "nano": "0.0012578",
+          "mini": "0.00457425",
+          "current": "0.030495"
+        }
+      },
+      "pairs": {
+        "requests": 1,
+        "inputs": 941,
+        "outputs": 680,
+        "usd": {
+          "legacy": "0.00054915",
+          "nano": "0.0010382",
+          "mini": "0.00376575",
+          "current": "0.025105"
+        }
+      },
+      "composition": {
+        "requests": 1,
+        "inputs": 641,
+        "outputs": 80,
+        "usd": {
+          "legacy": "0.00014415",
+          "nano": "0.0002282",
+          "mini": "0.00084075",
+          "current": "0.005605"
+        }
+      },
+      "changed_rule": {
+        "requests": 1,
+        "inputs": 508,
+        "outputs": 40,
+        "usd": {
+          "legacy": "0.0001002",
+          "nano": "0.0001516",
+          "mini": "0.000561",
+          "current": "0.00374"
+        }
+      },
+      "composition_first": {
+        "requests": 2,
+        "usd": "0.00460650"
+      },
+      "tiered": {
+        "requests": 2,
+        "usd": "0.02967925"
+      }
+    },
+    "library100": {
+      "distinct": 421,
+      "rules": 17,
+      "joint": {
+        "requests": 211,
+        "inputs": 327669,
+        "outputs": 319960,
+        "usd": {
+          "legacy": "0.24112635",
+          "nano": "0.4654838",
+          "mini": "1.68557175",
+          "current": "11.237145"
+        }
+      },
+      "pairs": {
+        "requests": 211,
+        "inputs": 201491,
+        "outputs": 286280,
+        "usd": {
+          "legacy": "0.20199165",
+          "nano": "0.3981482",
+          "mini": "1.43937825",
+          "current": "9.595855"
+        }
+      },
+      "composition": {
+        "requests": 36,
+        "inputs": 28571,
+        "outputs": 33680,
+        "usd": {
+          "legacy": "0.02449365",
+          "nano": "0.0478142",
+          "mini": "0.17298825",
+          "current": "1.153255"
+        }
+      },
+      "changed_rule": {
+        "requests": 36,
+        "inputs": 23783,
+        "outputs": 16840,
+        "usd": {
+          "legacy": "0.01367145",
+          "nano": "0.0258066",
+          "mini": "0.09361725",
+          "current": "0.624115"
+        }
+      },
+      "composition_first": {
+        "requests": 79,
+        "usd": "0.46387650"
+      },
+      "tiered": {
+        "requests": 233,
+        "usd": "2.66775175"
+      }
+    },
+    "library1000": {
+      "distinct": 4021,
+      "rules": 17,
+      "joint": {
+        "requests": 2011,
+        "inputs": 3123069,
+        "outputs": 3055960,
+        "usd": {
+          "legacy": "2.30203635",
+          "nano": "4.4445638",
+          "mini": "16.09412175",
+          "current": "107.294145"
+        }
+      },
+      "pairs": {
+        "requests": 2011,
+        "inputs": 1920491,
+        "outputs": 2734280,
+        "usd": {
+          "legacy": "1.92864165",
+          "nano": "3.8019482",
+          "mini": "13.74462825",
+          "current": "91.630855"
+        }
+      },
+      "composition": {
+        "requests": 336,
+        "inputs": 267971,
+        "outputs": 321680,
+        "usd": {
+          "legacy": "0.23320365",
+          "nano": "0.4556942",
+          "mini": "1.64853825",
+          "current": "10.990255"
+        }
+      },
+      "changed_rule": {
+        "requests": 336,
+        "inputs": 223283,
+        "outputs": 160840,
+        "usd": {
+          "legacy": "0.12999645",
+          "nano": "0.2457066",
+          "mini": "0.89124225",
+          "current": "5.941615"
+        }
+      },
+      "composition_first": {
+        "requests": 739,
+        "usd": "4.40047650"
+      },
+      "tiered": {
+        "requests": 2213,
+        "usd": "25.27980175"
+      }
+    },
+    "library10000": {
+      "distinct": 40021,
+      "rules": 17,
+      "joint": {
+        "requests": 20011,
+        "inputs": 31077069,
+        "outputs": 30415960,
+        "usd": {
+          "legacy": "22.91113635",
+          "nano": "44.2353638",
+          "mini": "160.17962175",
+          "current": "1067.864145"
+        }
+      },
+      "pairs": {
+        "requests": 20011,
+        "inputs": 19110491,
+        "outputs": 27214280,
+        "usd": {
+          "legacy": "19.19514165",
+          "nano": "37.8399482",
+          "mini": "136.79712825",
+          "current": "911.980855"
+        }
+      },
+      "composition": {
+        "requests": 3336,
+        "inputs": 2661971,
+        "outputs": 3201680,
+        "usd": {
+          "legacy": "2.32030365",
+          "nano": "4.5344942",
+          "mini": "16.40403825",
+          "current": "109.360255"
+        }
+      },
+      "changed_rule": {
+        "requests": 3336,
+        "inputs": 2218283,
+        "outputs": 1600840,
+        "usd": {
+          "legacy": "1.29324645",
+          "nano": "2.4447066",
+          "mini": "8.86749225",
+          "current": "59.116615"
+        }
+      },
+      "composition_first": {
+        "requests": 7339,
+        "usd": "43.76647650"
+      },
+      "tiered": {
+        "requests": 22013,
+        "usd": "251.40030175"
+      }
+    }
+  }
+}

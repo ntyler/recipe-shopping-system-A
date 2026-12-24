@@ -29,6 +29,10 @@ ADDITIVES = {
 CODES = {name: code for code, name in ADDITIVES.items()}
 CODES.update({name.replace("ph", "f"): code for name, code in CODES.items() if "sulph" in name})
 CODE = re.compile(r"\be ?(\d{3})\b")
+# Equivalence of label names only (FDA HFCS and MSG Q&A). Never promote
+# a common precursor or another glutamate salt to an exact custom restriction.
+SHORT_NAMES = {"hfcs": "high fructose corn syrup", "msg": "monosodium glutamate"}
+SHORT_NAMES.update({v: k for k, v in SHORT_NAMES.items()})
 
 
 def additive(text, term, literal):
@@ -84,7 +88,8 @@ _SOURCE = {
     "colour added": ("artificial colours",), "fruit concentrate": ("added sugar",),
     "vanilla extract": ("alcohol based ingredients",),
 }
-_FLAVOUR = re.compile(r"(?:natural|artificial) flavou?rs?")
+_FLAVOUR = re.compile(r"(?:natural|artificial) flavou?r(?:ing)?s?")
+_FORM = re.compile(r"(gelatin[e]?|lecithin) (?:granules|powder|flakes)")
 _PROTEIN = re.compile(r"(?:plant based |vegetable |plant )?protein (?:powder|concentrate|isolate|drink|shake)")
 _ALTERNATIVE = re.compile(r"(?:plant based (?:drink|milk|beverage)|(?:milk|dairy) (?:alternative|substitute))")
 _UNSPECIFIED = re.compile(r"(?:cultured|fermented|modified) (?:extract|concentrate|preparation)")
@@ -95,6 +100,10 @@ _ROLES = frozenset({"preservatives", "stabilizers", "emulsifiers", "flavor enhan
 def missing_detail(name, target):
     if target in _ROLES and _UNSPECIFIED.fullmatch(name):
         return "Function unspecified"
+    if name == "vegetable lecithin" and target == "soy":
+        return "Plant source unspecified"
+    if target in {"pork", "porcine", "beef", "fish", "soy", "egg"} and (form := _FORM.fullmatch(name)):
+        name = form[1]
     if target in _SOURCE.get(name, ()):
         return "Source unspecified"
     if target in _ALLERGENS and (_FLAVOUR.fullmatch(name) or _PROTEIN.fullmatch(name)

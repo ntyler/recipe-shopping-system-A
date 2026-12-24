@@ -31,6 +31,8 @@ ALIASES = {
 }
 # Avoid reverse inference (a rule for whey does not mean all milk products).
 DERIVATIVES = {
+    # Corn origin is directional. A rule for HFCS is not a restriction on all corn.
+    "corn": ("cornstarch", "hfcs"),
     "milk": ("butter", "buttermilk", "cheese", "cheddar", "mozzarella", "parmesan", "ricotta",
              "yogurt", "yoghurt", "ghee", "casein", "caseinate", "caseinates", "whey",
              "heavy cream", "sour cream", "whipping cream", "half and half", "kefir"),
@@ -104,9 +106,9 @@ for _key in SOURCES:
 NEGATION = re.compile(r"\b(?:non|no|not|without|free of|free from|does not contain|contains no|no added)\s+$")
 PLANT = re.compile(r"\b(?:oat|almond|cashew|coconut|rice|soy|soya|hemp|potato|pea|flax|hazelnut|macadamia|"
                    r"vegan|plant based|non dairy|dairy free)\s+$")
-SPREAD = re.compile(r"\b(?:peanut|nut|seed|apple|cocoa|shea|sunflower|pumpkin|cookie|peanuts|fruit|"
+SPREAD = re.compile(r"\b(?:peanut|nut|seed|apple|cocoa|cacao|shea|sunflower|pumpkin|cookie|peanuts|fruit|"
                     r"walnut|hazelnut|pecan|pistachio|macadamia|almond|cashew)\s+$")
-CAUTION = re.compile(r"\b(?:may contain|may include|possible traces of|shared equipment with|"
+CAUTION = re.compile(r"\b(?:may (?:also )?(?:contain|include)|may be present|possible traces of|shared equipment with|"
                      r"processed in a facility (?:that|which) also (?:handles|processes))\b[^.;\n]*$")
 
 

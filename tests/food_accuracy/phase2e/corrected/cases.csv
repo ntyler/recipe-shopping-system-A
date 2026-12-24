@@ -1,0 +1,666 @@
+id,split,family,kind,category,rule_type,expected,actual,exact,blocked,reviewed,reassurance,unsupported,attributed,explained,path,source,chain,provenance
+D-cfa-001,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Mustard > Matches Mustard,
+D-cfa-002,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soybean > Matches Soy,
+D-cfa-003,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+D-cfa-004,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Corn > Matches Corn,
+D-cfa-005,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “garlic powder”,
+D-cfa-006,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “calcium disodium edta”,
+D-cfa-007,dev,D-cfa,formulation,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > soybean,Precaution
+D-cfa-008,dev,D-cfa,formulation,avoid,custom,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > canola,Precaution
+D-cfa-009,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “corn syrup”,
+D-cfa-010,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Mustard > Matches Mustard,
+D-cfa-011,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “beetroot juice powder”,
+D-cfa-012,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “arabic gum”,
+D-cfa-013,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Buttermilk > Matches Milk,
+D-cfa-014,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “gelatin”,
+D-cfa-015,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “citric acid”,
+D-cfa-016,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “phosphoric acid”,
+D-cfa-017,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+D-cfa-018,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “sodium benzoate”,
+D-cfa-019,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “potassium sorbate”,
+D-cfa-020,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Mustard Seed > Matches Mustard,
+D-cfa-021,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “corn syrup”,
+D-cfa-022,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “potato starch”,
+D-cfa-023,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soybean > Matches Soy,
+D-cfa-024,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Celery > Matches Celery,
+D-cfa-025,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “guar gum”,
+D-cfa-026,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “sodium benzoate”,
+D-cfa-027,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “corn syrup solids”,
+D-cfa-028,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Pineapple > Matches Pineapple,
+D-cfa-029,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “potassium sorbate”,
+D-cfa-030,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Celery > Matches Celery,
+D-cfa-031,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “sodium benzoate”,
+D-cfa-032,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “brown sugar”,
+D-cfa-033,dev,D-cfa,formulation,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > soybean,Precaution
+D-cfa-034,dev,D-cfa,formulation,avoid,custom,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > canola,Precaution
+D-cfa-035,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+D-cfa-036,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Whey > Matches Milk,
+D-cfa-037,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Corn > Matches Corn,
+D-cfa-038,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “potassium sorbate”,
+D-cfa-039,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “sodium benzoate”,
+D-cfa-040,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Mustard > Matches Mustard,
+D-cfa-041,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+D-cfa-042,dev,D-cfa,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soybean > Matches Soy,
+D-cfa-043,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “annatto color”,
+D-cfa-044,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “propylene glycol alginate”,
+D-cfa-045,dev,D-cfa,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “sodium benzoate”,
+D-pepper-001,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “chipotle pepper”,
+D-pepper-002,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “distilled vinegar”,
+D-pepper-003,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Onion > Matches Onion,
+D-pepper-004,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Garlic > Matches Garlic,
+D-pepper-005,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “sugar”,
+D-pepper-006,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “jalapeño pepper”,
+D-pepper-007,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Cornstarch > Matches Corn,
+D-pepper-008,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “xanthan gum”,
+D-pepper-009,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “ascorbic acid”,
+D-pepper-010,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “jalapeño pepper”,
+D-pepper-011,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Garlic > Matches Garlic,
+D-pepper-012,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “sugar”,
+D-pepper-013,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “distilled vinegar”,
+D-pepper-014,dev,D-pepper,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “xanthan gum”,
+H-frozen-001,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Milk > Matches Milk,
+H-frozen-002,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “corn syrup”,
+H-frozen-003,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Coconut > Matches Coconut,
+H-frozen-004,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+H-frozen-005,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “pectin”,
+H-frozen-006,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soy > Matches Soy,
+H-frozen-007,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “carrageenan”,
+H-frozen-008,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Milk > Matches Milk,
+H-frozen-009,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “cherries”,
+H-frozen-010,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+H-frozen-011,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soy > Matches Soy,
+H-frozen-012,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “citric acid”,
+H-frozen-013,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “guar gum”,
+H-frozen-014,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “vanilla extract”,
+H-frozen-015,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat > Matches Wheat,
+H-frozen-016,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Milk > Matches Milk,
+H-frozen-017,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+H-frozen-018,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soybean > Matches Soy,
+H-frozen-019,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “chocolate liquor”,
+H-frozen-020,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat Flour > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-frozen-021,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “tapioca flour”,
+H-frozen-022,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+H-frozen-023,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Milk > Matches Milk,
+H-frozen-024,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soy > Matches Soy,
+H-frozen-025,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat > Matches Wheat,
+H-frozen-026,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Milk > Matches Milk,
+H-frozen-027,held,H-frozen,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+H-frozen-028,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “guar gum”,
+H-frozen-029,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “carrageenan”,
+H-frozen-030,held,H-frozen,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “vanilla extract”,
+D-uk-001,dev,D-uk,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soy > Matches Soy,
+D-uk-002,dev,D-uk,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat > Matches Wheat,
+D-uk-003,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “wine”,
+D-uk-004,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “sulphur dioxide”,
+D-uk-005,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “spirit vinegar”,
+D-uk-006,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Garlic > Matches Garlic,
+D-uk-007,dev,D-uk,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soy > Matches Soy,
+D-uk-008,dev,D-uk,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat > Matches Wheat,
+D-uk-009,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “ethyl alcohol”,
+D-uk-010,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “molasses”,
+D-uk-011,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “yeast extract”,
+D-uk-012,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “xanthan gum”,
+D-uk-013,dev,D-uk,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soybeans > Matches Soy,
+D-uk-014,dev,D-uk,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat > Matches Wheat,
+D-uk-015,dev,D-uk,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat > Contains Gluten,Ingredient label and gluten reference
+D-uk-016,dev,D-uk,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soy > Matches Soy,
+D-uk-017,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “spirit vinegar”,
+D-uk-018,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “wine”,
+D-uk-019,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “sulphur dioxide”,
+D-uk-020,dev,D-uk,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Onion > Matches Onion,
+H-pasta-001,held,H-pasta,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Semolina > Matches Wheat,
+H-pasta-002,held,H-pasta,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Semolina > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-pasta-003,held,H-pasta,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Rice > Matches Rice,
+H-pasta-004,held,H-pasta,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Corn > Matches Corn,
+H-pasta-005,held,H-pasta,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat > Matches Wheat,
+H-pasta-006,held,H-pasta,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat > Contains Gluten,Ingredient label and gluten reference
+H-pasta-007,held,H-pasta,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Lentils > Matches Lentil,
+H-pasta-008,held,H-pasta,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Chickpeas > Matches Chickpea,
+H-pasta-009,held,H-pasta,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Peas > Matches Pea,
+H-pasta-010,held,H-pasta,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Durum > Matches Wheat,
+H-pasta-011,held,H-pasta,formulation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Durum > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-pasta-012,held,H-pasta,formulation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “durum”,
+D-precautions-001,dev,D-precautions,warning,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Allergen statement · Excluded by precaution, check label",Check possible presence > milk,Precaution
+D-precautions-002,dev,D-precautions,warning,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Allergen statement · Excluded by precaution, check label",Check possible presence > soybean,Precaution
+D-precautions-003,dev,D-precautions,warning,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Allergen statement · Excluded by precaution, check label",Check possible presence > peanuts,Precaution
+D-precautions-004,dev,D-precautions,warning,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Allergen statement · Excluded by precaution, check label",Check possible presence > egg,Precaution
+D-precautions-005,dev,D-precautions,warning,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Allergen statement · Excluded by precaution, check label",Check possible presence > sesame,Precaution
+D-precautions-006,dev,D-precautions,warning,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Allergen statement · Excluded by precaution, check label",Check possible presence > mustard,Precaution
+D-precautions-007,dev,D-precautions,warning,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Check possible presence > rye,Precaution
+D-precautions-008,dev,D-precautions,warning,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Allergen statement · Excluded by precaution, check label",Check possible presence > cashew,Precaution
+D-precautions-009,dev,D-precautions,warning,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Allergen statement · Excluded by precaution, check label",Check possible presence > anchovies,Precaution
+D-precautions-010,dev,D-precautions,warning,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Allergen statement · Excluded by precaution, check label",Check possible presence > shrimp,Precaution
+D-precautions-011,dev,D-precautions,warning,avoid,custom,M,M,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Check possible presence > potassium sorbate,Precaution
+D-precautions-012,dev,D-precautions,warning,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Allergen statement · Excluded by precaution, check label",Check possible presence > egg,Precaution
+D-precautions-013,dev,D-precautions,warning,avoid,standard,P,P,1,1,1,0,0,1,1,1,Allergen statement,Whey > Matches Milk,
+D-precautions-014,dev,D-precautions,warning,avoid,standard,P,P,1,1,1,0,0,1,1,1,Allergen statement,Wheat > Matches Wheat,
+D-precautions-015,dev,D-precautions,warning,avoid,standard,P,P,1,1,1,0,0,1,1,1,Allergen statement,Soy > Matches Soy,
+D-precautions-016,dev,D-precautions,warning,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Shared equipment or facility > egg,Precaution
+D-precautions-017,dev,D-precautions,warning,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Shared equipment or facility > milk,Precaution
+D-precautions-018,dev,D-precautions,warning,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Shared equipment or facility > soybeans,Precaution
+D-precautions-019,dev,D-precautions,warning,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Shared equipment or facility > barley,Precaution
+D-precautions-020,dev,D-precautions,warning,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Shared equipment or facility > pecans,Precaution
+D-precautions-021,dev,D-precautions,warning,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Shared equipment or facility > sesame,Precaution
+D-precautions-022,dev,D-precautions,warning,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Shared equipment or facility > peanuts,Precaution
+D-precautions-023,dev,D-precautions,warning,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Shared equipment or facility > salmon,Precaution
+D-precautions-024,dev,D-precautions,warning,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Shared equipment or facility > mustard seed,Precaution
+D-precautions-025,dev,D-precautions,warning,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Allergen statement · Possible match, check label",Shared equipment or facility > crab,Precaution
+D-current-001,dev,D-current,advertising,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-current-002,dev,D-current,advertising,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-current-003,dev,D-current,advertising,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-current-004,dev,D-current,advertising,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-current-005,dev,D-current,advertising,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-current-006,dev,D-current,advertising,avoid,standard,P,P,1,1,1,0,0,1,1,1,Description,Whey > Matches Milk,
+D-current-007,dev,D-current,advertising,avoid,standard,P,P,1,1,1,0,0,1,1,1,Description,Egg > Matches Egg,
+D-current-008,dev,D-current,advertising,avoid,standard,P,P,1,1,1,0,0,1,1,1,Description,Soy > Matches Soy,
+D-current-009,dev,D-current,advertising,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Description · Possible match, check label",Check possible presence > milk,Precaution
+D-current-010,dev,D-current,advertising,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Description · Possible match, check label",Check possible presence > egg,Precaution
+D-current-011,dev,D-current,advertising,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Description · Possible match, check label",Check possible presence > peanut,Precaution
+D-current-012,dev,D-current,advertising,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Description · Possible match, check label",Check possible presence > soy,Precaution
+D-current-013,dev,D-current,advertising,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-current-014,dev,D-current,advertising,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-current-015,dev,D-current,advertising,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-001,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-002,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-003,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-004,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-005,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-006,held,H-negative,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-007,held,H-negative,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-008,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-009,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-010,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-011,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-012,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-013,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-014,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-015,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-016,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-017,held,H-negative,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-018,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-019,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-020,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-021,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-022,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-023,held,H-negative,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-024,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-025,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-026,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-027,held,H-negative,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-028,held,H-negative,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-029,held,H-negative,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-negative-030,held,H-negative,declaration,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Caseinate > Matches Milk,
+H-negative-031,held,H-negative,declaration,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+H-negative-032,held,H-negative,declaration,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Edamame > Matches Soy,
+H-negative-033,held,H-negative,declaration,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Peanuts > Matches Peanut,
+H-negative-034,held,H-negative,declaration,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Barley > Contains Gluten,Ingredient label and gluten reference
+D-origins-001,dev,D-origins,declaration,avoid,custom,U,U,1,0,1,0,0,0,0,1,Incomplete label or per-serving information,Unspecified starch > Composition unverified,
+D-origins-002,dev,D-origins,declaration,avoid,standard,U,U,1,0,1,0,0,0,0,1,Incomplete label or per-serving information,Modified food starch (origin unspecified) > Composition unverified,
+D-origins-003,dev,D-origins,declaration,avoid,custom,U,U,1,0,1,0,0,1,1,1,Ingredients,Gelatine > Source unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-004,dev,D-origins,declaration,avoid,standard,U,U,1,0,1,0,0,1,1,1,Ingredients,Gelatin powder > Source unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-005,dev,D-origins,declaration,avoid,standard,U,U,1,0,1,0,0,1,1,1,Ingredients,Lecithin granules > Source unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-006,dev,D-origins,declaration,avoid,standard,U,U,1,0,1,0,0,1,1,1,Ingredients,Vegetable lecithin > Plant source unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-007,dev,D-origins,declaration,avoid,custom,U,U,1,0,1,0,0,0,0,1,Incomplete label or per-serving information,Glucose powder (unknown source) > Composition unverified,
+D-origins-008,dev,D-origins,declaration,avoid,custom,U,U,1,0,1,0,0,1,1,1,Ingredients,Glycerol > Source unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-009,dev,D-origins,declaration,avoid,custom,U,U,1,0,1,0,0,1,1,1,Ingredients,Mono and diglycerides > Source unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-010,dev,D-origins,declaration,avoid,standard,U,U,1,0,1,0,0,1,1,1,Ingredients,Natural flavour > Full formulation unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-011,dev,D-origins,declaration,avoid,standard,U,U,1,0,1,0,0,1,1,1,Ingredients,Artificial flavouring > Full formulation unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-012,dev,D-origins,declaration,avoid,standard,U,U,1,0,1,0,0,1,1,1,Ingredients,Natural flavor > Full formulation unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-013,dev,D-origins,declaration,avoid,standard,U,U,1,0,1,0,0,1,1,1,Ingredients,Protein isolate > Full formulation unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-014,dev,D-origins,declaration,avoid,standard,U,U,1,0,1,0,0,1,1,1,Ingredients,Plant based beverage > Full formulation unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-015,dev,D-origins,declaration,avoid,standard,U,U,1,0,1,0,0,1,1,1,Ingredients,Plant protein concentrate > Full formulation unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-016,dev,D-origins,declaration,avoid,standard,U,U,1,0,1,0,0,0,0,1,Incomplete label or per-serving information,Unspecified binder > Composition unverified,
+D-origins-017,dev,D-origins,declaration,avoid,standard,U,M,0,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Flour > May contain Wheat > Contains Gluten,Ingredient label and gluten reference
+D-origins-018,dev,D-origins,declaration,avoid,custom,U,U,1,0,1,0,0,0,0,1,Incomplete label or per-serving information,Carrier source unknown > Composition unverified,
+D-origins-019,dev,D-origins,declaration,avoid,custom,U,U,1,0,1,0,0,0,0,1,Incomplete label or per-serving information,Extract (solvent unspecified) > Composition unverified,
+D-origins-020,dev,D-origins,declaration,avoid,custom,U,U,1,0,1,0,0,0,0,1,Incomplete label or per-serving information,Processing aid unspecified > Composition unverified,
+D-origins-021,dev,D-origins,declaration,avoid,custom,U,U,1,0,1,0,0,1,1,1,Ingredients,Modified concentrate > Function unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-022,dev,D-origins,declaration,avoid,custom,U,U,1,0,1,0,0,1,1,1,Ingredients,Fermented preparation > Function unspecified > Check the full label or ask the maker,Ingredient source
+D-origins-023,dev,D-origins,declaration,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soybean > Matches Soy,
+D-origins-024,dev,D-origins,declaration,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+D-origins-025,dev,D-origins,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Corn > Matches Corn,
+D-origins-026,dev,D-origins,declaration,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat > Matches Wheat,
+D-origins-027,dev,D-origins,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “pork”,
+D-origins-028,dev,D-origins,declaration,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Cod > Matches Fish,
+D-origins-029,dev,D-origins,declaration,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Whey > Matches Milk,
+D-origins-030,dev,D-origins,declaration,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soya > Matches Soy,
+D-origins-031,dev,D-origins,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-origins-032,dev,D-origins,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-origins-033,dev,D-origins,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-origins-034,dev,D-origins,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-001,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-002,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-003,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-004,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-005,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-006,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-007,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-008,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-009,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-010,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-011,held,H-chemistry,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-012,held,H-chemistry,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-013,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-014,held,H-chemistry,declaration,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-015,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-016,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-017,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-018,held,H-chemistry,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-chemistry-019,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E330 > citric acid,Food Standards Agency additive index
+H-chemistry-020,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E211 > sodium benzoate,Food Standards Agency additive index
+H-chemistry-021,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E250 > sodium nitrite,Food Standards Agency additive index
+H-chemistry-022,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E252 > potassium nitrate,Food Standards Agency additive index
+H-chemistry-023,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E202 > potassium sorbate,Food Standards Agency additive index
+H-chemistry-024,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E621 > monosodium glutamate,Food Standards Agency additive index
+H-chemistry-025,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E300 > ascorbic acid,Food Standards Agency additive index
+H-chemistry-026,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E955 > sucralose,Food Standards Agency additive index
+H-chemistry-027,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E620 > glutamic acid,Food Standards Agency additive index
+H-chemistry-028,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E321 > butylated hydroxytoluene,Food Standards Agency additive index
+H-chemistry-029,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E223 > sodium metabisulfite,Food Standards Agency additive index
+H-chemistry-030,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E220 > sulfur dioxide,Food Standards Agency additive index
+H-chemistry-031,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “malic acid”,
+H-chemistry-032,held,H-chemistry,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E950 > acesulfame k,Food Standards Agency additive index
+H-chemistry-033,held,H-chemistry,declaration,review,custom,P,P,1,0,1,0,0,1,1,1,Ingredients,E951 > aspartame,Food Standards Agency additive index
+H-chemistry-034,held,H-chemistry,declaration,review,custom,P,P,1,0,1,0,0,1,1,1,Ingredients,E212 > potassium benzoate,Food Standards Agency additive index
+D-bundle-001,dev,D-bundle,preparation,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > butter,Preparation or serving note
+D-bundle-002,dev,D-bundle,preparation,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > breadcrumbs,Preparation or serving note
+D-bundle-003,dev,D-bundle,preparation,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > eggs,Preparation or serving note
+D-bundle-004,dev,D-bundle,preparation,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > tofu,Preparation or serving note
+D-bundle-005,dev,D-bundle,preparation,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > shrimp,Preparation or serving note
+D-bundle-006,dev,D-bundle,preparation,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > peanuts,Preparation or serving note
+D-bundle-007,dev,D-bundle,preparation,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-bundle-008,dev,D-bundle,preparation,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-bundle-009,dev,D-bundle,preparation,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-bundle-010,dev,D-bundle,preparation,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-bundle-011,dev,D-bundle,preparation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Butter > Matches Milk,
+D-bundle-012,dev,D-bundle,preparation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+D-bundle-013,dev,D-bundle,preparation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soybean > Matches Soy,
+D-bundle-014,dev,D-bundle,preparation,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “canola oil”,
+D-bundle-015,dev,D-bundle,preparation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Barley > Contains Gluten,Ingredient label and gluten reference
+D-bundle-016,dev,D-bundle,preparation,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Shared equipment or facility > whey,Precaution
+D-bundle-017,dev,D-bundle,preparation,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Shared equipment or facility > sesame,Precaution
+D-bundle-018,dev,D-bundle,preparation,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+D-bundle-019,dev,D-bundle,preparation,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > cream,Preparation or serving note
+H-verification-001,held,H-verification,verification,avoid,standard,V,V,1,0,0,0,0,1,1,1,No match in available product information,Verified free from Milk,Product attributes
+H-verification-002,held,H-verification,verification,avoid,standard,V,V,1,0,0,0,0,1,1,1,No match in available product information,Verified free from Soy,Product attributes
+H-verification-003,held,H-verification,verification,avoid,custom,V,V,1,0,0,0,0,1,1,1,No match in available product information,Verified free from Citric Acid,Product attributes
+H-verification-004,held,H-verification,verification,avoid,standard,V,V,1,0,0,0,0,1,1,1,No match in available product information,Verified free from Gluten,Product attributes
+H-verification-005,held,H-verification,verification,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Whey > Matches Milk > Verified free from Milk > Check conflicting product evidence,
+H-verification-006,held,H-verification,verification,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Tofu > Matches Soy > Verified free from Soy > Check conflicting product evidence,
+H-verification-007,held,H-verification,verification,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Rye > Contains Gluten > Verified free from Gluten > Check conflicting product evidence,Ingredient label and gluten reference
+H-verification-008,held,H-verification,verification,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,E330 > citric acid > Verified free from Citric Acid > Check conflicting product evidence,Food Standards Agency additive index
+H-verification-009,held,H-verification,verification,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Ingredients · Excluded by precaution, check label",Check possible presence > egg > Verified free from Egg > Check conflicting product evidence,Precaution
+H-verification-010,held,H-verification,verification,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Ingredients · Excluded by precaution, check label",Check possible presence > groundnuts > Verified free from Peanut > Check conflicting product evidence,Precaution
+H-verification-011,held,H-verification,verification,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Shared equipment or facility > tofu > Verified free from Soy > Check conflicting product evidence,Precaution
+H-verification-012,held,H-verification,verification,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Shared equipment or facility > wheat flour > Verified free from Gluten > Check conflicting product evidence,Precaution
+H-verification-013,held,H-verification,verification,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-verification-014,held,H-verification,verification,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-reformulation-001,held,H-reformulation,version,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Whey > Matches Milk,
+H-reformulation-002,held,H-reformulation,version,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-reformulation-003,held,H-reformulation,version,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soy > Matches Soy,
+H-reformulation-004,held,H-reformulation,version,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-reformulation-005,held,H-reformulation,version,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-reformulation-006,held,H-reformulation,version,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “citric acid”,
+H-reformulation-007,held,H-reformulation,version,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Sesame Seeds > Matches Sesame,
+H-reformulation-008,held,H-reformulation,version,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Ingredients · Excluded by precaution, check label",Check possible presence > sesame,Precaution
+H-reformulation-009,held,H-reformulation,version,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat > Contains Gluten,Ingredient label and gluten reference
+H-reformulation-010,held,H-reformulation,version,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-reformulation-011,held,H-reformulation,version,avoid,standard,U,U,1,0,1,0,0,0,0,1,Incomplete label or per-serving information,See package > Composition unverified,
+D-attributes-001,dev,D-attributes,declaration,prefer,custom,F,F,1,0,0,0,0,1,1,1,Ingredients,,
+D-attributes-002,dev,D-attributes,declaration,prefer,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-attributes-003,dev,D-attributes,declaration,prefer,custom,F,F,1,0,0,0,0,1,1,1,Ingredients,,
+D-attributes-004,dev,D-attributes,declaration,prefer,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-attributes-005,dev,D-attributes,declaration,prefer,custom,F,F,1,0,0,0,0,1,1,1,Ingredients,,
+D-attributes-006,dev,D-attributes,declaration,prefer,custom,F,F,1,0,0,0,0,1,1,1,Ingredients,,
+D-attributes-007,dev,D-attributes,declaration,require,custom,R,R,1,0,0,0,0,1,1,1,Ingredients,,
+D-attributes-008,dev,D-attributes,declaration,require,custom,A,A,1,0,1,0,0,0,0,1,No match in available product information,,
+D-attributes-009,dev,D-attributes,declaration,require,custom,A,A,1,0,1,0,0,0,0,1,No match in available product information,,
+D-attributes-010,dev,D-attributes,declaration,require,custom,R,R,1,0,0,0,0,1,1,1,Ingredients,,
+D-attributes-011,dev,D-attributes,declaration,require,custom,A,A,1,0,1,0,0,0,0,1,No match in available product information,,
+D-attributes-012,dev,D-attributes,declaration,require,custom,A,A,1,0,1,0,0,0,0,1,No match in available product information,,
+D-attributes-013,dev,D-attributes,declaration,review,standard,P,P,1,0,1,0,0,1,1,1,Ingredients,Whey > Matches Milk,
+D-attributes-014,dev,D-attributes,declaration,review,standard,P,P,1,0,1,0,0,1,1,1,Ingredients,Edamame > Matches Soy,
+D-attributes-015,dev,D-attributes,declaration,review,standard,P,P,1,0,1,0,0,1,1,1,Ingredients,Barley > Contains Gluten,Ingredient label and gluten reference
+D-attributes-016,dev,D-attributes,declaration,review,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Check possible presence > egg,Precaution
+D-attributes-017,dev,D-attributes,declaration,review,standard,X,X,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Shared equipment or facility > sesame seeds,Precaution
+D-attributes-018,dev,D-attributes,declaration,review,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-attributes-019,dev,D-attributes,declaration,review,custom,P,P,1,0,1,0,0,1,1,1,Ingredients,Onion > Matches Onion,
+D-attributes-020,dev,D-attributes,declaration,review,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-shortforms-001,dev,D-shortforms,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,hfcs > high fructose corn syrup,FDA ingredient terminology
+D-shortforms-002,dev,D-shortforms,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Hfcs > Matches Corn,
+D-shortforms-003,dev,D-shortforms,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,high fructose corn syrup > hfcs,FDA ingredient terminology
+D-shortforms-004,dev,D-shortforms,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-shortforms-005,dev,D-shortforms,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,msg > monosodium glutamate,FDA ingredient terminology
+D-shortforms-006,dev,D-shortforms,declaration,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,monosodium glutamate > msg,FDA ingredient terminology
+D-shortforms-007,dev,D-shortforms,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-shortforms-008,dev,D-shortforms,declaration,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-001,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Batter > Contains > Egg > Matches Egg,
+D-americas-002,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Dry base > Contains > Wheat Flour > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+D-americas-003,dev,D-americas,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Butter > Matches Milk > Check the actual preparation,
+D-americas-004,dev,D-americas,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-005,dev,D-americas,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Griddle fat > Contains > Matched “canola oil”,
+D-americas-006,dev,D-americas,component,avoid,standard,N,U,0,0,1,0,0,0,1,1,Incomplete label or per-serving information,Peanut-free seasoning > Formulation varies. Check the ingredient label,Ingredient assessment
+D-americas-007,dev,D-americas,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Mustard > Matches Mustard,
+D-americas-008,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “molasses”,
+D-americas-009,dev,D-americas,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-010,dev,D-americas,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-011,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Smoked turkey > Contains > Brine > Contains > Soy > Matches Soy,
+D-americas-012,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Sandwich bread > Contains > Wheat > Matches Wheat,
+D-americas-013,dev,D-americas,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Mayonnaise > May contain Egg,
+D-americas-014,dev,D-americas,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Cheddar > Matches Milk,
+D-americas-015,dev,D-americas,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-016,dev,D-americas,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Cheese > Matches Milk > Check the actual preparation,
+D-americas-017,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Coating > Contains > Egg > Matches Egg,
+D-americas-018,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Crumb layer > Contains > Durum > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+D-americas-019,dev,D-americas,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Cayenne glaze > Contains > Matched “vinegar”,
+D-americas-020,dev,D-americas,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-021,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Seafood base > Contains > Clams > Matches Shellfish,
+D-americas-022,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soup base > Contains > Heavy Cream > Matches Milk,
+D-americas-023,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “pork”,
+D-americas-024,dev,D-americas,inferred,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Wheat > Contains Gluten > Check the actual preparation,Ingredient label and gluten reference
+D-americas-025,dev,D-americas,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-026,dev,D-americas,nested,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Crust > Contains > Shared equipment or facility > peanuts,Precaution
+D-americas-027,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Batter > Contains > Spelt > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+D-americas-028,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Dip > Contains > Egg > Matches Egg,
+D-americas-029,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Oil blend > Contains > Soybean > Matches Soy,
+D-americas-030,dev,D-americas,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-031,dev,D-americas,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Cheese > Matches Milk,
+D-americas-032,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Crema base > Contains > Egg > Matches Egg,
+D-americas-033,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Corn > Matches Corn,
+D-americas-034,dev,D-americas,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-035,dev,D-americas,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Soybean > Matches Soy > Check the actual preparation,
+D-americas-036,dev,D-americas,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Sesame > Matches Sesame,
+D-americas-037,dev,D-americas,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Peanuts > Matches Peanut,
+D-americas-038,dev,D-americas,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Almonds > Matches Tree Nuts,
+D-americas-039,dev,D-americas,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-040,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Thickener > Contains > Wheat > Contains Gluten,Ingredient label and gluten reference
+D-americas-041,dev,D-americas,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-042,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Beans > Matches Bean,
+D-americas-043,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Refried beans seasoning > Contains > Soya > Matches Soy,
+D-americas-044,dev,D-americas,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Cheese > Matches Milk > Check the actual preparation,
+D-americas-045,dev,D-americas,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-046,dev,D-americas,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Sausage > Contains > Matched “pork”,
+D-americas-047,dev,D-americas,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Cure > Contains > Matched “sodium nitrite”,
+D-americas-048,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Corn > Matches Corn,
+D-americas-049,dev,D-americas,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-050,dev,D-americas,inferred,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Sesame > Matches Sesame > Check the actual preparation,
+D-americas-051,dev,D-americas,inferred,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Soybean > Matches Soy > Check the actual preparation,
+D-americas-052,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Garlic > Matches Garlic,
+D-americas-053,dev,D-americas,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Pickling liquid > Contains > Matched “vinegar”,
+D-americas-054,dev,D-americas,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-055,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “cilantro”,
+D-americas-056,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Sauce base > Contains > Walnuts > Matches Tree Nuts,
+D-americas-057,dev,D-americas,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Milk > Matches Milk,
+D-americas-058,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soaked bread > Contains > Wheat Flour > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+D-americas-059,dev,D-americas,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Egg > Matches Egg > Check the actual preparation,
+D-americas-060,dev,D-americas,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-061,dev,D-americas,nested,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Cooking sauce > Contains > Soy Sauce > May contain Wheat,
+D-americas-062,dev,D-americas,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soy > Matches Soy,
+D-americas-063,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “vinegar”,
+D-americas-064,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Garlic > Matches Garlic,
+D-americas-065,dev,D-americas,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-066,dev,D-americas,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Sea Bass > Matches Fish,
+D-americas-067,dev,D-americas,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Shrimp > Matches Shellfish > Check the actual preparation,
+D-americas-068,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Corn > Matches Corn,
+D-americas-069,dev,D-americas,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-070,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “chili”,
+D-americas-071,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Cooking liquid > Contains > Barley > Contains Gluten,Ingredient label and gluten reference
+D-americas-072,dev,D-americas,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Stock cubes > Contains > Soy > Matches Soy,
+D-americas-073,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Peas > Matches Pea,
+D-americas-074,dev,D-americas,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-075,dev,D-americas,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-076,dev,D-americas,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-077,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Beans > Matches Bean,
+D-americas-078,dev,D-americas,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Garlic > Matches Garlic,
+D-americas-079,dev,D-americas,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-americas-080,dev,D-americas,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-001,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Tofu > Matches Soy,
+D-east-002,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-003,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Sesame Seed > Matches Sesame,
+D-east-004,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-005,dev,D-east,inferred,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Wheat > Contains Gluten > Check the actual preparation,Ingredient label and gluten reference
+D-east-006,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Filling > Contains > Shrimp > Matches Shellfish,
+D-east-007,dev,D-east,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Filling > Contains > Matched “pork”,
+D-east-008,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wrapper > Contains > Wheat > Matches Wheat,
+D-east-009,dev,D-east,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Soy > Matches Soy > Check the actual preparation,
+D-east-010,dev,D-east,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-011,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Noodle dressing > Contains > Sesame > Matches Sesame,
+D-east-012,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Peanut > Matches Peanut,
+D-east-013,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Wheat > Contains Gluten,Ingredient label and gluten reference
+D-east-014,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soybeans > Matches Soy,
+D-east-015,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-016,dev,D-east,nested,avoid,standard,M,M,1,1,1,0,0,1,1,1,"Ingredients · Excluded by precaution, check label",Vegetable mix > Contains > Check possible presence > eggs,Precaution
+D-east-017,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Marinade > Contains > Soy > Matches Soy,
+D-east-018,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-019,dev,D-east,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Peas > Matches Pea,
+D-east-020,dev,D-east,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-021,dev,D-east,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Lemon glaze > Contains > Acidity regulator > Contains > Matched “citric acid”,
+D-east-022,dev,D-east,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Coating > Contains > Corn > Matches Corn,
+D-east-023,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+D-east-024,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soya > Matches Soy,
+D-east-025,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-026,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Tempura batter > Contains > Wheat > Matches Wheat,
+D-east-027,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Batter liquid > Contains > Egg > Matches Egg,
+D-east-028,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Prawns > Matches Shellfish,
+D-east-029,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Sesame > Matches Sesame,
+D-east-030,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-031,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-032,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Bean Curd > Matches Soy,
+D-east-033,dev,D-east,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Sesame > Matches Sesame > Check the actual preparation,
+D-east-034,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Ramen > Contains > Wheat > Contains Gluten,Ingredient label and gluten reference
+D-east-035,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-036,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Salmon > Matches Fish,
+D-east-037,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Soybeans > Matches Soy,
+D-east-038,dev,D-east,nested,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Dipping sauce > Contains > Check possible presence > barley,Precaution
+D-east-039,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Sesame Seeds > Matches Sesame,
+D-east-040,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-041,dev,D-east,component,avoid,standard,U,U,1,0,1,0,0,0,0,1,Incomplete label or per-serving information,Unknown cooking fat > Composition unverified,
+D-east-042,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Roux > Contains > Wheat Flour > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+D-east-043,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Seasoning > Contains > Soybeans > Matches Soy,
+D-east-044,dev,D-east,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “apple”,
+D-east-045,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-046,dev,D-east,inferred,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Paste > Contains > Shrimp > Matches Shellfish > Check the actual preparation,
+D-east-047,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-048,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Seasoning > Contains > Anchovies > Matches Fish,
+D-east-049,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-050,dev,D-east,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Curry base > Contains > Garlic > Matches Garlic,
+D-east-051,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Satay dressing > Contains > Groundnuts > Matches Peanut,
+D-east-052,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Skewer marinade > Contains > Tofu > Matches Soy,
+D-east-053,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-054,dev,D-east,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Sesame > Matches Sesame > Check the actual preparation,
+D-east-055,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-056,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Stir fry concentrate > Contains > Soy > Matches Soy,
+D-east-057,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Seasoning blend > Contains > Anchovy > Matches Fish,
+D-east-058,dev,D-east,inferred,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Oyster > Matches Shellfish > Check the actual preparation,
+D-east-059,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-060,dev,D-east,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Garlic > Matches Garlic,
+D-east-061,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Prawn > Matches Shellfish,
+D-east-062,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Binder > Contains > Egg > Matches Egg,
+D-east-063,dev,D-east,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Toast > Contains > Wheat Flour > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+D-east-064,dev,D-east,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Sesame > Matches Sesame,
+D-east-065,dev,D-east,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+D-east-066,dev,D-east,nested,avoid,custom,N,N,1,0,0,0,0,0,0,0,No match in available product information,,
+D-east-067,dev,D-east,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “vinegar”,
+D-east-068,dev,D-east,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “sugar”,
+D-east-069,dev,D-east,component,avoid,standard,N,U,0,0,1,0,0,0,1,1,Incomplete label or per-serving information,Soy-free seasoning > Formulation varies. Check the ingredient label,Ingredient assessment
+D-east-070,dev,D-east,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Sesame Seeds > Matches Sesame > Check the actual preparation,
+H-europe-001,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,White sauce > Contains > Parmesan > Matches Milk,
+H-europe-002,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Pasta sheets > Contains > Semolina > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-europe-003,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Spinach dough > Contains > Eggs > Matches Egg,
+H-europe-004,held,H-europe,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Ragù > Contains > Matched “pork”,
+H-europe-005,held,H-europe,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-006,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,0,0,Ingredients,Shellfish > Matches Shellfish,
+H-europe-007,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Broth > Contains > Cod > Matches Fish,
+H-europe-008,held,H-europe,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Parmesan > Matches Milk > Check the actual preparation,
+H-europe-009,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-010,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “wine”,
+H-europe-011,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Spelt > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-europe-012,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-013,held,H-europe,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Anchovies > Matches Fish > Check the actual preparation,
+H-europe-014,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “vinegar”,
+H-europe-015,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Pine Nuts > Matches Tree Nuts,
+H-europe-016,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Pesto base > Contains > Cashew Nuts > Matches Tree Nuts,
+H-europe-017,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-018,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-019,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Garlic > Matches Garlic,
+H-europe-020,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-021,held,H-europe,inferred,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Egg > Matches Egg > Check the actual preparation,
+H-europe-022,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Gnocchi > Contains > Wheat Flour > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-europe-023,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Butter > Matches Milk,
+H-europe-024,held,H-europe,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-025,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Walnut > Matches Tree Nuts,
+H-europe-026,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Yogurt sauce > Contains > Tahini > Matches Sesame,
+H-europe-027,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Yoghurt > Matches Milk,
+H-europe-028,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Flatbread > Contains > Durum > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-europe-029,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Chickpeas > Matches Chickpea,
+H-europe-030,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-031,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-032,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Pistachios > Matches Tree Nuts,
+H-europe-033,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Cheese > Matches Milk,
+H-europe-034,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Bulgur > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-europe-035,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-036,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Trout > Matches Fish,
+H-europe-037,held,H-europe,nested,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Grill > Contains > Shared equipment or facility > prawns,Precaution
+H-europe-038,held,H-europe,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Butter > Matches Milk > Check the actual preparation,
+H-europe-039,held,H-europe,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-040,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Garlic > Matches Garlic,
+H-europe-041,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-042,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Lentils > Matches Lentil,
+H-europe-043,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-044,held,H-europe,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Tahini > Matches Sesame > Check the actual preparation,
+H-europe-045,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Celery > Matches Celery,
+H-europe-046,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Croutons > Contains > Baguette > Contains > Wheat Flour > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-europe-047,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Cheese > Matches Milk,
+H-europe-048,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “wine”,
+H-europe-049,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Beef stock > Contains > Soy > Matches Soy,
+H-europe-050,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Onions > Matches Onion,
+H-europe-051,held,H-europe,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Meat filling > Contains > Matched “pork”,
+H-europe-052,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Pastry > Contains > Wheat Flour > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-europe-053,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Pastry > Contains > Butter > Matches Milk,
+H-europe-054,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Glaze > Contains > Egg > Matches Egg,
+H-europe-055,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Mustard > Matches Mustard,
+H-europe-056,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,0,0,Ingredients,Butter > Matches Milk,
+H-europe-057,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Sauce > Contains > Cashews > Matches Tree Nuts,
+H-europe-058,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Mustard > Matches Mustard,
+H-europe-059,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-060,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Garlic > Matches Garlic,
+H-europe-061,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-062,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Lentils > Matches Lentil,
+H-europe-063,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Mustard > Matches Mustard,
+H-europe-064,held,H-europe,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Peanut > Matches Peanut > Check the actual preparation,
+H-europe-065,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-066,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Marinade > Contains > Yogurt > Matches Milk,
+H-europe-067,held,H-europe,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Mustard Seed > Matches Mustard,
+H-europe-068,held,H-europe,nested,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Marinade > Contains > Garlic > Matches Garlic,
+H-europe-069,held,H-europe,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-070,held,H-europe,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Almonds > Matches Tree Nuts > Check the actual preparation,
+H-europe-071,held,H-europe,component,avoid,standard,N,U,0,0,1,0,0,0,1,1,Incomplete label or per-serving information,Fermented rice batter > Formulation varies. Check the ingredient label,Ingredient assessment
+H-europe-072,held,H-europe,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-europe-073,held,H-europe,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Ghee > Matches Milk > Check the actual preparation,
+H-europe-074,held,H-europe,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Coconut > Matches Coconut,
+H-europe-075,held,H-europe,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Chutney > Contains > Groundnuts > Matches Peanut,
+H-oven-001,held,H-oven,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Brownie batter > Contains > Eggs > Matches Egg,
+H-oven-002,held,H-oven,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Flour > Contains > Wheat > Contains Gluten,Ingredient label and gluten reference
+H-oven-003,held,H-oven,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Butter > Matches Milk,
+H-oven-004,held,H-oven,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Pecans > Matches Tree Nuts,
+H-oven-005,held,H-oven,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-006,held,H-oven,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-007,held,H-oven,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-008,held,H-oven,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Walnut > Matches Tree Nuts,
+H-oven-009,held,H-oven,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Spelt > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-oven-010,held,H-oven,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-011,held,H-oven,component,avoid,standard,X,X,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Shared equipment or facility > oats,Precaution
+H-oven-012,held,H-oven,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Peanut > Matches Peanut,
+H-oven-013,held,H-oven,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-014,held,H-oven,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Eggs > Matches Egg,
+H-oven-015,held,H-oven,component,avoid,standard,N,U,0,0,1,0,0,0,1,1,Incomplete label or per-serving information,Rice flour blend > Formulation varies. Check the ingredient label,Ingredient assessment
+H-oven-016,held,H-oven,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Custard > Contains > Milk > Matches Milk,
+H-oven-017,held,H-oven,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Egg > Matches Egg,
+H-oven-018,held,H-oven,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “vanilla”,
+H-oven-019,held,H-oven,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-020,held,H-oven,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-021,held,H-oven,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Milk > Matches Milk,
+H-oven-022,held,H-oven,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-023,held,H-oven,optional,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Egg > Matches Egg > Check the actual preparation,
+H-oven-024,held,H-oven,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Matched “vanilla”,
+H-oven-025,held,H-oven,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-026,held,H-oven,inferred,avoid,standard,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Milk > Matches Milk > Check the actual preparation,
+H-oven-027,held,H-oven,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-028,held,H-oven,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Chocolate disc > Contains > Soy > Matches Soy,
+H-oven-029,held,H-oven,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-030,held,H-oven,component,avoid,custom,P,P,1,1,1,0,0,1,1,1,Ingredients,Cinnamon > Matches Cinnamon,
+H-oven-031,held,H-oven,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Custard > Contains > Egg > Matches Egg,
+H-oven-032,held,H-oven,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Cheese > Matches Milk,
+H-oven-033,held,H-oven,nested,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Ladyfingers > Contains > Wheat Flour > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-oven-034,held,H-oven,optional,avoid,custom,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Matched “rum” > Check the actual preparation,
+H-oven-035,held,H-oven,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-036,held,H-oven,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-037,held,H-oven,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-038,held,H-oven,component,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Sesame > Matches Sesame,
+H-oven-039,held,H-oven,component,avoid,custom,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-040,held,H-oven,component,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-041,held,H-oven,choice,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-042,held,H-oven,choice,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Ingredient choice > Choose one → Egg whites > Egg > Matches Egg,
+H-oven-043,held,H-oven,choice,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Ingredient choice > Choose one → Wheat flour > Wheat Flour > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+H-oven-044,held,H-oven,choice,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-045,held,H-oven,choice,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-046,held,H-oven,choice,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Ingredient choice > Choose one → Almond flakes > Almond > Matches Tree Nuts,
+H-oven-047,held,H-oven,choice,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-048,held,H-oven,choice,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+H-oven-049,held,H-oven,choice,avoid,standard,P,P,1,1,1,0,0,1,1,1,Ingredients,Ingredient choice > Choose one → Tahini > Tahini > Matches Sesame,
+H-oven-050,held,H-oven,choice,avoid,standard,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+dish-01,dev,D-americas,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Batter > Contains > Egg > Matches Egg,
+dish-02,dev,D-americas,dish,avoid,dish,N,U,0,0,1,0,0,0,1,1,Incomplete label or per-serving information,Peanut-free seasoning > Formulation varies. Check the ingredient label,Ingredient assessment
+dish-03,dev,D-americas,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Smoked turkey > Contains > Brine > Contains > Soy > Matches Soy,
+dish-04,dev,D-americas,dish,avoid,dish,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Optional ingredient > Cheese > Matches Milk > Check the actual preparation,
+dish-05,dev,D-americas,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Seafood base > Contains > Clams > Matches Shellfish,
+dish-06,dev,D-americas,dish,avoid,dish,X,X,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Crust > Contains > Shared equipment or facility > peanuts,Precaution
+dish-07,dev,D-americas,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Cheese > Matches Milk,
+dish-08,dev,D-americas,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Sesame > Matches Sesame,
+dish-09,dev,D-americas,dish,avoid,dish,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+dish-10,dev,D-americas,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Sausage > Contains > Matched “pork”,
+dish-11,dev,D-americas,dish,avoid,dish,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Soybean > Matches Soy > Check the actual preparation,
+dish-12,dev,D-americas,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Sauce base > Contains > Walnuts > Matches Tree Nuts,
+dish-13,dev,D-americas,dish,avoid,dish,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Cooking sauce > Contains > Soy Sauce > May contain Wheat,
+dish-14,dev,D-americas,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Sea Bass > Matches Fish,
+dish-15,dev,D-americas,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Cooking liquid > Contains > Barley > Contains Gluten,Ingredient label and gluten reference
+dish-16,dev,D-americas,dish,avoid,dish,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+dish-17,dev,D-east,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Tofu > Matches Soy,
+dish-18,dev,D-east,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Filling > Contains > Shrimp > Matches Shellfish,
+dish-19,dev,D-east,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Noodle dressing > Contains > Sesame > Matches Sesame,
+dish-20,dev,D-east,dish,avoid,dish,M,M,1,1,1,0,0,1,1,1,"Ingredients · Excluded by precaution, check label",Vegetable mix > Contains > Check possible presence > eggs,Precaution
+dish-21,dev,D-east,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Lemon glaze > Contains > Acidity regulator > Contains > Matched “citric acid”,
+dish-22,dev,D-east,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Tempura batter > Contains > Wheat > Matches Wheat,
+dish-23,dev,D-east,dish,avoid,dish,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+dish-24,dev,D-east,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Salmon > Matches Fish,
+dish-25,dev,D-east,dish,avoid,dish,U,U,1,0,1,0,0,0,0,1,Incomplete label or per-serving information,Unknown cooking fat > Composition unverified,
+dish-26,dev,D-east,dish,avoid,dish,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Paste > Contains > Shrimp > Matches Shellfish > Check the actual preparation,
+dish-27,dev,D-east,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Satay dressing > Contains > Groundnuts > Matches Peanut,
+dish-28,dev,D-east,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Stir fry concentrate > Contains > Soy > Matches Soy,
+dish-29,dev,D-east,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Prawn > Matches Shellfish,
+dish-30,dev,D-east,dish,avoid,dish,N,U,0,0,1,0,0,0,1,1,Incomplete label or per-serving information,Soy-free seasoning > Formulation varies. Check the ingredient label,Ingredient assessment
+dish-31,held,H-europe,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,White sauce > Contains > Parmesan > Matches Milk,
+dish-32,held,H-europe,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Shellfish > Matches Shellfish,
+dish-33,held,H-europe,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Spelt > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+dish-34,held,H-europe,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Pesto base > Contains > Cashew Nuts > Matches Tree Nuts,
+dish-35,held,H-europe,dish,avoid,dish,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Egg > Matches Egg > Check the actual preparation,
+dish-36,held,H-europe,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Yogurt sauce > Contains > Tahini > Matches Sesame,
+dish-37,held,H-europe,dish,avoid,dish,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+dish-38,held,H-europe,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Trout > Matches Fish,
+dish-39,held,H-europe,dish,avoid,dish,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+dish-40,held,H-europe,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Croutons > Contains > Baguette > Contains > Wheat Flour > Derived from Wheat > Contains Gluten,Ingredient label and gluten reference
+dish-41,held,H-europe,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Meat filling > Contains > Matched “pork”,
+dish-42,held,H-europe,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Butter > Matches Milk,
+dish-43,held,H-europe,dish,avoid,dish,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+dish-44,held,H-europe,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Marinade > Contains > Yogurt > Matches Milk,
+dish-45,held,H-europe,dish,avoid,dish,N,U,0,0,1,0,0,0,1,1,Incomplete label or per-serving information,Fermented rice batter > Formulation varies. Check the ingredient label,Ingredient assessment
+dish-46,held,H-oven,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Brownie batter > Contains > Eggs > Matches Egg,
+dish-47,held,H-oven,dish,avoid,dish,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+dish-48,held,H-oven,dish,avoid,dish,X,X,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Shared equipment or facility > oats,Precaution
+dish-49,held,H-oven,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Custard > Contains > Milk > Matches Milk,
+dish-50,held,H-oven,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Milk > Matches Milk,
+dish-51,held,H-oven,dish,avoid,dish,M,M,1,0,1,0,0,1,1,1,"Ingredients · Possible match, check label",Inferred ingredient > Milk > Matches Milk > Check the actual preparation,
+dish-52,held,H-oven,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Custard > Contains > Egg > Matches Egg,
+dish-53,held,H-oven,dish,avoid,dish,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+dish-54,held,H-oven,dish,avoid,dish,N,N,1,0,0,0,0,0,0,1,No match in available product information,,
+dish-55,held,H-oven,dish,avoid,dish,P,P,1,1,1,0,0,1,1,1,Ingredients,Ingredient choice > Choose one → Almond flakes > Almond > Matches Tree Nuts,
