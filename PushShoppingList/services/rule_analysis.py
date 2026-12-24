@@ -70,14 +70,14 @@ def key(category, rule):
     return sha256(json.dumps([category, terms], ensure_ascii=False).encode()).hexdigest()
 
 
-def specifications(rules, custom):
+def specifications(rules, custom, *, batched=True):
     """Only complete, authorized sets of alternatives can count toward AI coverage."""
     from .product_food_checks import CATEGORIES
     specs = {}
     for category in CATEGORIES:
         for rule in rules.get(category, ()):
             terms = sorted({knowledge.normalize(t) for t in rule["terms"]})
-            if not terms or len(terms) > 25:
+            if not terms or (not batched and len(terms) > 25):
                 continue
             if all(t == "gluten" or allergen_mapping.topic(t) or (custom and custom_term(t)) for t in terms):
                 specs[key(category, rule)] = dict(category=category, terms=terms)
@@ -93,14 +93,15 @@ def missing(name, context, keys, data):
     return tuple(k for k in sorted(keys) if not current(data["pairs"].get((name, context, k)), data))
 
 
-def pair_info(name, context, rid, data, eligible):
+def pair_info(name, context, rid, data, eligible, *, allowed=None):
     saved = data.get("pairs", {}).get((name, context, rid))
-    state, _ = knowledge.status(name, data)
-    if not name or not eligible or not permitted(name):
+    if not name or not eligible or not (permitted(name) if allowed is None else allowed):
         return {"coverage": "local_only"}
-    outstanding = rid in data["analysis_requests"].get((name, context), ())
-    if state == "unavailable" or (outstanding and state in ("pending", "failed")):
-        return {"coverage": state}
+    if data.get("unavailable"):
+        return {"coverage": "unavailable"}
+    claim = data.get("pair_jobs", {}).get((name, context, rid))
+    if claim:
+        return {"coverage": claim[0]}
     if current(saved, data):
         return dict(saved, coverage="assessed")
     return {"coverage": "stale" if saved else "missing" if data.get("enabled") else "off"}
@@ -155,12 +156,16 @@ def matrix(items, rules, household, evaluations):
     if not data:
         return None
     specs = specifications(rules, data["custom"])
-    ordered = [(key(c, r), r) for c in CATEGORIES for r in rules.get(c, ())]
+    ordered = [(key(c, r), r, household.names(r["people"])) for c in CATEGORIES for r in rules.get(c, ())]
     rows = []
     counts = {}
+    identities = set()
+    compared = {}
+    local_decisive = unresolved = 0
     now = int(time.time())
 
     def visit(item, alternative, path, depth=0):
+        nonlocal local_decisive, unresolved
         if depth >= 24:
             return
         if isinstance(item, str):
@@ -170,18 +175,30 @@ def matrix(items, rules, household, evaluations):
         name = knowledge.identity(item)
         display = knowledge.options.ingredient_name(item) or "Unknown ingredient"
         if not item.get("options"):
-            result = evaluate_product({"ingredients": [item]}, rules)
+            # This cache lives for one projection, source and active household.
+            # Match the entire input including notes, label evidence and selected children.
+            signature = json.dumps(item, sort_keys=True, ensure_ascii=False)
+            if signature not in compared:
+                compared[signature] = evaluate_product({"ingredients": [item]}, rules)
+            result = compared[signature]
             if not depth:
                 evaluations[id(item)] = result
             cells = []
             decisions = knowledge.decisions_for(item, data)
-            for (rid, rule), check in zip(ordered, result["checks"]):
-                info = pair_info(name, CONTEXT.get(), rid, data, rid in specs)
+            if name:
+                identities.add((name, knowledge.decision_scope(item)))
+            allowed = permitted(name)
+            for (rid, rule, profiles), check in zip(ordered, result["checks"]):
+                info = pair_info(name, CONTEXT.get(), rid, data, rid in specs, allowed=allowed)
                 coverage = info["coverage"]
                 counts[coverage] = counts.get(coverage, 0) + 1
-                if any(knowledge.normalize(t) in decisions for t in rule["terms"]):
+                if decisions and any(knowledge.normalize(t) in decisions for t in rule["terms"]):
                     info = dict(coverage=coverage, decision="User decision takes precedence")
-                cells.append(dict(check, profiles=household.names(rule["people"]), ai=info))
+                decisive = (check.get("presence") == "confirmed" or check.get("state") == "verified_compatible"
+                            or check["outcome"] in ("blocked", "required", "preferred"))
+                local_decisive += int(decisive)
+                unresolved += int(not decisive and check["outcome"] in ("review", "unknown", "missing"))
+                cells.append(dict(check, profiles=profiles, ai=info))
             rows.append(dict(ingredient=display, alternative=alternative, path=path, checks=cells))
         for selected, label, child in child_groups(item):
             visit(child, alternative or not selected, " → ".join(filter(None, (path, display, label))), depth+1)
@@ -191,6 +208,11 @@ def matrix(items, rules, household, evaluations):
             for item in option["items"]:
                 visit(item, option["id"] != group.get("selected_option_id", group["options"][0]["id"]),
                       option.get("label", "") if len(group["options"]) > 1 else "")
+    total = sum(counts.values())
+    eligible = total - counts.get("local_only", 0)
     return dict(rows=rows, counts=counts, checked=now, rules=len(ordered),
+                occurrences=len(rows), unique_ingredients=len(identities), eligible_pairs=eligible,
+                local_decisive=local_decisive, unresolved=unresolved,
+                ai_remaining=eligible - counts.get("assessed", 0),
                 configuration_conflicts=configuration_conflicts(rules, household),
-                total=sum(counts.values()), context=CONTEXT.get())
+                total=total, context=CONTEXT.get())

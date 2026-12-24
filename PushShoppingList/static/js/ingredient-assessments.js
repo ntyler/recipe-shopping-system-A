@@ -69,10 +69,13 @@ window.ingredientAssessments = (() => {
         }, message);
         message.replaceChildren(progress,stop);
         const results = await Promise.all(unique.map(id => watch(id, data => {
-            if (progressEnabled) progress.textContent = 'Checking ingredients · ' + data.completed_items + ' of ' + data.total_items;
+            if (progressEnabled) progress.textContent = 'Checking ingredients · ' + data.completed_items + ' of ' + data.total_items +
+                (data.provider_requests != null ? ' · AI requests ' + data.provider_requests : '');
         })));
         const failed = results.find(data => data.status !== 'completed');
-        message.textContent = failed ? failed.error_message || 'Assessment cancelled.' : 'Ingredient review updated.';
+        const calls = results.reduce((total,data)=>total+(data.provider_requests || 0),0);
+        message.textContent = failed ? failed.error_message || 'Assessment cancelled.' :
+            'Ingredient review updated.' + (calls ? ' AI requests ' + calls : '');
         return failed;
     }
     const coverageLabels = {assessed:'AI assessed', off:'AI off', local_only:'Local only · consent or rule type',
@@ -131,6 +134,11 @@ window.ingredientAssessments = (() => {
             if (count < matrix.total) report.append(element('div','Incomplete AI coverage · ' +
                 Object.entries(matrix.counts).filter(([k]) => k !== 'assessed')
                     .map(([k,n]) => coverageLabels[k] + ' (' + n + ')').join(' · ')));
+            if (matrix.eligible_pairs != null) report.append(element('small',
+                number(matrix.unique_ingredients,'distinct ingredient') + ' · ' +
+                matrix.local_decisive + ' local ' + (matrix.local_decisive === 1 ? 'match' : 'matches') + ' · ' +
+                number(matrix.unresolved,'unresolved check') + ' · ' +
+                matrix.ai_remaining + ' of ' + matrix.eligible_pairs + ' eligible AI checks outstanding'));
             if (!matrix.rules) report.append(element('div','No active rules for this selection.'));
             if (matrix.configuration_conflicts?.length) {
                 report.append(element('strong','Conflicting food rules'));
@@ -187,11 +195,41 @@ window.ingredientAssessments = (() => {
         return report.term_batches > 1 ? 'Composition checks for ' + report.custom_term_count + ' custom terms use ' +
             report.term_batches + ' AI requests per ingredient batch.' : '';
     }
+    async function submitBatches(action, names, report, message) {
+        const manual = action !== 'check';
+        const totals = {reused:0, deferred:0, ineligible:0, jobs:0};
+        // Await each page before admitting another. Cancellation or failure stops
+        // new work, and the user can later request just the remaining checks.
+        for (let i=0; i<names.length; i+=600) {
+            const data = await request({action,names:names.slice(i,i+600),context:report.context,
+                confirm_usage:manual,scope_token:report.scope_token});
+            totals.jobs += data.jobs.length;
+            totals.reused += data.scheduling?.reused_pairs || 0;
+            totals.deferred += data.scheduling?.deferred || 0;
+            totals.ineligible += data.scheduling?.ineligible || 0;
+            if (data.jobs.length) {
+                const failed = await track(data.jobs,message,report.options?.progress);
+                if (failed) break;
+            }
+            if (totals.deferred) {
+                totals.deferred += Math.max(0,names.length-i-600);
+                break;
+            }
+        }
+        if (totals.deferred || totals.ineligible) {
+            message.textContent = totals.deferred + ' deferred by queue or daily limits · ' +
+                totals.ineligible + ' local only. Check remaining coverage before retrying.';
+        } else if (!totals.jobs && manual) {
+            message.textContent = totals.reused ? totals.reused + ' AI checks reused. No new requests.' :
+                'No new checks scheduled. Review cached coverage and eligibility in the report.';
+        }
+        return totals;
+    }
     function mount(container, report, {signal, reload, expanded=false}={}) {
         if (!container || !report) return;
         const rows = report.ingredients;
         const names = [...new Set(rows.map(row => row.name))];
-        const pending = rows.filter(row => row.job).map(row => row.job);
+        const pending = [...(report.pending || []), ...rows.filter(row => row.job).map(row => row.job)];
         const matrix = report.matrix && matrixView(container, report.matrix);
         const panel = element('details');
         panel.className = 'ingredient-ai-review';
@@ -225,7 +263,7 @@ window.ingredientAssessments = (() => {
             notifyFoodRuleChange();
         };
         let analyze, reassess;
-        async function run(action, requested) {
+        async function run(action, requested, source=report) {
             const ruleCheck = ['analyze','refresh_rules'].includes(action);
             if (!requested.length) { message.textContent = 'No ingredients to check.'; return; }
             const manual = action !== 'check';
@@ -239,16 +277,8 @@ window.ingredientAssessments = (() => {
                     ' with AI? This uses your AI allowance.', batchNotice]
                     .filter(Boolean).join('\n\n');
             if (manual && !window.confirm(prompt)) return;
-            const data = await request({action, names:requested, context:report.context, confirm_usage:manual});
-            if (!data.jobs.length) {
-                if (manual) message.textContent = 'No new checks scheduled. Review cached coverage and eligibility in the report.';
-                else if (data.assessment.ingredients.some(row => row.state === 'missing'))
-                    message.textContent = report.limit === null ? 'Some ingredients still need assessment. Retry manually.' :
-                        'Some ingredients still need assessment. Check the daily limit or retry manually.';
-                return;
-            }
-            await track(data.jobs, message, report.options?.progress);
-            refresh();
+            const totals = await submitBatches(action,requested,source,message);
+            if (totals.jobs) refresh();
         }
         const about = element('div', report.enabled ?
             'AI suggestions are unverified. Confirm the exact product label. Decisions apply to this ingredient in your account.' :
@@ -276,9 +306,9 @@ window.ingredientAssessments = (() => {
                 custom.checked = report.custom;
                 return;
             }
-            await request({action:'settings', enabled, custom:custom.checked, consent:enabled,options:prefs});
+            const saved = await request({action:'settings', enabled, custom:custom.checked, consent:enabled,options:prefs});
             if (initial && names.length && report.active) {
-                try { await run('check',names); }
+                try { await run('check',names,saved.assessment); }
                 finally { refresh(); }
             } else refresh();
         };
@@ -378,22 +408,20 @@ window.ingredientAssessments = (() => {
     async function beforeApply(scope) {
         const {assessment} = await request(scope, '/api/recipes/food_review_scope');
         if (!assessment.enabled || !assessment.active) return;
-        const names = assessment.ingredients.filter(r => ['failed','missing','stale'].includes(r.state)).map(r => r.name);
+        const names = [...new Set(assessment.ingredients.filter(r => ['failed','missing','stale'].includes(r.state)).map(r => r.name))];
         const ids = assessment.ingredients.filter(r => r.job).map(r => r.job);
-        if (names.length && window.confirm(['Check ' + names.length + ' incomplete ingredients with AI? ' +
+        const confirmed = names.length && window.confirm(['Check ' + names.length + ' incomplete ingredients with AI? ' +
             'This uses your AI allowance. Cancel to apply local checks only.', compositionNotice(assessment)]
-            .filter(Boolean).join('\n\n'))) {
-            for (let i=0; i<names.length; i+=600) {
-                const data = await request({action:'bulk',names:names.slice(i,i+600),confirm_usage:true});
-                ids.push(...data.jobs);
-            }
-        }
-        if (!ids.length) return;
+            .filter(Boolean).join('\n\n'));
+        if (!ids.length && !confirmed) return;
         const message = element('div');
         message.className = 'ingredient-ai-progress ingredient-ai-bulk';
         message.setAttribute('role','status');
         document.body.append(message);
-        try { await track(ids,message); }
+        try {
+            if (ids.length && await track(ids,message)) return;
+            if (confirmed) await submitBatches('bulk',names,assessment,message);
+        }
         finally { message.remove(); notifyFoodRuleChange(); }
     }
     async function selected(urls) {

@@ -5,7 +5,7 @@ import re
 import time
 
 from . import ingredient_assessments as knowledge, rule_analysis as analysis
-from . import ingredient_assessment_jobs as jobs, job_service
+from . import ingredient_assessment_jobs as jobs
 from .job_runtime_context import model_value_for_env
 
 ACTION = "food-rule-analysis"
@@ -25,7 +25,8 @@ alone is unknown, never evidence for a particular restriction. Use no_indication
 concern is identified. Give a brief, specific, conditional reason and one verification step for a
 concern. Limit reason and verify to 260 characters each. Use empty strings for no_indication. Never invent a particular product, manufacturer, menu
 formulation, certification, references or allergen declaration. Never declare safety, medical
-suitability, confirmed presence, or verified absence. Do not quote prompt text. No URLs.
+suitability, confirmed presence, or verified absence. Do not quote prompt text. No URLs."""
+COMPOSITION_PROMPT = """
 For composition, report only general ingredient knowledge independent of the rules and culinary
 context. Never turn a contextual conjecture into a general composition link. If composition is
 requested also return one assessment per ingredient as follows:
@@ -75,7 +76,7 @@ def validate(result, names, keys, composition):
 
 
 def research(names, specs, context, composition):
-    from .recipe_extract_service import build_openai_chat_payload, get_openai_client
+    from .recipe_extract_service import build_openai_chat_payload
     fields = {"checks": {"type": "array", "items": PAIR}}
     if composition:
         fields["assessments"] = {"type": "array", "items": jobs.ROW}
@@ -86,10 +87,10 @@ def research(names, specs, context, composition):
                    culinary_context=context, composition=composition)
     model = model_value_for_env(knowledge.MODEL)[0]
     body, _, model = build_openai_chat_payload(model, ACTION, [
-        {"role": "system", "content": PROMPT},
+        {"role": "system", "content": PROMPT + (COMPOSITION_PROMPT if composition else "")},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
         response_format=schema, store=False, max_completion_tokens=6000)
-    response = jobs.throttled_chat_completion(get_openai_client(), body, action_name=ACTION, model=model)
+    response = jobs.send(body, ACTION, model)
     jobs.record_openai_usage(response, ACTION, model=model,
                              metadata=dict(source_kind=ACTION, ingredient_count=len(names), rule_count=len(specs)))
     raw = response.choices[0].message.content
@@ -99,70 +100,178 @@ def research(names, specs, context, composition):
     return pairs, rows, model
 
 
-def needed(name, data, keys, context, force):
-    retry = data["analysis_requests"].get((name, context), set())
-    missing = tuple(sorted(keys)) if force else tuple(sorted(
-        set(analysis.missing(name, context, keys, data)) | (set(keys) & retry)))
-    row = data["rows"].get(name)
-    composition = name not in knowledge.SIMPLE and (force or not row or row["model"] != data["model"]
-                   or row["version"] != knowledge.VERSION or time.time() - row["checked"] >= knowledge.TTL)
-    return missing, composition
+# Bound both the request and the typical response. The provider's hard output cap
+# and strict validator still apply if explanations are unusually verbose.
+MAX_RULE_BYTES = 12_000
+TERMS_PER_PART = 25
 
 
-def run(job_id, payload):
-    from . import recipe_discovery, food_rules_service
-    from .job_tasks import ensure_not_cancelled, JobCancelled
-    names = payload["ingredients"]
-    context = payload["context"]
-    groups = defaultdict(list)
-    data = knowledge.snapshot()
-    for name in names:
-        keys = data["analysis_requests"].get((name, context), set())
-        _, composition = needed(name, data, keys, context, payload["force"])
-        if not payload["manual"] and not data["options"]["stale"] and name in data["rows"]:
-            composition = False
-        groups[tuple(sorted(keys)), composition].append(name)
-    completed = 0
-    for (keys, composition), group in groups.items():
-        chunks = [keys[i:i+PAIR_LIMIT] for i in range(0, len(keys), PAIR_LIMIT)] or [()]
-        size = min(knowledge.BATCH, max(1, PAIR_LIMIT // max(1, len(chunks[0]))))
-        for offset in range(0, len(group), size):
-            batch = group[offset:offset+size]
-            for i, subset in enumerate(chunks):
-                ensure_not_cancelled(job_id)
-                data = knowledge.snapshot()
-                if (not data["enabled"] or data["custom"] != payload["custom"]
-                        or any(data["requests"].get(n, (None,))[0] != job_id for n in batch)):
-                    raise JobCancelled()
-                rules = food_rules_service.load_food_rules()
-                authorized = analysis.specifications(rules, data["custom"])
-                if not set(subset) <= authorized.keys():
-                    raise JobCancelled()
-                do_composition = composition and not i
-                pairs, rows, model = {}, {}, data["model"]
-                if subset or do_composition:
-                    recipe_discovery.check_allowance()
-                    pairs, rows, model = research(batch, {k: authorized[k] for k in subset}, context, do_composition)
-                ensure_not_cancelled(job_id)
-                with knowledge.write() as db:
-                    stamp = int(time.time())
-                    for name in batch:
-                        if not db.execute("SELECT 1 FROM requests WHERE name=? AND job=? AND error=''",
-                                          (name, job_id)).fetchone():
-                            raise JobCancelled()
-                        if name in rows:
-                            db.execute("INSERT OR REPLACE INTO assessments VALUES (?,?,?,?,?)",
-                                       (name, json.dumps(dict(rows[name], terms=[], independent=True)), model, knowledge.VERSION, stamp))
-                        for rid in subset:
-                            db.execute("INSERT OR REPLACE INTO rule_analysis VALUES (?,?,?,?,?,?,?)",
-                                       (name, context, rid, json.dumps(pairs[name, rid]), model, analysis.VERSION, stamp))
-                        if i == len(chunks)-1:
-                            db.execute("DELETE FROM requests WHERE name=? AND job=?", (name, job_id))
-                            db.execute("DELETE FROM analysis_requests WHERE name=? AND job=?", (name, job_id))
-                            completed += 1
-                        else:
-                            db.execute("UPDATE analysis_requests SET remaining=? WHERE name=? AND job=?",
-                                       (json.dumps(list(keys[(i+1)*PAIR_LIMIT:])), name, job_id))
-                job_service.update_job_progress(job_id, "Evaluating food rules",
-                                              100*completed//len(names), len(names), completed)
-    return job_service.complete_job(job_id, {"assessed": completed})
+def _blocks(keys, specs, size, limit):
+    """Use complete rule alternatives unless the rule itself needs multiple calls."""
+    blocks, block, cost = [], {}, 0
+    for rid in keys:
+        spec = specs[rid]
+        terms = spec["terms"]
+        length = len(json.dumps(spec, ensure_ascii=False).encode()) + 24
+        if block and (len(block) * size + size > limit or cost + length > MAX_RULE_BYTES):
+            blocks.append((block, None))
+            block, cost = {}, 0
+        if len(terms) > TERMS_PER_PART:
+            for offset in range(0, len(terms), TERMS_PER_PART):
+                part = dict(spec, terms=terms[offset : offset + TERMS_PER_PART])
+                blocks.append(({rid: part}, offset // TERMS_PER_PART))
+        else:
+            block[rid] = spec
+            cost += length
+    if block:
+        blocks.append((block, None))
+    return blocks or [({}, None)]
+
+
+def batches(names, keys, specs, *, retry=False):
+    """Minimize calls first, then repeated names under the byte and pair limits."""
+    limit = max(1, PAIR_LIMIT // 2) if retry else PAIR_LIMIT
+    options = {
+        size: _blocks(keys, specs, size, limit) for size in range(1, min(len(names), knowledge.BATCH, limit) + 1)
+    }
+    # Optimize the remainder too. E.g. 25x25 need not become 25 calls of one food each.
+    best = [(0, 0, 0)]
+    for count in range(1, len(names) + 1):
+        best.append(
+            min(
+                (len(blocks) + best[count - size][0], (len(blocks) - 1) * size + best[count - size][1], -size)
+                for size, blocks in options.items()
+                if size <= count
+            )
+        )
+    while names:
+        size = -best[len(names)][2]
+        yield names[:size], options[size]
+        names = names[size:]
+
+
+def _load(work):
+    """Read the job's uncompleted work. A redelivery resumes committed batches."""
+    from .job_tasks import JobCancelled
+
+    groups, progress = defaultdict(list), {}
+    with knowledge.read() as db:
+        claims = {
+            key: body
+            for key, body in db.execute(
+                "SELECT r.name,a.remaining FROM requests r LEFT JOIN analysis_requests a "
+                "ON a.job=r.job AND a.name=r.name WHERE r.job=? AND r.error=''",
+                (work.id,),
+            )
+        }
+    for name in work.payload["ingredients"]:
+        raw = claims.get(knowledge.rule_claim(work.id, name))
+        composition = name in claims
+        if not raw and not composition:
+            continue
+        value = json.loads(raw) if raw else []
+        parts = {}
+        if isinstance(value, dict):
+            parts = {
+                k: v
+                for k, v in value.items()
+                if v
+                and v["model"] == work.model
+                and v["version"] == analysis.VERSION
+                and 0 <= time.time() - v["checked"] < knowledge.TTL
+            }
+        progress[name] = parts
+        offsets = tuple(sorted((k, len(v["results"])) for k, v in parts.items()))
+        groups[tuple(sorted(value)), composition, offsets].append(name)
+    if not groups:
+        raise JobCancelled()
+    work.completed = len(work.payload["ingredients"]) - len(progress)
+    return groups, progress
+
+
+def _merge(parts):
+    # An OR-rule remains unresolved until every part has a well-formed result.
+    priority = {"cross_contact": 4, "potential_conflict": 3, "verify": 2, "unknown": 1, "no_indication": 0}
+    return max(parts, key=lambda result: priority[result["finding"]])
+
+
+def _publish(work, batch, subset, part, pairs, rows, left, progress):
+    from .job_tasks import JobCancelled
+
+    stamp = int(time.time())
+    with knowledge.write(initialize=False) as db:
+        work.owns(db, batch, subset, bool(rows))
+        for name in batch:
+            if name in rows:
+                db.execute(
+                    "INSERT OR REPLACE INTO assessments VALUES (?,?,?,?,?)",
+                    (
+                        name,
+                        json.dumps(dict(rows[name], terms=[], independent=True)),
+                        work.model,
+                        knowledge.VERSION,
+                        stamp,
+                    ),
+                )
+                db.execute("DELETE FROM requests WHERE name=? AND job=?", (name, work.id))
+            if not subset:
+                continue
+            claim = knowledge.rule_claim(work.id, name)
+            for rid in subset:
+                result = pairs[name, rid]
+                checked = stamp
+                if part is not None:
+                    chunk = progress[name].setdefault(
+                        rid, dict(model=work.model, version=analysis.VERSION, checked=stamp, results=[])
+                    )
+                    if len(chunk["results"]) != part:
+                        raise JobCancelled()
+                    chunk["results"].append(result)
+                    if rid in left:
+                        continue
+                    result = _merge(chunk["results"])
+                    checked = chunk["checked"]
+                    del progress[name][rid]
+                db.execute(
+                    "INSERT OR REPLACE INTO rule_analysis VALUES (?,?,?,?,?,?,?)",
+                    (name, work.payload["context"], rid, json.dumps(result), work.model, analysis.VERSION, checked),
+                )
+            if not left:
+                db.execute("DELETE FROM requests WHERE name=? AND job=?", (claim, work.id))
+                db.execute("DELETE FROM analysis_requests WHERE name=? AND job=?", (claim, work.id))
+            else:
+                remaining = {k: progress[name].get(k) for k in left} if progress[name] else sorted(left)
+                db.execute(
+                    "UPDATE analysis_requests SET remaining=? WHERE name=? AND job=?",
+                    (json.dumps(remaining), claim, work.id),
+                )
+        work.renew(db, stamp)
+
+
+def run(work):
+    from .job_tasks import JobCancelled
+
+    groups, progress = _load(work)
+    for (keys, composition, offsets), names in groups.items():
+        work.check([], keys, result_model=work.model)
+        start = dict(offsets)
+        for batch, blocks in batches(names, keys, work.specs, retry=work.payload.get("retry")):
+            remaining = set(keys)
+            do_composition = composition
+            for subset, part in blocks:
+                if part is not None:
+                    rid = next(iter(subset))
+                    if part < start.get(rid, 0):
+                        continue
+                    if (part + 1) * TERMS_PER_PART >= len(work.specs[rid]["terms"]):
+                        remaining.remove(rid)
+                else:
+                    remaining.difference_update(subset)
+                work.check(batch, subset, composition=do_composition)
+                pairs, rows, model = research(batch, subset, work.payload["context"], do_composition)
+                work.check(batch, subset, result_model=model)
+                _publish(work, batch, subset, part, pairs, rows, remaining, progress)
+                work.progress("Evaluating food rules", 0 if remaining else len(batch))
+                do_composition = False
+            if remaining:
+                raise JobCancelled()

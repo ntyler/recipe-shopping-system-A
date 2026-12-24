@@ -1528,7 +1528,9 @@ def food_assessments():
             job = job_service.get_job(str(body.get("job", ""))[:64])
             if not job or job["user_id"] != active_user_id() or job["job_type"] != knowledge.TYPE:
                 return jsonify(error="Assessment unavailable."), 404
-            return jsonify({k: job[k] for k in ("status", "progress_percent", "completed_items", "total_items", "error_message")})
+            public = {k: job[k] for k in ("status", "progress_percent", "completed_items", "total_items", "error_message")}
+            public["provider_requests"] = (job.get("result_payload") or {}).get("provider_requests")
+            return jsonify(public)
         # Revoking consent remains available even if the rules cannot be read.
         disabling = action == "settings" and body.get("enabled") is False
         if not disabling:
@@ -1552,19 +1554,22 @@ def food_assessments():
             raise ValueError("Use up to 600 short ingredient names.")
         names = list(dict.fromkeys(knowledge.normalize(n) for n in names))
         jobs = []
+        scheduling = {}
         if action in ("check", "reassess", "bulk", "analyze", "refresh_rules"):
             manual = action != "check"
             if manual and body.get("confirm_usage") is not True:
                 raise ValueError("Confirm AI usage before reassessment.")
             if not knowledge.snapshot().get("enabled"):
                 raise ValueError("Enable AI ingredient assessment first.")
+            if ("scope_token" in body and body["scope_token"] != knowledge.scope_token(rules, knowledge.snapshot())):
+                return jsonify(error="Food rules or sharing settings changed. Reopen Food Review."), 409
             from PushShoppingList.services import rule_analysis
             context = rule_analysis.culinary_context({"context": body.get("context", "")})
             jobs = assessment_jobs.schedule(names, rules, force=action in ("refresh_rules", "reassess"),
                                              manual=manual, context=context,
-                                             analyze=action in ("analyze", "refresh_rules"))
+                                             analyze=action in ("analyze", "refresh_rules"), stats=scheduling)
         report = knowledge.report(names, rules)
-        response = jsonify(ok=True, assessment=report, jobs=jobs, pending=knowledge.pending_jobs())
+        response = jsonify(ok=True, assessment=report, jobs=jobs, pending=knowledge.pending_jobs(), scheduling=scheduling)
         response.cache_control.no_store = True
         return response
     except (PlanError, RulesUnavailable):

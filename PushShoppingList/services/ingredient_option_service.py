@@ -159,6 +159,9 @@ def usable_substitution_value(value):
 def ingredient_name(item):
     if not isinstance(item, dict):
         return clean_text(item)
+    # Reading the canonical name requires no deep copy of the entire recipe tree.
+    if item.get("ingredient"):
+        return clean_text(item["ingredient"])
     item = canonical_ingredient_option_aliases(item)
     return clean_text(
         item.get("ingredient")

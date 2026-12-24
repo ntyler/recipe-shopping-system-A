@@ -127,6 +127,39 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             console.log(JSON.stringify({errors,warnings,base}));
             return;
         }
+        if (scenario === 'assessment-pages') {
+            const calls = [];
+            const ingredients = Array.from({length:601},(_,i)=>({name:'Blend '+i,state:'missing'}));
+            ingredients.push(ingredients[0]);
+            await page.route('**/api/recipes/food_review_scope',route => route.fulfill({json:{assessment:{
+                active:true,enabled:true,ingredients,scope_token:'scope'
+            }}}));
+            let cancel = false;
+            await page.route('**/api/food_rules/assessments',route => {
+                if (route.request().method() !== 'POST') return route.continue();
+                const data = route.request().postDataJSON();
+                if (data.action === 'progress') {
+                    calls.push('progress');
+                    return route.fulfill({json:{status:cancel?'cancelled':'completed'}});
+                }
+                assert.equal(data.action,'bulk');
+                assert.equal(data.scope_token,'scope');
+                assert.equal(data.confirm_usage,true);
+                calls.push(data.names.length);
+                return route.fulfill({json:{jobs:['mock-page']}});
+            });
+            page.on('dialog',dialog=>dialog.accept());
+            const apply = () => page.evaluate(()=>window.ingredientAssessments.beforeApply({scope:'current'}));
+            await apply();
+            assert.deepEqual(calls,[600,'progress',1,'progress']);
+            calls.length = 0;
+            cancel = true;
+            await page.setViewportSize({width:390,height:844});
+            await apply();
+            assert.deepEqual(calls,[600,'progress']);
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if (['matrix', 'composition-retry', 'review-integrity'].includes(scenario)) {
             page.setDefaultTimeout(16000);
             const warnings = [], requests = [];
@@ -188,6 +221,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await tool('Food Rules Analysis Report');
             const report = bar.locator('.rule-matrix');
             await report.locator('details').first().waitFor();
+            assert.match(await report.innerText(), /eligible AI checks outstanding/);
             if (scenario === 'review-integrity') {
                 await report.locator('details > summary').first().click();
                 await report.getByText('Present · Review required', {exact:true}).waitFor();

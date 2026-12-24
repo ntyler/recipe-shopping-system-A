@@ -31,7 +31,17 @@ If an older check reported “Too many custom terms,” keep your rules and matc
 
 Composition checks group eligible custom matching terms into sets of 40. Several terms can belong to one rule. For example, 49 terms take two AI requests for each batch of ingredients. Each request uses the AI allowance, while each ingredient counts once toward the automatic ingredient limit. The worker saves a new composition result only after all sets for that batch succeed. Rule-by-rule analysis has its own coverage count in the report.
 
+After an interruption, **Check missing composition** can resume validated sets for the same terms and model. **Analyze Food Rules with AI** can resume incomplete rule checks. **Reassess** requests a fresh pass. Opening a report never starts a retry.
+
+For an eligible rule with more than 25 distinct terms, the worker checks the alternatives in parts. The report counts one rule and waits for every part before recording a completed check. If a term isn't eligible for sharing, the entire rule stays local.
+
+Large requests are submitted in pages of up to 600 distinct names. The next page waits for the previous one. Cancellation, a failure, a changed sharing scope or an admission limit can leave checks outstanding. Reopen the report before choosing whether to resume.
+
 ## Interpret a result
+
+The report counts each ingredient occurrence, including nested components and alternatives. Repeated occurrences can reuse the same assessment. **Local checks** counts comparisons, while **AI checks** counts comparisons covered by a current AI result. One provider request can cover many comparisons. A completed AI check can still leave the evidence unresolved.
+
+**Distinct ingredients** uses the normalized food identity and available product details. **Local matches** includes direct rule matches and verified product evidence. **Unresolved checks** counts checks that need verification or have a missing requirement. **Eligible AI checks outstanding** counts eligible comparisons without current coverage, including checks awaiting consent, in progress or interrupted.
 
 The older review used local matching and optional ingredient composition information. A generic formulation warning could appear next to the first restriction in the list. Review now groups that uncertainty under the ingredient. A warning about a variable sauce by itself says nothing specific about citric acid.
 
@@ -55,6 +65,8 @@ The existing ingredient assessment worker handles admission, account ownership, 
 The application defaults to 12 ingredients per batch, up to 36 ingredient and rule pairs per structured response, 90 days of reuse and 48 automatic ingredients per day for capped plans. Operators can reduce those defaults using `FOOD_AI_BATCH`, `FOOD_AI_CACHE_DAYS` and `FOOD_AI_DAILY_LIMIT` respectively. Unlimited plans retain their existing exemption unless the user sets a personal cap.
 
 ## Implementation and validation
+
+The [Phase 2B assessment report](food-rule-assessment-phase-2b.md) explains how the worker reserves work, recovers partial results and reports coverage. It also includes benchmark results and rollout guidance.
 
 - `services/rule_analysis.py` selects eligible restrictions, constructs the coverage report and reconciles inferences with the shared product evaluator. Profile changes use category and normalized matching terms. Reordering or relabeling identical rules does not invalidate evidence.
 - `services/rule_analysis_jobs.py` batches missing checks, validates structured output, rechecks authorization and records usage. A failed chunk stays incomplete. Valid completed chunks can be reused during retry.

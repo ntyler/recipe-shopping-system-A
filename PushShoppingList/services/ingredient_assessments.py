@@ -24,6 +24,23 @@ def _limit(key, default):
 TTL = _limit("CACHE_DAYS", 90) * 86400
 BATCH = _limit("BATCH", 12)
 TERM_BATCH = 40
+LEASE = 1800
+COMPOSITION = "@composition"
+
+
+def rule_claim(job, name):
+    # '@' is excluded by clean(). Separate jobs may cover different rules
+    # or contexts for the same food, but share one composition reservation.
+    return f"@{job}@{name}"
+
+
+def claim_name(key):
+    return key.split("@", 2)[-1] if key.startswith("@") else key
+
+
+def live(started, error, now):
+    return not error and 0 <= now - started < LEASE
+
 AUTO_LIMIT = _limit("DAILY_LIMIT", 48)
 DEFAULTS = dict(imports=True, added=True, changed=True, rules=False, stale=True, progress=True,
                 analyze=False, daily=None)
@@ -152,7 +169,20 @@ def _path():
 
 
 @contextmanager
-def write():
+def read():
+    """Read just the worker's claims, without decoding unrelated assessment history."""
+    path = _path()
+    if not path:
+        raise ValueError("Sign in to manage assessments.")
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+@contextmanager
+def write(*, initialize=True):
     path = _path()
     if not path:
         raise ValueError("Sign in to manage assessments.")
@@ -160,7 +190,8 @@ def write():
     db = sqlite3.connect(str(path), timeout=10)
     try:
         with db:
-            db.executescript("""
+            if initialize:
+                db.executescript("""
                 CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, enabled INTEGER, custom INTEGER);
                 CREATE TABLE IF NOT EXISTS automatic_usage(started INTEGER);
                 CREATE TABLE IF NOT EXISTS rule_analysis(
@@ -203,7 +234,7 @@ def snapshot(*, refresh=False):
     if not refresh and cached and cached["user"] == key:
         return cached
     value = dict(user=key, enabled=False, custom=False, rows={}, requests={}, decisions={}, model="", answers={},
-                 pairs={}, analysis_requests={}, options=DEFAULTS.copy())
+                 pairs={}, analysis_requests={}, pair_jobs={}, options=DEFAULTS.copy())
     path = _path()
     if path and path.is_file():
         try:
@@ -222,10 +253,17 @@ def snapshot(*, refresh=False):
                         value["pairs"][name, context, rule] = dict(json.loads(body), model=model,
                                                                   version=version, checked=checked)
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='analysis_requests'").fetchone():
-                    for name, context, remaining in db.execute(
-                            "SELECT a.name,a.context,a.remaining FROM analysis_requests a "
+                    for claim, context, remaining, job, started, error in db.execute(
+                            "SELECT a.name,a.context,a.remaining,r.job,r.started,r.error FROM analysis_requests a "
                             "JOIN requests r ON r.name=a.name AND r.job=a.job"):
-                        value["analysis_requests"][name, context] = set(json.loads(remaining))
+                        if context == COMPOSITION:
+                            continue
+                        name = claim_name(claim)
+                        pending = json.loads(remaining)
+                        value["analysis_requests"].setdefault((name, context), set()).update(pending)
+                        state = "pending" if live(started, error, time.time()) else "failed"
+                        for rid in pending:
+                            value["pair_jobs"][name, context, rid] = (state, job)
                 value["model"] = model_value_for_env(MODEL)[0]
                 for name, body, model, version, checked in db.execute("SELECT * FROM assessments"):
                     value["rows"][name] = dict(json.loads(body), model=model, version=version, checked=checked)
@@ -262,10 +300,12 @@ def settings(enabled, custom=False, options=None):
             choices[key] = value
     with write() as db:
         if data.get("custom") != custom or choices != data.get("options"):
+            db.execute("DELETE FROM analysis_requests WHERE job IN (SELECT job FROM requests WHERE error='')")
             db.execute("DELETE FROM requests WHERE error=''")
         db.execute("INSERT OR REPLACE INTO analysis_options VALUES (1,?)", (json.dumps(choices),))
         db.execute("INSERT OR REPLACE INTO settings VALUES (1,?,?)", (int(enabled), int(enabled and custom)))
         if not enabled:
+            db.execute("DELETE FROM analysis_requests WHERE job IN (SELECT job FROM requests WHERE error='')")
             db.execute("DELETE FROM requests WHERE error=''")
     return snapshot()
 
@@ -283,11 +323,11 @@ def status(name, data, terms=()):
                               if data.get("enabled") else "Composition check incomplete. AI checks are off.")
         if error:
             return "failed", error
-        if time.time() - started < 1800:
+        if live(started, error, time.time()):
             return "pending", job
         return "failed", "Assessment timed out"
     if row:
-        if (row["version"] != VERSION or row["model"] != data["model"] or time.time() - row["checked"] >= TTL
+        if (row["version"] != VERSION or row["model"] != data["model"] or not 0 <= time.time() - row["checked"] < TTL
                 or (data["custom"] and not row.get("independent") and not set(terms).issubset(row["terms"]))):
             return "stale", "Recheck ingredient information"
         return "complete", ""
@@ -308,7 +348,15 @@ def describe(name, data, terms=(), *, scope=""):
 def pending_jobs():
     data = snapshot()
     return sorted({job for job, started, error in data.get("requests", {}).values()
-                   if not error and time.time() - started < 1800})
+                   if live(started, error, time.time())})
+
+
+def scope_token(rules, data):
+    """Bind paged requests to the displayed sharing policy and active term sets."""
+    from . import food_answers, rule_analysis
+    return food_answers.fingerprint([data["model"], data["custom"],
+        sorted(rule_analysis.specifications(rules, data["custom"])),
+        terms_for(rules) if data["custom"] else []])
 
 
 def report(items, rules):
@@ -329,10 +377,14 @@ def report(items, rules):
     from .entitlement_service import has_unlimited_access
     from . import rule_analysis
     specs = rule_analysis.specifications(rules, data["custom"])
+    names = {n for n, scope in variants}
+    pending = {job for (name, context, rid), (state, job) in data.get("pair_jobs", {}).items()
+               if state == "pending" and context == rule_analysis.CONTEXT.get() and rid in specs
+               and name in names}
     return dict(enabled=data["enabled"], custom=data["custom"], limit=None if has_unlimited_access() else AUTO_LIMIT,
                 custom_term_count=len(terms), term_batches=len(term_batches(terms)),
                 options=data["options"], max_daily=AUTO_LIMIT, eligible=len(specs), context=rule_analysis.CONTEXT.get(),
-                active=any(rules.values()),
+                active=any(rules.values()), pending=sorted(pending), scope_token=scope_token(rules, data),
                 ingredients=list(variants.values()))
 
 
@@ -366,7 +418,7 @@ def evidence(item, target, *, require_coverage=True):
         if decision["action"] == "confirm":
             edges.append(dict(kind="contains", target=other, source="user", verified=True,
                               evidence=decision["evidence"]))
-    if row and (row["version"] != VERSION or row["model"] != data["model"] or time.time()-row["checked"] >= TTL):
+    if row and (row["version"] != VERSION or row["model"] != data["model"] or not 0 <= time.time()-row["checked"] < TTL):
         row = {}
     for edge in row.get("edges", ()):
         if edge["target"] not in decisions:
@@ -377,7 +429,9 @@ def evidence(item, target, *, require_coverage=True):
                           evidence="Check the product label", verified=False))
     message = ""
     if require_coverage and name not in SIMPLE:
-        terms = [target] if data.get("custom") and terms_for({"avoid": [{"terms": [target]}]}) else []
+        # A custom-topic test only matters for a current topic-dependent composition.
+        terms = ([target] if row and not row.get("independent") and data.get("custom")
+                 and terms_for({"avoid": [{"terms": [target]}]}) else [])
         state, info = status(name, data, terms)
         if not name and data.get("enabled"):
             message = "Ingredient identity needs review"

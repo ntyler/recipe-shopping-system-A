@@ -45,7 +45,8 @@ def suggest_food_review_alternatives(payload, *, ingredient_only=False):
                                        include_rules=not ingredient_only)
     from . import rule_analysis, ingredient_assessments
     data = ingredient_assessments.snapshot()
-    eligible = rule_analysis.specifications(load_food_rules(), data.get("enabled") and data.get("custom"))
+    eligible = rule_analysis.specifications(load_food_rules(), data.get("enabled") and data.get("custom"),
+                                            batched=False)
     # Keep profile labels and names local, including in the legacy editor.
     safe = dict(review, blocked_by=[], avoid_rules=[], require_rules=[])
     if ingredient_only:
