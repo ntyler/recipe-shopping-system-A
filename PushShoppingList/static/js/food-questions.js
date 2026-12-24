@@ -249,6 +249,9 @@ window.foodQuestions = (() => {
             return translated.replace(/TERM(\d+)X/g,(token,n) => terms[n-1] || token);
         }
         return {message:{primary,followups}, restore(result) {
+            if (typeof result?.primary !== 'string' || !Array.isArray(result.followups) ||
+                result.followups.length !== followups.length || result.followups.some(s => typeof s !== 'string'))
+                throw Error('The translation is incomplete. Please retry.');
             const lines = result.followups.map((s,i) => restore(followups[i],s));
             const additional = extra ? lines.pop() : '';
             return {primary:restore(primary,result.primary), followups:lines, extra:additional};
@@ -285,18 +288,26 @@ window.foodQuestions = (() => {
 
     // Keep preferences on this device, scoped to the signed-in viewer. Never store question text.
     const viewer = document.currentScript?.dataset.viewerUserId;
-    function speechPreferences() {
-        const key = 'food-question-speech:' + viewer + ':';
+    function questionPreferences() {
         let storage;
         try { if (viewer) storage = window.localStorage; } catch { /* Private browsing */ }
-        const read = name => storage && safeStorageGet(storage,key + name);
-        const write = (name,value) => { if (storage) safeStorageSet(storage,key + name,value); };
+        const key = name => 'food-question-' + name + ':' + viewer + ':';
+        const read = name => storage && safeStorageGet(storage,key('speech') + name);
+        const write = (name,value) => { if (storage) safeStorageSet(storage,key('speech') + name,value); };
         const voices = new Map();
         return {
+            language: storage && safeStorageGet(storage,key('display')+'language'),
+            expanded: storage && safeStorageGet(storage,key('display')+'expanded'),
+            remember(name,value) {
+                this[name] = value;
+                if (storage) safeStorageSet(storage,key('display')+name,value);
+            },
+            changes:new EventTarget(),
             autoShare:read('auto-share') === '1',
             setAutoShare(enabled) {
                 this.autoShare = enabled;
                 write('auto-share',enabled ? '1' : '0');
+                this.changes.dispatchEvent(new Event('sharing'));
             },
             voice(code) { return voices.get(code) || read(code); },
             setVoice(code,value) {
@@ -345,18 +356,28 @@ window.foodQuestions = (() => {
     }
 
     // A modal in the top layer keeps the options clear of the scrolling card and its footer.
-    function questionOptions(heading,message,extra,copy) {
+    function optionPanel(id,name,closeLabel) {
         const panel = el('dialog','','fq-menu');
-        panel.id = 'fq-question-options';
-        const title = el('strong','More options');
+        panel.id = id;
+        const title = el('strong',name);
         title.id = panel.id + '-title';
         panel.setAttribute('aria-labelledby',title.id);
         const top = el('div','','fq-line');
         const close = action('',() => panel.close(),'fq-icon-button');
         close.innerHTML = recipeEditSvgIcon('x');
-        close.setAttribute('aria-label','Close options');
+        close.setAttribute('aria-label',closeLabel);
         top.append(title,close);
         panel.append(top);
+        panel.addEventListener('click',event => {
+            if (event.target !== panel) return;
+            const rect = panel.getBoundingClientRect();
+            if (event.clientX < rect.left || event.clientX > rect.right ||
+                event.clientY < rect.top || event.clientY > rect.bottom) panel.close();
+        });
+        return panel;
+    }
+    function questionOptions(heading,message,extra,copy,code) {
+        const panel = optionPanel('fq-question-options-'+code,'More options','Close options');
         function copyAction(name,value) {
             const item = action(name,async () => {
                 panel.close();
@@ -399,12 +420,6 @@ window.foodQuestions = (() => {
             panel.scrollTop = 0;
             if (settings.open) settings.firstChild.focus();
         }
-        panel.addEventListener('click',event => {
-            if (event.target !== panel) return;
-            const rect = panel.getBoundingClientRect();
-            if (event.clientX < rect.left || event.clientX > rect.right ||
-                event.clientY < rect.top || event.clientY > rect.bottom) panel.close();
-        });
         return {settings,open,close() { if (panel.open) panel.close(); }};
     }
 
@@ -418,7 +433,7 @@ window.foodQuestions = (() => {
         const picker = field(options.settings,'Voice on this device',select({}));
         const autoShare = field(options.settings,'Auto-share',input('checkbox'),speechOptions.autoShare);
         const shareHelp = el('div','When enabled, Read aloud prefers online voices and sends the question, including private terms, to your browser’s speech provider without asking again. This choice applies to all languages on this device.');
-        shareHelp.id = 'fq-auto-share-help';
+        shareHelp.id = 'fq-auto-share-help-' + language.code;
         autoShare.setAttribute('aria-describedby',shareHelp.id);
         autoShare.autocomplete = 'off';
         options.settings.append(shareHelp);
@@ -501,7 +516,7 @@ window.foodQuestions = (() => {
             button.disabled = !!unavailable && !active;
             button.classList.toggle('is-reading',!!active);
             button.innerHTML = recipeEditSvgIcon(active ? 'stop' : 'speaker');
-            button.append(active ? started ? 'Stop' : 'Starting…' : 'Read aloud');
+            button.append(active ? started ? 'Stop' : 'Starting…' : 'Read aloud in ' + language.name);
             button.setAttribute('aria-label',(active ? started ? 'Stop reading' : 'Cancel playback' : 'Read aloud') + ' in ' + language.name);
             tip.textContent = active ? 'Stop reading this question.' : onlineDisclosed
                 ? 'Share this question online and read it aloud.' : online
@@ -515,8 +530,14 @@ window.foodQuestions = (() => {
         }
         autoShare.addEventListener('change',() => {
             speechOptions.setAutoShare(autoShare.checked);
+        },{signal});
+        speechOptions.changes.addEventListener('sharing',() => {
+            autoShare.checked = speechOptions.autoShare;
             stop();
             update();
+        },{signal});
+        speechOptions.changes.addEventListener('play',event => {
+            if (event.detail !== button) stop();
         },{signal});
         function dismiss(restoreFocus=false) {
             if (consent.hidden) return;
@@ -556,6 +577,7 @@ window.foodQuestions = (() => {
             if (signal.aborted || !button.isConnected) return;
             const {voice} = selectedVoice();
             if (!voice) return update();
+            speechOptions.changes.dispatchEvent(new CustomEvent('play',{detail:button}));
             if (isOnlineVoice(voice) && !approved) {
                 if (autoShare.checked) update();
                 quote.textContent = text;
@@ -624,59 +646,91 @@ window.foodQuestions = (() => {
         return {stop, dispose() { controller.abort(); options.close(); stop(); }};
     }
 
-    function languagePicker(settings, languages, initial, choose) {
-        const group = el('div','','fq-language');
-        const heading = el('div','','fq-language-heading');
-        const label = el('label','Language');
-        const menu = el('select');
-        label.htmlFor = menu.id = 'fq-language';
-        const hint = el('small','','fq-language-hint');
-        hint.id = 'fq-language-hint';
-        const reason = el('small',languages.reason,'fq-language-reason');
-        reason.id = 'fq-language-reason';
-        const suggested = languages.options.find(item => item.code === languages.recommended);
-        const advice = action('',() => {
-            reason.hidden = !reason.hidden;
-            advice.setAttribute('aria-expanded',String(!reason.hidden));
-        },'fq-language-action');
-        if (suggested) {
-            advice.textContent = '✦ ' + suggested.name + ' suggested';
-            advice.title = languages.reason;
-            advice.setAttribute('aria-controls',reason.id);
-            advice.setAttribute('aria-describedby',reason.id);
-        }
-        const reset = action('Reset',() => {
-            menu.value = 'en';
-            menu.focus({preventScroll:true});
-            choose(null);
-        },'fq-language-action');
-        reset.title = 'Forget the saved language for this restaurant';
-        reset.setAttribute('aria-label',reset.title);
-        const saved = el('span','','fq-language-saved');
-        saved.append('Saved · ',reset);
-        heading.append(label,advice,saved);
-        for (const item of languages.options) {
-            const text = item.code === 'en' ? 'English (Original)' : item.name+' ('+item.label+')';
-            menu.append(new Option(text,item.code));
-        }
-        menu.value = initial;
-        function refresh() {
-            saved.hidden = !languages.saved;
-            advice.hidden = !!languages.saved || !suggested;
-            reason.hidden = true;
-            advice.setAttribute('aria-expanded','false');
-            for (const option of menu.options) {
-                const marked = !advice.hidden && option.value === suggested.code;
-                option.text = (marked ? '✦ ' : '') + option.text.replace(/^✦ /,'');
+    function languagePicker(slot,languages,current,other,choose) {
+        const recipient = slot === 'recipient';
+        const label = recipient ? 'Recipient language' : 'Your language';
+        const panel = optionPanel('fq-languages-'+slot,label,'Close languages');
+        panel.classList.add('fq-languages');
+        const saved = el('div','','fq-line fq-saved');
+        const savedLabel = el('span');
+        const trigger = action(current?.name || 'Choose language',() => {
+            const savedLanguage = languages.options.find(option => option.code === languages.saved);
+            saved.hidden = !savedLanguage;
+            if (savedLanguage) savedLabel.textContent = 'Saved for this restaurant · ' + savedLanguage.name;
+            trigger.focus({preventScroll:true});
+            panel.showModal();
+            (list.querySelector('[aria-pressed=true]') || list.querySelector('button:enabled')).focus();
+        },'fq-language-button');
+        trigger.insertAdjacentHTML('beforeend',recipeEditSvgIcon('chevron-down'));
+        trigger.setAttribute('aria-haspopup','dialog');
+        trigger.setAttribute('aria-controls',panel.id);
+        trigger.setAttribute('aria-label',label + ', ' + (current?.name || 'Choose language'));
+        const list = el('div','','fq-language-list');
+        for (const language of languages.options) {
+            const item = action('',() => {
+                panel.close();
+                if (language !== current || (recipient && languages.remember && language.code !== languages.saved))
+                    choose(language.code);
+            },'fq-choice');
+            item.dataset.language = language.code;
+            item.disabled = language.code === other;
+            item.setAttribute('aria-pressed',String(language === current));
+            const name = el('span',language.name);
+            if (language.label !== language.name) {
+                const native = el('span',language.label);
+                native.lang = language.tag;
+                native.dir = language.direction;
+                name.append(' ',native);
             }
-            hint.textContent = 'New translations use your AI allowance.';
-            menu.setAttribute('aria-describedby',hint.id + (advice.hidden ? '' : ' '+reason.id));
+            item.append(name);
+            if (language === current) item.insertAdjacentHTML('beforeend',recipeEditSvgIcon('check'));
+            else if (item.disabled) item.append(el('small','Other card'));
+            else if (recipient && languages.recommended === language.code) item.append(el('small','Suggested'));
+            list.append(item);
         }
-        menu.onchange = () => choose(menu.value);
-        group.append(heading,menu);
-        settings.append(group,hint,reason);
-        refresh();
-        return refresh;
+        list.onkeydown = event => {
+            const items = [...list.querySelectorAll('button:enabled')];
+            const index = items.indexOf(event.target);
+            const next = {ArrowUp:index-1,ArrowDown:index+1,Home:0,End:items.length-1}[event.key];
+            if (next == null) return;
+            event.preventDefault();
+            items[(next+items.length)%items.length].focus();
+        };
+        if (recipient && languages.remember) {
+            const reset = action('Reset',() => { panel.close(); choose(null); },'fq-link');
+            reset.setAttribute('aria-label','Forget the saved language for this restaurant');
+            saved.append(savedLabel,reset);
+            panel.append(saved);
+        }
+        if (recipient && languages.reason) panel.append(el('small',languages.reason,'fq-language-reason'));
+        panel.append(list);
+        return {trigger,panel};
+    }
+
+    function questionContent(card,heading,message,extra,language,copy) {
+        function localized(tag,text,cls) {
+            const node = el(tag,text,cls);
+            node.lang = language.tag;
+            node.dir = language.direction;
+            return node;
+        }
+        const options = questionOptions(heading,message,extra,copy,language.code);
+        card.append(localized('p',message.primary));
+        if (extra) card.append(localized('div',extra,'fq-additional'));
+        const controls = el('div','','fq-reader');
+        card.append(controls);
+        if (message.followups.length) {
+            const more = details('Follow-up questions (' + message.followups.length + ')');
+            message.followups.forEach((q,i) => {
+                const line = el('div','','fq-line');
+                const btn = action('Copy',() => copy(q));
+                btn.setAttribute('aria-label','Copy follow-up ' + (i+1) + ' in ' + language.name);
+                line.append(localized('span',q),btn);
+                more.append(line);
+            });
+            card.append(more);
+        }
+        return {controls,options};
     }
 
     function open(payload, opener) {
@@ -699,10 +753,23 @@ window.foodQuestions = (() => {
         document.body.append(box);
         const originalScroll = document.querySelector('#appContent')?.scrollTop;
         let report, current, generated, editing=false, changed=false, busy=false;
-        let reader, translation, scanner, languageCode = 'en';
+        let scanner, readingCode, recipientCode, expanded, swapped = false;
         let preferenceWrites = Promise.resolve();
+        const preferences = questionPreferences();
+        const readers = new Map();
+        const lifetime = new AbortController();
         const translations = new Map();
-        const speechOptions = speechPreferences();
+        const pendingTranslations = new Map();
+        let version = 0;
+        function stopReaders() {
+            for (const reader of readers.values()) reader.stop();
+        }
+        function clearCards() {
+            version++;
+            for (const reader of readers.values()) reader.dispose();
+            readers.clear();
+            for (const panel of box.querySelectorAll('.fq-languages[open]')) panel.close();
+        }
         let selected = new Set(), outdated=false;
         const chosen = () => (report.concerns || []).filter(c => selected.has(c.id));
         const invalidate = () => box.close();
@@ -711,8 +778,8 @@ window.foodQuestions = (() => {
         window.addEventListener('pantry-food-rules',invalidate);
         box.onclose = () => {
             scanner?.dispose();
-            translation?.abort();
-            reader?.dispose();
+            lifetime.abort();
+            clearCards();
             channel?.close();
             window.removeEventListener('pantry-food-rules',invalidate);
             box.remove();
@@ -748,19 +815,30 @@ window.foodQuestions = (() => {
             }
         }
         const request = (action, extra={}) => {
-            reader?.stop();
+            stopReaders();
             return post({...payload,action,context:report?.context,...extra});
         };
-        async function inspect() {
-            translation?.abort();
-            const data = await request('inspect');
-            if (box.open) render(data);
+        async function inspect(changes={}) {
+            const data = await request('inspect',changes);
+            if (box.open) {
+                Object.assign(payload,changes);
+                render(data);
+            }
         }
-        async function ai(type, extra, signal, upload) {
+        function inspectOnChange(control,key) {
+            const property = control.type === 'checkbox' ? 'checked' : 'value';
+            const previous = control[property];
+            control.onchange = () => run(async () => {
+                try { await inspect({[key]:control[property]}); }
+                catch (error) { control[property] = previous; throw error; }
+            });
+        }
+        async function ai(type, extra, signal, upload, cancelHost) {
             let data = upload ? await upload({...payload,context:report.context,action:type,consent:true,...extra})
                 : await request(type,{consent:true,...extra});
             const job = data.job;
             let stop, cancelled = false;
+            const removeStop = () => stop?.remove();
             if (signal?.aborted || !box.open) throw Error('Request cancelled.');
             if (data.status !== 'completed') {
                 stop = action('Cancel request', async () => {
@@ -770,8 +848,9 @@ window.foodQuestions = (() => {
                         cancelled = true;
                     } catch (err) { show(err.message,true); stop.disabled = false; }
                 });
-                foot.insertBefore(stop,foot.lastChild);
-                signal?.addEventListener('abort',() => stop.remove(),{once:true});
+                if (cancelHost) cancelHost.append(stop);
+                else foot.insertBefore(stop,foot.lastChild);
+                signal?.addEventListener('abort',removeStop,{once:true});
             }
             try {
                 for (let i=0; data.status !== 'completed'; i++) {
@@ -785,8 +864,26 @@ window.foodQuestions = (() => {
                 if (cancelled || signal?.aborted || !box.open) throw Error('Request cancelled.');
                 return data;
             } finally {
-                stop?.remove();
+                signal?.removeEventListener('abort',removeStop);
+                removeStop();
             }
+        }
+        // An in-flight request can serve a card again after hiding it or changing languages.
+        function translationTask(key,params,masked,billable) {
+            if (pendingTranslations.has(key)) return pendingTranslations.get(key);
+            const cancel = el('div','','fq-cancel-translation');
+            const work = billable ? ai('translate',params,lifetime.signal,null,cancel)
+                : post({...payload,context:report.context,action:'translate',...params,cache_only:true});
+            const promise = work.then(result => {
+                if (result.status === 'missing') return null;
+                if (result.status !== 'completed') throw Error(result.error || 'Translation unavailable. Please retry.');
+                const translated = masked.restore(result.result);
+                translations.set(key,translated);
+                return translated;
+            }).finally(() => pendingTranslations.delete(key));
+            const task = {billable,cancel,promise};
+            pendingTranslations.set(key,task);
+            return task;
         }
         function copy(value) {
             return run(async () => {
@@ -795,9 +892,7 @@ window.foodQuestions = (() => {
             },'Copying…');
         }
         function render(data, preserve=false) {
-            translation?.abort();
-            reader?.dispose();
-            reader = null;
+            clearCards();
             const sameItem = preserve || (data.selection_scope && report?.selection_scope === data.selection_scope && !data.changed);
             if (!sameItem) selected = new Set(data.selected_concerns || []);
             report = data;
@@ -806,7 +901,11 @@ window.foodQuestions = (() => {
                 outdated = sameItem && (generated || outdated);
                 current = localMessage(report,chosen());
                 generated = false;
-                languageCode = report.languages.saved || 'en';
+                readingCode = report.languages.options.some(item=>item.code === preferences.language) ? preferences.language : 'en';
+                const target = report.languages.saved || report.languages.recommended;
+                recipientCode = target !== readingCode ? target : null;
+                expanded = preferences.expanded == null ? !!recipientCode : preferences.expanded === '1';
+                swapped = false;
             }
             title.textContent = titles[report.recipient];
             main.replaceChildren();
@@ -819,26 +918,38 @@ window.foodQuestions = (() => {
             const settings = el('div','','fq-settings');
             const who = field(settings,'Recipient', select({restaurant:'Restaurant staff',manufacturer:'Manufacturer',
                 store:'Store',author:'Recipe author',home:'Home cook',unknown:'Other'}), report.recipient);
-            who.onchange = () => { payload.recipient = who.value; run(inspect); };
+            inspectOnChange(who,'recipient');
             const languages = report.languages;
             const byCode = Object.fromEntries(languages.options.map(item => [item.code,item]));
-            const refreshLanguage = current && languagePicker(settings,languages,languageCode,code => {
-                languageCode = code || 'en';
+            let confirmedLanguage = languages.saved;
+            let latestChange;
+            function choose(slot,code) {
                 show('');
-                draw(true);
-                if (!languages.remember) return;
-                const change = {...payload,action:'language',context:report.context,language:code};
-                // Serialize writes so a slower earlier selection cannot overwrite a later one.
-                preferenceWrites = preferenceWrites.then(() => post(change)).then(result => {
-                    languages.saved = result.saved;
-                    refreshLanguage();
-                }).catch(() => {
-                    if (box.open && report === data) show('Could not save the restaurant language.',true);
-                });
-            });
+                if (slot === 'reading') {
+                    readingCode = code;
+                    preferences.remember('language',code);
+                    if (recipientCode === code) recipientCode = null;
+                } else {
+                    recipientCode = code || (languages.recommended !== readingCode ? languages.recommended : null);
+                    if (languages.remember) {
+                        const change = {...payload,action:'language',context:data.context,language:code};
+                        latestChange = change;
+                        languages.saved = code;
+                        // Save only an explicit recipient selection, in the order it was made.
+                        preferenceWrites = preferenceWrites.then(() => post(change)).then(result => {
+                            confirmedLanguage = result.saved;
+                        }).catch(() => {
+                            if (change !== latestChange) return;
+                            languages.saved = confirmedLanguage;
+                            if (box.open && report === data) show('Could not save the restaurant language.',true);
+                        });
+                    }
+                }
+                draw(slot);
+            }
             if (payload.whole) {
                 const alt = field(settings,'Include alternatives',input('checkbox'),payload.include_alternatives);
-                alt.onchange = () => { payload.include_alternatives = alt.checked; run(inspect); };
+                inspectOnChange(alt,'include_alternatives');
             }
             main.append(settings);
             if (report.concerns?.length) {
@@ -868,50 +979,164 @@ window.foodQuestions = (() => {
             }
             const questions = el('section','','fq-questions');
             const disclosure = el('pre'), privacy = el('small');
-            function draw(translate=false) {
-                translation?.abort();
-                reader?.dispose();
+            function draw(focus) {
+                clearCards();
+                const generation = version;
                 const checks = chosen();
+                const ids = checks.map(c=>c.id);
+                const source = current;
+                const originalExtra = extraChecks(source,checks);
                 disclosure.textContent = JSON.stringify(sharedDetails(report,checks),null,2);
-                const local = checks.filter(c => !c.shareable && c.wording);
-                privacy.hidden = !local.length;
+                privacy.hidden = !checks.some(c => !c.shareable && c.wording);
                 privacy.textContent = 'Private terms stay out of AI requests and remain in English. Copied text may include them.';
-                const originalExtra = extraChecks(current,checks);
-                const target = byCode[languageCode];
-                const ids = checks.map(c => c.id);
-                const key = JSON.stringify([report.context,ids,current,originalExtra,languageCode]);
-                const translated = translations.get(key);
-                const message = translated || current;
-                const language = translated ? target : byCode.en;
-                const extra = translated ? translated.extra : originalExtra;
-                function localized(tag,text,cls) {
-                    const node = el(tag,text,cls);
-                    node.lang = language.tag;
-                    node.dir = language.direction;
-                    return node;
+
+                const pair = el('div','','fq-pair');
+                const switcher = el('div','','fq-switcher');
+                const swap = action('',() => {
+                    swapped = !swapped;
+                    draw('swap');
+                },'fq-swap');
+                swap.setAttribute('aria-label','Swap languages');
+                swap.title = 'Swap languages';
+                swap.innerHTML = recipeEditSvgIcon('arrow-down') + recipeEditSvgIcon('arrow-down');
+                const toggle = action('',() => {
+                    show('');
+                    expanded = !expanded;
+                    preferences.remember('expanded',expanded ? '1' : '0');
+                    swapped = false;
+                    draw(expanded ? 'recipient' : 'toggle');
+                },'fq-link fq-toggle');
+                toggle.append(expanded ? 'Hide translation' : recipientCode
+                    ? 'Show '+byCode[recipientCode].name+' translation' : 'Show translation');
+                toggle.insertAdjacentHTML('beforeend',recipeEditSvgIcon('chevron-down'));
+                toggle.setAttribute('aria-expanded',String(expanded));
+                toggle.setAttribute('aria-controls','fq-recipient-card');
+                switcher.append(swap,toggle);
+                const original = details('English original');
+                original.className = 'fq-original';
+                const selectors = {};
+                const visibleEnglish = readingCode === 'en' || (expanded && recipientCode === 'en');
+                if (!visibleEnglish) {
+                    original.lang = 'en';
+                    original.append(el('p',source.primary));
+                    if (originalExtra) original.append(el('p',originalExtra));
+                    for (const line of source.followups) original.append(el('p',line));
+                    original.open = true;
                 }
-                const primary = el('div','','fq-primary');
-                const heading = el('div','','fq-question-heading');
-                heading.append(el('small', (generated ? 'AI suggestion' : 'Local suggestion') + ' · ' + language.label));
-                const options = questionOptions(heading,message,extra,copy);
-                primary.append(heading,localized('p',message.primary));
-                if (extra) primary.append(localized('div',extra,'fq-additional'));
-                const controls = el('div','','fq-reader');
-                reader = addQuestionReader(box,controls,message.primary,language,speechOptions,options);
-                primary.append(controls);
-                questions.replaceChildren(primary);
+                function refresh() {
+                    swap.hidden = !expanded || readers.size !== 2;
+                    original.hidden = visibleEnglish;
+                }
+                function cardFor(slot,code,other) {
+                    const card = el('section','','fq-primary');
+                    card.id = 'fq-'+slot+'-card';
+                    card.dataset.slot = slot;
+                    card.dataset.language = code || '';
+                    if (slot === 'recipient' && !expanded) {
+                        card.hidden = true;
+                        return card;
+                    }
+                    const language = byCode[code];
+                    const heading = el('div','','fq-question-heading');
+                    const label = el('small',code !== 'en' ? 'AI translation' : generated ? 'AI suggestion' : 'Local suggestion');
+                    const {trigger,panel} = languagePicker(slot,languages,language,other,value=>choose(slot,value));
+                    selectors[slot] = trigger;
+                    const caption = el('div','','fq-caption');
+                    caption.append(label,trigger);
+                    heading.append(caption,panel);
+                    card.setAttribute('aria-label',(slot === 'reading' ? 'Your question' : 'Recipient question') +
+                        (language ? ' in '+language.name : ''));
+                    card.append(heading);
+                    if (!language) return card;
+                    const prompt = el('div','','fq-translate');
+                    card.append(prompt);
+                    function ready(message,extra) {
+                        const restore = prompt.contains(document.activeElement);
+                        prompt.remove();
+                        const {controls,options} = questionContent(card,heading,message,extra,language,copy);
+                        readers.set(slot,addQuestionReader(box,controls,message.primary,language,preferences,options));
+                        if (slot === 'reading') original.open = false;
+                        refresh();
+                        if (restore) trigger.focus({preventScroll:true});
+                    }
+                    if (code === 'en') {
+                        ready(source,originalExtra);
+                        return card;
+                    }
+                    // Include the unmasked source in the in-memory key. Only masked text leaves the page.
+                    const key = JSON.stringify([data.context,ids,source,originalExtra,code]);
+                    if (translations.has(key)) {
+                        const saved = translations.get(key);
+                        ready(saved,saved.extra);
+                        return card;
+                    }
+
+                    const masked = translationRequest(source,checks,originalExtra);
+                    const params = {language:code,message:masked.message};
+                    if (data.concerns?.length) params.selected_concerns = ids;
+                    if (slot === 'recipient' && code === languages.recommended && !languages.saved) {
+                        const reason = el('small',languages.reason,'fq-language-reason');
+                        reason.id = 'fq-recommendation';
+                        reason.hidden = true;
+                        const advice = action(language.name+' suggested',() => {
+                            reason.hidden = !reason.hidden;
+                            advice.setAttribute('aria-expanded',String(!reason.hidden));
+                        },'fq-link fq-suggested');
+                        advice.insertAdjacentHTML('afterbegin',recipeEditSvgIcon('sparkles'));
+                        advice.title = languages.reason;
+                        advice.setAttribute('aria-controls',reason.id);
+                        advice.setAttribute('aria-expanded','false');
+                        prompt.append(advice,reason);
+                    }
+                    const line = el('span','','fq-translation-state');
+                    line.setAttribute('role','status');
+                    const allowance = el('small','New translations use your AI allowance.');
+                    allowance.id = 'fq-allowance-'+slot;
+                    let retryLookup = false;
+                    const translate = action('Translate to '+language.name,()=>load(!retryLookup),'fq-translate-button');
+                    translate.setAttribute('aria-describedby',allowance.id);
+                    prompt.append(line,translate,allowance);
+                    async function load(billable) {
+                        if (generation !== version || !box.open || (billable && translate.disabled)) return;
+                        const focused = translate === document.activeElement;
+                        translate.disabled = translate.hidden = allowance.hidden = true;
+                        line.classList.remove('fq-error');
+                        const task = translationTask(key,params,masked,billable);
+                        prompt.append(task.cancel);
+                        line.textContent = task.billable ? 'Translating to '+language.name+'…' : 'Checking saved translations…';
+                        if (focused) trigger.focus({preventScroll:true});
+                        try {
+                            const result = await task.promise;
+                            if (generation !== version || !box.open) return;
+                            if (result) {
+                                ready(result,result.extra);
+                                if (task.billable && !editing && !scanner)
+                                    show(language.name+' translation ready. Check names and restrictions before sharing.');
+                                return;
+                            }
+                            line.textContent = '';
+                            retryLookup = false;
+                            translate.textContent = 'Translate to '+language.name;
+                        } catch (error) {
+                            if (generation !== version || !box.open) return;
+                            line.classList.add('fq-error');
+                            line.textContent = error.message || 'Translation unavailable. Check your connection.';
+                            retryLookup = !task.billable;
+                            translate.textContent = retryLookup ? 'Check saved translations again' : 'Retry translation to '+language.name;
+                        }
+                        translate.disabled = translate.hidden = false;
+                        allowance.hidden = retryLookup;
+                    }
+                    load(false);
+                    return card;
+                }
+                const reading = cardFor('reading',readingCode,expanded ? recipientCode : null);
+                const recipient = cardFor('recipient',recipientCode,readingCode);
+                refresh();
+                if (swapped && expanded) pair.append(recipient,switcher,reading);
+                else pair.append(reading,switcher,recipient);
+                questions.replaceChildren(pair,original);
                 if (outdated) questions.prepend(el('small','Previous AI suggestion is out of date. Showing the updated local question.'));
-                if (message.followups.length) {
-                    const more = details('Follow-up questions (' + message.followups.length + ')');
-                    message.followups.forEach((q,i) => {
-                        const line = el('div','','fq-line');
-                        const btn = action('Copy',() => copy(q));
-                        btn.setAttribute('aria-label','Copy follow-up ' + (i+1));
-                        line.append(localized('span',q),btn);
-                        more.append(line);
-                    });
-                    questions.append(more);
-                }
                 const why = details('Why ask?');
                 why.append(el('p',current.reason));
                 reviewDetails(why,report);
@@ -931,46 +1156,10 @@ window.foodQuestions = (() => {
                 window.foodLabelScanner.cameraButton(action('Scan Label',() => scan(report.items[0]))),
                 action('Record answer',() => edit(report.items[0])));
                 questions.append(buttons);
-                if (target.code !== 'en' && !translated) {
-                    const masked = translationRequest(current,checks,originalExtra);
-                    const params = {language:target.code,message:masked.message};
-                    if (report.concerns?.length) params.selected_concerns = ids;
-                    translation = new AbortController();
-                    loadTranslation(translation.signal,translate,target,key,masked,params);
-                }
-            }
-            async function loadTranslation(signal, translate, target, key, masked, params) {
-                const line = el('div','','fq-translation');
-                line.setAttribute('role','status');
-                const retry = action('Translate to '+target.name+' · AI',() => draw(true));
-                // Keep progress and retry controls readable while the old question is inactive.
-                questions.before(line);
-                signal.addEventListener('abort',() => {
-                    line.remove();
-                    questions.inert = false;
-                },{once:true});
-                questions.inert = true;
-                line.textContent = translate ? 'Translating to '+target.name+'…' : 'Checking saved translations…';
-                try {
-                    // Keyboard navigation may briefly select several languages. Only submit the last one.
-                    if (translate) await delay(300);
-                    if (signal.aborted) return;
-                    const result = translate ? await ai('translate',params,signal)
-                        : await request('translate',{...params,cache_only:true});
-                    if (signal.aborted || !box.open) return;
-                    if (result.status === 'missing') {
-                        line.replaceChildren('Showing the English original.',retry);
-                        return;
-                    }
-                    translations.set(key,masked.restore(result.result));
-                    draw();
-                    show(target.name+' translation ready. Check names and restrictions before sharing.');
-                } catch (error) {
-                    if (signal.aborted || !box.open) return;
-                    line.replaceChildren('Showing the English original.',retry);
-                    show(error.message || 'Could not translate this question.',true);
-                } finally {
-                    if (!signal.aborted) questions.inert = false;
+                const focusTarget = focus === 'swap' ? swap : focus === 'toggle' ? toggle : selectors[focus];
+                if (focusTarget) {
+                    focusTarget.focus({preventScroll:true});
+                    focusTarget.scrollIntoView({block:'nearest'});
                 }
             }
             if (current) {
@@ -978,7 +1167,7 @@ window.foodQuestions = (() => {
                 draw();
                 if (report.custom) {
                     const custom = field(main,'Include custom matching terms',input('checkbox'),payload.custom);
-                    custom.onchange = () => { payload.custom=custom.checked; run(inspect); };
+                    inspectOnChange(custom,'custom');
                 }
                 main.append(privacy,el('small',(report.enabled ? '' : 'Automatic assessment is off. ') +
                     'AI actions use your allowance. Nothing is sent to the recipient.'));
@@ -1022,7 +1211,7 @@ window.foodQuestions = (() => {
             }
         }
         function scan(item, record={}, mode='', draft={}) {
-            reader?.stop();
+            stopReaders();
             const previous = [...main.childNodes], heading = title.textContent, pos = viewport.scrollTop;
             const trigger = document.activeElement, restoreDraft = editing;
             const back = () => {
@@ -1052,9 +1241,7 @@ window.foodQuestions = (() => {
             });
         }
         function edit(item, record={}) {
-            translation?.abort();
-            reader?.dispose();
-            reader = null;
+            clearCards();
             editing = true;
             title.textContent = record.id ? 'Edit answer' : 'Record answer';
             show('');

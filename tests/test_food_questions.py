@@ -122,6 +122,8 @@ def test_translation_scope_and_read_only_cache(many_checks):
     assert call(k,"translate",cache_only=True,**options)["job"] == first["job"]
     for other in (dict(language="fr"), dict(selected_concerns=[]),
                   dict(message=dict(message,primary="Which flour?")),
+                  dict(message=dict(message,followups=["Could you check the label?"])),
+                  dict(message=dict(message,followups=[*message["followups"], "Could you also check for soy?"])),
                   context(k,dict(payload(),recipient="manufacturer"))):
         assert call(k,"translate",cache_only=True,**{**options,**other})["status"] == "missing"
     assert len(k.usage) == 1
@@ -140,10 +142,13 @@ def test_translation_punctuation_and_preservation():
 
 def test_languages_browser(kitchen, monkeypatch):
     k = kitchen
-    translations = {"Spanish":"¿Podrían comprobar si la salsa contiene gluten?",
-                    "French":"Pourriez-vous vérifier si la sauce contient du gluten ?",
-                    "Arabic":"هل تحتوي الصلصة على الغلوتين؟",
-                    "Japanese":"ソースにグルテンが含まれていますか？"}
+    translations = {
+        "Spanish": "¿Podrían verificar si hay gluten en la crema de huancaína o en algún ingrediente añadido durante la preparación?",
+        "Portuguese": "Poderiam verificar se há glúten no creme de huancaína ou em algum ingrediente adicionado durante o preparo?",
+        "French": "Pourriez-vous vérifier si la sauce huancaína ou les ingrédients ajoutés pendant la préparation contiennent du gluten ?",
+        "Arabic": "هل يمكنكم التحقق من وجود الغلوتين في صلصة هوانكاينا أو أي مكونات أضيفت أثناء التحضير؟",
+        "Japanese": "ワンカイーナソースや調理中に加えた材料にグルテンが含まれているか確認していただけますか？",
+    }
 
     def respond(client, request, **kwargs):
         system, content = request["messages"]
@@ -161,7 +166,7 @@ def test_languages_browser(kitchen, monkeypatch):
                          {"name":cookie.key, "value":cookie.value,"languages":True})
     assert result["errors"] == []
     assert k.events == list(translations)
-    assert len(k.usage) == 4
+    assert len(k.usage) == len(translations)
 
 
 def payload(*items):
