@@ -92,7 +92,8 @@ def test_pdf_settings_are_guarded_and_consent_is_per_recipe(damaged, library, ru
     assert post(library, url=URL, settings=body).status_code == 400
     for changes in ({"approved":[]}, {"approved":["print_notes"]}, {"recipe":{"description":"draft"}},
                     {"options":{**options, "scale":False}}, {"options":{**options, "print_notes":"yes"}},
-                    {"options":{**options, "url":URL}}, {"options":{**options, "nutrition_mode":[]}}):
+                    {"options":{**options, "url":URL}}, {"options":{**options, "nutrition_mode":[]}},
+                    {"options":{**options, "print_substitutes":"yes"}}):
         assert save({**body, **changes}).status_code == 400
     assert save({**body, "ingredient_option_selections":{"fake":"bad"}}).status_code == 409
     assert not cloud["uploads"] and damaged.read_bytes() == BAD
@@ -103,6 +104,10 @@ def test_pdf_settings_are_guarded_and_consent_is_per_recipe(damaged, library, ru
         session["user_id"] = "user-a"
         current = edit.load_recipe_output_metadata(URL)
         assert settings.saved_settings(current)["options"] == options
+        legacy = {**current[settings.FIELD], "options":dict(options)}
+        assert legacy["options"].pop("print_substitutes") is False
+        assert settings.saved_settings({**current, settings.FIELD:legacy})["options"] == options
+        assert "print_substitutes" not in legacy["options"]
         assert settings.saved_settings({**current, "source_url":"https://different.example"}) is None
         assert edit.recipe_edit_revision(current) == edit.recipe_edit_revision(saved)
         rev = edit.generated_pdf_content_revision(current)

@@ -6,7 +6,7 @@ from PushShoppingList.services import user_account_service as accounts
 
 
 URL = "/api/account/recipe-pdf-preferences?viewer_user_id="
-DEFAULTS = dict(show_image=True, show_nutrition=True, print_bundle_info=True, print_notes=False,
+DEFAULTS = dict(show_image=True, show_nutrition=True, print_bundle_info=True, print_substitutes=False, print_notes=False,
                 show_favorites_rating=True, combine_ingredients=False)
 
 

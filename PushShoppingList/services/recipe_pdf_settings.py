@@ -29,8 +29,12 @@ def revision(recipe):
     return _digest(_scope(recipe), recipe.get("recipe_id"), recipe.get(FIELD))
 
 
-def _options(raw):
+def _options(raw, *, stored=False):
     defaults = preview_options({})
+    # Older profiles predate this switch. Preserve their other options and
+    # personal-field consent without implicitly opting in to substitutes.
+    if stored and isinstance(raw, dict) and "print_substitutes" not in raw:
+        raw = {**raw, "print_substitutes": False}
     if (not isinstance(raw, dict) or raw.keys() != defaults.keys()
             or any(type(raw[key]) is not bool for key, value in defaults.items() if isinstance(value, bool))
             or type(raw["scale"]) not in (int, float) or not 0 < raw["scale"] <= 1000
@@ -57,7 +61,7 @@ def saved_settings(recipe):
             or profile.get("scope") != _scope(recipe)):
         return None
     try:
-        return {"options": _options(profile.get("options")),
+        return {"options": _options(profile.get("options"), stored=True),
                 "ingredient_option_selections": _selections(
                     recipe, profile.get("ingredient_option_selections"), strict=False)}
     except RecipePreviewError:
@@ -78,7 +82,7 @@ def print_fields(recipe):
     """Cheap hashes of groups of print inputs, independent of editor and storage metadata."""
     profile = recipe.get(FIELD)
     try:
-        options = _options(profile.get("options")) if isinstance(profile, dict) else preview_options(DEFAULTS)
+        options = _options(profile.get("options"), stored=True) if isinstance(profile, dict) else preview_options(DEFAULTS)
     except RecipePreviewError:
         options = preview_options(DEFAULTS)
 

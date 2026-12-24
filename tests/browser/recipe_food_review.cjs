@@ -554,7 +554,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             const checklist = group.locator(':scope > ul');
             await checklist.waitFor();
             assert.equal(await group.locator('.recipe-preview-selection').innerText(),'Water');
-            assert.equal(await group.locator('.recipe-preview-choice-count').innerText(),'2 bundles');
+            assert(await group.locator('.recipe-swap').isVisible());
             assert.match(await checklist.innerText(), /2 cups\s*water.*1 cup\s*olive oil/is);
             assert.equal(await checklist.locator('.recipe-task-check:visible').count(),2);
             assert.equal(await checklist.locator('.food-review-icon,.food-choice-warning').count(),0);
@@ -713,6 +713,9 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await captureShield('light-selected');
             await capture('selected');
             assert.equal(await brothWarning.getAttribute('data-kind'),'selected');
+            // The button color can still be transitioning after a theme switch
+            // when optional screenshot capture is disabled.
+            await brothWarning.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
             assert(await brothWarning.evaluate(el=>getComputedStyle(el).color===
                 getComputedStyle(document.querySelector('[data-food-status=conflict]')).borderInlineStartColor));
             await captureWarning('selected');
@@ -1138,7 +1141,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             } else if (scenario === 'split') {
                 await group.waitFor();
                 assert.equal(await group.locator('.recipe-preview-choice-title').innerText(),'Cooking liquid');
-                assert.equal(await group.locator('.recipe-preview-choice-count').innerText(),'2 options');
+                assert(await group.locator('.recipe-swap').isVisible());
                 assert.equal(await group.locator('details[open]').count(),0);
                 await button(head,'Back to Editor').click();
                 await page.locator('[data-recipe-edit-tab=ingredients]').click();

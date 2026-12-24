@@ -812,12 +812,13 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                 if (!editor) return;
                 editor.bind(line, source.component_index);
                 const origin = line.querySelector('.recipe-total-source');
-                const link = action('Edit ingredient choices for ' + origin.textContent, event => {
+                const name = origin?.textContent || source.ingredient;
+                const link = action('Edit ingredient choices for ' + name, event => {
                     event.stopPropagation();
                     editChoices(row, refresh);
-                }, 'edit', origin.textContent);
+                }, 'edit', origin?.textContent || 'Edit choices');
                 link.classList.add('quick-bundle-link');
-                origin.after(link);
+                line.querySelector('.recipe-task-text').append(link);
                 return;
             }
             line.dataset.quickKind = 'ingredient';

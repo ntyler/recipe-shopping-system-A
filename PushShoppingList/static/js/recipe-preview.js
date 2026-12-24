@@ -2,7 +2,7 @@
 let integratedRecipePreview = null;
 
 const RECIPE_PDF_DEFAULTS = {
-    show_image: true, show_nutrition: true, print_bundle_info: true, print_notes: false,
+    show_image: true, show_nutrition: true, print_bundle_info: true, print_substitutes: false, print_notes: false,
     show_favorites_rating: true, combine_ingredients: false,
 };
 const RECIPE_PREVIEW_SAVED_OPTIONS = Object.keys(RECIPE_PDF_DEFAULTS);
@@ -159,7 +159,7 @@ function pdfChangeReasons(state) {
     if (!published) return [...reasons];
     const {options, ingredient_option_selections: choices} = previewPdfSettings(state);
     const labels = {scale:'Serving size', show_image:'Image visibility', show_nutrition:'Nutrition visibility',
-        nutrition_mode:'Nutrition display', print_bundle_info:'Bundle details', print_notes:'Print Notes',
+        nutrition_mode:'Nutrition display', print_bundle_info:'Bundle details', print_substitutes:'Print substitutes', print_notes:'Print Notes',
         show_favorites_rating:'Favorites and rating visibility', text_size:'Text size', combine_ingredients:'Ingredient view'};
     for (const [key, label] of Object.entries(labels)) {
         if (options[key] !== published.options[key]) reasons.add(label + ' changed');
@@ -610,7 +610,8 @@ async function openIntegratedRecipePreview({history = true} = {}) {
                 <div class="recipe-preview-visibility">
                     <label><input type="checkbox" data-preview-option="show_image" checked>Recipe image</label>
                     <label><input type="checkbox" data-preview-option="show_nutrition" checked>Nutrition</label>
-                    <label><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label>
+                    <label title="Include bundle headings and the source breakdown for combined amounts"><input type="checkbox" data-preview-option="print_bundle_info" checked>Print Bundle Info</label>
+                    <label title="Include alternatives next to the selected ingredients"><input type="checkbox" data-preview-option="print_substitutes">Print substitutes</label>
                     <label><input type="checkbox" data-preview-option="print_notes">Print Notes</label>
                     <label><input type="checkbox" data-preview-option="show_favorites_rating" checked>Favorites &amp; Rating</label>
                 </div>
@@ -926,7 +927,9 @@ function syncRecipePreviewBundle(details) {
     if (!option) return;
     const group = details.parentElement;
     details.querySelector('summary').setAttribute('aria-expanded', String(details.open));
-    if (details.open) {
+    // Compact swaps leave the active task in place while the menu is open.
+    // Quick Edit needs the full option editor, including its component tools.
+    if (details.open && (!group.classList.contains('recipe-preview-single') || details.closest('.is-quick-editing'))) {
         const list = group.querySelector(':scope > ul');
         if (list) option.insertBefore(list, option.querySelector(':scope > .quick-action'));
     } else {
@@ -937,7 +940,27 @@ function syncRecipePreviewBundle(details) {
 
 function bindRecipePreviewChecklist(page, state) {
     for (const details of page.querySelectorAll('details[data-preview-choice]')) {
-        details.addEventListener('toggle', () => syncRecipePreviewBundle(details));
+        details.addEventListener('toggle', () => {
+            syncRecipePreviewBundle(details);
+            if (details.open && !state.quick && !state.printChoices && details.closest('.recipe-preview-single')) {
+                for (const other of page.querySelectorAll('.recipe-preview-single > details[open]')) {
+                    if (other !== details) other.open = false;
+                }
+            }
+        });
+        details.addEventListener('keydown', event => {
+            const summary = details.querySelector('summary');
+            if (event.key === 'Escape' && details.open) {
+                event.preventDefault();
+                event.stopPropagation();
+                details.open = false;
+                summary.focus({preventScroll:true});
+            } else if (event.target === summary && event.key === 'ArrowDown') {
+                event.preventDefault();
+                details.open = true;
+                details.querySelector('[data-preview-choice-option]:not(:checked)')?.focus({preventScroll:true});
+            }
+        });
         syncRecipePreviewBundle(details);
     }
     for (const total of page.querySelectorAll('details[data-preview-total]')) {
@@ -1324,12 +1347,27 @@ async function handleRecipePreviewChange(event) {
             return;
         }
         state.draft.ingredients = collectRecipeIngredientRows();
-        if (state.historyController) globalThis.recipeEditHistory?.record('Change Default Bundle');
+        const details = event.target.closest('details');
+        // In the option editor and multi-item bundles, preserve the expanded
+        // editor and its per-option checklist while moving between options.
+        const swapping = !state.quick && details.closest('.recipe-preview-single');
+        const cleared = [];
+        if (swapping) {
+            for (const check of details.parentElement.querySelectorAll('.recipe-task-check:checked')) {
+                cleared.push(check.dataset.taskKey);
+                resetRecipeTaskCheckbox(check);
+            }
+            details.open = false;
+        }
+        if (state.historyController) globalThis.recipeEditHistory?.record(
+            swapping ? 'Swap ingredient' : 'Change Default Bundle', undefined, undefined, cleared);
         state.selections = {...state.selections, [requirementId]: optionId};
         await refreshIntegratedRecipePreview();
-        if (integratedRecipePreview === state && state.projectionReady) recipePreviewStatus(state.quick
-            ? 'Default bundle updated. Save Changes to keep it.'
-            : 'Default bundle updated. Use Back to Editor, then Save Recipe to keep this change.');
+        if (integratedRecipePreview === state && state.projectionReady) {
+            if (swapping) state.page.querySelector(`details[data-preview-choice="${CSS.escape(requirementId)}"] > summary`)?.focus({preventScroll:true});
+            recipePreviewStatus(state.quick ? 'Ingredient updated. Save Changes to keep it.'
+                : 'Ingredient updated. Use Back to Editor, then Save Recipe to keep this change.');
+        }
         return;
     }
     if (event.target.matches('[data-preview-choice-check]')) {
@@ -1803,7 +1841,7 @@ async function openRecipePreviewPdf(state, button) {
         if (signal.aborted || !pdf || integratedRecipePreview !== state || (tab && !isRecipePdfLoadingTab(tab))) return;
         if (tab && await navigateRecipePdfTab(tab, pdf)) {
             const omitted = !pdf.options.combine_ingredients && !pdf.options.print_bundle_info
-                && state.model.ingredient_groups?.some(group => group.is_choice);
+                && state.model.ingredient_groups?.some(group => group.items.length > 1);
             notice.textContent = omitted
                 ? 'PDF opened in a new tab without bundle details. Select Print Bundle Info to include them.'
                 : 'PDF opened in a new tab.';

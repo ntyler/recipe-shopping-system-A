@@ -178,6 +178,7 @@ DEFAULT_RECIPE_PDF_PREFERENCES = {
     "show_image": True,
     "show_nutrition": True,
     "print_bundle_info": True,
+    "print_substitutes": False,
     "show_favorites_rating": True,
     "combine_ingredients": False,
     "print_notes": False,

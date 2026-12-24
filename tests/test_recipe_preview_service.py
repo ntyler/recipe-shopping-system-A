@@ -161,6 +161,10 @@ def test_combined_totals_use_only_selected_scaled_components(recipe, scale):
     assert egg["optional_amount"] == str(4 * scale)
     assert [row["index"] for row in egg["sources"]] == [0, 2]
     assert butter["ingredient"] == "unsalted butter"
+    card = shared_preview_card(result["recipe"], combined=True)
+    alternative, = card.select(".recipe-print-substitutes")
+    assert "Instead of " in alternative.text and "unsalted butter (melted)" in alternative.text
+    assert f" + {4 * scale} egg (whisked), use " in alternative.text
     payload["ingredient_option_selections"] = {"butter-choice": "simple"}
     egg, butter = preview.build_recipe_preview(payload)["recipe"]["combined_ingredients"]
     assert egg["quantity"] == str(2 * scale) and "optional_amount" not in egg
@@ -333,7 +337,7 @@ def test_saved_print_settings_match_preview_projection(recipe, monkeypatch, tmp_
 
 
 @pytest.mark.parametrize("selected, names", [("bundle", ["corn", "cumin", "onion"]), ("simple", ["corn"])])
-def test_preview_retains_original_corn_requirement_in_print_and_shows_short_headings(recipe, selected, names):
+def test_preview_keeps_corn_wording_separate_from_selected_components(recipe, selected, names):
     source = "1 cup fresh or frozen corn"
     recipe["ingredients"][1] = {
         "recipe_ingredient_id": "corn-choice", "ingredient": "corn", "source_text": source,
@@ -368,11 +372,18 @@ def test_preview_retains_original_corn_requirement_in_print_and_shows_short_head
         assert not group["items"][1].get("quantity")
         assert group["items"][2]["notes"] == "chopped"
     card = shared_preview_card(view)
-    assert card.select_one(".recipe-preview-choice-print").text == "2 cups fresh or frozen corn"
+    assert card.select_one(".recipe-preview-choice-options")["aria-label"].endswith("2 cups fresh or frozen corn")
+    assert bool(card.select_one(".recipe-preview-single")) == (selected == "simple")
+    assert card.select_one(".recipe-print-substitutes").text == (
+        "Alternatively, use 2 cups corn (frozen)" if selected == "bundle"
+        else " or 2 cups corn (fresh) + cumin + 2 cups onion (chopped)"
+    )
     assert card.select_one(".recipe-preview-choice-title").text == "Ingredient choices"
     assert card.select_one(".recipe-preview-selection").text == ("corn + 2 more" if selected == "bundle" else "corn")
     assert not card.select_one(".recipe-preview-bundle > input")
     selected_rows = selected_ingredients(card)
+    for substitute in card.select(".recipe-print-substitutes"):
+        substitute.decompose()
     selected_text = " ".join(row.get_text() for row in selected_rows)
     assert source not in selected_text
     assert ("cumin" in selected_text) == (selected == "bundle")
@@ -406,11 +417,17 @@ def test_automatic_choice_title_in_shared_print_and_preview_renderer(recipe, tex
     original = deepcopy(recipe)
     view = preview.build_recipe_preview({"url": URL, "options": {"scale": scale}})["recipe"]
     card = shared_preview_card(view)
-    assert card.select_one(".recipe-preview-choice-print").text == expected
+    assert card.select_one(".recipe-preview-choice-options")["aria-label"] == f"Choose one option for {expected}"
+    assert not card.select_one(".recipe-preview-choice-print")
+    single = card.select_one(".recipe-preview-single")
+    assert single.select_one(".recipe-swap").get_text(strip=True) == "Swap"
+    assert len(single.select(".recipe-task-check")) == 1
+    assert len(single.select(".recipe-swap-label")) == len(options) - 1
+    assert single.select_one(".recipe-print-substitutes").text.startswith(" or ")
     assert card.select_one(".recipe-preview-choice-title").text == (
         "Cooking liquid" if "broth" in text else "Ingredient choices"
     )
-    assert card.select_one(".recipe-preview-choice-count").text == f"{len(options)} options"
+    assert not card.select_one(".recipe-preview-choice-count")
     assert view["ingredient_groups"][1]["source_text"] == text
     assert view["ingredients"][1]["ingredient"] == options[1]["ingredient"]
     assert recipe == original
@@ -425,7 +442,8 @@ def test_custom_and_legacy_choice_names_are_literal_and_independent_of_selection
                                          "ingredient_option_selections": {"butter-choice": "simple"}})["recipe"]
     card = shared_preview_card(view)
     assert card.select_one(".recipe-preview-choice-title").text == "Cooking liquid for 2"
-    assert card.select_one(".recipe-preview-choice-count").text == "2 bundles"
+    assert card.select_one(".recipe-preview-single summary")["aria-label"] == "Swap butter"
+    assert card.select_one(".recipe-print-substitutes").text == " or 1/2 cup unsalted butter (melted) + egg (whisked)"
     assert view["ingredient_groups"][1]["source_text"] == "1/2 cup butter or oil"
 
 
@@ -941,15 +959,14 @@ def test_print_bundle_and_nutrition_fit_one_letter_page(recipe, monkeypatch, tmp
         assert ("4eggs(Optional)" in ingredients) == details
         assert "1/2cupbutter(melted)" not in ingredients
         assert "unsaltedbutter" in ingredients
-    elif details:
-        assert "1/2cupbutter(melted)unsaltedbutter4egg(Optional)" in ingredients
-        assert "1cupfreshorfrozencorn1cupcornfreshcuminonion" in ingredients
-        assert ingredients.count("unsaltedbutter") == 1
     else:
-        assert "1/2cupbutter(melted)" in ingredients
-        assert "1cupfreshorfrozencorn" in ingredients
-        assert "unsaltedbutter" not in ingredients
-    assert ingredients.count("cumin") == int(combined or details)
+        assert "1/2cupbutter(melted)" not in ingredients
+        assert "1cupfreshorfrozencorn" not in ingredients
+        assert "unsaltedbutter4egg(Optional)" in ingredients
+        assert "1cupcornfreshcuminonion" in ingredients
+        assert ingredients.count("unsaltedbutter") == 1
+        assert ("Usetogether" in ingredients) == details
+    assert ingredients.count("cumin") == 1
     assert recipe == original
 
 

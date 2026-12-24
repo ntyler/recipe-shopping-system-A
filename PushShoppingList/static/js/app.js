@@ -67954,7 +67954,13 @@ function bindRecipeTaskChecks() {
             text.dataset.recipeTaskTextToggleBound = "1";
             text.tabIndex = 0;
             text.setAttribute("role", "button");
-            text.setAttribute("aria-label", `Toggle ${text.textContent.trim()}`);
+            if (text.querySelector(".recipe-print-substitutes")) {
+                const label = text.cloneNode(true);
+                label.querySelector(".recipe-print-substitutes").remove();
+                text.setAttribute("aria-label", `Toggle ${label.textContent.trim()}`);
+            } else {
+                text.setAttribute("aria-label", `Toggle ${text.textContent.trim()}`);
+            }
             text.addEventListener("click", () => {
                 toggleRecipeTaskCheckbox(checkbox, text, key);
             });

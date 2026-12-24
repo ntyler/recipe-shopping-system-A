@@ -21,7 +21,7 @@ from PushShoppingList.services.file_lock_service import workspace_write_lock
 
 GENERATED = health.GENERATED
 Conflict = trash.Conflict
-LAYOUT = 3
+LAYOUT = 4
 
 
 def journal(user, pdf):

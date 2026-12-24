@@ -76,6 +76,7 @@ def preview_options(value, recipe=None):
         "show_image": value.get("show_image") is not False,
         "show_nutrition": value.get("show_nutrition") is not False,
         "print_bundle_info": value.get("print_bundle_info") is not False,
+        "print_substitutes": value.get("print_substitutes") is True,
         "show_favorites_rating": value.get("show_favorites_rating") is not False,
         "combine_ingredients": value.get("combine_ingredients") is True,
         "print_notes": value.get("print_notes") is True,

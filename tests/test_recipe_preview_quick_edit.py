@@ -3106,7 +3106,7 @@ def test_quick_add_choice_group_saves_and_reopens_in_both_editors(monkeypatch, t
         assert.equal(await snapshot(),draft);
         await render('Done',dialog);
         assert.equal(saves,0);
-        assert.match(await list.locator('summary').innerText(),/Cornmeal blend.*2 bundles/s);
+        assert.match(await list.locator('summary').innerText(),/Cornmeal blend.*Swap/s);
         assert.equal(await list.locator('details[open] .recipe-preview-choice-option:visible').count(),2);
         assert.match(await page.locator('#recipeQuantityUpdateOverlay').innerText(),
             /Created 2 ingredient bundles\. Sweetened selected as default\./);
@@ -3999,7 +3999,7 @@ BUNDLES = r"""
         assert.equal(await snapshot(), draft);
         assert.equal(await preview.locator('[data-preview-scale="2"]').getAttribute('aria-pressed'), 'true');
         assert.equal(await butter.locator('.quick-action').count(), 0);
-        assert(await first.locator('.recipe-task-check').isChecked());
+        assert(await butter.locator(':scope > ul .recipe-task-check').isChecked());
 
         await render('Quick Edit');
         await click('Edit option ingredient', first);

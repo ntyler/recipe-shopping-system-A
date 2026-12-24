@@ -290,7 +290,7 @@ globalThis.recipeEditHistory = (() => {
         lastSnapshot = recipeEditorCurrentSaveSnapshot(form);
         updateRecipeEditorDirtyState(form);
     }
-    function record(explicit, snapshot = recipeEditorCurrentSaveSnapshot(form), createdChoice) {
+    function record(explicit, snapshot = recipeEditorCurrentSaveSnapshot(form), createdChoice, clearedChecks) {
         clearTimeout(timer);
         timer = null;
         if (!history || restoring || form.dataset.saving === 'true') return;
@@ -300,6 +300,7 @@ globalThis.recipeEditHistory = (() => {
         lastSnapshot = snapshot;
         const entry = history.record(after,explicit || label(before,after),explicit ? null : typing);
         if (entry === undefined) return;
+        if (entry && clearedChecks?.length) entry.clearedChecks = clearedChecks;
         dismiss();
         update();
         if (entry && createdChoice) entry.createdChoice = createdChoice;
@@ -389,6 +390,12 @@ globalThis.recipeEditHistory = (() => {
                 recipeHistoryDraft.restore(patch,history.current,quick);
                 lastSnapshot = recipeEditorCurrentSaveSnapshot(form);
                 await renderDraft(view,session,direction === 'redo' ? entry.createdChoice : undefined);
+                if (entry.clearedChecks) {
+                    for (const key of entry.clearedChecks)
+                        localStorage.setItem('recipe-task-checked:' + key, direction === 'undo' ? '1' : '0');
+                    bindRecipeTaskChecks();
+                    if (view) syncRecipePreviewTotalChecks(view.page);
+                }
             }
             if (view !== preview() || session !== quick) return;
             if (!view || (!quick && !view.captureReading)) content.scrollTop = scroll;

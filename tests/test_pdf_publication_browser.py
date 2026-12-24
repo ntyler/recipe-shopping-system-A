@@ -45,9 +45,18 @@ def test_published_pdf_matches_preview(library, rules_app, monkeypatch, tmp_path
         seed_recipe(URL, recipe_title=TITLE, generated_pdf_path=str(path),
                     cover_image={"src": image}, favorite=True, rating=2, recipe_notes=["Serve chilled."],
                     description="A classic Peruvian appetizer of tender potatoes served with a creamy, mildly spicy huancaína cheese sauce.",
-                    ingredients=[{"quantity": quantity, "unit": unit, "ingredient": item} for quantity, unit, item in (
-                        ("4", "pieces", "potatoes"), ("1", "cup", "crema"), ("2", "cups", "chicken broth"),
-                        ("1", "piece", "yellow onion"), ("2", "tablespoons", "olive oil"))],
+                    ingredients=[
+                        {"quantity":"4", "unit":"piece", "size":"medium", "ingredient":"potatoes",
+                         "source_text":"4 medium potatoes", "original_is_default":True, "substitutions":[
+                             {"quantity":"4", "unit":"piece", "size":"medium", "ingredient":"sweet potatoes",
+                              "alternative_id":"sweet", "option_type":"substitution"}]},
+                        {"quantity":"1", "unit":"cup", "ingredient":"crema"},
+                        {"quantity":"2", "unit":"cup", "ingredient":"chicken broth",
+                         "source_text":"2 cups chicken broth", "original_is_default":True, "substitutions":[
+                             {"quantity":"2", "unit":"cup", "ingredient":"vegetable broth",
+                              "alternative_id":"vegetable", "option_type":"substitution"}]},
+                        {"quantity":"1", "unit":"piece", "size":"medium", "ingredient":"yellow onion"},
+                        {"quantity":"2", "unit":"tablespoons", "ingredient":"olive oil"}],
                     equipment=[{"equipment": "large pot"}, {"equipment": "blender"}],
                     instructions=[{"instruction": line} for line in (
                         "Boil the cubed potatoes until tender.", "Cook the onion in olive oil.",
@@ -74,7 +83,7 @@ def test_published_pdf_matches_preview(library, rules_app, monkeypatch, tmp_path
         "publicUrl": next(r["public_url"] for r in library.get(LIBRARY).json["pdfs"] if r["recipe"] == URL),
     })
     assert not result["errors"]
-    assert len(documents) == 5 and cloud["uploads"] == 3
+    assert len(documents) == 7 and cloud["uploads"] == 4
     assert path.read_bytes() == cloud["data"] == documents[-1]
     pages, texts = [], []
     for content in documents:
@@ -82,14 +91,22 @@ def test_published_pdf_matches_preview(library, rules_app, monkeypatch, tmp_path
             texts.append(" ".join(" ".join(page.get_textpage().get_text_range().split()) for page in pdf))
             pages.append([page.render(scale=1.2).to_pil().convert("RGB") for page in pdf])
     if os.getenv("RECIPE_PDF_QA"):
-        for name, images in zip(("preview", "published", "updated"), pages[2:]):
+        for name, images in zip(("preview", "published", "with-options", "with-options-published", "updated"), pages[2:]):
             images[0].save(Path(os.environ["RECIPE_PDF_QA"]) / f"recipe-{name}.png")
+        for name, content in (("selected",documents[3]), ("substitutes",documents[5])):
+            (Path(os.environ["RECIPE_PDF_QA"]) / f"ingredients-{name}.pdf").write_bytes(content)
     assert "Serve chilled." in texts[0] and "2/5" in texts[0] and "Nutrition" in texts[0]
     assert all("Serve chilled." not in text and "8 servings" in text for text in texts[2:])
-    assert "2/5" in texts[3] and "3/5" in texts[4]
+    assert "2/5" in texts[3] and "3/5" in texts[-1]
     assert "4 medium potatoes" not in texts[3] and "2 cups chicken broth" not in texts[3]
-    assert "Nutrition" in texts[3] and "Nutrition" not in texts[4]
-    for index in (0, 2):
+    assert "Nutrition" in texts[3] and "Nutrition" not in texts[-1]
+    for text in texts[2:6]:
+        compact = "".join(text.split()).lower()
+        assert compact.count("4cupschickenbroth") == compact.count("8mediumpotatoes") == 1
+        assert "2cupscrema" in compact and "2mediumyellowonions" in compact
+    assert "vegetable broth" not in texts[3] and "sweet potatoes" not in texts[3]
+    assert "or vegetable broth" in texts[5] and "or sweet potatoes" in texts[5]
+    for index in (0, 2, 4):
         assert texts[index] == texts[index + 1]
         assert len(pages[index]) == len(pages[index + 1])
         for preview, published in zip(pages[index], pages[index + 1]):

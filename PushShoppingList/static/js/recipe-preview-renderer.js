@@ -121,8 +121,7 @@ function recipePreviewChoiceName(group) {
     return automatic || group.print_heading || group.requirement_label || group.source_text || recipeAutomaticChoiceLabel(group.options);
 }
 
-// Keep full recipe wording for the editor and print. A disclosure only needs
-// the group name when open and the current option name when closed.
+// Keep the authored wording for the editor. The preview shows the selected ingredients.
 function recipePreviewGroupHeading(group) {
     if (group.choice_label_mode !== 'auto') {
         const label = group.requirement_label?.trim();
@@ -145,23 +144,87 @@ function recipePreviewOptionHeading(option) {
     return names.join(' + ') || 'Ingredient choice';
 }
 
-function recipePreviewTotalsHtml(recipe, ingredientRow) {
+// Quantities have already been scaled by the preview service. Only change
+// their presentation here, leaving the authored and shopping rows intact.
+function recipePreviewMeasure(item) {
+    const quantity = String(item.quantity ?? '').trim();
+    let name = String(item.ingredient || '').trim();
+    const size = String(item.size || '').trim();
+    const toTaste = /^to taste$/i.test(quantity);
+    const count = /^(?:pieces?|each|count)$/i.test(item.unit || '') && size;
+    let amount = count ? quantity : recipeChoiceAmount(item);
+    if (toTaste) {
+        amount = '';
+        name = name.charAt(0).toUpperCase() + name.slice(1);
+        if (!/\bto taste$/i.test(name)) name += ', to taste';
+    } else if (size && !name.toLowerCase().startsWith(size.toLowerCase() + ' ')) {
+        if (count) amount = [quantity, size].filter(Boolean).join(' ');
+        else name = size + ' ' + name;
+    }
+    // Inflect only explicit sized counts. Leave mass measurements, product
+    // names containing numbers, and nouns already in the plural alone.
+    if (count && Number(quantity) > 1 && /^[a-z ]+$/i.test(name) && !/s$/i.test(name)) {
+        if (/[^aeiou]y$/i.test(name)) name = name.slice(0,-1) + 'ies';
+        else name += /(?:x|z|ch|sh|[dt]o)$/i.test(name) ? 'es' : 's';
+    }
+    const seen = new Set([quantity, name].map(text => text.toLowerCase()));
+    const notes = [item.preparation, item.notes].map(v => String(v || '').trim()).filter(value => {
+        const key = value.toLowerCase().replace(/\.$/,'');
+        if (!key || seen.has(key) || (key === 'to taste' && /\bto taste$/i.test(name))) return false;
+        seen.add(key);
+        return true;
+    });
+    return {amount, name, notes:notes.join(' · ')};
+}
+
+function recipePreviewAlternative(option, selected) {
+    const sameMeasure = selected.length === 1 && option.items.length === 1
+        ? recipePreviewMeasure(selected[0]).amount : '';
+    const parts = option.items.map(item => {
+        const {amount, name, notes} = recipePreviewMeasure(item);
+        const text = [amount === sameMeasure ? '' : amount, name].filter(Boolean).join(' ');
+        // Keep concise preparation qualifiers. Instructions belong to the
+        // selected row and will follow it when the user switches back.
+        return notes && !/[.!?]$/.test(notes) ? text + ' (' + notes + ')' : text;
+    });
+    return parts.join(' + ');
+}
+
+function recipePreviewSubstitutes(group, prefix = ' or ', selected = group.items) {
+    const others = group.options.filter(o => o.id !== group.selected_option_id);
+    const labels = others.map(o => recipePreviewAlternative(o, selected)).filter(Boolean);
+    if (!labels.length) return '';
+    return '<span class="recipe-print-substitutes">' +
+        recipePreviewEscapeHtml(prefix + labels.join(' or ')) + '</span>';
+}
+
+function recipePreviewTotalsHtml(recipe, ingredientRow, choices) {
     const esc = recipePreviewEscapeHtml;
     const origins = new Map();
-    for (const group of recipe.ingredient_groups) {
-        if (!group.is_choice) continue;
+    for (const group of choices.values()) {
+        if (group.items.length === 1) continue;
         const selected = group.options.find(o => o.id === group.selected_option_id);
         const name = selected?.label && selected.label !== 'Original'
-            ? selected.print_label || selected.label : recipePreviewChoiceName(group);
-        origins.set(group.requirement_id, `${name} ${selected?.items.length > 1 ? 'bundle' : 'option'}`);
+            ? selected.print_label || selected.label : recipePreviewOptionHeading(selected);
+        origins.set(group.requirement_id, `${name} bundle`);
     }
+    // A substitute for one contribution must never appear to replace the
+    // entire combined quantity. Print its own amount once under the total.
+    const printed = new Set();
     return recipe.combined_ingredients.map(total => {
         const first = total.sources[0].index;
         const original = recipe.ingredients[first];
+        const substitutes = total.sources.map(({index}) => {
+            const group = choices.get(recipe.ingredients[index].requirement_id);
+            if (!group || printed.has(group.requirement_id)) return '';
+            printed.add(group.requirement_id);
+            if (group.items.length === 1 && total.sources.length === 1) return recipePreviewSubstitutes(group);
+            return recipePreviewSubstitutes(group, ' Instead of ' + recipePreviewAlternative(group, []) + ', use ', []);
+        }).join('');
         if (total.sources.length === 1) {
-            return ingredientRow({...original, ...total}, first, true, origins.get(original.requirement_id));
+            return ingredientRow({...original, ...total}, first, true, origins.get(original.requirement_id), substitutes);
         }
-        const amount = [total.quantity, total.unit, total.ingredient].filter(Boolean).join(' ');
+        const amount = [recipeChoiceAmount(total), total.ingredient].filter(Boolean).join(' ');
         const split = total.optional_amount
             ? `<small class="recipe-total-split">${esc(total.required_amount)} required + ${esc(total.optional_amount)} optional</small>` : '';
         const optional = total.optional ? '<span class="recipe-preview-ingredient-type">Optional</span>' : '';
@@ -180,7 +243,7 @@ function recipePreviewTotalsHtml(recipe, ingredientRow) {
         return `<li class="recipe-preview-choice-group recipe-preview-total">
             <input type="checkbox" data-preview-choice-check aria-label="Mark all ${recipePreviewEscapeAttribute(amount)} as prepared">
             <details data-preview-total>
-                <summary><span class="recipe-preview-choice-title">${esc(amount)}${optional}${split}${buyAs}</span>
+                <summary><span class="recipe-preview-choice-title">${esc(amount)}${optional}${split}${buyAs}${substitutes}</span>
                     <span class="recipe-preview-choice-chevron" aria-hidden="true">›</span></summary>
                 <ul>${sources}</ul>
             </details></li>`;
@@ -188,11 +251,10 @@ function recipePreviewTotalsHtml(recipe, ingredientRow) {
 }
 
 function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), combined = false) {
-    const ingredientRow = (item, index, active = true, origin = '', choice = false) => {
-        const amount = choice ? recipeChoiceAmount(item) : [item.quantity, item.unit]
-            .filter(value => value != null && String(value).trim() !== '').join(' ');
+    const choices = new Map((recipe.ingredient_groups || []).filter(g => g.is_choice).map(g => [g.requirement_id,g]));
+    const ingredientRow = (item, index, active = true, origin = '', substitutes = '') => {
+        const {amount, name, notes} = recipePreviewMeasure(item);
         const key = recipePreviewIngredientTaskKey(url, item.requirement_id || index, item.option_id, item.component_index ?? index);
-        const notes = [...new Set([item.preparation,item.notes].filter(Boolean))].join(' · ');
         const typeKey = item.ingredient_type_key || String(item.section || item.ingredient_type || (item.optional ? 'optional' : 'main')).trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
         const type = combined && item.optional ? 'Optional'
             : typeKey === 'main' ? '' : (item.ingredient_type_label || item.section || item.ingredient_type || typeKey);
@@ -200,28 +262,47 @@ function recipePreviewIngredientsHtml(recipe, url, expandedChoices = new Set(), 
         const buyAs = item.buy_as_label ? `<small class="recipe-preview-buy-as">(Buy as: ${recipePreviewEscapeHtml(item.buy_as_label)})</small>` : '';
         const source = origin ? `<small class="recipe-total-source">${recipePreviewEscapeHtml(origin)}</small>` : '';
         const sourceIndex = combined ? ` data-preview-source-index="${index}"` : '';
-        return `<li${sourceIndex} data-preview-requirement-id="${recipePreviewEscapeAttribute(item.requirement_id || '')}" data-preview-option-id="${recipePreviewEscapeAttribute(item.option_id || '')}" data-preview-component="${Number(item.component_index ?? 0)}" class="${active ? 'recipe-task-row' : 'recipe-preview-option-item'}" data-preview-ingredient-type="${recipePreviewEscapeAttribute(typeKey)}">${active ? `<input type="checkbox" class="recipe-task-check" aria-label="Mark ${recipePreviewEscapeAttribute(item.ingredient)} as prepared" data-task-key="${recipePreviewEscapeAttribute(key)}">` : ''}<div class="${active ? 'recipe-task-text' : 'recipe-preview-option-text'}"><span class="recipe-preview-amount">${recipePreviewEscapeHtml(amount)}</span><span>${recipePreviewEscapeHtml(item.ingredient)}${buyAs}${typeBadge}${notes ? `<small>${recipePreviewEscapeHtml(notes)}</small>` : ''}</span>${source}</div></li>`;
+        const note = notes ? `<small class="recipe-ingredient-note">${recipePreviewEscapeHtml(notes)}</small>` : '';
+        const description = recipePreviewEscapeHtml(name) + substitutes + buyAs + typeBadge + note;
+        return `<li${sourceIndex} data-preview-requirement-id="${recipePreviewEscapeAttribute(item.requirement_id || '')}" data-preview-option-id="${recipePreviewEscapeAttribute(item.option_id || '')}" data-preview-component="${Number(item.component_index ?? 0)}" class="${active ? 'recipe-task-row' : 'recipe-preview-option-item'}" data-preview-ingredient-type="${recipePreviewEscapeAttribute(typeKey)}">
+            ${active ? `<input type="checkbox" class="recipe-task-check" aria-label="Mark ${recipePreviewEscapeAttribute(item.ingredient)} as prepared" data-task-key="${recipePreviewEscapeAttribute(key)}">` : ''}
+            <div class="${active ? 'recipe-task-text' : 'recipe-preview-option-text'}"><span class="recipe-preview-amount">${recipePreviewEscapeHtml(amount)}</span> <span>${active ? description : `<span class="recipe-option-description">${description}</span>`}</span>${source}</div></li>`;
     };
-    if (combined && recipe.combined_ingredients) return recipePreviewTotalsHtml(recipe, ingredientRow);
+    if (combined && recipe.combined_ingredients) return recipePreviewTotalsHtml(recipe, ingredientRow, choices);
     return (recipe.ingredient_groups || []).map(group => {
-        if (!group.is_choice) return group.items.map(ingredientRow).join('');
+        if (!group.is_choice) return group.items.map((item,index) => ingredientRow(item,index)).join('');
+        const single = group.items.length === 1;
         const title = recipePreviewGroupHeading(group);
-        const selection = recipePreviewOptionHeading(group.options.find(option => option.id === group.selected_option_id));
+        const chosen = group.options.find(option => option.id === group.selected_option_id);
+        const selection = recipePreviewOptionHeading(chosen);
+        const heading = chosen?.label && chosen.label !== 'Original' &&
+            !group.items.some(item => item.ingredient === chosen.label) &&
+            chosen.label !== group.items.map(item => item.ingredient).join(' + ')
+            ? chosen.label : 'Use together';
         const kind = group.options.some(o => o.items.length > 1) ? 'bundle' : 'option';
         const options = group.options.map(option => {
             const selected = option.id === group.selected_option_id;
             const label = recipePreviewOptionHeading(option);
-            return `<div class="recipe-preview-choice-option" data-selected="${selected}"><label class="recipe-preview-option-heading" title="Choose this ${kind} as the recipe default"><input type="radio" name="preview-choice-${recipePreviewEscapeAttribute(group.requirement_id)}" value="${recipePreviewEscapeAttribute(option.id)}" data-preview-choice-option data-preview-requirement="${recipePreviewEscapeAttribute(group.requirement_id)}" ${selected ? 'checked' : ''}><span>${recipePreviewEscapeHtml(label)}</span>${option.is_default ? '<small class="recipe-preview-option-selected">Default</small>' : ''}</label><ul>${option.items.map((item, itemIndex) => ingredientRow(item, itemIndex, selected, '', true)).join('')}</ul></div>`;
+            const substitutes = single && selected ? recipePreviewSubstitutes(group) : '';
+            const rows = option.items.map((item, i) => ingredientRow(item, i, selected, '', substitutes)).join('');
+            const alternative = option.items.length > 1 ? 'this combination' : recipePreviewAlternative(option, group.items);
+            const swap = single && !selected ? `<span class="recipe-swap-label">Use ${recipePreviewEscapeHtml(alternative)}</span>` : '';
+            return `<div class="recipe-preview-choice-option" data-selected="${selected}">
+                <label class="recipe-preview-option-heading" title="Choose this ${kind} as the recipe default">
+                    <input type="radio" name="preview-choice-${recipePreviewEscapeAttribute(group.requirement_id)}" value="${recipePreviewEscapeAttribute(option.id)}" data-preview-choice-option data-preview-requirement="${recipePreviewEscapeAttribute(group.requirement_id)}" ${selected ? 'checked' : ''}>
+                    <span class="recipe-choice-label">${recipePreviewEscapeHtml(label)}</span>${swap}${option.is_default ? '<small class="recipe-preview-option-selected">Default</small>' : ''}
+                </label><ul>${rows}</ul></div>`;
         }).join('');
-        return `<li class="recipe-preview-choice-group recipe-preview-bundle"><details data-preview-choice="${recipePreviewEscapeAttribute(group.requirement_id)}" ${expandedChoices.has(group.requirement_id) ? 'open' : ''}>
-            <summary>
+        return `<li class="recipe-preview-choice-group recipe-preview-bundle${single ? ' recipe-preview-single' : ''}"><details data-preview-choice="${recipePreviewEscapeAttribute(group.requirement_id)}" ${expandedChoices.has(group.requirement_id) ? 'open' : ''}>
+            <summary aria-label="Swap ${recipePreviewEscapeAttribute(selection)}">
                 <span class="recipe-preview-choice-chevron" aria-hidden="true">›</span>
-                <span class="recipe-preview-choice-print">${recipePreviewEscapeHtml(recipePreviewChoiceName(group))}</span>
+                ${single ? '' : `<span class="recipe-preview-choice-print">${recipePreviewEscapeHtml(heading)}</span>`}
                 <span class="recipe-preview-selection">${recipePreviewEscapeHtml(selection)}</span>
                 <span class="recipe-preview-choice-title">${recipePreviewEscapeHtml(title)}</span>
-                <span class="recipe-preview-choice-count">${group.options.length} ${kind}s</span>
+                <span class="recipe-swap">Swap ${recipePreviewIcon('chevronUp')}</span>
             </summary>
-            <div class="recipe-preview-choice-options" role="radiogroup" aria-label="Choose one ${kind} for ${recipePreviewEscapeAttribute(title)}">${options}</div></details></li>`;
+            <div class="recipe-preview-choice-options" role="radiogroup" aria-label="Choose one ${kind} for ${recipePreviewEscapeAttribute(recipePreviewChoiceName(group) || title)}">${options}</div></details>
+            ${single ? '' : recipePreviewSubstitutes(group, 'Alternatively, use ')}</li>`;
     }).join('') || '<li>No ingredients specified.</li>';
 }
 
@@ -326,6 +407,7 @@ function recipePreviewApplyPrintOptions(page, options, model) {
     const card = page.querySelector('.recipe-preview-card');
     card.dataset.textSize = options.text_size;
     card.dataset.printBundleInfo = options.print_bundle_info !== false;
+    card.dataset.printSubstitutes = options.print_substitutes === true;
     card.dataset.printFavoritesRating = options.show_favorites_rating !== false;
     page.querySelector('[data-preview-print-notes]')?.toggleAttribute('hidden', !options.print_notes || !model?.saved_recipe_notes?.length);
 }
