@@ -335,21 +335,7 @@ globalThis.recipeEditHistory = (() => {
         const {signal} = state.historyController;
         const actions = state.page.querySelector('.recipe-preview-actions');
         attach(actions.querySelector('.recipe-edit-ai-tools'),signal);
-        const narrow = window.matchMedia('(max-width: 440px)');
-        const exports = document.createElement('div');
-        exports.className = 'recipe-history-exports';
-        state.page.querySelector('.recipe-preview-options-heading').after(exports);
-        const pdf = actions.querySelector('[data-preview-action=pdf]');
-        const print = actions.querySelector('[data-preview-action=print]');
-        function place() {
-            const target = narrow.matches && !signal.aborted ? exports : actions;
-            target.append(pdf,print);
-        }
-        place();
-        narrow.addEventListener('change',place,{signal});
         signal.addEventListener('abort',() => {
-            place();
-            exports.remove();
             history?.discardActions();
             dismiss();
         },{once:true});

@@ -21,7 +21,7 @@ from PushShoppingList.services.file_lock_service import workspace_write_lock
 
 GENERATED = health.GENERATED
 Conflict = trash.Conflict
-LAYOUT = 2
+LAYOUT = 3
 
 
 def journal(user, pdf):
@@ -87,7 +87,7 @@ def preference(user, key, private):
         atomic_write_json(journal(user, pdf), {"status": "local"})
 
 
-def verified_result(user, url, *, key=""):
+def verified_result(user, url, *, key="", allow_outdated=False):
     """Resolve one generated document using only local, previously verified evidence.
 
     Reading a recipe must never enumerate the library, publish a file or contact R2.
@@ -101,8 +101,10 @@ def verified_result(user, url, *, key=""):
         identity = health.identity(user, pdf)
         if (key and key != identity) or path.is_symlink() or path.parent.is_symlink():
             return None
-        entry = record(user, pdf)
-        if entry.get("status") != "synced" or entry.get("layout") != LAYOUT:
+        attempt = entry = record(user, pdf)
+        if allow_outdated and attempt.get("status") in ("failed", "pending"):
+            entry = attempt.get("last_verified") or {}
+        if entry.get("status") != "synced":
             return None
         state = trash.load(user)
         if identity in state["trash"] or identity in state.get("pending_cloud_trash", {}):
@@ -114,7 +116,8 @@ def verified_result(user, url, *, key=""):
         info["revision"] = edit.recipe_pdf_revision(saved)
         if entry.get("revision") != info["revision"]:
             info["content_revision"] = edit.generated_pdf_content_revision(saved)
-        if not current_revision(entry, info):
+        current = current_revision(entry, info)
+        if not current and not allow_outdated:
             return None
         meta = edit.normalize_recipe_pdf_storage_metadata(saved, GENERATED)
         pdf.update(r2_object_key=meta["object_key"], r2_public_url=meta["public_url"])
@@ -126,7 +129,10 @@ def verified_result(user, url, *, key=""):
                        for name in ("cloud", "public"))):
             return None
         if meta["public_url"] and meta["public_url"] == health.public_destination(repairs.canonical_key(pdf)):
-            return edit.recipe_pdf_cloudflare_result(url, meta, True, pdf_path=path, pdf_kind=GENERATED)
+            result = edit.recipe_pdf_cloudflare_result(url, meta, True, pdf_path=path, pdf_kind=GENERATED)
+            if allow_outdated:
+                result.update(outdated=not current, publication=entry, attempt=attempt.get("status"))
+            return result
     except (Conflict, OSError, ValueError, KeyError, TypeError):
         pass  # An unavailable PDF must not prevent viewing the recipe.
     return None
@@ -136,21 +142,39 @@ def verified_preview_link(user, url):
     return (verified_result(user, url) or {}).get("public_url", "")
 
 
+def preview_status(user, url, saved):
+    """Compare this recipe with the last verified publication without any network calls."""
+    from PushShoppingList.services import recipe_pdf_settings as settings
+    if (not url or user.get("user_id") != storage.active_user_id() or saved.get("source_url") != url
+            or saved.get("generated_pdf_private") or saved.get("generated_pdf_detached")):
+        return {}
+    result = verified_result(user, url, allow_outdated=True)
+    if not result:
+        pdf = {"recipe_url":url, "storage":"workspace", "info":{"pdf_kind":GENERATED},
+               "pdf_filename":edit.recipe_pdf_path(url, GENERATED).name}
+        attempt = record(user, pdf)
+        failed = attempt.get("status") == "failed" or bool(edit.normalize_recipe_pdf_storage_metadata(saved, GENERATED)["public_url"])
+        return {"status":"failed" if failed else "missing"}
+    entry = result["publication"]
+    reasons = []
+    if entry.get("layout") != LAYOUT:
+        reasons.append("PDF layout updated")
+    elif result["outdated"]:
+        old = entry.get("fields", {})
+        reasons = [name + " changed" for name, digest in settings.print_fields(saved).items()
+                   if old.get(name) != digest] or ["Recipe changed"]
+    return {"public_url": result["public_url"], "published_settings": entry.get("settings"),
+            "status": "failed" if result["attempt"] == "failed" else "outdated" if reasons else "current",
+            "reasons": reasons}
+
+
 def existing_link(user, url):
     """Legacy GETs may read an existing verified copy but never start a publication."""
-    cached = verified_result(user, url)
+    cached = verified_result(user, url, allow_outdated=True)
     if cached:
+        cached.pop("publication", None)
         return cached
-    try:
-        state = trash.load(user)
-        pdf, saved, _ = source(user, url, state, library.documents(user, state))
-        if pdf["r2_public_url"]:
-            result = health.check(user, pdf)
-            if cloud_state(user, pdf, result) == "synced":
-                return edit.recipe_pdf_cloudflare_result(url, pdf["info"], True, pdf_kind=GENERATED)
-    except (Conflict, ValueError, OSError):
-        pass
-    return {"ok": False, "success": False, "error": "Use Open PDF to verify and publish the saved recipe."}
+    return {"ok": False, "success": False, "error": "Use Update PDF to publish the saved recipe."}
 
 
 def source(user, url, state, items, *, allow_archive=False):
@@ -293,7 +317,8 @@ def stage_local(user, pdf, saved, path, entry, *, force=False):
 
 
 def record_verified(user, pdf, result, *, expected=None):
-    """Both Open PDF and an approved repair must verify the same three copies."""
+    """Only store a new print fingerprint once all three copies agree."""
+    from PushShoppingList.services import recipe_pdf_settings as settings
     checks = result["checks"]
     digest = expected or checks.get("local", {}).get("sha256")
     if not digest or any(
@@ -301,8 +326,12 @@ def record_verified(user, pdf, result, *, expected=None):
         for name in ("local", "cloud", "public")
     ):
         raise Conflict("The stored copies changed during verification. Check cloud storage and retry.")
+    saved = health.recipe(pdf)
+    if not saved:
+        raise Conflict("The saved recipe changed during verification. Try Update PDF again.")
     atomic_write_json(journal(user, pdf), {
         "status": "synced", "layout": LAYOUT, "revision": pdf["info"]["revision"],
+        "fields": settings.print_fields(saved), "settings": settings.effective_settings(saved),
         "content_revision": pdf["info"].get("content_revision"),
         "sha256": digest, "verified": shares.now_iso(),
     })
@@ -315,6 +344,9 @@ def publish(user, pdf, saved, path, *, force=False):
     public = health.public_destination(target)
     remote = {**pdf, "r2_object_key": target, "r2_public_url": public}
     pending = {"status": "pending", "started": shares.now_iso(), "layout": LAYOUT}
+    previous = entry if entry.get("status") == "synced" else entry.get("last_verified")
+    if previous:
+        pending["last_verified"] = previous
     log = journal(user, pdf)
     library.ensure_independent(user, remote, local=True, cloud=True)
     atomic_write_json(log, pending)
@@ -328,6 +360,10 @@ def publish(user, pdf, saved, path, *, force=False):
         if repairs.shared_elsewhere(target, user):
             raise Conflict("Another workspace references this cloud file. Review the destination.")
         cloud = health.cloud_check(remote, saved, {"local": local}, {})
+        if previous and (cloud["status"] == "missing" or
+                         (cloud.get("sha256") and cloud["sha256"] != previous.get("sha256"))):
+            pending.pop("last_verified", None)
+            atomic_write_json(log, pending)
         if cloud["status"] == "denied":
             raise Conflict("Cloudflare denied access. Your local PDF is available. Check storage permissions and retry.")
         if cloud["status"] not in (*repairs.REPLACEABLE, "healthy") or (
@@ -358,11 +394,24 @@ def publish(user, pdf, saved, path, *, force=False):
                 shutil.copyfile(path, stage)
                 if r2.pdf_file_sha256(stage) != local["sha256"]:
                     raise Conflict("The generated file changed before upload. Try again.")
-                result = repairs.upload(user, remote, cloud, stage, saved, path)
+                # Once a write starts the previous URL may point to unverified
+                # bytes. Restore its evidence only if R2 still has the old ETag.
+                pending.pop("last_verified", None)
+                atomic_write_json(log, pending)
+                try:
+                    result = repairs.upload(user, remote, cloud, stage, saved, path)
+                except repairs.RepairStopped:
+                    if previous and cloud.get("etag") and cloud.get("sha256") == previous.get("sha256"):
+                        head = r2.head_pdf_object(target)
+                        if head.get("ok") and head.get("etag") == cloud["etag"]:
+                            pending["last_verified"] = previous
+                    raise
                 cloud = dict(local, etag=result["etag"])
         fresh = library.documents(user, trash.load(user)).get(health.identity(user, pdf))
         if not fresh or fresh["r2_public_url"] != public:
             raise Conflict("The library could not confirm the new link. Refresh and try again.")
+        if fresh["info"]["revision"] != edit.recipe_pdf_revision(saved):
+            raise Conflict("The recipe changed during publication. Review the recipe and try Update PDF again.")
         checks = health.check(user, fresh, {"checks": {"cloud": cloud,
                               "public": dict(local, message="Public PDF verified.")}}, reuse=True)
         health.remember(health.history(user), user, fresh, checks)
@@ -390,7 +439,7 @@ def save_settings(user, url, settings):
 
 def execute(user, *, url="", key="", approval="", review=False, interactive=False, force=False, verify=False,
             settings=None):
-    """Publish on creation or Open PDF. Only the manual sharing dialog requests a preview."""
+    """Perform an explicit publication, creation, or library operation."""
     with workspace_write_lock("pdf-publication", timeout_seconds=2):
         if settings is not None:
             save_settings(user, url, settings)

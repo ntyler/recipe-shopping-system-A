@@ -408,8 +408,9 @@ def publish_pdf(lookup=False, save_settings=False):
         # POST keeps recipe URLs out of request logs. A miss never starts a job.
         if not payload.get("url") or set(payload) - {"url", "id"} or ("id" in payload and not payload["id"]):
             return jsonify(error="Select a saved recipe."), 400
-        cached = publication.verified_result(user, payload["url"], key=payload.get("id", ""))
-        return jsonify(ok=True, reused=bool(cached), public_url=cached["public_url"] if cached else ""), 200, {
+        cached = publication.verified_result(user, payload["url"], key=payload.get("id", ""), allow_outdated=True)
+        return jsonify(ok=True, reused=bool(cached), public_url=cached["public_url"] if cached else "",
+                       **({"outdated":True} if cached and cached["outdated"] else {})), 200, {
             "Cache-Control": "private, no-store"
         }
     if "action" in payload and (payload["action"] not in ("review", "verify") or set(payload) != {"action", "id"}):

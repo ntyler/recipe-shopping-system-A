@@ -21,7 +21,7 @@ from PushShoppingList.services import cuisine_category_service
 from PushShoppingList.services import ingredient_type_service
 from PushShoppingList.services import recipe_edit_service
 from PushShoppingList.services import recipe_extract_service
-from PushShoppingList.services.ingredient_unit_service import normalize_recipe_unit_fields
+from PushShoppingList.services.ingredient_unit_service import display_unit, normalize_fraction_text, normalize_recipe_unit_fields
 from PushShoppingList.services.recipe_ingredient_totals import combined_ingredients
 from PushShoppingList.services.ingredient_option_service import (
     IngredientOptionSelectionRequired,
@@ -161,6 +161,28 @@ def resolve_preview_recipe(recipe, scale, selections=None, type_registry=None):
     return resolved, resolution["selected_options"]
 
 
+def scaled_ingredient_heading(value, scale):
+    """Scale leading measures in authored choice labels without editing the original wording."""
+    if not value or scale == 1:
+        return value
+    number = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\.\d+)"
+
+    def replace(match):
+        amount = match["amount"]
+        try:
+            quantity = scale_quantity(amount, scale)
+        except (ZeroDivisionError, ValueError):
+            return match[0]
+        unit = match["unit"] or ""
+        if unit:
+            unit = " " + display_unit(unit.strip(), quantity)
+        return match["prefix"] + quantity + unit
+
+    pattern = (rf"(?P<prefix>^|\s+(?:or|\+)\s+)(?P<amount>{number}(?:\s*(?:-|to)\s*{number})?)"
+               r"(?=\s|$)(?P<unit>\s+(?:cups?|tablespoons?|teaspoons?|pieces?|ounces?|pounds?|cloves?)\b)?")
+    return re.sub(pattern, replace, normalize_fraction_text(value), flags=re.I)
+
+
 def preview_ingredient_groups(recipe, rows, selected, scale, type_registry=None):
     """Keep authored requirement headings separate from the purchasable bundle."""
     by_requirement = {}
@@ -169,10 +191,13 @@ def preview_ingredient_groups(recipe, rows, selected, scale, type_registry=None)
     return [{"requirement_id": requirement["id"],
              "is_choice": len(requirement["options"]) > 1,
              "source_text": requirement["source_text"] or requirement["label"],
+             "print_heading": scaled_ingredient_heading(requirement.get("requirement_label")
+                 or requirement["source_text"] or requirement["label"], scale),
              "requirement_label": requirement.get("requirement_label", ""),
              "choice_label_mode": requirement.get("choice_label_mode", ""),
              "selected_option_id": selected[requirement["id"]],
              "options": [{"id": option["id"], "label": option["label"],
+                          "print_label": scaled_ingredient_heading(option["label"], scale),
                           "is_default": option["id"] == requirement["default_option_id"],
                           "items": preview_option_items(recipe, requirement["id"], option, scale, type_registry)}
                          for option in requirement["options"]],
@@ -579,11 +604,9 @@ def create_recipe_preview_pdf(payload):
 
 def render_saved_recipe_pdf(url, saved, destination):
     """Project only persisted recipe fields, with the same options and print renderer as Preview PDF."""
-    from PushShoppingList.services.recipe_pdf_settings import saved_settings
+    from PushShoppingList.services.recipe_pdf_settings import effective_settings
 
-    settings = saved_settings(saved) or {"options": {
-        "scale": 1, "print_notes": False, "show_favorites_rating": False,
-    }}
+    settings = effective_settings(saved)
     recipe = deepcopy(saved)
     if not settings["options"]["print_notes"]:
         for field in ("recipe_notes", "recipe_note_sections", "source_notes"):

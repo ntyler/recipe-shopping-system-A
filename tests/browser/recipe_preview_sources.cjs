@@ -81,10 +81,14 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
             assert.equal(await download.failure(),null);
             assert.match(download.suggestedFilename(),/\.pdf$/);
         }
-        // Exercise the existing authenticated publication client without publishing a real file.
+        // Opening the generated PDF only resolves the previously verified link.
         await page.route(base + '/pdfs/publication', route => {
+            errors.push('Source Details started a publication');
+            return route.abort();
+        });
+        await page.route(base + '/pdfs/publication/link', route => {
             assert.match(route.request().postDataJSON().url,/fromtherestaurant/);
-            return route.fulfill({json:{ok:true, public_url:'https://cdn.example.test/recipe.pdf'}});
+            return route.fulfill({json:{ok:true, reused:true, public_url:'https://cdn.example.test/recipe.pdf'}});
         });
         const [recipeTab] = await Promise.all([page.waitForEvent('popup'), link('Open Generated Recipe PDF').click()]);
         await recipeTab.waitForURL('https://cdn.example.test/recipe.pdf',{waitUntil:'commit'});

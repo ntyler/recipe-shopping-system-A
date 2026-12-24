@@ -4927,7 +4927,7 @@ def api_recipe_preview_route():
         user = current_public_user()
         if user:
             from PushShoppingList.services.user_management_service import csrf_token
-            from PushShoppingList.services.pdf_publication_service import verified_preview_link
+            from PushShoppingList.services.pdf_publication_service import preview_status
             from PushShoppingList.services import recipe_pdf_settings
             from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
             result["pdf_publication"] = {"csrf": csrf_token(), "viewer_user_id": user["user_id"]}
@@ -4936,9 +4936,7 @@ def api_recipe_preview_route():
             if saved.get("source_url") == url and not (saved.get("generated_pdf_private") or saved.get("generated_pdf_detached")):
                 result["pdf_publication"].update(settings=recipe_pdf_settings.saved_settings(saved),
                                                  settings_revision=recipe_pdf_settings.revision(saved))
-            link = verified_preview_link(user, url)
-            if link:
-                result["pdf_publication"]["public_url"] = link
+            result["pdf_publication"].update(preview_status(user, url, saved))
         return jsonify(result)
     except RecipePreviewError as exc:
         return jsonify({"ok": False, "error": str(exc), **exc.details}), exc.status

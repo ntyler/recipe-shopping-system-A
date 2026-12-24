@@ -118,7 +118,7 @@ function recipeAutomaticChoiceLabel(options) {
 
 function recipePreviewChoiceName(group) {
     const automatic = group.choice_label_mode === 'auto' && recipeAutomaticChoiceLabel(group.options);
-    return automatic || group.requirement_label || group.source_text || recipeAutomaticChoiceLabel(group.options);
+    return automatic || group.print_heading || group.requirement_label || group.source_text || recipeAutomaticChoiceLabel(group.options);
 }
 
 // Keep full recipe wording for the editor and print. A disclosure only needs
@@ -151,7 +151,8 @@ function recipePreviewTotalsHtml(recipe, ingredientRow) {
     for (const group of recipe.ingredient_groups) {
         if (!group.is_choice) continue;
         const selected = group.options.find(o => o.id === group.selected_option_id);
-        const name = selected?.label && selected.label !== 'Original' ? selected.label : recipePreviewChoiceName(group);
+        const name = selected?.label && selected.label !== 'Original'
+            ? selected.print_label || selected.label : recipePreviewChoiceName(group);
         origins.set(group.requirement_id, `${name} ${selected?.items.length > 1 ? 'bundle' : 'option'}`);
     }
     return recipe.combined_ingredients.map(total => {

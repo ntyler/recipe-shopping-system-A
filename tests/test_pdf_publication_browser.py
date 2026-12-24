@@ -85,7 +85,9 @@ def test_published_pdf_matches_preview(library, rules_app, monkeypatch, tmp_path
         for name, images in zip(("preview", "published", "updated"), pages[2:]):
             images[0].save(Path(os.environ["RECIPE_PDF_QA"]) / f"recipe-{name}.png")
     assert "Serve chilled." in texts[0] and "2/5" in texts[0] and "Nutrition" in texts[0]
-    assert all("Serve chilled." not in text and "2/5" in text for text in texts[2:])
+    assert all("Serve chilled." not in text and "8 servings" in text for text in texts[2:])
+    assert "2/5" in texts[3] and "3/5" in texts[4]
+    assert "4 medium potatoes" not in texts[3] and "2 cups chicken broth" not in texts[3]
     assert "Nutrition" in texts[3] and "Nutrition" not in texts[4]
     for index in (0, 2):
         assert texts[index] == texts[index + 1]
@@ -229,7 +231,7 @@ def test_corn_spoon_bread_saved_pdf_reuse(library, rules_app, monkeypatch, tmp_p
     })
     assert result["errors"] == []
     assert renders == ["1/2"] and cloud["uploads"] == 1
-    # Five regular opens, one with a draft and one from Source Details.
-    assert len(opened) == 9 and len(set(opened[:7])) == len(set(opened[7:])) == 1
+    # Five regular opens, two with a draft and one after saving but before Update PDF.
+    assert len(opened) == 9 and len(set(opened[:8])) == 1
     assert opened[0][1] == document("3/4") and opened[-1][1] == document("1/2")
     assert opened[0][0] != opened[-1][0]

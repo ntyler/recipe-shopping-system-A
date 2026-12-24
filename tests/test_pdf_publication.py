@@ -43,6 +43,32 @@ def test_publish_repair_reopen(damaged, library, rules_app, monkeypatch):
         assert not publication.verified_preview_link(checks.USER, URL)
 
 
+def test_link_metadata_preserves_authored_ingredients(damaged, library, rules_app, monkeypatch):
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        original = edit.load_recipe_output_metadata(URL)
+        monkeypatch.setattr(edit, "load_recipe_output", lambda url: {**original, "ingredients": ["editor-only row"]})
+        meta = {"public_url": BASE + "/recipe-pdfs/test.pdf", "object_key": "recipe-pdfs/test.pdf"}
+        assert edit.save_recipe_pdf_storage_metadata(URL, meta, damaged, health.GENERATED)["ok"]
+        assert edit.recipe_pdf_revision(edit.load_recipe_output_metadata(URL)) == edit.recipe_pdf_revision(original)
+
+
+def test_concurrent_edit_cannot_be_marked_published(damaged, library, rules_app, monkeypatch):
+    mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    upload = publication.repairs.upload
+
+    def edit_after_upload(*args, **kwargs):
+        result = upload(*args, **kwargs)
+        saved = edit.load_recipe_output_metadata(URL)
+        edit.save_recipe_output(URL, {**saved, "description": "A newer edit"})
+        return result
+
+    monkeypatch.setattr(publication.repairs, "upload", edit_after_upload)
+    response = post(library, url=URL)
+    assert response.status_code == 409 and "recipe changed" in response.json["error"]
+    assert row_for(library)["cloud_state"] == "failed"
+
+
 def test_pdf_settings_are_guarded_and_consent_is_per_recipe(damaged, library, rules_app, monkeypatch):
     from PushShoppingList.services import recipe_pdf_settings as settings
     from PushShoppingList.services.recipe_preview_service import preview_options
@@ -171,12 +197,16 @@ def test_lookup_requires_current_account_and_document(damaged, library, rules_ap
         session["user_id"] = "user-a"
         saved = edit.load_recipe_output_metadata(URL)
     for changes in ({"generated_pdf_private": True}, {"generated_pdf_detached": True},
-                    {"generated_cloudflare_pdf_url": "https://another.example.com/not-mine.pdf"},
-                    {"ingredients": ["chopped fresh lemons"]}):
+                    {"generated_cloudflare_pdf_url": "https://another.example.com/not-mine.pdf"}):
         with rules_app.test_request_context("/"):
             session["user_id"] = "user-a"
             edit.save_recipe_output(URL, {**saved, **changes})
         assert not lookup()
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        edit.save_recipe_output(URL, {**saved, "ingredients": ["chopped fresh lemons"]})
+    assert library.post(endpoint, json={"url":URL}, headers=headers).json == {
+        "ok":True, "reused":True, "outdated":True, "public_url":link}
 
 
 def test_layout_update_renders_once_then_reuses(damaged, library, rules_app, monkeypatch):
@@ -502,6 +532,36 @@ def test_publication_failure_preserves_existing_cloud_and_local(damaged, library
     assert row_for(library)["cloud_state"] == "failed"
 
 
+def test_last_verified_copy_survives_failed_update_and_retry(damaged, library, rules_app, monkeypatch):
+    cloud = mock_cloud(rules_app, damaged, monkeypatch, BAD)
+    link = post(library, url=URL).json["public_url"]
+    updated = one_page_text_pdf("Lemon Parmesan Orzo. Fresh lemons. Boil water. New description.")
+
+    def status():
+        with rules_app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            return publication.preview_status(checks.USER, URL, edit.load_recipe_output_metadata(URL))
+
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = edit.load_recipe_output_metadata(URL)
+        edit.save_recipe_output(URL, {**saved, "reflection_notes":["Private"], "shopping_checked":True})
+    assert status()["status"] == "current"
+    with rules_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        edit.save_recipe_output(URL, {**saved, "description":"New description"})
+    assert status()["status"] == "outdated" and status()["public_url"] == link
+    monkeypatch.setattr(publication.repairs, "render", lambda pdf, saved, path: path.write_bytes(updated))
+    with monkeypatch.context() as denied:
+        denied.setattr(r2, "upload_pdf", lambda *a, **kw: {"ok":False, "code":"upload_denied"})
+        assert post(library, url=URL).status_code == 409
+    assert cloud["data"] == GOOD
+    assert status()["status"] == "failed" and status()["public_url"] == link
+    assert post(library, url=URL).json["public_url"] == link
+    assert cloud["data"] == updated and cloud["uploads"] == 2
+    assert status()["status"] == "current"
+
+
 def test_outdated_and_stale_plan(damaged, library, rules_app, monkeypatch):
     mock_cloud(rules_app, damaged, monkeypatch, BAD)
     assert post(library, url=URL).status_code == 200
@@ -584,7 +644,7 @@ def test_same_name_distinct_recipes_and_originals(library, rules_app, monkeypatc
     assert not next(r for r in rows if r["recipe"] == other)["public_url"]
 
 
-def test_preview_opens_permanent_link_without_confirmation(monkeypatch, tmp_path):
+def test_missing_pdf_offers_creation_without_publishing(monkeypatch, tmp_path):
     run_quick_edit(monkeypatch, tmp_path, r"""
         page.setDefaultTimeout(7000);
         const payloads = [];
@@ -597,12 +657,13 @@ def test_preview_opens_permanent_link_without_confirmation(monkeypatch, tmp_path
             route => route.fulfill({contentType:'text/plain',body:'Mock publication'}));
         await preview.getByRole('button',{name:'Preview PDF',exact:true}).waitFor();
         const open = preview.getByRole('button',{name:'Open PDF',exact:true});
-        const [tab] = await Promise.all([page.waitForEvent('popup'),open.click()]);
-        await tab.waitForURL('https://public.example.com/test.pdf',{timeout:7000});
-        assert.equal(payloads.length,1);
-        assert.deepEqual(Object.keys(payloads[0]),['url']);
-        assert.equal(await tab.evaluate(()=>window.opener),null);
-        await tab.close();
+        await open.click();
+        const confirm = page.locator('dialog.recipe-pdf-consent');
+        await confirm.getByRole('heading',{name:'Create a shared PDF?'}).waitFor();
+        await confirm.getByRole('button',{name:'Cancel'}).click();
+        await confirm.waitFor({state:'hidden'});
+        assert.equal(payloads.length,0);
+        assert(await preview.locator('[data-pdf-state=missing]').isVisible());
         assert.equal(saves,0);
     """)
 

@@ -684,16 +684,23 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
                 if (change.candidate) continue;
                 report('Updating images…');
                 const ok = await saveImage(change);
-                if (!ok) message += ` The ${change.kind} image was not updated.`;
+                if (!ok) {
+                    message += ` The ${change.kind} image was not updated.`;
+                    if (change.kind === 'cover' && state.options.show_image && result.publishPdf)
+                        result.pdfError = 'Check the recipe image before publishing.';
+                }
             }
-            if (result.publishPdf) {
+            if (result.pdfError) {
+                state.pdfFailed = true;
+                message += ' ' + result.pdfError + ' Retry with Update PDF.';
+            } else if (result.publishPdf) {
                 report('Checking the shared PDF…');
-                setPreviewPdfLink(state, '');
                 try {
                     await publishRecipePreviewSettings(state);
                     message += ' Shared PDF ready.';
                 } catch (error) {
-                    message += ' Could not update the shared PDF. ' + error.message + ' Retry with Open PDF.';
+                    state.pdfFailed = true;
+                    message += ' Could not update the shared PDF. ' + error.message + ' Retry with Update PDF.';
                 }
             }
         } catch (error) {
@@ -702,6 +709,8 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         } finally {
             page.inert = false;
             saving = false;
+            state.pdfUpdating = false;
+            syncPdfSettingsButton(state);
             if (saved) await finish(true, message);
             else {
                 hideRecipeSaveProgressOverlay();
@@ -911,6 +920,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         const card = page.querySelector('.recipe-preview-card');
         const one = selector => card.querySelector(selector);
         banner.textContent = 'Quick Edit · Original quantities (1×)'
+            + (previousScale === 1 ? '' : ' · PDF at ' + Number(previousScale.toPrecision(5)) + '×')
             + (earlierEdits ? ' · Save Changes includes your earlier editor draft.' : '')
             + (images.size ? ` · ${images.size} pending image change${images.size > 1 ? 's' : ''}` : '');
         const title = one('h1');

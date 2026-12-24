@@ -6,10 +6,12 @@ import json
 from PushShoppingList.services import recipe_edit_service as edit
 from PushShoppingList.services.ingredient_option_service import ingredient_requirements
 from PushShoppingList.services.recipe_preview_service import RecipePreviewError, preview_options
+from PushShoppingList.services.recipe_nutrition_basis import PORTION_WEIGHTS, RECIPE_WEIGHTS
 
 
 FIELD = "generated_pdf_settings"
 PERSONAL = ("print_notes", "show_favorites_rating")
+DEFAULTS = {"scale": 1, "print_notes": False, "show_favorites_rating": False}
 
 
 def _digest(*values):
@@ -61,6 +63,53 @@ def saved_settings(recipe):
     except RecipePreviewError:
         # Legacy, incomplete or invalid settings never opt in to personal fields.
         return None
+
+
+def effective_settings(recipe):
+    profile = saved_settings(recipe) or {"options": preview_options(DEFAULTS), "ingredient_option_selections": {}}
+    selections = profile["ingredient_option_selections"]
+    for row in ingredient_requirements(recipe):
+        if len(row["options"]) > 1 and row["default_option_id"]:
+            selections.setdefault(row["id"], row["default_option_id"])
+    return profile
+
+
+def print_fields(recipe):
+    """Cheap hashes of groups of print inputs, independent of editor and storage metadata."""
+    profile = recipe.get(FIELD)
+    try:
+        options = _options(profile.get("options")) if isinstance(profile, dict) else preview_options(DEFAULTS)
+    except RecipePreviewError:
+        options = preview_options(DEFAULTS)
+
+    def fields(*keys):
+        return _digest({key: recipe[key] for key in keys if key in recipe})
+
+    groups = {
+        "Recipe details": fields("recipe_title", "title", "name", "display_name", "description", "menu_description",
+            "source_url", "document_source_url", "author", "author_name", "recipe_author", "prep_time", "cook_time",
+            "total_time", "cuisine", "cuisine_tags", "dietary_preferences", "dietary_preference", "recipe_categories",
+            "categories", "meal_type", "course", "main_ingredient", "cooking_method", "occasion", "custom_categories",
+            "custom_tags", "tags", "prep_time_group"),
+        "Servings": fields("servings", "scaling", "quantity"),
+        "Ingredients": fields("ingredients"),
+        "Equipment": fields("equipment"),
+        "Instructions": fields("instructions"),
+        "Print settings": fields(FIELD),
+    }
+    if options["show_image"]:
+        cover = recipe.get("cover_image")
+        if isinstance(cover, dict):
+            groups["Recipe image"] = _digest([cover.get(key) for key in ("path", "url", "src", "mime_type", "sha256")],
+                                              recipe.get("cover_image_generated_at"))
+    if options["show_nutrition"]:
+        groups["Nutrition"] = fields("nutrition", "nutrition_serving_basis", *PORTION_WEIGHTS, *RECIPE_WEIGHTS)
+    if options["print_notes"]:
+        groups["Recipe notes"] = fields("recipe_notes", "recipe_note_sections", "source_notes")
+    if options["show_favorites_rating"]:
+        groups["Rating"] = _digest(edit.normalize_recipe_rating(recipe.get("rating")))
+        groups["Favorite"] = _digest(bool(recipe.get("favorite")))
+    return groups
 
 
 def validate_save(previous, recipe, payload):

@@ -368,7 +368,7 @@ def test_preview_retains_original_corn_requirement_in_print_and_shows_short_head
         assert not group["items"][1].get("quantity")
         assert group["items"][2]["notes"] == "chopped"
     card = shared_preview_card(view)
-    assert card.select_one(".recipe-preview-choice-print").text == source
+    assert card.select_one(".recipe-preview-choice-print").text == "2 cups fresh or frozen corn"
     assert card.select_one(".recipe-preview-choice-title").text == "Ingredient choices"
     assert card.select_one(".recipe-preview-selection").text == ("corn + 2 more" if selected == "bundle" else "corn")
     assert not card.select_one(".recipe-preview-bundle > input")

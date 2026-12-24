@@ -46,11 +46,13 @@
         return url.href;
     }
 
-    async function lookup(payload, csrf, signal) {
+    async function lookup(payload, csrf, signal, onLookup) {
         // A tab's cached link can outlive a sign-out, a save or a trip to Trash.
         const data = await request(payload, csrf, signal, true);
         if (!data.ok || typeof data.reused !== "boolean") throw new Error("Reload this recipe to check its PDF.");
-        return data.reused ? verifiedUrl(data) : "";
+        const url = data.reused ? verifiedUrl(data) : "";
+        onLookup?.(data);
+        return url;
     }
 
     function changed() {
@@ -84,27 +86,27 @@
         let navigated = false, publishing = false;
         try {
             csrf = await sessionToken(csrf, signal);
-            let url = navigate && payload.url ? await lookup(payload, csrf, signal) : "";
+            let outdated = false;
+            let url = navigate && payload.url ? await lookup(payload, csrf, signal, data => { outdated = data.outdated; }) : "";
             let data;
-            if (!url) {
+            if (navigate && !url) {
+                if (!signal?.aborted) report("No verified PDF is available. Use Update PDF in Recipe Preview.");
+                return {missing:true};
+            }
+            if (!navigate) {
                 if (!active()) return;
                 publishing = true;
-                if (tab) showRecipePdfProgress(tab);
-                report("Preparing PDF…");
-                data = await request(navigate ? payload : {...payload, action:"verify"}, csrf, signal);
+                report("Verifying PDF…");
+                data = await request({...payload, action:"verify"}, csrf, signal);
                 url = verifiedUrl(data);
-                if (!data.reused && !signal?.aborted && payload.url && typeof recipeEditorCurrentUrl === "function"
-                    && recipeEditorCurrentUrl() === payload.url && typeof updateRecipeEditorPdfControls === "function") {
-                    updateRecipeEditorPdfControls({source_url:payload.url, generated_cloudflare_pdf_url:url,
-                        generated_pdf_local_available:true}, {useCurrentForMissing:true});
-                }
                 if (!signal?.aborted) report(data.cached ? "PDF ready." : "PDF saved and verified on Cloudflare.");
             }
             if (active() && navigate) {
+                if (outdated) report("Opening the last published PDF. Your changes are not included.");
                 if (tab) { tab.location.replace(url); navigated = true; }
                 else fallback(url);
             }
-            return data || {ok:true, cached:true, reused:true, public_url:url};
+            return data || {ok:true, cached:true, reused:true, public_url:url, outdated};
         } catch (err) {
             if (!signal?.aborted) report(err instanceof TypeError ? "Could not reach PDF storage. Please retry." :
                 err instanceof SyntaxError ? "The server returned an unexpected response. Reload the recipe and try again." : err.message, true);
@@ -120,6 +122,6 @@
         const card = event.target.closest("[data-publish-recipe]");
         if (!card || event.defaultPrevented) return;
         event.preventDefault();
-        open({url:card.dataset.publishRecipe}, "", (message, failed) => { if (failed) alert(message); });
+        open({url:card.dataset.publishRecipe}, "", message => alert(message));
     });
 })();

@@ -1036,7 +1036,8 @@ def test_pdf_popup_keeps_quick_edit_and_releases_the_viewer(monkeypatch, tmp_pat
         assert.equal(tabs.length, 1);
         assert.equal(requests.length, 1);
         assert.equal(requests[0].recipe.ingredients[0].quantity, '3');
-        assert.equal(requests[0].options.scale, 1, 'Quick Edit displays base quantities');
+        assert.equal(requests[0].options.scale, 2, 'Quick Edit retains the selected PDF scale');
+        assert.match(await preview.innerText(), /Original quantities \(1×\) · PDF at 2×/);
         assert(Object.keys(requests[0].ingredient_option_selections).length);
         const url = pdf.url();
         assert(!await page.evaluate(url => revoked.includes(url), url));
@@ -1346,13 +1347,14 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                 const inOptions = width <= 440;
                 assert.deepEqual(actions.map(a => a.name), ['AI Tools', 'Undo','Redo', 'Back to Editor',
                     ...(editing ? ['Cancel', 'Save Changes'] : ['Quick Edit']),
-                    ...(mobile ? ['Preview Options'] : []), ...(width >= 1366 ? ['Preview PDF'] : []),
+                    ...(mobile ? ['Preview Options'] : []), ...(width >= 1366 ? ['Preview PDF', 'Update PDF'] : []),
                     ...(inOptions ? [] : ['Open PDF', 'Print'])]);
-                const titles = {'Open PDF':'Open recipe PDF in a new tab',
+                const titles = {'Open PDF':'Open the saved recipe PDF with its saved print settings in a new tab',
+                    'Update PDF':'Publish the recipe and these print settings to its permanent link',
                     'Preview PDF':'Temporary PDF with your current edits and print options. Nothing is published.',
                     Undo:editing ? 'Nothing to undo' : 'Undo Change to 24 servings', Redo:'Nothing to redo'};
                 assert(actions.every(a => a.title === (titles[a.name] || a.name)
-                    && a.label === (!mobile && (width >= 1366 || !['Undo','Redo'].includes(a.name)))), 'Labels at ' + width);
+                    && a.label === (!mobile && (width > 1520 || !['Undo','Redo'].includes(a.name)))), 'Labels at ' + width);
                 if (inOptions) {
                     await click('Preview Options',heading);
                     assert(await options.locator('[data-preview-action=pdf]').isVisible());
@@ -1361,7 +1363,8 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                 }
                 assert(actions.every(a => a.y === actions[0].y), 'Toolbar wrapped at ' + width);
                 if (mobile) {
-                    assert(box.height >= 52 && box.height <= 60);
+                    assert(await heading.locator('[data-pdf-state=missing]').isVisible());
+                    assert(box.height >= 76 && box.height <= 86, 'Save and PDF status row at ' + width + ': ' + box.height);
                     // Desktop scrollbars can leave less than 7 × 44px at 320px.
                     const minimum = box.width < actions.length * 44 ? 40 : 44;
                     assert(actions.every(a => a.width >= minimum && a.height >= 44 && a.icon > 0));

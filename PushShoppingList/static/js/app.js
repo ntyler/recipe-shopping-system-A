@@ -62096,6 +62096,7 @@ async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
     let followUpStage = "saving the recipe";
     let recipeForEditor = null;
     let publishAfterSave = false;
+    let pdfError = "";
     let savedIdentity = null;
     let savedIdentityApplied = false;
     let savedBaselineSnapshot = "";
@@ -62118,16 +62119,19 @@ async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
         submittedSnapshot = recipeEditorCurrentSaveSnapshot(form);
         const cookbookMove = form.dataset.pendingCookbookId;
         const shouldSaveCategories = recipeEditCategoryValuesChanged() || Boolean(cookbookMove);
-        const pdfSaveChoice = await recipePdfSaveChoiceForPayload(payload.recipe);
+        if (previewSave?.explicit && payload.recipe.source_edits?.generated?.remove) {
+            setRecipeEditStatus("Save or cancel the pending PDF removal before updating the shared PDF.", true);
+            return false;
+        }
+        const pdfSaveChoice = previewSave?.explicit ? "create" : await recipePdfSaveChoiceForPayload(payload.recipe);
         if (pdfSaveChoice === "cancel") {
             setRecipeEditStatus("Save canceled. Your changes are still on this page.");
             return false;
         }
 
-        if (previewSave && !payload.recipe.source_edits?.generated?.remove
-                && (pdfSaveChoice === "create" || recipeHasGeneratedCloudflarePdf(payload.recipe))) {
+        if (previewSave && !payload.recipe.source_edits?.generated?.remove && pdfSaveChoice === "create") {
             const settings = await planRecipePdfSettings(previewSave.state, {
-                create: pdfSaveChoice === "create", explicit: previewSave.explicit,
+                create: true, explicit: previewSave.explicit,
             });
             if (settings === false) {
                 setRecipeEditStatus("Save canceled. Your changes are still on this page.");
@@ -62137,7 +62141,7 @@ async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
                 payload.pdf_settings = settings;
                 // Uploaded recipes still need the creation job's nutrition preflight.
                 publishAfterSave = !payload.recipe.regenerate_pdf
-                    && !(pdfSaveChoice === "create" && isUploadedRecipeSourceUrl(payload.original_url));
+                    && !(isUploadedRecipeSourceUrl(payload.original_url) && !recipeHasGeneratedCloudflarePdf(payload.recipe));
             }
         }
         // Quick Edit finishes pending cover changes after the recipe write. Publish
@@ -62296,6 +62300,7 @@ async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
             });
             createdPdfPublicUrl = recipePdfDataCloudflareUrl(pdfData);
             createdPdfUploadError = pdfData.upload_error || "";
+            if (!createdPdfPublicUrl) pdfError = createdPdfUploadError || "Could not confirm the shared PDF link.";
             recipeForEditor = {
                 ...(recipeForEditor || {}),
                 source_url: pdfData.url || sourceUrl,
@@ -62367,6 +62372,7 @@ async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
         const message = coreSaveSucceeded
             ? `Recipe saved, but ${followUpStage} could not finish. ${safeMessage || "Try that step again."}`
             : `Recipe could not be saved. Your changes are still on this page. ${safeMessage || "Review the highlighted fields or try again."}`;
+        if (previewSave?.state.pdfUpdating) pdfError = message;
         setRecipeEditStatus(message, true);
         setRecipeSaveProgressSummary(message);
         updateRecipeSaveProgressFailed();
@@ -62389,7 +62395,7 @@ async function saveRecipeEditor(event, previewImages = [], previewSave = null) {
 
     // Programmatic saves need to distinguish validation/cancel from a committed write.
     if (!event && coreSaveSucceeded) return {sourceUrl: savedIdentity.source_url, recipe: recipeForEditor,
-        publishPdf: publishAfterSave};
+        publishPdf: publishAfterSave, pdfError};
     return false;
 }
 

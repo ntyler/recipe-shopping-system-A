@@ -30,7 +30,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
             if (origin !== base || pathname === "/static/js/firebase-auth.js")
                 return route.fulfill({contentType:"application/javascript",body:""});
             if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
-            if (pathname === "/pdfs/publication") payloads.push(req.postDataJSON());
+            if (pathname === "/pdfs/publication/settings" || pathname === "/pdfs/publication") payloads.push(req.postDataJSON());
             if (pathname === "/pdfs/publication/link") lookups.push(req.postDataJSON());
             if (pathname === "/api/recipe_preview/pdf") errors.push("Unexpected temporary PDF");
             return route.continue();
@@ -84,16 +84,27 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
                 await showReport();
                 assert.equal(await finding.count(),0);
             }
-            const [popup,response] = await Promise.all([
-                editor.waitForEvent("popup"), editor.waitForResponse(base + "/pdfs/publication" + (cached ? "/link" : ""),{timeout:60000}),
-                open.click({clickCount:2})
-            ]);
+            let popup, response;
+            if (!cached) {
+                await preview.getByRole("button",{name:"Update PDF", exact:true}).click();
+                const updated = editor.waitForResponse(base + "/pdfs/publication/settings",{timeout:60000});
+                await editor.getByRole("button",{name:"Save and publish"}).click();
+                response = await updated;
+                await preview.locator('[data-pdf-state=current]').waitFor();
+            } else {
+                [popup,response] = await Promise.all([
+                    editor.waitForEvent("popup"), editor.waitForResponse(base + "/pdfs/publication/link"),
+                    open.click({clickCount:2})
+                ]);
+            }
             const result = await response.json();
             assert.ok(response.ok(), JSON.stringify(result));
             assert.equal(result.public_url,publicUrl);
             assert.equal(result.reused,cached);
-            await popup.waitForURL(publicUrl,{waitUntil:"commit"});
-            await popup.close();
+            if (popup) {
+                await popup.waitForURL(publicUrl,{waitUntil:"commit"});
+                await popup.close();
+            }
             await editor.evaluate(() => { window.copiedLink = null; });
             await copy.click();
             await editor.waitForFunction(() => window.copiedLink);
@@ -133,7 +144,9 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await editor.waitForFunction(() => window.copiedLink);
         assert.equal(await editor.evaluate(() => window.copiedLink),publicUrl);
         await shot(editor,"permanent-link-mobile");
-        assert.deepEqual(payloads,[{url:recipe}]);
+        assert.equal(payloads.length,1);
+        assert.equal(payloads[0].url,recipe);
+        assert.deepEqual(payloads[0].settings.approved,["show_favorites_rating"]);
         assert.equal(lookups.filter(payload => payload.url === recipe && payload.id).length,2);
         await shot(library,"publication-synced");
         await library.setViewportSize({width:390,height:844});

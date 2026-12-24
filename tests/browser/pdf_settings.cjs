@@ -6,12 +6,19 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
 (async () => {
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || "chrome"});
     const page = await browser.newPage({viewport:{width:1700, height:940}, reducedMotion:"reduce"});
-    page.setDefaultTimeout(24000);
+    page.setDefaultTimeout(48000);
     const errors = [], writes = [];
     const preview = page.locator("#recipePreviewPage");
     const ready = () => preview.locator('.recipe-preview-card[aria-busy="false"]').waitFor();
     const button = (name, root=preview) => root.getByRole("button", {name, exact:true});
     const dialog = page.locator(".recipe-pdf-consent");
+    const indicator = preview.locator('[data-pdf-state]');
+    const status = async value => {
+        await indicator.filter({hasText:value}).waitFor({timeout:6500}).catch(async err => {
+            console.error('Status:',await indicator.textContent(),await indicator.getAttribute('title'));
+            throw err;
+        });
+    };
     const shot = async name => {
         if (screens) await page.screenshot({path:screens + "/" + name + ".png",animations:"disabled"});
     };
@@ -25,17 +32,21 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         const [popup] = await Promise.all([page.waitForEvent("popup"), button("Preview PDF").click()]);
         await popup.waitForURL(/^blob:/, {waitUntil:"commit"});
         await popup.close();
-        await button("Save PDF settings").click();
+        await button("Update PDF").click();
         const req = page.waitForResponse(base + "/pdfs/publication/settings");
         await button("Save and publish",dialog).click();
         const res = await req;
         assert(res.ok(), await res.text());
         assert.equal((await res.json()).public_url,publicUrl);
         await button("Copy PDF Link").waitFor();
-        await button("Save PDF settings").waitFor({state:"hidden"});
+        await status('PDF up to date');
+        assert(await button("Update PDF").isDisabled());
     };
     try {
         await page.context().addCookies([{...cookie,url:base}]);
+        await page.addInitScript(() => Object.defineProperty(navigator,"clipboard",{
+            value:{writeText:async url => {window.copiedLink = url;}}
+        }));
         page.on("pageerror", e => errors.push(e.message));
         page.on("console", m => { if (["warning","error"].includes(m.type())) errors.push(m.text()); });
         await page.context().route("**/*", async route => {
@@ -54,7 +65,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         assert.equal(await page.locator("vite-error-overlay, nextjs-portal").count(),0);
         await page.evaluate(() => window.aiPantryTheme.setPreference("dark"));
         await preview.locator('[data-preview-option="print_notes"]').check();
-        await button("Save PDF settings").click();
+        await button("Update PDF").click();
         await dialog.waitFor();
         assert.match(await dialog.innerText(), /recipe notes, favorite status and star rating/);
         await shot("pdf-permission");
@@ -66,20 +77,47 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await ready();
         assert(await preview.locator('[data-preview-option="print_notes"]').isChecked());
         assert(await preview.locator('[data-preview-option="show_favorites_rating"]').isChecked());
+        await status("PDF up to date");
+        await render("2x");
+        await status("PDF out of date");
+        assert.match(await indicator.getAttribute("title"),/Serving size/);
+        await preview.locator('[data-preview-option="print_notes"]').uncheck();
+        await shot("after");
+        await button("Copy PDF Link").click();
+        await page.waitForFunction(() => window.copiedLink);
+        assert.equal(await page.evaluate(() => window.copiedLink),publicUrl);
+        assert.match(await preview.locator('#recipePreviewStatus').textContent(),/last published/);
+        const [previous] = await Promise.all([page.waitForEvent("popup"), button("Open PDF").click()]);
+        await previous.waitForURL(publicUrl,{waitUntil:"commit"});
+        await previous.close();
+        assert.deepEqual(writes, ["/api/recipe_preview/pdf","/pdfs/publication/settings"]);
+        await compareAndPublish();
+        await shot("pdf-saved");
+        await button("Larger text").click();
+        await status("PDF out of date");
+        await button("Normal text").click();
+        await status("PDF up to date");
+        await page.reload();
+        await ready();
+        await status("PDF up to date");
+        assert.equal(await button("2x").getAttribute("aria-pressed"),"true");
+        await button("Copy PDF Link").click();
+        await page.waitForFunction(() => window.copiedLink);
+        assert.equal(await page.evaluate(() => window.copiedLink),publicUrl);
         for (let i=0; i<5; i++) {
             const [tab] = await Promise.all([page.waitForEvent("popup"), button("Open PDF").click()]);
             await tab.waitForURL(publicUrl,{waitUntil:"commit"});
             await tab.close();
         }
-        assert.deepEqual(writes, ["/api/recipe_preview/pdf","/pdfs/publication/settings"]);
-        await preview.locator('[data-preview-option="print_notes"]').uncheck();
-        await compareAndPublish();
-        await shot("pdf-saved");
+        assert.deepEqual(writes, ["/api/recipe_preview/pdf","/pdfs/publication/settings",
+            "/api/recipe_preview/pdf","/pdfs/publication/settings"]);
         await render("Quick Edit");
+        await preview.locator('[data-preview-rating="3"]').click();
         await preview.locator('[data-preview-option="show_nutrition"]').uncheck();
         await button("Larger text").click();
         const save = page.waitForResponse(r => r.url() === base + "/api/recipe" && r.request().method() === "POST");
-        await button("Save Changes").click();
+        await button("Update PDF").click();
+        await button("Save and publish",dialog).click();
         const saved = await save;
         assert(saved.ok(),await saved.text());
         await button("Quick Edit").waitFor();
@@ -91,8 +129,15 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         assert(!await preview.locator('[data-preview-option="show_nutrition"]').isChecked());
         assert(!await preview.locator('[data-preview-option="print_notes"]').isChecked());
         assert.equal(await button("Larger text").getAttribute("aria-pressed"), "true");
-        assert(!await button("Save PDF settings").isVisible());
+        await status("PDF up to date");
         await shot("pdf-options-restored");
+        await page.setViewportSize({width:390,height:844});
+        await button("Preview Options").click();
+        await button("Smaller text").click();
+        await status("PDF out of date");
+        assert(await button("Update PDF").isVisible());
+        assert(await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 2));
+        await shot("pdf-mobile");
         console.log(JSON.stringify({errors}));
     } catch (error) {
         await shot("pdf-settings-failure");

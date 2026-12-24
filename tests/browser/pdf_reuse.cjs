@@ -24,7 +24,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         const [popup] = await Promise.all([page.waitForEvent("popup"),trigger.click()]);
         await popup.waitForURL(publicUrl,{waitUntil:"commit"});
         await popup.close();
-        if (reuse) assert.equal(await preview.locator(".recipe-pdf-status").textContent(),"");
+        if (reuse) assert(!await preview.locator(".recipe-pdf-status button").count());
     };
     try {
         await page.context().addCookies([{...cookie,url:base}]);
@@ -36,7 +36,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
             if (origin !== base || pathname === "/static/js/firebase-auth.js") return route.fulfill({body:""});
             if (pathname === "/api/device-status") return route.fulfill({json:{ok:true}});
             if (pathname === "/pdfs/publication/link") lookups.push(req.postDataJSON());
-            if (["/pdfs/publication","/api/recipe_preview/pdf","/api/jobs/create-recipe-pdf","/api/recipe"].includes(pathname)
+            if (["/pdfs/publication","/pdfs/publication/settings","/api/recipe_preview/pdf","/api/jobs/create-recipe-pdf","/api/recipe"].includes(pathname)
                     && req.method() !== "GET") writes.push(pathname);
             return route.continue();
         });
@@ -73,11 +73,16 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await button("Quick Edit").waitFor();
         await ready();
         await open(button("Open PDF"),false);
+        assert.deepEqual(writes,["/api/recipe"]);
+        await preview.locator('[data-pdf-state=outdated]').waitFor();
+        await button("Update PDF").click();
+        await button("Save and publish",page).click();
+        await preview.locator('[data-pdf-state=current]').waitFor();
         await page.reload();
         await ready();
         await button("Copy PDF Link").waitFor();
         await open();
-        assert.deepEqual(writes,["/api/recipe","/pdfs/publication"]);
+        assert.deepEqual(writes,["/api/recipe","/pdfs/publication/settings"]);
         await shot("corn-updated");
         console.log(JSON.stringify({errors}));
     } catch (err) {

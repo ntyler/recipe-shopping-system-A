@@ -28,13 +28,13 @@ def test_saved_pdf_never_falls_back_to_a_temporary_preview(monkeypatch, tmp_path
             if (sessions === 1) return route.fulfill({json:{viewer_user_id:'different-account', csrf:'wrong'}});
             return route.continue();
         });
-        await page.route(base + '/pdfs/publication', route => {
+        await page.route(base + '/pdfs/publication/link', route => {
             assert(route.request().headers()['x-csrf-token']);
             assert.deepEqual(route.request().postDataJSON(), {url:'https://example.test/quick-edit'});
             publications++;
             if (publications === 1) return route.fulfill({status:401, json:{error:'Session expired'}});
             if (publications === 2) return route.abort();
-            return route.fulfill({json:{ok:true, public_url:published}});
+            return route.fulfill({json:{ok:true, reused:true, public_url:published}});
         });
         await page.route('**/js/pdf-publication.js*', route => route.abort(), {times:1});
         await page.goto(base + '/test-quick-edit#recipe-preview');

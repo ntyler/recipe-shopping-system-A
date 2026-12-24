@@ -5502,10 +5502,12 @@ def save_recipe_pdf_storage_metadata(
         }
 
     recipe_output_path = Path(recipe_output_path) if recipe_output_path else None
+    # A storage-only update must preserve the exact recipe used for rendering.
+    # Loading the editor projection can materialize SQL ingredient and equipment rows.
     recipe_data = (
         _read_recipe_output_json(recipe_output_path)
         if recipe_output_path is not None
-        else load_recipe_output(url)
+        else load_recipe_output_metadata(url)
     )
     if not recipe_data:
         return {
@@ -5755,19 +5757,9 @@ def recipe_pdf_revision(data, pdf_kind=PDF_KIND_GENERATED_RECIPE):
 
 
 def generated_pdf_content_revision(data):
-    """Ignore editor bookkeeping and fields removed by render_saved_recipe_pdf.
-
-    Keep the full revision for write locks, review approvals and legacy journals.
-    Unknown fields still invalidate a published document.
-    """
-    excluded = {"_editor_version", "updated_at", "created_at", "cover_image_prompt"}
-    profile = data.get("generated_pdf_settings")
-    options = profile.get("options") if isinstance(profile, dict) else None
-    if not isinstance(options, dict) or options.get("print_notes") is not True:
-        excluded.update(("recipe_notes", "recipe_note_sections", "source_notes"))
-    if not isinstance(options, dict) or options.get("show_favorites_rating") is not True:
-        excluded.update(("rating", "favorite"))
-    return recipe_pdf_revision({k: v for k, v in data.items() if k not in excluded})
+    """Use the full revision for write locks, only print inputs for PDF reuse."""
+    from PushShoppingList.services.recipe_pdf_settings import print_fields
+    return hashlib.sha256(json.dumps(print_fields(data), sort_keys=True).encode()).hexdigest()
 
 
 def list_recipe_pdf_storage_metadata(*, include_local=False):
