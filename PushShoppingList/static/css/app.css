@@ -58538,7 +58538,8 @@ body.recipe-edit-standalone-page .recipe-edit-metadata-tooltip[hidden] {
     display: none !important;
 }
 
-body.recipe-edit-standalone-page .recipe-edit-metadata-tooltip {
+body.recipe-edit-standalone-page .recipe-edit-metadata-tooltip,
+.fq-dialog .recipe-edit-metadata-tooltip {
     position: fixed;
     z-index: 2200;
     box-sizing: border-box;

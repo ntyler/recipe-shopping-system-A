@@ -29129,7 +29129,7 @@ function positionRecipeEditMetadataTooltip(trigger, tooltip) {
     }[field?.dataset.recipeEditCategoryField];
     const contentBoundary = chipTooltipPlacement
         ? field.closest(".recipe-edit-info-panel-organized")
-        : null;
+        : trigger.closest("dialog.fq-dialog");
     const contentRect = contentBoundary?.getBoundingClientRect();
     const boundaryLeft = Math.max(margin, (contentRect?.left ?? 0) + boundaryPadding);
     const boundaryRight = Math.min(
@@ -49339,6 +49339,8 @@ function setRowFieldValue(row, field, value, options = {}) {
 
 function recipeEditSvgIcon(name) {
     const icons = {
+        speaker: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Z M16 8a6 6 0 0 1 0 8 M19 5a10 10 0 0 1 0 14"/></svg>',
+        stop: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>',
         question: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M8 19H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-6l-5 3z"/><path d="M9.6 8.5a2.5 2.5 0 1 1 4 2c-1 .7-1.6 1-1.6 2M12 15.3v.1"/></svg>',
         folder: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M3.5 6.5h6l2 2h9v10.5h-17Z M3.5 9h17"/></svg>',
         external: '<svg viewBox="0 0 24 24" focusable="false" aria-hidden="true"><path d="M14 4h6v6M20 4 10 14M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5"/></svg>',

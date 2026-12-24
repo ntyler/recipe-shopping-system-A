@@ -93,6 +93,22 @@ dialog.fq-dialog button:not(.fq-primary-btn) { background: var(--app-surface); c
 .fq-dialog p { margin: 4px 0 10px; white-space: pre-line; }
 .fq-dialog .fq-primary p { font-weight: 530; font-size: 17px; margin-block: 8px 14px; }
 .fq-dialog :is(.fq-settings,.fq-actions) { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.fq-dialog .fq-actions .fq-read { min-width: 116px; gap: 6px; white-space: nowrap; }
+.fq-dialog .fq-read .recipe-edit-inline-icon { width: 16px; min-width: 16px; height: 16px; }
+.fq-dialog .fq-read svg {
+    width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8;
+    stroke-linejoin: round; stroke-linecap: round;
+}
+dialog.fq-dialog button.fq-read.is-reading {
+    color: var(--app-primary-hover); border-color: currentColor;
+    background: color-mix(in srgb, var(--app-primary-hover) 10%, var(--app-surface));
+}
+.fq-dialog .fq-read:disabled { cursor: not-allowed; }
+.fq-dialog .fq-speech-note { flex-basis: 100%; font-size: 12px; color: var(--app-muted); }
+.fq-dialog .recipe-edit-metadata-tooltip {
+    --recipe-editor-surface: var(--app-surface);
+    --recipe-editor-border: var(--app-border-strong);
+}
 .fq-dialog .fq-settings { gap: 12px; align-items: end; }
 .fq-dialog .fq-settings > label:first-child { flex: 1; }
 .fq-dialog .fq-settings label:first-child { display: flex; align-items: center; gap: 12px; }
@@ -182,6 +198,7 @@ dialog.fq-dialog .fq-concerns button.fq-more {
 .fq-dialog :is(.fq-record,.fq-fact) { padding: 12px; background: var(--app-surface-soft); border-radius: 8px; gap: 6px; margin-block: 5px; }
 @media (pointer: coarse), (max-width: 600px) {
     .fq-dialog label.fq-rule { min-height: 44px; }
+    .fq-dialog .fq-primary .fq-actions button { min-height: 44px; }
 }
 @media (max-width: 600px) {
     .fq-dialog .fq-concerns { padding: 10px 10px 5px; }
@@ -191,7 +208,8 @@ dialog.fq-dialog .fq-concerns button.fq-more {
     .fq-dialog :is(.fq-columns,label.fq-rule) { gap: 6px; padding-right: 4px; }
     .fq-dialog fieldset, .fq-dialog :is(header,footer) { padding: 13px; }
     .fq-dialog button { min-height: 40px; }
-    .fq-dialog .fq-primary .fq-actions button { flex: 1 1 auto; }
+    .fq-dialog .fq-primary .fq-actions { align-items: stretch; }
+    .fq-dialog .fq-primary .fq-actions button { flex: 1 1 45%; padding-inline: 6px; }
     .fq-dialog .fq-settings > label:first-child { flex-basis: 100%; }
     .fq-dialog .fq-settings select { flex: 1 1 0; }
     .fq-dialog .fq-line { align-items: start; }

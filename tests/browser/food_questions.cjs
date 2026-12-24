@@ -4,14 +4,41 @@ const base = process.argv[2];
 const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 (async () => {
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
-    const context = await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'});
+    const context = await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce',hasTouch:!!mixed});
     // Verify exact copy content without replacing the desktop clipboard.
-    await context.addInitScript(() => {
+    await context.addInitScript(({unsupported,delayed}) => {
         let text;
         Object.defineProperty(navigator,'clipboard',{value:{
             writeText:async value => {text=value;},readText:async () => text
         }});
-    });
+        // No test speaks through the system or depends on installed voices.
+        const speech = Object.assign(new EventTarget(),{
+            voices:[], spoken:[], current:null,
+            getVoices() { return this.voices; },
+            load(local=['en-GB','en-US','es-MX']) {
+                this.voices = [
+                    {lang:'en-US',localService:false,default:true},
+                    {lang:'es-ES',localService:false},
+                    ...local.map(lang => ({lang,localService:true}))
+                ];
+                this.dispatchEvent(new Event('voiceschanged'));
+            },
+            speak(question) {
+                if (this.fail) throw Error('Speech unavailable');
+                this.spoken.push(question);
+                this.current = question;
+            },
+            cancel() { this.current = null; },
+            finish(event) {
+                const last = this.current;
+                this.current = null;
+                last[event]();
+            }
+        });
+        if (!delayed) speech.load();
+        Object.defineProperty(window,'speechSynthesis',{value:unsupported ? undefined : speech});
+        window.SpeechSynthesisUtterance = class { constructor(value) { this.text = value; } };
+    },{unsupported:!!master,delayed:!!many});
     await context.addCookies([{...cookie,url:base}]);
     await context.route('**/*', route => {
         const {origin,pathname} = new URL(route.request().url());
@@ -31,7 +58,7 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
     const dialog = page.locator('.fq-dialog[open]');
     const row = page.locator('li[data-preview-requirement-id]').filter({hasText:'Huancaína sauce'}).first();
     const bar = page.locator('#recipeFoodReview');
-    const fit = async () => assert(await dialog.evaluate(d => [...d.querySelectorAll('.fq-view,fieldset,.fq-questions,.fq-options,.fq-rule')]
+    const fit = async () => assert(await dialog.evaluate(d => [...d.querySelectorAll('.fq-view,fieldset,.fq-questions,.fq-options,.fq-rule,.fq-primary,.fq-actions')]
         .every(e=>e.scrollWidth <= e.clientWidth+1)));
     const checks = dialog.locator('.fq-options input');
     const selected = dialog.locator('.fq-tally small');
@@ -42,6 +69,75 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
         if (process.env.RECIPE_SCREENSHOTS)
             await dialog.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/fq-'+name+'.png',animations:'disabled'});
     };
+    const read = button(dialog,'Read aloud in English'), stop = button(dialog,'Stop reading in English');
+    const spanish = button(dialog,'Read aloud in Spanish');
+    const silent = async () => assert(await page.evaluate(() => !speechSynthesis.current));
+    async function checkSpeech(lang='en-US') {
+        const spoken = await page.evaluate(() => {
+            const u = speechSynthesis.current;
+            return [u.text,u.lang,u.voice.lang,u.voice.localService];
+        });
+        assert.deepEqual(spoken,[await dialog.locator('.fq-primary p').textContent(),lang,lang,true]);
+    }
+    async function checkReader() {
+        const requests = [];
+        // The app shell polls job status independently while the modal is open.
+        const polls = [base+'/api/jobs/recent?limit=25',base+'/api/extract_progress'];
+        const track = req => {
+            if (req.method() !== 'GET' || !polls.includes(req.url())) requests.push(req.url());
+        };
+        page.on('request',track);
+        assert(await read.isDisabled());
+        await dialog.getByText('No local English voice is available on this device.').waitFor();
+        await page.evaluate(() => speechSynthesis.load());
+        assert.equal(await page.evaluate(() => speechSynthesis.spoken.length),0);
+        await page.mouse.move(0,0);
+        await capture('collapsed');
+        const bounds = await read.boundingBox();
+        assert.equal(bounds.height,(await button(dialog,'Copy question').boundingBox()).height);
+        await read.hover();
+        await dialog.getByRole('tooltip').filter({hasText:'Read this question aloud in its current language.'}).waitFor();
+        const tip = await dialog.getByRole('tooltip').boundingBox(), modal = await dialog.boundingBox();
+        assert(tip.x >= modal.x && tip.x + tip.width <= modal.x + modal.width);
+        await capture('read-tooltip');
+        await page.keyboard.press('Escape');
+        assert(await dialog.isVisible() && !await dialog.getByRole('tooltip').count());
+        await read.press('Enter');
+        await checkSpeech();
+        assert.deepEqual(await stop.boundingBox(),bounds);
+        await page.mouse.move(0,0);
+        await capture('reading');
+        await stop.hover();
+        await dialog.getByRole('tooltip').filter({hasText:'Stop reading this question.'}).waitFor();
+        await stop.press('Space');
+        await silent();
+        await read.click();
+        // A cancelled utterance can report completion after another has started.
+        await page.evaluate(() => {
+            speechSynthesis.spoken[0].onend();
+            speechSynthesis.spoken[0].onerror();
+        });
+        assert(await stop.isVisible());
+        await checkSpeech();
+        await page.evaluate(() => speechSynthesis.finish('onend'));
+        assert(await read.isEnabled());
+        await read.click();
+        await page.evaluate(() => speechSynthesis.finish('onerror'));
+        await dialog.getByText(/Unable to read this question/).waitFor();
+        await page.evaluate(() => { speechSynthesis.fail = true; });
+        await read.click();
+        assert(await read.isEnabled());
+        await page.evaluate(() => { speechSynthesis.fail = false; });
+        await read.click();
+        await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+        await silent();
+        await read.evaluate(el => { el.click(); el.click(); el.click(); });
+        await checkSpeech();
+        await stop.click();
+        await silent();
+        page.off('request',track);
+        assert.deepEqual(requests,[]);
+    }
     const address = base + '/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview';
     try {
         if (master) {
@@ -56,6 +152,8 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await aliases.getByText('Food relationships',{exact:true}).click();
             await aliases.locator('.fq-trigger').click();
             await dialog.locator('.fq-sub').getByText(/tomato/i).waitFor();
+            assert(await read.isDisabled());
+            await dialog.getByText('Read aloud is unavailable on this device.').waitFor();
             await fit();
             await button(dialog,'Close').click();
             assert(await aliases.isVisible());
@@ -129,8 +227,13 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await button(dialog,'Clear selection').click();
             assert.equal(await selected.innerText(),'0 of 5 selected');
             assert.equal(await dialog.locator('.fq-confirmed_conflict:visible').count(),4);
-            await button(dialog,'Close').click();
             await page.setViewportSize({width:320,height:844});
+            await read.tap();
+            await checkSpeech();
+            await fit();
+            await stop.tap();
+            await silent();
+            await button(dialog,'Close').click();
             assert(await bar.evaluate(el => el.scrollWidth <= el.clientWidth+1));
             assert.equal(await snapshot(),original);
             console.log(JSON.stringify({errors,base}));
@@ -147,7 +250,7 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             assert.equal(await dialog.locator('.fq-chip:visible').count(),4);
             assert.match(await primary.innerText(),/brand of bouillon cubes.*gluten/i);
             assert.deepEqual((await shared()).ingredients[0].bundle,['chicken broth','Bouillon cubes']);
-            await capture('collapsed');
+            await checkReader();
             await button(dialog,'+12 more').click();
             assert.equal(await checks.count(),16);
             assert(await checks.nth(4).evaluate(node => node === document.activeElement));
@@ -182,27 +285,41 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await button(dialog,'Copy all').click();
             await dialog.getByText('Copied to clipboard.').waitFor();
             assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/titanium dioxide/);
+            await read.click();
+            await checkSpeech();
             await button(dialog,'Clear selection').click();
+            await silent();
             assert.equal(await selected.innerText(),'0 of 16 selected');
             assert.doesNotMatch(await primary.innerText(),/gluten|nitrates|MSG/i);
             await dialog.getByRole('checkbox',{name:/^No citric acid$/i}).check();
             await button(dialog,'Show fewer').click();
+            await read.click();
             await dialog.getByLabel('Recipient').selectOption('manufacturer');
             await dialog.getByText('Ask the manufacturer').waitFor();
+            await silent();
             assert.equal(await selected.innerText(),'1 selected');
             assert.match(await primary.innerText(),/sub-ingredients.*citric acid/);
             await dialog.getByLabel('Recipient').selectOption('restaurant');
             await dialog.getByText('Ask the restaurant').waitFor();
             const disclosed = await shared();
+            await read.click();
             await button(dialog,'Generate with AI').click();
             await dialog.getByText('AI suggestion',{exact:false}).waitFor();
+            await silent();
             await dialog.getByLabel('Gluten',{exact:true}).check();
             await dialog.getByText(/out of date/).waitFor();
             assert.match(await primary.innerText(),/gluten.*citric acid/i);
             await dialog.getByLabel('Gluten',{exact:true}).uncheck();
             await button(dialog,'Translate to Spanish · AI').click();
             await dialog.getByText('¿Pueden comprobar si contiene citric acid?').waitFor();
+            await page.evaluate(() => speechSynthesis.load(['en-US']));
+            assert(await spanish.isDisabled());
+            await dialog.getByText('No local Spanish voice is available on this device.').waitFor();
+            await page.evaluate(() => speechSynthesis.load());
+            await spanish.click();
+            await checkSpeech('es-MX');
             await dialog.getByLabel('Gluten',{exact:true}).press('Space');
+            await silent();
             assert.equal(await button(dialog,'Show original').count(),0);
             assert.equal(await selected.innerText(),'2 selected');
             await button(dialog,'Close').click();
@@ -289,6 +406,13 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await dialog.getByText('3 selected').waitFor();
             assert.match(await primary.innerText(),/bouillon cubes/i);
             await capture('checks-mobile');
+            const mobileBounds = await read.boundingBox();
+            assert(mobileBounds.height >= 44);
+            await read.click();
+            await checkSpeech();
+            await capture('reading-mobile');
+            assert.deepEqual(await stop.boundingBox(),mobileBounds);
+            await stop.click();
             await button(dialog,'View all dietary concerns').click();
             assert.equal(await dialog.locator('.fq-options').evaluate(n => n.scrollTop),0);
             await capture('mobile-expanded');
@@ -300,8 +424,10 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await dialog.getByText('Why ask?',{exact:true}).click();
             await dialog.locator('details').getByText(/No gluten/i).first().waitFor();
             await fit();
+            await read.click();
             await page.evaluate(()=>window.dispatchEvent(new Event('pantry-food-rules')));
             await dialog.waitFor({state:'hidden'});
+            await silent();
             assert.equal(await snapshot(),original);
             console.log(JSON.stringify({errors,base,shared:disclosed}));
             return;
@@ -318,8 +444,11 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             'What do you use to thicken the sauce?\n\nCould you also check for gluten?\n\nCould you share the label for any prepared mix?');
         await fit();
         await shot('desktop');
+        await read.click();
+        await checkSpeech();
         await button(dialog,'Translate to Spanish · AI').click();
         await dialog.getByText('¿Qué usan para espesar la salsa?').waitFor();
+        await silent();
         await dialog.getByText('¿Podrían comprobar también si contiene gluten?').waitFor();
         await page.setViewportSize({width:390,height:844});
         await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
@@ -329,11 +458,20 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
         });
         await fit();
         await shot('mobile');
+        await spanish.click();
+        await checkSpeech('es-MX');
+        await capture('spanish');
         await button(dialog,'Show original').click();
+        await silent();
+        await read.click();
         await button(dialog,'Record answer').click();
+        await silent();
         await button(dialog,'Back').click();
         await dialog.getByText('What do you use to thicken the sauce?').waitFor();
+        await read.click();
         await button(dialog,'Close').click();
+        await dialog.waitFor({state:'detached'});
+        await silent();
         assert.equal(await snapshot(), original);
         await page.setViewportSize({width:1440,height:900});
         await button(page.locator('.recipe-preview-heading'),'Quick Edit').click();

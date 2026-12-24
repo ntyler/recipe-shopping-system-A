@@ -276,6 +276,101 @@ window.foodQuestions = (() => {
     const post = data => window.ingredientAssessments.request(data,'/api/food_rules/questions');
     const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 
+    // Only use voices the browser identifies as local. Leaving voice unset can
+    // send a question (including private terms) to the default online service.
+    function localVoice(synth, language) {
+        const unsupported = {error:'Read aloud is unavailable on this device.'};
+        if (!synth?.speak || !synth.cancel || !window.SpeechSynthesisUtterance) return unsupported;
+        try {
+            const normalize = tag => tag.toLowerCase().replaceAll('_','-');
+            const target = normalize(language.tag);
+            const voices = synth.getVoices().filter(v => v.localService === true &&
+                normalize(v.lang).split('-')[0] === target.split('-')[0]);
+            if (!voices.length) return {error:'No local ' + language.name + ' voice is available on this device.'};
+            for (const locale of [target,...navigator.languages]) {
+                const voice = voices.find(v => normalize(v.lang) === normalize(locale));
+                if (voice) return {voice};
+            }
+            return {voice:voices.find(v => v.default) || voices[0]};
+        } catch {
+            return unsupported;
+        }
+    }
+
+    let stopCurrentReading;
+    function addQuestionReader(controls, text, language) {
+        const controller = new AbortController();
+        const {signal} = controller;
+        const button = action('', toggle, 'fq-read');
+        const tip = el('span','','recipe-edit-metadata-tooltip');
+        tip.id = 'fq-read-help-' + language.tag;
+        tip.setAttribute('role','tooltip');
+        tip.hidden = true;
+        const note = el('span','','fq-speech-note');
+        note.id = tip.id + '-status';
+        note.setAttribute('role','status');
+        controls.append(button,tip,note);
+        const help = bindRecipePreviewActionHelp(button,tip,signal,() => !button.matches(':disabled'));
+        const synth = window.speechSynthesis;
+        const failure = 'Unable to read this question aloud. Please try again.';
+        let active;
+
+        function update(announcement='', failed=false) {
+            const unavailable = !active && localVoice(synth,language).error;
+            button.disabled = !!unavailable;
+            button.classList.toggle('is-reading',!!active);
+            button.innerHTML = recipeEditSvgIcon(active ? 'stop' : 'speaker');
+            button.append(active ? 'Stop' : 'Read aloud');
+            button.setAttribute('aria-label',(active ? 'Stop reading' : 'Read aloud') + ' in ' + language.name);
+            tip.textContent = active ? 'Stop reading this question.' : 'Read this question aloud in its current language.';
+            if (unavailable) help.hide();
+            button.setAttribute('aria-describedby',unavailable ? note.id : tip.id);
+            note.classList.toggle('sr-only',!unavailable && !failed);
+            note.textContent = unavailable || announcement;
+        }
+        function stop() {
+            if (!active) return;
+            // Invalidate first. Cancel can dispatch an error immediately or after a new start.
+            active = stopCurrentReading = null;
+            try {
+                synth.cancel();
+                if (!signal.aborted) update('Reading stopped.');
+            } catch {
+                if (!signal.aborted) update('Unable to stop reading. Please try again.',true);
+            }
+        }
+        function toggle() {
+            if (active) return stop();
+            if (signal.aborted || !button.isConnected) return;
+            const {voice} = localVoice(synth,language);
+            if (!voice) return update();
+            stopCurrentReading?.();
+            try {
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.voice = voice;
+                utterance.lang = voice.lang;
+                function finish(failed) {
+                    if (active !== utterance) return;
+                    active = stopCurrentReading = null;
+                    update(failed ? failure : 'Reading finished.',failed);
+                }
+                utterance.onend = () => finish(false);
+                utterance.onerror = () => finish(true);
+                active = utterance;
+                stopCurrentReading = stop;
+                update('Reading in ' + language.name + '.');
+                synth.speak(utterance);
+            } catch {
+                active = stopCurrentReading = null;
+                update(failure,true);
+            }
+        }
+        synth?.addEventListener?.('voiceschanged',() => { if (!active) update(); },{signal});
+        for (const type of ['pagehide','hashchange','popstate']) window.addEventListener(type,stop,{signal});
+        update();
+        return {stop, dispose() { controller.abort(); stop(); }};
+    }
+
     function open(payload, opener) {
         const box = el('dialog','','fq-dialog');
         const header = el('header'), title = el('h2','Ingredient questions');
@@ -296,7 +391,7 @@ window.foodQuestions = (() => {
         document.body.append(box);
         const originalScroll = document.querySelector('#appContent')?.scrollTop;
         let report, current, translated, spanish, generated, editing=false, changed=false, busy=false;
-        let job, stop, cancelled=false;
+        let job, stop, reader, cancelled=false;
         let selected = new Set(), outdated=false;
         const chosen = () => (report.concerns || []).filter(c => selected.has(c.id));
         const invalidate = () => box.close();
@@ -304,6 +399,7 @@ window.foodQuestions = (() => {
         channel?.addEventListener('message',invalidate);
         window.addEventListener('pantry-food-rules',invalidate);
         box.onclose = () => {
+            reader?.dispose();
             channel?.close();
             window.removeEventListener('pantry-food-rules',invalidate);
             box.remove();
@@ -341,7 +437,10 @@ window.foodQuestions = (() => {
                 job = null;
             }
         }
-        const request = (action, extra={}) => post({...payload,action,context:report?.context,...extra});
+        const request = (action, extra={}) => {
+            reader?.stop();
+            return post({...payload,action,context:report?.context,...extra});
+        };
         async function inspect() {
             const data = await request('inspect');
             if (box.open) render(data);
@@ -377,6 +476,8 @@ window.foodQuestions = (() => {
             },'Copying…');
         }
         function render(data, preserve=false) {
+            reader?.dispose();
+            reader = null;
             const sameItem = preserve || (data.selection_scope && report?.selection_scope === data.selection_scope && !data.changed);
             if (!sameItem) selected = new Set(data.selected_concerns || []);
             report = data;
@@ -429,16 +530,21 @@ window.foodQuestions = (() => {
             const questions = el('section','','fq-questions');
             const disclosure = el('pre'), privacy = el('small');
             function draw() {
+                reader?.dispose();
                 const checks = chosen();
                 disclosure.textContent = JSON.stringify(sharedDetails(report,checks),null,2);
                 const local = checks.filter(c => !c.shareable && c.wording);
                 privacy.hidden = !local.length;
                 privacy.textContent = 'Private terms stay out of AI requests and remain in English. Copy all includes them.';
                 const message = spanish ? translated : current;
+                const language = spanish ? {tag:'es',name:'Spanish',label:'Español'}
+                    : {tag:'en',name:'English',label:'English'};
                 const extra = spanish ? translated.extra : extraChecks(current,checks);
                 const primary = el('div','','fq-primary');
+                const question = el('p',message.primary);
+                question.lang = language.tag;
                 primary.append(el('small', (generated ? 'AI suggestion' : 'Local suggestion') + ' · ' +
-                    (spanish ? 'Español' : 'English')),el('p',message.primary));
+                    language.label),question);
                 if (extra) primary.append(el('div',extra,'fq-additional'));
                 const controls = el('div','','fq-actions');
                 controls.append(action('Copy question',() => copy(message.primary)),
@@ -452,6 +558,7 @@ window.foodQuestions = (() => {
                     draw();
                     return 'Spanish translation ready. Check names and restrictions before sharing.';
                 },'Translating…')));
+                reader = addQuestionReader(controls,message.primary,language);
                 primary.append(controls);
                 questions.replaceChildren(primary);
                 if (outdated) questions.prepend(el('small','Previous AI suggestion is out of date. Showing the updated local question.'));
@@ -527,6 +634,8 @@ window.foodQuestions = (() => {
             }
         }
         function edit(item, record={}) {
+            reader?.dispose();
+            reader = null;
             editing = true;
             title.textContent = record.id ? 'Edit answer' : 'Record answer';
             show('');
