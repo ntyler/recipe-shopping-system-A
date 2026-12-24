@@ -109,6 +109,9 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 });
                 assert(response.ok() && (await response.json()).needs_review);
                 await old.waitForElementState('hidden');
+                // The assessment and the completed reapply can each replace the
+                // card. Wait for the completion notice before reopening its menu.
+                if (attempt === 1) await page.locator('#recipeQuantityUpdateOverlay.visible').waitFor();
                 await card.locator('[data-review]').filter({hasText:'Food Review (1)'}).waitFor();
             }
             assert.equal(prompts.length, 1);

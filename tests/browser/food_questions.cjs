@@ -1,7 +1,7 @@
 const {chromium} = require(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2];
-const {master,many,mixed,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 (async () => {
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
     const context = await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'});
@@ -31,8 +31,17 @@ const {master,many,mixed,...cookie} = JSON.parse(require('node:fs').readFileSync
     const dialog = page.locator('.fq-dialog[open]');
     const row = page.locator('li[data-preview-requirement-id]').filter({hasText:'Huancaína sauce'}).first();
     const bar = page.locator('#recipeFoodReview');
-    const fit = async () => assert(await dialog.evaluate(d => [...d.querySelectorAll('.fq-view,fieldset,.fq-questions')]
+    const fit = async () => assert(await dialog.evaluate(d => [...d.querySelectorAll('.fq-view,fieldset,.fq-questions,.fq-options,.fq-rule')]
         .every(e=>e.scrollWidth <= e.clientWidth+1)));
+    const checks = dialog.locator('.fq-options input');
+    const selected = dialog.locator('.fq-tally small');
+    const rules = dialog.locator('.fq-rule');
+    const capture = async name => {
+        await fit();
+        await dialog.locator('.fq-view').evaluate(view => {view.scrollTop=0;});
+        if (process.env.RECIPE_SCREENSHOTS)
+            await dialog.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/fq-'+name+'.png',animations:'disabled'});
+    };
     const address = base + '/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview';
     try {
         if (master) {
@@ -61,6 +70,36 @@ const {master,many,mixed,...cookie} = JSON.parse(require('node:fs').readFileSync
         assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
         const snapshot = () => page.evaluate(()=>recipeEditorCurrentSaveSnapshot());
         const original = await snapshot();
+        if (sizes) {
+            const triggers = page.locator('li.recipe-task-row .fq-trigger');
+            assert.equal(await triggers.count(),sizes.length);
+            for (const [index,total] of sizes.entries()) {
+                await triggers.nth(index).click();
+                await selected.waitFor();
+                assert.equal(await checks.count(),total);
+                assert.equal(await dialog.locator('.fq-options input:visible').count(),Math.min(4,total));
+                assert.equal(await selected.innerText(),Math.min(total,3)+' selected');
+                if (total > 4) {
+                    assert.equal(await dialog.locator('.fq-chip:visible .fq-confirmed_conflict').count(),4);
+                    assert.match(await dialog.locator('.fq-extra-conflicts').innerText(),/Additional confirmed conflicts/);
+                    await capture('additional-conflicts');
+                }
+                await button(dialog,total > 4 ? 'View all dietary concerns' : 'View details').click();
+                assert.equal(await rules.count(),total);
+                assert(await checks.first().evaluate(n => n === document.activeElement));
+                assert.equal(await dialog.locator('.fq-confirmed_conflict').count(),Math.min(total,5));
+                await checks.first().press('Space');
+                await button(dialog,'Show fewer').click();
+                assert(!await checks.first().isChecked());
+                assert.equal(await selected.innerText(),(Math.min(total,3)-1)+' selected');
+                await page.keyboard.press('Escape');
+                await dialog.waitFor({state:'detached'});
+                assert(await triggers.nth(index).evaluate(n => n === document.activeElement));
+            }
+            assert.equal(await snapshot(),original);
+            console.log(JSON.stringify({errors,base}));
+            return;
+        }
         if (mixed) {
             await page.locator('.food-review-toggle').click();
             const cards = bar.locator('[data-finding]');
@@ -80,6 +119,17 @@ const {master,many,mixed,...cookie} = JSON.parse(require('node:fs').readFileSync
             assert.equal(await conflict.locator('.food-check-row').filter({hasText:'Verify'}).count(),1);
             assert.match(await conflict.innerText(),/Formulation varies/);
             assert.match(await conflict.innerText(),/Matched/);
+            await button(conflict,'Ask about this ingredient').click();
+            await button(dialog,'View all dietary concerns').click();
+            const statuses = dialog.locator('.fq-rule-status');
+            assert.deepEqual(await statuses.allTextContents(),['Confirmed conflict','Confirmed conflict',
+                'Confirmed conflict','Confirmed conflict','Verify']);
+            assert.equal(await dialog.locator('.fq-confirmed_conflict').count(),4);
+            await capture('mixed');
+            await button(dialog,'Clear selection').click();
+            assert.equal(await selected.innerText(),'0 of 5 selected');
+            assert.equal(await dialog.locator('.fq-confirmed_conflict:visible').count(),4);
+            await button(dialog,'Close').click();
             await page.setViewportSize({width:320,height:844});
             assert(await bar.evaluate(el => el.scrollWidth <= el.clientWidth+1));
             assert.equal(await snapshot(),original);
@@ -88,18 +138,10 @@ const {master,many,mixed,...cookie} = JSON.parse(require('node:fs').readFileSync
         }
         if (many) {
             await page.setViewportSize({width:1440,height:1024});
-            const capture = async name => {
-                await fit();
-                await dialog.locator('.fq-view').evaluate(view => {view.scrollTop=0;});
-                if (process.env.RECIPE_SCREENSHOTS)
-                    await dialog.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/fq-'+name+'.png',animations:'disabled'});
-            };
             const entry = page.locator('li.recipe-task-row').filter({hasText:'Bouillon cubes'}).locator('.fq-trigger').first();
             await entry.click();
             await dialog.getByText('16 dietary checks need verification').waitFor();
-            const checks = dialog.locator('.fq-chip input');
             const primary = dialog.locator('.fq-primary p');
-            const selected = dialog.locator('.fq-tally small');
             const shared = async () => JSON.parse(await dialog.locator('pre').textContent());
             assert.equal(await selected.innerText(),'3 selected');
             assert.equal(await dialog.locator('.fq-chip:visible').count(),4);
@@ -109,9 +151,30 @@ const {master,many,mixed,...cookie} = JSON.parse(require('node:fs').readFileSync
             await button(dialog,'+12 more').click();
             assert.equal(await checks.count(),16);
             assert(await checks.nth(4).evaluate(node => node === document.activeElement));
+            assert.equal(await selected.innerText(),'3 of 16 selected');
+            assert.equal(await rules.count(),16);
+            assert.deepEqual(await dialog.locator('.fq-columns strong').allTextContents(),['Include','Dietary rule','Status']);
+            assert.equal(await rules.filter({hasText:'Verify'}).count(),16);
+            assert.match(await rules.last().innerText(),/Review concentrated iodine sources/);
+            const titles = await rules.locator('span > span').allTextContents();
+            assert.equal(await button(dialog,'Show fewer').getAttribute('aria-expanded'),'true');
             await capture('expanded');
+            await checks.nth(4).press('Space');
+            assert.equal(await selected.innerText(),'4 of 16 selected');
+            await checks.nth(4).press('Enter');
+            assert.equal(await selected.innerText(),'3 of 16 selected');
+            await checks.last().focus();
+            assert(await dialog.locator('.fq-options').evaluate(el => el.scrollTop > 0 &&
+                Math.abs(el.firstChild.getBoundingClientRect().top - el.getBoundingClientRect().top) <= 2));
+            await rules.last().click();
+            assert(await checks.last().isChecked());
+            await button(dialog,'Show fewer').click();
+            assert.equal(await selected.innerText(),'4 selected');
+            assert(await checks.first().evaluate(node => node === document.activeElement));
+            await button(dialog,'View all dietary concerns').press('Enter');
+            assert(await checks.last().isChecked());
             await button(dialog,'Select all').click();
-            assert.equal(await selected.innerText(),'16 selected');
+            assert.equal(await selected.innerText(),'16 of 16 selected');
             assert.doesNotMatch(await primary.innerText(),/MSG/);
             await button(dialog,'Copy question').click();
             await dialog.getByText('Copied to clipboard.').waitFor();
@@ -120,9 +183,9 @@ const {master,many,mixed,...cookie} = JSON.parse(require('node:fs').readFileSync
             await dialog.getByText('Copied to clipboard.').waitFor();
             assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/titanium dioxide/);
             await button(dialog,'Clear selection').click();
-            assert.equal(await selected.innerText(),'0 selected');
+            assert.equal(await selected.innerText(),'0 of 16 selected');
             assert.doesNotMatch(await primary.innerText(),/gluten|nitrates|MSG/i);
-            await dialog.getByLabel('Citric acid',{exact:true}).check();
+            await dialog.getByRole('checkbox',{name:/^No citric acid$/i}).check();
             await button(dialog,'Show fewer').click();
             await dialog.getByLabel('Recipient').selectOption('manufacturer');
             await dialog.getByText('Ask the manufacturer').waitFor();
@@ -184,6 +247,8 @@ const {master,many,mixed,...cookie} = JSON.parse(require('node:fs').readFileSync
             await button(cubes,'+13 more').click();
             assert(await hide(cubes).evaluate(n => n === document.activeElement));
             assert.equal(await cubes.locator('.food-check-row:visible').count(),16);
+            assert.deepEqual(await cubes.locator('.food-check-row > div').evaluateAll(
+                rows => rows.map(row => row.firstChild.textContent)),titles);
             assert.equal((await cubes.innerText()).match(/Formulation varies/g)?.length,1);
             assert.match(await cubes.innerText(),/chicken broth \+ Bouillon cubes → Bouillon cubes/);
             assert(await view(sauce).isVisible());
@@ -225,9 +290,15 @@ const {master,many,mixed,...cookie} = JSON.parse(require('node:fs').readFileSync
             assert.match(await primary.innerText(),/bouillon cubes/i);
             await capture('checks-mobile');
             await button(dialog,'View all dietary concerns').click();
+            assert.equal(await dialog.locator('.fq-options').evaluate(n => n.scrollTop),0);
             await capture('mobile-expanded');
+            await page.setViewportSize({width:820,height:844});
+            await capture('tablet-expanded');
+            await page.setViewportSize({width:320,height:640});
+            await fit();
+            await page.setViewportSize({width:390,height:844});
             await dialog.getByText('Why ask?',{exact:true}).click();
-            await dialog.getByText(/No gluten/i).first().waitFor();
+            await dialog.locator('details').getByText(/No gluten/i).first().waitFor();
             await fit();
             await page.evaluate(()=>window.dispatchEvent(new Event('pantry-food-rules')));
             await dialog.waitFor({state:'hidden'});

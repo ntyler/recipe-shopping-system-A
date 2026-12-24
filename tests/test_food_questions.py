@@ -207,11 +207,32 @@ def test_review_cards_reuse_question_order_without_exporting_rule_terms(many_che
     data = many_checks.client.post("/api/recipe_preview", json={"url": URL, "include_food_review": True}).json
     card = next(iter(data["food_review"]["groups"][0].values()))[0]
     assert [c["name"] for c in card["concerns"]] == [c["name"] for c in report["concerns"]]
+    for concern, group in zip(report["concerns"], card["concerns"]):
+        assert concern["outcome"] == card["issues"][group["issues"][0]]["outcome"]
     assert sorted(i for c in card["concerns"] for i in c["issues"]) == list(range(len(card["issues"])))
     assert all(set(c) == {"name", "issues"} for c in card["concerns"])
     assert all("terms" not in issue for issue in card["issues"])
     assert "concerns" not in json.dumps(data["recipe"])
     assert not many_checks.events and not many_checks.calls
+
+
+def test_question_selector_sizes_browser(kitchen, tmp_path):
+    foods = ["ginger", "garlic", "onion", "cumin", "turmeric", "citric acid", "nitrates", "nitrites",
+             "red dye", "MSG", "BHA", "BHT", "sweeteners", "chocolate liquor", "propyl paraben",
+             "potassium bromate", "hydrogenated oils", "titanium dioxide"]
+    rules = [dict(label="No " + food, terms=[food]) for food in foods]
+    (data_dir(tmp_path) / "food_rules.json").write_text(json.dumps({"avoid": rules}))
+    items = [" ".join(foods[:n]) for n in range(1, 5)] + [SAUCE + " with " + " ".join(foods[:5])]
+    with kitchen.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe = editor.load_recipe_output(URL)
+        editor.save_recipe_output(URL, {**recipe, "ingredients": [dict(ingredient=name) for name in items]})
+    cookie = kitchen.client.get_cookie(kitchen.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "food_questions.cjs"
+    result = run_browser(kitchen.app, f"require({json.dumps(str(script.resolve()))})",
+                         {"name":cookie.key, "value":cookie.value, "sizes":[1, 2, 3, 4, len(foods)]})
+    assert result["errors"] == []
+    assert not kitchen.events and not kitchen.calls
 
 
 def test_mixed_check_cards_browser(kitchen, tmp_path):

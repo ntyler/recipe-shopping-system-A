@@ -103,7 +103,7 @@ def concerns_for(key, row, allowed, *, preview=False):
             name = "Ingredient wording" if category == "choice" else "Rule conflict"
         detail = " → ".join(issue.get("chain", ())) or issue.get("source", "")
         concern = dict(id=identity, name=name[0].upper() + name[1:], state=state, category=category,
-                       label=issue["label"], detail=detail, topics=topics,
+                       label=issue["label"], outcome=issue["outcome"], detail=detail, topics=topics,
                        shareable=bool(terms) and len(topics) == len(terms),
                        wording=wording)
         previous = found.get(identity)

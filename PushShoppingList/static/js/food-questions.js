@@ -71,6 +71,22 @@ window.foodQuestions = (() => {
         box.append(el('summary',title));
         return box;
     }
+    // Both Food Review and the question picker display the rule assessment.
+    // Checking a box changes the question only, never the assessment.
+    const actions = {blocked:'Avoid', review:'Review', unknown:'Verify', missing:'Verify', preferred:'Prefer'};
+    function checkAction(issue) {
+        if (issue.state === 'potential_conflict' || issue.state === 'cross_contact') return states[issue.state];
+        return actions[issue.outcome];
+    }
+    function checkStatus(issue) {
+        if (issue.outcome === 'blocked') return states.confirmed_conflict;
+        return checkAction(issue) || 'Review';
+    }
+    function checkLabel(issue, name=issue.name) {
+        const rule = issue.label;
+        const simple = [name, 'No ' + name].some(text => text.toLowerCase() === rule.toLowerCase());
+        return simple ? rule.charAt(0).toUpperCase() + rule.slice(1) : name;
+    }
     function concernPanel(checks, selected, onChange) {
         const panel = el('section','','fq-concerns');
         const header = el('div','','fq-tally');
@@ -80,69 +96,109 @@ window.foodQuestions = (() => {
         const count = el('small');
         count.setAttribute('role','status');
         const total = checks.length;
-        const verify = checks.every(c => c.state === 'unknown');
+        const verify = checks.every(c => checkStatus(c) === 'Verify');
         const heading = el('strong',total + (total === 1 ? ' dietary check' : ' dietary checks') +
             (verify ? (total === 1 ? ' needs verification' : ' need verification') : ''));
         header.append(warning,heading,count);
+        const hint = el('small','Select the concerns you want to ask about.');
+        const extraConflicts = checks.slice(4).filter(c => c.outcome === 'blocked');
+        const warningNote = el('strong',extraConflicts.length ?
+            'Additional confirmed conflicts · ' + extraConflicts.map(c => checkLabel(c)).join(', ') : '', 'fq-extra-conflicts');
         const options = el('div','','fq-options');
         options.id = 'fq-dietary-concerns';
         options.setAttribute('role','group');
         options.setAttribute('aria-label','Dietary concerns to ask about');
+        const columns = el('div','','fq-columns');
+        columns.setAttribute('aria-hidden','true');
+        columns.append(el('strong','Include'),el('strong','Dietary rule'),el('strong','Status'));
+        options.append(columns);
         let expanded = false;
-        const labels = checks.map(c => {
-            const label = el('label','','fq-chip');
+        const rows = checks.map((c,i) => {
+            const label = el('label');
             const check = input('checkbox');
             check.checked = selected.has(c.id);
+            check.onkeydown = event => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    if (!event.repeat) check.click();
+                }
+            };
             check.onchange = () => {
                 if (check.checked) selected.add(c.id);
                 else selected.delete(c.id);
-                update();
+                updateCount();
                 onChange();
             };
-            const text = el('span',c.name);
-            if (c.state !== 'unknown') text.append(el('small',states[c.state], 'fq-'+c.state));
-            label.append(check,text);
+            const title = checkLabel(c);
+            const text = el('span');
+            const name = el('span');
+            const secondary = c.label.toLowerCase() !== title.toLowerCase() ? el('small',c.label) : null;
+            const status = el('strong',checkStatus(c),'fq-rule-status');
+            status.classList.toggle('fq-confirmed_conflict',c.outcome === 'blocked');
+            name.id = options.id + '-name-' + i;
+            status.id = options.id + '-status-' + i;
+            check.setAttribute('aria-labelledby',name.id);
+            check.setAttribute('aria-describedby',status.id);
+            text.append(name);
+            if (secondary) {
+                secondary.id = options.id + '-detail-' + i;
+                check.setAttribute('aria-describedby',secondary.id + ' ' + status.id);
+                text.append(secondary);
+            }
+            label.append(check,text,status);
             options.append(label);
-            return label;
+            return {check, display() {
+                label.className = expanded ? 'fq-rule' : 'fq-chip';
+                label.hidden = !expanded && i >= 4;
+                name.textContent = expanded ? title : c.name;
+                if (secondary) secondary.hidden = !expanded;
+                status.hidden = !expanded && c.state === 'unknown';
+            }};
         });
         function setAll(all) {
             if (selected.size === (all ? total : 0)) return;
             selected.clear();
-            labels.forEach((label,i) => {
-                label.firstChild.checked = all;
+            rows.forEach(({check},i) => {
+                check.checked = all;
                 if (all) selected.add(checks[i].id);
             });
-            update();
+            updateCount();
             onChange();
         }
         const controls = el('div','','fq-actions');
-        const more = action('+' + (total-4) + ' more', () => toggle(true),'fq-more');
+        const more = action('+' + (total-4) + ' more', () => toggle(true,4),'fq-more');
         const view = action('', () => toggle(!expanded),'fq-more');
         const all = action('Select all', () => setAll(true),'fq-more');
         const clear = action('Clear selection', () => setAll(false),'fq-more');
-        if (total > 4) {
-            options.append(more);
-            controls.append(view);
-            for (const btn of [more,view]) btn.setAttribute('aria-controls',options.id);
-        }
+        if (total > 4) options.append(more);
+        controls.append(view);
+        for (const btn of [more,view]) btn.setAttribute('aria-controls',options.id);
         if (total > 1) controls.append(all,clear);
+        function updateCount() {
+            count.textContent = selected.size + (expanded ? ' of ' + total : '') + ' selected';
+        }
         function update() {
-            count.textContent = selected.size + ' selected';
-            labels.forEach((label,i) => { label.hidden = !expanded && i >= 4; });
+            updateCount();
+            rows.forEach(row => row.display());
+            columns.hidden = hint.hidden = !expanded;
+            warningNote.hidden = expanded || !extraConflicts.length;
             more.hidden = expanded;
-            view.textContent = expanded ? 'Show fewer' : 'View all dietary concerns';
+            view.textContent = expanded ? 'Show fewer' : total > 4 ? 'View all dietary concerns' : 'View details';
             view.setAttribute('aria-expanded',String(expanded));
             more.setAttribute('aria-expanded',String(expanded));
             all.hidden = clear.hidden = !expanded && total > 4;
             options.classList.toggle('is-expanded',expanded);
         }
-        function toggle(value) {
+        function toggle(value, focusIndex=0) {
             expanded = value;
             update();
-            labels[expanded ? 4 : 0].firstChild.focus();
+            // “View all” starts at the top. “+N more” goes to the first new rule.
+            const {check} = rows[focusIndex];
+            check.focus({preventScroll:true});
+            check.scrollIntoView({block:'nearest'});
         }
         update();
-        panel.append(header,options,controls);
+        panel.append(header,hint,options,warningNote,controls);
         return panel;
     }
     function localMessage(report, chosen) {
@@ -577,5 +633,5 @@ window.foodQuestions = (() => {
         });
         run(inspect);
     }
-    return {button,draftId};
+    return {button,draftId,checkLabel,checkStatus,checkAction};
 })();

@@ -16,13 +16,12 @@ function button(text, click) {
 }
 
 const labels = {conflict:'Rule conflict', review:'Needs review', clear:'No conflict found'};
-const actions = {blocked:'Avoid', review:'Review', unknown:'Verify', missing:'Verify', preferred:'Prefer'};
+const {checkLabel,checkStatus,checkAction} = window.foodQuestions;
 function explanation(issue, scope) {
     if (issue.category === 'choice') return issue.label;
     const detail = [issue.label, issue.chain?.join(' → ') || (issue.term && 'Matched “' + issue.term + '”'),
         issue.profiles !== scope && issue.profiles];
-    const risk = {potential_conflict:'Potential conflict',cross_contact:'Cross-contact risk'}[issue.state];
-    return (risk || actions[issue.outcome]) + ' · ' + detail.filter(Boolean).join(' · ');
+    return checkAction(issue) + ' · ' + detail.filter(Boolean).join(' · ');
 }
 
 // Each component is a single occurrence, even if several people or rules match.
@@ -97,18 +96,6 @@ function checkReason(issue, name) {
     const path = chain.length > 1 && chain[0] === name ? chain.slice(1) : chain;
     return path.join(' → ') || (issue.term && 'Matched “' + issue.term + '”') ||
         issue.source || issue.label;
-}
-
-function checkStatus(issue) {
-    if (issue.outcome === 'blocked') return 'Confirmed conflict';
-    return {potential_conflict:'Potential conflict',cross_contact:'Cross-contact risk'}[issue.state] ||
-        actions[issue.outcome] || 'Review';
-}
-
-function checkLabel(issue, name) {
-    const rule = issue.label;
-    const simple = [name, 'No ' + name].some(text => text.toLowerCase() === rule.toLowerCase());
-    return simple ? rule.charAt(0).toUpperCase() + rule.slice(1) : name;
 }
 
 function renderCheckList(details, row, groups, scope) {
