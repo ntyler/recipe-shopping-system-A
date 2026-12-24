@@ -790,6 +790,7 @@ const unitInput = { value: "cups" };
 const baseUnitInput = { value: "cup" };
 const recipeQtyInput = { value: "1" };
 const row = {
+    closest() { return null; }, // Regular editor row outside the Quick Edit staging area.
     querySelector(selector) {
         return {
             '[data-field="quantity"]': quantityInput,

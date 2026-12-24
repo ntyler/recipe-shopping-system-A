@@ -188,8 +188,20 @@
                 <button type="button" data-action="details" aria-expanded="false">Details {{ shell.svg_icon("chevron-down") }}</button>
             </div>
             <div class="rl-scale">
-                <span data-servings></span>
-                <label>Scale <select class="recipe-quantity-input recipe-scaling-select"></select></label>
+                <div class="rl-yield">
+                    <span>Servings</span>
+                    <div class="rl-stepper">
+                        <button type="button" data-step="-1">−</button>
+                        <input data-servings type="number" inputmode="decimal" min="0.01" step="any">
+                        <button type="button" data-step="1">+</button>
+                    </div>
+                    <span data-yield-text hidden></span>
+                </div>
+                <div class="rl-multiplier">
+                    <label>Scale <select class="recipe-quantity-input recipe-scaling-select" data-inline-quantity-save="1"></select></label>
+                    <button type="button" data-reset-scale><span>Reset</span><span aria-hidden="true">↺</span></button>
+                </div>
+                <span data-scale-status role="status" aria-live="polite"></span>
             </div>
             <div class="rl-details" hidden>
                 <p data-description></p>

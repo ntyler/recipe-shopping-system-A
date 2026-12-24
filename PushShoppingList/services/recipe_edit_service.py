@@ -4987,7 +4987,7 @@ def load_editable_recipe(url, *, local_review=False):
         recipe_notes,
     )
     recipe_data = migrate_recipe_ingredient_options(recipe_data)
-    quantity = effective_recipe_quantity(meta.get("quantity", 1), recipe_data)
+    quantity = effective_recipe_quantity(meta.get("quantity", 1), recipe_data, meta)
     scaling["selected_multiplier"] = quantity
     scaling["base_multiplier"] = 1
     scaling["base_servings"] = servings or ""

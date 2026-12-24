@@ -24153,7 +24153,7 @@ function queueRecipeQuantitySave(input, delayMs = recipeQuantitySaveDelayMs) {
 }
 
 async function saveAllRecipeQuantities(button) {
-    const inputs = [...document.querySelectorAll(".recipe-quantity-input")]
+    const inputs = [...document.querySelectorAll(".recipe-quantity-input:not(.rl-scale select)")]
         .filter(input => {
             const nextQty = getRecipeMultiplierValue(input);
             const savedQty = getRecipeMultiplierSavedValue(input);
@@ -25433,6 +25433,14 @@ function openRecipeEditPageFromMenu(link, event = null) {
 
     rememberRecipeEditPageReturnState(link);
     closeRecipeEditRowMenus();
+    const pending = window.recipeLibrary?.pendingScale?.(link.dataset.recipeUrl);
+    if (pending) {
+        event?.preventDefault();
+        pending.then(saved => {
+            if (saved) window.location.assign(link.href);
+        });
+        return false;
+    }
     return true;
 }
 
@@ -48595,7 +48603,8 @@ function validateRecipeEditScaleMultiplier(value) {
 
 function formatRecipeScaleInputValue(value) {
     const multiplier = parseRecipeScaleMultiplier(value) || 1;
-    return String(Number(multiplier.toPrecision(12)));
+    // Preview and shopping reuse this value for exact serving ratios (e.g. 7/6).
+    return String(multiplier);
 }
 
 function formatRecipeScaleMultiplierLabel(value) {
@@ -64388,6 +64397,18 @@ function fieldValuesFromRow(row) {
     return item;
 }
 
+async function postRecipeQuantity(url, quantity, source) {
+    const response = await fetch("/api/recipe_quantity", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({url, quantity, source}),
+    });
+    if (!response.ok) throw new Error("Unable to save recipe quantity.");
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || "Unable to save recipe quantity.");
+    return data;
+}
+
 async function saveRecipeQuantity(input, options = {}) {
     const queuedSave = recipeQuantitySaveTimers.get(input);
 
@@ -64411,22 +64432,7 @@ async function saveRecipeQuantity(input, options = {}) {
     setRecipeQuantityControlSaving(input, true);
 
     try {
-        const response = await fetch("/api/recipe_quantity", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-                url: url,
-                quantity: quantity,
-            }),
-        });
-
-        if (!response.ok) {
-            throw new Error("Unable to save recipe quantity.");
-        }
-
-        const data = await response.json();
+        const data = await postRecipeQuantity(url, quantity);
         input.dataset.lastSavedValue = String(quantity);
         input.classList.add("saved");
         syncRecipeQuantityInputs(url, quantity, input);
@@ -64472,9 +64478,14 @@ function syncRecipeQuantityInputs(recipeUrl, quantity, sourceInput = null) {
     }
 
     const normalizedQuantity = String(parseRecipeScaleMultiplier(quantity) || 1);
+    window.recipeLibrary?.syncQuantity?.(recipeUrl, Number(normalizedQuantity));
 
     document.querySelectorAll(`.recipe-quantity-input[data-recipe-url="${cssEscape(recipeUrl)}"]`).forEach(input => {
+        if (input.closest(".rl-scale")) return;
         if (input !== sourceInput) {
+            if (input.tagName === "SELECT" && ![...input.options].some(option => option.value === normalizedQuantity)) {
+                input.add(new Option(formatRecipeScaleMultiplierLabel(quantity), normalizedQuantity));
+            }
             input.value = normalizedQuantity;
         }
 
@@ -69167,6 +69178,13 @@ async function refreshStoreMarkup(options = {}) {
     const html = await response.text();
     const nextPage = new DOMParser().parseFromString(html, "text/html");
     replaceSectionFromPage(nextPage, "#editItemsSection");
+    if (options.quantityOnly) {
+        // Keep the active library card, input focus and scroll position intact.
+        await Promise.all(["cookbooks", "recipe-view"].map(section =>
+            refreshLazySection(section, {cacheBust:true})));
+        afterDynamicMarkupLoaded();
+        return;
+    }
     window.homeAddressWorkspace?.refresh(nextPage);
 
     const refreshes = await Promise.all([

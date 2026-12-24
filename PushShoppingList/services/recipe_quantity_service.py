@@ -20,7 +20,7 @@ from PushShoppingList.services.recipe_url_service import normalize_recipe_url_ke
 from PushShoppingList.services.recipe_url_service import normalize_recipe_quantity
 from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
 from PushShoppingList.services.recipe_ingredient_service import save_recipe_ingredients
-from PushShoppingList.services.shopping_list_service import load_recipe_option_selections
+from PushShoppingList.services.shopping_list_service import SHOPPING_LIST_LOCK, load_recipe_option_selections
 
 
 MODEL = "gpt-4o-mini"
@@ -37,26 +37,35 @@ def get_openai_client():
     return client
 
 
-def update_recipe_quantity(url, quantity):
+def update_recipe_quantity(url, quantity, *, local_only=False):
     quantity = normalize_recipe_quantity(quantity)
-    data = load_recipe_ingredients()
     key = normalize_recipe_url_key(url)
-    recipe_record = data.get(key, {"url": url, "ingredients": []})
+    recipe_record = load_recipe_ingredients().get(key, {})
     preview_snapshot = recipe_record.get("shopping_preview_recipe")
     if isinstance(preview_snapshot, dict):
         scaled = calculate_scaled_values_locally(preview_snapshot, quantity)
     else:
-        recipe_data = load_saved_recipe_output(url)
+        if local_only:
+            # Use the same account-scoped output as the recipe library, including
+            # durable storage. Import here to avoid the editor's dependency on us.
+            from PushShoppingList.services.recipe_edit_service import load_recipe_output_metadata
+            recipe_data = load_recipe_output_metadata(url) or {}
+        else:
+            recipe_data = load_saved_recipe_output(url)
         recipe_data = recipe_data_with_sql_requirements(url, recipe_data)
         selections = load_recipe_option_selections(url)
-        scaled = calculate_scaled_recipe_values(recipe_data, quantity, selections)
-    recipe_record["url"] = url
-    recipe_record["quantity"] = quantity
-    recipe_record["scaled_servings"] = scaled.get("servings")
-    recipe_record["scaled_ingredients"] = scaled.get("ingredients", {})
-    recipe_record["scaling_model"] = RECIPE_SCALING_MODEL
-    data[key] = recipe_record
-    save_recipe_ingredients(data)
+        calculate = calculate_scaled_values_locally if local_only else calculate_scaled_recipe_values
+        scaled = calculate(recipe_data, quantity, selections)
+    # Other cards may have saved into this same index during calculation.
+    with SHOPPING_LIST_LOCK:
+        data = load_recipe_ingredients()
+        recipe_record = data.setdefault(key, {"ingredients": []})
+        recipe_record["url"] = url
+        recipe_record["quantity"] = quantity
+        recipe_record["scaled_servings"] = scaled.get("servings")
+        recipe_record["scaled_ingredients"] = scaled.get("ingredients", {})
+        recipe_record["scaling_model"] = RECIPE_SCALING_MODEL
+        save_recipe_ingredients(data)
 
     return {
         "ok": True,
@@ -312,10 +321,12 @@ def recipe_selected_multiplier(recipe_data):
     return normalize_recipe_quantity(selected or 1)
 
 
-def effective_recipe_quantity(stored_quantity, recipe_data=None):
+def effective_recipe_quantity(stored_quantity, recipe_data=None, recipe_meta=None):
     """Return one shopping multiplier without composing legacy scale fields."""
     stored = normalize_recipe_quantity(stored_quantity or 1)
-    if not multipliers_match(stored, 1):
+    # A versioned projection records an explicit choice, including a reset to
+    # 1x on an older recipe whose original output still has a selected scale.
+    if stored != 1 or scaled_recipe_metadata_matches(recipe_meta, stored):
         return stored
     return recipe_selected_multiplier(recipe_data)
 

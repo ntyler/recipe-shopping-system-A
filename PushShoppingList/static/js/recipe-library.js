@@ -25,6 +25,8 @@ window.recipeLibrary = (() => {
     let selected = new Set(), expanded = new Set();
     let pendingOrder = false, purging = false, dragged, timer;
     const pendingRating = new Set();
+    const scaleChanges = new Map();
+    let refreshQuantities;
 
     function remember() {
         safeStorageSet(sessionStorage, sessionKey, JSON.stringify({
@@ -380,11 +382,7 @@ window.recipeLibrary = (() => {
         find('[data-menu="book"] span').textContent = row.book;
         each("[data-cookbook-id]", el => el.hidden = el.dataset.cookbookId === row.cookbook_id);
         find('[data-popup="book"] strong').hidden = !find('[data-cookbook-id]:not([hidden])');
-        const scale = find("select");
-        scale.setAttribute("aria-label","Scale " + row.name);
-        for (const item of row.scaling_options) scale.add(new Option(item.label,item.value,false,item.selected));
-        find("[data-servings]").textContent = row.base_servings ? "Servings " +
-            (row.quantity != 1 && row.scaled_servings ? row.base_servings + " → " + row.scaled_servings : row.base_servings) : "";
+        bindScale(find(".rl-scale"), row);
         find("[data-description]").textContent = row.description;
         find("[data-basis]").textContent = row.serving_basis ? "Serving basis · " + row.serving_basis : "";
         details(card,expanded.has(row.url));
@@ -400,6 +398,156 @@ window.recipeLibrary = (() => {
                 : "Remove “" + row.name + "” from Current Recipes and clear unused shopping-list ingredients? Cookbook entries will be kept.";
         });
         return card;
+    }
+
+    function bindScale(control, row) {
+        const field = control.querySelector("[data-servings]");
+        const scale = control.querySelector("select");
+        const reset = control.querySelector("[data-reset-scale]");
+        const status = control.querySelector("[data-scale-status]");
+        const text = String(row.base_servings ?? "").trim();
+        // Ranges and free-form yields such as "2 dozen cookies" aren't counts.
+        const base = /^(?:serves\s+)?\d+(?:\.\d+)?\s*(?:servings?|portions?|people)?$/i.test(text)
+            ? recipeEditServingsParts(text).number : null;
+        const editable = Number.isFinite(base) && base > 0;
+        const current = () => scaleChanges.get(row.url)?.quantity ?? row.quantity;
+        const count = quantity => Number(formatRecipeScaledNumber(base * quantity));
+        const presets = row.scaling_options.filter(item => !item.custom);
+        if (!presets.some(item => item.value === 1)) presets.push({value:1, label:"1x"});
+        for (const item of presets) scale.add(new Option(item.label, item.value));
+        scale.setAttribute("aria-label","Scale " + row.name);
+        reset.setAttribute("aria-label","Reset scale for " + row.name);
+        reset.title = editable ? "Reset to " + base + " servings" : "Reset to 1x";
+        field.setAttribute("aria-label","Servings for " + row.name);
+        field.disabled = !editable;
+        if (editable) field.max = String(count(1000));
+        field.closest(".rl-stepper").hidden = !editable;
+        const fallback = control.querySelector("[data-yield-text]");
+        fallback.hidden = editable;
+        fallback.textContent = text || "Not set";
+
+        function display(quantity, error = "") {
+            // Keep the full ratio in the option value. Rounding a label such as
+            // 1.1667x must never turn 7 servings back into 7.0002 on reload.
+            scale.querySelector("[data-custom]")?.remove();
+            scale.value = String(quantity);
+            if (scale.selectedIndex < 0) {
+                const label = Number(quantity.toPrecision(5)) + "x";
+                const option = new Option(label, String(quantity), false, true);
+                option.dataset.custom = "";
+                scale.add(option);
+            }
+            scale.title = formatRecipeScaleMultiplierLabel(quantity);
+            scale.dataset.lastSavedValue = String(row.quantity);
+            if (editable && !field.dataset.draft) field.value = count(quantity);
+            control.querySelector('[data-step="-1"]').disabled = count(quantity) <= 0.01;
+            control.querySelector('[data-step="1"]').disabled = quantity >= 1000;
+            reset.disabled = quantity === 1;
+            const hint = editable ? (quantity === 1 ? "" : "Original yield · " + base + (base === 1 ? " serving" : " servings"))
+                : "Set a single serving count in Edit recipe.";
+            status.textContent = error || (scaleChanges.has(row.url) ? "Saving…" : hint);
+            status.classList.toggle("is-error", !!error);
+        }
+
+        function apply(quantity) {
+            delete field.dataset.draft;
+            if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 1000) {
+                display(current(), "Choose a scale up to 1000x.");
+                return;
+            }
+            if (quantity !== current()) queueScale(row.url, quantity);
+            display(quantity);
+        }
+        function commit() {
+            if (!field.dataset.draft) return;
+            delete field.dataset.draft;
+            if (!field.value || !field.validity.valid) {
+                display(current(), "Enter 0.01 to " + count(1000) + " servings.");
+                return;
+            }
+            const target = field.valueAsNumber;
+            apply(target === count(current()) ? current() : target / base);
+        }
+        function step(delta) {
+            const from = field.validity.valid && field.value ? field.valueAsNumber : count(current());
+            const target = Math.min(count(1000), Math.max(0.01, Number(formatRecipeScaledNumber(from + delta))));
+            apply(target / base);
+        }
+        for (const button of control.querySelectorAll("[data-step]")) {
+            const delta = Number(button.dataset.step);
+            button.setAttribute("aria-label", (delta > 0 ? "Increase" : "Decrease") + " servings for " + row.name);
+            button.onclick = () => step(delta);
+        }
+        field.oninput = () => {
+            field.dataset.draft = "1";
+            if (field.value && field.validity.valid) display(field.valueAsNumber / base);
+        };
+        field.onblur = commit;
+        field.onkeydown = event => {
+            if (!["Enter","Escape","ArrowUp","ArrowDown"].includes(event.key)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.key === "Enter") commit();
+            else if (event.key === "Escape") {
+                delete field.dataset.draft;
+                display(current());
+            } else step(event.key === "ArrowUp" ? 1 : -1);
+        };
+        scale.onchange = () => apply(Number(scale.value));
+        reset.onclick = () => apply(1);
+        control.addEventListener("scaleupdated", event => {
+            if (!field.dataset.draft) display(current(), event.detail);
+        });
+        display(current());
+    }
+
+    function syncQuantity(url, quantity, error = "") {
+        const row = byUrl.get(url);
+        if (!row) return;
+        row.quantity = quantity;
+        const card = all(".rl-card").find(el => el.dataset.recipeUrl === url);
+        card?.querySelector(".rl-scale").dispatchEvent(new CustomEvent("scaleupdated", {detail:error}));
+    }
+
+    function queueScale(url, quantity) {
+        const pending = scaleChanges.get(url);
+        if (pending) {
+            pending.quantity = quantity;
+            return;
+        }
+        const change = {quantity};
+        scaleChanges.set(url, change);
+        change.promise = saveScale(url, change);
+    }
+
+    async function saveScale(url, change) {
+        // Serialize writes per recipe, coalescing clicks while a request is in flight.
+        let saved = byUrl.get(url).quantity, error = "";
+        while (saved !== change.quantity) {
+            const requested = change.quantity;
+            try {
+                const data = await postRecipeQuantity(url, requested, "recipe_library");
+                saved = requested;
+                syncRecipeQuantityInputs(url, saved);
+                updateRecipeQuantityDisplays(url, saved, data);
+            } catch {
+                if (requested !== change.quantity) continue;
+                error = "Couldn’t save. Restored the previous scale.";
+                break;
+            }
+        }
+        scaleChanges.delete(url);
+        syncQuantity(url, saved, error);
+        clearTimeout(refreshQuantities);
+        refreshQuantities = setTimeout(() => {
+            refreshStoreMarkup({quantityOnly:true,cacheBust:true})
+                .catch(err => console.warn("Unable to refresh shopping quantities.", err));
+        }, 300);
+        return !error;
+    }
+
+    function pendingScale(url) {
+        return scaleChanges.get(url)?.promise;
     }
 
     function details(card, open) {
@@ -670,5 +818,5 @@ window.recipeLibrary = (() => {
         const card = all(".rl-card").find(el => el.dataset.recipeUrl === url);
         card?.querySelector("h3 a").focus({preventScroll:true});
     }
-    return {mount,batch,syncFavorite,reveal,selectionWarning,invalidate,remember,returnToCard};
+    return {mount,batch,syncFavorite,reveal,selectionWarning,invalidate,remember,returnToCard,syncQuantity,pendingScale};
 })();

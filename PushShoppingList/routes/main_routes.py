@@ -592,7 +592,7 @@ def recipe_quantity_rows(recipe_urls):
         recipe_data = recipe_meta.get("shopping_preview_recipe")
         if not isinstance(recipe_data, dict):
             recipe_data = load_saved_recipe_output(recipe["url"])
-        recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data)
+        recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data, recipe_meta)
         use_scaled_meta = scaled_recipe_metadata_matches(recipe_meta, recipe_quantity)
         scaled_ingredients = recipe_meta.get("scaled_ingredients", {}) if use_scaled_meta else {}
 
@@ -4233,7 +4233,7 @@ def recipe_view_rows(recipe_urls, food_rules=None, image_variants=None, include_
             # shopping ingredients. Suppress the metadata fallback on removal.
             recipe_data["cover_image"] = deepcopy(saved_recipe.get("cover_image") or {})
             recipe_meta = {**recipe_meta, "cover_image": recipe_data["cover_image"]}
-        recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data)
+        recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data, recipe_meta)
         cover_image = recipe_cover_image_for_view(
             recipe["url"],
             recipe_data,
@@ -4480,7 +4480,7 @@ def recipe_url_log_rows(
         recipe_data = load_saved_recipe_output(recipe["url"])
         recipe_meta = recipe_ingredient_data.get(recipe_key, {})
         nutrition_summary = recipe_view_nutrition_summary(recipe_data.get("nutrition", {}))
-        recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data)
+        recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data, recipe_meta)
         use_scaled_meta = scaled_recipe_metadata_matches(recipe_meta, recipe_quantity)
         scaled_servings = recipe_meta.get("scaled_servings") if use_scaled_meta else None
         cookbook_assignment = cookbook_assignments.get(recipe_key, {})
@@ -5088,8 +5088,8 @@ def cookbook_view_for_render(recipe_rows, food_rules=None, image_variants=None):
             recipe_url = recipe.get("url", "")
             recipe_key = normalize_recipe_url_key(recipe_url)
             recipe_data = load_saved_recipe_output(recipe_url)
-            recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data)
             recipe_meta = recipe_ingredient_data.get(recipe_key, {})
+            recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data, recipe_meta)
             nutrition_summary = recipe_view_nutrition_summary(recipe_data.get("nutrition", {}))
             use_scaled_meta = scaled_recipe_metadata_matches(recipe_meta, recipe_quantity)
             scaled_servings = recipe_meta.get("scaled_servings") if use_scaled_meta else None
@@ -5197,6 +5197,7 @@ def recipe_log_scaling_options(recipe_data, selected_multiplier):
             "label": scaling_multiplier_label(selected_multiplier),
             "value": selected_multiplier,
             "selected": True,
+            "custom": True,
         })
 
     return sorted(normalized_options, key=lambda option: float(option["value"]))

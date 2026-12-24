@@ -400,7 +400,7 @@ def load_item_quantity_context(items=None):
             recipe_data = recipe_data_with_sql_requirements(recipe.get("url", ""), recipe_data)
             selections = load_recipe_option_selections(recipe.get("url", ""))
             resolved_ingredients = resolve_ingredient_requirements(recipe_data, selections)["items"]
-        recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data)
+        recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data, meta)
 
         # Saved quantity maps cannot distinguish identical names in different
         # options, or a standard row from a component with the same name.

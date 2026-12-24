@@ -4015,11 +4015,14 @@ def restaurant_source_logo_route():
 @recipe_bp.route("/api/recipe_quantity", methods=["POST"])
 def api_recipe_quantity_route():
     data = request.get_json(silent=True) or {}
-    url = str(data.get("url", "") or "").strip()
-    quantity = data.get("quantity", 1)
-    quantity = normalize_recipe_quantity(quantity)
-
-    return jsonify(update_recipe_quantity(url, quantity))
+    if not isinstance(data, dict) or not isinstance(data.get("url"), str) or not data["url"].strip():
+        return jsonify(ok=False, error="Recipe URL is required."), 400
+    quantity = normalize_recipe_quantity(data.get("quantity"), default=None)
+    if quantity is None or quantity > 1000:
+        return jsonify(ok=False, error="Recipe scale must be greater than zero and at most 1000."), 400
+    return jsonify(update_recipe_quantity(
+        data["url"].strip(), quantity, local_only=data.get("source") == "recipe_library",
+    ))
 
 
 @recipe_bp.route("/api/recipe_ingredient_quantity", methods=["POST"])

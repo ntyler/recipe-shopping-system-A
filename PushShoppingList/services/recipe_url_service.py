@@ -1,5 +1,7 @@
 from pathlib import Path
 import json
+import math
+import re
 from fractions import Fraction
 from threading import Lock
 from urllib.parse import parse_qs
@@ -368,27 +370,20 @@ def save_recipe_url_meta(meta):
     )
 
 
-def normalize_recipe_quantity(quantity):
-    if isinstance(quantity, (int, float)):
-        value = float(quantity)
-        if value <= 0:
-            value = 1
-        return int(value) if value.is_integer() else value
-
-    text = str(quantity or "").strip().lower().replace("x", "")
-    text = text.replace("×", "").strip()
-
+def normalize_recipe_quantity(quantity, *, default=1):
+    """Allow callers accepting edits to distinguish invalid input from a 1x reset."""
+    if isinstance(quantity, bool) or not isinstance(quantity, (str, int, float)):
+        return default
     try:
-        if "/" in text:
-            value = float(Fraction(text.replace(" ", "")))
+        if isinstance(quantity, str):
+            text = re.sub(r"[xX×]$", "", quantity.strip()).strip()
+            value = float(Fraction(re.sub(r"\s*/\s*", "/", text))) if "/" in text else float(text)
         else:
-            value = float(text)
-    except (TypeError, ValueError, ZeroDivisionError):
-        value = 1.0
-
-    if value <= 0:
-        value = 1.0
-
+            value = float(quantity)
+    except (ValueError, ZeroDivisionError, OverflowError):
+        return default
+    if not math.isfinite(value) or value <= 0:
+        return default
     return int(value) if value.is_integer() else value
 
 
