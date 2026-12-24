@@ -1410,11 +1410,11 @@ def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
             if (request.url().startsWith(base + '/api/recipe/')) requests.push(request.url());
         });
 
-        // Quick Edit shares the same nine commands and separate help controls.
+        // Quick Edit shares the same thirteen commands and separate help controls.
         await trigger.click();
         const layout = await menu.boundingBox();
-        assert.equal(await menu.getByRole('menuitem').count(), 9);
-        assert.equal(await menu.locator('[data-ai-help]').count(), 9);
+        assert.equal(await menu.getByRole('menuitem').count(), 13);
+        assert.equal(await menu.locator('[data-ai-help]').count(), 13);
         await help('infer').hover();
         await panel.waitFor();
         assert.equal(await panel.getAttribute('role'), 'tooltip');
@@ -1559,7 +1559,7 @@ def test_preview_ai_tools_share_draft_and_restore_on_cancel(monkeypatch, tmp_pat
         await page.setViewportSize({width:390, height:844});
         const editing = () => preview.evaluate(el => el.classList.contains('is-quick-editing'));
         await trigger.press('ArrowDown');
-        assert.equal(await menu.getByRole('menuitem').count(), 9);
+        assert.equal(await menu.getByRole('menuitem').count(), 13);
         assert.equal(await item('steps').innerText(), 'Auto-Fill Step Details');
         await page.keyboard.press('End');
         assert(await item('settings').evaluate(el => el === document.activeElement));

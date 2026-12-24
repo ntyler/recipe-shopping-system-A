@@ -38,10 +38,13 @@ def using(key):
         _scope.reset(token)
 
 
+@contextmanager
 def for_url(url):
     from .recipe_edit_service import load_recipe_output_metadata
+    from . import rule_analysis
     recipe = load_recipe_output_metadata(url) if isinstance(url, str) and url else None
-    return using(source_key(recipe, url) if recipe else "")
+    with using(source_key(recipe, url) if recipe else ""), rule_analysis.using(rule_analysis.culinary_context(recipe)):
+        yield
 
 
 def identity(item):

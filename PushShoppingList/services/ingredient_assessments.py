@@ -1,6 +1,7 @@
 """Private, reusable composition evidence. Reading a recipe never calls a provider."""
 from contextlib import contextmanager
 import json
+import os
 import re
 import sqlite3
 import time
@@ -11,9 +12,20 @@ from . import allergen_mapping, ingredient_option_service as options, storage_se
 from .job_runtime_context import model_value_for_env
 
 VERSION = 1
-TTL = 90 * 86400
-BATCH = 12
-AUTO_LIMIT = 48
+
+
+def _limit(key, default):
+    try:
+        return max(1, min(default, int(os.getenv("FOOD_AI_" + key, default))))
+    except ValueError:
+        return default
+
+
+TTL = _limit("CACHE_DAYS", 90) * 86400
+BATCH = _limit("BATCH", 12)
+AUTO_LIMIT = _limit("DAILY_LIMIT", 48)
+DEFAULTS = dict(imports=True, added=True, changed=True, rules=False, stale=True, progress=True,
+                analyze=False, daily=None)
 MODEL = "OPENAI_RECIPE_MODEL"
 TYPE = "ingredient-assessment"
 normalize = allergen_mapping.normalize
@@ -52,6 +64,9 @@ def identity(item):
     parts = [name]
     if purchase and normalize(purchase) not in (normalize(raw), normalize(name)):
         parts.append(purchase)
+    brand = str(item.get("brand") or "").strip()
+    if brand and normalize(brand) not in normalize(" ".join(parts)):
+        parts.append(brand)
     parts.extend(PROCESS.findall(str(item.get("preparation") or "")))
     values = list(dict.fromkeys(normalize(part) for part in parts if part))
     return clean(" · ".join(values))
@@ -78,11 +93,11 @@ def candidates(items, depth=0):
 def terms_for(rules):
     """Explicitly enabled custom food terms only. Keep health notes and people local."""
     from .product_food_checks import LIMIT
-    from .dietary_preferences import HEALTH, classify
+    from .rule_analysis import custom_term
     return sorted({normalize(t) for k in ("avoid", "review") for rule in rules.get(k, [])
                    for t in rule.get("terms", []) if clean(t, 60) and not LIMIT.fullmatch(t.lower())
                    and normalize(t) != "gluten" and not allergen_mapping.topic(t)
-                   and re.fullmatch(r"[\w '-]{2,60}", t) and len(t.split()) <= 5 and classify(t) not in HEALTH})
+                   and custom_term(normalize(t))})
 
 
 def _path():
@@ -104,6 +119,12 @@ def write():
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, enabled INTEGER, custom INTEGER);
                 CREATE TABLE IF NOT EXISTS automatic_usage(started INTEGER);
+                CREATE TABLE IF NOT EXISTS rule_analysis(
+                    name TEXT, context TEXT, rule TEXT, body TEXT, model TEXT, version INTEGER,
+                    checked INTEGER, PRIMARY KEY(name,context,rule));
+                CREATE TABLE IF NOT EXISTS analysis_requests(
+                    name TEXT PRIMARY KEY, job TEXT, context TEXT, remaining TEXT);
+                CREATE TABLE IF NOT EXISTS analysis_options(id INTEGER PRIMARY KEY, body TEXT);
                 CREATE TABLE IF NOT EXISTS assessments(name TEXT PRIMARY KEY, body TEXT, model TEXT,
                     version INTEGER, checked INTEGER);
                 CREATE TABLE IF NOT EXISTS decisions(name TEXT, target TEXT, action TEXT, evidence TEXT,
@@ -137,7 +158,8 @@ def snapshot():
     cached = g.get("ingredient_ai_snapshot")
     if cached and cached["user"] == key:
         return cached
-    value = dict(user=key, enabled=False, custom=False, rows={}, requests={}, decisions={}, model="", answers={})
+    value = dict(user=key, enabled=False, custom=False, rows={}, requests={}, decisions={}, model="", answers={},
+                 pairs={}, analysis_requests={}, options=DEFAULTS.copy())
     path = _path()
     if path and path.is_file():
         try:
@@ -148,6 +170,18 @@ def snapshot():
                     value.update(enabled=bool(settings[0]), custom=bool(settings[1]))
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='question_languages'").fetchone():
                     value["question_languages"] = dict(db.execute("SELECT restaurant,language FROM question_languages"))
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='analysis_options'").fetchone():
+                    options = db.execute("SELECT body FROM analysis_options WHERE id=1").fetchone()
+                    if options:
+                        value["options"].update(json.loads(options[0]))
+                    for name, context, rule, body, model, version, checked in db.execute("SELECT * FROM rule_analysis"):
+                        value["pairs"][name, context, rule] = dict(json.loads(body), model=model,
+                                                                  version=version, checked=checked)
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='analysis_requests'").fetchone():
+                    for name, context, remaining in db.execute(
+                            "SELECT a.name,a.context,a.remaining FROM analysis_requests a "
+                            "JOIN requests r ON r.name=a.name AND r.job=a.job"):
+                        value["analysis_requests"][name, context] = set(json.loads(remaining))
                 value["model"] = model_value_for_env(MODEL)[0]
                 for name, body, model, version, checked in db.execute("SELECT * FROM assessments"):
                     value["rows"][name] = dict(json.loads(body), model=model, version=version, checked=checked)
@@ -169,8 +203,23 @@ def snapshot():
     return value
 
 
-def settings(enabled, custom=False):
+def settings(enabled, custom=False, options=None):
+    data = snapshot()
+    choices = dict(data.get("options", DEFAULTS))
+    if options is not None:
+        if not isinstance(options, dict) or set(options) - set(DEFAULTS):
+            raise ValueError("Invalid analysis preferences.")
+        for key, value in options.items():
+            if key == "daily":
+                if value is not None and (type(value) is not int or not 1 <= value <= AUTO_LIMIT):
+                    raise ValueError("Invalid daily limit.")
+            elif type(value) is not bool:
+                raise ValueError("Invalid analysis option.")
+            choices[key] = value
     with write() as db:
+        if data.get("custom") != custom or choices != data.get("options"):
+            db.execute("DELETE FROM requests WHERE error=''")
+        db.execute("INSERT OR REPLACE INTO analysis_options VALUES (1,?)", (json.dumps(choices),))
         db.execute("INSERT OR REPLACE INTO settings VALUES (1,?,?)", (int(enabled), int(enabled and custom)))
         if not enabled:
             db.execute("DELETE FROM requests WHERE error=''")
@@ -191,7 +240,7 @@ def status(name, data, terms=()):
         return "failed", "Assessment timed out"
     if row:
         if (row["version"] != VERSION or row["model"] != data["model"] or time.time() - row["checked"] >= TTL
-                or (data["custom"] and not set(terms).issubset(row["terms"]))):
+                or (data["custom"] and not row.get("independent") and not set(terms).issubset(row["terms"]))):
             return "stale", "Recheck ingredient information"
         return "complete", ""
     if name in SIMPLE:
@@ -221,8 +270,11 @@ def report(items, rules):
     terms = terms_for(rules) if data.get("custom") else []
     names = list(dict.fromkeys(candidates(items)))
     from .entitlement_service import has_unlimited_access
+    from . import rule_analysis
+    specs = rule_analysis.specifications(rules, data["custom"])
     return dict(enabled=data["enabled"], custom=data["custom"], limit=None if has_unlimited_access() else AUTO_LIMIT,
-                active=bool(rules.get("avoid") or rules.get("review")),
+                options=data["options"], max_daily=AUTO_LIMIT, eligible=len(specs), context=rule_analysis.CONTEXT.get(),
+                active=any(rules.values()),
                 ingredients=[describe(n, data, terms) for n in names])
 
 
@@ -255,6 +307,8 @@ def evidence(item, target, *, require_coverage=True):
         if decision["action"] == "confirm":
             edges.append(dict(kind="contains", target=other, source="user", verified=True,
                               evidence=decision["evidence"]))
+    if row and (row["version"] != VERSION or row["model"] != data["model"] or time.time()-row["checked"] >= TTL):
+        row = {}
     for edge in row.get("edges", ()):
         if edge["target"] not in decisions:
             edges.append(dict(kind=edge["kind"], target=edge["target"], source="ai",
@@ -274,7 +328,7 @@ def evidence(item, target, *, require_coverage=True):
             message = info
         elif state == "missing" and data.get("enabled"):
             message = "AI assessment needed"
-        elif row.get("uncertain"):
+        elif row.get("uncertain") or row.get("variable") and row.get("independent"):
             message = "Composition uncertain. Check the product label"
         elif (not row and VARIABLE.search(name) and "gluten free" not in name
               and not any(item.get(k) for k in ("ingredients", "sub_ingredients", "components"))):

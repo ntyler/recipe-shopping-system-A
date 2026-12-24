@@ -43,7 +43,22 @@ def suggest_food_review_alternatives(payload, *, ingredient_only=False):
     # Quick Edit checks dietary constraints locally after generation.
     review = build_food_review_context({"ingredient": ingredient} if ingredient_only else payload,
                                        include_rules=not ingredient_only)
-    prompt = build_alternative_prompt(review)
+    from . import rule_analysis, ingredient_assessments
+    data = ingredient_assessments.snapshot()
+    eligible = rule_analysis.specifications(load_food_rules(), data.get("enabled") and data.get("custom"))
+    # Keep profile labels and names local, including in the legacy editor.
+    safe = dict(review, blocked_by=[], avoid_rules=[], require_rules=[])
+    if ingredient_only:
+        details = rule_analysis.SWAP.get() or {}
+        safe.update(quantity=details.get("quantity", ""), unit=details.get("unit", ""),
+                    preparation=", ".join(details.get("processing", [])), section=rule_analysis.CONTEXT.get())
+    elif review["kind"] != "suspicious_ingredient":
+        safe.update(recipe_title="", original_text="", section=rule_analysis.CONTEXT.get())
+    prompt = build_alternative_prompt(safe) + """
+Consider these authorized constraints for all diners. Preserve culinary role, cuisine, texture,
+flavor, cooking method and yield. Prioritize common available products. Explain quantity
+adjustments and remaining uncertainty. Never infer specific local inventory or claim safety.
+""" + json.dumps(list(eligible.values()), ensure_ascii=False)
 
     try:
         messages = [
@@ -86,6 +101,19 @@ def suggest_food_review_alternatives(payload, *, ingredient_only=False):
     if not alternatives and review["review_options"]:
         alternatives = review["review_options"]
 
+    if not ingredient_only:
+        from .recipe_food_review import inspect_item
+        rules = load_food_rules()
+        screened = []
+        for alternative in alternatives:
+            result = inspect_item(alternative, rules)
+            if result["status"] == "conflict":
+                continue
+            if result["issues"] or any(c.get("shopping") for c in result["checks"]):
+                alternative = dict(alternative, adjustment=(alternative.get("adjustment", "") +
+                                   " Verify product and ingredient details against your food rules.").strip())
+            screened.append(alternative)
+        alternatives = screened
     return {
         "ok": True,
         "review": review,

@@ -57,7 +57,7 @@ def get_openai_client():
     return client
 
 
-def annotate_ingredients_for_food_review(ingredients):
+def annotate_ingredients_for_food_review(ingredients, *, allow_ai=True):
     if not isinstance(ingredients, list):
         return []
 
@@ -93,7 +93,7 @@ def annotate_ingredients_for_food_review(ingredients):
         reviews_by_index = {}
         used_fallback = False
 
-        if os.getenv("OPENAI_API_KEY"):
+        if allow_ai and os.getenv("OPENAI_API_KEY"):
             try:
                 reviews_by_index = request_chatgpt_ingredient_reviews(candidates)
             except Exception:
@@ -109,7 +109,8 @@ def annotate_ingredients_for_food_review(ingredients):
                 review = fallback_ingredient_text_review(item)
 
             normalized = normalize_ingredient_text_review(review, item)
-            cache[candidate["key"]] = normalized
+            if allow_ai:
+                cache[candidate["key"]] = normalized
 
             if normalized:
                 rows[candidate["index"]]["food_review"] = dict(normalized)

@@ -280,7 +280,8 @@ def handle(body, uploads=None):
         return jobs.progress(answers.text(body.get("job"), 64, True))
     recipe, scope, who = context(body)
     items = components(body.get("items"), body.get("include_alternatives") is True)
-    with answers.using(scope):
+    from . import rule_analysis
+    with answers.using(scope), rule_analysis.using(rule_analysis.culinary_context(recipe)):
         report = describe(body, recipe, scope, who, items)
         if action == "inspect":
             return report

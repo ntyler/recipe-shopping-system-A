@@ -645,21 +645,27 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             assert.deepEqual(await bar.locator('.food-review-counts b').allTextContents(),['0','0','2','0']);
             for (const card of [cubes,sauce]) {
                 assert.equal(await view(card).getAttribute('aria-expanded'),'false');
-                assert.deepEqual(await card.locator('.fq-chip').allTextContents(),['Gluten','Citric acid','Nitrates']);
+                assert.deepEqual(await card.locator('.fq-chip').allTextContents(),['Composition needs verification']);
                 assert.equal(await card.locator('input').count(),0);
                 assert.equal(await card.locator('.food-check-row:visible').count(),0);
-                assert.equal(await button(card,'+13 more').getAttribute('aria-controls'),
+                assert.doesNotMatch(await card.innerText(), /Citric acid|Gluten|Nitrates/i);
+                assert.equal(await view(card).getAttribute('aria-controls'),
                     await card.locator('.food-check-details').getAttribute('id'));
                 assert.equal((await card.innerText()).match(/Formulation varies/g)?.length,1);
             }
             const activity = [];
-            const track = request => { if (request.method() !== 'GET' || request.url().includes('/api/')) activity.push(request.url()); };
+            const track = request => {
+                // The global notification timer runs independently of these interactions.
+                const path = new URL(request.url()).pathname;
+                if (request.method() !== 'GET' || (path.startsWith('/api/') && path !== '/api/notifications'))
+                    activity.push(request.url());
+            };
             page.on('request',track);
             const pdf = page.locator('.recipe-pdf-indicator').first();
             const pdfStatus = await pdf.textContent();
             await page.setViewportSize({width:1920,height:1080});
             await captureCards('collapsed',bar.locator('.food-review-findings'));
-            await button(cubes,'+13 more').click();
+            await view(cubes).click();
             assert(await hide(cubes).evaluate(n => n === document.activeElement));
             assert.equal(await cubes.locator('.food-check-row:visible').count(),16);
             assert.deepEqual(await cubes.locator('.food-check-row > div').evaluateAll(

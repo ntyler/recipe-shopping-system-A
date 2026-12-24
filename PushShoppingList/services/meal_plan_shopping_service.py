@@ -185,7 +185,7 @@ def _source_requirements(kind, record, meals, state):
             # purchase-group display name. Re-evaluate it with the destination's rules.
             evidence = {k: ingredient[k] for k in ("ingredient_id", "ingredient", "name", "sub_ingredients",
                         "subingredients", "ingredients", "components", "ingredient_groups", "composition_status",
-                        "original_text", "preparation", "notes") if ingredient.get(k)}
+                        "original_text", "preparation", "notes", "brand", "purchasable_item") if ingredient.get(k)}
             row.setdefault("components", []).append(evidence)
             # Snapshots are normalized on capture. Older records can carry an
             # explicit base amount, but must never inherit a newer live scale.
@@ -210,6 +210,7 @@ def _source_requirements(kind, record, meals, state):
 def _review_people(contributions):
     from PushShoppingList.services.personal_profiles import Household
     from PushShoppingList.services.food_profiles_service import read_document
+    from PushShoppingList.services import food_answers
     document = read_document()
     household = Household(document)
     messages = []
@@ -219,10 +220,11 @@ def _review_people(contributions):
             if pid == household.planner_id:
                 pid = "me"
             rules = household.effective([pid])
-            for item in source["items"]:
-                marker = food.shopping_item_food_rule_status(item, rules)["marker"]
-                if marker:
-                    messages.append(f"{source['recipe_name']} · {household.names([pid])} · {item['name']} · {marker}")
+            with food_answers.for_url(source.get("recipe_url")):
+                for item in source["items"]:
+                    marker = food.shopping_item_food_rule_status(item, rules)["marker"]
+                    if marker:
+                        messages.append(f"{source['recipe_name']} · {household.names([pid])} · {item['name']} · {marker}")
     return list(dict.fromkeys(messages))
 
 

@@ -2,6 +2,8 @@
 
 Self-hosted recipe-to-shopping-list automation platform with recipe extraction, ingredient parsing, shopping list management, store selection, product lookup, ChatGPT-assisted best-product selection, food-rule review markers, Firebase-backed user accounts, Cloudflare R2 recipe PDF sharing, per-user ntfy notifications, and a mobile-friendly Flask UI.
 
+See [Food Rules and AI analysis](docs/food-rule-analysis.md) for local checks, consent, usage limits, and the ingredient-by-rule report.
+
 ## Requirements
 
 Use the same Windows Python/OpenAI environment as the backend OpenAI Vision debug path:

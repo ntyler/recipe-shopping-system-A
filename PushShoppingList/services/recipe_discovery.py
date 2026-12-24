@@ -324,6 +324,12 @@ def total_minutes(row):
     return prep + cook if None not in (prep, cook) else None
 
 
+def _food_match(matcher, row):
+    from . import rule_analysis
+    with rule_analysis.using(rule_analysis.culinary_context(row)):
+        return matcher.assess(row["ingredients"])
+
+
 def local_search(data, cards):
     options = search_options(data)
     matcher, scope = search_context(options)
@@ -339,7 +345,7 @@ def local_search(data, cards):
         card.update(title=row["name"], saved_url=row["url"], is_saved=True,
                     servings=int(serving[1]) if serving else None, total_minutes=total_minutes(row),
                     estimated_kcal=row["calories"] if per_serving else None,
-                    **matcher.assess(row["ingredients"]))
+                    **_food_match(matcher, row))
         if matches_filters(card, row["ingredients"], matcher):
             results.append(card)
     if data.get("favorites") is True:
@@ -360,7 +366,7 @@ def project(job):
         if url and options["exclude_saved"] and payload["action"] == "search":
             continue
         card = dict(idea, index=index, saved_url=url, total_minutes=total_minutes(idea),
-                    **matcher.assess(idea["ingredients"]))
+                    **_food_match(matcher, idea))
         if payload["action"] == "search" and not matches_filters(card, idea["ingredients"], matcher):
             continue
         if idea.get("steps"):

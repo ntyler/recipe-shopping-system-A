@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from flask import current_app
 
-from . import ingredient_assessments as knowledge, job_queue_service as queue, job_service as jobs
+from . import ingredient_assessments as knowledge, job_queue_service as queue, job_service as jobs, rule_analysis
 from .job_runtime_context import model_value_for_env
 from .openai_throttle_service import throttled_chat_completion
 from .openai_usage_service import record_openai_usage
@@ -108,6 +108,9 @@ def run_assessment(job_id, payload):
     completed = 0
     error = "AI assessment incomplete. Retry Food Review."
     try:
+        if job["input_payload"].get("analyze"):
+            from . import rule_analysis_jobs
+            return rule_analysis_jobs.run(job_id, job["input_payload"])
         for offset in range(0, len(names), knowledge.BATCH):
             ensure_not_cancelled(job_id)
             data = knowledge.snapshot()
@@ -158,23 +161,43 @@ def dispatch(job):
             raise RuntimeError("Assessment queue unavailable.")
 
 
-def schedule(names, rules, *, force=False, manual=False):
+def schedule(names, rules, *, force=False, manual=False, analyze=False, context="", only_keys=None):
     """Claim missing identities atomically. No connection is held during an AI call."""
     owner = active_user_id()
     data = knowledge.snapshot()
     if not owner or not data.get("enabled") or data.get("unavailable"):
         return []
-    if not manual and not (rules.get("avoid") or rules.get("review")):
+    if not manual and not (rules.get("avoid") or rules.get("review") or (analyze and any(rules.values()))):
         return []
     terms = knowledge.terms_for(rules) if data["custom"] else []
+    if analyze:
+        from . import rule_analysis_jobs
+        keys = sorted(rule_analysis.specifications(rules, data["custom"]))
+        if only_keys is not None:
+            keys = [k for k in keys if k in only_keys]
+        if not keys:
+            return []
     from . import entitlement_service as access
     policy = access.current_policy(owner)
     wanted, existing = [], set()
+    scopes = {}
     for name in dict.fromkeys(names):
+        if not name or not rule_analysis.permitted(name):
+            continue
         state, info = knowledge.status(name, data, terms)
         if state == "pending":
             existing.add(info)
-        elif force or (manual and state == "failed") or (state in ("missing", "stale") and name not in knowledge.SIMPLE):
+        elif analyze:
+            absent, composition = rule_analysis_jobs.needed(name, data, keys, context, force)
+            if not manual and not data["options"]["stale"]:
+                absent = [k for k in absent if (name, context, k) not in data["pairs"]]
+                composition = composition and name not in data["rows"]
+            if (manual or state != "failed") and (absent or composition):
+                wanted.append(name)
+                scopes[name] = list(absent)
+        elif force or (manual and state == "failed") or (
+                (state == "missing" or state == "stale" and (manual or data["options"]["stale"]))
+                and name not in knowledge.SIMPLE):
             wanted.append(name)
     if not wanted:
         return sorted(existing)
@@ -183,18 +206,19 @@ def schedule(names, rules, *, force=False, manual=False):
     job_id = jobs.new_job_id()
     with knowledge.write() as db:
         # Check again under the database lock, across processes and duplicate tabs.
-        fresh = db.execute("SELECT enabled FROM settings WHERE id=1").fetchone()
-        if not fresh or not fresh[0]:
+        fresh = db.execute("SELECT enabled,custom FROM settings WHERE id=1").fetchone()
+        if not fresh or not fresh[0] or bool(fresh[1]) != data["custom"]:
             return []
         active = {n: jid for n, jid in db.execute(
             "SELECT name,job FROM requests WHERE started>? AND error=''", (now - 1800,))}
         existing.update(active[n] for n in wanted if n in active)
         if len(set(active.values())) >= jobs.queued_limit_per_owner_type():
             return sorted(set(active.values()))
-        remaining = 600 if manual else max(0, knowledge.AUTO_LIMIT - db.execute(
+        limit = data["options"]["daily"]
+        if not policy or policy["plan"] != access.UNLIMITED:
+            limit = min(limit or knowledge.AUTO_LIMIT, knowledge.AUTO_LIMIT)
+        remaining = len(wanted) if manual or limit is None else max(0, limit - db.execute(
             "SELECT count(*) FROM automatic_usage WHERE started>?", (now - 86400,)).fetchone()[0])
-        if policy and policy["plan"] == access.UNLIMITED:
-            remaining = len(wanted)
         queued = []
         for name in wanted:
             if name in active or len(queued) >= remaining:
@@ -202,7 +226,18 @@ def schedule(names, rules, *, force=False, manual=False):
             saved = db.execute("SELECT checked FROM assessments WHERE name=?", (name,)).fetchone()
             if saved and saved[0] != data["rows"].get(name, {}).get("checked"):
                 continue
+            if analyze and not force:
+                fresh_keys = {key for key, model, version, checked in db.execute(
+                    "SELECT rule,model,version,checked FROM rule_analysis WHERE name=? AND context=?",
+                    (name, context)) if model == data["model"] and version == rule_analysis.VERSION
+                    and now - checked < knowledge.TTL}
+                if (fresh_keys.issuperset(keys) and (saved or name in knowledge.SIMPLE)
+                        and knowledge.status(name, data, terms)[0] not in ("stale", "failed")):
+                    continue
             queued.append(name)
+            if analyze:
+                db.execute("INSERT OR REPLACE INTO analysis_requests VALUES (?,?,?,?)",
+                           (name, job_id, context, json.dumps(scopes[name])))
             db.execute("INSERT OR REPLACE INTO requests VALUES (?,?,?,?,?)",
                        (name, job_id, now, "", int(not manual)))
             if not manual:
@@ -211,7 +246,10 @@ def schedule(names, rules, *, force=False, manual=False):
     if not queued:
         return sorted(existing)
     try:
-        job = jobs.create_job(knowledge.TYPE, input_payload={"ingredients": queued}, user_id=owner,
+        payload = {"ingredients": queued}
+        if analyze:
+            payload.update(analyze=True, force=force, context=context, custom=data["custom"], manual=manual)
+        job = jobs.create_job(knowledge.TYPE, input_payload=payload, user_id=owner,
                               job_id=job_id, total_items=len(queued), queue_name=queue.queue_name_for_job(knowledge.TYPE))
         dispatch(job)
     except Exception:
@@ -222,12 +260,57 @@ def schedule(names, rules, *, force=False, manual=False):
     return sorted(existing | {job_id})
 
 
-def on_import(recipe):
+def on_import(recipe, previous=None):
     """Extraction and inference converge here. A failed assessment never prevents a save."""
     try:
-        if not knowledge.snapshot().get("enabled"):
+        data = knowledge.snapshot()
+        if not data.get("enabled"):
             return
         from .food_rules_service import load_food_rules
-        schedule(knowledge.candidates(recipe.get("ingredients") or []), load_food_rules())
+        opts = data["options"]
+        names = list(dict.fromkeys(knowledge.candidates(recipe.get("ingredients") or [])))
+        context = rule_analysis.culinary_context(recipe)
+        if previous is None:
+            if not opts["imports"]:
+                return
+        else:
+            prior = list(dict.fromkeys(knowledge.candidates(previous.get("ingredients") or [])))
+            changed = set(prior) - set(names)
+            new_context = rule_analysis.culinary_context(previous) != context
+            fresh = set(names) - set(prior)
+            if not fresh and not new_context:
+                return
+            names = [n for n in names if ((n in fresh or new_context) and
+                     opts["changed" if changed or new_context else "added"]) or
+                     (opts["stale"] and knowledge.status(n, data)[0] == "stale")]
+        schedule(names, load_food_rules(), context=context, analyze=opts["analyze"])
     except Exception as exc:
         current_app.logger.warning("Could not schedule ingredient review (%s)", type(exc).__name__)
+
+
+def active_keys():
+    """Capture the selected restrictions before a profile mutation. Never run on reads."""
+    from .food_rules_service import load_food_rules
+    data = knowledge.snapshot()
+    if data.get("enabled") and data["options"]["rules"] and data["options"]["analyze"]:
+        return set(rule_analysis.specifications(load_food_rules(), data["custom"]))
+    return None
+
+
+def on_rules_changed(before):
+    if before is None:
+        return
+    try:
+        from .food_rules_service import load_food_rules
+        data = knowledge.snapshot()
+        rules = load_food_rules()
+        added = set(rule_analysis.specifications(rules, data["custom"])) - before
+        if not added:
+            return
+        scopes = {}
+        for name, context, _ in data["pairs"]:
+            scopes.setdefault(context, set()).add(name)
+        for context, names in scopes.items():
+            schedule(sorted(names), rules, context=context, analyze=True, only_keys=added)
+    except Exception as exc:
+        current_app.logger.warning("Could not schedule activated rule checks (%s)", type(exc).__name__)

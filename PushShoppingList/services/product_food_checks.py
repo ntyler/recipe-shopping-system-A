@@ -140,7 +140,9 @@ def conflicting_terms(rules):
 
 def evaluate_product(product, rules):
     product = product if isinstance(product, dict) else {"name": str(product or "")}
+    from . import rule_analysis
     sources = list(_sources(product))
+    ingredients = [value for source, value in sources if source.startswith("Ingredient")]
     verified = {_words(s) for s in _strings(product.get("verified_attributes"))}
     if product.get("is_organic") is True:
         sources.append(("Organic attribute", "organic"))
@@ -215,6 +217,17 @@ def evaluate_product(product, rules):
                      "term": term, "source": source}
             if evidence:
                 check.update(state=evidence.state, chain=evidence.chain, provenance=evidence.provenance)
+                if evidence.state == "unknown" and evidence.provenance == "Ingredient assessment":
+                    check["generic"] = True
+            if ingredients and category in ("avoid", "review") and outcome != "blocked":
+                rule_analysis.reconcile(check, rule, ingredients)
+                if check["outcome"] != outcome:
+                    if outcome == "unknown":
+                        result["insufficient"].remove(label)
+                    if check["outcome"] == "review":
+                        result["review"].append(label)
+                    elif check["outcome"] == "unknown":
+                        result["insufficient"].append(label)
             result["checks"].append(check)
     for label in conflicting_terms(rules):
         result["blocked_by"].append("Rule conflict · " + label)

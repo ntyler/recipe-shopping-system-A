@@ -41,7 +41,11 @@ def personal_profiles():
         return jsonify(ok=False, error="Sign in to manage personal profiles."), 403
     try:
         if request.method == "POST":
+            from PushShoppingList.services import ingredient_assessment_jobs as assessments
+            before = assessments.active_keys()
             result = people.handle(request.get_json(silent=True))
+            if result.get("saved"):
+                assessments.on_rules_changed(before)
         elif request.args.get("lists"):
             result = {"plans": list_shopping_plans()}
         else:
@@ -114,7 +118,10 @@ def api_save_food_rules_route():
         if not isinstance(edit_person, str) or not edit_person:
             return jsonify(ok=False, error="Choose an active person from your family."), 400
     try:
+        from PushShoppingList.services import ingredient_assessment_jobs as assessments
+        before = assessments.active_keys()
         rules = save_settings(incoming, data.get("dietary"), data.get("approvals"), edit_person=edit_person)
+        assessments.on_rules_changed(before)
     except ProfileError as error:
         return jsonify(ok=False, error=str(error), checks=error.checks), error.status
     except OSError:

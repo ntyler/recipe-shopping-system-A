@@ -19,7 +19,11 @@ function initRecipeEditAiTools() {
             ["description", "document", "Regenerate Description"],
             ["steps", "sparkles", "Auto-Fill Step Details"],
             ["recheck", "shield-check", "Recheck Food Rules"],
+            ["analyze", "sparkles", "Analyze Food Rules with AI"],
+            ["refresh_rules", "sparkles", "Reassess Food Rules with AI"],
             ["alternatives", "sparkles", "Suggest Ingredient Alternatives"],
+            ["food_report", "chart", "Food Rules Analysis Report"],
+            ["food_settings", "settings", "Food Rules AI Settings"],
             ["report", "chart", "AI Quality Report"],
             ["settings", "settings", "Advanced AI Settings"],
         ];
@@ -108,7 +112,7 @@ function initRecipeEditAiTools() {
         const action = item.dataset.aiTool;
         const previewTools = recipeAiPreview();
         if (previewTools && !previewTools.ready()) return;
-        if (action === "recheck" || action === "alternatives") {
+        if (["recheck", "alternatives", "analyze", "refresh_rules", "food_report", "food_settings"].includes(action)) {
             return reviewRecipeFoodRules(action);
         }
         if (action === "settings") {

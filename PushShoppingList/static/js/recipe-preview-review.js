@@ -18,6 +18,7 @@ function button(text, click) {
 const labels = {conflict:'Rule conflict', review:'Needs review', clear:'No conflict found'};
 const {checkLabel,checkStatus,checkAction} = window.foodQuestions;
 function explanation(issue, scope) {
+    if (issue.generic) return 'Verify · ' + (issue.chain?.join(' → ') || 'Check ingredient composition.');
     if (issue.category === 'choice') return issue.label;
     const detail = [issue.label, issue.chain?.join(' → ') || (issue.term && 'Matched “' + issue.term + '”'),
         issue.profiles !== scope && issue.profiles];
@@ -65,6 +66,7 @@ function reviewExplanation(entry) {
     if (kind === 'shopping') return 'Shopping requirement';
     if (kind === 'review' && row.choice) return 'Multiple ingredient choices detected';
     const blocked = row.issues.find(issue => issue.outcome === 'blocked');
+    if (!blocked && row.issues[0]?.generic) return explanation(row.issues[0]);
     if (blocked?.chain?.length > 1) {
         const name = row.name.toLowerCase() === blocked.chain[0].toLowerCase() ? '' : row.name + ' · ';
         return name + blocked.chain.slice(1).join(' → ') + ' · ' + blocked.label;
@@ -159,15 +161,17 @@ function renderChecks(card, row, scope, id, open, onChange) {
     card.append(node('div', [...risks,summary].join(' · '), 'food-check-summary'));
 
     const chips = node('div', '', 'food-check-chips');
-    for (const check of checks.slice(0,3)) chips.append(node('span', check.name, 'fq-chip'));
+    const specific = checks.filter(check => check.issues.some(i => !issues[i].generic));
+    for (const check of specific.slice(0,3)) chips.append(node('span', check.name, 'fq-chip'));
+    if (!specific.length) chips.append(node('span', 'Composition needs verification', 'fq-chip'));
     const details = node('div', '', 'food-check-details');
     details.id = id;
     const count = checks.length + (checks.length === 1 ? ' dietary check' : ' dietary checks');
     const toggle = button('', () => setOpen(details.hidden));
     toggle.className = 'food-check-toggle';
     toggle.setAttribute('aria-controls',id);
-    if (checks.length > 3) {
-        const more = button('+' + (checks.length - 3) + ' more', () => {
+    if (specific.length && checks.length > 3) {
+        const more = button('+' + (checks.length - Math.min(specific.length,3)) + ' more', () => {
             setOpen(true);
             toggle.focus({preventScroll:true});
         });
@@ -288,7 +292,9 @@ export function createFoodReview(state, signal) {
             : count.selected ? 'conflict' : selectedReviews ? 'review' : flags.length ? 'alternative'
             : shopping.length ? 'shopping'
             : hasRules === true ? 'clear' : 'unchecked';
-        const limited = kind === 'clear' && assessment?.ingredients?.some(row => row.state === 'missing');
+        const matrix = assessment?.matrix;
+        const limited = kind === 'clear' && (matrix ? matrix.total > (matrix.counts.assessed || 0)
+            : assessment?.ingredients?.some(row => row.state === 'missing'));
         shield.toggleAttribute('data-local-only', Boolean(limited));
         const [icon, description] = {
             checking:['shield', 'Checking ingredients…'],
@@ -298,7 +304,7 @@ export function createFoodReview(state, signal) {
             review:['shield-alert', 'Selected ingredients need review'],
             alternative:['shield-info', 'Only alternatives are flagged. No matching conflicts detected for your selection.'],
             shopping:['shield-info', 'Shopping reminders only'],
-            clear:limited ? ['shield','No local matches. Ingredient composition not assessed by AI.'] : ['shield-check', 'No findings'],
+            clear:limited ? ['shield','No local matches. AI rule coverage incomplete.'] : ['shield-check', 'No findings'],
         }[kind];
         const currentResults = !busy && !stale && checkedAt;
         const details = ['Food Review' + (scope && !busy ? ' · ' + scope : ''), description];
@@ -383,7 +389,7 @@ export function createFoodReview(state, signal) {
         const previousEntries = entries;
         if (action) {
             setExpanded(true);
-            bar.querySelector('[role=status]').textContent = 'Checking ingredients against ' + (scope || 'your food rules') + '…';
+            bar.querySelector('.food-review-status').textContent = 'Checking ingredients against ' + (scope || 'your food rules') + '…';
         }
         syncShield();
         try {
@@ -486,13 +492,21 @@ export function createFoodReview(state, signal) {
                 applyFilter();
                 renderBar();
             }
-            if (flags.length) ensureDetailed();
+            if (flags.length && !['food_report','food_settings','analyze','refresh_rules'].includes(action)) ensureDetailed();
             flags.forEach(reveal);
         }
         const heading = shield.closest('.recipe-preview-section-heading');
         heading.style.scrollMarginTop = (page.querySelector('.recipe-preview-heading').offsetHeight + 12) + 'px';
         heading.scrollIntoView({block:'start', behavior:'instant'});
         if (stale) return;
+        if (['food_report','food_settings','analyze','refresh_rules'].includes(action)) {
+            if (!assessmentPanel?.isConnected) {
+                bar.querySelector('.food-review-status').textContent = 'Sign in to access saved assessments.';
+                return;
+            }
+            assessmentPanel.showAction(action);
+            return;
+        }
         if (action === 'alternatives' && flags.length) {
             chooseAlternative();
             return;
@@ -504,7 +518,7 @@ export function createFoodReview(state, signal) {
                 alternative + ' alternative' + plural(alternative) + ' · ' + review + ' to check'
             : action === 'alternatives' ? 'No flagged ingredients need alternatives.'
             : 'Checked against ' + scope + '.';
-        const status = bar.querySelector('[role=status]');
+        const status = bar.querySelector('.food-review-status');
         status.textContent = message;
         clearTimeout(messageTimer);
         messageTimer = setTimeout(() => { if (!pending) status.textContent = ''; }, 4500);
@@ -512,7 +526,7 @@ export function createFoodReview(state, signal) {
 
     function chooseAlternative() {
         const box = dialog('Suggest Ingredient Alternatives',
-            '<p>Choose an ingredient to request AI suggestions. Only its name is sent. This uses your AI allowance.</p>',
+            '<p>Choose an ingredient to request AI suggestions. AI receives the ingredient, amount, cooking context and eligible food terms. This uses your AI allowance.</p>',
             () => {}, form => {
                 form.querySelector('[type=submit]').remove();
                 const fields = form.querySelector('.quick-fields');
@@ -759,7 +773,7 @@ export function createFoodReview(state, signal) {
             if (!stale && flags.length) renderFindings(totals.selected);
         }
         if (!flags.length && !stale) {
-            bar.append(shield.hasAttribute('data-local-only') ? node('div','Local checks only · No ingredient conflicts or unresolved reviews. AI assessment is off.')
+            bar.append(shield.hasAttribute('data-local-only') ? node('div','No identified conflict in available evidence. AI rule coverage is incomplete.')
                 : hasRules === true ? node('div','No ingredient conflicts or unresolved reviews.','food-review-clear')
                 : node('div',hasRules === false ? 'No active food rules for this profile.' : 'Rule status unavailable.'));
         }
@@ -767,7 +781,7 @@ export function createFoodReview(state, signal) {
             if (flags.length || entries.some(e => e.row.has_answers))
                 bar.append(ask(null, 'Generate questions for this recipe'));
             assessmentPanel = window.ingredientAssessments.mount(bar, assessment,
-                {signal,auto:true,expanded:assessmentPanel?.open});
+                {signal,expanded:assessmentPanel?.open});
         }
         bar.append(status);
         if (checkedAt) {
@@ -889,7 +903,7 @@ export function createFoodReview(state, signal) {
             }
             icon.className = 'quick-action food-review-icon';
             icon.innerHTML = warningIcon;
-            icon.title = [...row.issues, ...row.checks].map(issue => explanation(issue)).join('\n');
+            icon.title = [...new Set([...row.issues, ...row.checks].map(issue => explanation(issue)))].join('\n');
             icon.setAttribute('aria-label', 'Review ' + row.name + ' · ' + categories[kind] + ' · ' + scope);
             icon.onfocus = () => { current = visible().indexOf(entry); };
             pencil.before(icon);
@@ -925,9 +939,14 @@ function showChecks(container, row, scope, onReturn) {
     const heading = row.status === 'clear' && verify ? 'Check product label' : labels[row.status];
     container.replaceChildren(node('strong', heading + ' · ' + scope));
     const owners = new Map();
+    const seen = new Set();
     for (const issue of [...row.issues, ...row.checks]) {
-        container.append(node('div', explanation(issue)));
-        if (issue.provenance) container.append(node('small',issue.provenance));
+        const text = explanation(issue);
+        if (!seen.has(text)) {
+            container.append(node('div', text));
+            if (issue.provenance && !issue.generic) container.append(node('small',issue.provenance));
+            seen.add(text);
+        }
         for (const [id,name] of Object.entries(issue.owners || {})) owners.set(id,name);
     }
     appendRuleLinks(container, owners, onReturn);
@@ -948,7 +967,7 @@ function appendRuleLinks(container, owners, onReturn = null) {
 }
 
 export function describeAssessment(container, row) {
-    const notes = [...row.issues, ...row.checks].map(issue => explanation(issue));
+    const notes = [...new Set([...row.issues, ...row.checks].map(issue => explanation(issue)))];
     const details = node('small', notes.join(' · ') || labels[row.status], 'food-choice-check');
     details.dataset.assessment = row.status === 'clear' && row.checks.some(check => check.shopping) ? 'shopping' : row.status;
     container.append(details);
@@ -970,7 +989,7 @@ export function mountFoodReview(form, context, read, update, component) {
     const controls = node('div', '', 'food-review-controls');
     controls.append(checkAgain, ai);
     if (context.ask) controls.append(context.ask(read));
-    const note = node('small', 'AI uses your allowance and sends only the ingredient name. Rules are checked here. Verify labels, quantities and preparation before use.');
+    const note = node('small', 'AI uses your allowance for the ingredient, amount, cooking context and eligible food terms. Verify labels and quantities.');
     const box = form.closest('dialog');
     const controller = new AbortController();
     const {signal} = controller;

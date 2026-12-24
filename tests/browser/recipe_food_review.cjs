@@ -127,6 +127,65 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             console.log(JSON.stringify({errors,warnings,base}));
             return;
         }
+        if (scenario === 'matrix') {
+            page.setDefaultTimeout(16000);
+            const warnings = [], requests = [];
+            page.on('console', msg => {
+                if (['error','warning'].includes(msg.type())) warnings.push(msg.text());
+            });
+            page.on('request',req => {
+                if (req.url().endsWith('/api/food_rules/assessments') && req.method() === 'POST')
+                    requests.push(req.postDataJSON().action);
+            });
+            const address = base + '/recipe/edit?viewer_user_id=user-a&url=' +
+                encodeURIComponent('https://example.com/dish0') + '#recipe-preview';
+            await page.goto(address);
+            await shield.waitFor();
+            assert.equal(page.url(),address);
+            assert((await page.title()) && await page.locator('.recipe-preview-heading').isVisible());
+            const tool = async name => {
+                await page.locator('#recipeEditAiToolsButton').click();
+                await page.locator('#recipeEditAiToolsMenu').getByRole('menuitem',{name,exact:true}).click();
+            };
+            await tool('Recheck Food Rules');
+            await bar.waitFor();
+            await tool('Food Rules Analysis Report');
+            const report = bar.locator('.rule-matrix');
+            await report.locator('details').first().waitFor();
+            assert.match(await report.innerText(),/Incomplete AI coverage/);
+            await button(report,'Close').click();
+            await page.waitForTimeout(900);
+            assert.deepEqual(requests,[]);
+            page.once('dialog',d=>d.accept());
+            await tool('Analyze Food Rules with AI');
+            await bar.getByText(/AI 9 of 9/).waitFor();
+            await tool('Food Rules Analysis Report');
+            await report.locator('details > summary').first().click();
+            await report.locator('.rule-cell').first().waitFor();
+            assert.match(await report.innerText(),/acidifier/);
+            await page.mouse.move(0,0);
+            await report.evaluate(el=>el.scrollTop=0);
+            await shot('matrix-dark');
+            await page.evaluate(() => window.aiPantryTheme.setPreference('light'));
+            await page.setViewportSize({width:390,height:844});
+            await report.evaluate(el=>el.scrollTop=0);
+            assert(await report.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            await shot('matrix-mobile');
+            await button(report,'Close').click();
+            await page.setViewportSize({width:1440,height:900});
+            await tool('Food Rules AI Settings');
+            await bar.getByText('Automatic checks and limits').waitFor();
+            page.once('dialog',d=>d.dismiss());
+            await tool('Reassess Food Rules with AI');
+            await page.waitForTimeout(400);
+            assert(!requests.includes('refresh_rules'));
+            page.once('dialog',d=>d.accept());
+            await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/food_rules/assessments') &&
+                r.request().postDataJSON()?.action === 'progress'),tool('Reassess Food Rules with AI')]);
+            assert.equal(requests.filter(a=>a==='refresh_rules').length,1);
+            console.log(JSON.stringify({errors,warnings,base}));
+            return;
+        }
         if (scenario === 'teriyaki') {
             page.setDefaultTimeout(12000);
             const warnings = [];
@@ -154,6 +213,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await group.locator('details:not([open]) summary').first().click();
             await ai.locator(':scope > summary').click();
             page.once('dialog',dialog => dialog.accept());
+            await ai.getByRole('checkbox',{name:/Check missing ingredient composition/}).check();
             await button(ai,'Enable AI checks').click();
             await ai.getByText(/teriyaki sauce · AI assessed/i).waitFor();
             await status('review',1,true);
@@ -1063,7 +1123,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await open();
                 await button(panel,'Split into ingredient choices').click();
                 await button(choices,'Apply choices').click();
-                await bar.getByText('No ingredient conflicts or unresolved reviews.').waitFor();
+                await bar.getByText('No identified conflict in available evidence. AI rule coverage is incomplete.').waitFor();
                 await group.locator('details[open]').waitFor();
                 assert.equal(await group.locator('.recipe-preview-choice-option:visible').count(),2);
                 const selected = group.locator('[data-selected=true]');

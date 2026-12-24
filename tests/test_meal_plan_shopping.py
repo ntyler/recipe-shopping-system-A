@@ -167,7 +167,7 @@ def test_pantry_suggestions_are_not_automatically_subtracted_or_mutated(isolated
     flour = next(item for item in review["items"] if item["name"] == "flour")
     assert flour["quantity"] == "3 cup" and flour["included"] is True
     assert flour["pantry_matches"][0]["unit"] == "bag"
-    assert flour["pantry_matches"][0]["condition"] == "Expired?"
+    assert flour["pantry_matches"][0]["condition"] == "Past use-by"
     assert next(item for item in review["items"] if item["name"] == "milk")["pantry_matches"] == []
     result = add_review(review, new_list_name="Prep groceries", excluded_item_ids=[flour["id"]])
     assert quantities(result["list"]["items"]) == {"milk": "6 cup"}

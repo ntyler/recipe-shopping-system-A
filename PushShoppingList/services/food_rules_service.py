@@ -330,7 +330,9 @@ def shopping_item_food_rule_status(item_name, rules=None):
         "missing_required": [],
         "blocked_by": blocked_by,
     }
-    status["marker"] = food_rule_marker(status)
+    generic = {c["label"] for c in checks["checks"] if c.get("generic")}
+    status["marker"] = food_rule_marker({**status, "review": [r for r in review if r not in generic],
+                                         "insufficient": bool(generic)})
     return status
 
 

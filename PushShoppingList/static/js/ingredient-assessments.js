@@ -60,7 +60,7 @@ window.ingredientAssessments = (() => {
         listeners.add(update);
         return promise.finally(() => listeners.delete(update));
     }
-    async function track(ids, message) {
+    async function track(ids, message, progressEnabled=true) {
         const unique = [...new Set(ids)];
         if (!unique.length) return;
         const progress = element('span','Checking ingredient composition…');
@@ -69,82 +69,251 @@ window.ingredientAssessments = (() => {
         }, message);
         message.replaceChildren(progress,stop);
         const results = await Promise.all(unique.map(id => watch(id, data => {
-            progress.textContent = 'Checking ingredients · ' + data.completed_items + ' of ' + data.total_items;
+            if (progressEnabled) progress.textContent = 'Checking ingredients · ' + data.completed_items + ' of ' + data.total_items;
         })));
         const failed = results.find(data => data.status !== 'completed');
         message.textContent = failed ? failed.error_message || 'Assessment cancelled.' : 'Ingredient review updated.';
         return failed;
     }
-    function consent(custom, limit) {
-        return window.confirm('Enable automatic AI ingredient checks for this account?\n\n' +
-            'AI Pantry sends ingredient and product names and processing terms to OpenAI. ' +
+    const coverageLabels = {assessed:'AI assessed', off:'AI off', local_only:'Local only · consent or rule type',
+        missing:'Not assessed', stale:'Expired', failed:'Unavailable', unavailable:'Unavailable', pending:'Pending'};
+    const results = {confirmed_conflict:'Confirmed conflict', potential_conflict:'Potential conflict',
+        cross_contact:'Cross-contact concern', unknown:'Insufficient information', verified_compatible:'Verified compatible',
+        no_identified_conflict:'No identified conflict', no_match:'No match', blocked:'Confirmed conflict',
+        review:'Review', preferred:'Preference matched', required:'Requirement met', missing:'Requirement not established'};
+    const findings = {no_indication:'No indication', verify:'Verification required',
+        unknown:'Insufficient information', potential_conflict:'Potential conflict', cross_contact:'Cross-contact concern'};
+    function matrixView(container, matrix) {
+        const report = element('dialog');
+        report.className = 'rule-matrix';
+        report.setAttribute('aria-label','Food Rules Analysis Report');
+        const count = matrix.counts.assessed || 0;
+        const trigger = element('button','Food Rules Analysis Report · AI ' + count + ' of ' + matrix.total);
+        trigger.type = 'button';
+        trigger.setAttribute('aria-haspopup','dialog');
+        trigger.onclick = () => {
+            if (report.open) return;
+            draw();
+            report.showModal();
+            report.scrollTop = 0;
+        };
+        container.append(trigger,report);
+        function draw() {
+            if (report.childElementCount) return;
+            const header = element('header');
+            const close = element('button','Close');
+            close.type = 'button';
+            close.onclick = () => report.close();
+            header.append(element('strong','Food Rules Analysis Report'),close);
+            report.append(header,element('div',[matrix.scope, matrix.context,
+                'Checked ' + new Date(matrix.checked*1000).toLocaleString()].filter(Boolean).join(' · ')));
+            const rows = matrix.rows;
+            const stats = element('div');
+            stats.className = 'rule-matrix-stats';
+            const alternatives = rows.filter(row => row.alternative).length;
+            for (const [label, number] of [['Ingredients', rows.length - alternatives], ['Alternatives', alternatives],
+                ['Active rules',matrix.rules], ['Local checks',matrix.total], ['AI checks',count], ['Pending',matrix.counts.pending || 0]]) {
+                const stat = element('div');
+                stat.append(element('strong',String(number)), element('small',label));
+                stats.append(stat);
+            }
+            const all = rows.flatMap(row => row.checks);
+            const conflicts = all.filter(c => c.outcome === 'blocked').length;
+            const concerns = all.filter(c => ['potential_conflict','cross_contact'].includes(c.state)).length;
+            const verify = rows.filter(r => r.checks.some(c => ['unknown','missing'].includes(c.outcome))).length;
+            const number = (n, label) => n + ' ' + label + (n === 1 ? '' : 's');
+            report.append(stats,element('div',number(conflicts,'conflict') + ' · ' + number(concerns,'possible concern') + ' · ' +
+                number(verify,'ingredient') + ' to verify'),
+                element('small', 'AI findings are unverified. No identified conflict does not establish compatibility.'));
+            if (count < matrix.total) report.append(element('div','Incomplete AI coverage · ' +
+                Object.entries(matrix.counts).filter(([k]) => k !== 'assessed')
+                    .map(([k,n]) => coverageLabels[k] + ' (' + n + ')').join(' · ')));
+            if (!matrix.rules) report.append(element('div','No active rules for this selection.'));
+            for (const row of rows) {
+                const details = element('details');
+                details.append(element('summary',(row.alternative ? 'Alternative · ' : '') + row.ingredient + ' · ' +
+                    row.checks.filter(c => c.ai.coverage === 'assessed').length + '/' + row.checks.length + ' AI'));
+                if (row.path) details.append(element('small', row.path));
+                details.addEventListener('toggle', () => {
+                    if (!details.open || details.querySelector('.rule-cell')) return;
+                    for (const check of row.checks) {
+                        const cell = element('div');
+                        cell.className = 'rule-cell';
+                        const ai = check.ai;
+                        const label = check.generic ? 'Verify composition' : results[check.state || check.outcome] || check.outcome;
+                        const rule = element('div'), result = element('div'), analysis = element('div');
+                        const inferred = check.source === 'Unverified AI rule analysis';
+                        rule.append(element('strong',check.label),element('small',check.category + ' · ' + check.profiles));
+                        result.append(element('b',label));
+                        const evidence = inferred ? check.source :
+                            [check.chain?.join(' → ') || check.source,check.provenance].filter(Boolean).join(' · ');
+                        result.append(element('small',evidence));
+                        analysis.append(element('b',[coverageLabels[ai.coverage],
+                            ai.checked && new Date(ai.checked*1000).toLocaleDateString()].filter(Boolean).join(' · ')));
+                        const reason = ai.decision || [!inferred && findings[ai.finding],ai.reason,ai.verify].filter(Boolean).join(' · ');
+                        if (reason) analysis.append(element('small',reason));
+                        cell.dataset.state = check.state || check.outcome;
+                        cell.append(rule,result,analysis);
+                        details.append(cell);
+                    }
+                });
+                report.append(details);
+            }
+        }
+        return trigger;
+    }
+    function consent(custom, limit, initial) {
+        return window.confirm('Allow AI ingredient checks for this account?\n\n' +
+            'AI Pantry sends ingredient and product names, processing terms and approved culinary context to OpenAI. ' +
+            'Automatic rule analysis also sends standard food terms and rule categories. ' +
+            (initial ? 'Enabling checks here also checks missing ingredient composition for this recipe now. ' : '') +
             (custom ? 'It also sends custom food matching terms. ' : 'Profile names, rule labels and notes stay local. ') +
             'Use food names only. Results are stored for reuse and may need verification. ' +
             (limit === null ? 'Automatic checks have no daily plan limit and may incur API costs. ' :
                 'Uses your AI allowance for up to ' + limit + ' new automatic checks per day. ') +
             'You can turn this off here.');
     }
-    function mount(container, report, {auto=false, signal, reload, expanded=false}={}) {
+    function mount(container, report, {signal, reload, expanded=false}={}) {
         if (!container || !report) return;
         const rows = report.ingredients;
         const names = rows.map(row => row.name);
         const pending = rows.filter(row => row.job).map(row => row.job);
-        const missing = rows.filter(row => ['missing','stale'].includes(row.state));
+        const matrix = report.matrix && matrixView(container, report.matrix);
         const panel = element('details');
         panel.className = 'ingredient-ai-review';
         panel.open = expanded;
-        const complete = rows.filter(row => ['complete','local'].includes(row.state)).length;
-        const summary = element('summary', report.enabled ? 'Ingredient checks · ' + complete + ' of ' + rows.length
+        const complete = rows.filter(row => row.state === 'complete').length;
+        const summary = element('summary', report.enabled ? 'AI composition checks · ' + complete + ' of ' + rows.length
             : 'AI ingredient assessment · Off');
         const message = element('div');
         message.setAttribute('aria-live','polite');
         const content = element('div');
         panel.append(summary, content);
-        container.append(panel,message);
+        panel.showAction = action => {
+            if (action === 'food_report' && matrix) return matrix.click();
+            panel.open = true;
+            summary.focus({preventScroll:true});
+            summary.scrollIntoView({block:'center'});
+            if (['analyze','refresh_rules'].includes(action)) {
+                if (!report.enabled) message.textContent = 'Enable AI checks here, then choose Analyze Food Rules with AI. Local review remains available.';
+                else if (!report.eligible) message.textContent = 'No eligible rules. Review custom term permission and active profiles.';
+                else (action === 'analyze' ? analyze : reassess)?.click();
+            }
+        };
+        container.append(panel);
+        panel.insertBefore(message,content);
         message.className = 'ingredient-ai-progress';
         const valid = () => panel.isConnected && !signal?.aborted;
         const refresh = () => {
             if (reload && valid()) reload();
             notifyFoodRuleChange();
         };
+        let analyze, reassess;
         async function run(action, requested) {
+            const ruleCheck = ['analyze','refresh_rules'].includes(action);
+            if (!requested.length) { message.textContent = 'No ingredients to check.'; return; }
             const manual = action !== 'check';
-            if (manual && !window.confirm('Check ' + requested.length + ' ingredients with AI? This uses your AI allowance.')) return;
-            const data = await request({action, names:requested, confirm_usage:manual});
+            const prompt = ruleCheck ?
+                (action === 'analyze' ? 'Analyze missing or expired checks' : 'Replace current AI assessments with fresh checks') +
+                ' for up to ' + requested.length + ' ingredients and ' + report.eligible + ' eligible rules?\n\n' +
+                'OpenAI receives ingredient and product names, processing and culinary context, rule categories and ' +
+                (report.custom ? 'approved custom and standard food terms.' : 'standard food terms only.') +
+                ' Profile names and notes stay local. New calls use your AI allowance.' :
+                'Check ' + requested.length + ' ingredients with AI? This uses your AI allowance.';
+            if (manual && !window.confirm(prompt)) return;
+            const data = await request({action, names:requested, context:report.context, confirm_usage:manual});
             if (!data.jobs.length) {
-                if (manual) refresh();
+                if (manual) message.textContent = 'No new checks scheduled. Review cached coverage and eligibility in the report.';
                 else if (data.assessment.ingredients.some(row => row.state === 'missing'))
                     message.textContent = report.limit === null ? 'Some ingredients still need assessment. Retry manually.' :
                         'Some ingredients still need assessment. Check the daily limit or retry manually.';
                 return;
             }
-            await track(data.jobs, message);
+            await track(data.jobs, message, report.options?.progress);
             refresh();
         }
         const about = element('div', report.enabled ?
             'AI suggestions are unverified. Confirm the exact product label. Decisions apply to this ingredient in your account.' :
-            'Local checks remain active. Enable AI to investigate typical ingredients and hidden sources during import and editing.');
+            'Local checks remain active. Choose automatic checks below or use Analyze Food Rules with AI after enabling.');
         const custom = element('input');
         custom.type = 'checkbox';
         custom.checked = report.custom;
         const label = element('label');
         label.append(custom, ' Include custom food terms');
-        const setEnabled = async enabled => {
-            if (enabled && !consent(custom.checked, report.limit)) { custom.checked = report.custom; return; }
-            await request({action:'settings', enabled, custom:custom.checked, consent:enabled});
-            refresh();
+        const controls = {};
+        const options = report.options || {};
+        const daily = element('input');
+        daily.type = 'number';
+        daily.min = 1;
+        daily.max = report.max_daily || 48;
+        daily.value = options.daily || '';
+        daily.placeholder = report.limit === null ? 'Plan limit' : String(report.limit);
+        const setEnabled = async (enabled,initial=false) => {
+            const prefs = {...options};
+            initial = initial && checkNow.checked;
+            for (const [key,input] of Object.entries(controls)) prefs[key] = input.checked;
+            if (enabled && !daily.reportValidity()) return;
+            prefs.daily = daily.value ? Number(daily.value) : null;
+            if (enabled && !consent(custom.checked, prefs.daily || report.limit, initial && names.length && report.active)) {
+                custom.checked = report.custom;
+                return;
+            }
+            await request({action:'settings', enabled, custom:custom.checked, consent:enabled,options:prefs});
+            if (initial && names.length && report.active) {
+                try { await run('check',names); }
+                finally { refresh(); }
+            } else refresh();
         };
-        if (report.enabled) custom.onchange = () => setEnabled(true).catch(error => {
-            message.textContent = error.message;
-            custom.checked = report.custom;
-        });
-        content.append(about,label,button(report.enabled ? 'Turn off AI checks' : 'Enable AI checks',
-            () => setEnabled(!report.enabled),message));
+        const checkNow = element('input');
+        checkNow.type = 'checkbox';
+        content.append(about,label);
+        if (!report.enabled && report.active && names.length) {
+            const start = element('label');
+            start.append(checkNow,' Check missing ingredient composition now using my AI allowance');
+            content.append(start);
+        }
+        {
+            if (report.enabled && matrix && names.length) {
+                analyze = button('Analyze Food Rules with AI', () => run('analyze', names),message);
+                reassess = button('Reassess Food Rules with AI', () => run('refresh_rules', names),message);
+                analyze.disabled = reassess.disabled = !report.eligible;
+                content.append(analyze, reassess, element('small',report.eligible +
+                    ' eligible rules. Analyze reuses saved results. Reassess requests fresh checks. New checks use your AI allowance.'));
+            }
+            const settings = element('details');
+            settings.append(element('summary','Automatic checks and limits'));
+            const choices = {
+                analyze:'Include rule-by-rule AI analysis in automatic checks',
+                imports:'Check newly imported recipes',
+                added:'Check ingredients added on save',
+                changed:'Check changed ingredients and cooking context on save',
+                rules:'Check newly active rules against previously analyzed ingredients',
+                stale:'Refresh outdated results during automatic checks',
+                progress:'Show detailed progress',
+            };
+            for (const [key,text] of Object.entries(choices)) {
+                const input = controls[key] = element('input');
+                input.type = 'checkbox';
+                input.checked = Boolean(options[key]);
+                const holder = element('label');
+                holder.append(input,' ' + text);
+                settings.append(holder);
+            }
+            const cap = element('label');
+            cap.append('Daily automatic ingredient limit ',daily);
+            settings.append(cap, element('small','Blank uses your plan limit. Checks on save and rule changes can use your AI allowance. Reading a recipe does not start a check.'));
+            controls.rules.onchange = () => { if (controls.rules.checked) controls.analyze.checked = true; };
+            controls.analyze.onchange = () => { if (!controls.analyze.checked) controls.rules.checked = false; };
+            content.append(settings);
+            if (report.enabled) content.append(button('Save AI settings',()=>setEnabled(true),message));
+        }
+        content.append(button(report.enabled ? 'Turn off AI checks' : 'Enable AI checks',
+            () => setEnabled(!report.enabled,!report.enabled),message));
         if (report.enabled && names.length) {
             const incomplete = rows.filter(r => ['missing','failed','stale'].includes(r.state));
-            if (incomplete.length) content.append(button('Check remaining ingredients', () =>
+            if (incomplete.length) content.append(button('Check missing composition', () =>
                 run('bulk',incomplete.map(row => row.name)), message));
-            content.append(button('Reassess with AI', () => run('reassess',names),message));
+            content.append(button('Reassess composition only', () => run('reassess',names),message));
         }
         for (const row of rows) {
             const item = element('details');
@@ -176,14 +345,12 @@ window.ingredientAssessments = (() => {
             if (report.enabled && !row.job) item.append(button('Reassess ' + row.name, () => run('reassess',[row.name]),message));
             content.append(item);
         }
-        if (pending.length || (auto && report.enabled && report.active && missing.length)) {
+        if (pending.length) {
             setTimeout(async () => {
                 if (!valid()) return;
                 try {
-                    if (pending.length) {
-                        await track(pending,message);
-                        refresh();
-                    } else await run('check',missing.map(row => row.name));
+                    await track(pending,message, options.progress);
+                    refresh();
                 } catch (error) { if (valid()) message.textContent = error.message; }
             }, 700);
         }

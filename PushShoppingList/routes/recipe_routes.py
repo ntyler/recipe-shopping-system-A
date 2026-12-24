@@ -1531,10 +1531,10 @@ def food_assessments():
         if action == "settings":
             if type(body.get("enabled")) is not bool or (body["enabled"] and body.get("consent") is not True):
                 return jsonify(error="Confirm the data sharing notice."), 400
-            knowledge.settings(body["enabled"], body.get("custom") is True)
+            knowledge.settings(body["enabled"], body.get("custom") is True, body.get("options"))
         elif action == "decide":
             knowledge.decide(body.get("name"), body.get("target"), body.get("decision"), body.get("evidence", ""))
-        elif action not in ("inspect", "check", "reassess", "bulk"):
+        elif action not in ("inspect", "check", "reassess", "bulk", "analyze", "refresh_rules"):
             return jsonify(error="Unknown assessment action."), 400
         names = body.get("names", [])
         if not isinstance(names, list) or len(names) > 600 or any(not knowledge.clean(n) for n in names):
@@ -1542,13 +1542,17 @@ def food_assessments():
         names = list(dict.fromkeys(knowledge.normalize(n) for n in names))
         rules = load_food_rules()
         jobs = []
-        if action in ("check", "reassess", "bulk"):
+        if action in ("check", "reassess", "bulk", "analyze", "refresh_rules"):
             manual = action != "check"
             if manual and body.get("confirm_usage") is not True:
                 raise ValueError("Confirm AI usage before reassessment.")
             if not knowledge.snapshot().get("enabled"):
                 raise ValueError("Enable AI ingredient assessment first.")
-            jobs = assessment_jobs.schedule(names, rules, force=action == "reassess", manual=manual)
+            from PushShoppingList.services import rule_analysis
+            context = rule_analysis.culinary_context({"context": body.get("context", "")})
+            jobs = assessment_jobs.schedule(names, rules, force=action in ("refresh_rules", "reassess"),
+                                             manual=manual, context=context,
+                                             analyze=action in ("analyze", "refresh_rules"))
         report = knowledge.report(names, rules)
         response = jsonify(ok=True, assessment=report, jobs=jobs, pending=knowledge.pending_jobs())
         response.cache_control.no_store = True
@@ -4915,7 +4919,7 @@ def recipe_food_review_route():
     if not isinstance(url, str) or not url or not load_recipe_output(url):
         return jsonify(ok=False, error="Recipe was not found."), 404
     try:
-        fields = ("ingredient", "preparation", "notes", "purchasable_item", "original_text", "quantity", "unit")
+        fields = ("ingredient", "preparation", "notes", "purchasable_item", "brand", "original_text", "quantity", "unit")
 
         def draft_fields(row):
             from PushShoppingList.services.ingredient_relationships import COMPOSITION_FIELDS
@@ -4960,7 +4964,12 @@ def api_recipe_preview_route():
                 saved = load_recipe_output_metadata(url) or {}
                 answers = recipe_food_review.food_answers
                 with answers.using(answers.source_key(saved, url)):
-                    result["food_review"] = recipe_food_review.preview(result["recipe"]["ingredient_groups"])
+                    from PushShoppingList.services.rule_analysis import culinary_context
+                    view = result["recipe"]
+                    context = culinary_context({**saved, **view, "cuisine_tags": [],
+                                                "cuisine": view.get("cuisine") or saved.get("cuisine_tags") or saved.get("cuisine"),
+                                                "cooking_method": view.get("cooking_method") or saved.get("cooking_method")})
+                    result["food_review"] = recipe_food_review.preview(result["recipe"]["ingredient_groups"], context)
                 result["food_review"]["recipient"] = recipient(saved, url)
             except (ValueError, KeyError, TypeError, OSError):
                 result["food_review"] = {"error": "Couldn’t check food rules. Check your profile and try again."}

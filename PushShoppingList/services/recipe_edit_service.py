@@ -5027,7 +5027,7 @@ def load_editable_recipe(url, *, local_review=False):
             "cover_image_prompt": cover_image_prompt,
             **recipe_info,
             "scaling": scaling,
-            "ingredients": edit_ingredients if local_review else annotate_ingredients_for_food_review(edit_ingredients),
+            "ingredients": edit_ingredients if local_review else annotate_ingredients_for_food_review(edit_ingredients, allow_ai=False),
             "equipment": editable_equipment_records(source_url, recipe_data.get("equipment", [])),
             "instructions": normalize_instruction_rows(recipe_data.get("instructions", [])),
             "nutrition": normalize_nutrition_rows(
@@ -11575,6 +11575,14 @@ def save_recipe_output_to_path(
                 temporary_path.unlink(missing_ok=True)
         return json_path
 
+    previous_assessment_source = None
+    if has_request_context() and not g.get("reapplying_food_rules"):
+        from . import ingredient_assessments
+        if ingredient_assessments.snapshot().get("enabled") and (previous_url or url):
+            try:
+                previous_assessment_source = load_recipe_output(previous_url or url) or None
+            except (ValueError, OSError, TypeError):
+                pass
     with _RECIPE_OUTPUT_WRITE_LOCK:
         document_key, source_ref, previous_source_ref = (
             resolve_recipe_output_database_binding(
@@ -11601,7 +11609,7 @@ def save_recipe_output_to_path(
         g._recipe_edit_output_index = None
         if isinstance(recipe_data, dict) and recipe_data.get("ingredients") and not g.get("reapplying_food_rules"):
             from .ingredient_assessment_jobs import on_import
-            on_import(recipe_data)
+            on_import(recipe_data, previous_assessment_source)
     return json_path
 
 

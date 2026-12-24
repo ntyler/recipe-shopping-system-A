@@ -253,7 +253,7 @@ body[data-recipe-edit-compact="true"] .recipe-edit-ai-tools {
 #recipeEditAiToolsMenu:not([hidden]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 40px;
-    grid-template-rows: repeat(11, auto);
+    grid-template-rows: repeat(15, auto);
     position: fixed;
     width: min(308px, calc(100vw - 16px));
     min-width: 0;

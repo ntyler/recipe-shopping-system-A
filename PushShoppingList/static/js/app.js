@@ -59722,7 +59722,7 @@ function updateRecipeIngredientFoodRuleWarning(row, findings = null) {
     }
 
     if (findings === null && row.isConnected) scheduleEditorFoodReview();
-    const blockedBy = [...new Set((findings || []).flatMap(f => f.issues.map(issue => issue.label)))];
+    const blockedBy = [...new Set((findings || []).flatMap(f => f.issues.map(issue => issue.generic ? 'Verify composition' : issue.label)))];
     marker.dataset.restriction = findings?.some(f => f.status === 'conflict') ? 'conflict' : 'review';
     const ingredientChoiceReview = ingredientChoiceReviewFromRow(row);
     const ingredientTextReview = ingredientTextReviewFromRow(row);
@@ -59762,8 +59762,8 @@ function updateRecipeIngredientFoodRuleWarning(row, findings = null) {
     if (blockedBy.length) {
         marker.hidden = false;
         marker.textContent = "Review Match";
-        marker.title = findings.flatMap(f => f.issues.map(issue =>
-            [f.name, issue.label, issue.chain?.join(' → ')].filter(Boolean).join(' · '))).join('\n');
+        marker.title = [...new Set(findings.flatMap(f => f.issues.map(issue =>
+            [f.name, issue.generic ? 'Verify composition' : issue.label, issue.chain?.join(' → ')].filter(Boolean).join(' · '))))].join('\n');
         marker.dataset.reviewKind = "food_rule";
         marker.dataset.blockedBy = JSON.stringify(blockedBy);
         marker.tabIndex = 0;
@@ -60484,7 +60484,7 @@ async function checkEditorFoodReview() {
         if (controller.signal.aborted || document.body.classList.contains('recipe-preview-active')) return;
         if (!response.ok || !data.ok || data.rows?.length !== items.length) throw Error('Could not review ingredients.');
         if (assessments) window.ingredientAssessments.mount(assessments, data.assessment,
-            {auto:true, signal:controller.signal, expanded});
+            {signal:controller.signal, expanded});
         const selected = rows.map(() => []);
         const panel = document.getElementById('recipeEditIngredientViewChoices');
         panel?.querySelectorAll('[data-choice-finding],.fq-trigger').forEach(el => el.remove());
@@ -60510,8 +60510,8 @@ async function checkEditorFoodReview() {
             if (result.status === 'clear') return;
             const note = document.createElement('small');
             note.dataset.choiceFinding = loc.selected ? result.status : 'alternative';
-            note.textContent = (loc.selected ? '' : 'Alternative · ') + result.issues.map(issue =>
-                [issue.label, issue.chain?.join(' → ')].filter(Boolean).join(' · ')).join(', ');
+            note.textContent = (loc.selected ? '' : 'Alternative · ') + [...new Set(result.issues.map(issue =>
+                [issue.generic ? 'Verify composition' : issue.label, issue.chain?.join(' → ')].filter(Boolean).join(' · ')))].join(', ');
             (line.querySelector('.choice-field-ingredient, div:last-child') || line).append(note);
         });
         rows.forEach((row,i) => updateRecipeIngredientFoodRuleWarning(row,selected[i]));

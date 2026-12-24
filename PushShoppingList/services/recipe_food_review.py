@@ -3,7 +3,7 @@ import re
 
 from . import food_profiles_service, ingredient_option_service, ingredient_relationships, product_food_checks
 from .personal_profiles import Household, EVERYONE
-from . import ingredient_assessments, food_answers
+from . import ingredient_assessments, food_answers, rule_analysis
 
 
 def profile_context():
@@ -34,14 +34,15 @@ def _shopping_check(rule, hit):
     return bool(terms) and all(_PURCHASE_ATTRIBUTE.fullmatch(str(term).strip()) for term in terms)
 
 
-def inspect_item(item, rules, household=None, *, structured=False, include_rule_terms=False):
+def inspect_item(item, rules, household=None, *, structured=False, include_rule_terms=False, evaluation=None):
     # Preserve the existing review of ambiguous ingredient text, including OR choices.
     from PushShoppingList.routes.main_routes import recipe_view_ingredient_food_review
     name = ingredient_option_service.ingredient_name(item)
-    result = product_food_checks.evaluate_product({"ingredients": [item]}, rules)
+    result = evaluation or product_food_checks.evaluate_product({"ingredients": [item]}, rules)
     issues, checks = [], []
     ordered = (rule for key in product_food_checks.CATEGORIES for rule in rules.get(key, []))
-    for hit, rule in zip(result["checks"], ordered):
+    for check, rule in zip(result["checks"], ordered):
+        hit = check.copy()
         outcome = hit["outcome"]
         if outcome in ("no_match", "required"):
             continue
@@ -66,6 +67,9 @@ def inspect_item(item, rules, household=None, *, structured=False, include_rule_
     if review.get("needs_review"):
         issues.append(dict(category="choice", outcome="review",
                            label=review.get("reason") or "Check ingredient wording."))
+    issues.sort(key=lambda hit: (hit.get("outcome") != "blocked", bool(hit.get("generic")),
+                                -ingredient_relationships.RANK.get(hit.get("state"), 0),
+                                hit["label"].casefold()))
     status = "conflict" if result["blocked_by"] else "review" if issues else "clear"
     state = "no_identified_conflict"
     if status == "conflict":
@@ -84,10 +88,11 @@ def inspect_item(item, rules, household=None, *, structured=False, include_rule_
     return row
 
 
-def _component_review(item, rules, household, structured):
+def _component_review(item, rules, household, structured, evaluation=None):
     # Only the interactive preview supplies a household. Library summaries
     # and saved recipes do not need the question dialog's presentation data.
-    row = inspect_item(item, rules, household, structured=structured, include_rule_terms=household is not None)
+    row = inspect_item(item, rules, household, structured=structured, include_rule_terms=household is not None,
+                       evaluation=evaluation)
     if household is not None and row["issues"]:
         from .food_questions import concerns_for
         row["concerns"] = concerns_for(food_answers.identity(item), row, set(), preview=True)
@@ -115,9 +120,9 @@ def _nested_alternatives(item, rules, household, path, depth=0):
         yield from _nested_alternatives(child, rules, household, child_path, depth + 1)
 
 
-def _component(item, group, option, rules, household=None, *, alternatives=True):
+def _component(item, group, option, rules, household=None, *, alternatives=True, evaluation=None):
     choice = len(group["options"]) > 1
-    row = _component_review(item, rules, household, structured=choice)
+    row = _component_review(item, rules, household, structured=choice, evaluation=evaluation)
     path = [group.get("requirement_label") or group.get("source_text"), option.get("label")] if choice else []
     path.append(row["name"])
     row["location"] = " → ".join(filter(None, path))
@@ -127,7 +132,8 @@ def _component(item, group, option, rules, household=None, *, alternatives=True)
 
 
 def summary(recipe, rules, *, include_alternatives=False):
-    with food_answers.using(food_answers.source_key(recipe if isinstance(recipe, dict) else {})):
+    with food_answers.using(food_answers.source_key(recipe if isinstance(recipe, dict) else {})), \
+            rule_analysis.using(rule_analysis.culinary_context(recipe if isinstance(recipe, dict) else {})):
         return _summary(recipe, rules, include_alternatives=include_alternatives)
 
 
@@ -151,19 +157,30 @@ def _summary(recipe, rules, *, include_alternatives):
                     flagged.append(row)
                     if option is not selected and row["status"] == "conflict":
                         alternative_conflicts += 1
-    labels = [row["name"] + ": " + "; ".join(issue["label"] for issue in row["issues"]) for row in flagged]
+    labels = [row["name"] + ": " + "; ".join(dict.fromkeys(
+        "Verify composition" if issue.get("generic") else issue["label"] for issue in row["issues"])) for row in flagged]
     return dict(needs_review=bool(flagged), count=len(flagged),
                 conflicts=sum(row["status"] == "conflict" for row in flagged) - alternative_conflicts,
                 alternative_conflicts=alternative_conflicts,
                 marker="Food rule review: " + "; ".join(labels) if labels else "")
 
 
-def preview(groups):
+def preview(groups, context=""):
+    with rule_analysis.using(context):
+        return _preview(groups)
+
+
+def _preview(groups):
     household, rules, label = profile_context()
     assessment = ingredient_assessments.report(groups, rules)
+    # The report and the inline decorations describe the same projection. Reuse each
+    # comparison only within this request, including source-specific user answers.
+    evaluations = {}
+    if assessment:
+        assessment["matrix"] = dict(rule_analysis.matrix(groups, rules, household, evaluations), scope=label)
     return dict(scope=label, profile_key=food_answers.fingerprint(household.selection),
                 has_active_rules=any(rules.values()), assessment=assessment, groups=[
-        {option["id"]: [_component(item, group, option, rules, household)
+        {option["id"]: [_component(item, group, option, rules, household, evaluation=evaluations.get(id(item)))
                         for item in option["items"]]
          for option in group["options"]} for group in groups])
 
@@ -172,6 +189,8 @@ def ai_names(name):
     from . import recipe_discovery as discovery
     discovery.check_allowance()
     from .food_review_alternative_service import suggest_food_review_alternatives
+    if not rule_analysis.permitted(name):
+        raise discovery.DiscoveryError("Use a short food name without private information.")
     response = suggest_food_review_alternatives({"ingredient": name}, ingredient_only=True)
     if not response.get("ok"):
         raise discovery.DiscoveryError("AI suggestions are unavailable. Try again or edit manually.")
@@ -220,7 +239,8 @@ def suggestions(item, *, ai=False, choices=(), structured=False):
     message = ""
     if ai:
         try:
-            names = ai_names(name)
+            with rule_analysis.swap_details(item):
+                names = ai_names(name)
             if isinstance(names, list):
                 candidates.extend((n, "AI suggestion") for n in names[:5] if isinstance(n, (str, dict)))
         except discovery.DiscoveryError as exc:
@@ -239,14 +259,15 @@ def suggestions(item, *, ai=False, choices=(), structured=False):
             continue
         seen.add(candidate.casefold())
         proposed = inspect_item({"ingredient": candidate, "preparation": item.get("preparation"),
-                                 "notes": item.get("notes"), **discovery.suggested_composition(detail)},
-                                rules, household)
+                                 "purchasable_item": detail.get("purchasable_item"),
+                                 **discovery.suggested_composition(detail)}, rules, household)
         if proposed["status"] == "conflict":
             continue
         verify = proposed["issues"] + [c for c in proposed["checks"] if c["outcome"] != "preferred"]
-        options.append(dict(name=candidate, source=source, verify=[c["label"] for c in verify],
+        options.append(dict(name=candidate, source=source, verify=list(dict.fromkeys(
+                                "Check composition" if c.get("generic") else c["label"] for c in verify)),
                             reason=detail.get("reason", ""), adjustment=detail.get("adjustment", "")))
     if ai and not message and not any(opt["source"] == "AI suggestion" for opt in options):
         message = "AI found no additional alternatives that passed the rule checks. Edit manually or try again."
-    options.sort(key=lambda opt: bool(opt["verify"]))
+    options.sort(key=lambda opt: (bool(opt["verify"]), len(opt["verify"])))
     return dict(scope=scope, row=row, alternatives=options, message=message)
