@@ -6,25 +6,29 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
     // Playwright normally hides the scrollbars whose dimensions we need to exercise.
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome',
         ignoreDefaultArgs:['--hide-scrollbars']});
-    const page = await browser.newPage({viewport:{width:1920,height:914}});
-    await page.addInitScript(() => {
-        let text;
-        Object.defineProperty(navigator,'clipboard',{value:{
-            writeText:async value => {text=value;},readText:async () => text
-        }});
-    });
-    page.setDefaultTimeout(10000);
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('console', msg => {
-        if (['error','warning'].includes(msg.type())) errors.push(msg.text());
-    });
-    await page.context().route('**/*', route => {
-        const {origin,pathname} = new URL(route.request().url());
-        if (origin !== base || pathname === '/static/js/firebase-auth.js') return route.fulfill({body:''});
-        if (pathname === '/api/device-status') return route.fulfill({json:{ok:true}});
-        return route.continue();
-    });
+    async function newPage(options) {
+        const page = await browser.newPage(options);
+        await page.addInitScript(() => {
+            let text;
+            Object.defineProperty(navigator,'clipboard',{value:{
+                writeText:async value => {text=value;},readText:async () => text
+            }});
+        });
+        page.setDefaultTimeout(10000);
+        page.on('pageerror', error => errors.push(error.message));
+        page.on('console', msg => {
+            if (['error','warning'].includes(msg.type())) errors.push(msg.text());
+        });
+        await page.context().route('**/*', route => {
+            const {origin,pathname} = new URL(route.request().url());
+            if (origin !== base || pathname === '/static/js/firebase-auth.js') return route.fulfill({body:''});
+            if (pathname === '/api/device-status') return route.fulfill({json:{ok:true}});
+            return route.continue();
+        });
+        return page;
+    }
+    const page = await newPage({viewport:{width:1920,height:914}});
     const preview = page.locator('#recipePreviewPage');
     const drawer = page.locator('#recipePreviewSourceDrawer');
     const panel = page.locator('#recipeEditPanelSourceInformation');
@@ -69,6 +73,59 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
             scroll:[window.scrollX,window.scrollY,content.scrollLeft,content.scrollTop],rects};
     });
     const content = page.locator('#appContent');
+    const tip = drawer.getByRole('tooltip');
+    const help = name => button('About ' + name);
+    async function checkHelp() {
+        const source = help('Source URL'), pdf = help('Generated Recipe PDF');
+        const positions = () => drawer.locator('.recipe-edit-document-row').evaluateAll(rows =>
+            rows.map(row => row.getBoundingClientRect().toJSON()));
+        const before = await positions();
+        const writes = [];
+        const watch = request => {
+            if (request.method() !== 'GET') writes.push(request.url());
+        };
+        page.on('request',watch);
+        assert.equal(await drawer.locator('.source-help:visible').count(),5);
+        assert.equal(await tip.count(),0);
+        await source.hover();
+        assert.match(await tip.textContent(), /webpage saved as the source/);
+        assert.equal(await source.getAttribute('aria-describedby'), await tip.getAttribute('id'));
+        await tip.hover();
+        await drawer.locator('header').hover();
+        await tip.waitFor({state:'hidden'});
+        await source.hover();
+        await page.keyboard.press('Escape');
+        assert.equal(await tip.count(),0);
+        assert(await drawer.isVisible());
+        await source.click();
+        await drawer.locator('header').hover();
+        assert.equal(await source.getAttribute('aria-expanded'),'true');
+        await source.click();
+        assert.equal(await tip.count(),0);
+        await pdf.focus();
+        assert.match(await tip.textContent(), /printable PDF/);
+        await page.keyboard.press('Enter');
+        await drawer.locator('header').hover();
+        if (screens) await drawer.screenshot({path:screens + '/desktop-tooltip.png',animations:'disabled'});
+        await page.keyboard.press('Escape');
+        assert.equal(await tip.count(),0);
+        assert(await drawer.isVisible());
+        assert(await pdf.evaluate(node => node === document.activeElement));
+        await page.keyboard.press('Space');
+        assert.equal(await tip.count(),1);
+        assert.deepEqual(await positions(),before);
+        await drawer.locator('header').click();
+        assert.equal(await tip.count(),0);
+        await help('Source Menu URL').hover();
+        assert.match(await tip.textContent(), /restaurant website/);
+        await help('Source PDF').focus();
+        assert.match(await tip.textContent(), /reference document/);
+        await help('Menu Item URL').focus();
+        assert.match(await tip.textContent(), /full menu/);
+        await page.keyboard.press('Escape');
+        page.off('request',watch);
+        assert.deepEqual(writes,[]);
+    }
     const checkOverlay = async (width,height,{testScroll=false,fits=false}={}) => {
         await page.setViewportSize({width,height});
         await button('Source Details',preview).scrollIntoViewIfNeeded();
@@ -107,6 +164,69 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         await input.fill(value);
         await input.press('Enter');
     };
+    async function checkSharedLinks() {
+        const phone = await newPage({viewport:{width:390,height:844},hasTouch:true});
+        const modal = phone.locator('#recipePreviewSourceDrawer');
+        const body = modal.locator('#recipePreviewSourceContent');
+        const popover = modal.getByRole('tooltip');
+        const about = name => button('About ' + name, modal);
+        async function load(kind) {
+            await phone.goto(base + '/start/' + kind);
+            await phone.evaluate(() => window.aiPantryTheme.setPreference('light'));
+            await button('Source Details',phone.locator('#recipePreviewPage')).tap();
+            await modal.waitFor();
+            await modal.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+            assert(await body.evaluate(el => el.scrollWidth === el.clientWidth));
+        }
+        await load('shared');
+        const caption = 'Source URL & Menu Item';
+        const combined = about(caption);
+        assert.equal(await modal.locator('[data-document-kind=url]:visible').count(),2);
+        assert(await about('Source PDF').isVisible());
+        assert(await about('Generated Recipe PDF').isHidden());
+        await combined.tap();
+        assert.match(await popover.textContent(), /recipe source and the link for this dish/);
+        if (screens) await phone.screenshot({path:screens + '/mobile-tooltip.png',animations:'disabled'});
+        await combined.tap();
+        assert.equal(await popover.count(),0);
+        await combined.tap();
+        await modal.locator('header').tap();
+        assert.equal(await popover.count(),0);
+        const href = await modal.getByRole('link',{name:'Open ' + caption}).getAttribute('href');
+        assert.match(href,/item=a+#soup$/);
+        await button('Copy ' + caption,modal).tap();
+        assert.equal(await phone.evaluate(() => navigator.clipboard.readText()),href);
+        await phone.setViewportSize({width:320,height:540});
+        await about('Source PDF').tap();
+        const box = await popover.boundingBox();
+        assert(box.x >= 0 && box.x + box.width <= 320 && box.y >= 0 && box.y + box.height <= 540);
+        assert(await body.evaluate(el => el.scrollWidth === el.clientWidth));
+        await body.evaluate(el => {el.scrollTop=0;});
+        await popover.waitFor({state:'hidden'});
+        await button('Edit Sources',modal).tap();
+        await button('Edit Source URL',modal).waitFor();
+        assert.equal(await modal.locator('[data-document-kind=url]:visible').count(),3);
+        for (const name of ['Source URL','Menu Item URL']) {
+            assert(await about(name).isVisible());
+            assert.equal(await modal.getByRole('link',{name:'Open ' + name,exact:true}).getAttribute('href'),href);
+        }
+        await button('Done',modal).tap();
+        await modal.waitFor({state:'hidden'});
+        await load('same');
+        assert.equal(await modal.locator('[data-document-kind=url]:visible').count(),1);
+        assert.equal(await modal.locator('[data-document-logical-kind]:visible').count(),0);
+        await about('Source URL, Menu & Menu Item').tap();
+        assert.match(await popover.textContent(),/recipe source, the restaurant menu link, and the link for this dish/);
+        await button('Done',modal).tap();
+        await modal.waitFor({state:'hidden'});
+        await load('separate');
+        // These destinations have the same shortened display text but differ in their fragments.
+        assert(await about('Source URL').isVisible());
+        assert(await about('Menu Item URL').isVisible());
+        assert(await about('Source PDF').isHidden());
+        assert(await about('Generated Recipe PDF').isVisible());
+        await phone.close();
+    }
     try {
         await page.goto(base + '/start/menu#recipe-editor');
         await page.evaluate(() => window.aiPantryTheme.setPreference('dark'));
@@ -123,6 +243,7 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         await shot('before');
         await open();
         await shot('open');
+        await checkHelp();
         assert.deepEqual(await layout(),before);
         assert.equal(await drawer.locator('[data-restaurant-field=name]').textContent(),'Pisco Mar');
         assert.match(await drawer.locator('[data-restaurant-detail-row=phone]').getAttribute('href'),/^tel:317/);
@@ -137,10 +258,12 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         }
         await page.keyboard.press('Escape');
         await drawer.waitFor({state:'hidden'});
+        assert.equal(await panel.locator('.source-help').count(),0);
         await shot('after');
         assert.deepEqual(await layout(),before);
         assert(await button('Source Details',preview).evaluate(el => el === document.activeElement));
         assert.equal(await snapshot(),draft);
+        await checkSharedLinks();
         await checkOverlay(1366,640,{testScroll:true});
         await checkOverlay(1440,2000,{fits:true});
         await page.evaluate(() => window.aiPantryTheme.setPreference('light'));
@@ -283,6 +406,7 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         await ready();
         await open('Add Source');
         await drawer.getByText('No source has been added to this recipe yet.').waitFor();
+        assert.equal(await drawer.locator('.source-help:visible').count(),0);
         await button('Add Source URL').waitFor();
         await shot('empty');
         assert.equal(await drawer.locator('[data-document-open]:visible').count(),0);

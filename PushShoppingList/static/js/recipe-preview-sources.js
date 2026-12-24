@@ -27,6 +27,149 @@ globalThis.recipePreviewSources = (() => {
     const canEdit = state => !!state.page.querySelector('[data-preview-action="edit"]');
     let session;
 
+    // Source links can be edited, and a reference PDF can be replaced after import.
+    const explanations = {
+        recipeEditDocumentSourceUrl: {
+            short: 'Source URL', purpose: 'the recipe source',
+            text: 'The webpage saved as the source for this recipe. It can come from an import or be added by hand.',
+        },
+        recipeEditSourceMenuUrl: {
+            short: 'Menu', purpose: 'the restaurant menu link',
+            text: 'The menu or restaurant website associated with this recipe.',
+        },
+        recipeEditMenuItemUrl: {
+            short: 'Menu Item', purpose: 'the link for this dish',
+            text: 'The link saved for this dish. It may open the full menu.',
+        },
+        source: {text: 'A reference document for the recipe. It may be a saved webpage, a restaurant menu, or a PDF you uploaded.'},
+        generated: {text: 'AI Pantry creates this printable PDF from your saved recipe and print settings. Update the PDF to include recent changes.'},
+    };
+    let activeHelp, hideTimer;
+
+    function hideHelp() {
+        clearTimeout(hideTimer);
+        if (!activeHelp) return;
+        const {button, tip} = activeHelp;
+        activeHelp = null;
+        button.setAttribute('aria-expanded', 'false');
+        tip.hidePopover?.();
+        tip.hidden = true;
+    }
+
+    function positionHelp() {
+        if (!activeHelp) return;
+        const {button, tip} = activeHelp;
+        const bounds = body.getBoundingClientRect();
+        const anchor = button.getBoundingClientRect();
+        if (anchor.bottom <= bounds.top || anchor.top >= bounds.bottom) return hideHelp();
+        positionRecipeEditMetadataTooltip(button, tip);
+        tip.style.left = Math.max(bounds.left + 12, parseFloat(tip.style.left)) + 'px';
+        // Use nearby empty space at the end of the list, or keep the URL and actions below the title readable.
+        const afterList = list.getBoundingClientRect().bottom + 6;
+        const above = anchor.top - tip.offsetHeight - 8;
+        if (afterList - anchor.bottom < 64 && afterList + tip.offsetHeight <= bounds.bottom) {
+            tip.style.top = Math.round(afterList) + 'px';
+        } else if (above >= bounds.top + 8) {
+            tip.style.top = Math.round(above) + 'px';
+        }
+    }
+
+    function makeHelp(row) {
+        const key = row.dataset.documentInputId || row.dataset.documentLogicalKind;
+        const title = row.querySelector('.recipe-edit-document-identity strong').firstChild;
+        const button = document.createElement('button');
+        const tip = document.createElement('div');
+        tip.id = 'recipe-source-help-' + key;
+        tip.className = 'source-tooltip';
+        tip.setAttribute('role', 'tooltip');
+        tip.setAttribute('popover', 'manual');
+        tip.hidden = true;
+        drawer.append(tip);
+        button.type = 'button';
+        button.className = 'source-help';
+        button.innerHTML = recipeEditSvgIcon('info');
+        button.setAttribute('aria-describedby', tip.id);
+        button.setAttribute('aria-controls', tip.id);
+        button.setAttribute('aria-expanded', 'false');
+
+        function show(pinned = false) {
+            clearTimeout(hideTimer);
+            if (activeHelp?.button !== button) {
+                hideHelp();
+                activeHelp = {button, tip, pinned};
+                button.setAttribute('aria-expanded', 'true');
+                tip.hidden = false;
+                tip.showPopover?.();
+            }
+            if (pinned) activeHelp.pinned = true;
+            positionHelp();
+        }
+        function leave() {
+            if (activeHelp?.button === button && !activeHelp.pinned && document.activeElement !== button) {
+                clearTimeout(hideTimer);
+                hideTimer = setTimeout(hideHelp, 160);
+            }
+        }
+        button.onpointerenter = event => {
+            if (event.pointerType !== 'touch' && !activeHelp?.pinned) show();
+        };
+        button.onpointerleave = tip.onpointerleave = leave;
+        tip.onpointerenter = () => clearTimeout(hideTimer);
+        button.onfocus = () => show();
+        button.onblur = event => {
+            if (activeHelp?.button === button && (event.relatedTarget || !tip.matches(':hover'))) hideHelp();
+        };
+        button.onclick = () => activeHelp?.button === button && activeHelp.pinned ? hideHelp() : show(true);
+        return {row, title, button, tip, label: title.nodeValue, info: explanations[key]};
+    }
+
+    const fields = rows.filter(row => explanations[row.dataset.documentInputId || row.dataset.documentLogicalKind]).map(makeHelp);
+    function describe(field, caption = field.label, text = field.info.text) {
+        const {row, title, button, tip} = field;
+        button.setAttribute('aria-label', 'About ' + caption);
+        tip.textContent = text;
+        if (title.nodeValue === caption) return;
+        // Change only the text node. The editor owns the pencil and its handlers.
+        title.nodeValue = caption;
+        const copy = row.querySelector('.source-copy');
+        row.querySelector('[data-document-open]').setAttribute('aria-label', 'Open ' + caption);
+        copy.title = 'Copy ' + caption;
+        copy.setAttribute('aria-label', copy.title);
+    }
+
+    function combineLinks() {
+        const groups = new Map();
+        for (const field of fields) {
+            const {row} = field;
+            if (row.hidden || row.dataset.documentKind !== 'url') continue;
+            // Compare the full validated links including query and fragment, never their display text.
+            const url = row.dataset.documentValue;
+            if (!url || row.querySelector('.source-pending')) continue;
+            if (!groups.has(url)) groups.set(url, []);
+            groups.get(url).push(field);
+        }
+        for (const group of groups.values()) {
+            if (group.length < 2) continue;
+            for (const duplicate of group.slice(1)) duplicate.row.hidden = true;
+            const names = group.map(field => field.info.short);
+            const last = names.pop();
+            const roles = new Intl.ListFormat('en').format(group.map(field => field.info.purpose));
+            describe(group[0], names.join(', ') + ' & ' + last, 'This page is saved as ' + roles + '.');
+        }
+    }
+
+    drawer.addEventListener('pointerdown', event => {
+        if (activeHelp && !activeHelp.button.contains(event.target) && !activeHelp.tip.contains(event.target)) hideHelp();
+    }, true);
+    drawer.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !activeHelp) return;
+        event.preventDefault();
+        event.stopPropagation();
+        hideHelp();
+    }, true);
+    body.addEventListener('scroll', positionHelp);
+    window.addEventListener('resize', positionHelp);
+
     function decorate(state) {
         const card = state.page.querySelector('.recipe-preview-summary-text');
         const name = restaurantName();
@@ -60,6 +203,7 @@ globalThis.recipePreviewSources = (() => {
 
     function sync() {
         if (!session) return;
+        for (const field of fields) describe(field);
         const editing = !!session.state.quick;
         body.classList.toggle('source-view-only', !editing);
         edit.hidden = editing || !canEdit(session.state);
@@ -97,6 +241,7 @@ globalThis.recipePreviewSources = (() => {
                 (isLink ? links : documents).hidden = false;
             }
         }
+        if (!editing) combineLinks();
         additions.hidden = !actions.childElementCount;
         empty.hidden = !restaurant.hidden || !links.hidden || !documents.hidden;
         advanced.hidden = !editing || documents.hidden || !document.body.dataset.userId
@@ -130,6 +275,7 @@ globalThis.recipePreviewSources = (() => {
             return () => marker.replaceWith(node);
         });
         session = {state, homes, expanded: restaurant.open, snapshot: recipeEditorCurrentSaveSnapshot()};
+        for (const {title, button} of fields) title.after(button);
         body.prepend(message, restaurant);
         additions.before(list, advanced);
         advanced.open = false;
@@ -146,9 +292,14 @@ globalThis.recipePreviewSources = (() => {
     async function close() {
         if (!session || session.closing || !editor.beforeSave()) return;
         session.closing = true;
+        hideHelp();
         drawer.classList.add('is-closing');
         await Promise.allSettled(drawer.getAnimations().map(animation => animation.finished));
         const {state, homes, expanded, snapshot} = session;
+        for (const field of fields) {
+            describe(field);
+            field.button.remove();
+        }
         session = null;
         drawer.close();
         drawer.classList.remove('is-closing');
@@ -168,7 +319,8 @@ globalThis.recipePreviewSources = (() => {
 
     function dismiss() {
         if (!session) return false;
-        if (drawer.querySelector('[data-restaurant-edit-modal]:not([hidden])')) closeRecipeRestaurantSourceModal();
+        if (activeHelp) hideHelp();
+        else if (drawer.querySelector('[data-restaurant-edit-modal]:not([hidden])')) closeRecipeRestaurantSourceModal();
         else close();
         return true;
     }

@@ -56,6 +56,24 @@ def test_preview_sources(monkeypatch, tmp_path):
     manual = "manual://recipe/testing-empty-source"
     seed_recipe(manual, recipe_title="Manual Recipe", ingredients=[{"ingredient": "salt"}],
                 instructions=[{"instruction": "Season to taste."}], source_pdf_path=str(tmp_path / "missing.pdf"))
+    shared = "https://example.test/pisco/soup"
+    dish = url + "?section=appetizers&item=" + "a" * 90 + "#soup"
+    seed_recipe(shared, recipe_id="shared", recipe_title="Soup", ingredients=[{"ingredient": "salt"}],
+                instructions=[{"instruction": "Season to taste."}], restaurant_id="pisco", menu_id="menu",
+                restaurant_name="Pisco Mar", document_source_url=dish, menu_item_url=dish,
+                source_upload_id=upload_id, source_pdf_path=str(archive),
+                source_pdf_name="Pisco-Mar-Restaurant-Menu-Allisonville-Road-Indianapolis-Appetizers-and-Main-Courses.pdf")
+    same = "https://example.test/pisco/salad"
+    menu = store["menus"][0]["source_url"]
+    seed_recipe(same, recipe_id="same", recipe_title="Salad", ingredients=[{"ingredient": "lettuce"}],
+                instructions=[{"instruction": "Serve."}], restaurant_id="pisco", menu_id="menu",
+                restaurant_name="Pisco Mar", document_source_url=menu, menu_item_url=menu)
+    separate = "https://example.test/recipe"
+    recipe_pdf = recipe_extract_service.generated_recipe_pdf_path(separate)
+    recipe_pdf.write_bytes(one_page_text_pdf("Soup Ingredients salt Instructions Season to taste."))
+    seed_recipe(separate, recipe_id="separate", recipe_title="Soup", ingredients=[{"ingredient": "salt"}],
+                instructions=[{"instruction": "Season to taste."}], document_source_url=dish,
+                menu_item_url=dish.replace("#soup", "#salad"), generated_pdf_path=str(recipe_pdf))
     app = create_app({"TESTING": True})
     if cover:
         app.add_url_rule("/static/test-cover.png", "cover", lambda: send_file(cover))
@@ -64,7 +82,8 @@ def test_preview_sources(monkeypatch, tmp_path):
     def start(kind):
         session["user_id"] = RECIPE_SAVE_TEST_USER_ID
         return redirect("/recipe/edit?" + urlencode({
-            "viewer_user_id": RECIPE_SAVE_TEST_USER_ID, "url": manual if kind == "manual" else url,
+            "viewer_user_id": RECIPE_SAVE_TEST_USER_ID,
+            "url": {"manual": manual, "menu": url, "shared": shared, "separate": separate, "same": same}[kind],
         }))
 
     script = Path(__file__).with_name("browser") / "recipe_preview_sources.cjs"
