@@ -127,13 +127,13 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             console.log(JSON.stringify({errors,warnings,base}));
             return;
         }
-        if (scenario === 'matrix') {
+        if (scenario === 'matrix' || scenario === 'composition-retry') {
             page.setDefaultTimeout(16000);
             const warnings = [], requests = [];
             page.on('console', msg => {
                 if (['error','warning'].includes(msg.type())) warnings.push(msg.text());
             });
-            page.on('request',req => {
+            page.on('request', req => {
                 if (req.url().endsWith('/api/food_rules/assessments') && req.method() === 'POST')
                     requests.push(req.postDataJSON().action);
             });
@@ -147,6 +147,42 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                 await page.locator('#recipeEditAiToolsButton').click();
                 await page.locator('#recipeEditAiToolsMenu').getByRole('menuitem',{name,exact:true}).click();
             };
+            if (scenario === 'composition-retry') {
+                assert.match(await page.title(), /Papas a la Huancaína/);
+                await button(page.locator('.recipe-preview-heading'), 'Quick Edit').click();
+                const group = page.locator('.recipe-preview-choice-group');
+                const warning = group.locator('.food-review-icon');
+                await warning.waitFor({state:'attached'});
+                if (!await group.locator('details[open]').count()) await group.locator('summary').first().click();
+                await warning.click();
+                const checks = panel.locator('.food-review-checks');
+                await checks.getByText(/Check missing composition/).waitFor();
+                assert.equal(await checks.locator(':scope > div').count(), 1);
+                assert.doesNotMatch(await checks.innerText(), /Too many custom terms|citric acid/i);
+                await shot('composition-retry');
+                await page.setViewportSize({width:390,height:844});
+                assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+                await shot('composition-mobile');
+                await page.setViewportSize({width:1440,height:900});
+                await button(panel,'Cancel').click();
+                await tool('Food Rules AI Settings');
+                assert.deepEqual(requests, []);
+                const notice = /49 custom terms use 2 AI requests/;
+                let prompt;
+                page.once('dialog', dialog => { prompt = dialog.message(); return dialog.accept(); });
+                await button(bar,'Check missing composition').click();
+                await bar.getByText(/potatoes · AI assessed/i).waitFor();
+                assert.match(prompt, notice);
+                assert.equal(requests.filter(a => a === 'bulk').length, 1);
+                assert.equal(await warning.count(), 0);
+                await shot('composition-complete');
+                await page.goto(base + '/sections/rules?edit_person=me&viewer_user_id=user-a');
+                const settings = page.locator('[data-ingredient-ai-settings]');
+                await settings.getByText('AI ingredient assessment · On').click();
+                await settings.getByText(notice).waitFor();
+                console.log(JSON.stringify({errors,warnings,base}));
+                return;
+            }
             await tool('Recheck Food Rules');
             await bar.waitFor();
             await tool('Food Rules Analysis Report');

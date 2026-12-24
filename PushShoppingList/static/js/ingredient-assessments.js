@@ -167,11 +167,16 @@ window.ingredientAssessments = (() => {
             'AI Pantry sends ingredient and product names, processing terms and approved culinary context to OpenAI. ' +
             'Automatic rule analysis also sends standard food terms and rule categories. ' +
             (initial ? 'Enabling checks here also checks missing ingredient composition for this recipe now. ' : '') +
-            (custom ? 'It also sends custom food matching terms. ' : 'Profile names, rule labels and notes stay local. ') +
+            (custom ? 'It also sends custom food matching terms. Large lists may require multiple requests. ' :
+                'Profile names, rule labels and notes stay local. ') +
             'Use food names only. Results are stored for reuse and may need verification. ' +
             (limit === null ? 'Automatic checks have no daily plan limit and may incur API costs. ' :
                 'Uses your AI allowance for up to ' + limit + ' new automatic checks per day. ') +
             'You can turn this off here.');
+    }
+    function compositionNotice(report) {
+        return report.term_batches > 1 ? 'Composition checks for ' + report.custom_term_count + ' custom terms use ' +
+            report.term_batches + ' AI requests per ingredient batch.' : '';
     }
     function mount(container, report, {signal, reload, expanded=false}={}) {
         if (!container || !report) return;
@@ -183,8 +188,10 @@ window.ingredientAssessments = (() => {
         panel.className = 'ingredient-ai-review';
         panel.open = expanded;
         const complete = rows.filter(row => row.state === 'complete').length;
-        const summary = element('summary', report.enabled ? 'AI composition checks · ' + complete + ' of ' + rows.length
-            : 'AI ingredient assessment · Off');
+        const summary = element('summary', report.enabled && rows.length
+            ? 'AI composition checks · ' + complete + ' of ' + rows.length
+            : 'AI ingredient assessment · ' + (report.enabled ? 'On' : 'Off'));
+        const batchNotice = compositionNotice(report);
         const message = element('div');
         message.setAttribute('aria-live','polite');
         const content = element('div');
@@ -219,7 +226,9 @@ window.ingredientAssessments = (() => {
                 'OpenAI receives ingredient and product names, processing and culinary context, rule categories and ' +
                 (report.custom ? 'approved custom and standard food terms.' : 'standard food terms only.') +
                 ' Profile names and notes stay local. New calls use your AI allowance.' :
-                'Check ' + requested.length + ' ingredients with AI? This uses your AI allowance.';
+                ['Check ' + requested.length + (requested.length === 1 ? ' ingredient' : ' ingredients') +
+                    ' with AI? This uses your AI allowance.', batchNotice]
+                    .filter(Boolean).join('\n\n');
             if (manual && !window.confirm(prompt)) return;
             const data = await request({action, names:requested, context:report.context, confirm_usage:manual});
             if (!data.jobs.length) {
@@ -267,6 +276,7 @@ window.ingredientAssessments = (() => {
         const checkNow = element('input');
         checkNow.type = 'checkbox';
         content.append(about,label);
+        if (batchNotice) content.append(element('small',batchNotice));
         if (!report.enabled && report.active && names.length) {
             const start = element('label');
             start.append(checkNow,' Check missing ingredient composition now using my AI allowance');
@@ -361,8 +371,9 @@ window.ingredientAssessments = (() => {
         if (!assessment.enabled || !assessment.active) return;
         const names = assessment.ingredients.filter(r => ['failed','missing','stale'].includes(r.state)).map(r => r.name);
         const ids = assessment.ingredients.filter(r => r.job).map(r => r.job);
-        if (names.length && window.confirm('Check ' + names.length + ' incomplete ingredients with AI? ' +
-            'This uses your AI allowance. Cancel to apply local checks only.')) {
+        if (names.length && window.confirm(['Check ' + names.length + ' incomplete ingredients with AI? ' +
+            'This uses your AI allowance. Cancel to apply local checks only.', compositionNotice(assessment)]
+            .filter(Boolean).join('\n\n'))) {
             for (let i=0; i<names.length; i+=600) {
                 const data = await request({action:'bulk',names:names.slice(i,i+600),confirm_usage:true});
                 ids.push(...data.jobs);

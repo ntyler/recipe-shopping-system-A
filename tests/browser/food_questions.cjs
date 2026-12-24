@@ -70,7 +70,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         await fit();
         if (fromTop) await dialog.locator('.fq-view').evaluate(view => {view.scrollTop=0;});
         if (process.env.RECIPE_SCREENSHOTS)
-            await dialog.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/fq-'+name+'.png',animations:'disabled'});
+            await dialog.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/fq-'+name+'.png',animations:'disabled',scale:'css'});
     };
     const read = button(dialog,'Read aloud in English'), stop = button(dialog,'Stop reading in English');
     const spanish = button(dialog,'Read aloud in Spanish');
@@ -80,15 +80,46 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         await dialog.locator('.fq-primary p[lang^="'+code+'-"]').waitFor();
         assert.equal(await language.inputValue(),code);
     };
-    const autoShare = dialog.getByRole('checkbox',{name:'Auto-share',exact:true});
+    const more = button(dialog,'More options');
+    const menu = dialog.getByRole('dialog',{name:'More options',exact:true});
+    const closeOptions = button(menu,'Close options');
+    const autoShare = dialog.locator('.fq-menu input[type=checkbox]');
+    const openSettings = async () => {
+        await more.click();
+        await menu.getByText('Voice settings',{exact:true}).click();
+        await menu.getByRole('checkbox',{name:'Auto-share',exact:true}).waitFor();
+    };
+    async function setSharing(enabled) {
+        await openSettings();
+        assert.equal(await autoShare.isChecked(),!enabled);
+        await autoShare.press('Space');
+        assert.equal(await autoShare.isChecked(),enabled);
+        await closeOptions.click();
+        await menu.waitFor({state:'hidden'});
+    }
+    async function copyQuestion(name) {
+        await more.click();
+        await button(menu,name).click();
+        await menu.waitFor({state:'hidden'});
+        await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label') === 'More options');
+    }
     const consent = dialog.getByRole('group',{name:'Use an online Spanish voice?'});
     const approve = button(consent,'Share and read once');
     const silent = async () => assert(await page.evaluate(() => !speechSynthesis.current));
-    async function checkSharePosition(action) {
-        assert(await autoShare.isVisible() && await autoShare.isEnabled());
-        const shareBounds = await autoShare.boundingBox(), readBounds = await action.boundingBox();
-        assert(shareBounds.x >= readBounds.x+readBounds.width &&
-            Math.abs(shareBounds.y+shareBounds.height/2 - readBounds.y-readBounds.height/2) < 2);
+    async function checkReaderLayout(action) {
+        assert(await autoShare.isHidden() && await menu.isHidden());
+        const bounds = await action.boundingBox(), trigger = await more.boundingBox();
+        const text = await dialog.locator('.fq-primary p').boundingBox();
+        assert(bounds.height >= 44 && trigger.width >= 44 && trigger.height >= 44);
+        assert(Math.abs(bounds.width-text.width) < 1 && Math.abs(bounds.x-text.x) < 1);
+        assert(trigger.y+trigger.height <= text.y+1 && bounds.y >= text.y+text.height);
+    }
+    async function checkMenu() {
+        assert(await menu.evaluate(el=>{
+            const rect = el.getBoundingClientRect();
+            return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+                el.scrollWidth <= el.clientWidth+1;
+        }));
     }
     const onlineNotice = dialog.getByText(/Read aloud sends this question, including any private terms/);
     async function checkSpeech(lang='en-US',local=false) {
@@ -107,17 +138,33 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         };
         page.on('request',track);
         assert(await read.isDisabled());
-        assert(await autoShare.isVisible() && await autoShare.isDisabled());
-        await dialog.getByText(/No English voice is available/).waitFor();
+        assert(await autoShare.isHidden() && !await autoShare.isChecked());
+        await dialog.locator('.fq-reader').getByText(/No English voice is available/).waitFor();
         await page.evaluate(() => speechSynthesis.load());
         assert.equal(await page.evaluate(() => speechSynthesis.spoken.length),0);
+        await checkReaderLayout(read);
+        assert(await onlineNotice.isHidden());
+        await capture('card-desktop');
+        await page.setViewportSize({width:390,height:844});
+        await capture('card-mobile-top');
+        await dialog.locator('.fq-primary').evaluate(el=>el.scrollIntoView({block:'center'}));
+        await capture('card-mobile',false);
+        await page.setViewportSize({width:1440,height:1024});
+        await dialog.locator('.fq-view').evaluate(view => {view.scrollTop=0;});
+        await more.press('Enter');
+        await menu.waitFor();
+        assert(await button(menu,'Copy question').isVisible());
+        assert(await button(menu,'Copy all').isHidden());
+        await page.keyboard.press('Escape');
+        await menu.waitFor({state:'hidden'});
+        assert(await more.evaluate(el=>el===document.activeElement));
+        await setSharing(true);
         assert(await autoShare.isChecked() && await onlineNotice.isVisible());
         assert.equal(await read.getAttribute('aria-describedby'),await onlineNotice.getAttribute('id'));
         await page.mouse.move(0,0);
         await capture('collapsed');
-        await checkSharePosition(read);
+        await checkReaderLayout(read);
         const bounds = await read.boundingBox();
-        assert.equal(bounds.height,(await button(dialog,'Copy question').boundingBox()).height);
         await read.hover();
         await dialog.getByRole('tooltip').filter({hasText:'Share this question online and read it aloud.'}).waitFor();
         const tip = await dialog.getByRole('tooltip').boundingBox(), modal = await dialog.boundingBox();
@@ -148,10 +195,12 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         await page.evaluate(() => speechSynthesis.finish('onerror'));
         await dialog.getByText(/Unable to read this question/).waitFor();
         await page.evaluate(() => { speechSynthesis.fail = true; });
-        await read.click();
+        await button(dialog,'Retry').click();
         assert(await read.isEnabled());
         await page.evaluate(() => { speechSynthesis.fail = false; });
-        await read.click();
+        await button(dialog,'Retry').click();
+        await checkSpeech();
+        assert(await button(dialog,'Retry').isHidden());
         await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
         await silent();
         await read.evaluate(el => { el.click(); el.click(); el.click(); });
@@ -176,7 +225,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await aliases.locator('.fq-trigger').click();
             await dialog.locator('.fq-sub').getByText(/tomato/i).waitFor();
             assert(await read.isDisabled());
-            await dialog.getByText('Read aloud is unavailable on this device.').waitFor();
+            await dialog.locator('.fq-reader').getByText('Read aloud is unavailable on this device.').waitFor();
             await fit();
             await button(dialog,'Close').click();
             assert(await aliases.isVisible());
@@ -192,7 +241,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         const snapshot = () => page.evaluate(()=>recipeEditorCurrentSaveSnapshot());
         const original = await snapshot();
         if (phone) {
-            await page.evaluate(() => {
+            const loadPhoneVoices = () => page.evaluate(() => {
                 const synth = speechSynthesis;
                 synth.paused = true;
                 synth.voices = [
@@ -201,7 +250,27 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
                     {lang:'es-ES',name:'Spanish',voiceURI:'es'}
                 ].map(v => ({...v,default:true,localService:true}));
             });
+            await loadPhoneVoices();
             await row.locator('.fq-trigger').tap();
+            await read.waitFor();
+            for (const [width,height] of [[320,568],[375,667],[430,932],[844,390],[390,844]]) {
+                await page.setViewportSize({width,height});
+                await fit();
+                await checkReaderLayout(read);
+                await more.tap();
+                await menu.waitFor();
+                await checkMenu();
+                if (width === 390) await capture('mobile-options',false);
+                await menu.getByText('Playback troubleshooting',{exact:true}).tap();
+                await menu.getByText(/Check media volume/).waitFor();
+                await menu.getByText('Voice settings',{exact:true}).tap();
+                await menu.getByText(/Read aloud uses a voice on your device/).waitFor();
+                await checkMenu();
+                await page.touchscreen.tap(4,4);
+                await menu.waitFor({state:'hidden'});
+                assert(await dialog.isVisible() && await more.evaluate(el=>el===document.activeElement));
+            }
+            await silent();
             await read.tap();
             await stop.waitFor();
             await checkSpeech('en-US',true);
@@ -217,11 +286,16 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await dialog.getByText(/Speech didn’t start/).waitFor({timeout:12000});
             await silent();
             assert(await read.isEnabled());
-            const picker = dialog.getByLabel('Voice on this device');
-            assert.equal(await picker.locator('option').count(),2);
-            await picker.scrollIntoViewIfNeeded();
             await capture('phone-retry',false);
+            await button(dialog,'Voice settings').tap();
+            const picker = menu.getByLabel('Voice on this device');
+            await picker.waitFor();
+            assert.equal(await picker.locator('option').count(),2);
+            await capture('phone-settings',false);
             await picker.selectOption({index:0});
+            await closeOptions.tap();
+            assert(await read.evaluate(el => el === document.activeElement));
+            await silent();
             await read.tap();
             await page.evaluate(()=>{
                 speechSynthesis.spoken[1].onstart();
@@ -244,6 +318,31 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await dialog.waitFor({state:'detached'});
             await silent();
             assert.equal(await snapshot(),original);
+            // The chosen voice survives a fresh page. Speech must still wait for a tap.
+            await page.reload();
+            await loadPhoneVoices();
+            await row.locator('.fq-trigger').tap();
+            await read.waitFor();
+            await silent();
+            await read.tap();
+            assert.equal(await page.evaluate(()=>speechSynthesis.current.voice.name),'Novelty');
+            await page.evaluate(()=>speechSynthesis.current.onerror({error:'audio-hardware'}));
+            await dialog.getByText(/Audio output is unavailable/).waitFor();
+            await button(dialog,'Retry').tap();
+            await checkSpeech('en-US',true);
+            await stop.tap();
+            await setSharing(true);
+            await page.reload();
+            await row.locator('.fq-trigger').tap();
+            await onlineNotice.waitFor();
+            assert(await autoShare.isChecked());
+            await silent();
+            await setSharing(false);
+            await page.reload();
+            await row.locator('.fq-trigger').tap();
+            await read.waitFor();
+            assert(!await autoShare.isChecked() && await onlineNotice.isHidden());
+            await silent();
             console.log(JSON.stringify({errors,base}));
             return;
         }
@@ -289,9 +388,10 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await reset.waitFor();
             await capture('translated');
             const text = await primary.innerText();
-            await button(dialog,'Copy question').click();
+            await copyQuestion('Copy question');
             await dialog.getByText('Copied to clipboard.').waitFor();
             assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),text);
+            await setSharing(true);
             await spanish.click();
             await checkSpeech('es-ES');
             await page.evaluate(() => speechSynthesis.load(['en-US','fr-CA'],['fr-FR','es-ES','ar-SA','ja-JP']));
@@ -410,32 +510,31 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             assert.equal(await selected.innerText(),'0 of 5 selected');
             assert.equal(await dialog.locator('.fq-confirmed_conflict:visible').count(),4);
             await page.setViewportSize({width:320,height:844});
-            assert(await autoShare.isChecked());
-            await autoShare.tap();
+            assert(!await autoShare.isChecked());
             await silent();
             await read.tap();
             await checkSpeech('en-US',true);
             await fit();
             await stop.tap();
             await silent();
-            await checkSharePosition(read);
+            await checkReaderLayout(read);
             assert(!await autoShare.isChecked());
             await page.evaluate(() => speechSynthesis.load([]));
             assert(!await autoShare.isChecked());
-            await autoShare.tap();
+            await setSharing(true);
             await silent();
             await read.tap();
             await checkSpeech('en-US',false);
             await fit();
             await stop.tap();
-            await autoShare.tap();
+            await setSharing(false);
             assert(!await autoShare.isChecked());
             await silent();
             await button(dialog,'Close').click();
             await dialog.waitFor({state:'detached'});
             await button(conflict,'Ask about this ingredient').click();
-            await autoShare.waitFor();
-            assert(await autoShare.isChecked());
+            await more.waitFor();
+            assert(!await autoShare.isChecked());
             await button(dialog,'Close').click();
             assert(await bar.evaluate(el => el.scrollWidth <= el.clientWidth+1));
             assert.equal(await snapshot(),original);
@@ -482,10 +581,24 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await button(dialog,'Select all').click();
             assert.equal(await selected.innerText(),'16 of 16 selected');
             assert.doesNotMatch(await primary.innerText(),/MSG/);
-            await button(dialog,'Copy question').click();
+            await page.setViewportSize({width:320,height:568});
+            await fit();
+            assert((await dialog.locator('.fq-additional').innerText()).length > 100);
+            assert.equal(await primary.evaluate(el=>getComputedStyle(el).userSelect),'text');
+            await read.scrollIntoViewIfNeeded();
+            const readerBounds = await read.boundingBox();
+            assert(readerBounds.y+readerBounds.height <= (await dialog.locator('footer').boundingBox()).y+1);
+            await capture('long-mobile',false);
+            await more.click();
+            await checkMenu();
+            assert(await button(menu,'Copy all').isVisible());
+            await capture('copy-options',false);
+            await closeOptions.click();
+            await page.setViewportSize({width:1440,height:1024});
+            await copyQuestion('Copy question');
             await dialog.getByText('Copied to clipboard.').waitFor();
             assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),await primary.innerText());
-            await button(dialog,'Copy all').click();
+            await copyQuestion('Copy all');
             await dialog.getByText('Copied to clipboard.').waitFor();
             assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/titanium dioxide/);
             await read.click();
@@ -517,8 +630,8 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await dialog.getByText('¿Pueden comprobar si contiene citric acid?').waitFor();
             await page.evaluate(() => speechSynthesis.load(['en-US'],['fr-FR']));
             assert(await spanish.isDisabled());
-            assert(await autoShare.isVisible() && await autoShare.isDisabled());
-            await dialog.getByText(/No Spanish voice is available/).waitFor();
+            assert(await autoShare.isHidden());
+            await dialog.locator('.fq-reader').getByText(/No Spanish voice is available/).waitFor();
             await page.evaluate(() => speechSynthesis.load(['en-US']));
             assert(await spanish.isEnabled());
             assert(await autoShare.isChecked() && await onlineNotice.isVisible());
@@ -527,7 +640,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await checkSpeech('es-ES',false);
             assert(await consent.isHidden());
             await button(dialog,'Stop reading in Spanish').click();
-            await autoShare.uncheck();
+            await setSharing(false);
             assert(!await autoShare.isChecked());
             const spokenBefore = await page.evaluate(() => speechSynthesis.spoken.length);
             await spanish.click();
@@ -552,12 +665,12 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await consent.waitFor();
             assert.equal(await page.evaluate(() => speechSynthesis.spoken.length),spokenBefore+1);
             // Opting in while the prompt is visible only changes the next click.
-            await autoShare.press('Space');
+            await setSharing(true);
             assert(await autoShare.isChecked() && await consent.isHidden());
             assert.equal(await page.evaluate(() => speechSynthesis.spoken.length),spokenBefore+1);
             await page.mouse.move(0,0);
             await capture('auto-share');
-            await checkSharePosition(spanish);
+            await checkReaderLayout(spanish);
             await spanish.click();
             await checkSpeech('es-ES',false);
             assert(await consent.isHidden() && await autoShare.isChecked());
@@ -566,7 +679,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await spanish.press('Enter');
             await checkSpeech('es-ES',false);
             await button(dialog,'Stop reading in Spanish').click();
-            await autoShare.uncheck();
+            await setSharing(false);
             await spanish.click();
             await consent.waitFor();
             await silent();
@@ -580,29 +693,31 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await stop.click();
             await chooseLanguage('es');
             assert(!await autoShare.isChecked());
-            await autoShare.check();
+            await setSharing(true);
             await chooseLanguage('en');
-            await checkSharePosition(read);
+            await checkReaderLayout(read);
             assert(await autoShare.isChecked() && await onlineNotice.isVisible());
             await page.mouse.move(0,0);
             await capture('english');
             await silent();
             await read.click();
             await checkSpeech('en-US',false);
-            await checkSharePosition(stop);
+            await checkReaderLayout(stop);
             assert(await autoShare.isChecked() && await dialog.locator('.fq-online-confirm').isHidden());
             await stop.click();
             await silent();
             await chooseLanguage('es');
             await page.evaluate(() => speechSynthesis.load());
-            await checkSharePosition(spanish);
+            await checkReaderLayout(spanish);
             assert(await autoShare.isChecked() && await onlineNotice.isVisible());
             await spanish.click();
             await checkSpeech('es-ES',false);
             await button(dialog,'Stop reading in Spanish').click();
             await page.evaluate(() => speechSynthesis.load(['es-MX'],['en-US']));
             assert(await autoShare.isChecked() && await onlineNotice.isHidden());
-            await dialog.getByText(/Read aloud uses a voice on your device/).waitFor();
+            await openSettings();
+            await menu.getByText(/Read aloud uses a voice on your device/).waitFor();
+            await closeOptions.click();
             // The voice list can change before the browser dispatches voiceschanged.
             await page.evaluate(() => speechSynthesis.voices.push({lang:'es-ES',localService:false}));
             await spanish.click();
@@ -613,7 +728,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await page.evaluate(() => speechSynthesis.load(['es-MX'],['en-US']));
             await spanish.click();
             await checkSpeech('es-MX',true);
-            await autoShare.uncheck();
+            await setSharing(false);
             await dialog.getByLabel('Gluten',{exact:true}).press('Space');
             await silent();
             assert(!await autoShare.isChecked());
@@ -706,6 +821,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             assert(await hide(sauce).isVisible() && await view(cubes).isVisible());
             await page.setViewportSize({width:390,height:844});
             await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
+            await page.evaluate(()=>speechSynthesis.load());
             await button(finding('Bouillon cubes'),'Ask about this ingredient').click();
             await dialog.getByText('3 selected').waitFor();
             assert.match(await primary.innerText(),/bouillon cubes/i);
@@ -713,7 +829,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             const mobileBounds = await read.boundingBox();
             assert(mobileBounds.height >= 44);
             await read.click();
-            await checkSpeech();
+            await checkSpeech('en-US',true);
             await capture('reading-mobile');
             assert.deepEqual(await stop.boundingBox(),mobileBounds);
             await stop.click();
@@ -742,14 +858,14 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         await button(dialog,'Generate with AI').click();
         await dialog.getByText('What do you use to thicken the sauce?').waitFor();
         await dialog.locator('summary').filter({hasText:'Follow-up questions'}).click();
-        await button(dialog,'Copy all').click();
+        await copyQuestion('Copy all');
         await dialog.getByText('Copied to clipboard.').waitFor();
         assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),
             'What do you use to thicken the sauce?\n\nCould you also check for gluten?\n\nCould you share the label for any prepared mix?');
         await fit();
         await shot('desktop');
         await read.click();
-        await checkSpeech();
+        await checkSpeech('en-US',true);
         await chooseLanguage('es');
         await dialog.getByText('¿Qué usan para espesar la salsa?').waitFor();
         await silent();
@@ -763,8 +879,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         await fit();
         await shot('mobile');
         await page.evaluate(() => speechSynthesis.load(['en-US']));
-        assert(await autoShare.isChecked());
-        await autoShare.uncheck();
+        assert(!await autoShare.isChecked());
         await spanish.click();
         await consent.waitFor();
         await silent();
@@ -781,7 +896,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         await checkSpeech('es-ES',false);
         await capture('spanish');
         await button(dialog,'Stop reading in Spanish').click();
-        await autoShare.check();
+        await setSharing(true);
         await silent();
         await capture('auto-share-mobile');
         await spanish.click();

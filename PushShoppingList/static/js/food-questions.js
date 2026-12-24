@@ -283,6 +283,29 @@ window.foodQuestions = (() => {
     const post = data => window.ingredientAssessments.request(data,'/api/food_rules/questions');
     const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 
+    // Keep preferences on this device, scoped to the signed-in viewer. Never store question text.
+    const viewer = document.currentScript?.dataset.viewerUserId;
+    function speechPreferences() {
+        const key = 'food-question-speech:' + viewer + ':';
+        let storage;
+        try { if (viewer) storage = window.localStorage; } catch { /* Private browsing */ }
+        const read = name => storage && safeStorageGet(storage,key + name);
+        const write = (name,value) => { if (storage) safeStorageSet(storage,key + name,value); };
+        const voices = new Map();
+        return {
+            autoShare:read('auto-share') === '1',
+            setAutoShare(enabled) {
+                this.autoShare = enabled;
+                write('auto-share',enabled ? '1' : '0');
+            },
+            voice(code) { return voices.get(code) || read(code); },
+            setVoice(code,value) {
+                voices.set(code,value);
+                write(code,value);
+            }
+        };
+    }
+
     // Select the voice explicitly so the sharing notice matches playback.
     const isOnlineVoice = voice => voice.localService !== true;
     const voiceKey = v => JSON.stringify([v.voiceURI,v.name,v.lang]);
@@ -321,16 +344,85 @@ window.foodQuestions = (() => {
         }
     }
 
+    // A modal in the top layer keeps the options clear of the scrolling card and its footer.
+    function questionOptions(heading,message,extra,copy) {
+        const panel = el('dialog','','fq-menu');
+        panel.id = 'fq-question-options';
+        const title = el('strong','More options');
+        title.id = panel.id + '-title';
+        panel.setAttribute('aria-labelledby',title.id);
+        const top = el('div','','fq-line');
+        const close = action('',() => panel.close(),'fq-icon-button');
+        close.innerHTML = recipeEditSvgIcon('x');
+        close.setAttribute('aria-label','Close options');
+        top.append(title,close);
+        panel.append(top);
+        function copyAction(name,value) {
+            const item = action(name,async () => {
+                panel.close();
+                await copy(value);
+                // The clipboard request briefly disables the fieldset, which can drop focus.
+                if (document.activeElement === document.body) trigger.focus({preventScroll:true});
+            },'fq-copy');
+            item.insertAdjacentHTML('afterbegin',recipeEditSvgIcon('copy'));
+            panel.append(item);
+        }
+        copyAction('Copy question',message.primary);
+        const additional = [extra,...message.followups].filter(Boolean);
+        if (additional.length) copyAction('Copy all',[message.primary,...additional].join('\n\n'));
+        function section(name,icon) {
+            const group = details(name);
+            const summary = group.firstChild;
+            summary.insertAdjacentHTML('afterbegin',recipeEditSvgIcon(icon));
+            summary.insertAdjacentHTML('beforeend',recipeEditSvgIcon('chevron-down'));
+            panel.append(group);
+            return group;
+        }
+        const settings = section('Voice settings','settings');
+        const support = section('Playback troubleshooting','question');
+        const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+            (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+        support.append(el('div',(ios ? 'Try turning off Silent Mode. ' : '') +
+            'Check media volume and Bluetooth output. You can also select the question and use your device’s Read Aloud command.'));
+        const trigger = action('',() => open(trigger),'fq-icon-button');
+        trigger.textContent = '⋯';
+        trigger.setAttribute('aria-label','More options');
+        trigger.setAttribute('aria-haspopup','dialog');
+        trigger.setAttribute('aria-controls',panel.id);
+        heading.append(trigger,panel);
+        function open(opener) {
+            settings.open = opener !== trigger;
+            support.open = false;
+            // Touch browsers don't always focus the tapped button before showModal().
+            opener.focus({preventScroll:true});
+            panel.showModal();
+            panel.scrollTop = 0;
+            if (settings.open) settings.firstChild.focus();
+        }
+        panel.addEventListener('click',event => {
+            if (event.target !== panel) return;
+            const rect = panel.getBoundingClientRect();
+            if (event.clientX < rect.left || event.clientX > rect.right ||
+                event.clientY < rect.top || event.clientY > rect.bottom) panel.close();
+        });
+        return {settings,open,close() { if (panel.open) panel.close(); }};
+    }
+
     let stopCurrentReading;
-    function addQuestionReader(box, controls, text, language, speechOptions) {
+    function addQuestionReader(box, controls, text, language, speechOptions, options) {
         const controller = new AbortController();
         const {signal} = controller;
-        const button = action('', toggle, 'fq-read');
-        const reader = el('div','','fq-reader');
-        reader.append(button);
-        const autoShare = field(reader,'Auto-share',input('checkbox'),speechOptions.autoShare);
+        const button = action('', toggle, 'fq-read fq-primary-btn');
+        const voiceNote = el('div');
+        options.settings.append(voiceNote);
+        const picker = field(options.settings,'Voice on this device',select({}));
+        const autoShare = field(options.settings,'Auto-share',input('checkbox'),speechOptions.autoShare);
+        const shareHelp = el('div','When enabled, Read aloud prefers online voices and sends the question, including private terms, to your browser’s speech provider without asking again. This choice applies to all languages on this device.');
+        shareHelp.id = 'fq-auto-share-help';
+        autoShare.setAttribute('aria-describedby',shareHelp.id);
         autoShare.autocomplete = 'off';
-        const shareNote = el('span','','fq-speech-note');
+        options.settings.append(shareHelp);
+        const shareNote = el('span','Read aloud sends this question, including any private terms, to your browser’s speech provider.','fq-speech-note');
         shareNote.id = 'fq-share-note-' + language.tag;
         const tip = el('span','','recipe-edit-metadata-tooltip');
         tip.id = 'fq-read-help-' + language.tag;
@@ -362,41 +454,36 @@ window.foodQuestions = (() => {
         const choices = el('div','','fq-actions');
         choices.append(cancel,approve);
         consent.append(heading,explanation,quote,choices);
-        controls.append(reader,tip,shareNote,note,consent);
+        const recovery = el('div','','fq-actions fq-recovery');
+        const retry = action('Retry',() => {
+            button.focus({preventScroll:true});
+            help.hide();
+            toggle();
+        });
+        // Changing voice clears the error and removes its actions. Return focus to Read aloud.
+        const changeVoice = action('Voice settings',() => options.open(button));
+        recovery.append(retry,changeVoice);
+        controls.append(shareNote,button,tip,note,recovery,consent);
         const help = bindRecipePreviewActionHelp(button,tip,signal,() => !button.matches(':disabled'));
         const synth = window.speechSynthesis;
-        const selectedVoice = () => questionVoice(synth,language,autoShare.checked,speechOptions.localVoices.get(language.code));
+        const selectedVoice = () => questionVoice(synth,language,autoShare.checked,speechOptions.voice(language.code));
         const failure = 'Unable to read this question aloud. Please try again.';
         let active, onlineDisclosed, started, timer;
-        const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-            (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-        const sound = details('No sound?');
-        sound.className = 'fq-speech-note fq-sound-help';
-        sound.hidden = !ios && !matchMedia('(pointer: coarse)').matches;
-        sound.append(el('div', (ios ? 'Try turning off Silent Mode. ' : '') +
-            'Check media volume and Bluetooth output. You can also select the question and use your device’s Read Aloud command.'));
-        const picker = field(sound,'Voice on this device',select({}));
         picker.onchange = () => {
-            speechOptions.localVoices.set(language.code,picker.value);
+            speechOptions.setVoice(language.code,picker.value);
             stop();
-            update('Voice changed. Tap Read aloud to try it.',true);
+            update('Voice changed. Tap Read aloud to try it.');
         };
-        controls.append(sound);
 
         function update(announcement='', failed=false) {
             const {voice,error:unavailable,local=[]} = selectedVoice();
             const currentVoice = active?.voice || voice;
             const online = !!currentVoice && isOnlineVoice(currentVoice);
             onlineDisclosed = online && autoShare.checked;
-            autoShare.disabled = !!unavailable;
-            shareNote.textContent = !autoShare.checked
-                ? 'Use an online voice when available and share this question without a separate confirmation.'
-                : online
-                ? 'Read aloud sends this question, including any private terms, to your browser’s speech provider.'
-                : 'Read aloud uses a voice on your device.';
-            autoShare.setAttribute('aria-describedby',unavailable ? note.id : shareNote.id);
-            autoShare.parentElement.title = unavailable || shareNote.textContent;
-            shareNote.hidden = !!unavailable || !autoShare.checked;
+            voiceNote.textContent = unavailable || (!online ? 'Read aloud uses a voice on your device.'
+                : autoShare.checked ? 'Read aloud will use an online voice.'
+                : 'Only an online voice is available. You’ll be asked before sharing.');
+            shareNote.hidden = !onlineDisclosed;
             if (online && !active && !autoShare.checked) {
                 button.setAttribute('aria-controls',consent.id);
                 button.setAttribute('aria-expanded',String(!consent.hidden));
@@ -410,8 +497,7 @@ window.foodQuestions = (() => {
                 picker.replaceChildren(...local.map(v => new Option([v.name,v.lang].filter(Boolean).join(' · '),voiceKey(v))));
                 picker.value = voiceKey(currentVoice);
             }
-            if (failed || unavailable) sound.hidden = false;
-            if (failed) sound.open = true;
+            recovery.hidden = !failed;
             button.disabled = !!unavailable && !active;
             button.classList.toggle('is-reading',!!active);
             button.innerHTML = recipeEditSvgIcon(active ? 'stop' : 'speaker');
@@ -425,9 +511,11 @@ window.foodQuestions = (() => {
             button.setAttribute('aria-describedby',unavailable ? note.id : onlineDisclosed && !active ? shareNote.id : tip.id);
             note.classList.toggle('sr-only',!unavailable && !failed);
             note.textContent = unavailable || announcement;
+            if (failed) recovery.scrollIntoView({block:'nearest'});
         }
         autoShare.addEventListener('change',() => {
-            speechOptions.autoShare = autoShare.checked;
+            speechOptions.setAutoShare(autoShare.checked);
+            stop();
             update();
         },{signal});
         function dismiss(restoreFocus=false) {
@@ -504,16 +592,23 @@ window.foodQuestions = (() => {
                         update('Reading in ' + language.name + '.');
                     }
                     // Some mobile engines never dispatch end after an interruption.
-                    timeout('Playback stalled. Tap Read aloud to retry.',Math.max(45000,text.length*250));
+                    timeout('Playback stalled. Check your audio output and retry.',Math.max(45000,text.length*250));
                 }
                 utterance.onstart = utterance.onboundary = speaking;
                 utterance.onend = () => finish(started ? '' : 'The browser did not confirm playback. Try another voice.');
-                utterance.onerror = () => finish(failure);
+                utterance.onerror = event => {
+                    const reason = event?.error;
+                    if (reason === 'voice-unavailable' || reason === 'language-unavailable')
+                        finish('That voice is unavailable. Choose another voice in Voice settings.');
+                    else if (reason === 'audio-busy' || reason === 'audio-hardware')
+                        finish('Audio output is unavailable. Check your speaker or Bluetooth connection.');
+                    else finish(failure);
+                };
                 active = utterance;
                 started = false;
                 stopCurrentReading = stop;
                 update('Starting playback.');
-                timeout('Speech didn’t start. Tap Read aloud to retry.',8000);
+                timeout('Speech didn’t start. Retry or choose another voice.',8000);
                 // Keep both calls inside the tap, including after an interrupted or paused session.
                 if (synth.paused) synth.resume();
                 synth.speak(utterance);
@@ -526,7 +621,7 @@ window.foodQuestions = (() => {
         synth?.addEventListener?.('voiceschanged',() => { if (!active) update(); },{signal});
         for (const type of ['pagehide','hashchange','popstate']) window.addEventListener(type,stop,{signal});
         update();
-        return {stop, dispose() { controller.abort(); stop(); }};
+        return {stop, dispose() { controller.abort(); options.close(); stop(); }};
     }
 
     function languagePicker(settings, languages, initial, choose) {
@@ -607,8 +702,7 @@ window.foodQuestions = (() => {
         let reader, translation, scanner, languageCode = 'en';
         let preferenceWrites = Promise.resolve();
         const translations = new Map();
-        // Keep an opt-out across question edits and language changes until the dialog closes.
-        const speechOptions = {autoShare:true,localVoices:new Map()};
+        const speechOptions = speechPreferences();
         let selected = new Set(), outdated=false;
         const chosen = () => (report.concerns || []).filter(c => selected.has(c.id));
         const invalidate = () => box.close();
@@ -695,7 +789,7 @@ window.foodQuestions = (() => {
             }
         }
         function copy(value) {
-            run(async () => {
+            return run(async () => {
                 await navigator.clipboard.writeText(value);
                 return 'Copied to clipboard.';
             },'Copying…');
@@ -781,7 +875,7 @@ window.foodQuestions = (() => {
                 disclosure.textContent = JSON.stringify(sharedDetails(report,checks),null,2);
                 const local = checks.filter(c => !c.shareable && c.wording);
                 privacy.hidden = !local.length;
-                privacy.textContent = 'Private terms stay out of AI requests and remain in English. Copy all includes them.';
+                privacy.textContent = 'Private terms stay out of AI requests and remain in English. Copied text may include them.';
                 const originalExtra = extraChecks(current,checks);
                 const target = byCode[languageCode];
                 const ids = checks.map(c => c.id);
@@ -797,13 +891,13 @@ window.foodQuestions = (() => {
                     return node;
                 }
                 const primary = el('div','','fq-primary');
-                primary.append(el('small', (generated ? 'AI suggestion' : 'Local suggestion') + ' · ' +
-                    language.label),localized('p',message.primary));
+                const heading = el('div','','fq-question-heading');
+                heading.append(el('small', (generated ? 'AI suggestion' : 'Local suggestion') + ' · ' + language.label));
+                const options = questionOptions(heading,message,extra,copy);
+                primary.append(heading,localized('p',message.primary));
                 if (extra) primary.append(localized('div',extra,'fq-additional'));
-                const controls = el('div','','fq-actions');
-                controls.append(action('Copy question',() => copy(message.primary)),
-                    action('Copy all',() => copy([message.primary,extra,...message.followups].filter(Boolean).join('\n\n'))));
-                reader = addQuestionReader(box,controls,message.primary,language,speechOptions);
+                const controls = el('div','','fq-reader');
+                reader = addQuestionReader(box,controls,message.primary,language,speechOptions,options);
                 primary.append(controls);
                 questions.replaceChildren(primary);
                 if (outdated) questions.prepend(el('small','Previous AI suggestion is out of date. Showing the updated local question.'));

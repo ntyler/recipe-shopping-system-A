@@ -214,6 +214,145 @@ def test_custom_rules_and_private_data(studio, tmp_path):
     assert assess(studio, "Candy")["state"] == "potential_conflict"
 
 
+@pytest.fixture
+def large_profile(studio, tmp_path):
+    rules = dict(avoid=[*food.DEFAULT_FOOD_RULES["avoid"], dict(label="No gluten", terms=["gluten"]),
+                        dict(label="Seaweed", terms=["kelp", "dulse"])],
+                 prefer=[dict(label="Organic", terms=["organic"])])
+    (data_dir(tmp_path) / "food_rules.json").write_text(json.dumps(rules))
+    enable(studio, custom=True)
+    return knowledge.terms_for(rules)
+
+
+@pytest.mark.parametrize("count,sizes", [(0, [0]), (40, [40]), (41, [40, 1]), (80, [40, 40]), (81, [40, 40, 1])])
+def test_custom_term_batch_boundaries(count, sizes):
+    terms = list(range(count))
+    batches = knowledge.term_batches(terms)
+    assert [len(batch) for batch in batches] == sizes
+    assert [term for batch in batches for term in batch] == terms
+
+
+def test_large_profile_composition_and_cache(studio, large_profile):
+    assert len(large_profile) > 40
+    names = ["Potatoes", "Bouillon cubes", "Potatoes"]
+    job = check(studio, *names)["jobs"][0]
+    progress = post(studio, "progress", job=job)
+    assert progress["status"] == "completed", progress
+    assert progress["completed_items"] == 2
+    assert len(studio.calls) == len(studio.usage) == 2
+    assert all(len(c["ingredients"]) == 2 and len(c["food_terms"]) <= 40 for c in studio.calls)
+    assert [t for c in studio.calls for t in c["food_terms"]] == large_profile
+    assert not check(studio, *names)["jobs"]
+    assert assess(studio, "Potatoes")["status"] == "clear"
+    with studio.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert knowledge.snapshot()["rows"]["potatoes"]["terms"] == large_profile
+        with knowledge.write() as db:
+            assert db.execute("SELECT count(*) FROM automatic_usage").fetchone()[0] == 2
+
+
+def test_large_profile_merges_evidence_conservatively(studio, large_profile, monkeypatch):
+    def generate(names, terms):
+        first = terms == large_profile[:40]
+        item = row(target=terms[0])
+        item.update(variable=first, confidence="high" if first else "low", explanation="Check " + terms[0])
+        item["edges"].append(dict(kind="possible", target="rice"))
+        return jobs.validate({"assessments": [item]}, names), knowledge.snapshot()["model"]
+
+    monkeypatch.setattr(jobs, "research", generate)
+    check(studio, "Bouillon cubes")
+    item = post(studio, "inspect", names=["Bouillon cubes"])["assessment"]["ingredients"][0]
+    assert item["state"] == "complete" and item["variable"] and item["uncertain"]
+    assert item["confidence"] == "low"
+    assert len(item["edges"]) == 3
+    assert {e["target"] for e in item["edges"]} == {"rice", large_profile[0], large_profile[40]}
+    assert all(term in item["explanation"] for term in (large_profile[0], large_profile[40]))
+    assert assess(studio, "Bouillon cubes")["state"] == "potential_conflict"
+
+
+def test_large_profile_incomplete_batch_preserves_previous_result(studio, large_profile, monkeypatch):
+    check(studio, "Candy")
+    before = post(studio, "inspect", names=["Candy"])["assessment"]["ingredients"][0]
+    assert before["state"] == "complete"
+    studio.calls.clear()
+    with monkeypatch.context() as patch:
+        patch.setattr(recipe_discovery, "openai_usage_dashboard_for_user",
+                      lambda user: {"monthly_tokens_remaining": 0} if studio.calls else {})
+        job = post(studio, "reassess", names=["Candy", "Potatoes"], confirm_usage=True)["jobs"][0]
+    assert len(studio.calls) == 1
+    assert post(studio, "progress", job=job)["status"] == "failed"
+    candy, potatoes = post(studio, "inspect", names=["Candy", "Potatoes"])["assessment"]["ingredients"]
+    assert candy["edges"] == before["edges"] and candy["checked"] == before["checked"]
+    assert potatoes["state"] == "failed" and "checked" not in potatoes
+    assert assess(studio, "Potatoes")["state"] == "unknown"
+    assert not check(studio, "Potatoes")["jobs"]
+    retry = post(studio, "bulk", names=["Potatoes"], confirm_usage=True)["jobs"][0]
+    assert post(studio, "progress", job=retry)["status"] == "completed"
+
+
+@pytest.mark.parametrize("change", ["consent", "rules", "cancel"])
+def test_large_profile_rechecks_permission_between_calls(studio, large_profile, monkeypatch, tmp_path, change):
+    original = jobs.research
+
+    def interrupt(names, terms):
+        finding = original(names, terms)
+        if change == "consent":
+            # Simulate a second request with a separate Flask snapshot.
+            with studio.app.app_context(), studio.app.test_request_context("/"):
+                session["user_id"] = "user-a"
+                knowledge.settings(True, custom=False)
+        elif change == "rules":
+            (data_dir(tmp_path) / "food_rules.json").write_text(json.dumps(RULES))
+        else:
+            job_service.cancel_job(knowledge.pending_jobs()[0])
+        return finding
+
+    monkeypatch.setattr(jobs, "research", interrupt)
+    job = check(studio, "Potatoes")["jobs"][0]
+    assert post(studio, "progress", job=job)["status"] in ("cancelled", "cancel_requested")
+    assert len(studio.calls) == len(studio.usage) == 1
+    assert "checked" not in post(studio, "inspect", names=["Potatoes"])["assessment"]["ingredients"][0]
+
+
+@pytest.fixture
+def old_term_limit(studio, large_profile):
+    with studio.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        with knowledge.write() as db:
+            db.execute("INSERT INTO requests VALUES ('potatoes','old',0,?,1)",
+                       ("Too many custom terms for one assessment. Review your rules.",))
+
+
+def test_old_term_limit_failure_can_be_retried_without_editing_rules(studio, old_term_limit):
+    issues = assess(studio, "Potatoes")["issues"]
+    assert issues and all(i["generic"] for i in issues)
+    assert {i["chain"][-1] for i in issues} == {issues[0]["chain"][-1]}
+    assert "Check missing composition" in issues[0]["chain"][-1]
+    assert not studio.calls
+    post(studio, "bulk", names=["Potatoes"], confirm_usage=True)
+    assert assess(studio, "Potatoes")["status"] == "clear"
+
+
+def test_old_term_limit_in_recipe_editor(studio, old_term_limit):
+    with studio.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        group = dict(ingredient="Potatoes", recipe_ingredient_id="side", requirement_label="Side",
+                     default_option_id="potatoes")
+        group["substitutions"] = [
+            dict(ingredient="Potatoes", quantity="4", unit="piece", alternative_id="potatoes",
+                 alternative_label="Potatoes", option_type="original"),
+            dict(ingredient="Rice", quantity="1", unit="cup", alternative_id="rice",
+                 alternative_label="Rice", option_type="recipe_choice")]
+        editor.save_recipe_output(URL, dict(source_url=URL, recipe_title="Papas a la Huancaína",
+            ingredients=[group], instructions=["Boil the potatoes."]))
+    cookie = studio.client.get_cookie(studio.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "recipe_food_review.cjs"
+    result = run_browser(studio.app, f"require({json.dumps(str(script.resolve()))})", {
+        "name": cookie.key, "value": cookie.value, "scenario": "composition-retry"})
+    assert result["errors"] == result["warnings"] == []
+    assert len(studio.calls) == 2
+
+
 def test_expiry_and_version_change(studio, monkeypatch):
     enable(studio)
     check(studio, "Salsa")

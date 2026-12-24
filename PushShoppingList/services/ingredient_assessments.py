@@ -23,6 +23,7 @@ def _limit(key, default):
 
 TTL = _limit("CACHE_DAYS", 90) * 86400
 BATCH = _limit("BATCH", 12)
+TERM_BATCH = 40
 AUTO_LIMIT = _limit("DAILY_LIMIT", 48)
 DEFAULTS = dict(imports=True, added=True, changed=True, rules=False, stale=True, progress=True,
                 analyze=False, daily=None)
@@ -100,6 +101,11 @@ def terms_for(rules):
                    and custom_term(normalize(t))})
 
 
+def term_batches(terms):
+    """A general composition check still needs one call when custom terms are off."""
+    return [terms[i:i + TERM_BATCH] for i in range(0, len(terms), TERM_BATCH)] or [[]]
+
+
 def _path():
     uid = storage_service.active_user_id()
     if not uid or storage_service.safe_user_id(uid) != uid:
@@ -149,14 +155,14 @@ def write():
         g.pop("ingredient_ai_snapshot", None)
 
 
-def snapshot():
+def snapshot(*, refresh=False):
     if not has_request_context():
         return {}
     key = storage_service.active_user_id()
     if not key:
         return {}
     cached = g.get("ingredient_ai_snapshot")
-    if cached and cached["user"] == key:
+    if not refresh and cached and cached["user"] == key:
         return cached
     value = dict(user=key, enabled=False, custom=False, rows={}, requests={}, decisions={}, model="", answers={},
                  pairs={}, analysis_requests={}, options=DEFAULTS.copy())
@@ -233,6 +239,10 @@ def status(name, data, terms=()):
     row = data.get("rows", {}).get(name)
     if request:
         job, started, error = request
+        # Older workers persisted this failure before making any provider call.
+        if error == "Too many custom terms for one assessment. Review your rules.":
+            return "failed", ("Retry in AI Tools → Food Rules AI Settings → Check missing composition."
+                              if data.get("enabled") else "Composition check incomplete. AI checks are off.")
         if error:
             return "failed", error
         if time.time() - started < 1800:
@@ -273,6 +283,7 @@ def report(items, rules):
     from . import rule_analysis
     specs = rule_analysis.specifications(rules, data["custom"])
     return dict(enabled=data["enabled"], custom=data["custom"], limit=None if has_unlimited_access() else AUTO_LIMIT,
+                custom_term_count=len(terms), term_batches=len(term_batches(terms)),
                 options=data["options"], max_daily=AUTO_LIMIT, eligible=len(specs), context=rule_analysis.CONTEXT.get(),
                 active=any(rules.values()),
                 ingredients=[describe(n, data, terms) for n in names])

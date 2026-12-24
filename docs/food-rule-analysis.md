@@ -25,6 +25,12 @@ Changes to a recipe still require the normal save action. Assessments belong to 
 
 Automatic composition checks and automatic rule analysis have separate settings. Automatic analysis against active rules requires the **Include rule-by-rule AI analysis** option. Checking newly active rules works on previously analyzed ingredient and cooking contexts. A rule removal triggers no new request. Expiration is evaluated at check time. There is no continuous background scan.
 
+### Retry an incomplete composition check
+
+If an older check reported “Too many custom terms,” keep your rules and matching terms. In the recipe, open **AI Tools → Food Rules AI Settings → Check missing composition** and confirm the AI usage. Opening the recipe alone won't retry a failed check.
+
+Composition checks group eligible custom matching terms into sets of 40. Several terms can belong to one rule. For example, 49 terms take two AI requests for each batch of ingredients. Each request uses the AI allowance, while each ingredient counts once toward the automatic ingredient limit. The worker saves a new composition result only after all sets for that batch succeed. Rule-by-rule analysis has its own coverage count in the report.
+
 ## Interpret a result
 
 The older review used local matching and optional ingredient composition information. A generic formulation warning could appear next to the first restriction in the list. Review now groups that uncertainty under the ingredient. A warning about a variable sauce by itself says nothing specific about citric acid.
