@@ -496,7 +496,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             assert(!await previewWarning.isVisible());
             const alternative = group.locator('.recipe-preview-choice-option');
             assert.equal(await alternative.count(), 1);
-            assert.equal(await alternative.locator('[data-preview-swap]').innerText(), 'Use this combination');
+            assert.equal(await alternative.locator('[data-preview-swap]').innerText(), 'Use Fish broth');
             await alternative.locator('.food-choice-warning').click();
             assert(await alternative.locator('li[data-food-status=conflict]:focus').isVisible());
             assert.equal(await group.locator('.recipe-preview-selection').innerText(), 'Water');

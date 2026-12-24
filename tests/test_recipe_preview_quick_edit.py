@@ -2988,7 +2988,8 @@ def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, t
             for key, label, items in [
                 ("stock", "chicken broth + Bouillon cubes", [("chicken broth","2"), ("Bouillon cubes","1")]),
                 ("veg", "vegetable broth", [("vegetable broth","2")]),
-                ("mix", "vegetable broth + water", [("vegetable broth","1"), ("water","1")]),
+                ("mix", "Homemade Vegetable Stock with Roasted Onions and Garden Herbs",
+                 [("vegetable broth","1"), ("water","1")]),
                 ("small", "vegetable broth", [("vegetable broth","1")]),
             ] for i, (name, amount) in enumerate(items)
         ],
@@ -2996,6 +2997,7 @@ def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, t
     run_quick_edit(monkeypatch, tmp_path, r"""
         const editGroup = preview.locator('.recipe-preview-choice-group').last();
         const summary = editGroup.locator('summary');
+        const mixTitle = 'Homemade Vegetable Stock with Roasted Onions and Garden Herbs';
         const expectHeading = async name => {
             assert.equal((await summary.innerText()).replace(/\s+/g, ' '), name + ' Swap');
             assert.equal(await summary.getAttribute('aria-label'), 'Swap ' + name);
@@ -3004,7 +3006,7 @@ def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, t
         await expectHeading('chicken broth + Bouillon cubes');
         await summary.click();
         await expectHeading('chicken broth + Bouillon cubes');
-        for (const [id, name] of [['veg','vegetable broth'], ['mix','vegetable broth + water'],
+        for (const [id, name] of [['veg','vegetable broth'], ['mix',mixTitle],
                                   ['stock','chicken broth + Bouillon cubes']]) {
             const next = page.waitForResponse(base + '/api/recipe_preview');
             await editGroup.locator('input[type=radio][value="'+id+'"]').check();
@@ -3031,6 +3033,7 @@ def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, t
         assert.equal((await trigger.innerText()).replace(/\s+/g, ' '), 'chicken broth + Bouillon cubes Swap');
         assert.equal(await group.locator('input[type=radio], .recipe-preview-choice-title').count(),0);
         assert.deepEqual(await ids(),['veg','mix','small']);
+        assert.equal(await group.locator('[data-preview-swap][value=veg]').innerText(), 'Use vegetable broth');
         assert.match(await active.innerText(),/4 cups chicken broth.*2 cups Bouillon cubes/s);
         assert.equal(await group.locator('details input[type=checkbox]').count(),0);
         assert.equal(await group.locator('[data-preview-swap]:focus').getAttribute('value'),'veg');
@@ -3038,11 +3041,12 @@ def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, t
         assert.equal(await group.locator('[data-preview-swap]:focus').getAttribute('value'),'mix');
         await page.keyboard.press('Escape');
         assert(await trigger.evaluate(el => document.activeElement === el));
-        const change = async (id, clickRow=false) => {
+        const change = async (id, method='click') => {
             await trigger.click();
             const button = group.locator('[data-preview-swap][value="'+id+'"]');
             const next = page.waitForResponse(base + '/api/recipe_preview');
-            if (clickRow) await button.locator('..').locator('li').first().click();
+            if (method === 'row') await button.locator('..').locator('li').first().click();
+            else if (method === 'keyboard') await button.press('Enter');
             else await button.click();
             assert((await next).ok());
             await ready();
@@ -3052,16 +3056,27 @@ def test_preview_swaps_only_show_alternatives_and_keep_stable_ids(monkeypatch, t
             assert.equal(await active.locator('input:checked').count(),0);
             assert(await unrelated.isChecked());
         };
-        await change('veg', true);
+        await change('veg', 'row');
         assert.deepEqual(await ids(),['stock','mix','small']);
         assert.match(await active.innerText(),/^4 cups vegetable broth\s*Optional$/);
         assert.equal(await active.locator('.recipe-preview-ingredient-type').innerText(),'Optional');
-        assert.equal(await group.locator('button[data-preview-swap][value=stock]').textContent(),'Use this combination');
+        await page.setViewportSize({width:390,height:940});
+        await trigger.press('ArrowDown');
+        const stock = group.locator('button[data-preview-swap][value=stock]');
+        assert.equal(await stock.innerText(), 'Use chicken broth + Bouillon cubes');
+        assert.equal(await stock.getAttribute('aria-label'),
+            'Use chicken broth + Bouillon cubes, 4 cups chicken broth + 2 cups Bouillon cubes');
+        const mix = group.locator('button[data-preview-swap][value=mix]');
+        assert.equal(await mix.innerText(), 'Use ' + mixTitle);
+        assert(await mix.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        assert(await group.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        await page.keyboard.press('Escape');
         await change('small');
         assert.equal(await active.innerText(),'2 cups vegetable broth');
         await change('mix');
-        await page.setViewportSize({width:390,height:940});
-        await change('stock');
+        await change('stock', 'keyboard');
+        assert.equal(await group.locator('.recipe-preview-selection').innerText(), 'chicken broth + Bouillon cubes');
+        assert.equal(await active.locator('.recipe-task-check').count(),2);
         assert.deepEqual(await ids(),['veg','mix','small']);
         assert(await group.evaluate(el => el.scrollWidth <= el.clientWidth+1));
         assert.equal(saves,0);

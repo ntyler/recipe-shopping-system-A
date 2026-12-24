@@ -121,14 +121,17 @@ function recipePreviewChoiceName(group) {
     return automatic || group.print_heading || group.requirement_label || group.source_text || recipeAutomaticChoiceLabel(group.options);
 }
 
-function recipePreviewOptionHeading(option) {
+function recipePreviewOptionHeading(option, {forSwap = false} = {}) {
     if (!option) return 'Choose an option';
-    const names = option.items.map(item => item.ingredient).filter(Boolean);
+    const names = option.items.map(item => item.ingredient?.trim()).filter(Boolean);
+    const joined = names.join(' + ');
     const label = option.label?.trim();
     // Unnamed options can arrive as "Original" or a generated list of names.
-    if (label && label !== 'Original' && label !== names.join(' + ')) return label;
+    if (label && label !== 'Original' && label !== joined) return label;
+    // Keep each alternative identifiable even when several start with the same ingredient.
+    if (forSwap) return joined || 'this combination';
     if (names.length > 2) return names[0] + ' + ' + (names.length - 1) + ' more';
-    return names.join(' + ') || 'Ingredient choice';
+    return joined || 'Ingredient choice';
 }
 
 // Quantities have already been scaled by the preview service. Only change
@@ -245,11 +248,11 @@ function recipePreviewSwaps(group, alternatives, ingredientRow) {
         const multiple = option.items.length > 1;
         const compact = !multiple && group.items.length === 1;
         const measure = multiple ? null : recipePreviewMeasure(option.items[0]);
-        const name = multiple ? 'this combination' : compact
+        const name = multiple ? recipePreviewOptionHeading(option, {forSwap:true}) : compact
             ? recipePreviewAlternative(option, group.items) : measure.name;
         const rows = option.items.map((item, i) => ingredientRow(item, i, false)).join('');
         const detail = multiple ? recipePreviewAlternative(option, []) : compact ? '' : measure.amount;
-        const description = 'Use ' + name + (detail ? ', ' + detail : '');
+        const description = 'Use ' + name + (detail && /[^+\s]/.test(detail) ? ', ' + detail : '');
         return `<div class="recipe-preview-choice-option${compact ? ' recipe-swap-compact' : ''}" data-selected="false">
             <button type="button" class="recipe-swap-label" data-preview-swap value="${recipePreviewEscapeAttribute(option.id)}"
                 aria-label="${recipePreviewEscapeAttribute(description)}">Use ${esc(name)}</button>

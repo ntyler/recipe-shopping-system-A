@@ -395,7 +395,7 @@ def test_preview_keeps_corn_wording_separate_from_selected_components(recipe, se
         assert swap.text == "Use corn"
     else:
         assert not card.select_one(".recipe-preview-selection")
-        assert swap.text == "Use this combination"
+        assert swap.text == "Use corn + cumin + onion"
     assert len(card.select(".recipe-preview-option-item")) == (1 if selected == "bundle" else 3)
     assert not card.select_one(".recipe-preview-bundle > input")
     selected_rows = selected_ingredients(card)
@@ -406,6 +406,34 @@ def test_preview_keeps_corn_wording_separate_from_selected_components(recipe, se
     assert ("cumin" in selected_text) == (selected == "bundle")
     assert ("frozen" in selected_text) == (selected == "simple")
     assert recipe == original
+
+
+@pytest.mark.parametrize("label, expected", [
+    ("Chef's Butter & Egg Blend", "Use Chef's Butter & Egg Blend"),
+    ("Original", "Use unsalted butter + egg"),
+    ("", "Use unsalted butter + egg"),
+    (None, "Use unsalted butter + egg"),
+])
+def test_swap_uses_alternative_title_and_keeps_scaled_amounts_in_details(recipe, label, expected):
+    view = preview.build_recipe_preview({"url": URL, "options": {"scale": 2},
+        "ingredient_option_selections": {"butter-choice": "simple"}})["recipe"]
+    bundle = next(o for o in view["ingredient_groups"][1]["options"] if o["id"] == "bundle")
+    bundle["label"] = label
+    card = shared_preview_card(view)
+    action = card.select_one("button[data-preview-swap]")
+    assert action["value"] == "bundle"
+    assert action.text == expected
+    assert action["aria-label"].startswith(expected + ", 1/2 cup unsalted butter")
+    assert len(card.select(".recipe-preview-option-item")) == 2
+
+
+def test_swap_fallback_for_unnamed_combination_without_ingredient_names(recipe):
+    view = preview.build_recipe_preview({"url": URL,
+        "ingredient_option_selections": {"butter-choice": "simple"}})["recipe"]
+    bundle = next(o for o in view["ingredient_groups"][1]["options"] if o["id"] == "bundle")
+    bundle.update(label="Original", items=[{"ingredient": " "}, {"ingredient": ""}])
+    action = shared_preview_card(view).select_one("button[data-preview-swap]")
+    assert action.text == action["aria-label"] == "Use this combination"
 
 
 @pytest.mark.parametrize("text,scale,expected", [
