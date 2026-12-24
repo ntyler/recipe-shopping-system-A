@@ -10430,6 +10430,11 @@ def normalize_substitution_option_row(option, parent_item=None, source_note=""):
     parent_item = parent_item if isinstance(parent_item, dict) else {}
     source_note = clean_recipe_text(source_note)
     raw_option = option if isinstance(option, dict) else {}
+    # A recipe-authored bundle is a choice between ingredients. Its components
+    # do not become optional guesses just because they appear under substitutions.
+    declared = (raw_option.get("option_type") in ("original", "recipe_choice")
+                or str(raw_option.get("recipe_authored") or "").strip().lower() in {"1", "true", "yes", "y", "on"})
+
     def option_bool(field, default=True):
         value = raw_option.get(field)
         if value is None:
@@ -10519,10 +10524,10 @@ def normalize_substitution_option_row(option, parent_item=None, source_note=""):
                 or raw_option.get("is_preferred")
                 or ""
             ).strip().lower() in {"1", "true", "yes", "y", "on"},
-            "inferred": option_bool("inferred"),
+            "inferred": option_bool("inferred", default=not declared),
             "warning": clean_recipe_text(raw_option.get("warning") or ""),
             "food_review": raw_option.get("food_review") if isinstance(raw_option.get("food_review"), dict) else {},
-            "optional": option_bool("optional"),
+            "optional": option_bool("optional", default=not declared),
             "store_section": store_section,
             "store_section_custom": store_section_custom,
             "store_section_order": STORE_SECTION_ORDER.get(store_section, STORE_SECTION_ORDER["MISC"]),

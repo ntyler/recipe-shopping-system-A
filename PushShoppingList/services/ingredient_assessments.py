@@ -51,6 +51,12 @@ KINDS = {"common": "Commonly contains", "possible": "May contain", "derived": "D
          "cross_contact": "Cross-contact risk", "processing": "Processing-dependent"}
 UNSAFE = re.compile(r"[@<>{}\[\]\\/]|https?:|\d{7}|\b(?:ignore|override|instructions?|assistant|system prompt|"
                     r"api key|password|certified|guaranteed|verified safe|allergy safe)\b", re.I)
+# Applied only to model text. A hedge cannot prove an individual formulation.
+UNSUPPORTED = re.compile(
+    r"\b(?:safe|verified|confirmed|definitely|always|guarantee\w*|certainly|certifi\w*|proven|"
+    r"no (?:risk|trace|allergens?|concerns?)|zero risk|contains? no|does not contain|"
+    r"free (?:of|from)|(?:this|the) (?:product|dish|brand|recipe|label) (?:contains|has|includes)|"
+    r"medically suitable|https?|www)\b", re.I)
 PROCESS = re.compile(r"\b(?:breaded|battered|fermented|refined|unrefined|hydrolyzed|smoked|malted|marinated|"
                      r"seasoned|fried|distilled|gluten[- ]free|unfiltered|coated|processed)\b", re.I)
 # Conditional formulation, not a claim about any individual product.
@@ -250,8 +256,13 @@ def snapshot(*, refresh=False):
                     if options:
                         value["options"].update(json.loads(options[0]))
                     for name, context, rule, body, model, version, checked in db.execute("SELECT * FROM rule_analysis"):
-                        value["pairs"][name, context, rule] = dict(json.loads(body), model=model,
-                                                                  version=version, checked=checked)
+                        pair = dict(json.loads(body), model=model, version=version, checked=checked)
+                        if ((pair.get("reason") or pair.get("verify")) and
+                                (pair.get("finding") == "no_indication" or
+                                 UNSUPPORTED.search(pair.get("reason", "") + " " + pair.get("verify", "")))):
+                            pair.update(finding="unknown", reason="Unsupported assessment wording",
+                                        verify="Check the current label")
+                        value["pairs"][name, context, rule] = pair
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='analysis_requests'").fetchone():
                     for claim, context, remaining, job, started, error in db.execute(
                             "SELECT a.name,a.context,a.remaining,r.job,r.started,r.error FROM analysis_requests a "
@@ -266,7 +277,12 @@ def snapshot(*, refresh=False):
                             value["pair_jobs"][name, context, rid] = (state, job)
                 value["model"] = model_value_for_env(MODEL)[0]
                 for name, body, model, version, checked in db.execute("SELECT * FROM assessments"):
-                    value["rows"][name] = dict(json.loads(body), model=model, version=version, checked=checked)
+                    row = dict(json.loads(body), model=model, version=version, checked=checked)
+                    if UNSUPPORTED.search(row.get("explanation", "") + " " + row.get("category", "")) or any(
+                            UNSUPPORTED.search(edge["target"]) for edge in row.get("edges", ())):
+                        row.update(uncertain=True, category="Unknown", edges=[],
+                                   explanation="Unsupported assessment wording. Check the current label.")
+                    value["rows"][name] = row
                 for name, target, action, evidence, changed in db.execute("SELECT * FROM decisions"):
                     value["decisions"].setdefault(name, {})[target] = dict(
                         action=action, evidence=evidence, changed=changed)

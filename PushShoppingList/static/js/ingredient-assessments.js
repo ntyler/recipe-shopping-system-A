@@ -167,7 +167,9 @@ window.ingredientAssessments = (() => {
                         rule.append(element('strong',check.label),element('small',check.category + ' · ' + check.profiles));
                         result.append(element('b',label));
                         const evidence = inferred ? check.source :
-                            [check.chain?.join(' → ') || check.source,check.provenance].filter(Boolean).join(' · ');
+                            [check.chain?.join(' → ') || check.source,check.provenance,
+                                check.excluded_by_precaution && 'Excluded by precaution. Check the current label.']
+                                .filter(Boolean).join(' · ');
                         result.append(element('small',evidence));
                         analysis.append(element('b',[coverageLabels[ai.coverage],
                             ai.checked && new Date(ai.checked*1000).toLocaleDateString()].filter(Boolean).join(' · ')));

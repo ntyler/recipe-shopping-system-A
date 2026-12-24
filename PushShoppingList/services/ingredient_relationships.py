@@ -6,7 +6,7 @@ import re
 from flask import g, has_request_context
 
 from . import allergen_mapping as allergens, ingredient_option_service as options, ingredient_assessments as ai
-from . import food_answers
+from . import food_answers, ingredient_terms
 
 normalize = allergens.normalize
 CHILD_FIELDS = ("sub_ingredients", "subingredients", "ingredients", "components", "ingredient_groups")
@@ -28,6 +28,8 @@ class Evidence:
     # An explicit precaution or a disputed disclosure cannot be resolved by
     # a general free-from attribute. Keep it distinct from a formulation guess.
     warning: bool = False
+    # Product eligibility is independent of certainty about presence.
+    exclude: bool = False
 
     @property
     def possible(self):
@@ -38,7 +40,7 @@ def strongest(hits):
     # A generic formulation risk must never displace an explicit warning
     # that would survive a verified product exception.
     return max((hit for hit in hits if hit),
-               key=lambda hit: (not hit.possible, hit.warning and hit.state != "unknown",
+               key=lambda hit: (not hit.possible, hit.exclude, hit.warning and hit.state != "unknown",
                                 RANK[hit.state], hit.warning), default=None)
 
 
@@ -122,10 +124,11 @@ GRAINS = ("wheat", "barley", "rye", "triticale")
 WHEAT_PRODUCTS = (*allergens.DERIVATIVES["wheat"], "wheat flour", "all purpose wheat flour")
 PROCESSED = ("wheat starch", "wheat grass", "barley grass", "wheat germ oil")
 OATS = ("oat", "oats", "oatmeal")
+MALT = ("malt", "malt extract", "malt syrup", "malt vinegar", "malt flavoring", "malt flavouring")
 VARIABLE = (*allergens.POSSIBLE["wheat"], "bread crumbs", "all purpose flour", "saltine cracker",
             "saltine crackers", "breaded", "battered")
 GLUTEN_TERMS = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(
-    ("gluten", *GRAINS, *WHEAT_PRODUCTS, *PROCESSED, *OATS, *VARIABLE), key=len, reverse=True))) + r")(?!\w)")
+    ("gluten", *GRAINS, *WHEAT_PRODUCTS, *PROCESSED, *OATS, *VARIABLE, *MALT), key=len, reverse=True))) + r")(?!\w)")
 OTHER_FLOUR = re.compile(r"\b(?:rice|corn|maize|chickpea|coconut|almond|oat|buckwheat|soy|"
                           r"potato|cassava|tapioca|quinoa|sorghum|millet|gluten free)\s+$")
 UNKNOWN = re.compile(r"\b(?:unknown|unverified|unspecified|unidentified|mystery|undisclosed|see label|see package)\b")
@@ -148,6 +151,9 @@ def gluten_evidence(text):
             chain = (word.title(), "Derived from Wheat", "Contains Gluten")
         elif word in PROCESSED:
             state, chain = "unknown", (word.title(), "Gluten content depends on processing")
+        elif word in MALT:
+            state = "potential_conflict"
+            chain = (word.title(), "May come from barley", "Check the source grain for gluten")
         elif word in OATS:
             state, chain = "cross_contact", (word.title(), "Gluten cross-contact risk")
         elif word in VARIABLE:
@@ -158,6 +164,15 @@ def gluten_evidence(text):
             state = "cross_contact" if re.search(r"equipment|facility", before) else "potential_conflict"
             chain = (("Cross-contact with " if state == "cross_contact" else "May contain ") + word.title(),)
         yield Evidence(word, state, chain, "Ingredient label and gluten reference")
+
+
+def qualification(item):
+    if isinstance(item, dict):
+        if item.get("inferred") and options.truthy(item["inferred"]):
+            return "Inferred ingredient"
+        if item.get("optional") and options.truthy(item["optional"]):
+            return "Optional ingredient"
+    return ""
 
 
 def child_groups(item):
@@ -201,10 +216,10 @@ CLAUSE_BREAK = re.compile(
     r"shared (?:equipment|line)\b)")
 
 
-def text_evidence(value, target, topic, literal, *, prose=False):
+def text_evidence(value, target, topic, literal, *, prose=False, ingredient=True):
     """Classify local clauses before applying the same vocabulary to each."""
     for clause in CLAUSE_BREAK.split(value):
-        clause = clause.strip()
+        clause = ingredient_terms.contextualize(clause.strip())
         if not clause:
             continue
         clause = re.sub(r"\bwith or without\b", "optional", clause)
@@ -219,23 +234,24 @@ def text_evidence(value, target, topic, literal, *, prose=False):
                                      (match.term.title(), ("May contain " if match.possible else "Matches ") + target.title()))
         else:
             hit = literal(clause, target) and Evidence(target, "confirmed_conflict", (f"Matched “{target}”",))
+            if not hit and ingredient and not prose:
+                alias = ingredient_terms.additive(clause, target, literal)
+                if alias:
+                    hit = Evidence(target, "confirmed_conflict", alias, "Food Standards Agency additive index")
         if not hit:
             continue
         if FACILITY.search(clause):
             yield Evidence(hit.term, "cross_contact", ("Shared equipment or facility", hit.term), "Precaution", True)
-        elif (prose and not POSITIVE.search(clause)) or CONDITIONAL.search(clause):
-            # Explicit allergen declarations on product labels retain their
-            # existing protective Avoid behavior, including "may contain".
-            if topic and not prose and allergens.CAUTION.search(clause):
-                yield replace(hit, warning=True)
-            else:
-                yield Evidence(hit.term, "potential_conflict", ("Check possible presence", hit.term),
-                               "Preparation or serving note" if prose else "Precaution", True)
+        elif ((prose and not POSITIVE.search(clause)) or CONDITIONAL.search(clause)
+              or re.search(r"\b(?:try (?:it )?with|pairs? (?:well )?with|serving suggestion)\b", clause)):
+            precaution = bool(not prose and topic and allergens.CAUTION.search(clause) and not hit.possible)
+            yield Evidence(hit.term, "potential_conflict", ("Check possible presence", hit.term),
+                           "Preparation or serving note" if prose else "Precaution", True, precaution)
         else:
             yield hit
 
 
-def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=True):
+def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=True, ingredient=True):
     """Follow only documented composition. Weaken uncertain links along the entire path."""
     if depth >= 24:
         return Evidence(term, "unknown", ("Composition depth limit reached",))
@@ -267,7 +283,11 @@ def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=T
     hits = []
     topic = allergens.topic(target)
     for text in texts:
-        hits.extend(text_evidence(text, target, topic, literal))
+        hits.extend(text_evidence(text, target, topic, literal, ingredient=ingredient))
+    missing = ingredient and ingredient_terms.missing_detail(key, topic or target)
+    if missing and not any(item.get(k) for k in CHILD_FIELDS):
+        hits.append(Evidence(term, "unknown", (name, missing, "Check the full label or ask the maker"),
+                             "Ingredient source"))
     if not item.get("is_choice_container"):
         for field in ("preparation", "notes"):
             if item.get(field):
@@ -291,7 +311,9 @@ def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=T
             return
         chain = (name, relation, *hit.chain)
         state = "potential_conflict" if uncertain and hit.state == "confirmed_conflict" else hit.state
-        hits.append(replace(hit, chain=chain, provenance=provenance or hit.provenance, warning=warning or hit.warning,
+        sources = " · ".join(dict.fromkeys(filter(None, (provenance, hit.provenance))))
+        hits.append(replace(hit, chain=chain, provenance=sources, warning=warning or hit.warning,
+                            exclude=hit.exclude and not (uncertain or cross_contact),
                             state="cross_contact" if cross_contact else state))
 
     for selected, path, child in child_groups(item):
@@ -336,4 +358,10 @@ def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=T
             inherit(other, relation, uncertain, source, cross_contact=kind == "cross_contact",
                     catalog_link=True, warning=warning)
     result = strongest(hits)
+    # A documented constituent does not establish use of its parent in a dish.
+    # Keep independently supplied declarations in their own source evaluations.
+    qualifier = qualification(item)
+    if qualifier and result and result.state == "confirmed_conflict":
+        result = replace(result, state="potential_conflict", warning=True,
+                         chain=(qualifier, *result.chain, "Check the actual preparation"))
     return reconcile_exception(result, free) if free else result

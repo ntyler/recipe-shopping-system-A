@@ -210,12 +210,16 @@ def evaluate_product(product, rules):
                 else:
                     for name, value in sources:
                         if category in ("avoid", "review"):
-                            hit = relationships.assess(value, candidate, term_matches, coverage=name.startswith("Ingredient"))
+                            hit = relationships.assess(value, candidate, term_matches,
+                                                       coverage=name.startswith("Ingredient"),
+                                                       ingredient=name.startswith("Ingredient"))
                             if hit and relationships.strongest((evidence, hit)) is hit:
                                 evidence, evidence_source = hit, name
                             if hit and not hit.possible:
                                 term, source = hit.term, name
                                 break
+                        elif relationships.qualification(value) and term_matches(_label(value), candidate):
+                            unknown = True
                         elif term_matches(_label(value), candidate):
                             term, source = candidate, name
                             break
@@ -235,15 +239,21 @@ def evaluate_product(product, rules):
                     result[{"avoid": "blocked_by", "review": "review", "prefer": "preferred"}[category]].append(label)
             elif evidence and evidence.state in ("potential_conflict", "cross_contact"):
                 term, source = evidence.term, evidence_source
-                source += " · Possible allergen, check label"
                 outcome = "review"
-                result["review"].append(label)
+                if category == "avoid" and evidence.exclude:
+                    result["blocked_by"].append(label)
+                    source += " · Excluded by precaution, check label"
+                else:
+                    source += " · Possible match, check label"
+                    result["review"].append(label)
             else:
                 if category == "require":
                     result["missing_required"].append(label)
                 if unknown or (evidence and evidence.state == "unknown"):
                     result["insufficient"].append(label)
-                    outcome, source = "unknown", "Incomplete label or per-serving information"
+                    outcome = "unknown"
+                    source = evidence_source if evidence and evidence.provenance == "Ingredient source" else (
+                        "Incomplete label or per-serving information")
                 else:
                     outcome = "missing" if category == "require" else "no_match"
                     source = source or "No match in available product information"
@@ -251,6 +261,8 @@ def evaluate_product(product, rules):
                      "term": term, "source": source}
             if evidence:
                 check.update(state=evidence.state, chain=evidence.chain, provenance=evidence.provenance)
+                if evidence.exclude and category == "avoid":
+                    check["excluded_by_precaution"] = True
                 if evidence.state == "confirmed_conflict":
                     check["presence"] = "confirmed"
                     if category == "review":

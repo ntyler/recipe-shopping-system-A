@@ -191,7 +191,7 @@ def _source_requirements(kind, record, meals, state):
             # purchase-group display name. Re-evaluate it with the destination's rules.
             evidence = {k: ingredient[k] for k in (
                 "ingredient_id", "master_ingredient_id", "ingredient", "name", "original_text", "preparation",
-                "notes", "purchasable_item", "is_choice_container", *EVIDENCE_FIELDS
+                "notes", "purchasable_item", "is_choice_container", "inferred", "optional", *EVIDENCE_FIELDS
             ) if ingredient.get(k) not in (None, "")}
             row.setdefault("components", []).append(evidence)
             row.setdefault("component_people", []).append(sorted(group["people"]))

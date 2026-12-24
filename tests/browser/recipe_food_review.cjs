@@ -242,7 +242,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             console.log(JSON.stringify({errors,rendering}));
             return;
         }
-        if (['matrix', 'composition-retry', 'review-integrity'].includes(scenario)) {
+        if (['matrix', 'composition-retry', 'review-integrity', 'accuracy'].includes(scenario)) {
             page.setDefaultTimeout(16000);
             const warnings = [], requests = [];
             page.on('console', msg => {
@@ -304,6 +304,31 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             const report = bar.locator('.rule-matrix');
             await report.locator('details').first().waitFor();
             assert.match(await report.innerText(), /eligible AI checks outstanding/);
+            if (scenario === 'accuracy') {
+                assert.match(await page.title(), /Cinnamon crisps/);
+                const first = report.locator('details').first();
+                await first.locator('summary').click();
+                await first.getByText(/Excluded by precaution/).waitFor();
+                assert.match(await first.innerText(), /Potential conflict/);
+                assert.match(await first.innerText(), /My Profile/);
+                assert.doesNotMatch(await first.innerText(), /Confirmed conflict/);
+                const second = report.locator('details').nth(1);
+                await second.locator('summary').click();
+                await second.getByText(/Food Standards Agency/).waitFor();
+                assert.match(await second.innerText(), /Confirmed conflict/);
+                for (const width of [1440, 390, 1440]) {
+                    await page.setViewportSize({width, height:844});
+                    await first.locator('.rule-cell').first().scrollIntoViewIfNeeded();
+                    assert(await report.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+                    await shot('accuracy-' + width);
+                    await first.locator('summary').click();
+                    await first.locator('summary').click();
+                    assert.equal(await first.locator('.rule-cell').count(), 2);
+                }
+                assert.deepEqual(requests, []);
+                console.log(JSON.stringify({errors,warnings,base}));
+                return;
+            }
             if (scenario === 'review-integrity') {
                 await report.locator('details > summary').first().click();
                 await report.getByText('Present · Review required', {exact:true}).waitFor();

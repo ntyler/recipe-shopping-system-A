@@ -53129,6 +53129,10 @@ function recipeIngredientSubstitutionRows(item = {}) {
             const alternativeId = recipeIngredientSubstitutionAlternativeId(option)
                 || String(context.alternativeId || "").trim()
                 || fallbackAlternativeId(option, alternativeIndex, componentIndex);
+            // Authored choices are evaluated within each bundle. Being an
+            // alternative does not make an explicitly listed component a guess.
+            const declared = ['original', 'recipe_choice'].includes(option.option_type || option.optionType)
+                || recipeIngredientMatchFlag(option.recipe_authored ?? option.recipeAuthored);
             return {
                 ...option,
                 id: option.id || option.option_id || option.optionId || "",
@@ -53195,10 +53199,10 @@ function recipeIngredientSubstitutionRows(item = {}) {
                     || item.storeSection
                     || "",
                 optional: option.optional === undefined || option.optional === null
-                    ? true
+                    ? !declared
                     : recipeIngredientMatchFlag(option.optional),
                 inferred: option.inferred === undefined || option.inferred === null
-                    ? true
+                    ? !declared
                     : recipeIngredientMatchFlag(option.inferred),
             };
         }

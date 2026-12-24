@@ -150,7 +150,7 @@ def reconcile(check, rule, values):
 def matrix(items, rules, household, evaluations):
     """Local comparison and AI coverage are independent, including for unflagged items."""
     from .product_food_checks import evaluate_product, CATEGORIES, configuration_conflicts
-    from .ingredient_relationships import child_groups
+    from .ingredient_relationships import child_groups, qualification
     data = knowledge.snapshot()
     if not data:
         return None
@@ -200,6 +200,10 @@ def matrix(items, rules, household, evaluations):
                 cells.append(dict(check, profiles=profiles, ai=info))
             rows.append(dict(ingredient=display, alternative=alternative, path=path, checks=cells))
         for selected, label, child in child_groups(item):
+            qualifier = qualification(item)
+            if qualifier and isinstance(child, (dict, str)):
+                child = dict(child) if isinstance(child, dict) else {"ingredient": child}
+                child["inferred" if qualifier == "Inferred ingredient" else "optional"] = True
             visit(child, alternative or not selected, " → ".join(filter(None, (path, display, label))), depth+1)
 
     for group in items:

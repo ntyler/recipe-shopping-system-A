@@ -34,16 +34,20 @@ DERIVATIVES = {
     "milk": ("butter", "buttermilk", "cheese", "cheddar", "mozzarella", "parmesan", "ricotta",
              "yogurt", "yoghurt", "ghee", "casein", "caseinate", "caseinates", "whey",
              "heavy cream", "sour cream", "whipping cream", "half and half", "kefir"),
-    "egg": ("ovalbumin", "ovomucoid", "ovoglobulin", "ovomucin", "ovovitellin"),
-    "soy": ("tofu", "edamame", "bean curd"),
+    # Named food sources in Health Canada's priority allergen booklets.
+    # See tests/food_accuracy/sources.md. Avoid ambiguous shorthand such as "til".
+    "egg": ("ovalbumin", "ovomucoid", "ovoglobulin", "ovomucin", "ovovitellin", "ovotransferrin"),
+    "soy": ("tofu", "edamame", "bean curd", "dofu", "kinako", "okara", "soja", "soyabean", "soyabeans", "yuba"),
     "wheat": ("semolina", "durum", "spelt", "farro", "bulgur", "bulghur", "einkorn", "seitan"),
-    "sesame": ("tahini", "tahina", "tehina", "benne", "til seed", "gingelly"),
-    "peanut": ("arachis",), "almond": ("marzipan",),
+    "sesame": ("tahini", "tahina", "tehina", "benne", "til seed", "gingelly", "benniseed",
+               "sesamum indicum", "sim sim"),
+    "peanut": ("arachis", "goober nuts", "goober peas"), "almond": ("marzipan",),
 }
 # Product formulations vary. A possible source requests a label check only.
 POSSIBLE = {
     "milk": ("cream", "caramel sauce", "dark chocolate", "pesto", "crema"),
     "egg": ("mayonnaise", "mayo", "aioli", "meringue", "albumin", "fettuccine", "surimi"),
+    "peanut": ("ground nuts",),
     "sesame": ("hummus", "halva", "halvah", "baba ghanoush"),
     "wheat": ("flour", "pasta", "noodles", "couscous", "soy sauce", "bread", "breadcrumbs"),
     "tree nut": ("pesto", "praline"), "fish": ("worcestershire sauce", "surimi", "caesar dressing"),
@@ -125,6 +129,8 @@ def match(text, key):
         if NEGATION.search(before) or re.match(r"^ free\b", after):
             continue
         if key == "milk":
+            if term == "milk" and re.match(r"^ (?:alternative|substitute)s?\b", after):
+                continue
             if term in ("milk", "butter", "yogurt", "yoghurt", "cheese", "cream", "kefir") and PLANT.search(before):
                 continue
             if term == "butter" and (SPREAD.search(before) or re.match(r"^ (?:beans?|lettuce|squash)\b", after)):
