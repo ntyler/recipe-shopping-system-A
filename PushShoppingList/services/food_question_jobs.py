@@ -26,7 +26,9 @@ personal details, medical advice, assurances of safety, profile names, private l
 Use plain, concise language. """
 PROMPTS = {
     "generate": """Write a natural English question for the chosen recipient about this food, plus zero to
-three short, distinct follow-up questions, and a brief reason for the user. Ask for the most useful
+three short, distinct follow-up questions, and a brief reason for the user. Only ask about the supplied
+topics for each ingredient. If none are supplied, ask a general ingredient question without naming
+restrictions. Bundle names are context, not other ingredients to assess. Ask for the most useful
 missing information first. Combine overlapping issues. Prioritize documented conflicts, allergies,
 specific likely hidden ingredients, relevant processing and cross-contact. For fried foods ask about
 the coating and shared oil if relevant to an active restriction. Preserve explicit cross-contact
@@ -38,7 +40,8 @@ If answers conflict ask for clarification. Only ask about optional items supplie
 Always end each question with a question mark. Do not include the restaurant name or names of people.
 Keep the primary question under 340 characters and each follow-up under 240. No greeting or headings.""",
     "translate": """Translate only the supplied questions into Spanish, preserving their order, number,
-ingredients, allergen distinctions, uncertainty, negation and cross-contact wording. Add nothing.""",
+ingredients, allergen distinctions, uncertainty, negation and cross-contact wording. Preserve tokens
+like TERM1X exactly, in the same question. Add nothing.""",
     "analyze": """Extract only facts explicitly about the requested item in this response. Each fact
 needs an exact contiguous verbatim quote of up to 500 characters from the response. Use short English
 values (up to 100 characters), one simple component name per contains/excludes/possible/cross_contact.
@@ -63,7 +66,8 @@ def validate(action, result, data):
         maximum = 5
     else:
         strings = result["followups"]
-        maximum = 3
+        # Translation can include one more question covering the selected checks.
+        maximum = 4 if action == "translate" else 3
         if action == "translate" and (not isinstance(strings, list) or len(strings) != len(data["followups"])):
             raise ValueError()
     if not isinstance(strings, list) or len(strings) > maximum:

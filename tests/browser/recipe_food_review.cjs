@@ -203,6 +203,8 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await shield.click();
             assert.equal(page.url(),address);
             assert(await page.title());
+            // Preview lists the selected components once, outside the Swap alternatives.
+            await group.locator(':scope > .food-choice-warning[data-kind=selected]').waitFor();
             await group.locator('details:not([open]) summary').first().click();
             await showShield();
             await shot('wheat-' + await shield.getAttribute('data-status'));
@@ -212,10 +214,16 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             assert.match(await bar.innerText(), /Cooking liquid → Fish broth → Wheat/);
             assert.match(await bar.innerText(), /Contains Gluten/i);
             assert.match(await bar.innerText(), /No Gluten/);
-            await group.locator('[data-selected=true] .food-choice-warning[data-kind=selected]').waitFor();
+            await row.locator('.food-review-reason').filter({hasText:'Contains Gluten'}).waitFor();
+            await row.locator('.fq-trigger').click();
+            const question = page.locator('.fq-dialog[open]');
+            await question.locator('.fq-chip').filter({hasText:'Confirmed conflict'}).waitFor();
+            assert.match(await question.locator('.fq-primary p').innerText(),/alternative to Wheat.*gluten/i);
+            await button(question,'Close').click();
             await button(head,'Quick Edit').click();
             await page.locator('.is-quick-editing .food-review-toggle[data-status=conflict]').waitFor();
             if (!await row.isVisible()) await group.locator('summary').first().click();
+            await group.locator('[data-selected=true] .food-choice-warning[data-kind=selected]').waitFor();
             await group.locator('[value=water]').check();
             await status('alternative',1,true);
             await group.locator('[data-selected=false] .food-choice-warning[data-kind=alternative]').waitFor();

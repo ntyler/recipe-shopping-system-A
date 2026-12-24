@@ -127,6 +127,8 @@ export function createFoodReview(state, signal) {
     function ask(entry, label, read) {
         return window.foodQuestions.button(() => ({
             url:state.url, title:state.model.title, cuisine:state.model.cuisine,
+            bundle:entry && !entry.parent && entry.option.items.length > 1
+                ? entry.option.items.map(item => item.ingredient) : undefined,
             method:(state.draft?.instructions || []).map?.(s => s.instruction || s).join(' '),
             whole:!entry, include_alternatives:!!entry,
             items:(entry ? [entry] : entries.filter(e => !e.parent)).map(e => ({

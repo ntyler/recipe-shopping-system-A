@@ -97,6 +97,40 @@ dialog.fq-dialog button:not(.fq-primary-btn) { background: var(--app-surface); c
 .fq-dialog .fq-settings > label:first-child { flex: 1; }
 .fq-dialog .fq-settings label:first-child { display: flex; align-items: center; gap: 12px; }
 .fq-dialog .fq-settings select { max-width: 215px; }
+.fq-dialog [hidden] { display: none !important; }
+.fq-dialog .fq-concerns {
+    padding: 12px 14px 6px; background: var(--app-surface-soft);
+    border: 1px solid var(--app-border-strong); border-radius: 12px;
+}
+.fq-dialog .fq-tally, .fq-dialog .fq-options { display: flex; align-items: center; gap: 7px; }
+.fq-dialog .fq-tally { font-size: 13px; }
+.fq-dialog .fq-tally small { margin-left: auto; flex: none; }
+.fq-dialog .fq-tally svg {
+    width: 17px; height: 17px; display: block; stroke: var(--app-warning,#d99918);
+    stroke-width: 1.8; fill: none; stroke-linejoin: round; stroke-linecap: round;
+}
+.fq-dialog .fq-options { margin-block: 10px 3px; flex-wrap: wrap; }
+.fq-dialog .fq-options.is-expanded { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: stretch; }
+.fq-dialog label.fq-chip {
+    display: flex; gap: 7px; align-items: center; cursor: pointer; border-radius: 8px;
+    border: 1px solid var(--app-border-strong); padding: 6px 9px; min-height: 32px;
+    max-width: 100%; background: var(--app-surface);
+}
+.fq-dialog .fq-chip input[type=checkbox] { flex: none; min-height: 0; }
+.fq-dialog .fq-chip:has(:checked) {
+    background: color-mix(in srgb,var(--app-primary-hover) 10%,var(--app-surface));
+    border-color: color-mix(in srgb,var(--app-primary-hover) 64%,var(--app-surface));
+}
+.fq-dialog .fq-chip:hover { border-color: var(--app-primary-hover); }
+.fq-dialog .fq-chip .fq-confirmed_conflict { color: var(--app-danger); }
+dialog.fq-dialog .fq-concerns button.fq-more {
+    border: 0; background: transparent; color: var(--app-primary-hover); padding: 4px 2px;
+}
+.fq-dialog .fq-concerns button.fq-more:hover { text-decoration: underline; }
+.fq-dialog .fq-concerns .fq-actions { gap: 12px; }
+.fq-dialog .fq-primary .fq-additional {
+    font-size: 14px; border-top: 1px solid var(--app-border-strong); padding-top: 10px; margin-bottom: 12px;
+}
 .fq-dialog .fq-questions > .fq-actions button { flex: 1 1 auto; }
 .fq-dialog label { display: grid; gap: 5px; font-size: 12px; font-weight: 600; min-width: 0; }
 .fq-dialog label.fq-check { display: flex; align-items: center; gap: 7px; min-height: 35px; cursor: pointer; }
@@ -114,6 +148,10 @@ dialog.fq-dialog button:not(.fq-primary-btn) { background: var(--app-surface); c
 .fq-dialog .fq-line { padding-block: 7px; justify-content: space-between; }
 .fq-dialog :is(.fq-record,.fq-fact) { padding: 12px; background: var(--app-surface-soft); border-radius: 8px; gap: 6px; margin-block: 5px; }
 @media (max-width: 600px) {
+    .fq-dialog .fq-concerns { padding: 10px 10px 5px; }
+    .fq-dialog label.fq-chip { min-height: 40px; }
+    .fq-dialog .fq-concerns .fq-actions { gap: 8px; }
+    .fq-dialog .fq-options.is-expanded { grid-template-columns: repeat(auto-fit,minmax(min(137px,100%),1fr)); }
     .fq-dialog fieldset, .fq-dialog :is(header,footer) { padding: 13px; }
     .fq-dialog button { min-height: 40px; }
     .fq-dialog .fq-primary .fq-actions button { flex: 1 1 auto; }

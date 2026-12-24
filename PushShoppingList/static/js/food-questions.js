@@ -71,6 +71,152 @@ window.foodQuestions = (() => {
         box.append(el('summary',title));
         return box;
     }
+    function concernPanel(checks, selected, onChange) {
+        const panel = el('section','','fq-concerns');
+        const header = el('div','','fq-tally');
+        const warning = el('span');
+        warning.innerHTML = recipeEditSvgIcon('warning');
+        warning.setAttribute('aria-hidden','true');
+        const count = el('small');
+        count.setAttribute('role','status');
+        const total = checks.length;
+        const verify = checks.every(c => c.state === 'unknown');
+        const heading = el('strong',total + (total === 1 ? ' dietary check' : ' dietary checks') +
+            (verify ? (total === 1 ? ' needs verification' : ' need verification') : ''));
+        header.append(warning,heading,count);
+        const options = el('div','','fq-options');
+        options.id = 'fq-dietary-concerns';
+        options.setAttribute('role','group');
+        options.setAttribute('aria-label','Dietary concerns to ask about');
+        let expanded = false;
+        const labels = checks.map(c => {
+            const label = el('label','','fq-chip');
+            const check = input('checkbox');
+            check.checked = selected.has(c.id);
+            check.onchange = () => {
+                if (check.checked) selected.add(c.id);
+                else selected.delete(c.id);
+                update();
+                onChange();
+            };
+            const text = el('span',c.name);
+            if (c.state !== 'unknown') text.append(el('small',states[c.state], 'fq-'+c.state));
+            label.append(check,text);
+            options.append(label);
+            return label;
+        });
+        function setAll(all) {
+            if (selected.size === (all ? total : 0)) return;
+            selected.clear();
+            labels.forEach((label,i) => {
+                label.firstChild.checked = all;
+                if (all) selected.add(checks[i].id);
+            });
+            update();
+            onChange();
+        }
+        const controls = el('div','','fq-actions');
+        const more = action('+' + (total-4) + ' more', () => toggle(true),'fq-more');
+        const view = action('', () => toggle(!expanded),'fq-more');
+        const all = action('Select all', () => setAll(true),'fq-more');
+        const clear = action('Clear selection', () => setAll(false),'fq-more');
+        if (total > 4) {
+            options.append(more);
+            controls.append(view);
+            for (const btn of [more,view]) btn.setAttribute('aria-controls',options.id);
+        }
+        if (total > 1) controls.append(all,clear);
+        function update() {
+            count.textContent = selected.size + ' selected';
+            labels.forEach((label,i) => { label.hidden = !expanded && i >= 4; });
+            more.hidden = expanded;
+            view.textContent = expanded ? 'Show fewer' : 'View all dietary concerns';
+            view.setAttribute('aria-expanded',String(expanded));
+            more.setAttribute('aria-expanded',String(expanded));
+            all.hidden = clear.hidden = !expanded && total > 4;
+            options.classList.toggle('is-expanded',expanded);
+        }
+        function toggle(value) {
+            expanded = value;
+            update();
+            labels[expanded ? 4 : 0].firstChild.focus();
+        }
+        update();
+        panel.append(header,options,controls);
+        return panel;
+    }
+    function localMessage(report, chosen) {
+        if (!report.concerns?.length) return report.local;
+        const {primary,targeted,reason} = report.wording;
+        const words = [...new Set(chosen.map(c => c.wording).filter(Boolean))];
+        const list = new Intl.ListFormat('en').format(words);
+        const conflict = chosen.some(c => c.state === 'confirmed_conflict');
+        let question = conflict ? report.local.primary : primary;
+        if (words.length && words.length <= 3 && list.length <= 100) {
+            question = conflict ? question + ' Could you check for ' + list + '?'
+                : targeted.replace('{checks}',() => list);
+        }
+        const followups = chosen.some(c => c.state === 'cross_contact')
+            ? ['Is any equipment or cooking oil shared with other foods?'] : [];
+        return {primary:question,reason,followups};
+    }
+    // Supplement a broad question when the recipient would otherwise miss a check.
+    function extraChecks(message,chosen) {
+        const included = [message.primary,...message.followups].join(' ').toLowerCase();
+        const missing = [...new Set(chosen.map(c => c.wording).filter(s => s && !included.includes(s.toLowerCase())))];
+        if (!missing.length) return '';
+        return 'Could you also check for ' + new Intl.ListFormat('en').format(missing) + '?';
+    }
+    function translationRequest(message, chosen, extra) {
+        const terms = [...new Set(chosen.filter(c => !c.shareable).map(c => c.wording).filter(Boolean))];
+        terms.sort((a,b) => b.length-a.length);
+        // No rule labels, profile metadata or unapproved custom terms are sent for translation.
+        function mask(text) {
+            terms.forEach((word,i) => { text = text.replaceAll(word,'TERM'+(i+1)+'X'); });
+            return text;
+        }
+        const primary = mask(message.primary);
+        const followups = message.followups.map(mask);
+        if (extra) followups.push(mask(extra));
+        function restore(original,translated) {
+            const markers = text => (text.match(/TERM\d+X/g) || []).sort().join(' ');
+            if (markers(original) !== markers(translated)) {
+                throw Error('Could not preserve private terms. Please use the original.');
+            }
+            return translated.replace(/TERM(\d+)X/g,(token,n) => terms[n-1] || token);
+        }
+        return {message:{primary,followups}, restore(result) {
+            const lines = result.followups.map((s,i) => restore(followups[i],s));
+            const additional = extra ? lines.pop() : '';
+            return {primary:restore(primary,result.primary), followups:lines, extra:additional};
+        }};
+    }
+    function sharedDetails(report,chosen) {
+        if (!report.concerns?.length) return report.shared;
+        const food = {...report.shared.ingredients[0], topics:chosen.flatMap(c => c.topics),
+            state:chosen.find(c => c.topics.length)?.state || 'unknown'};
+        if (!chosen.length) {
+            for (const key of ['reported','components','incomplete','listed_ingredients']) delete food[key];
+        }
+        return {...report.shared,ingredients:[food]};
+    }
+    function reviewDetails(why,report) {
+        if (!report.concerns?.length) {
+            for (const item of report.items)
+                why.append(el('strong',item.name+' · '+states[item.state]),el('div',item.labels.join(', ')));
+        } else {
+            const groups = new Map();
+            for (const c of report.concerns) {
+                const key = [states[c.state],c.detail].filter(Boolean).join(' · ');
+                if (!groups.has(key)) groups.set(key,new Set());
+                groups.get(key).add(c.label);
+            }
+            for (const [key,labels] of groups) why.append(el('strong',key),el('p',[...labels].join(', ')));
+            why.append(el('small','Your selection changes the question only. All Food Review findings still apply.'));
+        }
+        const reminders = report.items[0]?.shopping;
+        if (reminders?.length) why.append(el('strong','Shopping reminders'),el('p',reminders.join(', ')));
+    }
     const post = data => window.ingredientAssessments.request(data,'/api/food_rules/questions');
     const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 
@@ -95,7 +241,15 @@ window.foodQuestions = (() => {
         const originalScroll = document.querySelector('#appContent')?.scrollTop;
         let report, current, translated, spanish, generated, editing=false, changed=false, busy=false;
         let job, stop, cancelled=false;
+        let selected = new Set(), outdated=false;
+        const chosen = () => (report.concerns || []).filter(c => selected.has(c.id));
+        const invalidate = () => box.close();
+        const channel = window.BroadcastChannel && new BroadcastChannel('pantry-food-rules');
+        channel?.addEventListener('message',invalidate);
+        window.addEventListener('pantry-food-rules',invalidate);
         box.onclose = () => {
+            channel?.close();
+            window.removeEventListener('pantry-food-rules',invalidate);
             box.remove();
             if (opener.isConnected) opener.focus({preventScroll:true});
             const content = document.querySelector('#appContent');
@@ -167,10 +321,13 @@ window.foodQuestions = (() => {
             },'Copying…');
         }
         function render(data, preserve=false) {
+            const sameItem = preserve || (data.selection_scope && report?.selection_scope === data.selection_scope && !data.changed);
+            if (!sameItem) selected = new Set(data.selected_concerns || []);
             report = data;
             editing = false;
             if (!preserve) {
-                current = report.local;
+                outdated = sameItem && (generated || outdated);
+                current = localMessage(report,chosen());
                 generated = spanish = false;
                 translated = null;
             }
@@ -191,6 +348,16 @@ window.foodQuestions = (() => {
                 alt.onchange = () => { payload.include_alternatives = alt.checked; run(inspect); };
             }
             main.append(settings);
+            if (report.concerns?.length) {
+                main.append(concernPanel(report.concerns,selected,() => {
+                    outdated = generated || outdated;
+                    generated = spanish = false;
+                    translated = null;
+                    current = localMessage(report,chosen());
+                    show('');
+                    draw();
+                }));
+            }
             if (report.changed) {
                 const note = el('div','','fq-note');
                 note.classList.toggle('fq-conflict',report.changed.some(row => row.after === 'confirmed_conflict'));
@@ -203,67 +370,78 @@ window.foodQuestions = (() => {
                 note.append(el('small','Based on your recorded information. Missing details cannot establish safety.'));
                 main.append(note);
             }
-            if (current) {
-                const questions = el('section','','fq-questions');
-                main.append(questions);
-                function draw() {
-                    const message = spanish ? translated : current;
-                    const primary = el('div','','fq-primary');
-                    primary.append(el('small', (generated ? 'AI suggestion' : 'Local suggestion') + ' · ' +
-                        (spanish ? 'Español' : 'English')),el('p',message.primary));
-                    const controls = el('div','','fq-actions');
-                    controls.append(action('Copy question',() => copy(message.primary)),
-                        action('Copy all',() => copy([message.primary,...message.followups].join('\n\n'))));
-                    if (translated) {
-                        controls.append(action(spanish ? 'Show original' : 'Show Spanish',() => { spanish=!spanish; draw(); }));
-                    } else controls.append(action('Translate to Spanish · AI',() => run(async () => {
-                        translated = (await ai('translate',{message:{primary:current.primary,followups:current.followups}})).result;
-                        spanish = true;
-                        draw();
-                        return 'Spanish translation ready. Check names and restrictions before sharing.';
-                    },'Translating…')));
-                    primary.append(controls);
-                    questions.replaceChildren(primary);
-                    if (message.followups.length) {
-                        const more = details('Follow-up questions (' + message.followups.length + ')');
-                        message.followups.forEach((q,i) => {
-                            const line = el('div','','fq-line');
-                            const btn = action('Copy',() => copy(q));
-                            btn.setAttribute('aria-label','Copy follow-up ' + (i+1));
-                            line.append(el('span',q),btn);
-                            more.append(line);
-                        });
-                        questions.append(more);
-                    }
-                    const why = details('Why ask?');
-                    why.append(el('p',current.reason));
-                    for (const item of report.items) {
-                        why.append(el('strong',item.name+' · '+states[item.state]),el('div',item.labels.join(', ')));
-                    }
-                    questions.append(why);
-                    const buttons = el('div','','fq-actions');
-                    buttons.append(action(generated ? 'Regenerate with AI' : 'Generate with AI',() => run(async () => {
-                        const result = await ai('generate',{refresh:generated});
-                        current = result.result;
-                        generated = true;
-                        translated = null;
-                        spanish = false;
-                        draw();
-                        viewport.scrollTop = 0;
-                        return result.cached ? 'Reused a saved question.' : 'Review the wording before sharing.';
-                    },'Preparing questions…'),'fq-primary-btn'),action('Record answer',() => edit(report.items[0])));
-                    questions.append(buttons);
+            const questions = el('section','','fq-questions');
+            const disclosure = el('pre'), privacy = el('small');
+            function draw() {
+                const checks = chosen();
+                disclosure.textContent = JSON.stringify(sharedDetails(report,checks),null,2);
+                const local = checks.filter(c => !c.shareable && c.wording);
+                privacy.hidden = !local.length;
+                privacy.textContent = 'Private terms stay out of AI requests and remain in English. Copy all includes them.';
+                const message = spanish ? translated : current;
+                const extra = spanish ? translated.extra : extraChecks(current,checks);
+                const primary = el('div','','fq-primary');
+                primary.append(el('small', (generated ? 'AI suggestion' : 'Local suggestion') + ' · ' +
+                    (spanish ? 'Español' : 'English')),el('p',message.primary));
+                if (extra) primary.append(el('div',extra,'fq-additional'));
+                const controls = el('div','','fq-actions');
+                controls.append(action('Copy question',() => copy(message.primary)),
+                    action('Copy all',() => copy([message.primary,extra,...message.followups].filter(Boolean).join('\n\n'))));
+                if (translated) {
+                    controls.append(action(spanish ? 'Show original' : 'Show Spanish',() => { spanish=!spanish; draw(); }));
+                } else controls.append(action('Translate to Spanish · AI',() => run(async () => {
+                    const request = translationRequest(current,checks,extra);
+                    translated = request.restore((await ai('translate',{message:request.message})).result);
+                    spanish = true;
+                    draw();
+                    return 'Spanish translation ready. Check names and restrictions before sharing.';
+                },'Translating…')));
+                primary.append(controls);
+                questions.replaceChildren(primary);
+                if (outdated) questions.prepend(el('small','Previous AI suggestion is out of date. Showing the updated local question.'));
+                if (message.followups.length) {
+                    const more = details('Follow-up questions (' + message.followups.length + ')');
+                    message.followups.forEach((q,i) => {
+                        const line = el('div','','fq-line');
+                        const btn = action('Copy',() => copy(q));
+                        btn.setAttribute('aria-label','Copy follow-up ' + (i+1));
+                        line.append(el('span',q),btn);
+                        more.append(line);
+                    });
+                    questions.append(more);
                 }
+                const why = details('Why ask?');
+                why.append(el('p',current.reason));
+                reviewDetails(why,report);
+                questions.append(why);
+                const buttons = el('div','','fq-actions');
+                buttons.append(action(generated || outdated ? 'Regenerate with AI' : 'Generate with AI',() => run(async () => {
+                    const options = {refresh:generated};
+                    if (report.concerns?.length) options.selected_concerns = checks.map(c => c.id);
+                    const result = await ai('generate',options);
+                    current = result.result;
+                    generated = true;
+                    outdated = false;
+                    translated = null;
+                    spanish = false;
+                    draw();
+                    viewport.scrollTop = 0;
+                    return result.cached ? 'Reused a saved question.' : 'Review the wording before sharing.';
+                },'Preparing questions…'),'fq-primary-btn'),action('Record answer',() => edit(report.items[0])));
+                questions.append(buttons);
+            }
+            if (current) {
+                main.append(questions);
                 draw();
                 if (report.custom) {
                     const custom = field(main,'Include custom matching terms',input('checkbox'),payload.custom);
                     custom.onchange = () => { payload.custom=custom.checked; run(inspect); };
                 }
-                main.append(el('small',(report.enabled ? '' : 'Automatic assessment is off. ') +
-                    'AI actions use your allowance. Generate sends dish, source and food details with relevant terms. Translation sends only the questions. Nothing is sent to the recipient.'));
+                main.append(privacy,el('small',(report.enabled ? '' : 'Automatic assessment is off. ') +
+                    'AI actions use your allowance. Nothing is sent to the recipient.'));
                 const sharing = details('What will AI receive?');
-                sharing.append(el('p','Only these details will be sent when you generate a question.'),
-                    el('pre',JSON.stringify(report.shared,null,2)));
+                sharing.append(el('p','Translation sends only the questions, with private terms hidden. Generate sends the details below.'),
+                    disclosure);
                 main.append(sharing);
             } else main.append(el('p','No selected ingredients need a question.'));
             for (const item of report.items) {

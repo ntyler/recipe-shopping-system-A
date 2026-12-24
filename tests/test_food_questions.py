@@ -8,6 +8,7 @@ import pytest
 from flask import session
 
 from PushShoppingList.services import food_question_jobs as jobs, food_questions as questions
+from PushShoppingList.services.food_rules_service import DEFAULT_FOOD_RULES
 from PushShoppingList.services import recipe_edit_service as editor, recipe_food_review
 from PushShoppingList.services import job_service, recipe_discovery
 from test_ingredient_assessments import studio, execute, enable
@@ -46,6 +47,10 @@ def kitchen(studio, monkeypatch):
         studio.events.append((kind, payload))
         result = {"food_generate": QUESTION, "food_translate": SPANISH,
                   "food_analyze": dict(facts=[FACT], remaining=["Is any equipment shared?"])}[kind]
+        if kind == "food_translate" and "TERM1X" in payload["primary"]:
+            result = dict(primary="¿Pueden comprobar si contiene TERM1X?", followups=[])
+        if kind == "food_translate" and len(payload["followups"]) == 2:
+            result = dict(SPANISH, followups=[*SPANISH["followups"], "¿Podrían comprobar también si contiene gluten?"])
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(result)))])
 
     monkeypatch.setattr(jobs, "throttled_chat_completion", respond)
@@ -141,6 +146,86 @@ def test_partial_disclosure(kitchen, kind, value, expected):
     answer = kind + " " + value
     result = record(kitchen, answer=answer, facts=[dict(kind=kind, value=value, quote=answer)])
     assert result["items"][0]["state"] == expected
+    assert [c["state"] for c in result["concerns"]] == ([] if kind == "excludes" and value == "gluten" else [expected])
+
+
+@pytest.fixture
+def many_checks(kitchen, tmp_path):
+    rules = [*DEFAULT_FOOD_RULES["avoid"], dict(label="No gluten", terms=["gluten"]),
+             dict(label="Private note", terms=["GLUTEN"])]
+    review = [dict(label="Review concentrated iodine sources", terms=["kelp","dulse"])]
+    (data_dir(tmp_path) / "food_rules.json").write_text(json.dumps({"avoid":rules,"review":review}))
+    return kitchen
+
+
+def test_only_selected_checks_are_shared(many_checks):
+    k = many_checks
+    data = dict(payload({"ingredient":"Bouillon cubes"}), bundle=["chicken broth", "Bouillon cubes"])
+    report = call(k, **data)
+    assert len(report["concerns"]) == 16
+    assert report["concerns"][0]["name"] == "Gluten"
+    assert {"MSG","BHT","BHA","Nitrates","Sweeteners"} <= {c["name"] for c in report["concerns"]}
+    assert report["selected_concerns"] == [c["id"] for c in report["concerns"][:3]]
+    assert report["shared"]["ingredients"][0]["bundle"] == data["bundle"]
+    assert "brand of bouillon cubes" in report["wording"]["primary"]
+    assert not k.events
+    ids = {c["name"]: c["id"] for c in report["concerns"]}
+    old = context(k, data)
+    for invalid in ("gluten", ["bogus"], [ids["Gluten"]] * 2, [{}]):
+        call(k, "generate", **old, selected_concerns=invalid, status=400, consent=True)
+    call(k, "generate", **context(k), selected_concerns=[ids["Gluten"]], status=400, consent=True)
+    first = task(k, **old, selected_concerns=[ids["Gluten"]])
+    assert k.events[-1][1] == report["shared"]
+    assert [t["food"] for t in k.events[-1][1]["ingredients"][0]["topics"]] == ["gluten"]
+    assert task(k, **old, selected_concerns=[])["job"] != first["job"]
+    assert k.events[-1][1]["ingredients"][0]["topics"] == []
+    assert "gluten" not in str(k.events[-1][1])
+    assert not any(t in str(k.events) for t in ("Private note", "citric acid", "My Profile", "No gluten"))
+    enable(k, custom=True)
+    custom = context(k, dict(data,custom=True))
+    task(k, **custom, selected_concerns=[ids["Citric acid"]])
+    assert [t["food"] for t in k.events[-1][1]["ingredients"][0]["topics"]] == ["citric acid"]
+
+
+def test_concerns_keep_rules_together_and_reminders_separate(kitchen, tmp_path):
+    rules = dict(avoid=[dict(label="My personal label",terms=["soy","soya"]),
+                        dict(label="My personal label",terms=["gluten"])],
+                 require=[dict(label="Buy organic",terms=["organic"])])
+    (data_dir(tmp_path) / "food_rules.json").write_text(json.dumps(rules))
+    data = dict(items=[dict(item=ITEM,alternative=True)],include_alternatives=True)
+    report = call(kitchen, **data)
+    assert report["items"][0]["alternative"]
+    assert report["items"][0]["shopping"] == ["Buy organic"]
+    assert {c["name"] for c in report["concerns"]} == {"Soy or soya", "Gluten"}
+    assert "personal label" not in str(report["shared"])
+    assert "Buy organic" not in str(report["shared"])
+    assert call(kitchen, **payload({"ingredient":"Water"}))["concerns"] == []
+
+
+def test_many_checks_browser(many_checks):
+    k = many_checks
+    with k.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        before = editor.load_recipe_output(URL)
+        broth = dict(ingredient="chicken broth", recipe_ingredient_id="broth", default_option_id="stock",
+                     substitutions=[
+                         dict(ingredient=name, quantity=amount, unit="cup", alternative_id=key,
+                              alternative_label=label, alternative_component_order=i,
+                              option_type="original" if key == "stock" else "recipe_choice")
+                         for key, label, parts in [
+                             ("stock","chicken broth + Bouillon cubes",[("chicken broth","2"),("Bouillon cubes","1")]),
+                             ("veg","vegetable broth",[("vegetable broth","2")])]
+                         for i,(name,amount) in enumerate(parts)])
+        editor.save_recipe_output(URL, {**before, "ingredients":[broth,ITEM]})
+    cookie = k.client.get_cookie(k.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "food_questions.cjs"
+    result = run_browser(k.app, f"require({json.dumps(str(script.resolve()))})",
+                         {"name":cookie.key, "value":cookie.value, "many":True})
+    assert result["errors"] == []
+    assert [kind for kind, _ in k.events] == ["food_generate","food_translate"]
+    assert k.events[0][1] == result["shared"]
+    assert k.events[0][1]["ingredients"][0]["topics"] == []
+    assert all(t not in str(k.events) for t in ("gluten","citric acid","MSG","My Profile","No nitrates"))
 
 
 def test_expiration_and_contradictory_sources(kitchen):

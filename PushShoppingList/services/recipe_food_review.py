@@ -34,7 +34,7 @@ def _shopping_check(rule, hit):
     return bool(terms) and all(_PURCHASE_ATTRIBUTE.fullmatch(str(term).strip()) for term in terms)
 
 
-def inspect_item(item, rules, household=None, *, structured=False):
+def inspect_item(item, rules, household=None, *, structured=False, include_rule_terms=False):
     # Preserve the existing review of ambiguous ingredient text, including OR choices.
     from PushShoppingList.routes.main_routes import recipe_view_ingredient_food_review
     name = ingredient_option_service.ingredient_name(item)
@@ -53,6 +53,9 @@ def inspect_item(item, rules, household=None, *, structured=False):
         elif outcome == "preferred":
             checks.append(hit)
         else:
+            if include_rule_terms:
+                # The question dialog needs the exact rule, even when labels coincide.
+                hit["terms"] = rule["terms"]
             issues.append(hit)
     for label in result["blocked_by"]:
         if not any(issue["label"] == label for issue in issues):
