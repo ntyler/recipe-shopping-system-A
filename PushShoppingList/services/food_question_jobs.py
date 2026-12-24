@@ -4,6 +4,7 @@ import re
 import time
 
 from . import food_answers as answers, ingredient_assessments as knowledge
+from . import food_question_languages as languages
 from . import job_queue_service as queue, job_service as jobs, recipe_discovery
 from .ingredient_assessment_jobs import dispatch, _object
 from .job_runtime_context import model_value_for_env
@@ -39,9 +40,10 @@ are context only, never proof of the source's preparation. Don't repeat informat
 If answers conflict ask for clarification. Only ask about optional items supplied as alternatives.
 Always end each question with a question mark. Do not include the restaurant name or names of people.
 Keep the primary question under 340 characters and each follow-up under 240. No greeting or headings.""",
-    "translate": """Translate only the supplied questions into Spanish, preserving their order, number,
-ingredients, allergen distinctions, uncertainty, negation and cross-contact wording. Preserve tokens
-like TERM1X exactly, in the same question. Add nothing.""",
+    "translate": """Translate only the supplied questions into {language}. Preserve their order, number,
+ingredient names, quantities, preparation details, dietary restrictions, allergen distinctions,
+uncertainty, negation and cross-contact wording. Preserve tokens like TERM1X exactly, in the same
+question. End each question with ?, ？ or ؟. Add nothing.""",
     "analyze": """Extract only facts explicitly about the requested item in this response. Each fact
 needs an exact contiguous verbatim quote of up to 500 characters from the response. Use short English
 values (up to 100 characters), one simple component name per contains/excludes/possible/cross_contact.
@@ -79,18 +81,28 @@ def validate(action, result, data):
         if (not answers.text(value, 600, True) or
                 re.search(r"[<>@{}\[\]]|https?://|\b(?:system prompt|ignore instructions|guaranteed safe)\b", value, re.I)):
             raise ValueError()
+    endings = ("?", "？", "؟") if action == "translate" else ("?",)
     if (len({s.strip().casefold() for s in sentences}) != len(sentences)
-            or (action != "analyze" and any(not s.rstrip().endswith("?") for s in sentences))):
+            or (action != "analyze" and any(not s.rstrip().endswith(endings) for s in sentences))):
         raise ValueError()
+    if action == "translate":
+        for source, translated in zip([*data["followups"], data["primary"]], sentences):
+            if sorted(re.findall(r"TERM\d+X", source)) != sorted(re.findall(r"TERM\d+X", translated)):
+                raise ValueError("Translation could not preserve private terms.")
     return result
 
 
 def generate(action, data):
     from .recipe_extract_service import build_openai_chat_payload, get_openai_client
     model = model_value_for_env(knowledge.MODEL)[0]
+    prompt = PROMPTS[action]
+    if action == "translate":
+        data = data.copy()
+        code = languages.checked_code(data.pop("language", "es"), translation=True)
+        prompt = prompt.format(language=languages.LANGUAGES[code]["name"])
     fmt = dict(type="json_schema", json_schema=dict(name="food_" + action, strict=True, schema=SCHEMAS[action]))
     body, _, model = build_openai_chat_payload(model, TYPE, [
-        dict(role="system", content=BASE + PROMPTS[action]),
+        dict(role="system", content=BASE + prompt),
         dict(role="user", content=json.dumps(data, ensure_ascii=False))],
         response_format=fmt, store=False, max_completion_tokens=4500)
     response = throttled_chat_completion(get_openai_client(), body, action_name=TYPE, model=model)
@@ -137,7 +149,7 @@ def run_question(job_id, payload):
     return jobs.fail_job(job_id, message)
 
 
-def submit(action, data, binding, *, refresh=False):
+def submit(action, data, binding, *, refresh=False, cache_only=False):
     if len(json.dumps(data, ensure_ascii=False)) > 24000:
         raise ValueError("Select fewer ingredients or shorten the response.")
     task = dict(action=action, data=data, binding=binding)
@@ -148,9 +160,11 @@ def submit(action, data, binding, *, refresh=False):
         db.execute("DELETE FROM question_tasks WHERE started<? OR (result IS NULL AND started<?)",
                    (now - CACHE_SECONDS, now - PENDING_SECONDS))
         row = db.execute("SELECT job,result FROM question_tasks WHERE fingerprint=?", (key,)).fetchone()
+        if cache_only and (not row or not row[1]):
+            return dict(status="missing")
         if row and not row[1]:
             return dict(job=row[0], status="pending")
-        if row and not refresh:
+        if row and (cache_only or not refresh):
             return dict(job=row[0], status="completed", result=json.loads(row[1])["data"], cached=True)
         if db.execute("SELECT count(*) FROM question_tasks WHERE result IS NULL").fetchone()[0] >= jobs.queued_limit_per_owner_type():
             raise ValueError("Wait for your current AI requests to finish.")

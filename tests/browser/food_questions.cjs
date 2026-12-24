@@ -1,7 +1,7 @@
 const {chromium} = require(process.argv[1]);
 const assert = require('node:assert/strict');
 const base = process.argv[2];
-const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const {master,many,mixed,sizes,languages,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 (async () => {
     const browser = await chromium.launch({channel:process.env.AI_PANTRY_BROWSER_CHANNEL || 'chrome'});
     const context = await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce',hasTouch:!!mixed});
@@ -70,6 +70,12 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
     };
     const read = button(dialog,'Read aloud in English'), stop = button(dialog,'Stop reading in English');
     const spanish = button(dialog,'Read aloud in Spanish');
+    const language = dialog.getByRole('combobox',{name:'Language',exact:true});
+    const chooseLanguage = async code => {
+        await language.selectOption(code);
+        await dialog.locator('.fq-primary p[lang^="'+code+'-"]').waitFor();
+        assert.equal(await language.inputValue(),code);
+    };
     const autoShare = dialog.getByRole('checkbox',{name:'Auto-share',exact:true});
     const consent = dialog.getByRole('group',{name:'Use an online Spanish voice?'});
     const approve = button(consent,'Share and read once');
@@ -181,6 +187,103 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
         assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
         const snapshot = () => page.evaluate(()=>recipeEditorCurrentSaveSnapshot());
         const original = await snapshot();
+        if (languages) {
+            const open = async () => {
+                await row.locator('.fq-trigger').click();
+                await language.waitFor();
+            };
+            const primary = dialog.locator('.fq-primary p');
+            const reset = button(dialog,'Forget the saved language for this restaurant');
+            const suggestion = dialog.getByRole('button',{name:/Spanish suggested/});
+            const requests = [];
+            let releaseItalian;
+            const hold = new Promise(resolve => { releaseItalian = resolve; });
+            await page.route('**/api/food_rules/questions', async route => {
+                const request = route.request().postDataJSON();
+                if (request.action !== 'translate' || request.cache_only) return route.fallback();
+                requests.push(request.language);
+                if (request.language === 'it') {
+                    await hold;
+                    return route.fulfill({json:{ok:true,status:'completed',result:{primary:'Domanda precedente?',followups:[]}}});
+                }
+                if (request.language === 'de') return route.fulfill({json:{ok:true,status:'failed',error:'AI allowance reached.'}});
+                return route.fallback();
+            });
+            await open();
+            assert.equal(await language.inputValue(),'en');
+            assert.equal(await language.locator('option').count(),13);
+            assert.match(await suggestion.getAttribute('title'),/Peruvian cuisine and the dish name/);
+            await suggestion.click();
+            assert(await dialog.locator('.fq-language-reason').isVisible());
+            assert.deepEqual(requests,[]);
+            await capture('recommended');
+            await suggestion.click();
+            const english = await primary.innerText();
+            await chooseLanguage('es');
+            await reset.waitFor();
+            await capture('translated');
+            const text = await primary.innerText();
+            await button(dialog,'Copy question').click();
+            await dialog.getByText('Copied to clipboard.').waitFor();
+            assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),text);
+            await spanish.click();
+            await checkSpeech('es-ES');
+            await page.evaluate(() => speechSynthesis.load(['en-US','fr-CA'],['fr-FR','es-ES','ar-SA','ja-JP']));
+            await chooseLanguage('fr');
+            await silent();
+            await button(dialog,'Read aloud in French').click();
+            await checkSpeech('fr-FR');
+            await capture('french-reading');
+            await chooseLanguage('es');
+            await silent();
+            assert.equal(await primary.innerText(),text);
+            assert.deepEqual(requests,['es','fr']);
+            await chooseLanguage('en');
+            assert.equal(await primary.innerText(),english);
+            const saved = page.waitForResponse(res => res.url().endsWith('/api/food_rules/questions') &&
+                res.request().postDataJSON().action === 'language' && res.request().postDataJSON().language === 'fr');
+            await chooseLanguage('fr');
+            await saved;
+            await button(dialog,'Close').click();
+            await dialog.waitFor({state:'detached'});
+            await open();
+            await dialog.locator('.fq-primary p[lang="fr-FR"]').waitFor();
+            assert.equal(await language.inputValue(),'fr');
+            assert.deepEqual(requests,['es','fr']);
+            await reset.click();
+            await suggestion.waitFor();
+            assert.equal(await language.inputValue(),'en');
+            const started = page.waitForRequest(req => req.url().endsWith('/api/food_rules/questions') &&
+                req.postDataJSON().action === 'translate' && req.postDataJSON().language === 'it');
+            await language.selectOption('it');
+            await started;
+            await chooseLanguage('ar');
+            releaseItalian();
+            await page.setViewportSize({width:390,height:844});
+            await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
+            await button(dialog,'Read aloud in Arabic').click();
+            await checkSpeech('ar-SA');
+            assert.equal(await primary.getAttribute('dir'),'rtl');
+            await capture('arabic-mobile');
+            await chooseLanguage('ja');
+            await silent();
+            assert.match(await primary.innerText(),/？$/);
+            await page.setViewportSize({width:320,height:640});
+            await fit();
+            await language.selectOption('de');
+            await dialog.getByText('AI allowance reached.').waitFor();
+            assert.equal(await primary.innerText(),english);
+            await button(dialog,'Translate to German · AI').waitFor();
+            await reset.click();
+            await suggestion.waitFor();
+            await button(dialog,'Close').click();
+            await open();
+            assert.equal(await language.inputValue(),'en');
+            assert.deepEqual(requests,['es','fr','it','ar','ja','de']);
+            assert.equal(await snapshot(),original);
+            console.log(JSON.stringify({errors,base}));
+            return;
+        }
         if (sizes) {
             const triggers = page.locator('li.recipe-task-row .fq-trigger');
             assert.equal(await triggers.count(),sizes.length);
@@ -344,7 +447,7 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await dialog.getByText(/out of date/).waitFor();
             assert.match(await primary.innerText(),/gluten.*citric acid/i);
             await dialog.getByLabel('Gluten',{exact:true}).uncheck();
-            await button(dialog,'Translate to Spanish · AI').click();
+            await chooseLanguage('es');
             await dialog.getByText('¿Pueden comprobar si contiene citric acid?').waitFor();
             await page.evaluate(() => speechSynthesis.load(['en-US'],['fr-FR']));
             assert(await spanish.isDisabled());
@@ -402,17 +505,17 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await consent.waitFor();
             await silent();
             const stale = await approve.elementHandle();
-            await button(dialog,'Show original').click();
+            await chooseLanguage('en');
             await stale.evaluate(el => el.click());
             await silent();
             assert(!await autoShare.isChecked() && await onlineNotice.isHidden());
             await read.click();
             await checkSpeech('en-US',true);
             await stop.click();
-            await button(dialog,'Show Spanish').click();
+            await chooseLanguage('es');
             assert(!await autoShare.isChecked());
             await autoShare.check();
-            await button(dialog,'Show original').click();
+            await chooseLanguage('en');
             await checkSharePosition(read);
             assert(await autoShare.isChecked() && await onlineNotice.isVisible());
             await page.mouse.move(0,0);
@@ -424,7 +527,7 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             assert(await autoShare.isChecked() && await dialog.locator('.fq-online-confirm').isHidden());
             await stop.click();
             await silent();
-            await button(dialog,'Show Spanish').click();
+            await chooseLanguage('es');
             await page.evaluate(() => speechSynthesis.load());
             await checkSharePosition(spanish);
             assert(await autoShare.isChecked() && await onlineNotice.isVisible());
@@ -448,7 +551,8 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await dialog.getByLabel('Gluten',{exact:true}).press('Space');
             await silent();
             assert(!await autoShare.isChecked());
-            assert.equal(await button(dialog,'Show original').count(),0);
+            await button(dialog,'Translate to Spanish · AI').waitFor();
+            assert.equal(await dialog.locator('.fq-primary p').getAttribute('lang'),'en-US');
             assert.equal(await selected.innerText(),'2 selected');
             await button(dialog,'Close').click();
             assert.equal(await snapshot(),original);
@@ -574,7 +678,7 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
         await shot('desktop');
         await read.click();
         await checkSpeech();
-        await button(dialog,'Translate to Spanish · AI').click();
+        await chooseLanguage('es');
         await dialog.getByText('¿Qué usan para espesar la salsa?').waitFor();
         await silent();
         await dialog.getByText('¿Podrían comprobar también si contiene gluten?').waitFor();
@@ -611,7 +715,7 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
         await spanish.click();
         await checkSpeech('es-ES',false);
         assert(await consent.isHidden());
-        await button(dialog,'Show original').click();
+        await chooseLanguage('en');
         await silent();
         await read.click();
         await button(dialog,'Record answer').click();

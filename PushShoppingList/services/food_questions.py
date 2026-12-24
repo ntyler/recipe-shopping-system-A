@@ -3,6 +3,7 @@ import re
 
 from . import allergen_mapping, ingredient_assessments as knowledge, ingredient_relationships
 from . import food_answers as answers, food_question_jobs as jobs, recipe_edit_service, recipe_food_review
+from . import food_question_languages as languages
 from .food_rules_service import DEFAULT_FOOD_RULES
 
 RECIPIENTS = ("restaurant", "manufacturer", "store", "author", "home", "unknown")
@@ -260,6 +261,10 @@ def describe(body, recipe, scope, who, items):
                   location=recipe.get("restaurant_address") or "", items=rows, profile=label,
                   custom=db.get("custom", False), enabled=db.get("enabled", False), context=key,
                   local=local_question(rows, who) if prompts else None, shared=data)
+    if body.get("action") in ("inspect", "save", "delete"):
+        report["languages"] = languages.settings(
+            recipe, languages.restaurant_key(recipe, body.get("url"), who), title,
+            body.get("cuisine") or recipe.get("cuisine"), " ".join(row["name"] for row in rows))
     if focused and rows:
         report.update(concerns=concerns, selected_concerns=[c["id"] for c in chosen],
                       wording=question_wording(rows[0], who),
@@ -281,6 +286,9 @@ def handle(body):
             return report
         if report["context"] != body.get("context"):
             raise ValueError("The profile or ingredient information changed. Reopen the question.")
+        if action == "language" and "language" in body:
+            languages.save(languages.restaurant_key(recipe, body.get("url"), who), body["language"])
+            return dict(saved=body["language"])
         if action in ("analyze", "save", "delete"):
             target = body.get("target")
             if target not in items or not any(row["key"] == target for row in report["items"]):
@@ -299,7 +307,8 @@ def handle(body):
                                             resolved=[v for v in old["labels"] if v not in new["labels"]],
                                             remaining=new["labels"]))
                 return dict(after, changed=changed)
-        if body.get("consent") is not True:
+        cache_only = action == "translate" and body.get("cache_only") is True
+        if not cache_only and body.get("consent") is not True:
             raise ValueError("Confirm this use of your AI allowance.")
         binding = report["context"]
         if action == "generate":
@@ -310,10 +319,13 @@ def handle(body):
         elif action == "translate":
             data = body.get("message")
             jobs.validate("translate", data, data)
+            # Older clients sent Spanish requests without a language identifier.
+            data = dict(data, language=languages.checked_code(body.get("language", "es"), translation=True))
+            binding = answers.fingerprint([binding, report.get("selected_concerns")])
         elif action == "analyze":
             answer = answers.text(body.get("answer"), 4000, True)
             data = dict(ingredient=knowledge.identity(item), answer=answer)
             binding = answers.fingerprint([answer, scope, target])
         else:
             raise ValueError("Choose a question action.")
-        return jobs.submit(action, data, binding, refresh=body.get("refresh") is True)
+        return jobs.submit(action, data, binding, refresh=body.get("refresh") is True, cache_only=cache_only)

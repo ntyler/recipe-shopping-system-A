@@ -120,10 +120,24 @@ dialog.fq-dialog button.fq-read.is-reading {
     --recipe-editor-surface: var(--app-surface);
     --recipe-editor-border: var(--app-border-strong);
 }
-.fq-dialog .fq-settings { gap: 12px; align-items: end; }
-.fq-dialog .fq-settings > label:first-child { flex: 1; }
-.fq-dialog .fq-settings label:first-child { display: flex; align-items: center; gap: 12px; }
-.fq-dialog .fq-settings select { min-width: 0; max-width: 215px; }
+.fq-dialog .fq-settings { gap: 5px 12px; align-items: end; }
+.fq-dialog .fq-settings > label:first-child { flex: 1 1 40%; }
+.fq-dialog .fq-language { flex: 1 1 53%; min-width: 0; display: grid; gap: 5px; }
+.fq-dialog .fq-language-heading, .fq-dialog .fq-translation {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px;
+    font-size: 12px;
+}
+.fq-dialog .fq-language-saved { color: var(--app-muted); }
+dialog.fq-dialog .fq-settings button.fq-language-action {
+    color: var(--app-primary-hover); font-size: 12px; padding: 1px 0; min-height: 0;
+    border: none; background: transparent;
+}
+.fq-dialog .fq-language-action:hover { text-decoration: underline; }
+.fq-dialog .fq-settings > :is(small,.fq-check) { flex-basis: 100%; }
+.fq-dialog .fq-language-reason { border-inline-start: 2px solid var(--app-primary-hover); padding-inline-start: 8px; }
+.fq-dialog .fq-translation { color: var(--app-muted); }
+.fq-dialog :is(.fq-questions,.fq-sub,.fq-online-confirm) { overflow-wrap: anywhere; }
+.fq-dialog .fq-line > span { min-width: 0; flex: 1; }
 .fq-dialog [hidden] { display: none !important; }
 .fq-dialog .fq-concerns {
     padding: 12px 14px 6px; background: var(--app-surface-soft);
@@ -225,8 +239,10 @@ dialog.fq-dialog .fq-concerns button.fq-more {
     .fq-dialog .fq-actions:has(> .fq-reader) > button { flex: 1 1 29%; min-width: 0; }
     .fq-dialog .fq-reader { flex-basis: 100%; gap: 7px; }
     .fq-dialog .fq-reader label.fq-check { flex: 1 1 45%; justify-content: center; }
-    .fq-dialog .fq-settings > label:first-child { flex-basis: 100%; }
-    .fq-dialog .fq-settings select { flex: 1 1 0; }
+    .fq-dialog .fq-settings > :is(label:first-child,.fq-language) { flex-basis: 100%; }
+    .fq-dialog .fq-language { margin-top: 4px; }
+    .fq-dialog .fq-settings select { min-height: 44px; }
+    dialog.fq-dialog .fq-settings button.fq-language-action { min-height: 28px; }
     .fq-dialog .fq-line { align-items: start; }
     .fq-dialog h2 { font-size: 18px; }
     .fq-dialog .fq-primary p { font-size: 16px; }

@@ -14303,6 +14303,8 @@ def menu_inference_batches(entries, min_items=None, max_items=None, target_chars
 
 
 def build_menu_item_recipe_batch_prompt(entries):
+    from PushShoppingList.services.food_question_languages import LANGUAGES
+
     compact_items = [
         compact_menu_batch_item(entry.get("menu_item") if isinstance(entry, dict) else {})
         for entry in entries or []
@@ -14322,6 +14324,8 @@ For each menu_item_id return:
 - recipe_subcategory: short protein/style/detail string or empty string
 - recipe_course: course enum string
 - cuisine: cuisine string or Unknown
+- inferred_menu_language: code from {", ".join(LANGUAGES)} only if the original menu text clearly
+  establishes one language. Otherwise return null. Do not infer staff language from cuisine or a dish name.
 - menu_section: exact source menu section
 - category_confidence: high, medium, or low
 - category_review_required: boolean
@@ -15545,6 +15549,10 @@ def build_menu_batch_inference_result(recipe_url, stub, menu_item, inference, mo
     ai_provider = clean_recipe_text(inference.get("ai_provider") or inference.get("provider") or "")
     ollama_model = clean_recipe_text(inference.get("ollama_model") or "")
     category_metadata = _menu_recipe_category_metadata(inference, menu_item)
+    from PushShoppingList.services.food_question_languages import LANGUAGES
+    menu_language = clean_recipe_text(inference.get("inferred_menu_language") or "").lower()
+    if menu_language in LANGUAGES:
+        category_metadata["inferred_menu_language"] = menu_language
 
     recipe = {
         **stub,

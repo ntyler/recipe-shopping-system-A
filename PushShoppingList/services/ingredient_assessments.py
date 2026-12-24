@@ -115,6 +115,7 @@ def write():
                 CREATE INDEX IF NOT EXISTS answers_for_source ON food_answers(scope, ingredient);
                 CREATE TABLE IF NOT EXISTS question_tasks(
                     fingerprint TEXT PRIMARY KEY, job TEXT UNIQUE, started INTEGER, request TEXT, result TEXT);
+                CREATE TABLE IF NOT EXISTS question_languages(restaurant TEXT PRIMARY KEY, language TEXT NOT NULL);
             """)
             db.execute("BEGIN IMMEDIATE")
             yield db
@@ -141,6 +142,8 @@ def snapshot():
                 settings = db.execute("SELECT enabled,custom FROM settings WHERE id=1").fetchone()
                 if settings:
                     value.update(enabled=bool(settings[0]), custom=bool(settings[1]))
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='question_languages'").fetchone():
+                    value["question_languages"] = dict(db.execute("SELECT restaurant,language FROM question_languages"))
                 value["model"] = model_value_for_env(MODEL)[0]
                 for name, body, model, version, checked in db.execute("SELECT * FROM assessments"):
                     value["rows"][name] = dict(json.loads(body), model=model, version=version, checked=checked)

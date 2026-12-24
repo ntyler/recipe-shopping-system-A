@@ -1778,6 +1778,7 @@ def test_menu_batch_prompt_includes_compact_category_prediction_rules():
     ])
 
     assert "recipe_category: category enum string" in prompt
+    assert "inferred_menu_language:" in prompt
     assert "category_confidence: high, medium, or low" in prompt
     assert "Category prediction:" in prompt
     assert "Do not return nutrition estimates." in prompt
@@ -1817,6 +1818,7 @@ def test_menu_batch_inference_result_preserves_category_prediction_metadata():
             "recipe_subcategory": "noodles",
             "recipe_course": "entree",
             "cuisine": "Thai",
+            "inferred_menu_language": "en",
             "category_confidence": "High",
             "category_review_required": False,
             "category_prediction_reason": "Title contains Pad Thai.",
@@ -1832,6 +1834,7 @@ def test_menu_batch_inference_result_preserves_category_prediction_metadata():
     assert result["category_confidence"] == "high"
     assert result["category_review_required"] is False
     assert raw["cuisine"] == "Thai"
+    assert raw["inferred_menu_language"] == "en"
     assert raw["category_prediction_reason"] == "Title contains Pad Thai."
     assert raw["ingredients"][0]["section"] == "noodle"
     assert raw["ingredients"][1]["section"] == "sauce"

@@ -8,6 +8,7 @@ import pytest
 from flask import session
 
 from PushShoppingList.services import food_question_jobs as jobs, food_questions as questions
+from PushShoppingList.services import food_question_languages as languages
 from PushShoppingList.services.food_rules_service import DEFAULT_FOOD_RULES
 from PushShoppingList.services import recipe_edit_service as editor, recipe_food_review
 from PushShoppingList.services import job_service, recipe_discovery
@@ -38,6 +39,7 @@ def kitchen(studio, monkeypatch):
         session["user_id"] = "user-a"
         before = editor.load_recipe_output(URL)
         editor.save_recipe_output(URL, {**before, "recipe_title": "Papas a la Huancaína", "restaurant_name": "Pisco Mar",
+                                       "cuisine": "Peruvian",
                                        "ingredients": [ITEM, {"ingredient": "Water"}]})
     studio.events = []
 
@@ -57,6 +59,109 @@ def kitchen(studio, monkeypatch):
     monkeypatch.setattr(jobs, "record_openai_usage", lambda *a, **kw: studio.usage.append(kw))
     monkeypatch.setattr(jobs, "dispatch", execute)
     return studio
+
+
+@pytest.mark.parametrize("title,cuisine,metadata,expected", [
+    ("Papas a la Huancaína", "Peruvian", {}, "es"),
+    ("Coq au Vin", "French", {}, "fr"),
+    ("Spaghetti Carbonara", "Italian", {}, "it"),
+    ("Ramen", "Japanese", {}, "ja"),
+    ("Feijoada", "Brazilian", {}, "pt"),
+    ("Ramen", "Japanese", {"menu_language":"fr-CA","website_language":"ja"}, "fr"),
+    ("Ramen", "Japanese", {"original_language":"English"}, "en"),
+    ("Soup", "", {"restaurant_address":"Paris, France"}, "fr"),
+    ("Soup", "", {"inferred_menu_language":"th"}, "th"),
+    ("Soup", "", {"source_menu_url":"https://example.org/de/menu"}, "de"),
+    ("Soup", "French", {}, None),
+    ("Ramen", "Italian", {}, None),
+    ("", "", {}, None),
+])
+def test_language_suggestions(title, cuisine, metadata, expected):
+    code, evidence = languages.recommend(metadata, title, cuisine, "")
+    assert code == expected
+    assert bool(evidence) == bool(expected)
+
+
+def test_language_preference_owner_and_restaurant(kitchen):
+    k = kitchen
+    report = call(k)["languages"]
+    assert report["recommended"] == "es" and report["saved"] is None
+    assert "dish name" in report["reason"] and "Peruvian" in report["reason"]
+    data = context(k)
+    call(k, "language", language="fr", **data)
+    assert call(k)["languages"]["saved"] == "fr"
+    assert not call(k, **payload(), recipient="author")["languages"]["remember"]
+    call(k, "language", language="unknown", status=400, **data)
+    call(k, "language", language="es", status=400, **context(k, dict(payload(),recipient="author")))
+    assert call(k)["languages"]["saved"] == "fr"
+    source = dict(restaurant_name="Pisco Mar", restaurant_id="A", restaurant_address="First")
+    scoped = lambda recipe, url=URL: languages.restaurant_key(recipe, url, "restaurant")
+    assert scoped(source) == scoped(source, URL+"-second-dish")
+    assert scoped(source) != scoped(dict(source, restaurant_id="B"))
+    assert scoped(source) != scoped(dict(source, restaurant_address="Second"))
+    assert not scoped({})
+    with k.app.test_request_context("/"):
+        session["user_id"] = "user-b"
+        assert not questions.knowledge.snapshot().get("question_languages")
+    call(k, "language", language=None, **data)
+    assert call(k)["languages"]["saved"] is None
+    assert not k.events
+
+
+def test_translation_scope_and_read_only_cache(many_checks):
+    k = many_checks
+    message = dict(primary=QUESTION["primary"],followups=QUESTION["followups"])
+    options = dict(context(k), message=message, language="es")
+    assert call(k,"translate",cache_only=True,**options)["status"] == "missing"
+    call(k,"translate",status=400,**options)
+    for invalid in ("en","invalid",None,["ar"]):
+        call(k,"translate",status=400,consent=True,**dict(options,language=invalid))
+    assert not k.events
+    first = task(k,"translate",**options)
+    assert first["result"] == SPANISH
+    assert call(k,"translate",cache_only=True,**options)["job"] == first["job"]
+    for other in (dict(language="fr"), dict(selected_concerns=[]),
+                  dict(message=dict(message,primary="Which flour?")),
+                  context(k,dict(payload(),recipient="manufacturer"))):
+        assert call(k,"translate",cache_only=True,**{**options,**other})["status"] == "missing"
+    assert len(k.usage) == 1
+    assert k.events == [("food_translate", message)]
+
+
+def test_translation_punctuation_and_preservation():
+    source = dict(primary="Is TERM1X used?", followups=["Is the oil shared?"])
+    for primary in ("هل يحتوي على TERM1X؟","含有TERM1X？","Contient-il TERM1X ?"):
+        assert jobs.validate("translate",dict(source,primary=primary),source)["primary"] == primary
+    for value in (dict(source,primary="Is this used?"),dict(source,primary="TERM2X?"),
+                  dict(source,primary="TERM1X TERM1X?"),dict(primary="Quelle huile ?",followups=["TERM1X?"])):
+        with pytest.raises(ValueError):
+            jobs.validate("translate",value,source)
+
+
+def test_languages_browser(kitchen, monkeypatch):
+    k = kitchen
+    translations = {"Spanish":"¿Podrían comprobar si la salsa contiene gluten?",
+                    "French":"Pourriez-vous vérifier si la sauce contient du gluten ?",
+                    "Arabic":"هل تحتوي الصلصة على الغلوتين؟",
+                    "Japanese":"ソースにグルテンが含まれていますか？"}
+
+    def respond(client, request, **kwargs):
+        system, content = request["messages"]
+        language = next(name for name in translations if "into " + name + "." in system["content"])
+        message = json.loads(content["content"])
+        assert set(message) == {"primary", "followups"}
+        k.events.append(language)
+        result = dict(primary=translations[language],followups=message["followups"])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(result)))])
+
+    monkeypatch.setattr(jobs,"throttled_chat_completion",respond)
+    cookie = k.client.get_cookie(k.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "food_questions.cjs"
+    result = run_browser(k.app, f"require({json.dumps(str(script.resolve()))})",
+                         {"name":cookie.key, "value":cookie.value,"languages":True})
+    assert result["errors"] == []
+    assert k.events == list(translations)
+    assert len(k.usage) == 4
 
 
 def payload(*items):
