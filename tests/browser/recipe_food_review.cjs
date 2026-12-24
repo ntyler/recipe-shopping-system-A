@@ -31,6 +31,23 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
         assert.deepEqual(await shield.locator('.food-review-count').allTextContents(),count ? [String(count)] : []);
     };
     const button = (root,name) => root.getByRole('button',{name,exact:true});
+    async function checkReviewBeforeSwap(group) {
+        const warning = group.locator(':scope > .food-choice-warning');
+        await warning.waitFor();
+        const desktop = page.viewportSize();
+        for (const size of [desktop, {width:390,height:844}]) {
+            await page.setViewportSize(size);
+            const icon = await warning.boundingBox();
+            const swap = await group.locator('.recipe-swap').boundingBox();
+            const gap = swap.x - (icon.x + icon.width);
+            assert(gap >= 0 && gap <= 10, `Review should be just left of Swap at ${size.width}px, gap ${gap}`);
+            assert(Math.abs(icon.y + icon.height/2 - swap.y - swap.height/2) <= 2);
+        }
+        await page.setViewportSize(desktop);
+        await warning.hover();
+        await page.locator('.food-choice-tooltip').waitFor();
+        assert.equal(await group.locator('details[open]').count(),0);
+    }
     // Compare peer rows, including the same choice before and after its checkbox appears.
     const measure = rows => rows.evaluateAll(items => items.map(li => {
         const box = el => el.getBoundingClientRect();
@@ -414,6 +431,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             const mode = view => ingredients.locator('[data-ingredient-view=' + view + ']').click();
             await page.goto(base + '/recipe/edit?viewer_user_id=user-a&url=' +
                 encodeURIComponent('https://example.com/dish0') + '#recipe-preview');
+            await checkReviewBeforeSwap(ingredients.locator('.recipe-swap-group.recipe-preview-single').first());
             await button(page.locator('.recipe-preview-heading'),'Quick Edit').click();
             await page.locator('.is-quick-editing .quick-ingredient-actions').waitFor();
             await status('alternative',3,false);
@@ -472,6 +490,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             assert.equal(new URL(page.url()).pathname,'/recipe/edit');
             await status('alternative',1,false);
             const previewWarning = group.locator(':scope > .food-choice-warning');
+            await checkReviewBeforeSwap(group);
             await previewWarning.click();
             await group.locator('li[data-food-status=conflict]:focus').waitFor();
             assert(!await previewWarning.isVisible());
