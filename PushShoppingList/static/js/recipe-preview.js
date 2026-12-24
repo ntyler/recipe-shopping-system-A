@@ -194,13 +194,18 @@ function syncPdfSettingsButton(state) {
     const reasons = publication?.status ? pdfChangeReasons(state) : [];
     const status = state.pdfUpdating ? 'updating' : state.pdfFailed ? 'failed'
         : publication?.status === 'current' && reasons.length ? 'outdated' : publication?.status;
-    const [label, hint] = {
-        current: ['PDF up to date', 'The shared PDF matches these settings.'],
-        outdated: ['PDF out of date', reasons.join('. ') || 'Choose Update shared PDF to publish changes.'],
-        missing: ['PDF not created', 'Choose Create shared PDF to get a permanent link.'],
-        updating: ['Updating PDF…', 'Verifying the new document and its public link.'],
-        failed: ['PDF update failed', 'Open PDF actions to retry or preview the recipe.'],
-    }[status] || ['', ''];
+    const [label, hint, help] = {
+        current: ['PDF up to date', 'The shared PDF matches these settings.',
+            'The shared PDF matches your current recipe and print settings.'],
+        outdated: ['PDF out of date', reasons.join('. ') || 'Choose Update shared PDF to publish changes.',
+            'The shared PDF is out of date. Preview your latest changes or update the shared PDF.'],
+        missing: ['PDF not created', 'Choose Create shared PDF to get a permanent link.',
+            'Preview your recipe or create a shared PDF.'],
+        updating: ['Updating PDF…', 'Verifying the new document and its public link.',
+            'Your shared PDF is being updated.'],
+        failed: ['PDF update failed', 'Open PDF actions to retry or preview the recipe.',
+            'The shared PDF could not be updated. Open the PDF menu to retry.'],
+    }[status] || ['', '', 'Temporary PDF with your current edits and print options. Nothing is published.'];
     indicator.hidden = !label;
     indicator.dataset.pdfState = status || '';
     indicator.textContent = label;
@@ -210,13 +215,19 @@ function syncPdfSettingsButton(state) {
     const busy = Boolean(state.pdfBusy || state.pdfUpdating);
     const current = status === 'current' && state.pdfLink;
     const error = status === 'failed';
-    const title = error ? 'PDF error' : state.pdfUpdating ? 'Updating PDF…' : current ? 'Open PDF' : 'Preview PDF';
+    const warning = error || status === 'outdated';
+    const title = error ? 'PDF error' : state.pdfUpdating ? 'Updating…' : current ? 'Open PDF' : 'Preview PDF';
+    const control = primary.closest('.recipe-pdf-control');
+    const tip = state.page.querySelector('#recipePdfHelp');
+    control.dataset.pdfStatus = status || '';
+    if (tip.textContent !== help) {
+        tip.textContent = help;
+        if (!tip.hidden) positionRecipeEditMetadataTooltip(control, tip);
+    }
     primary.querySelector('.recipe-preview-action-label').textContent = title;
-    primary.setAttribute('aria-label', title);
-    primary.title = error || state.pdfUpdating ? hint : current ? 'Open the shared PDF in a new tab'
-        : 'Temporary PDF with your current edits and print options. Nothing is published.';
-    primary.querySelector('svg').toggleAttribute('hidden', error);
-    primary.querySelector('.recipe-edit-inline-icon-warning').hidden = !error;
+    primary.setAttribute('aria-label', state.pdfUpdating ? label : title);
+    primary.querySelector('svg').toggleAttribute('hidden', warning);
+    primary.querySelector('.recipe-edit-inline-icon-warning').hidden = !warning;
     if (busy) primary.setAttribute('aria-busy', 'true');
     else primary.removeAttribute('aria-busy');
     primary.disabled = toggle.disabled = busy || !state.projectionReady;
@@ -227,7 +238,7 @@ function syncPdfSettingsButton(state) {
     menu.querySelector('[data-shared-actions]').hidden = !usesSavedRecipePdf(state);
     const update = menu.querySelector('[data-preview-action="update-pdf"]');
     update.hidden = !publication?.settings_revision || !state.page.querySelector('[data-preview-action="edit"]');
-    update.disabled = Boolean(current || state.accountChanged);
+    update.disabled = Boolean(current || state.accountChanged || state.pdfUpdating);
     update.querySelector('span').textContent = error ? 'Retry PDF update'
         : status === 'missing' ? 'Create shared PDF' : 'Update shared PDF';
     update.title = current ? hint : 'Publish the recipe and these print settings to its permanent link';
@@ -362,8 +373,88 @@ function recipePreviewDraft(collected = collectRecipeEditorPayload()) {
         cookbook_name: document.getElementById('recipeEditCookbookField')?.dataset.currentCookbookName || ''};
 }
 
+function bindRecipePdfHelp(state, signal) {
+    const control = state.page.querySelector('.recipe-pdf-control');
+    const tip = state.page.querySelector('#recipePdfHelp');
+    let timer, held = false;
+    function hide() {
+        clearTimeout(timer);
+        tip.hidden = true;
+    }
+    function show() {
+        clearTimeout(timer);
+        if (!state.pdfMenu.hidden || !control.getClientRects().length) return;
+        tip.hidden = false;
+        positionRecipeEditMetadataTooltip(control, tip);
+    }
+    function leave(event) {
+        if (event.pointerType === 'touch' || control.matches(':focus-within')) return;
+        clearTimeout(timer);
+        timer = setTimeout(hide, 150);
+    }
+    control.addEventListener('pointerenter', event => {
+        clearTimeout(timer);
+        if (event.pointerType !== 'touch') timer = setTimeout(show, 350);
+    }, {signal});
+    control.addEventListener('pointerleave', leave, {signal});
+    tip.addEventListener('pointerenter', () => clearTimeout(timer), {signal});
+    tip.addEventListener('pointerleave', leave, {signal});
+    control.addEventListener('focusin', event => {
+        if (event.target.matches(':focus-visible')) show();
+    }, {signal});
+    control.addEventListener('focusout', hide, {signal});
+
+    // During publication the preview is inert. The document still receives pointer
+    // events, so the disabled control can explain the wait without enabling actions.
+    function overUpdatingControl(event) {
+        if (!state.pdfUpdating || !state.page.inert || control.closest('.recipe-preview-options[inert]')) return false;
+        const box = control.getBoundingClientRect();
+        return event.clientX >= box.left && event.clientX < box.right &&
+            event.clientY >= box.top && event.clientY < box.bottom;
+    }
+    document.addEventListener('pointermove', event => {
+        if (!state.pdfUpdating || event.pointerType === 'touch') return;
+        if (overUpdatingControl(event)) {
+            if (tip.hidden) show();
+        } else if (!tip.hidden) hide();
+    }, {signal});
+
+    // A regular tap always performs the action. Only a deliberate hold requests help.
+    document.addEventListener('pointerdown', event => {
+        held = false;
+        hide();
+        if (event.pointerType === 'touch' && state.pdfMenu.hidden &&
+            (control.contains(event.target) || overUpdatingControl(event))) {
+            timer = setTimeout(() => { show(); held = !tip.hidden; }, 500);
+        }
+    }, {signal, capture:true});
+    for (const type of ['pointerup', 'pointercancel']) {
+        document.addEventListener(type, event => {
+            if (event.pointerType === 'touch') clearTimeout(timer);
+        }, {signal, capture:true});
+    }
+    control.addEventListener('click', event => {
+        if (held && event.detail) {
+            event.preventDefault();
+            event.stopPropagation();
+            held = false;
+        } else hide();
+    }, {signal, capture:true});
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || tip.hidden) return;
+        event.preventDefault();
+        event.stopPropagation();
+        hide();
+    }, {capture:true, signal});
+    window.addEventListener('resize', hide, {signal});
+    document.addEventListener('scroll', hide, {capture:true, signal});
+    signal.addEventListener('abort', hide, {once:true});
+    return hide;
+}
+
 function bindRecipePdfMenu(state, signal) {
     const menu = state.pdfMenu = state.page.querySelector('#recipePdfMenu');
+    const hideHelp = bindRecipePdfHelp(state, signal);
     const toggle = state.page.querySelector('[data-pdf-menu-toggle]');
     const primary = state.page.querySelector('[data-preview-action="pdf"]');
     const items = () => [...menu.querySelectorAll('button:enabled')].filter(item => !item.closest('[hidden]'));
@@ -383,10 +474,14 @@ function bindRecipePdfMenu(state, signal) {
         menu.hidePopover?.();
         menu.hidden = true;
         toggle.setAttribute('aria-expanded', 'false');
-        if (restore) toggle.focus({preventScroll:true});
+        if (restore) {
+            toggle.focus({preventScroll:true});
+            hideHelp();
+        }
     }
     function open(last = false) {
         if (toggle.disabled) return;
+        hideHelp();
         menu.hidden = false;
         menu.showPopover?.();
         toggle.setAttribute('aria-expanded', 'true');
@@ -685,8 +780,8 @@ async function openIntegratedRecipePreview({history = true} = {}) {
                     <button type="button" data-preview-action="back">${recipePreviewIcon('back')}<span class="recipe-preview-action-label">Back to Editor</span></button>
                     <button type="button" data-preview-action="options" aria-expanded="false" aria-controls="recipePreviewOptions">${recipePreviewIcon('sliders')}<span class="recipe-preview-action-label">Preview Options</span></button>
                     <div class="recipe-pdf-control" role="group" aria-label="Recipe PDF">
-                        <button type="button" data-preview-action="pdf" disabled>${recipePreviewIcon('pdf')}${recipeEditSvgIcon('warning')}<span class="recipe-preview-action-label">Preview PDF</span></button>
-                        <button type="button" data-pdf-menu-toggle disabled aria-haspopup="menu" aria-expanded="false" aria-controls="recipePdfMenu" aria-label="PDF actions" title="PDF actions">${recipePreviewIcon('chevronUp')}</button>
+                        <button type="button" data-preview-action="pdf" disabled aria-label="Preview PDF" aria-describedby="recipePdfHelp">${recipePreviewIcon('pdf')}${recipeEditSvgIcon('warning')}<span class="recipe-preview-action-label">Preview PDF</span></button>
+                        <button type="button" data-pdf-menu-toggle disabled aria-haspopup="menu" aria-expanded="false" aria-controls="recipePdfMenu" aria-label="PDF actions" aria-describedby="recipePdfHelp">${recipePreviewIcon('chevronUp')}</button>
                     </div>
                     <button type="button" data-preview-action="print" class="is-primary" disabled>${recipePreviewIcon('print')}<span class="recipe-preview-action-label">Print</span></button>
                 </div>
@@ -697,6 +792,7 @@ async function openIntegratedRecipePreview({history = true} = {}) {
                     <button type="button" data-preview-action="dismiss-print" aria-label="Dismiss print options">×</button>
                 </div>
             </div>
+            <div class="recipe-edit-metadata-tooltip" id="recipePdfHelp" role="tooltip" hidden></div>
             <div class="recipe-pdf-menu" id="recipePdfMenu" role="menu" aria-label="Recipe PDF" popover="manual" hidden>
                 <div class="recipe-pdf-menu-heading"><strong>Recipe PDF</strong><span data-pdf-summary></span></div>
                 <button type="button" role="menuitem" tabindex="-1" data-preview-action="preview-pdf">${recipePreviewIcon('pdf')}Preview current recipe</button>
