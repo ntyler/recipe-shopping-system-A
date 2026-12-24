@@ -787,8 +787,9 @@ def test_desktop_workspace_does_not_present_mock_only_controls_as_buttons():
     ):
         assert mock_only_button not in workspaces
 
-    assert '<h3>Use Soon</h3>' in workspaces
-    assert "pantry_use_soon_items" in workspaces
+    pantry = read_text("PushShoppingList/templates/sections/ai_pantry.html")
+    assert '<h3>Use Soon</h3>' in pantry
+    assert "pantry_use_soon_items" in pantry
     assert "cookbook.recipe_count" in workspaces
 
 

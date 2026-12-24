@@ -325,8 +325,11 @@ def total_minutes(row):
 
 
 def _food_match(matcher, row):
-    from . import rule_analysis
-    with rule_analysis.using(rule_analysis.culinary_context(row)):
+    from . import food_answers, rule_analysis
+    # Saved cards carry only the private source fingerprint and allowlisted context.
+    # Generated drafts have no authority to consume a saved recipe's answers.
+    context = row["_food_context"] if "_food_context" in row else rule_analysis.culinary_context(row)
+    with food_answers.using(row.get("_food_scope", "")), rule_analysis.using(context):
         return matcher.assess(row["ingredients"])
 
 

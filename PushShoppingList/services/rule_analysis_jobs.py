@@ -75,8 +75,7 @@ def validate(result, names, keys, composition):
     return findings, rows
 
 
-def research(names, specs, context, composition):
-    from .recipe_extract_service import build_openai_chat_payload
+def request_fields(names, specs, context, composition):
     fields = {"checks": {"type": "array", "items": PAIR}}
     if composition:
         fields["assessments"] = {"type": "array", "items": jobs.ROW}
@@ -85,11 +84,17 @@ def research(names, specs, context, composition):
     payload = dict(ingredients=[dict(index=i, name=n) for i, n in enumerate(names)],
                    rules=[dict(index=i, **rule) for i, rule in enumerate(specs.values())],
                    culinary_context=context, composition=composition)
-    model = model_value_for_env(knowledge.MODEL)[0]
-    body, _, model = build_openai_chat_payload(model, ACTION, [
+    return dict(messages=[
         {"role": "system", "content": PROMPT + (COMPOSITION_PROMPT if composition else "")},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
         response_format=schema, store=False, max_completion_tokens=6000)
+
+
+def research(names, specs, context, composition):
+    from .recipe_extract_service import build_openai_chat_payload
+    model = model_value_for_env(knowledge.MODEL)[0]
+    body, _, model = build_openai_chat_payload(
+        model, ACTION, **request_fields(names, specs, context, composition))
     response = jobs.send(body, ACTION, model)
     jobs.record_openai_usage(response, ACTION, model=model,
                              metadata=dict(source_kind=ACTION, ingredient_count=len(names), rule_count=len(specs)))
@@ -150,6 +155,17 @@ def batches(names, keys, specs, *, retry=False):
         names = names[size:]
 
 
+def group_claim(groups, name, value, composition, model):
+    """Group work with identical keys and validated starting offsets."""
+    parts = {}
+    if isinstance(value, dict):
+        parts = {k: v for k, v in value.items() if v and v["model"] == model
+                 and v["version"] == analysis.VERSION and 0 <= time.time() - v["checked"] < knowledge.TTL}
+    offsets = tuple(sorted((k, len(v["results"])) for k, v in parts.items()))
+    groups.setdefault((tuple(sorted(value)), composition, offsets), []).append(name)
+    return parts
+
+
 def _load(work):
     """Read the job's uncompleted work. A redelivery resumes committed batches."""
     from .job_tasks import JobCancelled
@@ -170,19 +186,7 @@ def _load(work):
         if not raw and not composition:
             continue
         value = json.loads(raw) if raw else []
-        parts = {}
-        if isinstance(value, dict):
-            parts = {
-                k: v
-                for k, v in value.items()
-                if v
-                and v["model"] == work.model
-                and v["version"] == analysis.VERSION
-                and 0 <= time.time() - v["checked"] < knowledge.TTL
-            }
-        progress[name] = parts
-        offsets = tuple(sorted((k, len(v["results"])) for k, v in parts.items()))
-        groups[tuple(sorted(value)), composition, offsets].append(name)
+        progress[name] = group_claim(groups, name, value, composition, work.model)
     if not groups:
         raise JobCancelled()
     work.completed = len(work.payload["ingredients"]) - len(progress)
@@ -248,30 +252,37 @@ def _publish(work, batch, subset, part, pairs, rows, left, progress):
         work.renew(db, stamp)
 
 
-def run(work):
-    from .job_tasks import JobCancelled
+def planned_requests(group, names, specs, retry):
+    """Yield one authorized unit of work per provider call, including partial retries."""
+    keys, composition, offsets = group
+    start = dict(offsets)
+    for batch, blocks in batches(names, keys, specs, retry=retry):
+        remaining = set(keys)
+        do_composition = composition
+        for subset, part in blocks:
+            if part is not None:
+                rid = next(iter(subset))
+                if part < start.get(rid, 0):
+                    continue
+                if (part + 1) * TERMS_PER_PART >= len(specs[rid]["terms"]):
+                    remaining.remove(rid)
+            else:
+                remaining.difference_update(subset)
+            yield batch, subset, part, do_composition, remaining.copy()
+            do_composition = False
+        if remaining:
+            from .job_tasks import JobCancelled
+            raise JobCancelled()
 
+
+def run(work):
     groups, progress = _load(work)
-    for (keys, composition, offsets), names in groups.items():
-        work.check([], keys, result_model=work.model)
-        start = dict(offsets)
-        for batch, blocks in batches(names, keys, work.specs, retry=work.payload.get("retry")):
-            remaining = set(keys)
-            do_composition = composition
-            for subset, part in blocks:
-                if part is not None:
-                    rid = next(iter(subset))
-                    if part < start.get(rid, 0):
-                        continue
-                    if (part + 1) * TERMS_PER_PART >= len(work.specs[rid]["terms"]):
-                        remaining.remove(rid)
-                else:
-                    remaining.difference_update(subset)
-                work.check(batch, subset, composition=do_composition)
-                pairs, rows, model = research(batch, subset, work.payload["context"], do_composition)
-                work.check(batch, subset, result_model=model)
-                _publish(work, batch, subset, part, pairs, rows, remaining, progress)
-                work.progress("Evaluating food rules", 0 if remaining else len(batch))
-                do_composition = False
-            if remaining:
-                raise JobCancelled()
+    for group, names in groups.items():
+        work.check([], group[0], result_model=work.model)
+        for batch, subset, part, composition, remaining in planned_requests(
+                group, names, work.specs, work.payload.get("retry")):
+            work.check(batch, subset, composition=composition)
+            pairs, rows, model = research(batch, subset, work.payload["context"], composition)
+            work.check(batch, subset, result_model=model)
+            _publish(work, batch, subset, part, pairs, rows, remaining, progress)
+            work.progress("Evaluating food rules", 0 if remaining else len(batch))

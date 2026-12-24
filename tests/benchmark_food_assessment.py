@@ -76,6 +76,13 @@ def test_workload(matrix, monkeypatch, n, r):
         # Simulate the authenticated request after the app's identity middleware.
         g.session_identity_validated = True
         g.authenticated_user_id = "user-a"
+        start = perf_counter()
+        estimate = jobs.preflight(names, rules, analyze=True)
+        stats["preflight_ms"] = round((perf_counter() - start) * 1000)
+        assert not queue and not stats["calls"]
+        stats["preflight_scans"] = stats["scans"]
+        stats["sql"] = stats["scans"] = 0
+        g.pop("ingredient_ai_snapshot", None)
         gc.collect()
         start = perf_counter()
         report = recipe_food_review.preview(groups)["assessment"]["matrix"]
@@ -91,7 +98,7 @@ def test_workload(matrix, monkeypatch, n, r):
         jobs.run_assessment(ids[0], queue[0]["input_payload"])
         stats["worker_ms"] = round((perf_counter() - start) * 1000)
         assert job_service.get_job(ids[0])["status"] == "completed"
-        assert stats["calls"] > 0
+        assert stats["calls"] == estimate["provider_requests"] > 0
         start = perf_counter()
         assert not jobs.schedule(names, rules, manual=True, analyze=True)
         stats["warm_ms"] = round((perf_counter() - start) * 1000)

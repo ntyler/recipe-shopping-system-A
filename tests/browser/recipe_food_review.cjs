@@ -127,6 +127,43 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             console.log(JSON.stringify({errors,warnings,base}));
             return;
         }
+        if (scenario === 'recipient-sync') {
+            const warnings = [];
+            page.on('console', m=>{if (['error','warning'].includes(m.type())) warnings.push(m.text());});
+            await page.setViewportSize({width:390,height:844});
+            await page.goto(base+'/#aiPantrySection');
+            const root = page.locator('#aiPantrySection.pw');
+            const card = root.locator('.pw-card').filter({hasText:'Wheat'});
+            await card.getByText(/No gluten/).waitFor();
+            assert(page.url().endsWith('#aiPantrySection') && await page.title());
+            const input = root.locator('.pw-search input');
+            await input.fill('Wheat');
+            await shot('pantry-before');
+            const other = await context.newPage();
+            await other.goto(base+'/api/personal-profiles');
+            const select = all=>other.evaluate(async all=>{
+                const endpoint = '/api/personal-profiles';
+                const {revision,people} = await (await fetch(endpoint)).json();
+                const response = await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({action:'select',revision,people:all?['*']:[people.find(p=>p.name==='Sam').id]})});
+                if (!response.ok) throw Error('Could not change recipients');
+                const channel = new BroadcastChannel('pantry-food-rules');
+                channel.postMessage('changed');
+                channel.close();
+            },all);
+            await select(false);
+            await page.locator('.pp-trigger[title="Shopping for Sam"]').waitFor({state:'attached'});
+            await card.getByText(/No gluten/).waitFor({state:'hidden'});
+            assert.equal(await input.inputValue(),'Wheat');
+            assert(await card.isVisible());
+            await select(true);
+            await page.locator('.pp-trigger[title="Shopping for Entire Household"]').waitFor({state:'attached'});
+            await card.getByText(/No gluten/).waitFor();
+            await page.setViewportSize({width:1440,height:900});
+            await shot('pantry-household');
+            console.log(JSON.stringify({errors,warnings}));
+            return;
+        }
         if (scenario === 'assessment-pages') {
             const calls = [];
             const ingredients = Array.from({length:601},(_,i)=>({name:'Blend '+i,state:'missing'}));
@@ -142,13 +179,24 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
                     calls.push('progress');
                     return route.fulfill({json:{status:cancel?'cancelled':'completed'}});
                 }
+                if (data.action === 'preflight') {
+                    assert.equal(data.operation,'bulk');
+                    assert.equal(data.scope_token,'scope');
+                    return route.fulfill({json:{estimate:{ingredients:data.names.length, active_rules:1,
+                        provider_requests:1,composition_current:0,composition_pending:0,
+                        composition_queued:data.names.length,input_tokens:100,output_limit:6000,batch_size:12}}});
+                }
                 assert.equal(data.action,'bulk');
                 assert.equal(data.scope_token,'scope');
                 assert.equal(data.confirm_usage,true);
                 calls.push(data.names.length);
                 return route.fulfill({json:{jobs:['mock-page']}});
             });
-            page.on('dialog',dialog=>dialog.accept());
+            page.on('dialog',dialog=>{
+                assert.match(dialog.message(),/601 distinct names/);
+                assert.match(dialog.message(),/Estimated new AI requests: 2/);
+                return dialog.accept();
+            });
             const apply = () => page.evaluate(()=>window.ingredientAssessments.beforeApply({scope:'current'}));
             await apply();
             assert.deepEqual(calls,[600,'progress',1,'progress']);
@@ -157,7 +205,41 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await page.setViewportSize({width:390,height:844});
             await apply();
             assert.deepEqual(calls,[600,'progress']);
-            console.log(JSON.stringify({errors}));
+            const rendering = [];
+            const cdp = await context.newCDPSession(page);
+            for (const [n,r] of [[10,10],[100,100],[500,200]]) {
+                await cdp.send('HeapProfiler.collectGarbage');
+                const before = await cdp.send('Runtime.getHeapUsage');
+                const metrics = await page.evaluate(async ([n,r])=>{
+                    const mount=document.createElement('div');
+                    mount.id='test-large-report';
+                    document.body.append(mount);
+                    const rows=Array.from({length:n},(_,i)=>({ingredient:'Blend '+i,
+                        checks:Array.from({length:r},(_,j)=>({category:'avoid',label:'Test '+j,
+                            profiles:'A',ai:{coverage:'missing'},outcome:'unknown'}))}));
+                    const matrix={rows,total:n*r,eligible_pairs:n*r,unique_ingredients:n,local_decisive:0,
+                        rules:r,unresolved:n*r,ai_remaining:n*r,counts:{missing:n*r},checked:1};
+                    const start=performance.now();
+                    const control=window.ingredientAssessments.mount(mount,{matrix,ingredients:[],enabled:false});
+                    control.showAction('food_report');
+                    const dialog=mount.querySelector('dialog');
+                    const width=dialog.clientWidth;
+                    const opened=performance.now();
+                    const entries=dialog.querySelectorAll('details');
+                    entries[0].open=true;
+                    await new Promise(resolve=>entries[0].addEventListener('toggle',resolve,{once:true}));
+                    return {n,r,openMs:Math.round(opened-start),firstMs:Math.round(performance.now()-opened),
+                        entries:entries.length,cells:dialog.querySelectorAll('.rule-cell').length,
+                        fits:dialog.scrollWidth<=width+1};
+                },[n,r]);
+                const after = await cdp.send('Runtime.getHeapUsage');
+                assert.equal(metrics.cells,r);
+                assert.equal(metrics.entries,n);
+                assert(metrics.fits);
+                rendering.push({...metrics,heapMiB:Math.round((after.usedSize-before.usedSize)/10485.76)/100});
+                await page.evaluate(()=>document.getElementById('test-large-report').remove());
+            }
+            console.log(JSON.stringify({errors,rendering}));
             return;
         }
         if (['matrix', 'composition-retry', 'review-integrity'].includes(scenario)) {
@@ -243,6 +325,26 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await button(report,'Close').click();
             await page.waitForTimeout(900);
             assert.deepEqual(requests,[]);
+            const prompt = page.waitForEvent('dialog').then(async d => {
+                await d.dismiss();
+                return d;
+            });
+            await tool('Analyze Food Rules with AI');
+            const estimate = await prompt;
+            assert.match(estimate.message(), /9 comparisons · 9 AI eligible/);
+            assert.match(estimate.message(), /Estimated new AI requests: 1/);
+            assert.deepEqual(requests,['preflight']);
+            const message = bar.locator('.ingredient-ai-progress').filter({hasText:'Estimated new AI requests'});
+            await message.scrollIntoViewIfNeeded();
+            await shot('preflight-desktop');
+            await page.setViewportSize({width:390,height:844});
+            await page.evaluate(() => window.aiPantryTheme.setPreference('light'));
+            await message.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+            assert(await message.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
+                el.getBoundingClientRect().bottom < innerHeight-70));
+            await shot('preflight-mobile');
+            await page.setViewportSize({width:1440,height:900});
+            await page.evaluate(() => window.aiPantryTheme.setPreference('dark'));
             page.once('dialog',d=>d.accept());
             await tool('Analyze Food Rules with AI');
             await bar.getByText(/AI 9 of 9/).waitFor();

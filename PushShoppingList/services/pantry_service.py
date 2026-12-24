@@ -380,6 +380,10 @@ def _write_inventory(normalized, inventory_path, user_id, guest_session_id, new_
 
 
 def normalize_pantry_item(item):
+    from .ingredient_assessments import PRODUCT_FIELDS
+    # The barcode lookup and the shared component evaluator both consume
+    # ingredients. Keep a supplied label with this batch, never with its name.
+    label = item.get("ingredients") or item.get("ingredients_text") or item.get("ingredient_statement")
     timestamp = str(item.get("date_added") or now_iso())
     source = clean_source(item.get("source"))
     ingredient_name = str(item.get("ingredient_name") or item.get("product_name") or "").strip()
@@ -398,6 +402,7 @@ def normalize_pantry_item(item):
         "ingredient_name": ingredient_name,
         "normalized_name": normalized_name,
         "product_name": product_name,
+        **({"ingredients": label} if label and isinstance(label, (str, list)) else {}),
         "store": str(item.get("store") or "").strip(),
         "quantity": parse_quantity(item.get("quantity"), default=1),
         "unit": str(item.get("unit") or "").strip(),
@@ -431,7 +436,7 @@ def normalize_pantry_item(item):
         ).strip(),
         "source_receipt_id": str(item.get("source_receipt_id") or item.get("receipt_id") or "").strip(),
         "source_receipt_line": str(item.get("source_receipt_line") or item.get("receipt_raw_line") or "").strip(),
-        **{key: item[key] for key in ("barcode", "product_id", "batch_id", "purchase_price",
+        **{key: item[key] for key in (*PRODUCT_FIELDS, "brand", "batch_id", "purchase_price",
                                       "purchase_quantity", "purchase_unit", "currency") if key in item},
     }
 
@@ -952,12 +957,22 @@ def add_or_increment_pantry_item(item, user_id=None, guest_session_id=None, refe
     timestamp = now_iso()
 
     if merge_existing:
+        from .ingredient_assessments import product_fields
         for existing in payload["items"]:
             if existing.get("normalized_name") == incoming["normalized_name"]:
                 if separate_pantry_batch(existing) or separate_pantry_batch(incoming):
                     continue
+                # A generic batch cannot acquire the other product's evidence or identifiers.
+                if (product_fields(existing) != product_fields(incoming)
+                        or existing.get("ingredients") != incoming.get("ingredients")):
+                    continue
+                if any(
+                    str(existing.get(k) or "").strip().casefold() != str(incoming.get(k) or "").strip().casefold()
+                    for k in ("brand", "product_name")
+                ):
+                    continue
                 if any(existing.get(k) and item.get(k) and existing[k] != incoming[k]
-                       for k in ("purchased_date", "expiration_date", "barcode", "product_id")):
+                       for k in ("purchased_date", "expiration_date")):
                     continue
                 # New purchases must not inherit an old batch's expired or used status.
                 if (existing.get("status") == "used"

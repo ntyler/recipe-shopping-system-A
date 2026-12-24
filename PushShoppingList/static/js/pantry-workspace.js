@@ -99,7 +99,7 @@
             if (id) url.searchParams.set("id", id);
             const response = await fetch(url, {headers: {"X-Requested-With":"fetch"}});
             if (!response.ok || response.redirected) throw new Error("Couldn’t load this view. Please try again.");
-            return ["item","items"].includes(view) ? response.json() : response.text();
+            return ["item","items","food-rules"].includes(view) ? response.json() : response.text();
         }
         function error(message) {
             if (dialog.open) {
@@ -234,6 +234,30 @@
                 default: return tab === "all" ? 0 : urgency(a,b);
             }
         }
+        function displayRestriction(el, item) {
+            const warning = el.querySelector(".pw-warning");
+            warning.textContent = item.restriction || (item.name_suggestion?.suggested_name ? "Review name" : "");
+            warning.hidden = !warning.textContent;
+        }
+        let ruleVersion = 0;
+        async function recheckRules() {
+            const version = ++ruleVersion;
+            const inventory = data;
+            let markers;
+            try {
+                ({markers} = await get("food-rules"));
+            } catch {
+                markers = {};
+            }
+            if (version !== ruleVersion || !root.isConnected) return;
+            if (data !== inventory) return recheckRules();
+            // Keep the open form, search, selection and keyboard focus intact.
+            for (const item of data.items) {
+                item.restriction = markers?.[item.id] ?? "Food Review unavailable. Refresh to recheck.";
+                const el = cards.get(item.id);
+                if (el) displayRestriction(el,item);
+            }
+        }
         function card(item) {
             if (cards.has(item.id)) return cards.get(item.id);
             const el = clone("pwCard");
@@ -253,9 +277,7 @@
             const category = get(".pw-category");
             category.textContent = section(item);
             if (confidence) category.append(" · " + item.confidence_label + " confidence");
-            const warning = get(".pw-warning");
-            warning.textContent = item.restriction || (item.name_suggestion?.suggested_name ? "Review name" : "");
-            warning.hidden = !warning.textContent;
+            displayRestriction(el,item);
             const badge = get(".pw-date");
             badge.dataset.level = life(item).urgency;
             badge.title = [item.freeze_by_date && "Freeze by " + item.freeze_by_date, item.expiration_date && "Use by " + item.expiration_date].filter(Boolean).join(" · ");
@@ -866,7 +888,7 @@
         }
         const cleanup = window.createPantryCleanup({root, find, node, btn, select, panel, body, close, submit, error,
             text, name, amount, isExpired, selected, getData: () => data});
-        workspace = {root, open, refresh, selectionKey, leave: () => { cancelPress(); cleanup.cancelDrag(); returnPosition = scroller.scrollTop; },
+        workspace = {root, open, refresh, recheckRules, selectionKey, leave: () => { cancelPress(); cleanup.cancelDrag(); returnPosition = scroller.scrollTop; },
             promptItems: () => data.items.filter(eligible).slice(0,40)
             .map(i => name(i) + " (" + [amount(i),i.product_name,section(i)].filter(Boolean).join(", ") + ")")};
         render();
@@ -875,6 +897,7 @@
     document.addEventListener("keydown", event => workspace?.selectionKey(event));
     window.pantryWorkspace = {
         mount, active: () => workspace?.root.isConnected,
+        recheckRules: () => workspace?.root.isConnected && workspace.recheckRules(),
         leave: () => workspace?.leave(),
         open: target => workspace.open(target), refresh: () => workspace.refresh(),
         promptItems: () => workspace.promptItems(),

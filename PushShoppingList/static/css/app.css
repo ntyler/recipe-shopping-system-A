@@ -64821,6 +64821,7 @@ body.recipe-edit-standalone-page :is(
 .ingredient-ai-review button, .ingredient-ai-progress button {
     max-width: 100%; white-space: normal; font-size: inherit; padding: 5px 8px; margin: 4px 5px 4px 0;
 }
+.ingredient-ai-progress { white-space: pre-line; overflow-wrap: anywhere; }
 .ingredient-ai-progress:empty { display: none; }
 .ingredient-ai-review input[type=number] { width: 6em; max-width: 40%; min-width: 0; }
 dialog.rule-matrix {

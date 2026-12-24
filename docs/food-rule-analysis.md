@@ -25,6 +25,12 @@ Changes to a recipe still require the normal save action. Assessments belong to 
 
 Automatic composition checks and automatic rule analysis have separate settings. Automatic analysis against active rules requires the **Include rule-by-rule AI analysis** option. Checking newly active rules works on previously analyzed ingredient and cooking contexts. A rule removal triggers no new request. Expiration is evaluated at check time. There is no continuous background scan.
 
+### Review usage before confirming
+
+When you choose a manual analysis, AI Pantry first estimates new requests using your current rules, eligible ingredient names, saved results and work already in progress. This preview uses no AI allowance. A local-only comparison still counts toward local review. The AI progress count uses eligible comparisons.
+
+**Analyze** reuses current checks. **Reassess** requests fresh ones. A composition-only request shows the ingredient counts for that operation. The token estimate shows approximate input and the configured output limit. If prices are available, the dollar estimate assumes that every response uses the full output allowance. Actual usage can change before the job runs.
+
 ### Retry an incomplete composition check
 
 If an older check reported “Too many custom terms,” keep your rules and matching terms. In the recipe, open **AI Tools → Food Rules AI Settings → Check missing composition** and confirm the AI usage. Opening the recipe alone won't retry a failed check.
@@ -64,7 +70,15 @@ The existing ingredient assessment worker handles admission, account ownership, 
 
 The application defaults to 12 ingredients per batch, up to 36 ingredient and rule pairs per structured response, 90 days of reuse and 48 automatic ingredients per day for capped plans. Operators can reduce those defaults using `FOOD_AI_BATCH`, `FOOD_AI_CACHE_DAYS` and `FOOD_AI_DAILY_LIMIT` respectively. Unlimited plans retain their existing exemption unless the user sets a personal cap.
 
+## Follow the selected people through shopping
+
+Recipe discovery and Food Review use the current selection unless you request the entire household. When you assign portions of a meal to different people, each person's review follows their selected ingredients. A shopping list can have a separate pinned audience. Generic shopping rows screen Avoid and Review rules. A specific product can also be checked for requirements and preferences.
+
+Product details and ingredient labels help distinguish pantry batches. An item with a different product identifier, brand, product name, formulation or supplied label may appear on its own line. Review a substitute against its own label.
+
 ## Implementation and validation
+
+The [Phase 2C consistency report](food-rule-assessment-phase-2c.md) traces recipient changes, product evidence, usage estimates and validation across application features.
 
 The [Phase 2B assessment report](food-rule-assessment-phase-2b.md) explains how the worker reserves work, recovers partial results and reports coverage. It also includes benchmark results and rollout guidance.
 

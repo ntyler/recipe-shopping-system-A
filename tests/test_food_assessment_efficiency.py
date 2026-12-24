@@ -385,3 +385,4 @@ def test_paged_assessment_browser(matrix):
         {"name": cookie.key, "value": cookie.value, "scenario": "assessment-pages"},
     )
     assert not result["errors"] and not matrix.calls
+    print("Report rendering", result["rendering"])

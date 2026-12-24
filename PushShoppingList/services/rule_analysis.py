@@ -133,10 +133,9 @@ def reconcile(check, rule, values):
         if not current(row, data) or category not in ("avoid", "review"):
             continue
         decisions = knowledge.decisions_for(item, data)
-        if any(knowledge.normalize(t) in decisions for t in rule["terms"]):
-            continue
-        if isinstance(item, dict) and any(food_answers.evidence(item, knowledge.normalize(t))[1]
-                                          for t in rule["terms"]):
+        # One rejected alternative cannot resolve an OR-rule's other terms.
+        if all(knowledge.normalize(t) in decisions or
+               food_answers.evidence(item, knowledge.normalize(t))[1] for t in rule["terms"]):
             continue
         finding = row["finding"]
         if finding not in rank or (not check.get("generic") and
@@ -192,7 +191,7 @@ def matrix(items, rules, household, evaluations):
                 info = pair_info(name, CONTEXT.get(), rid, data, rid in specs, allowed=allowed)
                 coverage = info["coverage"]
                 counts[coverage] = counts.get(coverage, 0) + 1
-                if decisions and any(knowledge.normalize(t) in decisions for t in rule["terms"]):
+                if decisions and all(knowledge.normalize(t) in decisions for t in rule["terms"]):
                     info = dict(coverage=coverage, decision="User decision takes precedence")
                 decisive = (check.get("presence") == "confirmed" or check.get("state") == "verified_compatible"
                             or check["outcome"] in ("blocked", "required", "preferred"))

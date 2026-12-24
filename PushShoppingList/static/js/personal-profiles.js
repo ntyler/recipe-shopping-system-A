@@ -376,8 +376,57 @@
         }};
     }
     window.personalProfiles={mount};
-    request(null,"?header=1").then(d=>{if (!revision) heading(d);}).catch(()=>{
-        const el=document.querySelector("[data-person-name]");
-        if (el) el.textContent="Unavailable";
-    });
+    let headerVersion=0;
+    async function refreshHeading(initial=false) {
+        const version=++headerVersion;
+        try {
+            const current=await request(null,"?header=1");
+            if (version===headerVersion && (!initial || !revision)) heading(current);
+        } catch {
+            if (version!==headerVersion) return;
+            const trigger=document.querySelector(".pp-trigger");
+            if (trigger) {
+                trigger.querySelector("b").textContent="Unavailable";
+                trigger.title="Shopping for unavailable";
+                trigger.setAttribute("aria-label",trigger.title);
+            }
+        }
+    }
+    let listVersion=0;
+    async function refreshListWarnings() {
+        const version=++listVersion;
+        const rows=document.querySelectorAll("#sectionView .row[data-key], #storeView .row[data-key]");
+        if (!rows.length) return;
+        let markers;
+        try {
+            const response=await fetch("/sections/recipe-view?view=food-rules",{cache:"no-store"});
+            if (response.ok) ({markers}=await response.json());
+        } catch { /* Mark the stale rows below. */ }
+        if (version!==listVersion) return;
+        for (const row of rows) {
+            const line=row.querySelector(".item-main-line");
+            if (!row.isConnected || !line) continue;
+            const marker=Object.hasOwn(markers||{},row.dataset.key) ? markers[row.dataset.key] :
+                "Food Review unavailable. Refresh the list to recheck.";
+            const current=line.querySelector(".food-rule-marker");
+            if (!marker) { current?.remove(); continue; }
+            const badge=current || document.createElement("span");
+            badge.className="food-rule-marker";
+            badge.textContent="Food Review";
+            badge.title=marker;
+            if (!current) line.append(badge);
+        }
+    }
+    function rulesChanged() {
+        // Re-read the current account. The event carries no profile data.
+        refreshHeading();
+        refreshListWarnings();
+        window.pantryWorkspace?.recheckRules?.();
+    }
+    window.addEventListener("pantry-food-rules",rulesChanged);
+    if (window.BroadcastChannel) {
+        const channel=new BroadcastChannel("pantry-food-rules");
+        channel.onmessage=rulesChanged;
+    }
+    refreshHeading(true);
 })();

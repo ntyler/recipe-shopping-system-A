@@ -665,6 +665,14 @@ def recipe_view_page(recipe_urls, requested_page, page_size=RECIPE_VIEW_PAGE_SIZ
     }
 
 
+def _list_food_status(name, item_state, planner_components, rules):
+    if planner_components:
+        key = purchase_mapping_for_item(name, item_state)["purchase_group_key"]
+        if planner_components.get(key):
+            name = {"ingredient": name, "components": planner_components[key]}
+    return shopping_item_food_rule_status(name, rules=rules)
+
+
 def shopping_views_context(recipe_page=None, recipe_batch_only=False):
     list_rules = shopping_rules()
     items = [] if recipe_batch_only else load_items()
@@ -719,9 +727,10 @@ def shopping_views_context(recipe_page=None, recipe_batch_only=False):
     recipe_item_quantity_sources = (
         {} if recipe_batch_only else recipe_quantity_sources_lookup(quantity_rows)
     )
+    planner_components = {}
     if not recipe_batch_only:
         from PushShoppingList.services.meal_plan_shopping_service import current_shopping_quantity_sources, merge_plan_quantity_sources
-        planner_sources = current_shopping_quantity_sources(shopping_items_only(items))
+        planner_sources = current_shopping_quantity_sources(shopping_items_only(items), components_by_group=planner_components)
         if planner_sources:
             recipe_item_quantity_sources = merge_plan_quantity_sources(recipe_item_quantity_sources, planner_sources)
             recipe_item_quantities = {
@@ -738,6 +747,9 @@ def shopping_views_context(recipe_page=None, recipe_batch_only=False):
         manual_qty = str((item_state.get(key) or {}).get("manual_qty") or "").strip()
         if manual_qty:
             item_quantities[key] = summarize_quantity_displays([manual_qty] + [source["quantity"] for source in sources])
+
+    def list_status(name):
+        return _list_food_status(name, item_state, planner_components, list_rules)
 
     return {
         **recipe_context,
@@ -763,10 +775,7 @@ def shopping_views_context(recipe_page=None, recipe_batch_only=False):
         "item_store_price_cells": store_price_cells_for_item,
         "normalize": normalize,
         "is_section_header": is_section_header,
-        "food_rule_status": lambda item_name: shopping_item_food_rule_status(
-            item_name,
-            rules=list_rules,
-        ),
+        "food_rule_status": list_status,
     }
 
 
@@ -6881,11 +6890,17 @@ def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only
             source = meta.get("shopping_preview_recipe") or saved
             if not isinstance(source, dict) or not source.get("ingredients"):
                 source = saved if saved.get("ingredients") else meta
+            from PushShoppingList.services import food_answers, rule_analysis, ingredient_option_service as options
+            selected = options.normalize_selection_map(saved.get("ingredient_option_selections"))
             rows_for_matching = []
-            for raw in source.get("ingredients") or []:
+            for item_index, raw in enumerate(source.get("ingredients") or []):
                 item = raw if isinstance(raw, dict) else {"ingredient": raw}
                 if not (item.get("ingredient") or item.get("name")):
                     continue
+                if selected and options.substitution_rows(item):
+                    group = options.ingredient_requirement(item, item_index)
+                    if group["id"] in selected:
+                        item = dict(item, selected_option_id=selected[group["id"]])
                 mapping = purchase_mapping_for_recipe_ingredient(item)
                 rows_for_matching.append({
                     **item, "purchasable_item": mapping["purchasable_item"],
@@ -6894,6 +6909,8 @@ def mobile_recipe_cards(cookbook=None, menu_store=None, *, discovery=False, only
                     "unit": recipe_base_ingredient_unit(item, source),
                 })
             cards[-1].update(
+                _food_scope=food_answers.source_key(saved, url) if saved else "",
+                _food_context=rule_analysis.culinary_context(saved or source),
                 ingredients=rows_for_matching, servings=recipe_base_servings(source),
                 prep_minutes=duration_minutes(source.get("prep_time")),
                 cook_minutes=duration_minutes(source.get("cook_time")),
@@ -7076,6 +7093,15 @@ def cookbooks_section():
 
 @main_bp.route("/sections/recipe-view")
 def recipe_view_section():
+    if request.args.get("view") == "food-rules":
+        from PushShoppingList.services.meal_plan_shopping_service import current_shopping_quantity_sources
+        names = shopping_items_only(load_items())
+        rules, state, components = shopping_rules(), load_item_state(), {}
+        current_shopping_quantity_sources(names, components_by_group=components)
+        response = jsonify(markers={normalize(name): _list_food_status(name, state, components, rules)["marker"]
+                                    for name in names})
+        response.cache_control.no_store = True
+        return response
     requested_page = request.args.get("page", "1")
     batch_only = request.args.get("batch", "").strip() == "1"
 
@@ -7141,6 +7167,12 @@ def pantry_workspace_data():
 
 
 def pantry_workspace_tool(view):
+    if view == "food-rules":
+        # A cross-tab recheck must neither run inventory maintenance nor
+        # consume the messages belonging to an open pantry editor.
+        rules = load_food_rules()
+        return jsonify(markers={item["id"]: shopping_item_food_rule_status(item, rules)["marker"]
+                                for item in load_pantry_inventory()["items"]})
     if view in ("workspace", "items"):
         data = pantry_workspace_data()
         if view == "items":

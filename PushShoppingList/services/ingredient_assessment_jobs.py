@@ -91,15 +91,19 @@ def send(body, action, model):
     return throttled_chat_completion(client, body, action_name=action, model=model)
 
 
-def research(names, terms):
-    from .recipe_extract_service import build_openai_chat_payload
+def _composition_fields(names, terms):
     payload = {"ingredients": [dict(index=i, name=name) for i, name in enumerate(names)],
                "food_terms": terms}
-    model, _ = model_value_for_env(knowledge.MODEL)
-    body, _, model = build_openai_chat_payload(model, knowledge.TYPE, [
+    return dict(messages=[
         {"role": "system", "content": PROMPT},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
         response_format=FORMAT, store=False, max_completion_tokens=6000)
+
+
+def research(names, terms):
+    from .recipe_extract_service import build_openai_chat_payload
+    model, _ = model_value_for_env(knowledge.MODEL)
+    body, _, model = build_openai_chat_payload(model, knowledge.TYPE, **_composition_fields(names, terms))
     response = send(body, knowledge.TYPE, model)
     record_openai_usage(response, knowledge.TYPE, model=model,
                         metadata={"source_kind": knowledge.TYPE, "ingredient_count": len(names)})
@@ -202,6 +206,25 @@ class Work:
         return dict(assessed=self.completed, provider_requests=self.requests)
 
 
+def _composition_checkpoint(db, name, terms_hash, model):
+    row = db.execute(
+        "SELECT remaining FROM analysis_requests WHERE name=? AND context=?", (name, knowledge.COMPOSITION)
+    ).fetchone()
+    state = json.loads(row[0]) if row else {}
+    if (state.get("hash") == terms_hash and state.get("model") == model
+            and state.get("version") == knowledge.VERSION and 0 <= time.time() - state["checked"] < knowledge.TTL):
+        return state
+    return {}
+
+
+def _composition_requests(groups, subsets):
+    for offset, group in groups.items():
+        for start in range(0, len(group), knowledge.BATCH):
+            batch = group[start : start + knowledge.BATCH]
+            for index in range(offset, len(subsets)):
+                yield batch, index
+
+
 def _composition(work, names):
     """Commit only complete general knowledge. Resume a validated prefix after a failed call."""
     from collections import defaultdict
@@ -218,68 +241,57 @@ def _composition(work, names):
             claim = db.execute("SELECT job FROM requests WHERE name=? AND error=''", (name,)).fetchone()
             if not claim or claim[0] != work.id:
                 continue
-            row = db.execute(
-                "SELECT remaining FROM analysis_requests WHERE name=? AND context=?", (name, knowledge.COMPOSITION)
-            ).fetchone()
-            state = json.loads(row[0]) if row else {}
-            if (
-                state.get("hash") == work.payload["terms_hash"]
-                and state.get("model") == work.model
-                and state.get("version") == knowledge.VERSION
-                and 0 <= time.time() - state["checked"] < knowledge.TTL
-            ):
-                saved[name] = state["parts"]
+            state = _composition_checkpoint(db, name, work.payload["terms_hash"], work.model)
+            saved[name] = state.get("parts", [])
+            if state:
                 checked[name] = state["checked"]
-            else:
-                saved[name] = []
             groups[len(saved[name])].append(name)
     if not groups:
         raise JobCancelled()
     work.completed = len(names) - len(saved)
-    for offset, group in groups.items():
-        for start in range(0, len(group), knowledge.BATCH):
-            batch = group[start : start + knowledge.BATCH]
-            stamp = int(time.time())
-            for i in range(offset, len(subsets)):
-                work.check(batch, composition=True)
-                findings, model = research(batch, subsets[i])
-                work.check(batch, composition=True, result_model=model)
-                final = i == len(subsets) - 1
-                with knowledge.write(initialize=False) as db:
-                    work.owns(db, batch, (), True)
-                    for name in batch:
-                        saved[name].append(findings[name])
-                        if not final:
-                            checkpoint = dict(
-                                hash=work.payload["terms_hash"],
-                                model=model,
-                                version=knowledge.VERSION,
-                                checked=checked.get(name, stamp),
-                                parts=saved[name],
-                            )
-                            db.execute(
-                                "INSERT OR REPLACE INTO analysis_requests VALUES (?,?,?,?)",
-                                (name, work.id, knowledge.COMPOSITION, json.dumps(checkpoint)),
-                            )
-                            continue
-                        finding = _merge_composition(saved[name])
-                        db.execute(
-                            "INSERT OR REPLACE INTO assessments VALUES (?,?,?,?,?)",
-                            (
-                                name,
-                                json.dumps(dict(finding, terms=terms)),
-                                model,
-                                knowledge.VERSION,
-                                checked.get(name, stamp),
-                            ),
-                        )
-                        db.execute("DELETE FROM requests WHERE name=? AND job=?", (name, work.id))
-                        db.execute(
-                            "DELETE FROM analysis_requests WHERE name=? AND context=?",
-                            (name, knowledge.COMPOSITION),
-                        )
-                    work.renew(db, int(time.time()))
-                work.progress("Checking ingredient composition", len(batch) if final else 0)
+    for batch, i in _composition_requests(groups, subsets):
+        stamp = int(time.time())
+        for name in batch:
+            checked.setdefault(name, stamp)
+        work.check(batch, composition=True)
+        findings, model = research(batch, subsets[i])
+        work.check(batch, composition=True, result_model=model)
+        final = i == len(subsets) - 1
+        with knowledge.write(initialize=False) as db:
+            work.owns(db, batch, (), True)
+            for name in batch:
+                saved[name].append(findings[name])
+                if not final:
+                    checkpoint = dict(
+                        hash=work.payload["terms_hash"],
+                        model=model,
+                        version=knowledge.VERSION,
+                        checked=checked.get(name, stamp),
+                        parts=saved[name],
+                    )
+                    db.execute(
+                        "INSERT OR REPLACE INTO analysis_requests VALUES (?,?,?,?)",
+                        (name, work.id, knowledge.COMPOSITION, json.dumps(checkpoint)),
+                    )
+                    continue
+                finding = _merge_composition(saved[name])
+                db.execute(
+                    "INSERT OR REPLACE INTO assessments VALUES (?,?,?,?,?)",
+                    (
+                        name,
+                        json.dumps(dict(finding, terms=terms)),
+                        model,
+                        knowledge.VERSION,
+                        checked.get(name, stamp),
+                    ),
+                )
+                db.execute("DELETE FROM requests WHERE name=? AND job=?", (name, work.id))
+                db.execute(
+                    "DELETE FROM analysis_requests WHERE name=? AND context=?",
+                    (name, knowledge.COMPOSITION),
+                )
+            work.renew(db, int(time.time()))
+        work.progress("Checking ingredient composition", len(batch) if final else 0)
 
 
 def run_assessment(job_id, payload):
@@ -325,13 +337,15 @@ def dispatch(job):
             raise RuntimeError("Assessment queue unavailable.")
 
 
-def _claimed(db, now):
+def _claimed(db, now, *, has_analysis=True):
     """Re-read reservations under BEGIN IMMEDIATE, including those from another tab."""
     pending, failed = {}, {}
-    for claim, job, started, error, context, body in db.execute(
+    query = (
         "SELECT r.name,r.job,r.started,r.error,a.context,a.remaining FROM requests r "
         "LEFT JOIN analysis_requests a ON a.name=r.name AND a.job=r.job"
-    ):
+        if has_analysis else "SELECT name,job,started,error,NULL,NULL FROM requests"
+    )
+    for claim, job, started, error, context, body in db.execute(query):
         name = knowledge.claim_name(claim)
         active = knowledge.live(started, error, now)
         if active:
@@ -347,7 +361,7 @@ def _claimed(db, now):
     return pending, failed
 
 
-def _replace_failed(db, attempts, taken):
+def _replace_failed(db, attempts, taken, *, preview=False):
     # A failed refresh can cover a subset of a previous, still-valid result.
     # Retain the retry marker for every pair outside this claim.
     resume = {}
@@ -359,6 +373,8 @@ def _replace_failed(db, attempts, taken):
             left = {k: v for k, v in keys.items() if k not in taken}
         else:
             left = sorted(set(keys).difference(taken))
+        if preview:
+            continue
         if left:
             db.execute(
                 "UPDATE analysis_requests SET remaining=? WHERE name=? AND job=?", (json.dumps(left), claim, job)
@@ -369,7 +385,57 @@ def _replace_failed(db, attempts, taken):
     return resume
 
 
-def schedule(names, rules, *, force=False, manual=False, analyze=False, context="", only_keys=None, stats=None):
+def _measure_requests(stats, groups, terms, specs, context, retry, model):
+    """Size exactly the fields the worker would send, without creating a client."""
+    from . import rule_analysis_jobs as worker
+    from .openai_usage_service import estimate_openai_billing_costs
+
+    def requests():
+        if specs:
+            for group, names in groups.items():
+                for batch, subset, _, composition, _ in worker.planned_requests(group, names, specs, retry):
+                    yield worker.request_fields(batch, subset, context, composition)
+        else:
+            subsets = knowledge.term_batches(terms)
+            for batch, index in _composition_requests(groups, subsets):
+                yield _composition_fields(batch, subsets[index])
+
+    for fields in requests():
+        stats["provider_requests"] += 1
+        # Same rough proxy as the offline scale benchmark. Output is a scenario
+        # at the configured cap. Neither value is a bill or a token guarantee.
+        size = len(json.dumps([fields["messages"], fields["response_format"]]).encode())
+        stats["input_tokens"] += (size + 3) // 4
+        stats["output_limit"] += fields["max_completion_tokens"]
+    if not stats["provider_requests"]:
+        return
+    feature = worker.ACTION if specs else knowledge.TYPE
+    price = estimate_openai_billing_costs(
+        dict(prompt_tokens=stats["input_tokens"], completion_tokens=stats["output_limit"]),
+        model=model, feature=feature)
+    if price.get("inputCostPer1MTokens") is not None and price.get("outputCostPer1MTokens") is not None:
+        stats["cost_at_output_limit_usd"] = round(
+            price["estimatedCostUsd"] + (price.get("fixedFeatureCostUsd") or 0) * (stats["provider_requests"] - 1), 6
+        )
+
+
+def preflight(names, rules, *, force=False, analyze=False, context=""):
+    """Read-only preview. Admission and worker authorization are checked again on submit."""
+    data = knowledge.snapshot()
+    names = list(dict.fromkeys(names))
+    active = sum(len(rows) for rows in rules.values())
+    stats = dict(ingredients=len(names), active_rules=active, total_pairs=len(names) * active,
+                 eligible_pairs=0, provider_requests=0, input_tokens=0, output_limit=0,
+                 current_pairs=0, composition_queued=0, composition_pending=0, composition_current=0,
+                 cost_at_output_limit_usd=None, batch_size=knowledge.BATCH,
+                 queue_limit=jobs.queued_limit_per_owner_type(), model=data.get("model"))
+    schedule(names, rules, manual=True, force=force, analyze=analyze, context=context, stats=stats, preview=True)
+    stats["missing_pairs"] = stats["eligible_pairs"] - stats["current_pairs"] - stats["pending_pairs"]
+    return stats
+
+
+def schedule(names, rules, *, force=False, manual=False, analyze=False, context="", only_keys=None,
+             stats=None, preview=False):
     """Reserve reusable composition once and rule work per name, context and rule."""
     from . import entitlement_service as access, food_answers
 
@@ -385,7 +451,12 @@ def schedule(names, rules, *, force=False, manual=False, analyze=False, context=
     allowed = [n for n in names if n and rule_analysis.permitted(n)]
     stats["ineligible"] = len(names) - len(allowed)
     terms = knowledge.terms_for(rules) if data["custom"] else []
-    keys = set(rule_analysis.specifications(rules, data["custom"])) if analyze else set()
+    specs = rule_analysis.specifications(rules, data["custom"]) if analyze else {}
+    keys = set(specs)
+    if preview:
+        from . import rule_analysis_jobs as worker
+        groups = {}
+        stats["eligible_pairs"] = len(allowed) * len(keys)
     if only_keys is not None:
         keys.intersection_update(only_keys)
     if not allowed or (analyze and not keys):
@@ -400,15 +471,27 @@ def schedule(names, rules, *, force=False, manual=False, analyze=False, context=
         for name in allowed
     ):
         stats["reused_pairs"] = len(allowed) * len(keys)
+        if preview:
+            stats.update(current_pairs=stats["reused_pairs"], composition_current=sum(
+                knowledge.status(n, data, () if analyze else terms)[0] == "complete" for n in allowed))
         return []
     policy = access.current_policy(owner)
-    job_id = jobs.new_job_id()
+    job_id = None if preview else jobs.new_job_id()
     queued, existing = [], set()
     retrying = False
-    with knowledge.write() as db:
+    with (knowledge.read() if preview else knowledge.write()) as db:
+        # A legacy composition-only account gets newer tables on its next
+        # authorized write. Preview must still work before that happens.
+        tables = None
+        if preview:
+            db.execute("BEGIN")
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        has_claims = tables is None or "analysis_requests" in tables
+        has_pairs = tables is None or "rule_analysis" in tables
         now = int(time.time())
         settings = db.execute("SELECT enabled,custom FROM settings WHERE id=1").fetchone()
-        opts = db.execute("SELECT body FROM analysis_options WHERE id=1").fetchone()
+        opts = (db.execute("SELECT body FROM analysis_options WHERE id=1").fetchone()
+                if tables is None or "analysis_options" in tables else None)
         if (
             not settings
             or not settings[0]
@@ -417,7 +500,7 @@ def schedule(names, rules, *, force=False, manual=False, analyze=False, context=
         ):
             stats["deferred"] = len(allowed)
             return []
-        pending, failed = _claimed(db, now)
+        pending, failed = _claimed(db, now, has_analysis=has_claims)
         full = len(set(pending.values())) >= jobs.queued_limit_per_owner_type()
         limit = data["options"]["daily"]
         if not policy or policy["plan"] != access.UNLIMITED:
@@ -444,10 +527,12 @@ def schedule(names, rules, *, force=False, manual=False, analyze=False, context=
                         "SELECT rule,model,version,checked FROM rule_analysis WHERE name=? AND context=?",
                         (name, context),
                     )
-                }
+                } if has_pairs else {}
                 failed_keys = set().union(*(old for _, _, old in retry))
                 for rid in keys:
                     active = pending.get((name, context, rid))
+                    if preview and not active and present.get(rid) and rid not in failed_keys:
+                        stats["current_pairs"] += 1
                     if active:
                         existing.add(active)
                         stats["pending_pairs"] += 1
@@ -468,10 +553,13 @@ def schedule(names, rules, *, force=False, manual=False, analyze=False, context=
                 record = json.loads(saved[0])
                 current = record.get("independent") or set(terms).issubset(record.get("terms", []))
             previous = data["requests"].get(name)
-            interrupted = previous and not knowledge.live(previous[1], previous[2], now)
+            interrupted = bool(previous and not knowledge.live(previous[1], previous[2], now))
             composition = (name not in knowledge.SIMPLE or (force and not analyze)) and (
                 force or not saved or (not current and refresh) or (interrupted and manual and not analyze)
             )
+            if preview:
+                stats["composition_pending"] += int(name in pending)
+                stats["composition_current"] += int(bool(current and name not in pending and not interrupted))
             if name in pending:
                 existing.add(pending[name])
                 composition = False
@@ -485,17 +573,28 @@ def schedule(names, rules, *, force=False, manual=False, analyze=False, context=
             if not queued:
                 access.enforce(policy, ai=True)
             queued.append(name)
+            remaining = []
             if requested:
                 retrying |= bool(requested & failed_keys)
-                resume = _replace_failed(db, retry, requested)
-                claim = knowledge.rule_claim(job_id, name)
+                resume = _replace_failed(db, retry, requested, preview=preview)
                 remaining = {k: resume.get(k) for k in requested} if resume and not force else sorted(requested)
+                stats["queued_pairs"] += len(requested)
+            if preview:
+                stats["composition_queued"] += int(composition)
+                if analyze:
+                    worker.group_claim(groups, name, remaining, composition, data["model"])
+                else:
+                    prior = {} if force or not has_claims else _composition_checkpoint(
+                        db, name, food_answers.fingerprint(terms), data["model"])
+                    groups.setdefault(len(prior.get("parts", [])), []).append(name)
+                continue
+            if requested:
+                claim = knowledge.rule_claim(job_id, name)
                 db.execute(
                     "INSERT INTO analysis_requests VALUES (?,?,?,?)",
                     (claim, job_id, context, json.dumps(remaining)),
                 )
                 db.execute("INSERT INTO requests VALUES (?,?,?,?,?)", (claim, job_id, now, "", int(not manual)))
-                stats["queued_pairs"] += len(requested)
             if composition:
                 if force or analyze:
                     db.execute(
@@ -506,7 +605,12 @@ def schedule(names, rules, *, force=False, manual=False, analyze=False, context=
                 )
             if not manual:
                 db.execute("INSERT INTO automatic_usage VALUES (?)", (now,))
-        db.execute("DELETE FROM automatic_usage WHERE started<=?", (now - 86400,))
+        if not preview:
+            db.execute("DELETE FROM automatic_usage WHERE started<=?", (now - 86400,))
+    if preview:
+        stats["queued"] = len(queued)
+        _measure_requests(stats, groups, terms, specs, context, retrying and not force, data["model"])
+        return []
     if not queued:
         return sorted(existing)
     stats["queued"] = len(queued)

@@ -1547,7 +1547,7 @@ def food_assessments():
         elif action == "decide":
             knowledge.decide(body.get("name"), body.get("target"), body.get("decision"), body.get("evidence", ""),
                              scope=body.get("decision_scope", ""))
-        elif action not in ("inspect", "check", "reassess", "bulk", "analyze", "refresh_rules"):
+        elif action not in ("inspect", "check", "reassess", "bulk", "analyze", "refresh_rules", "preflight"):
             return jsonify(error="Unknown assessment action."), 400
         names = body.get("names", [])
         if not isinstance(names, list) or len(names) > 600 or any(not knowledge.clean(n) for n in names):
@@ -1555,8 +1555,8 @@ def food_assessments():
         names = list(dict.fromkeys(knowledge.normalize(n) for n in names))
         jobs = []
         scheduling = {}
-        if action in ("check", "reassess", "bulk", "analyze", "refresh_rules"):
-            manual = action != "check"
+        if action in ("check", "reassess", "bulk", "analyze", "refresh_rules", "preflight"):
+            manual = action not in ("check", "preflight")
             if manual and body.get("confirm_usage") is not True:
                 raise ValueError("Confirm AI usage before reassessment.")
             if not knowledge.snapshot().get("enabled"):
@@ -1565,6 +1565,16 @@ def food_assessments():
                 return jsonify(error="Food rules or sharing settings changed. Reopen Food Review."), 409
             from PushShoppingList.services import rule_analysis
             context = rule_analysis.culinary_context({"context": body.get("context", "")})
+            if action == "preflight":
+                operation = body.get("operation")
+                if operation not in ("reassess", "bulk", "analyze", "refresh_rules"):
+                    raise ValueError("Choose a manual analysis action.")
+                estimate = assessment_jobs.preflight(
+                    names, rules, force=operation in ("refresh_rules", "reassess"), context=context,
+                    analyze=operation in ("analyze", "refresh_rules"))
+                response = jsonify(ok=True, estimate=estimate)
+                response.cache_control.no_store = True
+                return response
             jobs = assessment_jobs.schedule(names, rules, force=action in ("refresh_rules", "reassess"),
                                              manual=manual, context=context,
                                              analyze=action in ("analyze", "refresh_rules"), stats=scheduling)

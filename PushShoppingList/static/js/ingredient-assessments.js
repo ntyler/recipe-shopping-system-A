@@ -91,7 +91,8 @@ window.ingredientAssessments = (() => {
         report.className = 'rule-matrix';
         report.setAttribute('aria-label','Food Rules Analysis Report');
         const count = matrix.counts.assessed || 0;
-        const trigger = element('button','Food Rules Analysis Report · AI ' + count + ' of ' + matrix.total);
+        const eligible = matrix.eligible_pairs ?? matrix.total;
+        const trigger = element('button','Food Rules Analysis Report · AI ' + count + ' of ' + eligible);
         trigger.type = 'button';
         trigger.setAttribute('aria-haspopup','dialog');
         trigger.onclick = () => {
@@ -131,9 +132,11 @@ window.ingredientAssessments = (() => {
                 (present ? number(present,'review match') + ' · ' : '') + number(concerns,'possible concern') + ' · ' +
                 number(verify,'ingredient') + ' to verify'),
                 element('small', 'AI findings are unverified. No identified conflict does not establish compatibility.'));
-            if (count < matrix.total) report.append(element('div','Incomplete AI coverage · ' +
-                Object.entries(matrix.counts).filter(([k]) => k !== 'assessed')
+            if (count < eligible) report.append(element('div','Incomplete AI coverage · ' +
+                Object.entries(matrix.counts).filter(([k]) => k !== 'assessed' && k !== 'local_only')
                     .map(([k,n]) => coverageLabels[k] + ' (' + n + ')').join(' · ')));
+            if (matrix.counts.local_only) report.append(element('small',
+                number(matrix.counts.local_only,'local-only check') + ' outside AI coverage'));
             if (matrix.eligible_pairs != null) report.append(element('small',
                 number(matrix.unique_ingredients,'distinct ingredient') + ' · ' +
                 matrix.local_decisive + ' local ' + (matrix.local_decisive === 1 ? 'match' : 'matches') + ' · ' +
@@ -147,7 +150,8 @@ window.ingredientAssessments = (() => {
             for (const row of rows) {
                 const details = element('details');
                 details.append(element('summary',(row.alternative ? 'Alternative · ' : '') + row.ingredient + ' · ' +
-                    row.checks.filter(c => c.ai.coverage === 'assessed').length + '/' + row.checks.length + ' AI'));
+                    row.checks.filter(c => c.ai.coverage === 'assessed').length + '/' +
+                    row.checks.filter(c => c.ai.coverage !== 'local_only').length + ' AI'));
                 if (row.path) details.append(element('small', row.path));
                 details.addEventListener('toggle', () => {
                     if (!details.open || details.querySelector('.rule-cell')) return;
@@ -195,13 +199,52 @@ window.ingredientAssessments = (() => {
         return report.term_batches > 1 ? 'Composition checks for ' + report.custom_term_count + ' custom terms use ' +
             report.term_batches + ' AI requests per ingredient batch.' : '';
     }
+    const pageSize = 600;
+    async function estimateUsage(operation, names, report) {
+        const totals = {};
+        let cost = 0, limits;
+        for (let i=0; i<names.length; i+=pageSize) {
+            const {estimate} = await request({action:'preflight', operation, names:names.slice(i,i+pageSize),
+                context:report.context, scope_token:report.scope_token});
+            if (!estimate) throw Error('Usage preview unavailable. Reopen Food Review.');
+            limits = estimate;
+            for (const field of ['ingredients','total_pairs','eligible_pairs','current_pairs','pending_pairs',
+                'missing_pairs','provider_requests','input_tokens','output_limit','composition_pending',
+                'composition_current','composition_queued','deferred','ineligible']) {
+                totals[field] = (totals[field] || 0) + estimate[field];
+            }
+            if (estimate.provider_requests && estimate.cost_at_output_limit_usd == null) cost = null;
+            else if (cost != null) cost += estimate.cost_at_output_limit_usd || 0;
+        }
+        const n = totals.provider_requests;
+        const lines = [totals.ingredients + ' distinct names · ' + limits.active_rules + ' active rules'];
+        if (['analyze','refresh_rules'].includes(operation)) {
+            lines.push(totals.total_pairs + ' comparisons · ' + totals.eligible_pairs + ' AI eligible',
+                totals.current_pairs + ' current · ' + totals.pending_pairs + ' pending · ' +
+                totals.missing_pairs + ' missing, expired or incomplete');
+        } else {
+            lines.push('Composition only · ' + totals.composition_current + ' current · ' +
+                totals.composition_pending + ' pending · ' + totals.composition_queued + ' to check');
+        }
+        if (totals.deferred || totals.ineligible) lines.push(totals.deferred + ' deferred · ' +
+            totals.ineligible + ' local only');
+        lines.push('Estimated new AI requests: ' + n);
+        if (n) {
+            lines.push('About ' + totals.input_tokens.toLocaleString() + ' input tokens · up to ' +
+                totals.output_limit.toLocaleString() + ' output tokens');
+            if (cost != null) lines.push('Estimated provider cost at full output: $' + cost.toFixed(4) + ' USD');
+            lines.push('Up to ' + limits.batch_size + ' names per batch. Queue limits and AI allowance apply.');
+        }
+        lines.push('Estimates can change before processing.');
+        return lines.join('\n');
+    }
     async function submitBatches(action, names, report, message) {
         const manual = action !== 'check';
         const totals = {reused:0, deferred:0, ineligible:0, jobs:0};
         // Await each page before admitting another. Cancellation or failure stops
         // new work, and the user can later request just the remaining checks.
-        for (let i=0; i<names.length; i+=600) {
-            const data = await request({action,names:names.slice(i,i+600),context:report.context,
+        for (let i=0; i<names.length; i+=pageSize) {
+            const data = await request({action,names:names.slice(i,i+pageSize),context:report.context,
                 confirm_usage:manual,scope_token:report.scope_token});
             totals.jobs += data.jobs.length;
             totals.reused += data.scheduling?.reused_pairs || 0;
@@ -212,7 +255,7 @@ window.ingredientAssessments = (() => {
                 if (failed) break;
             }
             if (totals.deferred) {
-                totals.deferred += Math.max(0,names.length-i-600);
+                totals.deferred += Math.max(0,names.length-i-pageSize);
                 break;
             }
         }
@@ -276,7 +319,17 @@ window.ingredientAssessments = (() => {
                 ['Check ' + requested.length + (requested.length === 1 ? ' ingredient' : ' ingredients') +
                     ' with AI? This uses your AI allowance.', batchNotice]
                     .filter(Boolean).join('\n\n');
-            if (manual && !window.confirm(prompt)) return;
+            if (manual) {
+                message.textContent = 'Estimating AI usage…';
+                const estimate = await estimateUsage(action,requested,source);
+                if (!valid()) return;
+                message.textContent = estimate;
+                if (!window.confirm(prompt + '\n\n' + estimate)) {
+                    message.scrollIntoView({block:'center',behavior:'instant'});
+                    return;
+                }
+                message.textContent = '';
+            }
             const totals = await submitBatches(action,requested,source,message);
             if (totals.jobs) refresh();
         }
@@ -411,7 +464,8 @@ window.ingredientAssessments = (() => {
         const names = [...new Set(assessment.ingredients.filter(r => ['failed','missing','stale'].includes(r.state)).map(r => r.name))];
         const ids = assessment.ingredients.filter(r => r.job).map(r => r.job);
         const confirmed = names.length && window.confirm(['Check ' + names.length + ' incomplete ingredients with AI? ' +
-            'This uses your AI allowance. Cancel to apply local checks only.', compositionNotice(assessment)]
+            'This uses your AI allowance. Cancel to apply local checks only.', compositionNotice(assessment),
+            await estimateUsage('bulk', names, assessment)]
             .filter(Boolean).join('\n\n'));
         if (!ids.length && !confirmed) return;
         const message = element('div');

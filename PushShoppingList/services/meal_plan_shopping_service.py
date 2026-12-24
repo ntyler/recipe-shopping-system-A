@@ -141,6 +141,8 @@ def _aggregate(contributions):
 
 
 def _source_requirements(kind, record, meals, state):
+    from .ingredient_relationships import EVIDENCE_FIELDS
+
     url = record["recipe_url"]
     recipe = load_saved_recipe_output(url)
     if not recipe:
@@ -161,8 +163,12 @@ def _source_requirements(kind, record, meals, state):
         if not yield_amount:
             raise ShoppingPlanError(f"Set a valid recipe yield for {record['recipe_name']} before shopping.")
         signature = _digest({"ingredients": ingredients, "yield": yield_amount})
-        group = groups.setdefault(signature, {"ingredients": ingredients, "yield": yield_amount, "servings": Decimal(0)})
+        group = groups.setdefault(signature, {"ingredients": ingredients, "yield": yield_amount,
+                                              "servings": Decimal(0), "people": set()})
         group["servings"] += Decimal(str(portions))
+        group["people"].update(p["member_id"] for p in meal.get("member_portions") or [])
+        if not meal.get("member_portions"):
+            group["people"].add("")  # This portion follows Shopping for.
     allocated = sum((group["servings"] for group in groups.values()), Decimal(0))
     total = Decimal(str(record["batch_servings"])) if kind == "batch" else allocated
     if total < allocated:
@@ -183,10 +189,12 @@ def _source_requirements(kind, record, meals, state):
             row = rows.setdefault(item_id, {"id": item_id, "name": name, "quantities": [], "amount_unspecified": False})
             # Keep composition in the private contribution ledger, independent of the
             # purchase-group display name. Re-evaluate it with the destination's rules.
-            evidence = {k: ingredient[k] for k in ("ingredient_id", "ingredient", "name", "sub_ingredients",
-                        "subingredients", "ingredients", "components", "ingredient_groups", "composition_status",
-                        "original_text", "preparation", "notes", "brand", "purchasable_item") if ingredient.get(k)}
+            evidence = {k: ingredient[k] for k in (
+                "ingredient_id", "master_ingredient_id", "ingredient", "name", "original_text", "preparation",
+                "notes", "purchasable_item", "is_choice_container", *EVIDENCE_FIELDS
+            ) if ingredient.get(k) not in (None, "")}
             row.setdefault("components", []).append(evidence)
+            row.setdefault("component_people", []).append(sorted(group["people"]))
             # Snapshots are normalized on capture. Older records can carry an
             # explicit base amount, but must never inherit a newer live scale.
             quantity = ingredient.get("base_quantity") if ingredient.get("base_quantity") not in (None, "") else ingredient.get("quantity")
@@ -203,7 +211,8 @@ def _source_requirements(kind, record, meals, state):
         "people": sorted({p["member_id"] for meal in meals for p in meal.get("member_portions") or []}),
         "date_from": min(meal["date"] for meal in meals), "date_to": max(meal["date"] for meal in meals),
         "items": [{"id": row["id"], "name": row["name"], "quantity": _quantity_sum(row["quantities"]),
-                   "amount_unspecified": row["amount_unspecified"], "components": row["components"]} for row in rows.values()],
+                   "amount_unspecified": row["amount_unspecified"], "components": row["components"],
+                   "component_people": row["component_people"]} for row in rows.values()],
     }
 
 
@@ -213,16 +222,33 @@ def _review_people(contributions):
     from PushShoppingList.services import food_answers
     document = read_document()
     household = Household(document)
-    messages = []
+    from .recipe_edit_service import load_recipe_output_metadata
+
+    messages, rules_by_person, recipes = [], {}, {}
+    default = household.expand(household.selection)
     for source in contributions:
-        recipients = (source.get("people") if "_household" in document else None) or household.expand(household.selection)
-        for pid in recipients:
-            if pid == household.planner_id:
-                pid = "me"
-            rules = household.effective([pid])
-            with food_answers.for_url(source.get("recipe_url")):
-                for item in source["items"]:
-                    marker = food.shopping_item_food_rule_status(item, rules)["marker"]
+        url = source.get("recipe_url")
+        if url not in recipes:
+            recipes[url] = load_recipe_output_metadata(url) if url else None
+        with food_answers.for_recipe(recipes[url], url=url, scope=None if recipes[url] else ""):
+            for item in source["items"]:
+                # Legacy contributions only know the batch recipients. New snapshots
+                # keep each bundle attached to its own portions until review.
+                by_person = {}
+                people = item.get("component_people", [])
+                components = item.get("components") or [None]
+                for index, component in enumerate(components):
+                    ids = people[index] if index < len(people) else source.get("people")
+                    targets = (ids if "_household" in document else None) or default
+                    for target in targets:
+                        for pid in ([target] if target else default):
+                            pid = "me" if pid == household.planner_id else pid
+                            by_person.setdefault(pid, []).append(component)
+                for pid, selected in by_person.items():
+                    if pid not in rules_by_person:
+                        rules_by_person[pid] = household.effective([pid])
+                    line = dict(item, components=selected) if item.get("components") else item
+                    marker = food.shopping_item_food_rule_status(line, rules_by_person[pid])["marker"]
                     if marker:
                         messages.append(f"{source['recipe_name']} · {household.names([pid])} · {item['name']} · {marker}")
     return list(dict.fromkeys(messages))
@@ -402,7 +428,7 @@ def set_shopping_plan_item_checked(list_id, item_id, checked):
         return _list_detail(record)
 
 
-def current_shopping_quantity_sources(items):
+def current_shopping_quantity_sources(items, *, components_by_group=None):
     from PushShoppingList.services.purchase_mapping_service import purchase_mapping_for_item
     state = load_item_state()
     keys = {purchase_mapping_for_item(item, state)["purchase_group_key"] for item in items}
@@ -413,6 +439,9 @@ def current_shopping_quantity_sources(items):
             key = normalize_item_key(row["name"])
             if key not in keys:
                 continue
+            # Private product scope stays separate from public quantity/source rows.
+            if components_by_group is not None:
+                components_by_group.setdefault(key, []).extend(row.get("components", []))
             quantity = row["quantity"]
             if row.get("amount_unspecified"):
                 quantity = (quantity + " + unspecified amount") if quantity else "Amount not specified"
