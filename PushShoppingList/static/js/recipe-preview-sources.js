@@ -170,7 +170,27 @@ globalThis.recipePreviewSources = (() => {
     body.addEventListener('scroll', positionHelp);
     window.addEventListener('resize', positionHelp);
 
+    // Reuse the trigger when the recipe summary is rebuilt, including Quick Edit.
+    function createTrigger(state, signal) {
+        const tip = document.createElement('div');
+        tip.id = 'recipePreviewSourceHelp';
+        tip.className = 'recipe-edit-metadata-tooltip';
+        tip.setAttribute('role', 'tooltip');
+        tip.hidden = true;
+        state.page.append(tip);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'preview-source-details';
+        button.setAttribute('aria-haspopup', 'dialog');
+        button.setAttribute('aria-controls', drawer.id);
+        button.setAttribute('aria-describedby', tip.id);
+        const {hide} = bindRecipePreviewActionHelp(button, tip, signal, () => !session && !drawer.open);
+        return {button, tip, hide};
+    }
+
     function decorate(state) {
+        const {button, tip, hide} = state.sourceTrigger;
+        hide();
         const card = state.page.querySelector('.recipe-preview-summary-text');
         const name = restaurantName();
         const hasData = assigned() || rows.some(available);
@@ -190,13 +210,11 @@ globalThis.recipePreviewSources = (() => {
             label.append(name);
             line.prepend(label);
         }
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'preview-source-details';
-        button.setAttribute('aria-haspopup', 'dialog');
-        button.setAttribute('aria-controls', drawer.id);
+        tip.textContent = hasData
+            ? 'View restaurant information, original source links, menu documents, and generated recipe PDFs.'
+            : 'Add source links, restaurant information, or reference documents to this recipe.';
         button.innerHTML = recipeEditSvgIcon(hasData ? 'info' : 'plus');
-        button.append(hasData ? 'Source Details' : 'Add Source');
+        button.append(hasData ? 'Links & PDFs' : 'Add Source');
         button.onclick = () => open(state, !hasData);
         line.append(button);
     }
@@ -314,7 +332,8 @@ globalThis.recipePreviewSources = (() => {
         if (state.quick && snapshot !== recipeEditorCurrentSaveSnapshot()) {
             await state.quick.refresh('Edit Source Information');
         }
-        state.page.querySelector('.preview-source-details')?.focus({preventScroll:true});
+        state.sourceTrigger.button.focus({preventScroll:true});
+        state.sourceTrigger.hide();
     }
 
     function dismiss() {
@@ -334,5 +353,5 @@ globalThis.recipePreviewSources = (() => {
     drawer.onclick = event => {
         if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left) close();
     };
-    return {decorate, sync, dismiss};
+    return {createTrigger, decorate, sync, dismiss};
 })();

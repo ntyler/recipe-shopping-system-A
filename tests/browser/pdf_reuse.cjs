@@ -147,7 +147,7 @@ const base = process.argv[2], screens = process.env.RECIPE_PDF_QA;
         await open(item("Open shared PDF"));
         assert.deepEqual(await snapshot(),draft);
         assert(await button("Undo").isEnabled());
-        await button("Source Details").click();
+        await button("Links & PDFs").click();
         const drawer = page.locator("#recipePreviewSourceDrawer");
         await open(drawer.getByRole("link",{name:"Open Generated Recipe PDF",exact:true}));
         await button("Done",drawer).click();

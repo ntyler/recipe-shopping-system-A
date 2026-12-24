@@ -41,9 +41,12 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         assert((await next).ok());
         await ready();
     }
-    const open = async (caption='Source Details') => {
+    const sourceButton = button('Links & PDFs',preview);
+    const sourceHelp = preview.locator('#recipePreviewSourceHelp');
+    const open = async (caption='Links & PDFs') => {
         await button(caption,preview).click();
-        await drawer.waitFor();
+        await page.getByRole('dialog',{name:'Recipe Sources & PDFs',exact:true}).waitFor();
+        assert(await sourceHelp.isHidden());
         await drawer.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
         assert(await drawer.evaluate(el => el.matches(':modal') && el.contains(document.activeElement)));
     };
@@ -128,7 +131,7 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
     }
     const checkOverlay = async (width,height,{testScroll=false,fits=false}={}) => {
         await page.setViewportSize({width,height});
-        await button('Source Details',preview).scrollIntoViewIfNeeded();
+        await sourceButton.scrollIntoViewIfNeeded();
         // The mobile options panel animates when crossing the desktop breakpoint.
         await preview.locator('#recipePreviewOptions').evaluate(el =>
             Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
@@ -173,12 +176,27 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         async function load(kind) {
             await phone.goto(base + '/start/' + kind);
             await phone.evaluate(() => window.aiPantryTheme.setPreference('light'));
-            await button('Source Details',phone.locator('#recipePreviewPage')).tap();
+            const trigger = button('Links & PDFs',phone.locator('#recipePreviewPage'));
+            const help = phone.locator('#recipePreviewSourceHelp');
+            if (kind === 'shared') {
+                await trigger.scrollIntoViewIfNeeded();
+                await trigger.dispatchEvent('pointerdown',{pointerType:'touch'});
+                await help.waitFor({timeout:2500});
+                await trigger.dispatchEvent('pointerup',{pointerType:'touch'});
+                await trigger.dispatchEvent('click',{detail:1});
+                assert(await modal.isHidden());
+                const box = await help.boundingBox();
+                assert(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844);
+                if (screens) await phone.screenshot({path:screens + '/mobile-source-help.png',animations:'disabled'});
+            }
+            await trigger.tap();
             await modal.waitFor();
+            assert(await help.isHidden());
             await modal.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
             assert(await body.evaluate(el => el.scrollWidth === el.clientWidth));
         }
         await load('shared');
+        if (screens) await phone.screenshot({path:screens + '/mobile-drawer.png',animations:'disabled'});
         const caption = 'Source URL & Menu Item';
         const combined = about(caption);
         assert.equal(await modal.locator('[data-document-kind=url]:visible').count(),2);
@@ -241,8 +259,36 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         await page.evaluate(() => document.fonts.ready);
         const before = await layout();
         await shot('before');
+        assert.equal(await sourceButton.getAttribute('aria-describedby'),'recipePreviewSourceHelp');
+        assert.equal(await sourceButton.getAttribute('title'),null);
+        assert.equal(await sourceButton.locator('.recipe-edit-inline-icon-info').count(),1);
+        await sourceButton.hover();
+        await sourceHelp.waitFor();
+        assert.equal(await sourceHelp.textContent(),
+            'View restaurant information, original source links, menu documents, and generated recipe PDFs.');
+        assert.deepEqual(await layout(),before);
+        if (screens) {
+            const {x,y} = await sourceButton.boundingBox();
+            await page.screenshot({path:screens + '/source-help.png',animations:'disabled',
+                clip:{x:x-275,y:y-60,width:585,height:195}});
+        }
+        await page.mouse.move(0,0);
+        await sourceHelp.waitFor({state:'hidden'});
+        await sourceButton.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        await sourceHelp.waitFor();
+        await page.keyboard.press('Escape');
+        assert(await sourceHelp.isHidden() && await preview.isVisible());
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        await sourceHelp.waitFor();
+        await page.keyboard.press('Shift+Tab');
+        assert(await sourceHelp.isHidden());
+        await sourceButton.hover();
+        await sourceHelp.waitFor();
         await open();
         await shot('open');
+        if (screens) await drawer.screenshot({path:screens + '/desktop-drawer.png',animations:'disabled'});
         await checkHelp();
         assert.deepEqual(await layout(),before);
         assert.equal(await drawer.locator('[data-restaurant-field=name]').textContent(),'Pisco Mar');
@@ -261,7 +307,12 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         assert.equal(await panel.locator('.source-help').count(),0);
         await shot('after');
         assert.deepEqual(await layout(),before);
-        assert(await button('Source Details',preview).evaluate(el => el === document.activeElement));
+        assert(await sourceButton.evaluate(el => el === document.activeElement));
+        assert(await sourceHelp.isHidden());
+        await sourceButton.hover();
+        await sourceHelp.waitFor();
+        await page.mouse.move(0,0);
+        await sourceHelp.waitFor({state:'hidden'});
         assert.equal(await snapshot(),draft);
         await checkSharedLinks();
         await checkOverlay(1366,640,{testScroll:true});
@@ -283,7 +334,7 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         }
         // Opening the generated PDF only resolves the previously verified link.
         await page.route(base + '/pdfs/publication', route => {
-            errors.push('Source Details started a publication');
+            errors.push('Links & PDFs started a publication');
             return route.abort();
         });
         await page.route(base + '/pdfs/publication/link', route => {
@@ -327,7 +378,7 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
                 await shot('mobile-documents');
             }
         }
-        await button('Close Source Information').click();
+        await button('Close Recipe Sources & PDFs').click();
         await page.mouse.move(10,400);
         await drawer.waitFor({state:'hidden'});
         await page.setViewportSize({width:390,height:844});
@@ -404,6 +455,10 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         await preview.getByText('Pisco Mar Kitchen',{exact:true}).waitFor();
         await page.goto(base + '/start/manual');
         await ready();
+        await button('Add Source',preview).hover();
+        await sourceHelp.waitFor();
+        assert.equal(await sourceHelp.textContent(),
+            'Add source links, restaurant information, or reference documents to this recipe.');
         await open('Add Source');
         await drawer.getByText('No source has been added to this recipe yet.').waitFor();
         assert.equal(await drawer.locator('.source-help:visible').count(),0);
@@ -412,6 +467,9 @@ const base = process.argv[2], screens = process.env.AI_PANTRY_SOURCE_SCREENSHOTS
         assert.equal(await drawer.locator('[data-document-open]:visible').count(),0);
         await editLink('Add Source URL','https://example.test/by-hand');
         await render('Done',drawer);
+        await sourceButton.waitFor();
+        assert.equal(await preview.locator('.preview-source-details').count(),1);
+        assert.match(await sourceHelp.textContent(), /View restaurant information/);
         await button('Save Changes',preview).click();
         await render('Save Without PDF',page);
         console.log(JSON.stringify(errors));

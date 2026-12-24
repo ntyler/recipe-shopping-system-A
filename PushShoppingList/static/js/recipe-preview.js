@@ -373,58 +373,43 @@ function recipePreviewDraft(collected = collectRecipeEditorPayload()) {
         cookbook_name: document.getElementById('recipeEditCookbookField')?.dataset.currentCookbookName || ''};
 }
 
-function bindRecipePdfHelp(state, signal) {
-    const control = state.page.querySelector('.recipe-pdf-control');
-    const tip = state.page.querySelector('#recipePdfHelp');
-    let timer, held = false;
+function bindRecipePreviewActionHelp(control, tip, signal, canShow, overInertControl) {
+    let timer, held = false, shownByFocus = false;
     function hide() {
         clearTimeout(timer);
         tip.hidden = true;
+        shownByFocus = false;
     }
-    function show() {
+    function show(fromFocus = false) {
         clearTimeout(timer);
-        if (!state.pdfMenu.hidden || !control.getClientRects().length) return;
+        if (!canShow() || !control.getClientRects().length) return;
+        shownByFocus = fromFocus;
         tip.hidden = false;
         positionRecipeEditMetadataTooltip(control, tip);
     }
     function leave(event) {
-        if (event.pointerType === 'touch' || control.matches(':focus-within')) return;
+        if (event.pointerType === 'touch' || shownByFocus) return;
         clearTimeout(timer);
         timer = setTimeout(hide, 150);
     }
     control.addEventListener('pointerenter', event => {
         clearTimeout(timer);
-        if (event.pointerType !== 'touch') timer = setTimeout(show, 350);
+        if (event.pointerType !== 'touch' && tip.hidden) timer = setTimeout(show, 350);
     }, {signal});
     control.addEventListener('pointerleave', leave, {signal});
     tip.addEventListener('pointerenter', () => clearTimeout(timer), {signal});
     tip.addEventListener('pointerleave', leave, {signal});
     control.addEventListener('focusin', event => {
-        if (event.target.matches(':focus-visible')) show();
+        if (event.target.matches(':focus-visible')) show(true);
     }, {signal});
     control.addEventListener('focusout', hide, {signal});
-
-    // During publication the preview is inert. The document still receives pointer
-    // events, so the disabled control can explain the wait without enabling actions.
-    function overUpdatingControl(event) {
-        if (!state.pdfUpdating || !state.page.inert || control.closest('.recipe-preview-options[inert]')) return false;
-        const box = control.getBoundingClientRect();
-        return event.clientX >= box.left && event.clientX < box.right &&
-            event.clientY >= box.top && event.clientY < box.bottom;
-    }
-    document.addEventListener('pointermove', event => {
-        if (!state.pdfUpdating || event.pointerType === 'touch') return;
-        if (overUpdatingControl(event)) {
-            if (tip.hidden) show();
-        } else if (!tip.hidden) hide();
-    }, {signal});
 
     // A regular tap always performs the action. Only a deliberate hold requests help.
     document.addEventListener('pointerdown', event => {
         held = false;
         hide();
-        if (event.pointerType === 'touch' && state.pdfMenu.hidden &&
-            (control.contains(event.target) || overUpdatingControl(event))) {
+        if (event.pointerType === 'touch' && canShow() &&
+            (control.contains(event.target) || overInertControl?.(event))) {
             timer = setTimeout(() => { show(); held = !tip.hidden; }, 500);
         }
     }, {signal, capture:true});
@@ -449,6 +434,27 @@ function bindRecipePdfHelp(state, signal) {
     window.addEventListener('resize', hide, {signal});
     document.addEventListener('scroll', hide, {capture:true, signal});
     signal.addEventListener('abort', hide, {once:true});
+    return {show, hide};
+}
+
+function bindRecipePdfHelp(state, signal) {
+    const control = state.page.querySelector('.recipe-pdf-control');
+    const tip = state.page.querySelector('#recipePdfHelp');
+    // During publication the preview is inert. The document still receives pointer
+    // events, so the disabled control can explain the wait without enabling actions.
+    function overUpdatingControl(event) {
+        if (!state.pdfUpdating || !state.page.inert || control.closest('.recipe-preview-options[inert]')) return false;
+        const box = control.getBoundingClientRect();
+        return event.clientX >= box.left && event.clientX < box.right &&
+            event.clientY >= box.top && event.clientY < box.bottom;
+    }
+    const {show, hide} = bindRecipePreviewActionHelp(control, tip, signal, () => state.pdfMenu.hidden, overUpdatingControl);
+    document.addEventListener('pointermove', event => {
+        if (!state.pdfUpdating || event.pointerType === 'touch') return;
+        if (overUpdatingControl(event)) {
+            if (tip.hidden) show();
+        } else if (!tip.hidden) hide();
+    }, {signal});
     return hide;
 }
 
@@ -545,6 +551,7 @@ function bindRecipePreviewOptions(content, state) {
     const controller = new AbortController();
     const {signal} = controller;
     const closePdfMenu = bindRecipePdfMenu(state, signal);
+    state.sourceTrigger = globalThis.recipePreviewSources?.createTrigger(state, signal);
     const placeExports = () => {
         closePdfMenu();
         (narrow.matches ? exports : actions).append(pdf, print);
