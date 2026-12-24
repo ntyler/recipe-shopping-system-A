@@ -308,10 +308,8 @@ window.foodQuestions = (() => {
         reader.append(button);
         const autoShare = field(reader,'Auto-share',input('checkbox'),false);
         autoShare.autocomplete = 'off';
-        const shareNote = el('span','Read aloud sends this question, including any private terms, to your browser’s speech provider.','fq-speech-note');
+        const shareNote = el('span','','fq-speech-note');
         shareNote.id = 'fq-share-note-' + language.tag;
-        autoShare.setAttribute('aria-describedby',shareNote.id);
-        autoShare.parentElement.title = shareNote.textContent;
         const tip = el('span','','recipe-edit-metadata-tooltip');
         tip.id = 'fq-read-help-' + language.tag;
         tip.setAttribute('role','tooltip');
@@ -350,9 +348,13 @@ window.foodQuestions = (() => {
         function update(announcement='', failed=false) {
             const {voice,error:unavailable} = active || questionVoice(synth,language);
             const online = !!voice && voice.localService !== true;
-            reader.classList.toggle('is-online',online);
-            autoShare.parentElement.hidden = !online;
-            if (!online) autoShare.checked = false;
+            autoShare.disabled = !!unavailable;
+            if (unavailable) autoShare.checked = false;
+            shareNote.textContent = online
+                ? 'Read aloud sends this question, including any private terms, to your browser’s speech provider.'
+                : 'This voice runs on your device. Auto-share applies only if an online voice is needed.';
+            autoShare.setAttribute('aria-describedby',unavailable ? note.id : shareNote.id);
+            autoShare.parentElement.title = unavailable || shareNote.textContent;
             shareNote.hidden = !autoShare.checked;
             if (online && !active && !autoShare.checked) {
                 button.setAttribute('aria-controls',consent.id);
@@ -367,7 +369,7 @@ window.foodQuestions = (() => {
             button.innerHTML = recipeEditSvgIcon(active ? 'stop' : 'speaker');
             button.append(active ? 'Stop' : 'Read aloud');
             button.setAttribute('aria-label',(active ? 'Stop reading' : 'Read aloud') + ' in ' + language.name);
-            tip.textContent = active ? 'Stop reading this question.' : autoShare.checked
+            tip.textContent = active ? 'Stop reading this question.' : online && autoShare.checked
                 ? 'Share this question online and read it aloud.' : online
                 ? 'Review this question before sharing it with an online voice.'
                 : 'Read this question aloud in its current language.';

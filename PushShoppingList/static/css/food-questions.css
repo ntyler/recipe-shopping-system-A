@@ -93,12 +93,10 @@ dialog.fq-dialog button:not(.fq-primary-btn) { background: var(--app-surface); c
 .fq-dialog p { margin: 4px 0 10px; white-space: pre-line; }
 .fq-dialog .fq-primary p { font-weight: 530; font-size: 17px; margin-block: 8px 14px; }
 .fq-dialog :is(.fq-settings,.fq-actions) { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
-.fq-dialog .fq-reader { display: contents; }
-.fq-dialog .fq-reader.is-online { display: flex; align-items: center; gap: 10px; }
+.fq-dialog .fq-reader { display: flex; align-items: center; gap: 10px; }
 .fq-dialog .fq-reader label.fq-check { white-space: nowrap; gap: 5px; }
-.fq-dialog .fq-actions:has(> .fq-reader.is-online) > button { padding-inline: 7px; }
-.fq-dialog .fq-actions .fq-read { min-width: 116px; gap: 6px; white-space: nowrap; }
-.fq-dialog .fq-reader.is-online .fq-read { min-width: 106px; padding-inline: 7px; }
+.fq-dialog .fq-actions:has(> .fq-reader) > button { padding-inline: 7px; }
+.fq-dialog .fq-actions .fq-read { min-width: 106px; padding-inline: 7px; gap: 6px; white-space: nowrap; }
 .fq-dialog .fq-read .recipe-edit-inline-icon { width: 16px; min-width: 16px; height: 16px; }
 .fq-dialog .fq-read svg {
     width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8;
@@ -224,9 +222,9 @@ dialog.fq-dialog .fq-concerns button.fq-more {
     .fq-dialog button { min-height: 40px; }
     .fq-dialog .fq-primary .fq-actions { align-items: stretch; }
     .fq-dialog .fq-primary .fq-actions button { flex: 1 1 45%; padding-inline: 6px; }
-    .fq-dialog .fq-actions:has(> .fq-reader.is-online) > button { flex: 1 1 29%; min-width: 0; }
-    .fq-dialog .fq-reader.is-online { flex-basis: 100%; gap: 7px; }
-    .fq-dialog .fq-reader.is-online label.fq-check { flex: 1 1 45%; justify-content: center; }
+    .fq-dialog .fq-actions:has(> .fq-reader) > button { flex: 1 1 29%; min-width: 0; }
+    .fq-dialog .fq-reader { flex-basis: 100%; gap: 7px; }
+    .fq-dialog .fq-reader label.fq-check { flex: 1 1 45%; justify-content: center; }
     .fq-dialog .fq-settings > label:first-child { flex-basis: 100%; }
     .fq-dialog .fq-settings select { flex: 1 1 0; }
     .fq-dialog .fq-line { align-items: start; }

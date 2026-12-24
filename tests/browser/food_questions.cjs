@@ -74,6 +74,12 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
     const consent = dialog.getByRole('group',{name:'Use an online Spanish voice?'});
     const approve = button(consent,'Share and read once');
     const silent = async () => assert(await page.evaluate(() => !speechSynthesis.current));
+    async function checkSharePosition(action) {
+        assert(await autoShare.isVisible() && await autoShare.isEnabled());
+        const shareBounds = await autoShare.boundingBox(), readBounds = await action.boundingBox();
+        assert(shareBounds.x >= readBounds.x+readBounds.width &&
+            Math.abs(shareBounds.y+shareBounds.height/2 - readBounds.y-readBounds.height/2) < 2);
+    }
     async function checkSpeech(lang='en-US',local=true) {
         const spoken = await page.evaluate(() => {
             const u = speechSynthesis.current;
@@ -90,11 +96,13 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
         };
         page.on('request',track);
         assert(await read.isDisabled());
+        assert(await autoShare.isVisible() && await autoShare.isDisabled());
         await dialog.getByText(/No English voice is available/).waitFor();
         await page.evaluate(() => speechSynthesis.load());
         assert.equal(await page.evaluate(() => speechSynthesis.spoken.length),0);
         await page.mouse.move(0,0);
         await capture('collapsed');
+        await checkSharePosition(read);
         const bounds = await read.boundingBox();
         assert.equal(bounds.height,(await button(dialog,'Copy question').boundingBox()).height);
         await read.hover();
@@ -235,7 +243,8 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await fit();
             await stop.tap();
             await silent();
-            assert(await autoShare.isHidden());
+            await checkSharePosition(read);
+            assert(!await autoShare.isChecked());
             await page.evaluate(() => speechSynthesis.load([]));
             await autoShare.tap();
             await silent();
@@ -330,7 +339,7 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await dialog.getByText('¿Pueden comprobar si contiene citric acid?').waitFor();
             await page.evaluate(() => speechSynthesis.load(['en-US'],['fr-FR']));
             assert(await spanish.isDisabled());
-            assert(await autoShare.isHidden());
+            assert(await autoShare.isVisible() && await autoShare.isDisabled());
             await dialog.getByText(/No Spanish voice is available/).waitFor();
             await page.evaluate(() => speechSynthesis.load(['en-US']));
             assert(await spanish.isEnabled());
@@ -363,9 +372,7 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             assert.equal(await page.evaluate(() => speechSynthesis.spoken.length),spokenBefore+1);
             await page.mouse.move(0,0);
             await capture('auto-share');
-            const shareBounds = await autoShare.boundingBox(), readBounds = await spanish.boundingBox();
-            assert(shareBounds.x >= readBounds.x+readBounds.width &&
-                Math.abs(shareBounds.y+shareBounds.height/2 - readBounds.y-readBounds.height/2) < 2);
+            await checkSharePosition(spanish);
             await spanish.click();
             await checkSpeech('es-ES',false);
             assert(await consent.isHidden() && await autoShare.isChecked());
@@ -385,10 +392,24 @@ const {master,many,mixed,sizes,...cookie} = JSON.parse(require('node:fs').readFi
             await button(dialog,'Show Spanish').click();
             await autoShare.check();
             await button(dialog,'Show original').click();
+            await checkSharePosition(read);
+            assert(!await autoShare.isChecked());
+            await page.mouse.move(0,0);
+            await capture('english');
+            await autoShare.check();
+            await silent();
+            await dialog.getByText(/This voice runs on your device/).waitFor();
+            await read.click();
+            await checkSpeech();
+            await checkSharePosition(stop);
+            assert(await autoShare.isChecked() && await dialog.locator('.fq-online-confirm').isHidden());
+            await stop.click();
+            await silent();
             await button(dialog,'Show Spanish').click();
             assert(!await autoShare.isChecked());
             await page.evaluate(() => speechSynthesis.load());
-            assert(await autoShare.isHidden());
+            await checkSharePosition(spanish);
+            assert(!await autoShare.isChecked());
             await spanish.click();
             await checkSpeech('es-MX');
             await dialog.getByLabel('Gluten',{exact:true}).press('Space');
