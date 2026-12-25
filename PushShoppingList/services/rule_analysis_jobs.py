@@ -23,6 +23,17 @@ FAILURES = {
     "json": "The response contained invalid JSON.",
     "coverage": "The response had incomplete or duplicate rule coverage.",
     "checks": "A rule check failed validation.",
+    "check_fields": "A rule check had missing or unexpected fields.",
+    "check_index": "A rule check used an invalid ingredient or rule index.",
+    "check_finding": "A rule check used an unrecognized finding.",
+    "check_type": "A rule check used the wrong type for an explanation or verification step.",
+    "check_length": "A rule check exceeded the 260-character field limit.",
+    "check_blank": "A rule check returned whitespace instead of text or an empty string.",
+    "check_slash": "A rule check used a disallowed slash.",
+    "check_restricted": "A rule check triggered the restricted text filter.",
+    "check_claim": "A rule check triggered the unsupported claim filter.",
+    "check_required": "A rule check lacked a required explanation or verification step.",
+    "check_negative": "A rule check reported no indication but included explanatory text.",
     "composition": "Ingredient composition failed validation.",
     "save": "Could not apply the validated results locally.",
 }
@@ -71,6 +82,30 @@ GENERIC = re.compile(r"(?:(?:the |product )?(?:formulations?|recipes?|ingredient
                      r"(?:[.,; ]+|$)", re.I)
 
 
+def _validate_check_text(text, finding):
+    if not isinstance(text, str):
+        raise InvalidResponse("check_type")
+    if not text:
+        if finding in ("potential_conflict", "cross_contact", "verify"):
+            raise InvalidResponse("check_required")
+        return
+    if len(text) > 260:
+        raise InvalidResponse("check_length")
+    if not text.strip():
+        raise InvalidResponse("check_blank")
+    # Screen the original and whitespace-normalized forms. Never rewrite a rejected answer.
+    normalized = knowledge.clean(text, 260)
+    if not normalized:
+        blocked = knowledge.UNSAFE.search(text)
+        if blocked and blocked.group() == "/":
+            raise InvalidResponse("check_slash")
+        raise InvalidResponse("check_restricted")
+    if knowledge.UNSAFE.search(normalized):
+        raise InvalidResponse("check_restricted")
+    if CLAIM.search(text) or CLAIM.search(normalized):
+        raise InvalidResponse("check_claim")
+
+
 def validate(result, names, keys, composition):
     if not isinstance(result, dict) or set(result) != ({"checks", "assessments"} if composition else {"checks"}):
         raise InvalidResponse("response")
@@ -80,27 +115,23 @@ def validate(result, names, keys, composition):
     findings = {}
     for check in checks:
         if not isinstance(check, dict) or set(check) != set(PAIR["required"]):
-            raise ValueError("Unexpected finding.")
+            raise InvalidResponse("check_fields")
         i, j = check["ingredient"], check["rule"]
         if type(i) is not int or type(j) is not int or not (0 <= i < len(names) and 0 <= j < len(keys)):
-            raise ValueError("Unknown pair.")
+            raise InvalidResponse("check_index")
         pair = names[i], keys[j]
         finding = check["finding"]
         if pair in findings:
             raise InvalidResponse("coverage")
         if finding not in FINDINGS:
-            raise ValueError("Invalid finding.")
+            raise InvalidResponse("check_finding")
         for field in ("reason", "verify"):
-            text = check[field]
-            if not isinstance(text, str) or (text and (not knowledge.clean(text, 260) or CLAIM.search(text))):
-                raise ValueError("Untrusted explanation.")
-            if finding in ("potential_conflict", "cross_contact", "verify") and not text.strip():
-                raise ValueError("Unexplained concern.")
+            _validate_check_text(check[field], finding)
         reason, verify = check["reason"].strip(), check["verify"].strip()
         if finding != "no_indication" and not GENERIC.sub("", reason).strip():
             finding = "unknown"
         if finding == "no_indication" and (reason or verify):
-            raise ValueError("Contradictory no-indication response.")
+            raise InvalidResponse("check_negative")
         if finding == "unknown":
             reason, verify = "Composition insufficiently documented", "Check the full ingredient list"
         findings[pair] = dict(finding=finding, reason=reason, verify=verify)
@@ -120,8 +151,23 @@ def request_fields(names, specs, context, composition):
     payload = dict(ingredients=[dict(index=i, name=n) for i, n in enumerate(names)],
                    rules=[dict(index=i, **rule) for i, rule in enumerate(specs.values())],
                    culinary_context=context, composition=composition)
+    # Use only batch sizes in system instructions. Untrusted data stays in the user message.
+    indices = ""
+    if names and specs:
+        item_range = "ingredient index 0" if len(names) == 1 else f"ingredient indices 0 through {len(names) - 1}"
+        rule_range = "rule index 0" if len(specs) == 1 else f"rule indices 0 through {len(specs) - 1}"
+        indices = f" Use {item_range} and {rule_range}."
+    count = len(names) * len(specs)
+    contract = (
+        f"\nReturn exactly {count} {'check' if count == 1 else 'checks'}.{indices} "
+        'For no_indication set both reason and verify to "" with no spaces. '
+        "For concerns supply both fields, at most 260 characters each. Keep uncertainty explicit. "
+        "Use plain words, no slashes, brackets, links, or quotations. "
+        "Preserve inclusive alternatives in words, for example A, B, or both. "
+        "Describe what to check without the words certified, certification, safe, verified, confirmed or instructions."
+    )
     return dict(messages=[
-        {"role": "system", "content": PROMPT + (COMPOSITION_PROMPT if composition else "")},
+        {"role": "system", "content": PROMPT + contract + (COMPOSITION_PROMPT if composition else "")},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
         response_format=schema, store=False, max_completion_tokens=6000)
 
