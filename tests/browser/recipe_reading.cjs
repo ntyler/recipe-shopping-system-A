@@ -59,9 +59,11 @@ module.exports = async function testReading({page, preview, render, click, base,
     await page.setViewportSize({width:1920,height:1080});
     await nextPaint();
     assert(await page.locator('.app-topbar .app-global-search').isVisible());
+    await click('Preview Options');
     await find('[data-preview-option=show_nutrition]').uncheck();
     assert(await find('[data-jump=nutrition]').isHidden());
     await find('[data-preview-option=show_nutrition]').check();
+    await page.keyboard.press('Escape');
     await find('.reading-full').click();
     assert.equal(await find('.reading-full').getAttribute('aria-expanded'),'true');
     await find('.reading-checks button:last-child').click();

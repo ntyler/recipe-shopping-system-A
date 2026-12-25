@@ -303,6 +303,10 @@
         });
     }
     const commands={
+        "active-rules":()=>{
+            choose();
+            if (data.single) startEditing(data.single,"quick-rules");
+        },
         switch:()=>choose(), manage, lists, barcode, assign, inspect,
         "quick-edit":id=>startEditing(id,"quick-edit"),
         "quick-rules":id=>startEditing(id,"quick-rules"),

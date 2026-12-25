@@ -1159,6 +1159,13 @@ def compact_product_candidate_reference(candidate):
         "store_name": candidate.get("store_name", ""),
         "price": candidate.get("price", ""),
         "size": product_size(candidate),
+        # Preserve offer identity and restrictions when only a compact reference survives.
+        **{field: candidate[field] for field in (
+            "brand", "variant", "barcode", "gtin", "upc", "product_id", "sku", "package_count",
+            "currency", "currency_code", "store_location_address", "store_address", "updated_at",
+            "available", "availability", "in_stock", "pickup_available", "delivery_available",
+            "rejected", "ingredients_image_url", "nutrition_image_url", "back_image_url"
+        ) if field in candidate},
         "unit_price": candidate.get("unit_price", ""),
         "product_url": candidate.get("product_url", ""),
         "image_url": candidate.get("image_url", ""),
@@ -1254,7 +1261,9 @@ def save_product_results(data):
 
 
 def save_product_choices(data):
+    from PushShoppingList.services.shopping_workspace import update_drops
     data = compact_product_state_for_storage(data)
+    update_drops(load_product_choices(), data)
     saved = durable_runtime.save_json_document(
         data,
         lambda value: durable_runtime.atomic_write_json(

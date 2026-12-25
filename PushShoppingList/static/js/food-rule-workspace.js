@@ -634,7 +634,9 @@ export function openAssessment({actions, title, focus, recheck, origin, question
     document.body.append(box);
     nav.firstChild.click();
     box.showModal();
-    if (bulkScan && productScan.scanNow) bulkScan.click();
+    if (scan && productScan.reviewId && focus?.scan_links?.some(item=>item.id===productScan.reviewId)) {
+        scanner(focus,true).click();
+    } else if (bulkScan && productScan.scanNow) bulkScan.click();
     else if (focus) showDetail(focus);
     else nav.firstChild.focus({preventScroll:true});
     return box;

@@ -2,8 +2,11 @@
 from collections import defaultdict
 from datetime import datetime
 import uuid
+import json
 
 from PushShoppingList.services import feedback_service as tickets
+from PushShoppingList.services import durable_document_runtime_service as documents
+from PushShoppingList.services.storage_service import scoped_package_path
 
 
 CUSTOMER_TOPICS = {
@@ -100,9 +103,47 @@ def _customer_titles(item):
     return titles
 
 
+SHOPPING_READS = scoped_package_path("shopping_notification_reads.json")
+
+
+def _read_positions():
+    if not SHOPPING_READS.exists():
+        return {}
+    positions = json.loads(SHOPPING_READS.read_text(encoding="utf-8"))
+    if not isinstance(positions, dict):
+        raise tickets.FeedbackUnavailable
+    return positions
+
+
+def _shopping_events(uid):
+    from PushShoppingList.services.storage_service import active_user_id
+    if active_user_id() != uid:
+        return
+    from PushShoppingList.services import meal_plan_service, product_selection_service, shopping_workspace
+    read = _read_positions()
+    def event(category, target, stamp, title, subject, action):
+        identity = shopping_workspace.key(uid, category, target, stamp)
+        return (dict(id=identity, category=category, view="mine", topic=category, **target,
+                     title=title, subject=subject, reference=action, created_at=stamp, unread=identity not in read),
+                None, identity)
+    for meal in meal_plan_service.load_meal_plan()["meals"]:
+        yield event("meal", dict(meal=meal["id"], date=meal["date"]), meal["created_at"],
+                    meal["meal_type"].title()+" planned", meal["recipe_name"]+" · "+meal["date"], "View meal plan")
+    data = product_selection_service.load_product_choices()
+    if data.get("price_drops"):
+        offers = shopping_workspace.catalog(data)
+        for oid, drop in data["price_drops"].items():
+            offer = offers.get(oid)
+            if offer and offer["cents"] == drop["now"] and offer["available"] is not False:
+                yield event("price", dict(offer=oid), drop["created_at"], "Price dropped",
+                            f'{offer["name"]} · {offer["label"]} · {drop["now"]/100:.2f} {offer["currency"]}',
+                            "Compare prices")
+
+
 def _events(payload, user):
     """Yield a public event and its private read target, scoped to this viewer."""
     uid = user["user_id"]
+    yield from _shopping_events(uid)
     staff = tickets.is_feedback_admin(user)
     for item in payload["feedback"]:
         if item["user"]["user_id"] == uid:
@@ -128,7 +169,7 @@ def inbox(user, *, state="all", view="", topic="", search="", limit=0):
     unread_tickets = {"mine": {}, "admin": {}}
     for event, item, _ in _events(payload, user):
         events.append(event)
-        if event["unread"]:
+        if event["unread"] and item is not None:
             role = event["view"]
             unread_tickets[role][event["ticket"]] = item["staff_updated_at" if role == "admin" else "updated_at"]
     events.sort(key=lambda e: tickets.parse_iso_datetime(e["created_at"]) or datetime.min, reverse=True)
@@ -138,6 +179,7 @@ def inbox(user, *, state="all", view="", topic="", search="", limit=0):
         "total": len(events),
         "unread_count": len(unread),
         "recent": events[:6],
+        "drawer": events,
         "unread_tickets": unread_tickets,
         # Mark all acknowledges exactly this snapshot, including older pages.
         "unread_ids": [event["id"] for event in unread],
@@ -171,14 +213,20 @@ def acknowledge(user, ids):
     now = tickets.now_iso()
     positions = defaultdict(list)
     changed = False
+    shopping_reads = {}
     for event, item, target in found.values():
         if not event["unread"]:
+            continue
+        if item is None:
+            shopping_reads[target] = now
             continue
         changed = True
         if event["view"] == "admin":
             positions[item["feedback_id"]].append(target)
         else:
             target["read_at"] = now
+    if shopping_reads:
+        documents.atomic_write_json(SHOPPING_READS, {**_read_positions(), **shopping_reads})
     if changed:
         for item in payload["feedback"]:
             if item["feedback_id"] in positions:

@@ -1,5 +1,6 @@
 {% set item_price_cells = item_store_price_cells(product_choices, product_choice_key, available_stores, enabled_stores, selected_store_key) %}
 {% if item_price_cells %}
+    {% if product_choices.get(product_choice_key) %}<button type="button" data-shop="detail" data-item-key="{{ product_choice_key }}">Compare packages</button>{% endif %}
     <div class="item-store-price-panel"
          aria-label="Store prices for {{ store_price_item_label }}">
         <div class="item-store-price-grid"

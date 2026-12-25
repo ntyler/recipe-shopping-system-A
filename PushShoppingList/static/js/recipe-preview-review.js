@@ -1,5 +1,7 @@
 import {attention, assessShield, openAssessment, packageCameraIcon, rowAction} from './food-rule-workspace.js';
 
+import {summarize as scanSummary} from './package-scanner.js';
+
 // Food review belongs to a projection, never to a saved recipe or PDF.
 function node(tag, text, className) {
     const el = document.createElement(tag);
@@ -89,7 +91,7 @@ export function createFoodReview(state, signal) {
         entry.context.focus = false;
     }
 
-    function show(focus, origin=shield, scanNow=false) {
+    function show(focus, origin=shield, scanNow=false, reviewId=null) {
         if (signal.aborted) return;
         if (dirty || pending || projecting) {
             // A shield click during a refresh should open the new projection.
@@ -118,7 +120,7 @@ export function createFoodReview(state, signal) {
         }
         workspace = openAssessment({
             actions, title:state.model.title, focus, origin, edit,
-            productScan:{session:productSession, preview:()=>recipePreviewRequest(state), scanNow},
+            productScan:{session:productSession, preview:()=>recipePreviewRequest(state), scanNow, reviewId},
             reminders:row=>entries.find(e=>e.assessed===row)?.row.checks.filter(c=>c.shopping) || [],
             question:row=>ask(row && entries.find(e=>e.assessed===row),
                 row ? 'Ask about this ingredient' : 'Generate questions for this recipe'),
@@ -148,7 +150,33 @@ export function createFoodReview(state, signal) {
     const caption = node('strong');
     caption.setAttribute('role','status');
     const groups = node('div');
-    const details = button('View details', () => show(null,details));
+    const details = button('View details', () => {
+        const links = scanLinks();
+        if (links.length === 1) openLink(links[0]);
+        else show(null,details);
+    });
+    function scanLinks() {
+        if (signal.aborted || dirty || pending || projecting || stale) return [];
+        return (actions?.report.matrix?.rows || []).flatMap(row => (row.scan_links || []).map((link,i) => {
+            const findings = row.checks.map(c=>({status:c.package_findings?.[i]?.status || 'insufficient_information',
+                after:c.status,processing:c.processing}));
+            const {outcome,summary} = scanSummary({quality:link.quality,findings});
+            return {...link, outcome, summary, target:row.id, ingredient:row.ingredient, scope,
+                key:JSON.stringify([row.id,link.id,link.stamp]), open:openLink};
+        }));
+    }
+    async function openLink(link, fallback=true) {
+        await recheck();
+        const current = scanLinks().find(x=>x.key===link.key);
+        const row = actions?.report.matrix?.rows.find(r=>r.id===current?.target);
+        if (row) show(row,details,false,current.id);
+        else if (fallback && !signal.aborted) show(null,details);
+        return !!row;
+    }
+    function notify() {
+        document.dispatchEvent(new CustomEvent('shopping:scans',{detail:scanLinks()}));
+    }
+    signal.addEventListener('abort',notify,{once:true});
     details.setAttribute('aria-haspopup','dialog');
     const bulk = button('Bulk scan', () => show(null,bulk,true));
     bulk.className = 'reading-quick reading-bulk';
@@ -164,6 +192,10 @@ export function createFoodReview(state, signal) {
             summary.style.minHeight = summary.getBoundingClientRect().height + 'px';
         } else summary.style.removeProperty('min-height');
         groups.replaceChildren();
+        notify();
+        const links = scanLinks();
+        details.textContent = links.length === 1 ? 'View results' : 'View details';
+        if (links.length === 1) groups.append(node('span',links[0].ingredient));
         summary.dataset.status = shield.dataset.status;
         bulk.disabled = !matrix;
         if (matrix) bulk.hidden = !matrix.product_version || !matrix.rows.some(r=>r.position);

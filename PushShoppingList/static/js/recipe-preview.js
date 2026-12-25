@@ -543,7 +543,7 @@ function bindRecipePreviewOptions(content, state) {
     const panel = toolbar.querySelector('.recipe-preview-options');
     const close = panel.querySelector('[data-preview-action="collapse-options"]');
     const bottomNav = document.querySelector('.app-mobile-bottom-nav');
-    const compact = window.matchMedia('(max-width: 1749px)');
+    const compact = window.matchMedia('screen');
     const controller = new AbortController();
     const {signal} = controller;
     const closePdfMenu = bindRecipePdfMenu(state, signal);

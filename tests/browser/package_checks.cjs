@@ -78,6 +78,13 @@ const {cookie,files,large,previous,retrySetup,unclear} = JSON.parse(fs.readFileS
             const href=await uncertain.getAttribute('href');
             await shot('incomplete');
             await applyAndReturn('review');
+            await assessment.locator('.fra-close').click();
+            await page.locator('#notificationBell').click();
+            await shot('photo-four-alert');
+            await page.locator('#notificationPopover .notice-open').filter({hasText:'Photo 4 unclear'}).click();
+            await ready();
+            assert.equal(await uncertain.getAttribute('href'),href);
+            await btn(scan,'Back to assessment').click();
             await btn(assessment,'Check product for Chicken broth').click();
             await review();
             assert.match(await scan.locator('.pkg-guidance').innerText(),/Another scan .* incomplete/);

@@ -81,7 +81,7 @@
         const source = page.getElementById("homeAddressData");
         if (source && !saving) update(JSON.parse(source.textContent));
     }
-    window.homeAddressWorkspace = {refresh};
+    window.homeAddressWorkspace = {refresh, update, editing:()=>draft || saving};
     refresh(document);
 
     function resetError() {
@@ -215,6 +215,7 @@
             }
             if (draft) closeEditor();
             update(data);
+            window.shoppingWorkspace?.refresh();
             notify(message);
             if (root.getClientRects().length) {
                 if (actionRow) {

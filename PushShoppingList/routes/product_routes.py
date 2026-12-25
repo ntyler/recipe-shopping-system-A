@@ -32,6 +32,41 @@ from PushShoppingList.scripts.test_grab_aldi_eggs import test_grab_products
 product_bp = Blueprint("product_bp", __name__)
 
 
+@product_bp.route("/api/shopping/workspace", methods=["GET", "POST"])
+def shopping_workspace():
+    from PushShoppingList.services import shopping_workspace as shopping, user_management_service as management
+    from PushShoppingList.services.storage_service import active_user_id
+    uid = active_user_id()
+    if not uid or request.args.get("viewer_user_id") != uid:
+        return jsonify(ok=False, error="Please reopen your account."), 403
+    body = None
+    if request.method == "POST":
+        if not management.valid_token(request.headers.get("X-CSRF-Token")):
+            return jsonify(ok=False, error="Refresh this page before trying again."), 403
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(ok=False, error="Invalid shopping action."), 400
+    try:
+        view = request.args.get("view") if body is None else ""
+        if view == "addresses" or body and body.get("action") == "address":
+            from PushShoppingList.services import home_address_service as addresses
+            if body:
+                if not isinstance(body.get("id"), str) or not addresses.use_saved_home_address(body["id"]):
+                    return jsonify(ok=False, error="This saved address is unavailable."), 404
+            data = dict(home_address=addresses.load_home_address(), home_address_history=addresses.load_home_address_history())
+        elif view == "history":
+            data = dict(history=shopping.history())
+        elif view == "recipes":
+            data = dict(recipes=shopping.recipes())
+        else:
+            data = shopping.workspace(body)
+    except shopping.Changed as error:
+        return jsonify(ok=False, error=str(error)), 409
+    except ValueError as error:
+        return jsonify(ok=False, error=str(error)), 400
+    return jsonify(ok=True, csrf=management.csrf_token(), viewer=uid, **data), 200, {"Cache-Control": "private, no-store"}
+
+
 @product_bp.route("/api/personal-profiles", methods=["GET", "POST"])
 def personal_profiles():
     from PushShoppingList.services import personal_profiles as people

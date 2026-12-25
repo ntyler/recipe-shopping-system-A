@@ -1,0 +1,152 @@
+"""Workspace integration with only local, account-scoped product choices."""
+import json
+from pathlib import Path
+
+import pytest
+from PushShoppingList.services import recipe_edit_service as editor
+from flask import session
+
+from test_package_checks import sample, save, matrix, label, packages, kitchen, studio, wheat_recipe, rules_app, reviewed, recipe_client, run_browser, URL
+from PushShoppingList.services import product_selection_service as products, shopping_list_service as shopping
+from PushShoppingList.services import meal_plan_shopping_service as plans, meal_plan_service as meals
+from PushShoppingList.services import recipe_ingredient_service as ingredients, pantry_service as pantry
+
+API = '/api/shopping/workspace?viewer_user_id=user-a'
+
+
+def choices(price):
+    def package(store, size, cost):
+        return dict(id=store+size, product_name="Chicken broth", brand="Sample", package_size=size, variant="Original",
+                    barcode="036000291452" if size=="48 fl oz" else "042100005264",
+                    product_id=store+size, store_key=store, store_name=store.title(), currency="USD",
+                    price=cost, store_address="Market Street", available=store!="closed",
+                    image_url="https://example.invalid/front.png", nutrition_image_url="https://example.invalid/back.png")
+    first=package("market", "48 fl oz",price)
+    return dict(items={"chicken broth":dict(selected_product=first,candidates=[
+        first,package("grocer","48 fl oz","4.59"),package("closed","48 fl oz","4.65"),
+        package("market","32 fl oz","2.75")])})
+
+
+@pytest.fixture
+def shop(packages, monkeypatch, tmp_path):
+    from PushShoppingList.services import feedback_service
+    monkeypatch.setattr(feedback_service, "FEEDBACK_FILE", tmp_path/"support-fixture.json")
+    k=packages
+    with k.app.test_request_context("/"):
+        session["user_id"]="user-a"
+        recipe = editor.load_recipe_output(URL)
+        editor.save_recipe_output(URL, dict(recipe, equipment=["Large pot", "Blender", "Mixing bowl"],
+            instructions=["Boil the potatoes until tender, then drain.", "Blend the sauce until smooth.", "Spoon the sauce over the potatoes."],
+            servings="4", prep_time="25 min", cook_time="30 min",
+            description="A Peruvian appetizer of tender potatoes with a creamy, mildly spicy cheese sauce."))
+        products.save_product_choices(choices("5.00"))
+        products.save_product_choices(choices("4.25"))
+        shopping.save_items(["Onion"])
+        extra = dict(id="bulk-recipe", recipe_name="Test recipe", recipe_url=URL, servings=4,
+                     items=[dict(id=str(i), name=f"Ingredient {i} " + "longname" * 10, quantity="1 oz")
+                            for i in range(150)])
+        plans._save(dict(lists=[
+            dict(id="second", name="Weekly", contributions=[], checked={}),
+            dict(id="large", name="Family shopping list " * 6, contributions=[extra], checked={}),
+        ]))
+        meals.save_meal_plan(dict(meals=[dict(id="lunch",date="2027-02-09",meal_type="dinner",
+            recipe_name="Papas a la Huancaína",recipe_url=URL,created_at="2026-12-25T06:00:01Z")]))
+        from PushShoppingList.services import recipe_url_service, home_address_service
+        recipe_url_service.save_recipe_urls([URL])
+        home_address_service.save_home_address_history_entry(dict(street="South Lane",label="Work",full_address="South Lane"))
+        ingredients.save_recipe_ingredients({URL:dict(name="Papas a la Huancaína",url=URL,ingredients=["Chicken broth"])})
+        pantry.save_receipt_history({"receipts":[dict(receipt_id="receipt1",pasted_text="Test purchase",store_name="Market",added_count=1,
+            status="added",purchase_date="2026-12-18",currency_code="USD",receipt_total="8.50")]})
+    return k
+
+
+def test_packages_and_inbox(shop):
+    c=shop.client
+    assert c.get(API.replace('user-a','user-b')).status_code==403
+    assert c.get(API.replace('user-a','user-b')+'&view=history').status_code==403
+    assert c.get(API+'&view=history').json['history'][0]['text']=='Test purchase'
+    ws=c.get(API).json
+    assert ws["ok"], ws
+    assert len(ws['offers'])==4
+    assert len({o['package'] for o in ws['offers']})==2
+    headers={"X-CSRF-Token":ws['csrf']}
+    add=dict(action="quantity",list="current",revision=ws["revision"],quantity=2,offer=ws["offers"][0]["id"])
+    assert c.post(API,json=add).status_code==403
+    def save(body):
+        return c.post(API,json=body,headers=headers)
+    assert save(dict(add,offer='other')).status_code==400
+    assert save(dict(add,list='other')).status_code==400
+    assert save(dict(add,offer=ws["offers"][2]["id"])).status_code==400
+    new=save(add).json
+    assert new["rows"][0]["quantity"]==2
+    assert save(add).status_code==409
+    updated=save(dict(add,revision=new["revision"],quantity=3)).json
+    assert len(updated["rows"])==2
+    removed=save(dict(add,revision=updated["revision"],quantity=0)).json
+    assert removed['rows']==[dict(name="Onion")]
+    switched=save(dict(revision=removed['revision'],action="preferences",list="second",method="delivery")).json
+    assert switched['rows']==[]
+    assert save(dict(add,revision=switched['revision'],list="second")).json['rows'][0]['quantity']==2
+    with shop.app.test_request_context("/"):
+        session["user_id"]="user-a"
+        assert shopping.load_items()==["Onion"]
+        assert plans.shopping_plan_detail("second")["item_count"]==1
+    events=c.get('/api/notifications').json
+    assert {e['category'] for e in events['drawer']}=={'meal','price'}
+    assert c.post('/api/notifications',json={'ids':events['unread_ids']},headers=headers).status_code==200
+    assert c.get('/api/notifications').json['unread_count']==0
+
+
+def test_new_shopping_event_survives_mark_all(shop):
+    client = shop.client
+    old = client.get('/api/notifications').json
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        plan = meals.load_meal_plan()
+        plan["meals"].append(dict(plan["meals"][0], id="later", date="2027-02-10"))
+        meals.save_meal_plan(plan)
+    result = client.post('/api/notifications', json={'ids': old['unread_ids']},
+                         headers={"X-CSRF-Token": old["csrf"]})
+    assert result.status_code == 200
+    latest = client.get('/api/notifications').json
+    assert [row['date'] for row in latest['drawer'] if row['unread']] == ['2027-02-10']
+
+
+@pytest.mark.parametrize("field,value", [
+    ("store_address", "Another street"), ("currency", "CAD"), ("package_size", "16 fl oz"),
+    ("variant", "Reduced sodium"), ("barcode", "999999999999"), ("available", False),
+])
+def test_different_or_unavailable_offer_cannot_trigger_drop(field, value):
+    from PushShoppingList.services.shopping_workspace import update_drops
+    newer = choices("2.00")
+    newer["items"]["chicken broth"]["selected_product"][field] = value
+    update_drops(choices("5.00"), newer)
+    assert not newer.get("price_drops")
+
+
+def test_scan_only_matches_exact_package_in_live_session(shop):
+    shop.make=lambda group: dict(label(group),size="48 fl oz")
+    save(shop,sample(shop))
+    row=matrix(shop)["rows"][0]
+    offers=shop.client.get(API).json["offers"]
+    assert set(row["scan_links"][0]["offers"])=={o["id"] for o in offers if o["size"]=="48 fl oz"}
+    assert "scan_links" not in matrix(shop,"a"*32)["rows"][0]
+    assert "scan_links" not in str(shop.client.get(API).json)
+    from test_personal_profiles import change
+    member=change(shop.client,"create",name="Avery")["people"][-1]["id"]
+    change(shop.client,"select",people=[member])
+    assert "scan_links" not in matrix(shop)["rows"][0]
+    change(shop.client,"select",people=["me"])
+    assert matrix(shop)["rows"][0]["scan_links"]
+
+
+def test_shopping_browser(shop, monkeypatch):
+    from PushShoppingList.services import user_account_service
+    monkeypatch.setattr(user_account_service, "ADMIN_EMAIL", "user-a@example.com")
+    shop.make=lambda group: dict(label(group, "may_contain", "May contain wheat"),size="48 fl oz")
+    save(shop,sample(shop))
+    cookie=shop.client.get_cookie(shop.app.config['SESSION_COOKIE_NAME'])
+    script=Path(__file__).parent/'browser'/'shopping_workspace.cjs'
+    result=run_browser(shop.app,f"require({json.dumps(str(script.resolve()))})",
+                       dict(cookie=dict(name=cookie.key,value=cookie.value)))
+    assert result=={"errors":[]}

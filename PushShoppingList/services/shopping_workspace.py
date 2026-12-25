@@ -1,0 +1,303 @@
+"""Read models for the signed-in shopper. Only opaque offer keys cross the write boundary."""
+from datetime import datetime, timezone
+from decimal import Decimal
+import hashlib
+import json
+import re
+from urllib.parse import urlsplit
+
+from PushShoppingList.services import meal_plan_shopping_service as plans
+from PushShoppingList.services import product_selection_service as products
+from PushShoppingList.services import shopping_list_service as shopping
+from PushShoppingList.services import home_address_service as addresses
+from PushShoppingList.services.home_store_location_service import load_nearest_store_results
+from PushShoppingList.services.store_settings_service import load_store_settings
+
+
+def key(*parts):
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:32]
+
+
+def clean(value):
+    return " ".join(str(value or "").split())[:400]
+
+
+def money(value):
+    raw = str(value).strip()
+    if re.fullmatch(r"\$?\s*(?:\d{1,3}(?:,\d{3})+|\d{1,8})(?:\.\d{1,2})?", raw):
+        return int(Decimal(raw.replace("$", "").replace(",", "").strip()) * 100)
+
+
+def pictures(row):
+    found = {}
+    for label, field in (("Front", "image_url"), ("Ingredients", "ingredients_image_url"),
+                         ("Nutrition", "nutrition_image_url"), ("Back", "back_image_url")):
+        images = row.get("images")
+        src = row.get(field) or (images.get(label.lower()) if isinstance(images, dict) else "")
+        if isinstance(src, str) and (src.startswith("/static/") or src.startswith("https://")):
+            try:
+                if urlsplit(src).username is None:
+                    found[label] = src
+            except ValueError:
+                pass
+    return found
+
+
+def candidates(choice):
+    yield choice.get("selected_product")
+    stores = products.store_results_by_key(choice)
+    for source in [choice, *stores.values()]:
+        yield source.get("best_product")
+        for field in ("candidates", "alternative_products", "valid_products", "alternatives", "valid_alternatives"):
+            yield from source.get(field) or []
+
+
+def catalog(data, *, exact_candidates=None):
+    offers = {}
+    seen = set()
+    for ingredient, choice in data.get("items", {}).items():
+        if not isinstance(choice, dict):
+            continue
+        for row in candidates(choice):
+            if not isinstance(row, dict):
+                continue
+            store = clean(row.get("store_key"))
+            name = clean(row.get("product_name"))
+            if not (store and name):
+                continue
+            # Compact references intentionally omit fields. A full candidate wins.
+            candidate = clean(row.get("id"))
+            if candidate and (ingredient,store,candidate) in seen:
+                continue
+            seen.add((ingredient,store,candidate))
+            address = clean(row.get("store_location_address") or row.get("store_address"))
+            brand = clean(row.get("brand"))
+            variant = clean(row.get("variant"))
+            size = clean(row.get("package_size") or row.get("size"))
+            count = clean(row.get("package_count"))
+            code = clean(row.get("barcode") or row.get("upc") or row.get("gtin"))
+            sku = clean(row.get("product_id") or row.get("sku") or code)
+            anchor = row.get("product_url")
+            stable = sku or (anchor if anchor != row.get("search_url") else "")
+            currency = clean(row.get("currency") or row.get("currency_code") or
+                             ("USD" if str(row.get("price")).startswith("$") else "")).upper()
+            base = re.sub(r"\s*[-,(]?\s*" + re.escape(size.lower()) + r"\)?$", "", name.lower()) if size else name.lower()
+            family = key(brand.lower() or store, base)
+            package = key(family, variant.lower(), size.lower(), count, code, currency,
+                          "" if size and (brand or code) else (store, stable or row.get("id")))
+            uid = key(package, store, address.lower(), stable or row.get("id") or name)
+            if uid in offers:
+                if ingredient not in offers[uid]["ingredients"]:
+                    offers[uid]["ingredients"].append(ingredient)
+                continue
+            available = row.get("available", row.get("in_stock"))
+            if (row.get("rejected") or row.get("viable") is False or row.get("ranking_status") == "rejected"
+                    or str(row.get("availability", "")).lower() in ("out of stock", "unavailable", "sold out")):
+                available = False
+            offers[uid] = dict(
+                id=uid, family=family, package=package, name=name, brand=brand, size=size, count=count,
+                variant=variant, code=code, sku=sku, candidate=clean(row.get("id")), store=store,
+                label=clean(row.get("store_name")) or store, address=address, currency=currency,
+                cents=money(row.get("price")) if re.fullmatch("[A-Z]{3}", currency) else None,
+                unit=clean(row.get("unit_price")), photos=pictures(row), ingredients=[ingredient],
+                updated=clean(row.get("updated_at") or choice.get("updated_at") or data.get("updated_at")),
+                available=available, pickup=row.get("pickup_available"), delivery=row.get("delivery_available"),
+                home=key(clean(row.get("home_address"))) if row.get("home_address") else None,
+                comparable=bool(stable and size and address and currency))
+            if exact_candidates is not None:
+                exact_candidates[uid] = {**row, "size": size}
+    return offers
+
+
+def update_drops(previous, data):
+    old = catalog(previous)
+    drops = {}
+    for uid, offer in catalog(data).items():
+        before = old.get(uid, {}).get("cents")
+        now = offer["cents"]
+        if not offer["comparable"] or before is None or now is None or offer["available"] is False:
+            continue
+        if offer["home"] != old[uid]["home"]:
+            continue
+        if now < before:
+            drops[uid] = dict(before=before, now=now, created_at=datetime.now(timezone.utc).isoformat())
+        elif now == before and uid in previous.get("price_drops", {}):
+            drops[uid] = previous["price_drops"][uid]
+    data.pop("price_drops", None)
+    if drops:
+        data["price_drops"] = drops
+
+
+def locations(home):
+    settings = load_store_settings()
+    nearest = load_nearest_store_results()
+    saved = nearest["store_locations"] if not nearest.get("home_address") or nearest["home_address"] == home else {}
+    result = {}
+    for store in settings["enabled_stores"]:
+        entry = saved.get(store, {})
+        label = settings["stores"].get(store, {}).get("label") or store
+        for location in [entry, *(entry.get("nearby_locations") or [])]:
+            address = clean(location.get("address"))
+            if not address and location is not entry:
+                continue
+            uid = key(home, store, address.lower())
+            result[uid] = dict(id=uid, store=store, label=label, address=address,
+                               pickup=location.get("pickup_enabled"))
+    return result
+
+
+def recipes():
+    from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
+    from PushShoppingList.services.recipe_edit_service import recipe_output_index
+    from PushShoppingList.services.recipe_url_service import load_recipe_urls_for_owner, normalize_recipe_url_key
+    from PushShoppingList.services.storage_service import active_user_id
+    index = recipe_output_index()
+    saved = load_recipe_ingredients()
+    result = []
+    for url in load_recipe_urls_for_owner(user_id=active_user_id()):
+        uid = normalize_recipe_url_key(url)
+        recipe = index.get(uid)
+        if not recipe or normalize_recipe_url_key(recipe.get("source_url")) != uid:
+            continue
+        record = saved.get(uid, {})
+        names = list(record.get("ingredients", []))
+        exact = []
+        for item in recipe.get("ingredients") or []:
+            if isinstance(item, dict):
+                names.append(item.get("ingredient"))
+                selected = item.get("selected_product")
+                if isinstance(selected, dict) and selected.get("id"):
+                    exact.append(clean(selected["id"]))
+            else:
+                names.append(item)
+        result.append(dict(url=url, name=recipe.get("display_name") or recipe.get("recipe_title") or record.get("name") or url,
+                           exact=exact, ingredients=sorted({products.normalize_item_key(n) for n in names if isinstance(n,str)})))
+    return result
+
+
+def history():
+    from PushShoppingList.services import pantry_service as pantry
+    from PushShoppingList.services.shopping_trip_service import load_shopping_trips
+    records = []
+    for trip in load_shopping_trips()["trips"]:
+        if trip["status"] == "completed":
+            records.append(dict(date=trip["date"], name=trip["list_name"], store=trip.get("store_label"),
+                                lines=trip.get("purchases", [])))
+    inventory = pantry.load_pantry_inventory()["items"]
+    for receipt in pantry.load_receipt_history()["receipts"]:
+        if receipt.get("status") not in ("added", "completed", "committed", "saved") and not receipt.get("added_count"):
+            continue
+        info = pantry.receipt_summary(receipt)
+        lines = [dict(name=i.get("product_name") or i.get("ingredient_name"), code=i.get("barcode") or i.get("upc") or i.get("gtin"))
+                 for i in inventory if i.get("source_receipt_id") == info["receipt_id"]]
+        records.append(dict(date=info.get("purchase_date") or str(info.get("created_at"))[:10],
+                            name=info.get("store_name") or "Receipt", receipt=info["receipt_id"] if info["has_file"] else None,
+                            text=receipt.get("pasted_text","") if info["has_text"] else "",
+                            total=info.get("receipt_total"), currency=info.get("currency_code"), lines=lines))
+    return sorted(records, key=lambda row: row["date"], reverse=True)
+
+
+class Changed(ValueError):
+    pass
+
+
+def package_line(row):
+    return " · ".join(filter(None, (row["name"], row["variant"], row["size"], row["label"],
+                                     f'{row["quantity"]} pkg', row["sku"] or row["id"][:8])))
+
+
+def update_package(record, items, offers, body):
+    uid = body.get("offer")
+    n = body.get("quantity")
+    if type(n) is not int or not 0 <= n <= 9999 or not isinstance(uid, str):
+        raise ValueError("Choose a whole number of packages from 0 to 9999.")
+    lines = record.setdefault("packages", {})
+    old = lines.get(uid)
+    offer = offers.get(uid)
+    if not old and (not offer or not n):
+        raise ValueError("That package isn’t available.")
+    if n > (old or {}).get("quantity", 0) and (not offer or offer["disabled"]):
+        raise ValueError("Choose an available store for this shopping method.")
+    new = dict(old or {k: offer[k] for k in ("id", "name", "variant", "size", "sku", "label", "store", "address", "code")},
+               quantity=n)
+    if record["id"] == "current":
+        old_line = package_line(old) if old else None
+        if old and items.count(old_line) != 1 or n and package_line(new) in items and package_line(new) != old_line:
+            raise Changed("Check the matching line in your full shopping list.")
+        if old:
+            i = items.index(old_line)
+            items[i:i+1] = [package_line(new)] if n else []
+        elif n:
+            items.append(package_line(new))
+    record.setdefault("checked", {}).pop(uid, None)
+    if n:
+        lines[uid] = new
+    else:
+        del lines[uid]
+
+
+def workspace(body=None):
+    # Keep lock ordering identical to meal-plan additions and legacy edits.
+    with shopping.SHOPPING_LIST_LOCK, plans.SHOPPING_PLAN_LOCK:
+        doc = plans.load_shopping_plans()
+        items = shopping.load_items()
+        original = items.copy()
+        opts = dict(doc.get("workspace", {}))
+        lists = {r["id"]: r for r in doc["lists"]}
+        lists.setdefault("current", dict(id="current", name="Current shopping list", contributions=[], checked={}))
+        home = addresses.load_home_address()
+        places = locations(home["full_address"])
+        offers = catalog(products.load_product_choices())
+        def revision():
+            return key(doc, items, [(k, v["cents"], v["available"], v["pickup"], v["delivery"]) for k,v in offers.items()], places, home)
+        method = opts.get("method", "pickup")
+        active = opts.get("list", "current")
+        location = opts.get("location", "")
+        if body is not None:
+            if body.get("revision") != revision():
+                raise Changed("Your shopping list or offers changed. Review the latest quantities and retry.")
+            if body.get("action") == "preferences":
+                active = body.get("list", active)
+                method = body.get("method", method)
+                location = body.get("location", location)
+                if (not all(isinstance(x, str) for x in (active, location, method)) or active not in lists
+                        or method not in ("pickup", "delivery") or location and location not in places):
+                    raise ValueError("Select an existing list, store and shopping method.")
+            elif body.get("action") != "quantity" or body.get("list") != active or active not in lists:
+                raise ValueError("Select a valid list.")
+        if active not in lists:
+            active = "current"
+        place = places.get(location, {})
+        for offer in offers.values():
+            mismatch = (place.get("store") == offer["store"] and place.get("address")
+                        and offer["address"].lower() != place["address"].lower())
+            previous_home = offer.pop("home")
+            wrong_home = previous_home and previous_home != key(clean(home["full_address"]))
+            offer["disabled"] = bool(wrong_home or mismatch or offer["available"] is False or offer[method] is False
+                                     or (method == "pickup" and place.get("store") == offer["store"] and place.get("pickup") is False))
+        record = lists[active]
+        if body is not None:
+            if body["action"] == "quantity":
+                update_package(record, items, offers, body)
+                if record not in doc["lists"]:
+                    doc["lists"].append(record)
+            doc["workspace"] = dict(list=active, location=location, method=method)
+            try:
+                if items != original:
+                    shopping.save_items(items, preserve_plan_contributions=True)
+                plans._save(doc)
+            except Exception:
+                if items != original:
+                    shopping.save_items(original, preserve_plan_contributions=True)
+                raise
+        packages = record.get("packages", {})
+        rows = [dict(row, checked=record.get("checked", {}).get(uid, False)) for uid, row in packages.items()]
+        if active == "current":
+            owned = {package_line(row) for row in rows}
+            rows.extend(dict(name=name) for name in items if name not in owned)
+        else:
+            rows.extend(dict(name=row["name"], amount=row["quantity"], checked=record["checked"].get(row["id"], False))
+                        for row in plans._aggregate(record["contributions"]))
+        return dict(revision=revision(), lists=[dict(id=r["id"], name=r["name"]) for r in lists.values()],
+                    active=active, home=home.get("label") or "Home", places=list(places.values()), location=place.get("id", ""), method=method,
+                    offers=list(offers.values()), rows=rows)

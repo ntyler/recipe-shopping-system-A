@@ -15,6 +15,7 @@
                 Alternatives
             </button>
             {% if best_product %}
+                <button type="button" data-shop="detail" data-item-key="{{ product_choice_lookup_key }}" data-store-key="{{ store_result.get('store_key') }}" data-candidate="{{ best_product.get('id', '') }}">View product</button>
                 {% set best_product_url = best_product.get("product_url") %}
                 {% if best_product_url and best_product_url != best_product.get("search_url") %}
                     <a class="best-product-link"

@@ -27,45 +27,33 @@
     let searchTimer;
     let channel;
 
+    let drawerFilter = 'all';
+    const sessionRead = new Set();
+    let scanEvents = [];
     function close(restore = false) {
-        if (menu.hidden) return;
-        menu.hidden = true;
-        bell.setAttribute("aria-expanded", "false");
-        if (restore) bell.focus();
+        if (!menu.hidden) window.shoppingWorkspace?.close(restore);
     }
-
-    function alignMenu() {
-        if (menu.hidden) return;
-        const header = menu.offsetParent.getBoundingClientRect();
-        const anchor = bell.getBoundingClientRect();
-        const left = Math.max(8, Math.min(anchor.right - menu.offsetWidth, document.documentElement.clientWidth - menu.offsetWidth - 8));
-        menu.style.left = (left - header.left) + "px";
-        menu.style.top = (anchor.bottom - header.top + 8) + "px";
-        const bottomNav = document.querySelector(".app-mobile-bottom-nav");
-        const bottom = bottomNav?.offsetHeight ? bottomNav.getBoundingClientRect().top : innerHeight;
-        menu.style.maxHeight = Math.max(120, bottom - anchor.bottom - 20) + "px";
-    }
-
-    bell.addEventListener("click", () => {
-        if (!menu.hidden) return close(true);
-        document.querySelectorAll("[data-account-menu][open]").forEach(el => { el.open = false; });
-        menu.hidden = false;
-        bell.setAttribute("aria-expanded", "true");
-        alignMenu();
-        refresh();
+    bell.addEventListener('click', () => {
+        window.shoppingWorkspace?.toggle(menu, bell);
+        if (!menu.hidden) refresh();
     });
-    window.addEventListener("resize", alignMenu);
-    document.addEventListener("keydown", event => {
-        if (event.key === "Escape" && !menu.hidden) {
-            event.preventDefault();
-            close(true);
-        }
-    });
-    for (const event of ["click", "focusin"]) {
-        document.addEventListener(event, e => {
-            if (!menu.contains(e.target) && !bell.contains(e.target)) close();
-        });
+    for (const button of menu.querySelectorAll('[data-filter]')) {
+        button.onclick = () => {
+            drawerFilter = button.dataset.filter;
+            for (const tab of menu.querySelectorAll('[data-filter]'))
+                tab.setAttribute('aria-pressed',String(button===tab));
+            if (snapshot) render(snapshot);
+        };
     }
+    document.addEventListener('shopping:scans', e => {
+        scanEvents = e.detail.filter(s=>s.outcome==='review'||s.outcome==='conflict').map(s=>({
+            id:s.key, category:'scan', created_at:new Date(s.stamp*1000).toISOString(), expires:s.expires,
+            title:s.ingredient+(s.outcome==='conflict'?' · Conflict found':' needs review'),
+            subject:s.unclear.length ? 'Photo '+s.unclear.join(', ')+' unclear · '+s.title : s.title,
+            reference:'View scan', unread:!sessionRead.has(s.key)
+        }));
+        if (snapshot) render(snapshot);
+    });
 
     function updateTime(time) {
         const stamp = Date.parse(time.dateTime);
@@ -97,7 +85,28 @@
         time.dateTime = event.created_at;
         updateTime(time);
         link.href = (page ? "" : home) + "#" + target;
-        if (page && window.feedbackTickets) {
+        if (event.category && event.category!=="support") {
+            row.dataset.kind = event.category;
+            row.querySelector(".notice-symbol").textContent = {meal:"▦",price:"↓",scan:"!"}[event.category];
+            row.querySelector("[data-notice-source]").textContent = event.reference;
+            row.querySelector(".notice-subject").textContent = event.subject;
+            link.href = event.category === 'meal' ? home+'#mealPlannerPage' : '#';
+            link.addEventListener('click', async e => {
+                e.preventDefault();
+                if (event.category !== 'scan') {
+                    try {
+                        const current = await (await fetch(endpoint,{cache:'no-store'})).json();
+                        if (current.viewer !== viewer || !current.drawer?.some(r=>r.id===event.id)) throw Error();
+                    } catch {
+                        showError("This update is no longer available. Refresh your inbox.");
+                        return;
+                    }
+                }
+                if (event.unread) await acknowledge([event.id]);
+                close();
+                window.shoppingWorkspace?.follow(event);
+            });
+        } else if (page && window.feedbackTickets) {
             link.addEventListener("click", e => {
                 if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.defaultPrevented) return;
                 e.preventDefault();
@@ -105,7 +114,7 @@
                 window.feedbackTickets.openNotification(target);
             });
         }
-        if (full && event.unread) {
+        if (event.unread) {
             const button = document.createElement("button");
             button.type = "button";
             button.dataset.noticeRead = event.id;
@@ -163,7 +172,8 @@
 
     function render(data) {
         snapshot = data;
-        const count = data.unread_count;
+        scanEvents = scanEvents.filter(e=>e.expires*1000>Date.now());
+        const count = data.unread_count + scanEvents.filter(e=>e.unread).length;
         badge.textContent = count > 99 ? "99+" : String(count);
         badge.hidden = count === 0;
         menu.querySelector("[data-notice-unread]").textContent = count ? count + " unread" : "";
@@ -174,7 +184,8 @@
             if (!count && document.activeElement === all) (box === menu ? bell : search).focus();
             all.hidden = !count;
         }
-        showList(menu, data.recent);
+        const events = [...scanEvents,...(data.drawer || data.recent)].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+        showList(menu, events.filter(e=>drawerFilter==="all" || e.unread));
         if (center) {
             page.querySelector("[data-notice-count]").textContent = count;
             if (data.items) {
@@ -185,7 +196,7 @@
             }
         }
         document.dispatchEvent(new CustomEvent("notifications:updated", {detail:data.unread_tickets}));
-        alignMenu();
+
     }
 
     function parameters() {
@@ -231,6 +242,7 @@
     }
 
     function clearSession() {
+        scanEvents = [];
         render({recent:[], items:[], unread_count:0, matches:0, unread_tickets:{mine:{},admin:{}}, views:[]});
         page?.querySelector("#noticePreferences")?.close();
         snapshot = null;
@@ -269,7 +281,17 @@
     }
 
     async function acknowledge(ids) {
-        if (writing || !ids?.length || !snapshot) return;
+        if (writing || !snapshot) return;
+        const wanted = new Set(ids);
+        for (const event of scanEvents) {
+            if (wanted.delete(event.id)) {
+                event.unread = false;
+                sessionRead.add(event.id);
+            }
+        }
+        render(snapshot);
+        ids = [...wanted];
+        if (!ids.length) return;
         if (!await postUpdate("", {ids})) showError("Couldn’t mark notifications as read. Try again.");
     }
 
@@ -370,9 +392,9 @@
     for (const box of boxes) {
         box.addEventListener("click", event => {
             const button = event.target.closest("button");
-            if (button?.hasAttribute("data-notice-all")) acknowledge(snapshot?.unread_ids);
+            if (button?.hasAttribute("data-notice-all")) acknowledge([...(snapshot?.unread_ids||[]),...scanEvents.filter(e=>e.unread).map(e=>e.id)]);
             if (button?.dataset.noticeRead) acknowledge([button.dataset.noticeRead]);
-            if (event.target.closest("a")) close();
+            if (event.target.closest("a") && !event.defaultPrevented) close();
         });
     }
 

@@ -3,22 +3,6 @@
 {% set home_href = url_for("main_bp.index") %}
 {% set active_item = app_active_nav_item|default("home") %}
 <aside class="app-sidebar" aria-label="Primary navigation" data-app-sidebar>
-    <a class="app-brand" href="{{ home_href }}" aria-label="AI Pantry home">
-        {{ shell.brand_mark() }}
-        <span>
-            <strong>AI Pantry</strong>
-            <small>Recipe Shopping List</small>
-        </span>
-    </a>
-    <button type="button"
-            class="app-sidebar-collapse"
-            data-app-sidebar-collapse
-            aria-label="Collapse sidebar"
-            aria-pressed="false"
-            title="Collapse sidebar">
-        <span aria-hidden="true">&lsaquo;</span>
-    </button>
-
     <nav class="app-sidebar-nav" aria-label="App sections">
         {% set app_nav_surface = "sidebar" %}
         {% include "includes/app_navigation_sections.html" %}

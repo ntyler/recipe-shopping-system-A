@@ -180,7 +180,8 @@ def test_sidebar_navigation_uses_exact_lucide_outline_icon_mappings_only():
     assert 'class="app-icon-svg app-sidebar-icon-svg"' in macros
     assert 'data-sidebar-icon="{{ name }}"' in macros
     assert "Lucide v1.24.0 outline icon geometry" in macros
-    assert "shell.brand_mark()" in sidebar
+    assert "shell.brand_mark()" not in sidebar
+    assert "shell.brand_mark()" in read_text("PushShoppingList/templates/includes/app_header.html")
 
 
 def test_recipe_editor_sidebar_uses_the_same_import_task_groups():
@@ -255,8 +256,8 @@ def test_sidebar_import_targets_keep_existing_active_state_and_barcode_behavior(
     assert ".app-sidebar-collapsed .app-nav-text," in css
     assert ".app-sidebar-collapsed .app-sidebar-promo-action-icon" in css
     assert "overflow-y: auto;" in css
-    assert navigation.count('data-tooltip=') == 14
-    assert navigation.count('aria-label=') == 14
+    assert navigation.count('data-tooltip=') == 16
+    assert navigation.count('aria-label=') == 16
     assert 'data-app-page-aliases="recipeUrlsPage importDocumentPage scanRecipePage generateImagePage menuUrlPage menuDocumentPage"' in navigation
     assert 'data-app-mobile-nav-toggle' in mobile_navigation
     assert 'data-app-mobile-nav-drawer' in mobile_navigation

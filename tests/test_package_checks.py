@@ -35,6 +35,8 @@ def label(group, kind="contains", phrase="Contains wheat"):
 @pytest.fixture
 def packages(kitchen, monkeypatch, tmp_path):
     k = kitchen
+    from PushShoppingList.services import feedback_service
+    monkeypatch.setattr(feedback_service, "FEEDBACK_FILE", tmp_path / "support-fixture.json")
     with k.app.test_request_context("/"):
         session["user_id"] = "user-a"
         recipe = editor.load_recipe_output(URL)

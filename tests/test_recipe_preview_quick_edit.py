@@ -1327,20 +1327,19 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
             await scrollTo(0);
             const top = (await content.boundingBox()).y;
             const mobile = width < 768;
-            const compact = width < 1750;
             const nav = preview.locator('.reading-nav');
             const checkHeader = async editing => {
                 await scrollTo(0);
                 assert.equal(await heading.locator('nav').isVisible(), !mobile);
-                assert.equal(await options.isVisible(), !compact);
-                assert.equal(await heading.locator('[data-preview-action=options]').isVisible(),compact);
+                assert(await options.isHidden());
+                assert(await heading.locator('[data-preview-action=options]').isVisible());
                 assert.equal(await preview.locator('#recipePreviewServings').isVisible(), !editing);
                 assert.equal(await preview.locator('#recipePreviewScale').isVisible(), !editing);
                 assert(await preview.locator('[data-preview-size=normal]').isVisible());
                 assert(await heading.evaluate(el => el.scrollWidth <= el.clientWidth+1),'Toolbar overflow at '+width);
                 const actions = ['AI Tools', 'Undo','Redo', 'Back to Editor',
                     ...(editing ? ['Cancel', 'Save Changes'] : ['Quick Edit']),
-                    ...(compact ? ['Preview Options'] : []), 'Preview PDF', 'PDF actions', 'Print'];
+                    'Preview Options', 'Preview PDF', 'PDF actions', 'Print'];
                 for (const name of actions) {
                     const button = heading.getByRole('button',{name,exact:true});
                     assert(await button.isVisible(),name+' at '+width);
@@ -1352,11 +1351,9 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
                     editing ? 'Nothing to undo' : 'Undo Change to 24 servings');
                 assert.equal(await heading.locator('[data-recipe-history=redo]').getAttribute('title'),'Nothing to redo');
                 assert(await heading.locator('[data-pdf-state=missing]').isVisible());
-                if (compact) {
-                    await click('Preview Options',heading);
-                    assert(await options.locator('[data-preview-option=show_image]').isVisible());
-                    await click('Collapse preview options',options);
-                }
+                await click('Preview Options',heading);
+                assert(await options.locator('[data-preview-option=show_image]').isVisible());
+                await click('Collapse preview options',options);
                 // The section bar, rather than the full toolbar, follows the reader.
                 await scrollTo(100000);
                 const pinned = await nav.boundingBox();
@@ -3806,7 +3803,9 @@ SCENARIO = r"""
         assert.equal(saves, 0);
         assert.equal(await preview.locator('[data-preview-scale="2"]').getAttribute('aria-pressed'), 'true');
 
-        await page.setViewportSize({width: 1440, height: 950});
+        await page.setViewportSize({width: 1912, height: 914});
+        await page.locator('#notificationBell').click();
+        await page.locator('#notificationPopover').waitFor();
         await render('Quick Edit');
         await click('Edit Recipe title');
         const title = preview.getByLabel('Recipe title', {exact: true});

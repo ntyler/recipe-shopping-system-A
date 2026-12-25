@@ -181,6 +181,10 @@ def _updated_record(payload, existing=None):
     timestamp = datetime.now(timezone.utc).isoformat()
     result.setdefault("id", uuid.uuid4().hex)
     result.setdefault("created_at", timestamp)
+    if result["status"] == "completed" and (not existing or existing["status"] != "completed" or not same_list):
+        record = next((r for r in shopping_plans.load_shopping_plans()["lists"] if r["id"] == list_id), {})
+        result["purchases"] = [dict(id=row["id"], name=row["name"], quantity=row["quantity"], size=row["size"])
+                               for row in record.get("packages", {}).values()]
     result["updated_at"] = timestamp
     return result
 

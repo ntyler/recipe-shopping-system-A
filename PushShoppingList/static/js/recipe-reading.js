@@ -163,17 +163,10 @@ function createRecipeReading(state, content) {
         control.before(slot);
         return {slot,control};
     });
-    const menu = make('button','reading-menu');
-    menu.type = 'button';
-    menu.setAttribute('aria-label','Open navigation');
-    menu.setAttribute('aria-controls','appMobileNavigationDrawer');
-    menu.innerHTML = icon('list');
-    menu.onclick = () => document.querySelector('[data-app-mobile-nav-toggle]')?.click();
-    document.querySelector('.app-topbar')?.prepend(menu);
     function resize() {
         closeJump();
         for (const {slot,control} of moved) {
-            if (phone.matches) mobileTools.append(control);
+            if (phone.matches && !document.querySelector('[data-app-layout][data-product]')) mobileTools.append(control);
             else slot.after(control);
         }
         if (state.model) layoutAdjustments();
@@ -187,6 +180,7 @@ function createRecipeReading(state, content) {
         }
     }
     phone.addEventListener('change',resize,{signal});
+    document.addEventListener('shopping:product',resize,{signal});
     resize();
 
     const planning = make('div','reading-plan');
@@ -400,7 +394,6 @@ function createRecipeReading(state, content) {
         observer.disconnect();
         cancelAnimationFrame(frame);
         for (const {slot,control} of moved) slot.replaceWith(control);
-        menu.remove();
     }};
 }
 

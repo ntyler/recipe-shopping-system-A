@@ -44,6 +44,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/plan-testing.css', v=plan_test_css_version) }}">
     <script defer src="{{ url_for('static', filename='js/plan-testing.js', v=plan_test_js_version) }}"></script>
     {% endif %}
+    {% if not app_public_auth|default(false) %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/shopping-workspace.css', v=workspace_css_version) }}">
+    <script defer src="{{ url_for('static', filename='js/shopping-workspace.js', v=workspace_js_version) }}"></script>
+    {% endif %}
 </head>
 <body class="app-shell-body{% if app_body_class|default("") %} {{ app_body_class }}{% endif %}"
       data-app-shell-mode="{{ app_shell_mode|default('route') }}"
@@ -63,15 +67,18 @@
 </div>
 {% else %}
 <div class="app-shell" data-app-layout>
+    {% include "includes/app_header.html" %}
     {% include "includes/app_sidebar.html" %}
     <div class="app-main-shell" data-app-main-shell>
-        {% include "includes/app_header.html" %}
         <main id="appContent"
               class="app-content{% if app_content_class|default("") %} {{ app_content_class }}{% endif %}"
               data-app-content
               {% block app_content_attributes %}{% endblock %}>
             {% block app_content %}{% endblock %}
         </main>
+        {% if current_user and not is_guest_demo|default(false) %}
+        <section id="shopProduct" tabindex="-1" aria-label="Product details" hidden></section>
+        {% endif %}
     </div>
 </div>
 

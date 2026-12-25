@@ -46,7 +46,7 @@ def _scope(data, items, url, session, context):
         else:
             row["package_parent"] = parent["id"]
             row["parent_position"] = parent["position"]
-        key = fingerprint([url, row["id"], answers.identity(item), item.get("brand"),
+        key = fingerprint([url, fingerprint(context[0].selection), row["id"], answers.identity(item), item.get("brand"),
                            item.get("selected_product"), row["alternative"],
                            targets[parent["id"]][0] if row.get("nested") else None])
         targets[row["id"]] = (key, item, row)
@@ -75,9 +75,11 @@ def project(data, items, url, product_session, context):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='package_reviews'").fetchone():
             return
         uses = defaultdict(set)
-        for key, uid in db.execute("SELECT target,review FROM package_uses WHERE session=? AND touched>?",
+        touched = {}
+        for key, uid, stamp in db.execute("SELECT target,review,touched FROM package_uses WHERE session=? AND touched>?",
                                    (session, time.time()-SESSION_SECONDS)):
             uses[key].add(uid)
+            touched[uid] = stamp
         # A new recipe or session requires confirmation of the actual package, even for a known UPC.
         if not uses:
             return
@@ -86,6 +88,9 @@ def project(data, items, url, product_session, context):
             (session,))}
     if not docs:
         return
+    from PushShoppingList.services import shopping_workspace, product_selection_service
+    exact_candidates = {}
+    shopping_workspace.catalog(product_selection_service.load_product_choices(), exact_candidates=exact_candidates)
     per_row = defaultdict(list)
     for key, _, row in targets.values():
         for uid in sorted(uses[key]):
@@ -93,6 +98,15 @@ def project(data, items, url, product_session, context):
             if not doc or answers.expired(doc):
                 continue
             per_row[row["id"]].append(doc)
+            label = doc["label"]
+            # Only point at evidence already applied to this recipe in this live session.
+            matches = [oid for oid, candidate in exact_candidates.items()
+                       if candidate["size"] and label["size"] and evidence.exact(label, candidate)]
+            unclear = [i for i, photo in enumerate(doc.get("originals", []), 1)
+                       if photo and photo.get("quality") in ("partial", "unreadable", "mixed", "conflicting")]
+            row.setdefault("scan_links", []).append(dict(
+                id=uid, title=title(doc), offers=matches, quality=label["quality"], unclear=unclear,
+                stamp=touched[uid], expires=touched[uid]+SESSION_SECONDS))
     components = defaultdict(list)
     for child in matrix["rows"]:
         if child.get("nested") and not child["alternative"]:

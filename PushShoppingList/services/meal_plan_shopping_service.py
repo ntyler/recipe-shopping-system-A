@@ -307,6 +307,10 @@ def _positive_stock(value):
 
 def _list_detail(record):
     items = _aggregate(record.get("contributions", []))
+    from PushShoppingList.services.shopping_workspace import package_line
+    for row in record.get("packages", {}).values():
+        items.append(dict(id=row["id"], name=package_line(row), quantity=str(row["quantity"])+" pkg",
+                          sources=[], amount_unspecified=False))
     checked = record.get("checked", {})
     rules = food.load_food_rules(list_id=record["id"])
     composition = {}
@@ -479,6 +483,9 @@ def prune_current_shopping_contributions(items):
         record = next((row for row in stored["lists"] if row["id"] == "current"), None)
         if record is None:
             return
+        if "packages" in record:
+            from PushShoppingList.services.shopping_workspace import package_line
+            record["packages"] = {k: v for k, v in record["packages"].items() if package_line(v) in items}
         for source in record.get("contributions", []):
             source["items"] = [row for row in source["items"] if normalize_item_key(row["name"]) in keys]
         record["contributions"] = [source for source in record.get("contributions", []) if source["items"]]

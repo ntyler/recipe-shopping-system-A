@@ -97,6 +97,13 @@
     <span class="app-nav-text">Compare Prices</span>
 </a>
 
+{% if current_user and not is_guest_demo|default(false) %}
+{% for action,label,icon in [('scan','Scan Products','camera'), ('rules','Food Rules','shield-check')] %}
+<button type="button" class="app-nav-link" data-shop="{{ action }}" {% if action=="rules" %}data-person="active-rules"{% endif %} aria-label="{{ label }}" title="{{ label }}" data-tooltip="{{ label }}">
+    {{ shell.svg_icon(icon) }}<span class="app-nav-text">{{ label }}</span>
+</button>
+{% endfor %}
+{% endif %}
 <div class="app-nav-section-title">TOOLS</div>
 <a class="app-nav-link{% if active_item in ['import', 'recipe-url', 'recipe-document', 'recipe-image', 'menu-url', 'menu-document'] %} is-active{% endif %}"
    href="{{ '#importPage' if in_shell else home_href ~ '#importPage' }}"
@@ -121,6 +128,13 @@
 </a>
 
 <div class="app-nav-section-title">ACCOUNT</div>
+{% if current_user and not is_guest_demo|default(false) %}
+{% for action,label,icon in [('history','Purchase History','clock'), ('account','Account','user')] %}
+<button type="button" class="app-nav-link" data-shop="{{ action }}" aria-label="{{ label }}" title="{{ label }}" data-tooltip="{{ label }}">
+    {{ shell.svg_icon(icon) }}<span class="app-nav-text">{{ label }}</span>
+</button>
+{% endfor %}
+{% endif %}
 <a class="app-nav-link{% if active_item == 'billing' %} is-active{% endif %}"
    href="{{ '#accountUsageDashboardPanel' if in_shell else home_href ~ '#accountUsageDashboardPanel' }}"
    aria-label="Usage and Billing"

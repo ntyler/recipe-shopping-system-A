@@ -1,0 +1,581 @@
+// One workspace for the SPA and standalone pages. The editor stays mounted underneath a product.
+(() => {
+    'use strict';
+    const find = selector => document.querySelector(selector);
+    const shell = find('[data-app-layout]');
+    if (!shell) return;
+    const menu = find('.shop-menu');
+    const mobile = matchMedia('(max-width:1099px)');
+    const bell = find('#notificationBell');
+    const product = find('#shopProduct');
+    const content = find('#appContent');
+    const cartButton = find('.shop-cart');
+    const notice = find('#notificationPopover');
+    const storeButton = find('.shop-location');
+    let drawer, opener, origin, picked, activeImage, amount = 1;
+    let state, busy, generation = 0, timer, scans = [], associations = [], alternatives;
+    const element = (tag, name, parent) => {
+        const el = document.createElement(tag);
+        el.className = name;
+        parent.append(el);
+        return el;
+    };
+    const status = element('div','shop-status',document.body);
+    status.setAttribute('role','status');
+    function message(value) {
+        status.textContent = value;
+        clearTimeout(timer);
+        timer = setTimeout(()=>status.textContent='',5500);
+    }
+    function layout() {
+        const wide = !mobile.matches;
+        const dock = !!drawer && innerWidth>=1340;
+        const manual = localStorage.getItem('ai-pantry-sidebar-collapsed');
+        const rail = wide && (document.body.classList.contains('app-sidebar-collapsed') ||
+            (dock && innerWidth<1640) || (manual===null && product && !product.hidden));
+        shell.toggleAttribute('data-rail',rail);
+        shell.toggleAttribute('data-dock',dock);
+        menu.setAttribute('aria-label',wide ? (rail?'Expand sidebar':'Collapse sidebar') : 'Open navigation');
+        menu.title = menu.getAttribute('aria-label');
+        if (wide) {
+            menu.setAttribute('aria-pressed',String(rail));
+            menu.removeAttribute('aria-controls');
+            menu.removeAttribute('aria-expanded');
+        } else {
+            menu.removeAttribute('aria-pressed');
+            menu.setAttribute('aria-controls','appMobileNavigationDrawer');
+            menu.setAttribute('aria-expanded',String(document.body.classList.contains('app-mobile-navigation-open')));
+        }
+        if (drawer) {
+            drawer.setAttribute('role',dock?'complementary':'dialog');
+            if (dock) drawer.removeAttribute('aria-modal');
+            else drawer.setAttribute('aria-modal','true');
+        }
+        for (const item of document.querySelectorAll('.app-main-shell,.app-sidebar,.app-mobile-bottom-nav')) {
+            if (drawer && !dock && !item.inert) {
+                item.dataset.shopLocked = '';
+                item.inert = true;
+            } else if ((!drawer || dock) && item.hasAttribute('data-shop-locked')) {
+                delete item.dataset.shopLocked;
+                item.inert = false;
+            }
+        }
+    }
+    function close(restore=true) {
+        if (!drawer) return;
+        drawer.hidden = true;
+        drawer = null;
+        opener.setAttribute('aria-expanded','false');
+        layout();
+        if (restore) opener.focus({preventScroll:true});
+    }
+    function toggle(panel,trigger) {
+        if (drawer===panel) return close();
+        close(false);
+        opener = trigger;
+        drawer = panel;
+        panel.hidden = false;
+        trigger.setAttribute('aria-expanded','true');
+        layout();
+        panel.querySelector('[data-shop=close]')?.focus({preventScroll:true});
+    }
+    document.addEventListener('app:sidebar',layout);
+    window.addEventListener('resize',layout);
+    document.addEventListener('DOMContentLoaded',layout);
+    layout();
+    document.addEventListener('keydown',e=>{
+        const nav = find('[data-app-mobile-nav-drawer]:not([hidden])');
+        if ((!drawer && !nav) || find('dialog[open]')) return;
+        if (e.key==='Escape' && drawer) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            close();
+        }
+        const panel = nav || (!shell.hasAttribute('data-dock') && drawer);
+        if (e.key==='Tab' && panel) {
+            const els = [...panel.querySelectorAll('button:not(:disabled),a[href],input,select')].filter(el=>el.getClientRects().length);
+            if (!panel.contains(document.activeElement) || document.activeElement===(e.shiftKey?els[0]:els.at(-1))) {
+                e.preventDefault();
+                (e.shiftKey ? els.at(-1) : els[0])?.focus();
+            }
+        }
+    },true);
+    if (!bell || !cartButton || !product) return;
+    shell.append(notice);
+    notice.classList.add('shop-drawer');
+    const cart = element('aside','shop-ui shop-drawer',shell);
+    cart.id = 'shopCart';
+    cart.hidden = true;
+    cart.setAttribute('aria-label','Shopping list');
+    const modal = element('dialog','shop-ui shop-modal',document.body);
+    product.className = 'shop-ui';
+    const viewer = bell.dataset.viewer;
+    const home = bell.dataset.home;
+    const escape = value => String(value??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+    const btn = (action,label,opts='')=>`<button type="button" data-shop="${action}" ${opts}>${escape(label)}</button>`;
+    const heading = title => `<div class="shop-heading"><h2>${escape(title)}</h2>${btn('close','×','aria-label="Close '+escape(title)+'"')}</div>`;
+    const recipeURL = r=>'/recipe/edit?viewer_user_id='+encodeURIComponent(viewer)+'&url='+encodeURIComponent(r.url)+'#recipe-preview';
+    const currency = (cents,unit)=>new Intl.NumberFormat('en-US',{style:'currency',currency:unit}).format(cents/100);
+    const price = offer=>offer?.cents==null?'Price unknown':currency(offer.cents,offer.currency);
+    const offerById = id=>state?.offers.find(v=>v.id===id);
+    const place = ()=>state?.places.find(v=>v.id===state.location);
+    const channel = window.BroadcastChannel && new BroadcastChannel('shopping:'+viewer);
+    function dialog(title,html) {
+        modal.setAttribute('aria-label',title);
+        modal.innerHTML=heading(title)+'<div class="shop-controls">'+html+'</div>';
+        if (!modal.open) modal.showModal();
+    }
+    async function api(view='',body) {
+        const res = await fetch('/api/shopping/workspace?'+new URLSearchParams({viewer_user_id:viewer,view}),{
+            cache:'no-store',signal:AbortSignal.timeout(20000),
+            ...(body ? {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':state.csrf},
+                body:JSON.stringify({revision:state.revision,list:state.active,...body})}:{}),
+        });
+        if ([401,403].includes(res.status)) {
+            close(false);
+            modal.close();
+            hideProduct();
+            scans = [];
+            state = null;
+            cart.replaceChildren();
+            cartButton.querySelector('span').textContent='–';
+            storeButton.querySelector('span').textContent='Location';
+            throw Error('Refresh to check your account.');
+        }
+        const data = await res.json();
+        if (!res.ok || !data.ok || data.viewer!==viewer) throw Error(data.error || 'Unable to open shopping data.');
+        return data;
+    }
+    function preserve(container,html) {
+        const focus = container.contains(document.activeElement) ? document.activeElement : null;
+        const scroll = container.querySelector('.shop-scroll')?.scrollTop;
+        container.innerHTML=html;
+        if (scroll) container.querySelector('.shop-scroll').scrollTop=scroll;
+        if (focus) {
+            const same = [...container.querySelectorAll('button,select,input')].find(n=>n.dataset.shop===focus.dataset.shop &&
+                n.dataset.id===focus.dataset.id && n.getAttribute('aria-label')===focus.getAttribute('aria-label'));
+            (same || container.querySelector('button'))?.focus({preventScroll:true});
+        }
+    }
+    function display(data) {
+        const changed = data.revision!==state?.revision;
+        state=data;
+        const n = state.rows.filter(r=>!r.checked).length;
+        cartButton.querySelector('span').textContent=n>99?'99+':String(n);
+        cartButton.setAttribute('aria-label','Shopping list, '+n+' active lines');
+        storeButton.querySelector('span').textContent=data.home;
+        storeButton.title=place()?.address || 'Shopping location';
+        if (changed || !cart.childElementCount) {
+            drawCart();
+            if (!product.hidden) drawProduct();
+        }
+    }
+    async function refresh() {
+        if (busy) return;
+        const id = ++generation;
+        try {
+            const data=await api();
+            if (generation===id) display(data);
+        } catch (error) {
+            if (generation!==id) return;
+            if (!state) cart.innerHTML=heading('Shopping list')+'<div class="shop-controls">Unable to load your list.'+btn('retry','Retry')+'</div>';
+            if (drawer===cart) message(error.message);
+        }
+    }
+    async function write(body) {
+        if (busy || !state) return;
+        busy=true;
+        generation++;
+        try {
+            const data=await api('',body);
+            display(data);
+            channel?.postMessage('changed');
+            if (body.action==='quantity' && data.active==='current')
+                window.refreshLazySection?.('recipe-view',{cacheBust:true});
+            return true;
+        } catch (error) {
+            message(error.message+' Check the current list before retrying.');
+            try { display(await api()); } catch { /* Leave existing quantities unchanged. */ }
+            return false;
+        } finally { busy=false; }
+    }
+    function methodControls() {
+        return `<div class="shop-flex" role="group" aria-label="Planning preference">${['pickup','delivery'].map(m=>
+            btn(m,m==='pickup'?'Pickup':'Delivery','aria-pressed="'+(state.method===m)+'"')).join('')}</div>`;
+    }
+    function step(n,id='',name='package') {
+        const attrs = `data-id="${escape(id)}"`;
+        return `<div class="shop-step">${btn('minus','−',attrs+' aria-label="Decrease '+escape(name)+'" '+(!id&&n===1?'disabled':''))}
+            <output>${n}</output>${btn('plus','+',attrs+' aria-label="Increase '+escape(name)+'" '+(n>=9999?'disabled':''))}</div>`;
+    }
+    function drawCart() {
+        const totals = new Map();
+        let excluded=0;
+        const rows = state.rows.map(row=>{
+            const v = offerById(row.id);
+            const product = v || (!row.id && state.offers.find(p=>p.ingredients.includes(row.name.toLowerCase())));
+            const image = v && Object.values(v.photos)[0];
+            const known = v && !v.disabled && v.cents!=null;
+            if (!row.checked) {
+                if (known) totals.set(v.currency,(totals.get(v.currency)||0)+v.cents*row.quantity);
+                else excluded++;
+            }
+            return `<div class="shop-line">${image?img(image):''}<div>
+                ${product?btn('product',row.name,'class="shop-link" data-id="'+product.id+'"'):'<strong>'+escape(row.name)+'</strong>'}
+                <small>${escape([row.variant,row.size,row.label,row.amount,row.checked?'Checked':null].filter(Boolean).join(' · '))}</small>
+                ${row.id?`<div class="shop-flex">${step(row.quantity,row.id,row.name)}
+                <b>${known?currency(v.cents*row.quantity,v.currency):!v||v.disabled?'Unavailable':'Price unknown'}</b></div>
+                ${btn('remove','Remove','data-id="'+row.id+'" class="shop-link"')}`:
+                '<small>Manage quantity in the full list</small>'}</div></div>`;
+        }).join('');
+        const total = [...totals].map(([code,n])=>currency(n,code)).join(' + ') || (excluded?'—':'0');
+        preserve(cart,heading('Shopping list')+`<div class="shop-scroll"><div class="shop-controls">
+            <select data-shop="list" aria-label="Active shopping list">${state.lists.map(l=>`<option value="${escape(l.id)}" ${l.id===state.active?'selected':''}>${escape(l.name)}</option>`).join('')}</select>
+            ${methodControls()}
+            ${btn('location',(place()?.label||'Choose store')+' · '+(place()?.address||state.home)+'  ›','class="shop-link"')}
+            <small>Planning preference only. Availability may vary.</small></div>
+            ${rows||'<div class="shop-line">Your list is empty.</div>'}
+            ${state.offers.length?'<div class="shop-controls">'+btn('browse','Browse saved products')+'</div>':''}</div>
+            <div class="shop-foot"><div class="shop-total"><span>${excluded?'Partial estimate':'Estimated total'}</span><strong>${total}</strong></div>
+            ${excluded?'<small>'+excluded+' unpriced or unavailable line(s) excluded</small>':''}
+            ${btn('full','Open shopping list','class="shop-primary"')}</div>`);
+    }
+    function img(src,alt='') {
+        return `<img src="${escape(src)}" alt="${escape(alt)}" referrerpolicy="no-referrer">`;
+    }
+    async function locationDialog() {
+        if (window.homeAddressWorkspace?.editing()) return message('Finish editing your address in Settings first.');
+        const {home_address:homeAddress,home_address_history:addresses}=await api('addresses');
+        const current = homeAddress.full_address;
+        dialog('Shopping location',`<strong>${escape(state.home)}</strong><small>${escape(current||'No address saved')}</small>
+            ${addresses.filter(a=>a.full_address!==current).map(a=>btn('address',(a.label||'Saved address')+' · '+a.full_address,
+                'data-id="'+escape(a.id)+'"')).join('')}
+            <a href="${home}#home-address-section">Manage addresses →</a><h2>Preferred store</h2>`+methodControls()+`<small>Planning preference only. Select your preferred store. No order will be placed.</small>
+            ${btn('place','Home · No preferred store','data-id="" aria-pressed="'+!state.location+'"')}
+            ${state.places.map(p=>btn('place',p.label+(p.address?' · '+p.address:''),'data-id="'+p.id+'" aria-pressed="'+(p.id===state.location)+'"')).join('')}
+            <a href="${home}#storesPage">Manage locations and stores →</a>`);
+    }
+    async function picker(scan=false) {
+        const data = scan ? (await api('recipes')).recipes : state.offers;
+        dialog(scan?'Scan products':'Saved products',`<input type="search" placeholder="Search" aria-label="Search">
+            <small>${scan?'Choose a recipe to check packages against its ingredients.':'Choose a package to compare stores.'}</small>
+            ${data.map(v=>scan?`<a href="${escape(recipeURL(v))}" data-scan-recipe>${escape(v.name)}</a>`:
+                btn('product',[v.name,v.variant,v.size,v.label].filter(Boolean).join(' · '),'data-id="'+v.id+'"')).join('')||
+                (scan?'<a href="'+home+'#recipesPage">Open a recipe to scan its ingredients</a>':'No saved products. Use your existing product search to save choices.') }`);
+    }
+    async function historyDialog() {
+        const {history}=await api('history');
+        dialog('Purchase History',`<input type="search" placeholder="Search purchases" aria-label="Search purchases">${history.map(row=>
+            `<details><summary>${escape([row.date,row.name,row.store,row.total,row.currency].filter(Boolean).join(' · '))}</summary>
+            ${row.lines.map(line=>{
+                const offer = offerById(line.id) || (line.code && state.offers.find(v=>v.code===line.code));
+                return `<div class="shop-flex">${escape([line.name,line.size].filter(Boolean).join(' '))}
+                ${offer?btn('product','Buy again','data-id="'+offer.id+'"'):''}</div>`;
+            }).join('')||'<small>No individual products recorded.</small>'}
+            ${row.text?'<p>'+escape(row.text)+'</p>':''}
+            ${row.receipt?`<a class="shop-link" href="/pantry/receipts/${encodeURIComponent(row.receipt)}/file" target="_blank" rel="noopener">View receipt ↗</a>`:''}</details>`
+        ).join('')||'<p>No completed shopping trips or purchases yet.</p>'}`);
+    }
+    modal.addEventListener('input',e=>{
+        if (e.target.type==='search') for (const row of modal.querySelectorAll('.shop-controls > :is(a,button,details)'))
+            row.hidden=!row.textContent.toLowerCase().includes(e.target.value.toLowerCase());
+    });
+
+    function scanFor(v) {
+        const rank = ['conflict','review','empty','clear'];
+        return scans.filter(s=>s.offers.includes(v.id) && s.expires*1000>Date.now())
+            .sort((a,b)=>rank.indexOf(a.outcome)-rank.indexOf(b.outcome))[0];
+    }
+    function drawProduct() {
+        const v = offerById(picked);
+        const back = btn('back','‹  Back','class="shop-link"');
+        if (!v) {
+            product.innerHTML=back+'<p>This offer is no longer available. Choose another product.</p>'+btn('browse','Saved products');
+            return;
+        }
+        const packages = new Map();
+        for (const row of state.offers) if (row.family===v.family) {
+            if (!packages.has(row.package) || place()?.store===row.store) packages.set(row.package,row);
+        }
+        const offers = state.offers.filter(row=>row.package===v.package);
+        const photo = v.photos[activeImage] ? activeImage : Object.keys(v.photos)[0];
+        const scan = scanFor(v);
+        const label = {review:'⚠ Needs review',conflict:'× Conflict found',clear:'✓ No evident conflict',empty:'No applicable checks'};
+        const used = associations.filter(r=>r.exact.includes(v.candidate) || r.ingredients.some(n=>v.ingredients.includes(n)));
+        const gallery = photo?`<button type="button" class="shop-image" data-shop="zoom" data-id="${photo}" aria-label="Enlarge ${photo}">
+                ${img(v.photos[photo],v.name+' · '+photo)}</button>
+            <div class="shop-flex">${Object.entries(v.photos).map(([name,url])=>`<button type="button" class="shop-thumb" data-id="${name}" data-shop="photo" aria-pressed="${photo===name}">${img(url)}${name}</button>`).join('')}</div>
+            <small>Retailer photos · Private evidence stays in your scan.</small>`:'<div class="shop-image">No retailer photo available</div>';
+        preserve(product,`<div class="shop-flex">${back} / ${btn('browse','Saved products','class="shop-link"')} / ${escape(v.name)}</div>
+            <div class="shop-detail"><div class="shop-gallery">${gallery}</div>
+            <div class="shop-info">
+            <div><h1>${escape(v.name)}</h1><span>${escape([v.brand,v.variant,v.size,v.count].filter(Boolean).join(' · '))}</span></div>
+            <div class="shop-flex"><strong>Package</strong>${[...packages.values()].map(p=>btn('size',[p.variant,p.size,p.count].filter(Boolean).join(' · ')||p.sku||'Size unknown',
+                'data-id="'+p.id+'" aria-pressed="'+(v.package===p.package)+'"')).join('')}</div>
+            <div class="shop-assessment" data-result="${scan?.outcome||'none'}">
+            <div><strong>${scan?label[scan.outcome]:'No current scan'}</strong>
+            <small>${scan?escape(scan.ingredient+' · '+(scan.quality!=='complete'?'Incomplete label · ':'')+scan.summary):'Check the exact package against a recipe and profile.'}</small></div>
+            ${btn(scan?'result':'scan',scan?'View results':'Check product')}</div>
+            <h2>Compare prices</h2>
+            ${offers.map(o=>`<label class="shop-offer">
+                <input type="radio" name="retailer" data-shop="offer" data-id="${o.id}" ${o.id===picked?'checked':''}>
+                <span><strong>${escape(o.label)}</strong><small>${escape(o.address||'Location unverified')} · ${o.disabled?'Unavailable':o.available===true?'Available':'Availability unknown'}</small>
+                <small>${escape(o.updated?'Updated '+o.updated:'Update time unknown')}</small></span>
+                <b>${price(o)}<small>${escape(o.unit)}</small></b></label>`).join('')}
+            <div class="shop-buy">${step(amount)}${btn('add','Add to list'+(v.cents==null?'':'  ·  '+currency(v.cents*amount,v.currency)), 'class="shop-primary" '+(v.disabled?'disabled':''))}</div>
+            <small>${escape(state.lists.find(l=>l.id===state.active)?.name)} · ${escape(state.method)} preference</small>
+            </div></div>
+            <div class="shop-used"><h2>Used in</h2>${used.map(r=>`<a class="shop-link" href="${escape(recipeURL(r))}">${escape(r.name)} · ${r.exact.includes(v.candidate)?'selected product':'ingredient match'} →</a>`).join('')||'<small>No linked recipes found.</small>'}</div>`);
+    }
+    let priorNav=[];
+    function restoreNav() {
+        for (const [link,selected] of priorNav) {
+            link.classList.toggle('is-active',selected);
+            if (selected) link.setAttribute('aria-current','page');
+            else link.removeAttribute('aria-current');
+        }
+        priorNav=[];
+    }
+    function hideProduct() {
+        if (product.hidden) return;
+        product.hidden=true;
+        if (content.hasAttribute('data-product-inert')) {
+            content.inert=false;
+            delete content.dataset.productInert;
+        }
+        if (history.state?.shop) {
+            const {shop,...rest}=history.state;
+            history.replaceState(rest,'',location.href);
+        }
+        restoreNav();
+        product.replaceChildren();
+        shell.removeAttribute('data-product');
+        document.dispatchEvent(new Event('shopping:product'));
+        layout();
+        if (alternatives?.isConnected) {
+            alternatives.classList.add('open');
+            alternatives.setAttribute('aria-hidden','false');
+            document.body.classList.add('modal-open');
+        }
+        alternatives=null;
+        origin?.focus({preventScroll:true});
+    }
+    async function openProduct(id,push=true) {
+        if (!offerById(id)) return message('This product is no longer available.');
+        if (product.hidden) {
+            origin=document.activeElement;
+            alternatives=find('#productAlternativesModal.open');
+            if (alternatives) window.closeProductAlternatives();
+            product.hidden=false;
+            if (!content.inert) {
+                content.dataset.productInert='';
+                content.inert=true;
+            }
+            priorNav=[...document.querySelectorAll('.app-sidebar a.app-nav-link')].map(a=>[a,a.classList.contains('is-active')]);
+            for (const [a] of priorNav) {
+                const store=a.hash==='#storesPage';
+                a.classList.toggle('is-active',store);
+                if (store) a.setAttribute('aria-current','page');
+                else a.removeAttribute('aria-current');
+            }
+            shell.setAttribute('data-product','');
+            document.dispatchEvent(new Event('shopping:product'));
+            if (push) history.pushState({...history.state,shop:id},'',location.href);
+        } else if (push) history.replaceState({...history.state,shop:id},'',location.href);
+        picked=id;
+        activeImage=null;
+        amount=1;
+        modal.close();
+        layout();
+        drawProduct();
+        product.scrollTop=0;
+        if (drawer===cart && innerWidth<1340) close(false);
+        product.focus({preventScroll:true});
+        const data=await api('recipes');
+        if (picked===id && !product.hidden) {
+            associations=data.recipes;
+            drawProduct();
+        }
+    }
+    async function follow(event) {
+        try {
+            if (event.category==='price') {
+                await refresh();
+                return await openProduct(event.offer);
+            }
+            if (event.category==='meal') {
+                hideProduct();
+                if (!find('#mealPlannerPage')) {
+                    sessionStorage.setItem('shop-date:'+viewer,event.date);
+                    location.assign(home+'#mealPlannerPage');
+                } else {
+                    await window.openAppPage('mealPlannerPage',{targetId:'mealPlannerPage'});
+                    await window.refreshMealPlannerWorkspace({date:event.date});
+                }
+                return;
+            }
+            const scan = scans.find(s=>s.key===event.id);
+            if (scan) {
+                const found=await scan.open(scan,false);
+                if (found) return;
+            }
+            dialog('Result unavailable','This scan expired or the selection changed. Recheck the package for the current profile.'+btn('scan','Check product'));
+        } catch (error) { message(error.message); }
+    }
+    window.shoppingWorkspace={close,toggle,follow,refresh};
+    function reflect() {
+        if (history.state?.shop && state) openProduct(history.state.shop,false).catch(err=>message(err.message));
+        else hideProduct();
+    }
+    window.addEventListener('popstate',reflect);
+    window.addEventListener('hashchange',()=>{if (!history.state?.shop) hideProduct();});
+    document.addEventListener('shopping:scans',e=>{
+        scans=e.detail;
+        if (!product.hidden) drawProduct();
+    });
+    document.addEventListener('change',e=>{
+        const {shop,id}=e.target.dataset;
+        if (shop==='list') write({action:'preferences',list:e.target.value}).then(ok=>{if(!ok && state) drawCart();});
+        if (shop==='offer') {
+            picked=id;
+            activeImage=null;
+            history.replaceState({...history.state,shop:id},'',location.href);
+            drawProduct();
+        }
+    });
+    async function act(el) {
+        const {shop,id,itemKey,storeKey,candidate}=el.dataset;
+        if (shop==='close') return modal.open ? modal.close() : close();
+        if (shop==='account') return find('[data-profile-menu-trigger]').click();
+        if (shop==='rules') return;
+        if (shop==='cart') {
+            toggle(cart,cartButton);
+            if (drawer===cart) await refresh();
+            return;
+        }
+        if (shop==='retry') return refresh();
+        if (shop==='scan') {
+            modal.close();
+            const scan=find('.recipe-preview-active .reading-bulk:not([hidden])');
+            if (scan && !scan.disabled) {
+                if (drawer && !shell.hasAttribute('data-dock')) close();
+                scan.click();
+            } else await picker(true);
+            return;
+        }
+        if (shop==='back') return history.state?.shop ? history.back() : hideProduct();
+        if (!state||shop==='browse'||shop==='detail'||shop==='history') await refresh();
+        if (!state) return message('Could not load shopping data. Try again.');
+        if (shop==='browse') return picker();
+        if (shop==='history') return historyDialog();
+        if (shop==='location') return locationDialog();
+        if (shop==='address') {
+            if (window.homeAddressWorkspace?.editing()) return;
+            const result=await api('',{action:'address',id});
+            window.homeAddressWorkspace?.update(result);
+            modal.close();
+            await refresh();
+            channel?.postMessage('changed');
+            message('Shopping address updated. Refresh local offers in Stores.');
+        }
+        if (shop==='place'||shop==='pickup'||shop==='delivery') {
+            if (await write({action:'preferences',...(shop==='place'?{location:id}:{method:shop})}) && modal.open) {
+                if (shop==='place') modal.close();
+                else await locationDialog();
+            }
+        }
+        if (shop==='detail') {
+            const v=state.offers.find(o=>(!candidate||o.candidate===candidate) && (!storeKey||o.store===storeKey)
+                    && (!itemKey||o.ingredients.includes(itemKey)));
+            if (!v) return message('That offer is unavailable. Refresh your product choices.');
+            return openProduct(v.id);
+        }
+        if (shop==='product') return openProduct(id);
+        if (shop==='size' && offerById(id)?.package!==offerById(picked)?.package) return openProduct(id);
+        if (shop==='photo') { activeImage=id; drawProduct(); }
+        if (shop==='zoom') dialog(id+' · Retailer photo',img(offerById(picked).photos[id],id));
+        if (shop==='result') return follow({category:'scan',id:scanFor(offerById(picked))?.key});
+        if (shop==='full') {
+            close(false);
+            if (state.active==='current') {
+                if (find('#shoppingListsPage')) {
+                    hideProduct();
+                    await window.openAppPage('shoppingListsPage',{targetId:'shoppingViewsSection'});
+                } else location.assign(home+'#shoppingListsPage');
+            } else if (find('#mealPlanShoppingListsDialog')) window.MealPlanShopping.openList(state.active,cartButton);
+            else {
+                sessionStorage.setItem('shop-list:'+viewer,state.active);
+                location.assign(home+'#shoppingListsPage');
+            }
+        }
+        if (['minus','plus','add','remove'].includes(shop)) {
+            const change=shop==='plus'?1:shop==='add'?amount:-1;
+            if (!id && shop!=='add') {
+                amount=Math.min(9999,Math.max(1,amount+change));
+                return drawProduct();
+            }
+            const offer=id||picked;
+            const quantity=shop==='remove'?0:(state.rows.find(row=>row.id===offer)?.quantity||0)+change;
+            if (await write({action:'quantity',offer,quantity}) && shop==='add') {
+                amount=1;
+                drawProduct();
+                product.scrollTop=0;
+                if (drawer!==cart) toggle(cart,cartButton);
+                message('Added to '+state.lists.find(row=>row.id===state.active).name);
+            }
+        }
+    }
+    document.addEventListener('click',e=>{
+        const el=e.target.closest('[data-shop]');
+        if (modal.contains(e.target) && e.target.closest('a')) modal.close();
+        if (e.target.closest('[data-scan-recipe]')) sessionStorage.setItem('shop-scan:'+viewer,e.target.closest('a').href);
+        if (drawer && !drawer.contains(e.target) && !modal.contains(e.target) && !e.target.closest('#notificationBell,.shop-cart')
+            && !shell.hasAttribute('data-dock')) close(false);
+        if (!product.hidden && e.target.closest('[data-app-nav-link],.app-sidebar a,.app-mobile-bottom-nav a,.app-global-search-dropdown a')) {
+            alternatives=null;
+            hideProduct();
+        }
+        if (!el) return;
+        if (el.closest('[data-app-mobile-nav-drawer]')) window.setAppMobileNavigationOpen(false);
+        act(el).catch(error=>message(error.message));
+    });
+    function addEntryPoints() {
+        for (const page of ['storesPage','priceComparisonPage','shoppingListsPage']) {
+            const root=find('#'+page);
+            if (root && !root.querySelector('[data-shop=browse]')) root.insertAdjacentHTML('afterbegin',btn('browse','Browse saved products'));
+        }
+    }
+    addEntryPoints();
+    if (channel) channel.onmessage=()=>refresh();
+    window.addEventListener('focus',()=>{if (!busy) refresh();});
+    document.addEventListener('visibilitychange',()=>{ if (!document.hidden) refresh(); });
+    const watch=find('#shoppingListsPage');
+    if (watch) {
+        let later;
+        new MutationObserver(()=>{
+            clearTimeout(later);
+            later=setTimeout(()=>{ if (!watch.hidden) refresh(); },300);
+        }).observe(watch,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
+    }
+    refresh().then(()=>{
+        reflect();
+        for (const [key,target] of [['list','#shoppingListsPage'],['date','#mealPlannerPage']]) {
+            const name='shop-'+key+':'+viewer;
+            const value=sessionStorage.getItem(name);
+            if (value && location.hash===target && find(target)) {
+                sessionStorage.removeItem(name);
+                if (key==='list') window.MealPlanShopping.openList(value,cartButton);
+                else window.refreshMealPlannerWorkspace({date:value});
+            }
+        }
+    });
+    if (sessionStorage.getItem('shop-scan:'+viewer)===location.href) {
+        sessionStorage.removeItem('shop-scan:'+viewer);
+        const observer=new MutationObserver(()=>{
+            const scan=find('.reading-bulk:not([hidden]):enabled');
+            if (scan) {observer.disconnect();scan.click();}
+        });
+        observer.observe(find('#appContent'),{subtree:true,attributes:true,childList:true});
+        setTimeout(()=>observer.disconnect(),30000);
+    }
+})();

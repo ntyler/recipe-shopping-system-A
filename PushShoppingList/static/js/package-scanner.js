@@ -80,7 +80,7 @@ function strongest(c) {
     if (c.processing && c.processing!=='completed') statuses.push('insufficient_information');
     return severity.find(s=>statuses.includes(s)) || 'insufficient_information';
 }
-function summarize(product) {
+export function summarize(product) {
     const counts = new Map();
     for (const finding of product.findings) {
         const status = strongest(finding);
@@ -151,7 +151,7 @@ function results(checks,photos) {
     return list;
 }
 
-export function openScanner({box, matrix, row, button:origin, session, preview, refresh, viewResults=false}) {
+export function openScanner({box, matrix, row, button:origin, session, preview, refresh, viewResults=false, reviewId}) {
     const modal = el('dialog','','pkg-dialog');
     modal.setAttribute('aria-label','Check product labels');
     const header = el('header');
@@ -648,7 +648,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
                 badge.dataset.outcome=outcome;
                 card.firstChild.append(badge,el('small',[product.ingredient,
                     product.quality!=='complete' && 'Incomplete label',summary].filter(Boolean).join(' · ')));
-                card.open=outcome==='conflict';
+                card.open=outcome==='conflict' || !!reviewId && product.record?.id===reviewId;
             }
             card.append(el('strong',[(product.alternative?'Alternative · ':'')+product.ingredient,
                 modes[product.mode], product.quality==='complete'?'Panel read':'Incomplete label'].join(' · ')));
@@ -750,6 +750,8 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
             reviewChecks();
         } else {
             const current=currentProducts();
+            // Keep earlier unresolved checks visible even when following a specific result.
+            if (reviewId) current.sort((a,b)=>Number(b.record.id===reviewId)-Number(a.record.id===reviewId));
             if (current.length) showReports(current);
             else body.append(el('p',!chunkSize ? 'Loading scan results…' : 'No current scans for this selection.'));
             footer.append(button('Scan another product',()=>{stage=0;draw();}),

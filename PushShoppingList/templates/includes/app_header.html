@@ -14,6 +14,9 @@
 {% set help_href = "#feedbackSupportSection" if in_shell else home_href ~ "#feedbackSupportSection" %}
 {% set account_href = "#userAccountSection" if in_shell else home_href ~ "#userAccountSection" %}
 <header class="app-topbar" aria-label="App toolbar" data-app-header>
+    <button type="button" class="shop-menu" data-app-sidebar-collapse aria-label="Collapse sidebar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 5h20M2 12h20M2 19h20"/></svg>
+    </button>
     <a class="app-topbar-brand" href="{{ home_href }}">
         {{ shell.brand_mark() }}
         <span>AI Pantry</span>
@@ -122,7 +125,7 @@
         <template id="ppEditIcon">{{ profile_icons.icon("edit") }}</template>
         <template id="ppRulesIcon">{{ profile_icons.icon("heart-pulse") }}</template>
         <link rel="stylesheet" href="{{ url_for('static', filename='css/personal-profiles.css', v=4) }}">
-        <script defer src="{{ url_for('static', filename='js/personal-profiles.js', v=6) }}"></script>
+        <script defer src="{{ url_for('static', filename='js/personal-profiles.js', v=7) }}"></script>
         <button type="button" class="pp-trigger" data-person="switch" data-profile-viewer="{{ search_viewer_user_id }}" aria-haspopup="dialog" aria-label="Shopping for">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M2 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2M17 8l3 3 3-3"/></svg>
             <span>Shopping for <b data-person-name>…</b></span>
@@ -140,6 +143,9 @@
             <span class="app-import-label">Import</span>
         </a>
         {% if search_viewer_user_id and not is_guest_demo|default(false) %}
+        <button type="button" class="shop-location" data-shop="location" aria-haspopup="dialog" aria-label="Shopping location" title="Shopping location">
+            {{ shell.svg_icon("map-pin") }}<span>Location</span>{{ shell.svg_icon("chevron-down") }}
+        </button>
         <button type="button" class="app-toolbar-button app-toolbar-icon-button" id="notificationBell"
                 aria-expanded="false" aria-controls="notificationPopover" aria-label="Notifications"
                 title="Notifications" data-viewer="{{ search_viewer_user_id }}"
@@ -147,13 +153,22 @@
             {{ shell.svg_icon("bell") }}
             <span class="notice-badge" aria-hidden="true" hidden></span>
         </button>
+        <button type="button" class="shop-cart" data-shop="cart" aria-expanded="false" aria-controls="shopCart" aria-label="Shopping list">
+            {{ shell.svg_icon("shopping-cart") }}<span>…</span>
+        </button>
         <section id="notificationPopover" class="notice-box notice-popover" aria-label="Recent notifications" hidden>
             <div class="notice-heading">
                 <strong>Notifications <span data-notice-unread></span></strong>
-                <button type="button" data-notice-all hidden>Mark all as read</button>
+                <button type="button" data-shop="close" aria-label="Close notifications">{{ shell.svg_icon("x") }}</button>
+            </div>
+            <div class="shop-filters">
+                <button type="button" data-filter="all" aria-pressed="true">All</button>
+                <button type="button" data-filter="unread" aria-pressed="false">Unread</button>
+                <button type="button" data-notice-all hidden>Mark all read</button>
             </div>
             <div data-notice-error role="alert" hidden></div>
             <div data-notice-list>Loading notifications…</div>
+            <a class="notice-footer" href="{{ home_href }}#settingsNotificationsPanel">{{ shell.svg_icon("settings") }} Notification settings</a>
             <a class="notice-footer" href="{{ notifications_href }}"
                {% if in_shell %}data-app-nav-link data-app-nav-action="app-page"
                data-app-page-target="notificationsPage" data-app-nav-target="notificationsPage"{% endif %}>

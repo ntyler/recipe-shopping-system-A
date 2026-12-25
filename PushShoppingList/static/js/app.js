@@ -1374,7 +1374,13 @@ function initAppShellNavigation() {
         const storedCollapsed = localStorage.getItem(APP_SIDEBAR_COLLAPSED_KEY) === "1";
         setAppSidebarCollapsed(storedCollapsed, { persist: false });
         sidebarCollapseButton.addEventListener("click", () => {
-            setAppSidebarCollapsed(!document.body.classList.contains("app-sidebar-collapsed"));
+            if (matchMedia("(max-width:1099px)").matches) {
+                window.shoppingWorkspace?.close(false);
+                return setAppMobileNavigationOpen(true, {trigger: sidebarCollapseButton});
+            }
+            const compact = sidebarCollapseButton.closest("[data-app-layout]").hasAttribute("data-rail");
+            if (window.innerWidth < 1640) window.shoppingWorkspace?.close(false);
+            setAppSidebarCollapsed(!compact);
         });
     }
 
@@ -1852,9 +1858,11 @@ function setAppSidebarCollapsed(collapsed, options = {}) {
     if (options.persist !== false) {
         localStorage.setItem(APP_SIDEBAR_COLLAPSED_KEY, isCollapsed ? "1" : "0");
     }
+    document.dispatchEvent(new Event("app:sidebar"));
     return false;
 }
 
+let appNavigationOpener;
 function setAppMobileNavigationOpen(open, options = {}) {
     const shouldOpen = Boolean(open);
     const drawer = document.querySelector("[data-app-mobile-nav-drawer]");
@@ -1865,6 +1873,9 @@ function setAppMobileNavigationOpen(open, options = {}) {
         return false;
     }
 
+    if (shouldOpen) appNavigationOpener = options.trigger || toggle;
+    const menu = document.querySelector("[data-app-sidebar-collapse]");
+    if (menu && menu.hasAttribute("aria-controls")) menu.setAttribute("aria-expanded", String(shouldOpen));
     drawer.hidden = !shouldOpen;
     backdrop.hidden = !shouldOpen;
     drawer.setAttribute("aria-hidden", shouldOpen ? "false" : "true");
@@ -1876,8 +1887,8 @@ function setAppMobileNavigationOpen(open, options = {}) {
         if (firstLink && typeof firstLink.focus === "function") {
             firstLink.focus();
         }
-    } else if (options.restoreFocus === true && typeof toggle.focus === "function") {
-        toggle.focus();
+    } else if (options.restoreFocus === true) {
+        (appNavigationOpener || toggle).focus();
     }
 
     return false;
@@ -11730,6 +11741,7 @@ function renderProductCandidateOption(candidate, selectedId, itemKey, storeKey, 
                 <div class="bulk-alt-meta">${escapeHtml(meta)}</div>
                 <div class="bulk-alt-meta">${escapeHtml(notes)}</div>
                 ${productFoodChecksHtml(candidate.food_rule_status)}
+                ${rejected ? "" : `<button type="button" data-shop="detail" data-candidate="${escapeAttribute(candidate.id || "")}" data-item-key="${escapeAttribute(itemKey || "")}" data-store-key="${escapeAttribute(storeKey || candidate.store_key || "")}">View product</button>`}
                 ${promptButtonHtml}
             </div>
             <button type="button"
