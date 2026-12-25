@@ -554,7 +554,8 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         const restore = captureReadingPosition(page);
         recipePreviewStatus(message, error);
         restore();
-        if (error && status.getBoundingClientRect().bottom <= page.querySelector('.recipe-preview-heading').getBoundingClientRect().bottom) {
+        const top = page.closest('#appContent').getBoundingClientRect().top;
+        if (error && status.getBoundingClientRect().bottom <= top + (page.querySelector('.reading-nav')?.offsetHeight || 0)) {
             showRecipeQuantityUpdatedMessage('', '', '', message);
         }
     }
@@ -973,9 +974,9 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         const level = byId('recipeEditLevel');
         difficulty.innerHTML = recipeEditSvgIcon('chart') + `<span><span>Difficulty</span><strong>${esc(level.selectedOptions[0]?.text || 'Not set')}</strong></span>`;
         metrics.append(difficulty);
-        [...metrics.children].forEach((node,index) => {
-            const [key,label,id] = index === 4 ? ['difficulty','Difficulty','recipeEditLevel'] :
-                index === 3 ? ['servings','Base servings','recipeEditServingsCount'] : ['time','Recipe times','recipeEditTotalTime'];
+        [...metrics.children].forEach(node => {
+            const [key,label,id] = node.dataset.previewMetric === 'level' ? ['difficulty','Difficulty','recipeEditLevel'] :
+                node.dataset.previewMetric === 'servings' ? ['servings','Base servings','recipeEditServingsCount'] : ['time','Recipe times','recipeEditTotalTime'];
             const pencil = action('Edit ' + node.querySelector('span > span').textContent, () => {},'edit');
             node.append(pencil);
             node.classList.add('quick-target');

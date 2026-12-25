@@ -13,7 +13,7 @@
        {% if in_shell %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="recipesPage" data-app-nav-target="recipesPage" data-app-nav-lazy-section="current-recipes"{% endif %}>
         {{ shell.app_icon("recipes") }}<span>Recipes</span>
     </a>
-    <a class="app-mobile-nav-link{% if active_item == 'cookbooks' %} is-active{% endif %}"
+    <a class="app-mobile-nav-link reading-in-drawer{% if active_item == 'cookbooks' %} is-active{% endif %}"
        href="{{ '#cookbooksCard' if in_shell else home_href ~ '#cookbooksCard' }}"
        {% if in_shell %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="cookbooksPage" data-app-nav-target="cookbooksCard" data-app-nav-lazy-section="cookbooks"{% endif %}>
         {{ shell.app_icon("cookbooks") }}<span>Cookbooks</span>
@@ -23,10 +23,14 @@
        {% if in_shell %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="shoppingListsPage" data-app-nav-target="shoppingViewsSection" data-app-nav-lazy-section="recipe-view"{% endif %}>
         {{ shell.app_icon("shopping") }}<span>Lists</span>
     </a>
-    <a class="app-mobile-nav-link{% if active_item == 'pantry' %} is-active{% endif %}"
+    <a class="app-mobile-nav-link reading-in-drawer{% if active_item == 'pantry' %} is-active{% endif %}"
        href="{{ '#aiPantrySection' if in_shell else home_href ~ '#aiPantrySection' }}"
        {% if in_shell %}data-app-nav-link data-app-nav-action="ai-pantry" data-app-page-target="pantryPage" data-app-nav-target="aiPantrySection" data-app-nav-lazy-section="pantry"{% endif %}>
         {{ shell.app_icon("pantry") }}<span>Pantry</span>
+    </a>
+    <a class="app-mobile-nav-link reading-planner" href="{{ '#mealPlannerPage' if in_shell else home_href ~ '#mealPlannerPage' }}"
+       {% if in_shell %}data-app-nav-link data-app-nav-action="app-page" data-app-page-target="mealPlannerPage" data-app-nav-target="mealPlannerPage"{% endif %}>
+        {{ shell.app_icon("meal") }}<span>Planner</span>
     </a>
     <button class="app-mobile-nav-link"
             type="button"

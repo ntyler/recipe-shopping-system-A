@@ -258,6 +258,8 @@ def inject_private_recipe_url_builders():
         "pdf_publication_js_version": static_asset_version("js/pdf-publication.js"),
         "food_questions_js_version": static_asset_version("js/food-questions.js"),
         "food_questions_css_version": static_asset_version("css/food-questions.css"),
+        "recipe_reading_css_version": static_asset_version("css/recipe-reading.css"),
+        "recipe_reading_js_version": static_asset_version("js/recipe-reading.js"),
         "recipe_preview_css_version": static_asset_version("css/recipe-preview.css"),
         "recipe_preview_js_version": static_asset_version("js/recipe-preview.js"),
         "recipe_preview_renderer_js_version": static_asset_version("js/recipe-preview-renderer.js"),
@@ -5000,6 +5002,14 @@ def api_recipe_preview_route():
                 result["food_review"] = {"error": "Couldn’t check food rules. Check your profile and try again."}
         user = current_public_user()
         if user:
+            if payload.get("include_related") is True:
+                from PushShoppingList.services.recipe_preview_service import related_previews
+                try:
+                    result["related"] = related_previews(
+                        payload.get("original_url") or payload.get("url"), result["recipe"], user["user_id"])
+                except (OSError, ValueError, TypeError, KeyError):
+                    # An unreadable catalog must not prevent opening the recipe.
+                    result["related"] = None
             from PushShoppingList.services.user_management_service import csrf_token
             from PushShoppingList.services.pdf_publication_service import preview_status
             from PushShoppingList.services import recipe_pdf_settings

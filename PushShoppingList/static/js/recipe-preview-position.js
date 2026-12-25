@@ -1,5 +1,5 @@
 /* The preview scrolls inside the app shell. Measure relative to the sticky
- * actions, whose height can change when the buttons wrap on smaller screens. */
+ * section links once they reach the top of the scrolling panel. */
 const regions = [
     ['.recipe-preview-summary', 'h1, .recipe-preview-rating, .recipe-preview-tags, .recipe-preview-assignment, .recipe-preview-source, .recipe-preview-description'],
     ['.recipe-preview-metrics', ':scope > div'],
@@ -61,7 +61,10 @@ export function captureReadingPosition(page) {
     const scroll = panel.scrollTop;
     if (scroll <= 0) return () => { panel.scrollTop = 0; };
     const heading = page.querySelector('.recipe-preview-heading');
-    const edge = heading.getBoundingClientRect().bottom;
+    const nav = page.querySelector('.reading-nav');
+    const top = panel.getBoundingClientRect().top;
+    const edge = nav ? top + (nav.getBoundingClientRect().top <= top + 16 ? nav.offsetHeight + 12 : 0)
+        : heading.getBoundingClientRect().bottom;
     const bottom = Math.min(panel.getBoundingClientRect().bottom, window.innerHeight);
     const before = landmarks(page);
     // In adjacent columns, prefer the row starting about half a line below
@@ -99,15 +102,14 @@ export function captureReadingPosition(page) {
             panel.scrollTop = scroll;
             return;
         }
-        const offset = anchor.top - edge;
-        const delta = target.top - heading.getBoundingClientRect().bottom - offset;
+        const delta = target.top - anchor.top;
         if (Math.abs(delta) > 0.5) panel.scrollTop += delta;
         lastRestored.set(page, {node:target.node, scroll:panel.scrollTop});
     };
 }
 
 // Run after normal reading-position restoration so the two adjustments never
-// fight. An oversized group should start below the sticky Quick Edit toolbar.
+// fight. An oversized group should start below the sticky section links.
 export function revealRecipeChoice(page, requirementId) {
     const details = page.querySelector(`details[data-preview-choice="${CSS.escape(requirementId)}"]`);
     const panel = page.closest('#appContent');
@@ -118,7 +120,7 @@ export function revealRecipeChoice(page, requirementId) {
     if (document.activeElement === document.body) details.querySelector('summary').focus({preventScroll:true});
 
     const bounds = group.getBoundingClientRect();
-    const top = page.querySelector('.recipe-preview-heading').getBoundingClientRect().bottom + 6;
+    const top = panel.getBoundingClientRect().top + (page.querySelector('.reading-nav')?.offsetHeight || 0) + 18;
     let bottom = Math.min(panel.getBoundingClientRect().bottom, window.innerHeight) - 6;
     const notice = document.querySelector('#recipeQuantityUpdateOverlay.visible')?.getBoundingClientRect();
     if (notice && notice.left < bounds.right && notice.right > bounds.left && notice.top > top) {

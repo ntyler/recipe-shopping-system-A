@@ -18,14 +18,14 @@ READING = r"""
             await panel.evaluate((el,selector) => {
                 const page = el.querySelector('#recipePreviewPage');
                 el.scrollTop += page.querySelector(selector).getBoundingClientRect().top
-                    - page.querySelector('.recipe-preview-heading').getBoundingClientRect().bottom - 9;
+                    - el.getBoundingClientRect().top - page.querySelector('.reading-nav').offsetHeight - 21;
             }, selector);
             await frames();
         };
         const track = async (selector, act) => {
             const probe = await panel.evaluateHandle((el, selector) => {
                 const page = el.querySelector('#recipePreviewPage');
-                const bar = page.querySelector('.recipe-preview-heading');
+                const bar = page.querySelector('.reading-nav');
                 const y = () => page.querySelector(selector).getBoundingClientRect().top - bar.getBoundingClientRect().bottom;
                 const initial = y();
                 let drift = 0, minScroll = el.scrollTop, frame;
@@ -47,9 +47,9 @@ READING = r"""
             assert(result.minScroll > 0 && result.drift <= 5, selector + JSON.stringify(result));
         };
         const toolbar = async name => {
-            // A locator click can itself scroll to the top to reach a sticky button.
-            const b = await header.getByRole('button', {name, exact:true}).boundingBox();
-            await page.mouse.click(b.x+b.width/2, b.y+b.height/2);
+            // The toolbar now scrolls away. Exercise its handler without Playwright
+            // scrolling it back into view before we measure the transition.
+            await header.getByRole('button', {name, exact:true}).evaluate(button => button.click());
         };
         const transition = async name => {
             const response = page.waitForResponse(r => r.url() === base+'/api/recipe_preview');
@@ -96,7 +96,7 @@ def test_preview_reading_position_enter_cancel_and_save(monkeypatch, tmp_path):
         await read(ingredient);
         await track(ingredient, () => transition('Save Changes'));
         // The preview was at 2× before editing the original quantity.
-        assert.match(await preview.locator(ingredient).innerText(), /10 cup\s*sugar/);
+        assert.match(await preview.locator(ingredient).innerText(), /10 cups?\s+sugar/);
         assert.equal(saves, 1);
         assert(await header.getByRole('button',{name:'Quick Edit'}).evaluate(el => el === document.activeElement));
         await panel.evaluate(el => { el.scrollTop = 0; });

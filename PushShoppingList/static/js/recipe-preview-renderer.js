@@ -34,6 +34,10 @@ function recipePreviewIcon(name) {
         image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1"/><path d="m3 17 5-5 4 4 4-7 5 8"/>',
         heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/>',
         calories: '<path d="M12 2c1 6 6 7 6 13a6 6 0 0 1-12 0c0-3 2-5 3-7 0 4 2 5 3 5 2-3 2-6 0-11Z"/>',
+        list: '<path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1"/>',
+        calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4"/>',
+        chart: '<path d="M5 20V10M12 20V3M19 20V7" stroke-width="3"/>',
+        note: '<path d="M5 2h10l5 5v15H5zM14 2v6h6M9 12h7M9 16h7"/>',
         carbs: '<path d="M20 3C8 2 2 8 6 15s15 3 14-12ZM4 21 15 9"/>',
         protein: '<path d="M6 8h12v8H6M3 5h3v14H3zM18 5h3v14h-3zM1 9v6M23 9v6"/>',
         fat: '<path d="M12 2 6 12a7 7 0 1 0 12 0ZM8 15c0 3 2 4 4 4"/>',
@@ -356,6 +360,7 @@ function recipePreviewCardHtml(r, context = {}) {
     const source = recipePreviewWebUrl(r.source_url || '') ? r.source_url : '';
     const sourceLabel = source ? new URL(source).hostname.replace(/^www\./, '') : '';
     const metrics = [['prep_time','Prep Time','clock'],['cook_time','Cook Time','cook'],['total_time','Total Time','clock'],['servings','Servings','servings']];
+    if (r.inactive_time) metrics.splice(2,0,['inactive_time','Inactive Time','clock']);
     const printMetadata = [['course','Course'],['cuisine','Cuisine'],['dietary_preferences','Dietary Preferences'],
         ['main_ingredient','Main Ingredient'],['cooking_method','Cooking Method'],['occasion','Occasion'],
         ['custom_tags','Custom Tags'],['prep_time_group','Prep Time Group'],['author','Author']]

@@ -138,16 +138,71 @@ export function createFoodReview(state, signal) {
         if (event.pointerType === 'mouse' && !shield.matches(':focus-visible')) hint.hidden = false;
     };
 
+    // Summarize the same selected rows as assessment_matrix.finish. Keep every
+    // rule, alternative, nested row and resolution action in the full workspace.
+    const summary = node('section', '', 'reading-checks');
+    summary.setAttribute('aria-label','Ingredient checks');
+    const caption = node('strong');
+    caption.setAttribute('role','status');
+    const groups = node('div');
+    const details = button('View details', () => show(null,details));
+    details.setAttribute('aria-haspopup','dialog');
+    summary.append(caption,groups,details);
+
+    function summarize(matrix) {
+        // A refresh can take several frames. Reserve the previous summary's
+        // space until the winning projection restores the reading position.
+        if (!matrix && summary.isConnected && (projecting || pending || dirty)) {
+            summary.style.minHeight = summary.getBoundingClientRect().height + 'px';
+        } else summary.style.removeProperty('min-height');
+        groups.replaceChildren();
+        summary.dataset.status = shield.dataset.status;
+        if (!matrix) {
+            caption.textContent = hint.textContent;
+            details.disabled = !!(projecting || pending || dirty);
+            return;
+        }
+        details.disabled = false;
+        const badge = shield.querySelector('.food-review-count');
+        if (badge) badge.title = 'Ingredients with confirmed or possible conflicts';
+        const selected = matrix.rows.filter(row=>!row.nested && !row.alternative);
+        const types = new Map();
+        let affected = 0;
+        for (const row of selected) {
+            const issues = new Set();
+            if (row.composition_state === 'failed') issues.add('Composition incomplete');
+            for (const check of row.checks) {
+                if (check.status === 'confirmed_conflict') issues.add('Confirmed conflict');
+                else if (check.status === 'possible_conflict') issues.add('Possible conflict');
+                else if (check.status === 'preference_not_met') issues.add('Preference not met');
+                else if (check.status === 'insufficient_information') issues.add('Insufficient information');
+                else if (check.status === 'preference_unverified') issues.add('Unverified preference');
+                else if (check.processing !== 'completed') issues.add('Incomplete checks');
+            }
+            if (issues.size) affected++;
+            for (const type of issues) types.set(type,(types.get(type)||0)+1);
+        }
+        if (matrix.configuration_conflicts.length) types.set('Conflicting rules',matrix.configuration_conflicts.length);
+        caption.textContent = 'Ingredient checks · ' + (affected ? affected + ' to review' :
+            !matrix.summary.total ? 'Not assessed' : types.size ? 'Review rules' :
+            shield.dataset.status === 'clear' ? 'No evident conflicts' : 'See assessment');
+        if (types.size && summary.dataset.status !== 'conflict') summary.dataset.status = 'review';
+        for (const [name,total] of types) groups.append(node('span',name+' ('+total+')'));
+        summary.title = [matrix.scope,'Each ingredient is counted once in the total and may appear in several categories.'].filter(Boolean).join(' · ');
+    }
+
     function syncShield() {
         const busy = projecting || pending || dirty;
         if (!busy && !stale && actions?.report.matrix?.summary) {
             assessShield(shield,hint,actions.report.matrix);
+            summarize(actions.report.matrix);
             return;
         }
         shield.dataset.status = busy ? 'checking' : stale ? 'error' : 'unchecked';
         shield.innerHTML = recipeEditSvgIcon(stale && !busy ? 'shield-alert' : 'shield');
         hint.textContent = busy ? 'Checking ingredients…' : stale ? 'Food rule check failed. Retry' : 'Food Rule Assessment';
         shield.setAttribute('aria-label',hint.textContent);
+        summarize(null);
     }
 
     function beforeProjection() {
@@ -339,7 +394,11 @@ export function createFoodReview(state, signal) {
         clearRows();
         const ul = section?.querySelector(':scope > ul');
         if (!ul) return;
-        section.querySelector('.recipe-preview-section-heading h2').after(shield,hint);
+        summary.prepend(shield,hint);
+        const nav = page.querySelector('.reading-nav');
+        const adjustments = page.querySelector('.reading-adjustments');
+        if (adjustments?.parentElement === nav?.parentElement && adjustments) adjustments.after(summary);
+        else nav?.before(summary);
         syncShield();
         if (dirty) {
             clearTimeout(debounce);
@@ -367,13 +426,23 @@ export function createFoodReview(state, signal) {
             const concern = assessed.checks.some(attention);
             if (assessed.checks.length) {
                 const action = rowAction(assessed,show);
-                const text = line.querySelector('.recipe-task-text > span:nth-child(2), .recipe-preview-option-text > span:nth-child(2)');
-                const note = text?.querySelector('.recipe-ingredient-note');
-                if (note && !action.classList.contains('actionable')) note.before(action);
-                else (text || line).append(action);
+                if (state.quick) {
+                    // Keep explanations aligned with the text, clear of the editing tools.
+                    const text = line.querySelector('.recipe-task-text > span:nth-child(2), .recipe-preview-option-text > span:nth-child(2)');
+                    const note = text?.querySelector('.recipe-ingredient-note');
+                    if (note && !action.classList.contains('actionable')) note.before(action);
+                    else (text || line).append(action);
+                } else {
+                    // Keep confirmed conflicts explicit. Compact markers retain the
+                    // full accessible label and link to the same assessment.
+                    if (!assessed.checks.some(c=>c.status==='confirmed_conflict') &&
+                        action.lastChild?.nodeType === Node.TEXT_NODE) action.lastChild.remove();
+                    line.append(action);
+                }
                 entry.icon = action;
                 if (assessed.checks.some(c=>c.status==='confirmed_conflict')) line.dataset.foodStatus='conflict';
-                else if (concern) line.dataset.foodStatus='review';
+                else if (concern || assessed.composition_state === 'failed' ||
+                    assessed.checks.some(c=>c.status==='preference_not_met')) line.dataset.foodStatus='review';
             }
             if (row.has_answers || concern || assessed.checks.some(c=>c.status==='insufficient_information')) {
                 const question = ask(entry);

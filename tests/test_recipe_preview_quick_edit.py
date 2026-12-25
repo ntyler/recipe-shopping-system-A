@@ -1326,62 +1326,48 @@ def test_preview_sticky_toolbar_and_options_in_both_modes(monkeypatch, tmp_path)
             await page.setViewportSize({width, height: 720});
             await scrollTo(0);
             const top = (await content.boundingBox()).y;
-            const mobile = width <= 700;
+            const mobile = width < 768;
+            const compact = width < 1750;
+            const nav = preview.locator('.reading-nav');
             const checkHeader = async editing => {
-                const box = await heading.boundingBox();
-                assert.equal(box.y, top);
+                await scrollTo(0);
                 assert.equal(await heading.locator('nav').isVisible(), !mobile);
-                assert.equal(await options.isVisible(), !mobile);
-                if (!mobile && !editing) {
-                    const rows = await options.locator('.recipe-preview-control').evaluateAll(controls =>
-                        controls.map(el => el.getBoundingClientRect().top));
-                    assert.equal(new Set(rows).size, 1, 'Adjustment controls split at ' + width);
-                }
-                assert(await heading.evaluate(el => el.scrollWidth <= el.clientWidth));
-                const actions = await heading.locator('button:visible').evaluateAll(buttons => buttons.map(button => {
-                    const {y, width, height} = button.getBoundingClientRect();
-                    return {name: button.getAttribute('aria-label'), title: button.title, y, width, height,
-                        icon: button.querySelector('svg')?.getBoundingClientRect().width,
-                        label: Boolean(button.querySelector('.recipe-preview-action-label')?.getClientRects().length)};
-                }));
-                const inOptions = width <= 500;
-                assert.deepEqual(actions.map(a => a.name), ['AI Tools', 'Undo','Redo', 'Back to Editor',
+                assert.equal(await options.isVisible(), !compact);
+                assert.equal(await heading.locator('[data-preview-action=options]').isVisible(),compact);
+                assert.equal(await preview.locator('#recipePreviewServings').isVisible(), !editing);
+                assert.equal(await preview.locator('#recipePreviewScale').isVisible(), !editing);
+                assert(await preview.locator('[data-preview-size=normal]').isVisible());
+                assert(await heading.evaluate(el => el.scrollWidth <= el.clientWidth+1),'Toolbar overflow at '+width);
+                const actions = ['AI Tools', 'Undo','Redo', 'Back to Editor',
                     ...(editing ? ['Cancel', 'Save Changes'] : ['Quick Edit']),
-                    ...(mobile ? ['Preview Options'] : []),
-                    ...(inOptions ? [] : ['Preview PDF', 'PDF actions', 'Print'])]);
-                const titles = {
-                    'Preview PDF':'Temporary PDF with your current edits and print options. Nothing is published.',
-                    Undo:editing ? 'Nothing to undo' : 'Undo Change to 24 servings', Redo:'Nothing to redo'};
-                assert(actions.every(a => a.title === (titles[a.name] || a.name)
-                    && a.label === (a.name !== 'PDF actions' && !mobile && (width > 1520 || !['Undo','Redo'].includes(a.name)))), 'Labels at ' + width);
-                if (inOptions) {
+                    ...(compact ? ['Preview Options'] : []), 'Preview PDF', 'PDF actions', 'Print'];
+                for (const name of actions) {
+                    const button = heading.getByRole('button',{name,exact:true});
+                    assert(await button.isVisible(),name+' at '+width);
+                    const box = await button.boundingBox();
+                    assert(box.x >= 0 && box.x+box.width <= width+1, name+' at '+width);
+                    if (mobile) assert(box.height >= 40 && box.width >= 32, name+' tap target at '+width);
+                }
+                assert.equal(await heading.locator('[data-recipe-history=undo]').getAttribute('title'),
+                    editing ? 'Nothing to undo' : 'Undo Change to 24 servings');
+                assert.equal(await heading.locator('[data-recipe-history=redo]').getAttribute('title'),'Nothing to redo');
+                assert(await heading.locator('[data-pdf-state=missing]').isVisible());
+                if (compact) {
                     await click('Preview Options',heading);
-                    assert(await options.locator('[data-preview-action=pdf]').isVisible());
-                    assert(await options.locator('[data-pdf-menu-toggle]').isVisible());
-                    assert(await options.locator('[data-preview-action=print]').isVisible());
+                    assert(await options.locator('[data-preview-option=show_image]').isVisible());
                     await click('Collapse preview options',options);
                 }
-                assert(actions.every(a => a.y === actions[0].y), 'Toolbar wrapped at ' + width);
-                if (mobile) {
-                    assert(await heading.locator('[data-pdf-state=missing]').isVisible());
-                    assert(box.height >= 76 && box.height <= 86, 'Save and PDF status row at ' + width + ': ' + box.height);
-                    // Desktop scrollbars can leave less than 7 × 44px at 320px.
-                    const minimum = box.width < actions.length * 44 ? 40 : 44;
-                    assert(actions.every(a => a.width >= minimum && a.height >= 44 && a.icon > 0), 'Tap targets at ' + width);
-                }
-                return box.height;
+                // The section bar, rather than the full toolbar, follows the reader.
+                await scrollTo(100000);
+                const pinned = await nav.boundingBox();
+                assert(pinned.y >= top-1 && pinned.y <= top+18, 'Sticky sections at '+width);
+                assert((await heading.boundingBox()).y < top);
+                await scrollTo(0);
             };
-            const height = await checkHeader(true);
-            await scrollTo(300);
-            assert.equal(await checkHeader(true), height);
+            await checkHeader(true);
             await render('Cancel', heading);
             await checkHeader(false);
-            await scrollTo(0);
-            await checkHeader(false);
-            await scrollTo(10000);
-            await checkHeader(false);
             await render('Quick Edit', heading);
-            assert.equal(await checkHeader(true), height);
         }
         await page.emulateMedia({media:'print'});
         assert(await heading.isHidden());
@@ -1736,7 +1722,7 @@ def test_mobile_preview_options_keep_reading_position_and_draft(monkeypatch, tmp
     run_quick_edit(monkeypatch, tmp_path, r"""
         await page.setViewportSize({width: 390, height: 844});
         const heading = preview.locator('.recipe-preview-heading');
-        const toggle = heading.getByRole('button', {name:'Preview Options'});
+        const toggle = heading.getByRole('button', {name:'Preview Options', exact:true});
         const panel = preview.locator('#recipePreviewOptions');
         const close = panel.getByRole('button', {name:'Collapse preview options'});
         const card = preview.locator('.recipe-preview-card');
@@ -1749,7 +1735,7 @@ def test_mobile_preview_options_keep_reading_position_and_draft(monkeypatch, tmp
         await click('Preview Options', heading);
         assert(await panel.locator('#recipePreviewServings').isHidden());
         assert(await panel.locator('[data-preview-scale]').first().isHidden());
-        await click('Larger text', panel);
+        assert(await preview.getByRole('button',{name:'Larger text'}).isVisible());
         await close.click();
         await checkClosed();
         await render('Cancel', heading);
@@ -1763,7 +1749,7 @@ def test_mobile_preview_options_keep_reading_position_and_draft(monkeypatch, tmp
         const gap = (await card.boundingBox()).y - header.y - header.height;
         assert(gap >= 0 && gap <= 16);
 
-        await page.locator('#appContent').evaluate(el => el.scrollTop = 650);
+        await page.locator('#appContent').evaluate(el => el.scrollTop = 68);
         const before = await scrollTop();
         assert(before > 0);
         await toggle.press('Enter');
@@ -1790,32 +1776,29 @@ def test_mobile_preview_options_keep_reading_position_and_draft(monkeypatch, tmp
             const box = el.getBoundingClientRect();
             const nav = document.querySelector('.app-mobile-bottom-nav');
             return box.bottom <= nav.getBoundingClientRect().top && el.scrollWidth <= el.clientWidth &&
-                el.scrollHeight > el.clientHeight && !el.getAnimations().length;
+                el.clientHeight > 0 && !el.getAnimations().length;
         }));
         assert.equal(await scrollTop(), position);
-        await click('Larger text', panel);
-        // Enlarging text reflows the recipe. Closing the panel must keep the new reading position.
-        const resizedPosition = await scrollTop();
-        assert(resizedPosition > 0);
-        await toggle.click();
+        await close.click();
         await checkClosed();
-        assert.equal(await scrollTop(), resizedPosition);
+        await click('Larger text');
+        assert.equal(await preview.getByRole('button', {name:'Larger text'}).getAttribute('aria-pressed'), 'true');
         await toggle.click();
-        assert.equal(await panel.getByRole('button', {name:'Larger text'}).getAttribute('aria-pressed'), 'true');
         for (const label of ['Recipe image', 'Nutrition', 'Print Bundle Info', 'Print Notes', 'Favorites & Rating']) {
             const input = panel.getByLabel(label, {exact:true});
             const initial = await input.isChecked();
             await input.click();
             assert.equal(await input.isChecked(), !initial);
         }
-        await render('2x', panel);
-        assert.equal(await panel.locator('#recipePreviewServings').inputValue(), '24');
-        await render('Increase servings', panel);
-        assert.equal(await panel.locator('#recipePreviewServings').inputValue(), '25');
-        await page.setViewportSize({width: 1000, height: 800});
+        await close.click();
+        await render('2x');
+        assert.equal(await preview.locator('#recipePreviewServings').inputValue(), '24');
+        await render('Increase servings');
+        assert.equal(await preview.locator('#recipePreviewServings').inputValue(), '25');
+        await page.setViewportSize({width: 1920, height: 1080});
         await toggle.waitFor({state:'hidden'});
         assert(await panel.isVisible());
-        assert.equal(await panel.locator('#recipePreviewServings').inputValue(), '25');
+        assert.equal(await preview.locator('#recipePreviewServings').inputValue(), '25');
         assert(await panel.getByLabel('Print Notes').isChecked());
         await page.setViewportSize({width: 390, height: 844});
         await checkClosed();

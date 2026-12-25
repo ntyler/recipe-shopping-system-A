@@ -306,6 +306,43 @@ def preview_tags(recipe):
     return list(dict.fromkeys(text(value) for value in values if text(value)))
 
 
+def related_previews(url, view, user_id):
+    """Only rank saved entries in this viewer's own recipe list, never the global catalog."""
+    from PushShoppingList.services.recipe_url_service import load_recipe_urls_for_owner, normalize_recipe_url_key
+
+    if not user_id:
+        return []
+    tags = {tag.casefold() for tag in view["tags"]}
+    if not tags:
+        return []
+    seen = {normalize_recipe_url_key(url)}
+    matches = []
+    library = load_recipe_urls_for_owner(user_id=user_id)
+    if not library:
+        return []
+    index = recipe_edit_service.recipe_output_index()
+    for link in library:
+        key = normalize_recipe_url_key(link)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        record = index.get(key)
+        if not record or normalize_recipe_url_key(record.get("source_url")) != key:
+            continue
+        title = text(record.get("display_name") or record.get("recipe_title"))
+        overlap = [tag for tag in preview_tags(record) if tag.casefold() in tags]
+        if not title or not overlap:
+            continue
+        cover = record.get("cover_image")
+        cover = cover if isinstance(cover, dict) else {}
+        image = (recipe_cover_image_url(link, variant="card", viewer_user_id=user_id)
+                 if cover.get("path") else text(cover.get("url") or cover.get("src")))
+        matches.append({"title": title, "url": link, "image": image,
+                        "time": text(record.get("total_time")), "matches": overlap,
+                        "favorite": bool(record.get("favorite"))})
+    return sorted(matches, key=lambda row: (-len(row["matches"]), row["title"].casefold()))
+
+
 def preview_classification_text(*values):
     labels, seen = [], set()
     for value in values:
@@ -483,6 +520,7 @@ def project_recipe_preview(payload, url, saved, recipe):
                       if "menu_price_amount" in recipe else text(recipe.get("menu_price")),
         "prep_time": text(recipe.get("prep_time")),
         "cook_time": text(recipe.get("cook_time")),
+        "inactive_time": text(recipe.get("inactive_time")),
         "total_time": text(recipe.get("total_time")),
         "servings": resolved["servings"],
         "base_servings": recipe_base_servings(recipe),
