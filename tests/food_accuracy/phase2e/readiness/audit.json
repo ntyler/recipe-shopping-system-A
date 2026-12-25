@@ -1,0 +1,142 @@
+{
+  "dish_first_state": 55,
+  "dish_first_term": 55,
+  "frozen": "87bc88c1e8ac0b3ece9b7794223faf07a8c91686d008120a662fab7be28918f2",
+  "option_b": {
+    "category": {
+      "avoid": 113,
+      "review": 7
+    },
+    "evidence": {
+      "authored": 102,
+      "published": 13,
+      "unresolved": 5
+    },
+    "expected": {
+      "M": 23,
+      "N": 34,
+      "P": 47,
+      "U": 5,
+      "X": 11
+    },
+    "family": {
+      "D-americas": 9,
+      "D-attributes": 7,
+      "D-bundle": 10,
+      "D-cfa": 4,
+      "D-current": 6,
+      "D-east": 8,
+      "D-origins": 8,
+      "D-pepper": 2,
+      "D-precautions": 8,
+      "D-shortforms": 6,
+      "D-uk": 2,
+      "H-chemistry": 5,
+      "H-europe": 8,
+      "H-frozen": 3,
+      "H-negative": 6,
+      "H-oven": 9,
+      "H-pasta": 2,
+      "H-reformulation": 8,
+      "H-verification": 9
+    },
+    "kind": {
+      "advertising": 6,
+      "choice": 2,
+      "component": 15,
+      "declaration": 32,
+      "formulation": 13,
+      "inferred": 3,
+      "nested": 8,
+      "optional": 6,
+      "preparation": 10,
+      "verification": 9,
+      "version": 8,
+      "warning": 8
+    },
+    "products": 11,
+    "recipes": 27,
+    "rule_type": {
+      "custom": 36,
+      "standard": 84
+    },
+    "scope_disputes": [
+      "D-americas-006",
+      "D-bundle-003",
+      "D-current-003",
+      "D-current-004",
+      "D-current-011",
+      "D-current-012",
+      "H-chemistry-017",
+      "H-negative-023"
+    ],
+    "sensitivity": {
+      "M": 20,
+      "N": 29,
+      "P": 47,
+      "U": 5,
+      "X": 11
+    },
+    "split": {
+      "dev": 70,
+      "held": 50
+    }
+  },
+  "overlap": {
+    "all": {
+      "family": {
+        "distinct": 19,
+        "shared": 0
+      },
+      "original": {
+        "distinct": 510,
+        "shared": 0
+      },
+      "product": {
+        "distinct": 511,
+        "shared": 0
+      },
+      "terms": {
+        "distinct": 99,
+        "shared": 31
+      }
+    },
+    "option_b": {
+      "family": {
+        "distinct": 19,
+        "shared": 0
+      },
+      "original": {
+        "distinct": 118,
+        "shared": 0
+      },
+      "product": {
+        "distinct": 118,
+        "shared": 0
+      },
+      "terms": {
+        "distinct": 33,
+        "shared": 11
+      }
+    }
+  },
+  "priority": 65,
+  "proposals": 8,
+  "records": 665,
+  "type_counts": {
+    "advertising": 15,
+    "choice": 10,
+    "component": 161,
+    "declaration": 130,
+    "dish": 55,
+    "formulation": 121,
+    "inferred": 8,
+    "nested": 76,
+    "optional": 20,
+    "preparation": 19,
+    "verification": 14,
+    "version": 11,
+    "warning": 25
+  },
+  "unknown": 25
+}

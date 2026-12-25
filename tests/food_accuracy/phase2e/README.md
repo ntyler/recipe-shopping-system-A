@@ -1,5 +1,7 @@
 # Food accuracy v2 • Phase 2E
 
+> **Phase 2E.1 supersedes the live instructions and approval hashes below.** Use the [current offline guide](readiness/README.md) and [current representative manifest](readiness/option-b.json). The original plans are historical. The representative case IDs and model set are unchanged. Execution order, scoring and ledger controls changed. No live run is authorized.
+
 Read the [evaluation report](../../../docs/food-rule-assessment-phase-2e.md) and [source register](sources.md) before interpreting a result. This directory is an evaluation fixture. No service imports it. All work here was offline. The optional experiment driver has no authorization to contact a model.
 
 ## Reproduce offline

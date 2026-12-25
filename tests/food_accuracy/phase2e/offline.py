@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-SUITE = """food_validation food_accuracy food_rule_consistency food_evidence_integrity
+SUITE = """food_readiness food_validation food_accuracy food_rule_consistency food_evidence_integrity
 food_assessment_efficiency rule_analysis ingredient_assessments personal_profiles
 food_profiles food_questions recipe_food_review ingredient_restrictions
 food_rules_service dietary_preferences food_label_scanner food_rule_reapply
@@ -30,6 +30,7 @@ def copy_sources(base):
     files.update(Path(__file__).resolve().parent.glob("*.py"))
     files.add(Path(__file__).resolve().with_name("editorial.sha256"))
     files.add(ROOT / "tests/test_food_validation.py")
+    files.add(ROOT / "tests/test_food_readiness.py")
     files.add(ROOT / "docs/desktop-redesign-action-inventory.md")
     for path in files:
         target = base / path.relative_to(ROOT)
@@ -75,7 +76,7 @@ def run(base, mode):
     from PushShoppingList.services import user_account_service as accounts
     from test_store_permissions import create_user
     accounts.save_users({"users":[create_user("user-a","user-a@example.com")]})
-    files = ["tests/test_"+s+".py" for s in (SUITE if mode=="broad" else ["food_validation"])]
+    files = ["tests/test_"+s+".py" for s in (SUITE if mode=="broad" else ["food_validation","food_readiness"])]
     for file in files:
         for fn in ast.parse(Path(file).read_text(encoding="utf-8-sig")).body:
             if isinstance(fn, ast.FunctionDef) and fn.name.startswith("test_") and (

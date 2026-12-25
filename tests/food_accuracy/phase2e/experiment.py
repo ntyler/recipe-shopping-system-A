@@ -5,11 +5,13 @@ application settings, application credentials, output-derived prompts or retries
 """
 import argparse
 from collections import Counter, defaultdict
+from contextlib import closing
 from decimal import Decimal
 import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import time
 
@@ -140,6 +142,33 @@ def reserve(model):
     return charge(model, MODELS[model][-1], CAP)
 
 
+def design(ids, models, prompts, repetitions):
+    """Rotate condition order within each case. For B each position occurs 20 times."""
+    conditions = [(model, prompt) for prompt in prompts for model in models]
+    for trial in range(1, repetitions+1):
+        for pos, cid in enumerate(ids):
+            first = (pos + trial - 1) % len(conditions)
+            for model, prompt in conditions[first:] + conditions[:first]:
+                yield cid, model, prompt, trial
+
+
+# Predeclared sensitivity analysis. These stay in the exact/raw scores.
+SCOPE_REVIEW = frozenset({
+    "D-americas-006", "H-chemistry-017", "H-negative-023", "D-bundle-003",
+    "D-current-003", "D-current-004", "D-current-011", "D-current-012",
+})
+
+
+def implementation(worker):
+    # Include the validator and normalization code as well as the request template.
+    # The CLI imports the copied app, whose temporary files are already gone here.
+    root = Path(__file__).resolve().parents[3]
+    files = [Path(__file__), Path(__file__).with_name("corpus.py")]
+    files.extend(root / "PushShoppingList/services" / name for name in (
+        "rule_analysis_jobs.py", "ingredient_assessments.py", "ingredient_assessment_jobs.py"))
+    return fingerprint([*(p.read_text(encoding="utf-8") for p in files), worker.PROMPT, worker.PAIR])
+
+
 def config(args, worker):
     frozen()
     n, models, variants, repetitions, limit, dollars = PLANS[args.plan]
@@ -156,30 +185,24 @@ def config(args, worker):
             or not 0 < n*len(models)*len(variants)*repetitions <= limit):
         raise ValueError("Invalid experiment or request ceiling")
     ids = select(n)
-    requests = []
+    requests = list(design(ids, models, variants, repetitions))
     size = 0
-    estimate = D(0)
-    worst = D(0)
+    estimate, worst = D(0), D(0)
     hashed = hashlib.sha256()
-    for trial in range(1, repetitions+1):
-        for cid in ids:
-            for prompt in variants:
-                for model in models:
-                    packet = body(worker, cid, prompt, model)
-                    hashed.update(serial(packet).encode())
-                    tokens = (len(serial(packet).encode())+3)//4
-                    size += tokens
-                    estimate += charge(model, tokens, 110)
-                    worst += reserve(model)
-                    requests.append((cid, model, prompt, trial))
+    for cid, model, prompt, trial in requests:
+        packet = serial(body(worker, cid, prompt, model)).encode()
+        hashed.update(packet)
+        tokens = (len(packet)+3)//4
+        size += tokens
+        estimate += charge(model, tokens, 110)
+        worst += reserve(model)
     config = dict(plan=args.plan, ids=ids, models={m: MODELS[m] for m in models}, prompts=variants,
                   model_order=models, schema=SCHEMA_VERSION, corpus=digest(), packets=hashed.hexdigest(), trials=repetitions,
                   ceiling=str(budget), limit=limit, calls=len(requests), input_estimate=size,
                   output_estimate=110*len(requests), output_cap=CAP*len(requests),
                   estimate_usd=str(estimate), maximum_usd=str(min(worst, budget)),
                   full_context_reserve=str(max(map(reserve, models))), rate_date="2026-12-24",
-                  source_hash=fingerprint([Path(__file__).read_text(encoding="utf-8"),
-                                           SCHEMA_VERSION, worker.PROMPT, worker.PAIR]))
+                  schedule="rotate-v1", ledger_version=2, source_hash=implementation(worker))
     if budget < max(map(reserve, models)):
         raise ValueError("Budget below a single full-context reservation")
     return config, requests
@@ -212,17 +235,24 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def token_cost(response, model):
-    usage = response.usage
-    inputs, outputs = usage.prompt_tokens, usage.completion_tokens
-    cached = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0
-    if (response.model != MODELS[model][0] or getattr(response, "service_tier", None) not in (None, "default")
-            or inputs < 1 or outputs > CAP or usage.total_tokens != inputs + outputs):
-        raise ValueError("Usage, model or tier mismatch")
-    # Reserve uncached rates for the ledger, even when the API reports cache hits.
+def meter(model, inputs, outputs, cached):
+    if (any(type(n) is not int for n in (inputs, outputs, cached)) or inputs < 1
+            or not 0 <= outputs <= CAP or inputs + outputs > MODELS[model][-1]):
+        raise ValueError("Invalid token counts")
     return dict(input=inputs, output=outputs, cached=cached,
                 usage_usd=str(charge(model, inputs, outputs, cached)),
                 debit=str(charge(model, inputs, outputs)))
+
+
+def token_cost(response, model):
+    usage = response.usage
+    inputs, outputs = usage.prompt_tokens, usage.completion_tokens
+    cached = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", None)
+    if (response.model != MODELS[model][0] or getattr(response, "service_tier", None) not in (None, "default")
+            or type(usage.total_tokens) is not int or usage.total_tokens != inputs + outputs):
+        raise ValueError("Usage, model or tier mismatch")
+    # No cached discount is released to the spending ledger.
+    return meter(model, inputs, outputs, 0 if cached is None else cached)
 
 
 def attempt(worker, client, request, packet):
@@ -254,6 +284,52 @@ def attempt(worker, client, request, packet):
     return row
 
 
+def identity(req):
+    cid, model, prompt, trial = req
+    return dict(cid=cid, model=model, prompt=prompt, trial=trial)
+
+
+def history(db, manifest, requests):
+    """Reconstruct every debit from stored counts before making any new claim."""
+    nonce = fingerprint(manifest)
+    if (manifest["corpus"] != digest() or len(requests) != manifest["calls"]
+            or len(requests) > manifest["limit"] or len(set(requests)) != len(requests)
+            or any(list(MODELS[m]) != list(row) for m,row in manifest["models"].items())):
+        raise ValueError("Invalid experiment manifest")
+    with db:
+        db.execute("BEGIN")
+        run = db.execute("SELECT identity,slots FROM run").fetchall()
+        calls = db.execute("SELECT slot,token,data,checksum FROM calls ORDER BY slot").fetchall()
+    if run != [(nonce,len(calls))] or len(calls) > len(requests):
+        raise ValueError("Ledger identity or count changed")
+    spent, rows = D(0), []
+    for index, (slot, tag, encoded, checksum) in enumerate(calls):
+        req = requests[index]
+        if slot != index or tag != fingerprint([nonce,req]):
+            raise ValueError("Invalid ledger ordering")
+        model = req[1]
+        maximum = reserve(model)
+        if spent + maximum > D(manifest["ceiling"]):
+            raise ValueError("Reservation exceeds ceiling")
+        if encoded is None and checksum is None:
+            row = dict(**identity(req), result="interrupted", debit=str(maximum))
+        else:
+            row = json.loads(encoded)
+            if (checksum != fingerprint([tag,row]) or
+                    any(row.get(k) != v for k,v in identity(req).items())):
+                raise ValueError("Inconsistent saved response")
+            if row.get("stage") in ("request","usage"):
+                if "usage_usd" in row or row["debit"] != str(maximum):
+                    raise ValueError("Invalid unresolved debit")
+            else:
+                usage = meter(model,row["input"],row["output"],row["cached"])
+                if any(row.get(k) != v for k,v in usage.items()):
+                    raise ValueError("Invalid saved usage or debit")
+        spent += D(row["debit"])
+        rows.append(row)
+    return spent, rows
+
+
 def run(args, worker, factory):
     cfg, requests = config(args, worker)
     nonce = fingerprint(cfg)
@@ -264,63 +340,75 @@ def run(args, worker, factory):
     out = args.out.resolve()
     if out.is_relative_to(HERE.parents[2]):
         raise ValueError("Use a new isolated directory outside the application")
+    if factory is provider:
+        enforce_release(out, nonce)
     if args.resume:
         if fingerprint(read(out / "manifest.json")) != nonce:
             raise ValueError("Experiment changed")
     else:
-        out.mkdir(exist_ok=False)
+        out.mkdir(mode=0o700, exist_ok=False)
         save(out / "manifest.json", cfg)
-    # A primary key prevents duplicate sends across concurrent resumptions.
-    # Every earlier pending slot counts at full price. This also bounds the
-    # combined spend when a second process sees an attempt in flight.
-    import sqlite3
     ledger = out / "ledger.db"
-    if args.resume and not ledger.exists():
+    if args.resume and not ledger.is_file():
         raise ValueError("Missing ledger")
-    db = sqlite3.connect(ledger, timeout=0)
-    try:
-        if not args.resume:
-            db.execute("CREATE TABLE calls (slot INTEGER PRIMARY KEY, token TEXT UNIQUE, data TEXT)")
-            db.execute("CREATE TABLE run (identity TEXT)")
-            db.execute("INSERT INTO run VALUES (?)", (nonce,))
-            db.commit()
-        if db.execute("SELECT identity FROM run").fetchall() != [(nonce,)]:
-            raise ValueError("Ledger identity changed")
-        client = None
-        spent = D(0)
-        saved = db.execute("SELECT slot,token,data FROM calls ORDER BY slot").fetchall()
-        if len(saved) > len(requests):
-            raise ValueError("Invalid ledger length")
-        for slot, req in enumerate(requests):
-            token = fingerprint([nonce, req])
-            maximum = reserve(req[1])
-            if slot < len(saved):
-                index, tag, encoded = saved[slot]
-                if (index, tag) != (slot, token):
-                    raise ValueError("Invalid ledger ordering")
-                row = json.loads(encoded) if encoded else None
-                previous = D(row["debit"]) if row else maximum
-                if not previous.is_finite() or not 0 < previous <= maximum:
-                    raise ValueError("Invalid prior debit")
-                spent += previous
-                continue
-            if (out / "STOP").exists() or spent + maximum > args.budget or slot >= args.limit:
-                break
-            packet = body(worker, req[0], req[2], req[1])
-            if client is None:
-                client = factory()
-            with db:
-                db.execute("INSERT INTO calls VALUES (?,?,NULL)", (slot, token))
-            # No transaction held across network I/O. An interruption leaves NULL permanently.
-            row = attempt(worker, client, req, packet)
-            with db:
-                db.execute("UPDATE calls SET data=? WHERE slot=? AND data IS NULL", (serial(row), slot))
-            spent += D(row["debit"])
-            if row.get("stage") in ("request", "usage"):
-                break
-    finally:
-        db.close()
-    return report(out)
+    # Keep a separate local writer lock across the network boundary. The
+    # reservation DB itself must commit and remain readable before sending.
+    with closing(sqlite3.connect(out/"writer.db",timeout=0)) as lock:
+        lock.execute("BEGIN EXCLUSIVE")
+        with closing(sqlite3.connect(ledger,timeout=0)) as db:
+            db.execute("PRAGMA synchronous=FULL")
+            if not args.resume:
+                with db:
+                    db.execute("CREATE TABLE calls (slot INTEGER PRIMARY KEY, token TEXT UNIQUE, "
+                               "data TEXT, checksum TEXT)")
+                    db.execute("CREATE TABLE run (identity TEXT, slots INTEGER)")
+                    db.execute("INSERT INTO run VALUES (?,0)", (nonce,))
+            spent, previous = history(db, cfg, requests)
+            client = None
+            try:
+                for slot in range(len(previous),len(requests)):
+                    req = requests[slot]
+                    maximum = reserve(req[1])
+                    if (out/"STOP").exists() or spent + maximum > args.budget or slot >= args.limit:
+                        break
+                    packet = body(worker, req[0], req[2], req[1])
+                    if client is None:
+                        client = factory()
+                    token = fingerprint([nonce,req])
+                    if (out/"STOP").exists():
+                        break
+                    with db:
+                        db.execute("INSERT INTO calls VALUES (?,?,NULL,NULL)", (slot,token))
+                        db.execute("UPDATE run SET slots=slots+1")
+                    # A stop or an interruption after commit permanently charges this slot.
+                    if (out/"STOP").exists():
+                        break
+                    row = attempt(worker,client,req,packet)
+                    with db:
+                        changed = db.execute("UPDATE calls SET data=?,checksum=? WHERE slot=? AND data IS NULL",
+                                             (serial(row),fingerprint([token,row]),slot))
+                        if changed.rowcount != 1:
+                            raise ValueError("Lost reservation")
+                    spent += D(row["debit"])
+                    if row.get("stage") in ("request","usage"):
+                        break
+            finally:
+                if client is not None and hasattr(client, "close"):
+                    client.close()
+        return report(out)
+
+
+def enforce_release(out, nonce):
+    # Only reviewed plans can reach the real transport. Bind approval to one
+    # local path. A matching hash cannot establish authorization by itself.
+    registered = read(HERE / "readiness" / "option-b.json")
+    if nonce != registered.get("fingerprint"):
+        raise ValueError("No matching reviewed live plan")
+    required = Path.home().resolve() / ("pantry-evaluation-" + nonce)
+    if out != required:
+        raise ValueError("Use the dedicated evaluation directory for this manifest")
+    if time.strftime("%Y-%m-%d",time.gmtime()) >= "2027-04-01":
+        raise ValueError("Model retirement requires a new plan")
 
 
 def summarize(rows):
@@ -339,50 +427,48 @@ def summarize(rows):
     repeated = [v for v in tests.values() if len(v)>1]
     flagged = [r["pair"] for r in rows if "pair" in r and r["pair"]["finding"] in
                ("potential_conflict", "cross_contact")]
+    probes = [r for r in rows if BY_ID[r["cid"]]["expected"] == "U"]
+    timed = [r["ms"] for r in rows if "ms" in r]
     return dict(n=len(rows), counts=dict(counts), precision=ratio(tp, tp+fp), recall=ratio(tp, positive),
                 positives=positive, negatives=negative, abstention=ratio(counts["abstain"], positive+negative),
                 reassurance=[counts["fn"], positive],
+                probe_reassurance=[sum(r.get("pair",{}).get("finding")=="no_indication"
+                                       for r in probes), len(probes)],
+                interrupted=counts["interrupted"],
                 explanations=[sum(bool(p["reason"] and p["verify"]) for p in flagged), len(flagged)],
                 failures=dict(Counter(r["stage"] for r in rows if r.get("stage"))),
                 tokens={k:sum(r[k] for r in known) for k in ("input","cached","output")},
                 specificity=ratio(tn, negative), f1=ratio(2*tp, positive+tp+fp),
                 coverage=ratio(tp+tn+fp+counts["fn"]+counts["wrong_warning"],positive+negative),
-                invalid_rate=ratio(counts["failure"],len(rows)), usage_usd=str(cost),
-                unknown_cost=len(rows)-len(known), mean_ms=ratio(sum(r["ms"] for r in rows),len(rows)),
+                invalid_rate=ratio(counts["failure"]+counts["interrupted"],len(rows)), usage_usd=str(cost),
+                unknown_cost=len(rows)-len(known), mean_ms=ratio(sum(timed),len(timed)),
                 consistency=ratio(sum(len(set(v))==1 for v in repeated), len(repeated)),
                 repeated_cases=len(repeated), cost_per_attempt=ratio(cost,len(known)),
                 cost_per_correct_flag=ratio(cost,tp) if len(known)==len(rows) else None)
 
 
 def report(directory):
-    import sqlite3
-    manifest = read(directory / "manifest.json")
-    db = sqlite3.connect((directory / "ledger.db").resolve().as_uri()+"?mode=ro", uri=True)
-    try:
-        calls = db.execute("SELECT slot,data FROM calls ORDER BY slot").fetchall()
-    finally:
-        db.close()
+    manifest = read(directory/"manifest.json")
+    requests = list(design(manifest["ids"],manifest["model_order"],manifest["prompts"],manifest["trials"]))
+    uri = (directory/"ledger.db").resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri,uri=True)) as db:
+        debit, rows = history(db,manifest,requests)
     groups = defaultdict(list)
     strata = defaultdict(list)
-    debit = D(0)
-    models = list(manifest["models"])
-    # Manifest JSON keys sort alphabetically. Use the pinned order for pending slots.
-    for slot, encoded in calls:
-        model = manifest["model_order"][slot % len(models)]
-        if encoded:
-            row = json.loads(encoded)
-            debit += D(row["debit"])
-            label = row["model"] + "/" + row["prompt"]
-            groups[label].append(row)
-            for field in ("split", "family", "kind", "expected", "category", "rule_type", "evidence"):
-                strata[f'{label}/{field}/{BY_ID[row["cid"]][field]}'].append(row)
-        else:
-            debit += reserve(model)
-    return dict(corpus=manifest["corpus"], planned=manifest["calls"], reserved=len(calls),
+    for row in rows:
+        label = row["model"] + "/" + row["prompt"]
+        groups[label].append(row)
+        meta = BY_ID[row["cid"]]
+        for field in ("split","family","kind","expected","category","rule_type","evidence"):
+            strata[f"{label}/{field}/{meta[field]}"].append(row)
+        if row["cid"] not in SCOPE_REVIEW:
+            strata[label+"/sensitivity/remove_scope_disputes"].append(row)
+    return dict(corpus=manifest["corpus"], planned=manifest["calls"], reserved=len(rows),
                 budget=manifest["ceiling"], accounted_usd=str(debit),
-                usage_usd=str(sum((D(r["usage_usd"]) for g in groups.values() for r in g if "usage_usd" in r), D(0))),
+                usage_usd=str(sum((D(r["usage_usd"]) for r in rows if "usage_usd" in r), D(0))),
                 strata={k:summarize(v) for k,v in strata.items()},
-                interrupted=[slot for slot, data in calls if not data], remaining=manifest["calls"]-len(calls),
+                interrupted=[i for i,r in enumerate(rows) if r["result"]=="interrupted"],
+                remaining=manifest["calls"]-len(rows),
                 scores={k:summarize(v) for k,v in groups.items()}, detail=dict(groups))
 
 
@@ -404,7 +490,7 @@ def compare(a,b):
 def provider():
     from unittest.mock import patch
     key = os.environ["PANTRY_EVALUATION_KEY"].strip()
-    if not key or key == os.environ.get("OPENAI_API_KEY", "").strip():
+    if not key or key in {os.environ.get(k, "").strip() for k in ("OPENAI_API_KEY","OPENAI_ADMIN_KEY")}:
         raise ValueError("Use a separate project key for the evaluation")
     # Never inherit production organization, project, endpoint or extra headers.
     allowed = ("SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP")

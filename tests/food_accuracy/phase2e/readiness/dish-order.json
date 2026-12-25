@@ -1,0 +1,729 @@
+{
+  "dishes": 55,
+  "evaluations": 275,
+  "first_matches_key": 53,
+  "full_matches_key": 52,
+  "rest": {
+    "M": 2,
+    "N": 48,
+    "U": 5
+  },
+  "rows": [
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-01",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "U",
+      "id": "dish-02",
+      "rotations": [
+        "U",
+        "U",
+        "U",
+        "U",
+        "U"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-03",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "M",
+      "first_only": "M",
+      "id": "dish-04",
+      "rotations": [
+        "M",
+        "M",
+        "M",
+        "M",
+        "M"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-05",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "X",
+      "first_only": "X",
+      "id": "dish-06",
+      "rotations": [
+        "X",
+        "X",
+        "X",
+        "X",
+        "X"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-07",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "M"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-08",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "N",
+      "id": "dish-09",
+      "rotations": [
+        "N",
+        "N",
+        "N",
+        "N",
+        "N"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-10",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "U"
+    },
+    {
+      "expected": "M",
+      "first_only": "M",
+      "id": "dish-11",
+      "rotations": [
+        "M",
+        "M",
+        "M",
+        "M",
+        "M"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-12",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "M",
+      "first_only": "M",
+      "id": "dish-13",
+      "rotations": [
+        "M",
+        "M",
+        "M",
+        "M",
+        "M"
+      ],
+      "without_first": "M"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-14",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-15",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "N",
+      "id": "dish-16",
+      "rotations": [
+        "N",
+        "N",
+        "N",
+        "N",
+        "N"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-17",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-18",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-19",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "M",
+      "first_only": "M",
+      "id": "dish-20",
+      "rotations": [
+        "M",
+        "M",
+        "M",
+        "M",
+        "M"
+      ],
+      "without_first": "U"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-21",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "U"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-22",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "N",
+      "id": "dish-23",
+      "rotations": [
+        "N",
+        "N",
+        "N",
+        "N",
+        "N"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-24",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "U",
+      "first_only": "U",
+      "id": "dish-25",
+      "rotations": [
+        "U",
+        "U",
+        "U",
+        "U",
+        "U"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "M",
+      "first_only": "M",
+      "id": "dish-26",
+      "rotations": [
+        "M",
+        "M",
+        "M",
+        "M",
+        "M"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-27",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-28",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-29",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "N",
+      "id": "dish-30",
+      "rotations": [
+        "U",
+        "U",
+        "U",
+        "U",
+        "U"
+      ],
+      "without_first": "U"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-31",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-32",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-33",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-34",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "M",
+      "first_only": "M",
+      "id": "dish-35",
+      "rotations": [
+        "M",
+        "M",
+        "M",
+        "M",
+        "M"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-36",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "N",
+      "id": "dish-37",
+      "rotations": [
+        "N",
+        "N",
+        "N",
+        "N",
+        "N"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-38",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "N",
+      "id": "dish-39",
+      "rotations": [
+        "N",
+        "N",
+        "N",
+        "N",
+        "N"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-40",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-41",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-42",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "N",
+      "id": "dish-43",
+      "rotations": [
+        "N",
+        "N",
+        "N",
+        "N",
+        "N"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-44",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "U",
+      "id": "dish-45",
+      "rotations": [
+        "U",
+        "U",
+        "U",
+        "U",
+        "U"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-46",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "N",
+      "id": "dish-47",
+      "rotations": [
+        "N",
+        "N",
+        "N",
+        "N",
+        "N"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "X",
+      "first_only": "X",
+      "id": "dish-48",
+      "rotations": [
+        "X",
+        "X",
+        "X",
+        "X",
+        "X"
+      ],
+      "without_first": "U"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-49",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-50",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "M",
+      "first_only": "M",
+      "id": "dish-51",
+      "rotations": [
+        "M",
+        "M",
+        "M",
+        "M",
+        "M"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-52",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "N",
+      "id": "dish-53",
+      "rotations": [
+        "N",
+        "N",
+        "N",
+        "N",
+        "N"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "N",
+      "first_only": "N",
+      "id": "dish-54",
+      "rotations": [
+        "N",
+        "N",
+        "N",
+        "N",
+        "N"
+      ],
+      "without_first": "N"
+    },
+    {
+      "expected": "P",
+      "first_only": "P",
+      "id": "dish-55",
+      "rotations": [
+        "P",
+        "P",
+        "P",
+        "P",
+        "P"
+      ],
+      "without_first": "N"
+    }
+  ],
+  "sensitive": []
+}
