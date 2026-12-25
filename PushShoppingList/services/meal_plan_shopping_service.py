@@ -329,7 +329,8 @@ def _list_detail(record):
 
 def list_shopping_plans():
     records = load_shopping_plans()["lists"]
-    return [{"id": "current", "name": "Current shopping list", "item_count": len(shopping.load_items())}] + [
+    count = sum(not shopping.is_section_header(item) for item in shopping.load_items())
+    return [{"id": "current", "name": "Current shopping list", "item_count": count}] + [
         {key: value for key, value in _list_detail(record).items() if key != "items"}
         for record in records if record["id"] != "current"
     ]

@@ -391,7 +391,7 @@ function recipePreviewCardHtml(r, context = {}) {
                         <button type="button" data-ingredient-view="detailed" aria-pressed="${!context.combined}">Detailed</button>
                         <button type="button" data-ingredient-view="combined" aria-pressed="${Boolean(context.combined)}">Combined</button>
                     </div>`}
-                    <button type="button" data-preview-action="shopping">${recipePreviewIcon('plus')}Shopping List</button>
+                    <button type="button" data-preview-action="shopping" aria-label="Add to shopping list">${recipePreviewIcon('plus')}Add to list</button>
                 </div>
                 <ul>${recipePreviewIngredientsHtml(r, url, expandedChoices, context.combined, context.editing)}</ul>
             </section>

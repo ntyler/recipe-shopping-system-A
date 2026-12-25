@@ -78,6 +78,12 @@
         <path d="M19.8 8c-2-.4-3.6.4-4.3 2.2"></path>
         <path d="M6 14.8c1.5-.3 2.7.3 3.4 1.7"></path>
         <path d="M18 14.8c-1.5-.3-2.7.3-3.4 1.7"></path>
+    {% elif name == "leaf" %}
+        <path d="M20 3c-3 2-8 0-13 4a8 8 0 0 0 10 12c5-4 5-10 3-16ZM3 22l12-12"/>
+    {% elif name == "milk" %}
+        <path d="M9 3h6v4l3 5v9H6v-9l3-5zM9 7h6M6 13h12M6 18h12"/>
+    {% elif name == "delivery" %}
+        <path d="M3 17H2V5h12v12H8m6-9h4l4 5v4h-2m-4 0h-2M14 13h8"/><circle cx="6" cy="17" r="2.5"/><circle cx="18" cy="17" r="2.5"/>
     {% elif name == "shopping-cart" %}
         <circle cx="8" cy="21" r="1"></circle>
         <circle cx="19" cy="21" r="1"></circle>
@@ -613,7 +619,7 @@
             <div class="app-profile-menu-identity-copy">
                 <strong>{{ current_user.display_name }}</strong>
                 {% if current_user.membership %}<span>{{ current_user.membership.label }}</span>{% endif %}
-                <small>{{ current_user.email }}</small>
+                {% if current_user.email != current_user.display_name %}<small>{{ current_user.email }}</small>{% endif %}
             </div>
         </div>
 
@@ -730,23 +736,30 @@
 
         {% if current_user.is_admin and not is_guest_demo %}
         <div class="app-profile-menu-section" role="group" aria-labelledby="appProfileMenuAdminLabel">
-            <div id="appProfileMenuAdminLabel" class="app-profile-menu-section-label">ADMINISTRATION</div>
-            <a class="app-profile-menu-item"
-               href="{{ url_for('main_bp.index', account_panel='chatgpt_models', _anchor='chatGptModelsSection') }}"
-               role="menuitem" tabindex="-1" data-model-nav data-model-owner="{{ current_user.user_id }}"
-               {% if in_shell %}data-app-nav-link data-app-nav-action="settings-section" data-app-nav-target="chatGptModelsSection"{% endif %}>
-                <span class="app-profile-menu-item-icon" aria-hidden="true">{{ svg_icon("sparkles") }}</span>
-                <span class="app-profile-menu-item-label">AI Model Management</span>
-                {{ model_health_badge() }}
-                <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
-            </a>
-            <a class="app-profile-menu-item"
-               href="{{ home_href }}#adminSupportSection" role="menuitem" tabindex="-1"
-               {% if in_shell %}data-app-nav-link data-app-nav-action="settings-section" data-app-nav-target="adminSupportSection"{% endif %}>
+            <button id="appProfileMenuAdminLabel" class="app-profile-menu-item" type="button"
+                    role="menuitem" tabindex="-1" aria-controls="appProfileAdminLinks" aria-expanded="false" data-profile-admin>
                 <span class="app-profile-menu-item-icon" aria-hidden="true">{{ svg_icon("shield-check") }}</span>
-                <span class="app-profile-menu-item-label">System Maintenance</span>
+                <span class="app-profile-menu-item-label">Administration</span>
                 <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
-            </a>
+            </button>
+            <div id="appProfileAdminLinks" hidden>
+                <a class="app-profile-menu-item"
+                   href="{{ url_for('main_bp.index', account_panel='chatgpt_models', _anchor='chatGptModelsSection') }}"
+                   role="menuitem" tabindex="-1" data-model-nav data-model-owner="{{ current_user.user_id }}"
+                   {% if in_shell %}data-app-nav-link data-app-nav-action="settings-section" data-app-nav-target="chatGptModelsSection"{% endif %}>
+                    <span class="app-profile-menu-item-icon" aria-hidden="true">{{ svg_icon("sparkles") }}</span>
+                    <span class="app-profile-menu-item-label">AI Model Management</span>
+                    {{ model_health_badge() }}
+                    <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
+                </a>
+                <a class="app-profile-menu-item"
+                   href="{{ home_href }}#adminSupportSection" role="menuitem" tabindex="-1"
+                   {% if in_shell %}data-app-nav-link data-app-nav-action="settings-section" data-app-nav-target="adminSupportSection"{% endif %}>
+                    <span class="app-profile-menu-item-icon" aria-hidden="true">{{ svg_icon("shield-check") }}</span>
+                    <span class="app-profile-menu-item-label">System Maintenance</span>
+                    <span class="app-profile-menu-item-chevron" aria-hidden="true">{{ svg_icon("chevron-right") }}</span>
+                </a>
+            </div>
         </div>
         {% endif %}
 

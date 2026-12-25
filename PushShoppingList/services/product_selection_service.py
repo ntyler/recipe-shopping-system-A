@@ -54,7 +54,7 @@ from PushShoppingList.services.recipe_url_service import normalize_recipe_quanti
 from PushShoppingList.services.recipe_url_service import normalize_recipe_url_key
 from PushShoppingList.services.recipe_url_service import recipe_url_rows
 from PushShoppingList.services.rules_display_service import load_rules_display
-from PushShoppingList.services.shopping_list_service import load_items
+from PushShoppingList.services.shopping_list_service import is_section_header, load_items
 from PushShoppingList.services.shopping_list_service import load_recipe_option_selections
 from PushShoppingList.services.store_settings_service import load_store_settings
 from PushShoppingList.services.storage_service import active_user_id
@@ -9904,11 +9904,6 @@ def extract_zip_code(value):
 
 def normalize_item_key(text):
     return " ".join(str(text or "").strip().lower().split())
-
-
-def is_section_header(text):
-    text = str(text or "").strip()
-    return text.startswith("===") and text.endswith("===")
 
 
 def unique_texts(values):

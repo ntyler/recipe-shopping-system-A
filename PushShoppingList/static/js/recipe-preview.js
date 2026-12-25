@@ -849,10 +849,10 @@ async function openIntegratedRecipePreview({history = true} = {}) {
     if (page.querySelector('[data-preview-action="edit"]')) {
         state.aiTools = bindRecipePreviewAiTools(state);
         globalThis.recipeEditHistory?.openPreview(state);
-        import('./recipe-preview-position.js').then(({captureReadingPosition}) => {
-            state.captureReading = () => captureReadingPosition(page);
-        }).catch(() => {}); // Preserve native scrolling if the optional helper is unavailable.
     }
+    import('./recipe-preview-position.js').then(({captureReadingPosition}) => {
+        state.captureReading = () => captureReadingPosition(page);
+    }).catch(() => {}); // Preserve native scrolling if the optional helper is unavailable.
     state.reading = createRecipeReading(state, content);
     syncRecipePreviewOptions();
     page.querySelector('[data-preview-breadcrumb]').textContent = state.draft.display_name || state.draft.recipe_title || 'Recipe';

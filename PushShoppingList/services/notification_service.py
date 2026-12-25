@@ -127,8 +127,16 @@ def _shopping_events(uid):
                      title=title, subject=subject, reference=action, created_at=stamp, unread=identity not in read),
                 None, identity)
     for meal in meal_plan_service.load_meal_plan()["meals"]:
-        yield event("meal", dict(meal=meal["id"], date=meal["date"]), meal["created_at"],
-                    meal["meal_type"].title()+" planned", meal["recipe_name"]+" · "+meal["date"], "View meal plan")
+        notice, item, identity = event("meal", dict(meal=meal["id"], date=meal["date"]), meal["created_at"],
+                                       meal["meal_type"].title()+" planned", meal["recipe_name"]+" · "+meal["date"], "View meal plan")
+        # Display metadata must not change the identity of an already read notice.
+        notice["meal_type"] = meal["meal_type"]
+        # Older multi-day entries only share a recipe and creation timestamp.
+        if meal.get("batch_id") or meal.get("plan_id"):
+            notice["meal_group"] = shopping_workspace.key(uid, meal.get("plan_id"), meal.get("batch_id"))
+        else:
+            notice["meal_group"] = shopping_workspace.key(uid, meal["recipe_url"], meal["created_at"])
+        yield notice, item, identity
     data = product_selection_service.load_product_choices()
     if data.get("price_drops"):
         offers = shopping_workspace.catalog(data)

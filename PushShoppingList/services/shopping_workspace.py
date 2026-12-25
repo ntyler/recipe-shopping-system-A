@@ -236,6 +236,42 @@ def update_package(record, items, offers, body):
         del lines[uid]
 
 
+def current_rows(items, packages):
+    """Keep packages first. Their appended lines don't belong to the final legacy section."""
+    owned = {package_line(row) for row in packages}
+    yield from packages
+    section = ""
+    for name in items:
+        if shopping.is_section_header(name):
+            section = name.strip("= ").strip()
+            continue
+        if name in owned:
+            continue
+        row = dict(name=name)
+        if section:
+            row["section"] = section
+        yield row
+
+
+def include_current_amounts(rows):
+    """Use the full list's quantity sources only for unambiguous ingredient rows."""
+    names = [row["name"] for row in rows if not row.get("id")]
+    if not names:
+        return
+    # A full-list purchase group can represent several distinct drawer rows.
+    # Match each individual source, never the group's combined display amount.
+    quantities = {}
+    for group in products.load_item_quantity_context(names).values():
+        for source in group["sources"]:
+            quantities.setdefault(source["item_key"], []).append(source["quantity"])
+    for row in rows:
+        if row.get("id"):
+            continue
+        values = quantities.get(products.normalize_item_key(row["name"]))
+        if values:
+            row["amount"] = products.summarize_quantity_values(values)
+
+
 def workspace(body=None):
     # Keep lock ordering identical to meal-plan additions and legacy edits.
     with shopping.SHOPPING_LIST_LOCK, plans.SHOPPING_PLAN_LOCK:
@@ -293,8 +329,7 @@ def workspace(body=None):
         packages = record.get("packages", {})
         rows = [dict(row, checked=record.get("checked", {}).get(uid, False)) for uid, row in packages.items()]
         if active == "current":
-            owned = {package_line(row) for row in rows}
-            rows.extend(dict(name=name) for name in items if name not in owned)
+            rows = list(current_rows(items, rows))
         else:
             rows.extend(dict(name=row["name"], amount=row["quantity"], checked=record["checked"].get(row["id"], False))
                         for row in plans._aggregate(record["contributions"]))

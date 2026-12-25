@@ -156,9 +156,14 @@
         <button type="button" class="shop-cart" data-shop="cart" aria-expanded="false" aria-controls="shopCart" aria-label="Shopping list">
             {{ shell.svg_icon("shopping-cart") }}<span>…</span>
         </button>
+        <template id="shopIcons">
+            {% for name in ['shopping-cart','map-pin','home','price','meal','stores','shopping','camera','chevron-right','help','pantry','leaf','delivery','milk'] %}
+            <span data-icon="{{ name }}">{{ shell.svg_icon(name) }}</span>
+            {% endfor %}
+        </template>
         <section id="notificationPopover" class="notice-box notice-popover" aria-label="Recent notifications" hidden>
             <div class="notice-heading">
-                <strong>Notifications <span data-notice-unread></span></strong>
+                <strong>{{ shell.svg_icon("bell") }} Notifications <span data-notice-unread></span></strong>
                 <button type="button" data-shop="close" aria-label="Close notifications">{{ shell.svg_icon("x") }}</button>
             </div>
             <div class="shop-filters">

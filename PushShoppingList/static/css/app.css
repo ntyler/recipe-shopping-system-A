@@ -31861,6 +31861,19 @@ img[data-deferred-src] {
     display: none !important;
 }
 
+#appProfileAdminLinks[hidden] { display: none; }
+#appProfileAdminLinks { padding-inline-start: 14px; }
+[data-profile-admin][aria-expanded=true] .app-profile-menu-item-chevron { transform: rotate(90deg); }
+@media screen and (min-width: 768px) {
+    #appProfileMenu { width: min(354px, 90vw); scrollbar-gutter: auto; }
+    #appProfileMenu .app-profile-menu-identity-copy strong { font-size: 1.1rem; }
+    #appProfileMenu .app-profile-menu-identity-copy small { font-size: .875rem; }
+    #appProfileMenu .app-profile-menu-section-label { font-size: .75rem; }
+    #appProfileMenu .app-profile-menu-item { min-height: 42px; font-size: 1rem; font-weight: 600; gap: 14px; }
+    #appProfileMenu .app-profile-menu-item:not([data-profile-admin]) .app-profile-menu-item-chevron { display: none; }
+    #appProfileMenu .app-profile-menu-item-icon svg { width: 20px; height: 20px; }
+}
+
 .app-profile-menu-identity {
     display: grid;
     grid-template-columns: 46px minmax(0, 1fr);

@@ -1793,10 +1793,16 @@ def test_mobile_preview_options_keep_reading_position_and_draft(monkeypatch, tmp
         await render('Increase servings');
         assert.equal(await preview.locator('#recipePreviewServings').inputValue(), '25');
         await page.setViewportSize({width: 1920, height: 1080});
-        await toggle.waitFor({state:'hidden'});
-        assert(await panel.isVisible());
+        // Desktop also uses Display for visibility and print options. Serving
+        // controls stay in the summary independently of the options popover.
+        await toggle.waitFor();
+        await checkClosed();
+        assert(await preview.locator('.recipe-preview-summary #recipePreviewServings').isVisible());
         assert.equal(await preview.locator('#recipePreviewServings').inputValue(), '25');
+        await toggle.click();
+        assert(await panel.isVisible());
         assert(await panel.getByLabel('Print Notes').isChecked());
+        await close.click();
         await page.setViewportSize({width: 390, height: 844});
         await checkClosed();
         await click('Back to Editor', heading);

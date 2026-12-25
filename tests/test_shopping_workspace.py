@@ -112,6 +112,33 @@ def test_new_shopping_event_survives_mark_all(shop):
     assert [row['date'] for row in latest['drawer'] if row['unread']] == ['2027-02-10']
 
 
+def test_current_amounts_match_source_names_even_in_a_shared_purchase_group(monkeypatch):
+    from PushShoppingList.services import shopping_workspace
+    rows = [{"name": name} for name in ("Lemon", "Lemon juice", "Lemon slice")]
+    sources = [{"item_key": "lemon", "quantity": "2"}, {"item_key": "lemon juice", "quantity": "1 tbsp"}]
+    monkeypatch.setattr(products, "load_item_quantity_context", lambda names: {"lemon": {"sources": sources}})
+    shopping_workspace.include_current_amounts(rows)
+    assert [row.get("amount") for row in rows] == ["2", "1 tbsp", None]
+
+
+def test_current_drawer_projects_only_items_and_preserves_original_lines(shop):
+    from PushShoppingList.services import item_state_service
+    lines = ["Olive oil", "=== PRODUCE ===", "Lemon", "Lemon juice", "=== DAIRY ===", "Crema"]
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(lines)
+        item_state_service.save_item_manual_qty("crema", "2 cups")
+        assert plans.list_shopping_plans()[0]["item_count"] == 4
+    data = shop.client.get(API + "&view=cart").json
+    assert [row["name"] for row in data["rows"]] == ["Olive oil", "Lemon", "Lemon juice", "Crema"]
+    assert [row.get("section") for row in data["rows"]] == [None, "PRODUCE", "PRODUCE", "DAIRY"]
+    assert data["rows"][-1]["amount"] == "2 cups"
+    assert "amount" not in data["rows"][1]
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        assert shopping.load_items() == lines
+
+
 @pytest.mark.parametrize("field,value", [
     ("store_address", "Another street"), ("currency", "CAD"), ("package_size", "16 fl oz"),
     ("variant", "Reduced sodium"), ("barcode", "999999999999"), ("available", False),
@@ -143,6 +170,15 @@ def test_scan_only_matches_exact_package_in_live_session(shop):
 def test_shopping_browser(shop, monkeypatch):
     from PushShoppingList.services import user_account_service
     monkeypatch.setattr(user_account_service, "ADMIN_EMAIL", "user-a@example.com")
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        shopping.save_items(["=== PRODUCE ===", "Lemon", "Lemon juice", "=== DAIRY ===", "Crema"])
+        dinner = dict(meals.load_meal_plan()["meals"][0], plan_id="week")
+        meals.save_meal_plan(dict(meals=[
+            dinner, dict(dinner, id="more", date="2027-02-10", created_at="2026-12-25T06:00:02Z"),
+            dict(dinner, id="other", meal_type="lunch"),
+            dict(dinner, id="different", plan_id="weekend", date="2027-02-11"),
+        ]))
     shop.make=lambda group: dict(label(group, "may_contain", "May contain wheat"),size="48 fl oz")
     save(shop,sample(shop))
     cookie=shop.client.get_cookie(shop.app.config['SESSION_COOKIE_NAME'])

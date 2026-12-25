@@ -12,6 +12,7 @@
     const category = center?.querySelector("select");
     const more = center?.querySelector("[data-notice-more]");
     const template = document.getElementById("notificationItem");
+    const icons = document.getElementById("shopIcons")?.content;
     const rendered = new WeakMap();
     const pageSize = 20;
     const pollInterval = 15000;
@@ -87,7 +88,9 @@
         link.href = (page ? "" : home) + "#" + target;
         if (event.category && event.category!=="support") {
             row.dataset.kind = event.category;
-            row.querySelector(".notice-symbol").textContent = {meal:"▦",price:"↓",scan:"!"}[event.category];
+            const symbol = {meal:"meal", price:"price", scan:"camera"}[event.category];
+            const svg = icons?.querySelector('[data-icon="'+symbol+'"] svg');
+            if (svg) row.querySelector(".notice-symbol").replaceChildren(svg.cloneNode(true));
             row.querySelector("[data-notice-source]").textContent = event.reference;
             row.querySelector(".notice-subject").textContent = event.subject;
             link.href = event.category === 'meal' ? home+'#mealPlannerPage' : '#';
@@ -125,10 +128,69 @@
         return row;
     }
 
+    const dayFormat = new Intl.DateTimeFormat(undefined, {month:'short',day:'numeric',year:'numeric'});
+    function drawerRows(events, rows, list, today) {
+        const yesterday = new Date(today);
+        yesterday.setDate(today.getDate()-1);
+        const expanded = new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.batch));
+        const result = [], batches = new Map();
+        let lastDay;
+        for (const [i,event] of events.entries()) {
+            const stamp = new Date(event.created_at);
+            const day = stamp.toDateString();
+            if (day !== lastDay) {
+                const heading = document.createElement('h3');
+                heading.className = 'notice-day';
+                heading.textContent = day===today.toDateString()?'Today':day===yesterday.toDateString()?'Yesterday':
+                    Number.isFinite(+stamp)?dayFormat.format(stamp):'Date unavailable';
+                result.push(heading);
+                lastDay=day;
+            }
+            // Group only related meals for one viewer, role and local day.
+            if (event.category!=='meal' || !event.meal_type || !event.meal_group || !Number.isFinite(+stamp)) {
+                result.push(rows[i]);
+                continue;
+            }
+            const key = JSON.stringify([viewer,event.view,day,event.meal_type,event.meal_group]);
+            if (!batches.has(key)) {
+                const group = document.createElement('details');
+                group.dataset.batch = key;
+                group.className='notice-meals';
+                group.open=expanded.has(key);
+                batches.set(key,{group,event,index:result.length});
+                result.push(group);
+            }
+            batches.get(key).group.append(rows[i]);
+        }
+        for (const {group,event,index} of batches.values()) {
+            const n = group.childElementCount;
+            if (n===1) {
+                result[index] = group.firstElementChild;
+                continue;
+            }
+            const summary = document.createElement('summary');
+            const label = document.createElement('strong');
+            const meals = {breakfast:'breakfasts',lunch:'lunches',dinner:'dinners',snack:'snacks'};
+            label.textContent = n+' '+(meals[event.meal_type] || 'meals')+' planned';
+            const unread = group.querySelectorAll('.is-unread').length;
+            const info = document.createElement('span');
+            info.textContent = unread ? unread+' unread' : 'Read';
+            const first = group.firstElementChild;
+            const copy = document.createElement('span');
+            copy.className = 'notice-copy';
+            copy.append(label,info);
+            summary.append(first.querySelector('.notice-symbol').cloneNode(true),copy,
+                first.querySelector('time').cloneNode(true));
+            group.prepend(summary);
+        }
+        return result;
+    }
+
     function showList(box, events) {
         const list = box.querySelector("[data-notice-list]");
         // Polling should leave keyboard focus and scroll positions intact.
-        const signature = events.length ? JSON.stringify(events) : null;
+        const today = new Date();
+        const signature = events.length ? JSON.stringify([today.toDateString(),events]) : null;
         if (signature && rendered.get(list) === signature) {
             list.querySelectorAll("time").forEach(updateTime);
             return;
@@ -136,21 +198,25 @@
         rendered.set(list, signature);
         const focused = list.contains(document.activeElement) ? document.activeElement : null;
         const id = focused?.closest(".notice-row")?.dataset.noticeId;
+        const batch = focused?.closest("details")?.dataset.batch;
+        const scroll = list.scrollTop;
         const rows = events.map(event => buildRow(event, box === center));
         if (!rows.length) {
             const empty = document.createElement("p");
             empty.className = "notice-empty";
             empty.textContent = box === center && search.value.trim() ? "No notifications match your search."
-                : state === "unread" && !snapshot.unread_count ? "You’re all caught up."
+                : (box===menu?drawerFilter:state) === "unread" && !snapshot.unread_count ? "You’re all caught up."
                 : !snapshot.total ? "No notifications yet."
                 : "No notifications match these filters.";
             rows.push(empty);
         }
-        list.replaceChildren(...rows);
-        if (id) {
+        list.replaceChildren(...(box===menu && events.length?drawerRows(events,rows,list,today):rows));
+        list.scrollTop=scroll;
+        if (id || batch) {
             const row = rows.find(el => el.dataset.noticeId === id);
-            (row?.querySelector(focused.tagName) || row?.querySelector("a") || rows[0]?.querySelector("a")
-                || search || bell).focus({preventScroll:true});
+            const group = [...list.querySelectorAll('details')].find(el=>el.dataset.batch===batch);
+            (row?.querySelector(focused.tagName) || row?.querySelector("a") || group?.querySelector("summary")
+                || list.querySelector("summary,a") || (box===menu?menu.querySelector('[aria-pressed=true]'):search) || bell).focus({preventScroll:true});
         }
     }
 

@@ -26,7 +26,7 @@ function createRecipeReading(state, content) {
         ['nutrition','Edit Nutrition','.recipe-preview-nutrition [aria-label="Edit nutrition"]'],
     ];
     const sections = [
-        ['overview','Recipe Overview','image'], ['ingredients','Ingredients','list'],
+        ['overview','Overview','image'], ['ingredients','Ingredients','list'],
         ['equipment','Equipment','cook'], ['instructions','Instructions','list'],
         ['nutrition','Nutrition','chart'], ['notes','Notes','note'],
         ['meal-planning','Meal Planning','calendar'], ['related','Related Recipes','servings']
@@ -38,11 +38,24 @@ function createRecipeReading(state, content) {
             `<a href="#reading-${id}" data-jump="${id}">${icon(symbol)}${label}<span></span></a>`).join('')}</div>`;
     const jump = nav.querySelector('button');
     const links = [...nav.querySelectorAll('a')];
+    const more = make('button','reading-more','More');
+    more.type = 'button';
+    more.setAttribute('aria-controls','reading-overflow');
+    more.setAttribute('aria-expanded','false');
+    more.insertAdjacentHTML('beforeend',icon('chevronUp'));
+    const overflow = make('div');
+    overflow.id = 'reading-overflow';
+    nav.querySelector('#reading-links').append(more,overflow);
+    overflow.append(...links.filter(link => ['meal-planning','related'].includes(link.dataset.jump)));
+    more.onclick = () => more.setAttribute('aria-expanded',String(more.getAttribute('aria-expanded') !== 'true'));
     const top = make('button','reading-top','↑  Back to top');
     top.type = 'button';
     page.append(top);
     const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
-    const closeJump = () => jump.setAttribute('aria-expanded','false');
+    function closeJump() {
+        jump.setAttribute('aria-expanded','false');
+        more.setAttribute('aria-expanded','false');
+    }
     jump.onclick = () => {
         const open = jump.getAttribute('aria-expanded') !== 'true';
         if (open) {
@@ -53,6 +66,7 @@ function createRecipeReading(state, content) {
     };
     function closeMenus(event) {
         if (!nav.contains(event.target)) closeJump();
+        else if (!more.contains(event.target) && !overflow.contains(event.target)) more.setAttribute('aria-expanded','false');
         if (shortcuts && !shortcuts.contains(event.target)) shortcuts.open = false;
     }
     let shortcuts;
@@ -64,6 +78,10 @@ function createRecipeReading(state, content) {
             event.preventDefault();
             closeJump();
             jump.focus({preventScroll:true});
+        } else if (more.getAttribute('aria-expanded') === 'true') {
+            event.preventDefault();
+            closeJump();
+            more.focus({preventScroll:true});
         } else if (shortcuts?.open) {
             event.preventDefault();
             shortcuts.open = false;
@@ -80,6 +98,7 @@ function createRecipeReading(state, content) {
     function track() {
         frame = 0;
         if (!nav.isConnected) return;
+        if (content.scrollTop <= 1) return highlight('overview');
         const edge = content.getBoundingClientRect().top + nav.offsetHeight + 32;
         const targets = links.slice(1).filter(link => !link.hidden)
             .map(link => ({id:link.dataset.jump, y:one(link.hash).getBoundingClientRect().top}));
@@ -87,7 +106,7 @@ function createRecipeReading(state, content) {
         const inView = targets.filter(item => item.y <= edge || last);
         const y = Math.max(...inView.map(item => item.y));
         const row = targets.filter(item => Math.abs(item.y - y) < 3);
-        highlight(row.find(item => item.id === selected)?.id || row[0]?.id || 'ingredients');
+        highlight(row.find(item => item.id === selected)?.id || row[0]?.id || 'overview');
     }
     function schedule() { if (!frame) frame = requestAnimationFrame(track); }
     content.addEventListener('scroll',schedule,{passive:true,signal});
@@ -181,6 +200,15 @@ function createRecipeReading(state, content) {
     }
     phone.addEventListener('change',resize,{signal});
     document.addEventListener('shopping:product',resize,{signal});
+    let restorePosition;
+    document.addEventListener('shopping:before-layout',()=>{
+        if (card.getClientRects().length) restorePosition = state.captureReading?.();
+    },{signal});
+    document.addEventListener('shopping:after-layout',()=>{
+        closeJump();
+        restorePosition?.();
+        restorePosition = null;
+    },{signal});
     resize();
 
     const planning = make('div','reading-plan');

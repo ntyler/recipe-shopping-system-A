@@ -9532,7 +9532,7 @@ function headerProfileMenuItems(menu) {
     const panel = headerProfileMenuPanel(menu);
     return panel
         ? [...panel.querySelectorAll('[role="menuitem"]')].filter(item => (
-            !item.disabled && item.getAttribute("aria-disabled") !== "true"
+            !item.disabled && item.getAttribute("aria-disabled") !== "true" && !item.closest("[hidden]")
         ))
         : [];
 }
@@ -9564,6 +9564,11 @@ function closeHeaderProfileMenu(menu, options = {}) {
     const wasOpen = !panel.hidden;
     clearHeaderProfileMenuTimers(menu);
     panel.hidden = true;
+    const admin = panel.querySelector("[data-profile-admin]");
+    if (admin) {
+        admin.setAttribute("aria-expanded", "false");
+        panel.querySelector("#appProfileAdminLinks").hidden = true;
+    }
     menu.classList.remove("is-open");
     trigger.setAttribute("aria-expanded", "false");
 
@@ -9751,6 +9756,13 @@ function bindHeaderProfileMenus() {
                 ? event.target.closest('[role="menuitem"]')
                 : null;
             if (item && panel.contains(item)) {
+                if (item.hasAttribute("data-profile-admin")) {
+                    const links = panel.querySelector("#appProfileAdminLinks");
+                    links.hidden = !links.hidden;
+                    item.setAttribute("aria-expanded", String(!links.hidden));
+                    if (!links.hidden) links.scrollIntoView({ block: "nearest" });
+                    return;
+                }
                 closeHeaderProfileMenu(menu);
             }
         });

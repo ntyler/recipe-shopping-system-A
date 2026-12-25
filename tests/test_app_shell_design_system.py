@@ -417,7 +417,9 @@ def test_header_profile_control_renders_accessible_grouped_dropdown_and_interact
     assert 'aria-controls="{{ profile_menu_id }}"' in menu_markup
     assert 'data-profile-menu-panel' in menu_markup
     assert 'role="menu"' in menu_markup
-    assert menu_markup.count('role="menuitem"') == 14
+    assert menu_markup.count('role="menuitem"') == 15
+    assert 'aria-controls="appProfileAdminLinks" aria-expanded="false"' in menu_markup
+    assert 'id="appProfileAdminLinks" hidden' in menu_markup
     assert "{% if current_user.is_admin and not is_guest_demo %}" in menu_markup
     assert "current_user.email" in menu_markup
     assert "current_user.display_name" in menu_markup
@@ -440,7 +442,7 @@ def test_header_profile_control_renders_accessible_grouped_dropdown_and_interact
         "Help Center",
         "Feedback &amp; Support",
         "What&rsquo;s New",
-        "ADMINISTRATION",
+        "Administration",
         "AI Model Management",
         "System Maintenance",
         "Sign Out",

@@ -229,7 +229,11 @@ export function createFoodReview(state, signal) {
             !matrix.summary.total ? 'Not assessed' : types.size ? 'Review rules' :
             shield.dataset.status === 'clear' ? 'No evident conflicts' : 'See assessment');
         if (types.size && summary.dataset.status !== 'conflict') summary.dataset.status = 'review';
-        for (const [name,total] of types) groups.append(node('span',name+' ('+total+')'));
+        for (const [name,total] of types) {
+            const label = node('span',name+' ('+total+')');
+            if (name === 'Confirmed conflict' || name === 'Possible conflict') label.className='reading-conflict';
+            groups.append(label);
+        }
         summary.title = [matrix.scope,'Each ingredient is counted once in the total and may appear in several categories.'].filter(Boolean).join(' · ');
     }
 

@@ -18,6 +18,11 @@ SHOPPING_LIST_SELECTIONS_FILE = scoped_package_path("shopping_list_recipe_select
 SHOPPING_LIST_LOCK = threading.RLock()
 
 
+def is_section_header(text):
+    text = str(text or "").strip()
+    return text.startswith("===") and text.endswith("===")
+
+
 def load_items():
     with SHOPPING_LIST_LOCK:
         if not SHOPPING_LIST_FILE.exists():
