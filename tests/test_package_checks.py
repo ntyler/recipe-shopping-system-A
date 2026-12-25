@@ -393,6 +393,13 @@ def test_nested_selected_and_alternative_bindings(packages):
     assert after["rows"][0]["checks"][0]["status"]=="confirmed_conflict"
     assert after["summary"]["total"]==initial["summary"]["total"]
     assert after["summary"]["affected"]==1
+    # The parent's new label has no wheat finding. The child remains a conflict
+    # on the combined assessment, both in the signed preview and after applying.
+    parent = manual(initial["rows"][0], 2)
+    parent["pages"][0].update(text="Salt", findings=[])
+    finding = save(k,dict(ctx,products=[parent]))["findings"][0]
+    assert finding["status"]=="insufficient_information"
+    assert finding["after"]==current()["rows"][0]["checks"][0]["status"]=="confirmed_conflict"
 
 
 def test_unreadable_and_manual_corrections(packages):
@@ -434,6 +441,30 @@ def test_replace_evidence_and_check_identity(packages):
     assert latest["id"]!=record["id"]
     assert matrix(k)["rows"][0]["checks"][0]["status"]=="possible_conflict"
     assert k.client.get("/api/food_rules/labels/"+record["photos"][0]).status_code==404
+
+
+def test_unclear_then_complete_scan_browser(packages):
+    """A good reading must not hide an earlier unresolved scan for the same row."""
+    k = packages
+    k.path.write_text(json.dumps(dict(avoid=[dict(label="Avoid citric acid", terms=["citric acid"])])))
+    k.groups = [1]*4
+    def panel(group):
+        data = dict(label(2), name="Chicken broth")
+        if len(k.events) == 1 and panel.index == 3:
+            data["quality"] = "partial"
+            data["panels"][0]["text"] += "\n[unclear]"
+            data["findings"].append(dict(value="unclear", kind="uncertain", parent="", quote="[unclear]", photo=1))
+        panel.index += 1
+        return data
+    panel.index = 0
+    k.make = panel
+    cookie = k.client.get_cookie(k.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "package_checks.cjs"
+    response = run_browser(k.app, f"require({json.dumps(str(script.resolve()))})", dict(
+        cookie=dict(name=cookie.key, value=cookie.value), unclear=True,
+        files=[panel_fixture(i,1) for i in range(4)]))
+    assert response == {"errors":[]}
+    assert k.events == [4, 4]
 
 
 def test_large_scan_browser(packages):

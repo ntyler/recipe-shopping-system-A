@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const base = process.argv[2];
-const {cookie,files,large,previous,retrySetup} = JSON.parse(fs.readFileSync(0,'utf8'));
+const {cookie,files,large,previous,retrySetup,unclear} = JSON.parse(fs.readFileSync(0,'utf8'));
 (async()=>{
     const browser=await chromium.launch({channel:'chrome'});
     const page=await browser.newPage({viewport:{width:1366,height:768},reducedMotion:'reduce'});
@@ -38,11 +38,72 @@ const {cookie,files,large,previous,retrySetup} = JSON.parse(fs.readFileSync(0,'u
         }
         await page.setViewportSize({width:1366,height:768});
     }
+    async function applyAndReturn(outcome, capture=false) {
+        const verdict=scan.locator('.pkg-verdict');
+        assert.equal(await verdict.getAttribute('data-outcome'),outcome);
+        assert(await btn(scan,'Apply & recheck').isDisabled());
+        await scan.getByLabel(/I checked/).check();
+        await btn(scan,'Apply & recheck').click();
+        await ready();
+        assert.equal(await scan.locator('h2').textContent(),'Applied to assessment');
+        assert.equal(await verdict.getAttribute('data-outcome'),outcome);
+        assert.equal(await scan.locator('.pkg-body').evaluate(n=>n.scrollTop),0);
+        assert.equal(await btn(scan,'Apply & recheck').count(),0);
+        if (capture) await verify('applied');
+        await btn(scan,'Back to assessment').click();
+        await scan.waitFor({state:'hidden'});
+        await btn(assessment,'View results for Chicken broth').first().waitFor();
+    }
     try {
         await page.goto(base+'/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview');
         await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
         const preview=page.locator('#recipePreviewPage');
         await btn(preview,'Bulk scan').waitFor();
+        if (unclear) {
+            await btn(preview,'Bulk scan').click();
+            async function review() {
+                await ready();
+                const chooser=page.waitForEvent('filechooser');
+                await btn(scan,'Upload photos').click();
+                await (await chooser).setFiles(files.map((file,i)=>({name:'panel'+i+'.png',mimeType:'image/png',buffer:Buffer.from(file,'base64')})));
+                await scan.getByLabel(/Send these/).check();
+                await btn(scan,'Read with AI').click();
+                await ready();
+                await btn(scan,'Check against rules').click();
+                await ready();
+            }
+            await review();
+            const uncertain=scan.getByRole('link',{name:/Review photo 4/});
+            await uncertain.waitFor();
+            const href=await uncertain.getAttribute('href');
+            await shot('incomplete');
+            await applyAndReturn('review');
+            await btn(assessment,'Check product for Chicken broth').click();
+            await review();
+            assert.match(await scan.locator('.pkg-guidance').innerText(),/Another scan .* incomplete/);
+            assert.equal(await scan.locator('.pkg-result .no_evident_conflict').count(),0);
+            assert.match(await scan.locator('.pkg-result').innerText(),/Needs more information.*Label · No evident conflict/s);
+            await shot('combined');
+            await applyAndReturn('review');
+            await btn(assessment,'View results for Chicken broth').click();
+            await ready();
+            const cards=scan.locator('.pkg-report');
+            assert.equal(await cards.count(),2);
+            const incomplete=cards.filter({hasText:'Review photo 4'});
+            await incomplete.locator(':scope > summary').click();
+            assert.equal(await uncertain.getAttribute('href'),href);
+            await incomplete.getByText('Photos & scan options').click();
+            await btn(incomplete,'Remove from assessment').click();
+            await scan.waitFor({state:'hidden'});
+            await btn(assessment,'View results for Chicken broth').click();
+            await ready();
+            assert.equal(await cards.count(),1);
+            assert.equal(await scan.locator('.pkg-verdict').getAttribute('data-outcome'),'clear');
+            await shot('clear');
+            assert.deepEqual(errors,[]);
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if (large || previous || retrySetup) {
             if (retrySetup) {
                 let first=true;
@@ -100,8 +161,7 @@ const {cookie,files,large,previous,retrySetup} = JSON.parse(fs.readFileSync(0,'u
             await btn(scan,'Check against rules').click();
             await ready();
             assert.equal(await scan.locator('.pkg-result a').count(),files.length,await scan.locator('.pkg-message').innerText());
-            await scan.getByLabel(/I checked/).check();
-            await btn(scan,'Apply & recheck').click();
+            await applyAndReturn('conflict');
             await assessment.locator('.pkg-count').first().waitFor();
             assert.equal(await assessment.locator('.pkg-count').count(),1);
             if (previous) {
@@ -253,19 +313,30 @@ const {cookie,files,large,previous,retrySetup} = JSON.parse(fs.readFileSync(0,'u
         await shot('phone-light-review');
         await quotes.first().scrollIntoViewIfNeeded();
         await shot('phone-quote');
-        await scan.getByLabel(/I checked/).check();
-        await btn(scan,'Apply & recheck').click();
-        await scan.waitFor({state:'hidden'});
+        await applyAndReturn('conflict',true);
         await assessment.locator('.pkg-count').first().waitFor();
         await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
         await verify('updated');
+        await btn(assessment,'View results for Chicken broth').click();
+        await ready();
+        assert.equal(await scan.locator('.pkg-verdict').getAttribute('data-outcome'),'conflict');
+        assert.equal(await scan.locator('.pkg-report').count(),1);
+        assert.deepEqual(await scan.locator('.pkg-result a').evaluateAll(nodes=>nodes.map(a=>a.href)),originalPhotos);
+        await verify('reopened');
+        await page.keyboard.press('Escape');
+        await scan.waitFor({state:'hidden'});
+        await btn(assessment,'Scan products').click();
+        await ready();
+        await btn(scan,'View results').click();
+        assert.equal(await scan.locator('.pkg-report').count(),3);
+        await btn(scan,'Back to assessment').click();
         await btn(assessment,'Verification Details').click();
         await assessment.getByText('Reviewed products',{exact:true}).waitFor();
         await btn(assessment,'Comparison Matrix').click();
         await shot('matrix');
         await btn(assessment,'Overview').click();
         await assessment.locator('.fra-overview-row').first().click();
-        await assessment.locator('.fra-detail .pkg-launch').click();
+        await btn(assessment.locator('.fra-detail'),'Check product for Chicken broth').click();
         await ready();
         await scan.locator('.pkg-library').waitFor();
         await scan.locator('.pkg-library > summary').click();

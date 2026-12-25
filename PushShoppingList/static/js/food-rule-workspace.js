@@ -272,11 +272,11 @@ export function openAssessment({actions, title, focus, recheck, origin, question
     const local = btn('↻  Recheck',()=>{box.close();recheck();},'fra-recheck');
     controls.append(withHelp(local,'recheck'));
     const scan = productScan && matrix.product_version && matrix.rows.some(r=>r.position);
-    function scanner(row) {
-        const button = btn(row ? 'Check product' : 'Scan products', async () => {
+    function scanner(row, viewResults=false) {
+        const button = btn(viewResults ? 'View results' : row ? 'Check product' : 'Scan products', async () => {
             try {
                 const {openScanner} = await import('./package-scanner.js');
-                if (box.open) openScanner({box, matrix, row, button, ...productScan,
+                if (box.open) openScanner({box, matrix, row, button, viewResults, ...productScan,
                     refresh:async ()=>{
                         const scroll = main.scrollTop;
                         const label = button.getAttribute('aria-label');
@@ -293,9 +293,20 @@ export function openAssessment({actions, title, focus, recheck, origin, question
                 message.textContent = 'Product scanner unavailable. Refresh and try again.';
             }
         }, 'pkg-launch');
+        if (viewResults) {
+            button.classList.add('pkg-view');
+            button.setAttribute('aria-label','View results for '+name(row));
+            return button;
+        }
         button.insertAdjacentHTML('afterbegin',packageCameraIcon);
         if (row) button.setAttribute('aria-label','Check product for '+name(row));
         return button;
+    }
+    function scanTools(row) {
+        if (!row.products?.length) return scanner(row);
+        const tools=el('div','pkg-tools');
+        tools.append(scanner(row,true),scanner(row));
+        return tools;
     }
     const bulkScan = scan && scanner(null);
     if (bulkScan) controls.append(bulkScan);
@@ -373,7 +384,7 @@ export function openAssessment({actions, title, focus, recheck, origin, question
             [row.alternative && 'Alternative',row.nested && row.path,qty(row),
                 complete+' of '+row.checks.length+' checks completed'].filter(Boolean).join(' · ')));
         const tools = el('div','fra-detail-tools');
-        if (scan && (row.position || row.package_parent)) tools.append(scanner(row));
+        if (scan && (row.position || row.package_parent)) tools.append(scanTools(row));
         if (row.position) {
             tools.append(question(row),btn('Edit & explore alternatives',()=>{box.close();edit(row);}));
         }
@@ -434,7 +445,7 @@ export function openAssessment({actions, title, focus, recheck, origin, question
             if (scan && r.position) {
                 grid.classList.add('pkg-enabled');
                 const wrapper = el('div','pkg-row');
-                wrapper.append(line,scanner(r));
+                wrapper.append(line,scanTools(r));
                 grid.append(wrapper);
             } else grid.append(line);
         }
@@ -449,7 +460,7 @@ export function openAssessment({actions, title, focus, recheck, origin, question
                     .filter(Boolean).join(' · '));
                 if (scan && (r.position || r.package_parent)) {
                     const wrapper=el('div','pkg-row');
-                    wrapper.append(line,scanner(r));
+                    wrapper.append(line,scanTools(r));
                     group.append(wrapper);
                 } else group.append(line);
             }
@@ -585,6 +596,7 @@ export function openAssessment({actions, title, focus, recheck, origin, question
                     const card = el('article','fra-card');
                     card.append(btn(name(row)+'  ›',()=>showDetail(row),'fra-link'),
                         el('p','',row.products.join(' · ')),el('p','fra-muted',row.product_summary));
+                    if (scan) card.append(scanner(row,true));
                     products.append(card);
                 }
                 body.append(el('h3','','Reviewed products'),products);

@@ -250,14 +250,19 @@ def _batch(body, session, targets, context, version, save):
             per_target[key].append(evidence.checks(previous, context))
     for (key, _, _, _), report in zip(staged, result):
         per_target[key].append(report["findings"])
+    # As in project(), a selected component can raise a concern on its parent.
+    components = defaultdict(list)
+    for key, _, row in targets.values():
+        if row.get("nested") and not row["alternative"]:
+            components[row["package_parent"]].extend(per_target[key])
     for key, _, row in targets.values():
         if not per_target[key]:
             continue
         proposed = deepcopy(row)
-        evidence.apply(proposed, per_target[key])
+        evidence.apply(proposed, per_target[key], components[row["id"]])
         for findings in per_target[key]:
             for finding, cell in zip(findings, proposed["checks"]):
-                finding["after"] = cell["status"]
+                finding.update(after=cell["status"], processing=cell["processing"])
     signature = fingerprint([version, staged, result])
     if not save:
         return dict(products=result, signature=signature)

@@ -56,24 +56,94 @@ function link(id, title) {
     node.rel = 'noopener';
     return node;
 }
+// A label reading and the assessment for its ingredient can disagree. Keep
+// the stronger concern visible, even when this package lists no matching term.
+const severity = ['confirmed_conflict','possible_conflict','insufficient_information',
+    'preference_not_met','preference_unverified','no_evident_conflict','preference_met','not_applicable'];
+const descriptions = {
+    confirmed_conflict:['confirmed conflict','confirmed conflicts'],
+    possible_conflict:['possible conflict','possible conflicts'],
+    insufficient_information:['check needs information','checks need information'],
+    preference_not_met:['unmet preference','unmet preferences'],
+    preference_unverified:['unverified preference','unverified preferences'],
+    no_evident_conflict:['with no evident conflict','with no evident conflict'],
+    preference_met:['preference met','preferences met'],
+    not_applicable:['not applicable','not applicable']
+};
+const outcomes = {
+    conflict:['×','Conflict found'], review:['!','Needs review'],
+    clear:['✓','No evident conflict'], empty:['–','No applicable checks']
+};
+function strongest(c) {
+    const statuses = [c.status, c.after ?? c.status];
+    if (statuses.some(s=>!severity.includes(s))) statuses.push('insufficient_information');
+    if (c.processing && c.processing!=='completed') statuses.push('insufficient_information');
+    return severity.find(s=>statuses.includes(s)) || 'insufficient_information';
+}
+function summarize(product) {
+    const counts = new Map();
+    for (const finding of product.findings) {
+        const status = strongest(finding);
+        counts.set(status,(counts.get(status)||0)+1);
+    }
+    const applicable = product.findings.length-(counts.get('not_applicable')||0);
+    const outcome = !applicable ? 'empty' : counts.has('confirmed_conflict') ? 'conflict' :
+        product.quality!=='complete' || severity.slice(1,5).some(s=>counts.has(s)) ? 'review' : 'clear';
+    const summary = outcome==='clear' ? applicable+(applicable===1?' rule checked':' rules checked') :
+        severity.filter(s=>counts.has(s)).map(s=>{
+            const n=counts.get(s);
+            return n+' '+descriptions[s][n===1 ? 0 : 1];
+        }).join(' · ');
+    return {product,outcome,summary};
+}
+function verdict(reports,skipped) {
+    const group = key=>reports.filter(r=>r.outcome===key);
+    const key = group('conflict').length ? 'conflict' : group('empty').length===reports.length ? 'empty' :
+        group('clear').length===reports.length ? 'clear' : 'review';
+    const [symbol,title] = outcomes[key];
+    const panel = el('section','','pkg-verdict');
+    panel.dataset.outcome=key;
+    panel.setAttribute('role','status');
+    const icon=el('span',symbol);
+    icon.setAttribute('aria-hidden','true');
+    const detail=el('div');
+    const summary=reports.length===1 ? reports[0].summary : [
+        [group('conflict').length,'with conflicts'],[group('review').length,'to review'],
+        [group('clear').length,'with no evident conflict'],[group('empty').length,'without applicable checks']
+    ].filter(([n])=>n).map(([n,label])=>n+' '+label).join(' · ');
+    detail.append(el('h3',title),el('p',reports.length===1 ? reports[0].product.title : reports.length+' products'),
+        el('span',summary || 'No active rules for this selection.'));
+    if (skipped) detail.append(el('small',skipped,'pkg-flag'));
+    panel.append(icon,detail);
+    return panel;
+}
 function results(checks,photos) {
     const list = el('div','','pkg-results');
-    for (const c of checks) {
+    const rank = c=>severity.indexOf(strongest(c));
+    for (const c of [...checks].sort((a,b)=>rank(a)-rank(b))) {
         const card = el('article','','pkg-result');
         const rule = el('div');
         rule.append(el('strong',c.label),el('small',c.people));
         if (c.before) {
-            const original = el('div');
-            original.append(el('small','Recipe'),el('span',states[c.before]));
-            original.append(el('small',c.prior));
+            const original = fold('Original recipe');
+            original.append(el('small',states[c.before]),el('small',c.prior));
             rule.append(original);
         }
         const detail = el('div');
-        detail.append(el('strong',c.status==='no_evident_conflict'?'✓ No evident conflict on the reviewed label':states[c.status] || c.status,c.status),el('p',c.reason));
+        const status = strongest(c);
+        const labelDiffers=c.after && c.status!==c.after;
+        detail.append(el('strong',states[status],status));
+        if (labelDiffers) {
+            const plain=s=>(states[s] || 'Unverified').replace(/^. /,'');
+            detail.append(el('small','Ingredient · '+plain(c.after)+'   /   Label · '+plain(c.status)));
+            if (status===c.after) detail.append(el('p',c.after===c.before ?
+                'The original recipe concern still applies.' : 'Other evidence for this ingredient affects the result.'));
+        }
+        if (c.processing && c.processing!=='completed')
+            detail.append(el('small','Ingredient check incomplete.'));
+        detail.append(el('p',(labelDiffers?'This label · ':'')+c.reason));
         for (const proof of c.citations)
             detail.append(link(proof.photo,'“'+proof.quote+'” · Photo '+(photos.indexOf(proof.photo)+1)+' ↗'));
-        if (c.after) detail.append(el('small','Assessment · '+states[c.after]+
-            (c.before===c.after?' (unchanged)':' (changed)'),'pkg-change'));
         card.append(rule,detail);
         list.append(card);
     }
@@ -81,7 +151,7 @@ function results(checks,photos) {
     return list;
 }
 
-export function openScanner({box, matrix, row, button:origin, session, preview, refresh}) {
+export function openScanner({box, matrix, row, button:origin, session, preview, refresh, viewResults=false}) {
     const modal = el('dialog','','pkg-dialog');
     modal.setAttribute('aria-label','Check product labels');
     const header = el('header');
@@ -105,7 +175,8 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
     for (const r of rows) choices[r.id] = (r.alternative ? 'Alternative · ' : '')+
         r.ingredient + (r.path ? ' · '+r.path : '')+' · row '+((r.position || r.parent_position)[0]+1)+'.'+((r.position || r.parent_position)[2]+1);
     const pages = [], groups = [];
-    let busy=false, stage=0, records=[], serial=0, replacing, response, proposals;
+    let applied=false, stage=viewResults ? 3 : 0;
+    let busy=false, records=[], serial=0, replacing, response, proposals;
     let chunkSize, previousServer=false, setupError='';
     const setMessage = (text,error=false)=>{
         notice.textContent = text;
@@ -145,6 +216,10 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
             if (!signal.aborted) setMessage(e.message,true);
         } finally {
             busy = body.inert = footer.inert = false;
+            if (modal.open && stage>=2 && !notice.textContent) {
+                const heading=body.querySelector('.pkg-verdict h3');
+                if (heading) { heading.tabIndex=-1; heading.focus({preventScroll:true}); }
+            }
             modal.setAttribute('aria-busy','false');
         }
     }
@@ -163,6 +238,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
             setupError='';
         } catch (error) {
             if (signal.aborted) return;
+            stage=0;
             setupError=error.message;
             chunkSize=undefined;
             previousServer=false;
@@ -179,44 +255,50 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
             finish();
         });
     }
+    function recordDetails(r,title) {
+        const line=fold(title);
+        line.append(el('p',[r.label.barcode, r.source, r.date, modes[r.mode],
+            r.expired ? 'Rescan required' : r.mode==='once' ? 'Current session only' : 'Recheck after 90 days'].filter(Boolean).join(' · ')));
+        const photos = el('div','','pkg-actions');
+        r.photos.forEach((id,i)=>photos.append(link(id,'Photo '+(i+1)+' ↗')));
+        const actions = el('div','','pkg-actions');
+        if (r.applied.length) actions.append(button('Remove from assessment',()=>manage('detach',r)));
+        if (!r.expired && r.mode!=='once') {
+            let target = row?.id || '';
+            actions.append(field('Use for',target,v=>target=v,choices),button('Use saved label',()=>{
+                if (!target) return setMessage('Select an ingredient for this product.',true);
+                if (confirm('Confirm the exact brand, barcode, variant and unchanged formulation for '+choices[target]+'?'))
+                    manage('reuse',r,{target,confirm:true});
+            }));
+        }
+        if (r.mode==='preferred') actions.append(button('Remove preference',()=>manage('unprefer',r)));
+        actions.append(button('Rescan & replace',()=>{
+            replacing = r;
+            stage=0;
+            draw();
+            setMessage('Select a replacement package. The previous scan stays until you confirm.');
+        }),button('Delete scan',()=>{
+            if (confirm('Delete this scan and its product preference everywhere in your account?')) manage('delete',r);
+        }));
+        const transcript = fold('Reviewed and original text');
+        r.label.panels.forEach((panel,i)=>{
+            transcript.append(el('strong','Photo '+(i+1)),el('p',panel.text));
+            const source = r.originals[i]?.panels[0].text;
+            if (source && source!==panel.text) transcript.append(el('small','Original · '+source));
+            for (const f of r.originals[i]?.findings || [])
+                transcript.append(el('small','Read · '+kinds[f.kind]+' · '+f.value+' · “'+f.quote+'”'));
+            for (const f of r.label.findings.filter(f=>f.photo===i+1))
+                transcript.append(el('small',(f.accepted?'Included':'Excluded')+' · '+kinds[f.kind]+' · '+f.value+' · “'+f.quote+'”'));
+        });
+        line.append(photos,transcript,actions);
+        return line;
+    }
     function history() {
         const list = fold('Saved and current checks ('+records.length+')');
         list.className = 'pkg-library';
         for (const r of records) {
-            const line = fold(r.title+' · '+(r.expired?'Expired':r.applied.length?'In use':modes[r.mode]));
-            line.append(el('p',[r.label.barcode, r.source, r.date, modes[r.mode],
-                r.expired ? 'Rescan required' : r.mode==='once' ? 'Current session only' : 'Recheck after 90 days'].filter(Boolean).join(' · ')));
-            const photos = el('div','','pkg-actions');
-            r.photos.forEach((id,i)=>photos.append(link(id,'Photo '+(i+1)+' ↗')));
-            const actions = el('div','','pkg-actions');
-            if (r.applied.length) actions.append(button('Remove from assessment',()=>manage('detach',r)));
-            if (!r.expired && r.mode!=='once') {
-                let target = row?.id || '';
-                actions.append(field('Use for',target,v=>target=v,choices),button('Use saved label',()=>{
-                    if (!target) return setMessage('Select an ingredient for this product.',true);
-                    if (confirm('Confirm the exact brand, barcode, variant and unchanged formulation for '+choices[target]+'?'))
-                        manage('reuse',r,{target,confirm:true});
-                }));
-            }
-            if (r.mode==='preferred') actions.append(button('Remove preference',()=>manage('unprefer',r)));
-            actions.append(button('Rescan & replace',()=>{
-                replacing = r;
-                draw();
-                setMessage('Select a replacement package. The previous scan stays until you confirm.');
-            }),button('Delete scan',()=>{
-                if (confirm('Delete this scan and its product preference everywhere in your account?')) manage('delete',r);
-            }));
-            const transcript = fold('Reviewed and original text');
-            r.label.panels.forEach((panel,i)=>{
-                transcript.append(el('strong','Photo '+(i+1)),el('p',panel.text));
-                const source = r.originals[i]?.panels[0].text;
-                if (source && source!==panel.text) transcript.append(el('small','Original · '+source));
-                for (const f of r.originals[i]?.findings || [])
-                    transcript.append(el('small','Read · '+kinds[f.kind]+' · '+f.value+' · “'+f.quote+'”'));
-                for (const f of r.label.findings.filter(f=>f.photo===i+1))
-                    transcript.append(el('small',(f.accepted?'Included':'Excluded')+' · '+kinds[f.kind]+' · '+f.value+' · “'+f.quote+'”'));
-            });
-            line.append(photos,transcript,actions,results(r.findings,r.photos));
+            const line=recordDetails(r,r.title+' · '+(r.expired?'Expired':r.applied.length?'In use':modes[r.mode]));
+            line.append(el('strong','Label only'),results(r.findings,r.photos));
             list.append(line);
         }
         return list;
@@ -504,6 +586,107 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
         stage=2;
         draw();
     }
+    function inScope(target) {
+        return target && (!row || row===target || (target.package_parent===row.id && !target.alternative));
+    }
+    function currentProducts() {
+        const products=[];
+        for (const record of records) {
+            if (record.expired) continue;
+            for (const id of record.applied) {
+                const target=matrix.rows.find(r=>r.id===id);
+                if (!inScope(target)) continue;
+                const findings=record.findings.map((finding,i)=>{
+                    const cell=target.checks[i];
+                    if (!cell || cell.label!==finding.label || cell.category!==finding.category)
+                        return {...finding,after:'insufficient_information'};
+                    return {...finding,before:cell.original_status || cell.status,
+                        prior:cell.original_explanation || cell.explanation,after:cell.status,processing:cell.processing};
+                });
+                products.push({record,findings,title:record.title,mode:record.mode,ingredient:target.ingredient,
+                    alternative:target.alternative,target:id,quality:record.label.quality,photos:record.photos,
+                    panels:record.photos.map((id,i)=>({id,findings:record.label.findings.filter(f=>f.photo===i+1)}))});
+            }
+        }
+        return products;
+    }
+    function reviewProducts() {
+        const photos=pages.map(p=>p.id);
+        return response.products.map((product,i)=>({...product,photos,
+            target:proposals[i].target,panels:proposals[i].pages.map(panel=>pages.find(p=>p.id===panel.id))}));
+    }
+    function guidance(product,products) {
+        const line=el('div','','pkg-guidance');
+        if (product.quality!=='complete') {
+            const uncertain=product.panels.filter(p=>p.findings.some(f=>f.kind==='uncertain' || !f.accepted));
+            const help=el('p','Incomplete label. Check the full ingredient list and warnings. ','pkg-flag');
+            for (const p of uncertain) help.append(link(p.id,'Review photo '+(product.photos.indexOf(p.id)+1)+' ↗ '));
+            line.append(help);
+        }
+        const others=products.filter(p=>p!==product && p.target===product.target);
+        const attached=product.record ? [] : records.filter(r=>r.applied.includes(product.target) &&
+            !r.expired && r!==replacing);
+        if (others.length || attached.length) {
+            const partial=others.some(p=>p.quality!=='complete') || attached.some(r=>r.label.quality!=='complete');
+            line.append(el('p',partial ? 'Another scan for this ingredient is incomplete. Review the other label in View results.' :
+                'This ingredient’s assessment includes other scans. Each label is shown separately.'));
+        }
+        return line;
+    }
+    function showReports(products,skipped='') {
+        const reports=products.map(summarize);
+        const order=Object.keys(outcomes);
+        reports.sort((a,b)=>order.indexOf(a.outcome)-order.indexOf(b.outcome));
+        body.append(verdict(reports,skipped),el('small',
+            'Results cover these products and their matched ingredients only. “Not listed” does not prove absence.'));
+        for (const {product,outcome,summary} of reports) {
+            const card=reports.length===1 ? el('section') : fold(product.title);
+            card.className='pkg-product pkg-report';
+            if (reports.length>1) {
+                const [symbol,title]=outcomes[outcome];
+                const badge=el('span',symbol+' '+title);
+                badge.dataset.outcome=outcome;
+                card.firstChild.append(badge,el('small',[product.ingredient,
+                    product.quality!=='complete' && 'Incomplete label',summary].filter(Boolean).join(' · ')));
+                card.open=outcome==='conflict';
+            }
+            card.append(el('strong',[(product.alternative?'Alternative · ':'')+product.ingredient,
+                modes[product.mode], product.quality==='complete'?'Panel read':'Incomplete label'].join(' · ')));
+            const help=guidance(product,products);
+            if (help.childElementCount) card.append(help);
+            if (product.record) card.append(recordDetails(product.record,'Photos & scan options'));
+            card.append(results(product.findings,product.photos));
+            body.append(card);
+        }
+        if (products.some(p=>p.mode==='once'))
+            body.append(el('small','“Use once” results are available until you leave or reload this recipe, for up to 12 hours.'));
+    }
+    function reviewChecks() {
+        const products=reviewProducts();
+        const duplicates=pages.filter(p=>p.duplicate).length;
+        const skipped=pages.length-duplicates-proposals.reduce((n,g)=>n+g.pages.length,0);
+        const exclusions=[skipped && skipped+(skipped===1?' photo excluded':' photos excluded'),
+            duplicates && duplicates+(duplicates===1?' duplicate ignored':' duplicates ignored')].filter(Boolean);
+        showReports(products,exclusions.join(' · '));
+        if (applied) {
+            footer.append(el('span','To reopen this report, select View results beside the ingredient.'),
+                button('Back to assessment',()=>modal.close(),'pkg-primary'));
+            return;
+        }
+        const apply=button('Apply & recheck',()=>run(async()=>{
+            close.disabled=true;
+            try {
+                // The server recomputes the projection and checks the review signature
+                // on apply. Keep that exact report visible until the user dismisses it.
+                await request('apply',{products:proposals,signature:response.signature,confirm:true});
+                applied=true;
+                draw();
+            } finally { close.disabled=false; }
+        },'Applying reviewed evidence…'),'pkg-primary');
+        apply.disabled=true;
+        const confirm=tick('I checked the matches and findings against the photos.',false,v=>apply.disabled=!v);
+        footer.append(confirm,button('‹ Edit matches',()=>{stage=1;draw();}),apply);
+    }
     function draw(keep=false) {
         const scroll = body.scrollTop;
         if (stage<2) response=proposals=undefined;
@@ -512,6 +695,9 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
             if (stage===i) step.setAttribute('aria-current','step');
             return step;
         }));
+        title.firstChild.textContent=applied ? 'Applied to assessment' : stage===3 ? 'Scan results' :
+            stage===2 ? 'Review before applying' : row ? 'Check product' : 'Scan products';
+        steps.hidden=applied || stage===3;
         body.replaceChildren();
         footer.replaceChildren();
         setMessage('');
@@ -525,6 +711,9 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
                     'This server is still running the previous scanner. Restart AI Pantry and retry here to process all the photos.'),
                     button('Retry connection',()=>run(loadChecks,'Loading scanner settings…')));
                 body.append(warning);
+            }
+            if (!replacing && records.some(r=>!r.expired && r.applied.some(id=>inScope(matrix.rows.find(t=>t.id===id))))) {
+                body.append(button('View results',()=>{stage=3;draw();},'pkg-view'));
             }
             if (replacing) body.append(el('p','Replacing '+replacing.title+' after confirmation.'),button('Cancel replacement',()=>{replacing=null;draw();}));
             const hero = el('section','','pkg-intake');
@@ -557,25 +746,14 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
                 gallery(false));
             for (const g of groups) if (members(g).length) body.append(groupCard(g));
             footer.append(button('‹ Photos',()=>{stage=0;draw();}),button('Check against rules',()=>run(compare),'pkg-primary'));
+        } else if (stage===2) {
+            reviewChecks();
         } else {
-            body.append(el('h3','Review before applying'),el('p',
-                'These checks cover the photographed packages only. Preparation and other ingredients can change the result. “Not listed” does not establish absence.'));
-            const skipped = pages.length-proposals.reduce((n,g)=>n+g.pages.length,0);
-            if (skipped) body.append(el('p',skipped+' photos will be skipped.','pkg-hint'));
-            for (const product of response.products) {
-                const card=el('section','','pkg-product');
-                card.append(el('h3',product.title),
-                    el('small',[(product.alternative?'Alternative · ':'')+product.ingredient,modes[product.mode],
-                        product.quality==='complete'?'Panel read':'Incomplete label'].join(' · ')),results(product.findings,pages.map(p=>p.id)));
-                body.append(card);
-            }
-            const apply=button('Apply & recheck',()=>run(async()=>{
-                await request('apply',{products:proposals,signature:response.signature,confirm:true});
-                finish();
-            },'Applying reviewed evidence…'),'pkg-primary');
-            apply.disabled=true;
-            body.append(tick('I checked the product matches and included findings against these photos.',false,v=>apply.disabled=!v));
-            footer.append(button('‹ Edit matches',()=>{stage=1;draw();}),apply);
+            const current=currentProducts();
+            if (current.length) showReports(current);
+            else body.append(el('p',!chunkSize ? 'Loading scan results…' : 'No current scans for this selection.'));
+            footer.append(button('Scan another product',()=>{stage=0;draw();}),
+                button('Back to assessment',()=>modal.close(),'pkg-primary'));
         }
         body.scrollTop=keep?scroll:0;
     }
@@ -583,9 +761,11 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
         controller.abort();
         pages.forEach(p=>URL.revokeObjectURL(p.src));
         modal.remove();
-        if (origin.isConnected && box.open) origin.focus({preventScroll:true});
+        if (applied && box.open) refresh();
+        else if (origin.isConnected && box.open) origin.focus({preventScroll:true});
     },{once:true});
     box.addEventListener('close',()=>modal.close(),{once:true,signal});
+    modal.oncancel=e=>{ if (close.disabled) e.preventDefault(); };
     modal.onkeydown=e=>e.stopPropagation();
     document.body.append(modal);
     draw();
