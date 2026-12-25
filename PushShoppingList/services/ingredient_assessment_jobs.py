@@ -81,6 +81,13 @@ def validate(result, names):
     return parsed
 
 
+def mark_analysis_stage(stage):
+    """Track the current operation on this job only, without writing progress."""
+    work = _RUNNING.get()
+    if work:
+        work.analysis_stage = stage
+
+
 def send(body, action, model):
     from .recipe_extract_service import openai_client_with_timeout
     from . import recipe_discovery
@@ -148,6 +155,7 @@ class Work:
         self.requests = (job.get("result_payload") or {}).get("provider_requests", 0)
         self.completed = 0
         self.heartbeat = 0
+        self.analysis_stage = "prepare"
 
     def renew(self, db, now):
         if now - self.heartbeat >= knowledge.LEASE // 4:
@@ -314,6 +322,7 @@ def run_assessment(job_id, payload):
     try:
         if work.payload.get("analyze"):
             rule_analysis_jobs.run(work)
+            work.analysis_stage = "save"
         else:
             _composition(work, work.payload["ingredients"])
         return jobs.complete_job(job_id, work.result())
@@ -323,7 +332,11 @@ def run_assessment(job_id, payload):
     except recipe_discovery.DiscoveryError as exc:
         error = "AI allowance reached" if exc.status == 429 else "AI is not configured"
     except Exception as exc:
-        current_app.logger.warning("Ingredient assessment incomplete (%s)", type(exc).__name__)
+        if work.payload.get("analyze"):
+            error = rule_analysis_jobs.failure_message(work, exc)
+            current_app.logger.warning("%s", error)
+        else:
+            current_app.logger.warning("Ingredient assessment incomplete (%s)", type(exc).__name__)
     finally:
         _RUNNING.reset(token)
     release(job_id, error)

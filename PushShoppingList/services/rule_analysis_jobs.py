@@ -10,6 +10,38 @@ from .job_runtime_context import model_value_for_env
 
 ACTION = "food-rule-analysis"
 PAIR_LIMIT = 36
+
+# Only these fixed descriptions may leave the worker. Never interpolate an
+# exception, SDK field or model text into the persisted job or claim error.
+FAILURES = {
+    "prepare": "Could not prepare the rule analysis.",
+    "request": "The AI request did not return a completion.",
+    "record": "Could not record request usage locally.",
+    "response": "The AI response was missing or unreadable.",
+    "refusal": "The provider declined the request.",
+    "length": "The response reached the output limit.",
+    "json": "The response contained invalid JSON.",
+    "coverage": "The response had incomplete or duplicate rule coverage.",
+    "checks": "A rule check failed validation.",
+    "composition": "Ingredient composition failed validation.",
+    "save": "Could not apply the validated results locally.",
+}
+FAILURE_MESSAGES = {stage: "AI assessment incomplete. " + text for stage, text in FAILURES.items()}
+
+
+class InvalidResponse(ValueError):
+    """A known failure category, independent of the untrusted response."""
+
+    def __init__(self, category):
+        super().__init__(category)
+        self.category = category
+
+
+def failure_message(work, exc):
+    stage = exc.category if isinstance(exc, InvalidResponse) else work.analysis_stage
+    return FAILURE_MESSAGES.get(stage, "AI assessment incomplete. Rule analysis failed.")
+
+
 FINDINGS = ("no_indication", "potential_conflict", "cross_contact", "verify", "unknown")
 PAIR = jobs._object({"ingredient": {"type": "integer"}, "rule": {"type": "integer"},
                      "finding": {"type": "string", "enum": list(FINDINGS)},
@@ -41,10 +73,10 @@ GENERIC = re.compile(r"(?:(?:the |product )?(?:formulations?|recipes?|ingredient
 
 def validate(result, names, keys, composition):
     if not isinstance(result, dict) or set(result) != ({"checks", "assessments"} if composition else {"checks"}):
-        raise ValueError("Wrong assessment format.")
+        raise InvalidResponse("response")
     checks = result["checks"]
     if not isinstance(checks, list) or len(checks) != len(names)*len(keys):
-        raise ValueError("Incomplete rule coverage.")
+        raise InvalidResponse("coverage")
     findings = {}
     for check in checks:
         if not isinstance(check, dict) or set(check) != set(PAIR["required"]):
@@ -54,8 +86,10 @@ def validate(result, names, keys, composition):
             raise ValueError("Unknown pair.")
         pair = names[i], keys[j]
         finding = check["finding"]
-        if pair in findings or finding not in FINDINGS:
-            raise ValueError("Duplicate or invalid finding.")
+        if pair in findings:
+            raise InvalidResponse("coverage")
+        if finding not in FINDINGS:
+            raise ValueError("Invalid finding.")
         for field in ("reason", "verify"):
             text = check[field]
             if not isinstance(text, str) or (text and (not knowledge.clean(text, 260) or CLAIM.search(text))):
@@ -70,7 +104,10 @@ def validate(result, names, keys, composition):
         if finding == "unknown":
             reason, verify = "Composition insufficiently documented", "Check the full ingredient list"
         findings[pair] = dict(finding=finding, reason=reason, verify=verify)
-    rows = jobs.validate({"assessments": result["assessments"]}, names) if composition else {}
+    try:
+        rows = jobs.validate({"assessments": result["assessments"]}, names) if composition else {}
+    except ValueError:
+        raise InvalidResponse("composition") from None
     return findings, rows
 
 
@@ -89,18 +126,40 @@ def request_fields(names, specs, context, composition):
         response_format=schema, store=False, max_completion_tokens=6000)
 
 
+def _decode_response(response):
+    # A complete-looking JSON object does not override an explicit non-completion.
+    if not getattr(response, "choices", None):
+        raise InvalidResponse("response")
+    choice = response.choices[0]
+    finish = getattr(choice, "finish_reason", None)
+    message = getattr(choice, "message", None)
+    if finish == "content_filter" or getattr(message, "refusal", None):
+        raise InvalidResponse("refusal")
+    if finish == "length":
+        raise InvalidResponse("length")
+    raw = getattr(message, "content", None)
+    if not isinstance(raw, str) or len(raw) > 48000:
+        raise InvalidResponse("response")
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):
+        raise InvalidResponse("json") from None
+
+
 def research(names, specs, context, composition):
     from .recipe_extract_service import build_openai_chat_payload
     model = model_value_for_env(knowledge.MODEL)[0]
     body, _, model = build_openai_chat_payload(
         model, ACTION, **request_fields(names, specs, context, composition))
+    jobs.mark_analysis_stage("request")
     response = jobs.send(body, ACTION, model)
+    jobs.mark_analysis_stage("record")
     jobs.record_openai_usage(response, ACTION, model=model,
                              metadata=dict(source_kind=ACTION, ingredient_count=len(names), rule_count=len(specs)))
-    raw = response.choices[0].message.content
-    if not isinstance(raw, str) or len(raw) > 48000:
-        raise ValueError("Incomplete response.")
-    pairs, rows = validate(json.loads(raw), names, list(specs), composition)
+    jobs.mark_analysis_stage("response")
+    result = _decode_response(response)
+    jobs.mark_analysis_stage("checks")
+    pairs, rows = validate(result, names, list(specs), composition)
     return pairs, rows, model
 
 
@@ -282,6 +341,8 @@ def run(work):
                 group, names, work.specs, work.payload.get("retry")):
             work.check(batch, subset, composition=composition)
             pairs, rows, model = research(batch, subset, work.payload["context"], composition)
+            work.analysis_stage = "save"
             work.check(batch, subset, result_model=model)
             _publish(work, batch, subset, part, pairs, rows, remaining, progress)
             work.progress("Evaluating food rules", 0 if remaining else len(batch))
+            work.analysis_stage = "prepare"

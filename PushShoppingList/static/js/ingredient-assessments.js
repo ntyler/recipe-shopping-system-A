@@ -102,6 +102,13 @@ window.ingredientAssessments = (() => {
             report.scrollTop = 0;
         };
         container.append(trigger,report);
+        const failures = (matrix.failures || []).join('\n');
+        if (failures) {
+            const notice = element('div', failures);
+            notice.className = 'ingredient-ai-progress';
+            notice.setAttribute('role', 'status');
+            container.append(notice);
+        }
         function draw() {
             if (report.childElementCount) return;
             const header = element('header');
@@ -135,6 +142,7 @@ window.ingredientAssessments = (() => {
             if (count < eligible) report.append(element('div','Incomplete AI coverage · ' +
                 Object.entries(matrix.counts).filter(([k]) => k !== 'assessed' && k !== 'local_only')
                     .map(([k,n]) => coverageLabels[k] + ' (' + n + ')').join(' · ')));
+            if (failures) report.append(element('div', failures));
             if (matrix.counts.local_only) report.append(element('small',
                 number(matrix.counts.local_only,'local-only check') + ' outside AI coverage'));
             if (matrix.eligible_pairs != null) report.append(element('small',

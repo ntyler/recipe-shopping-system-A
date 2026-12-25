@@ -158,6 +158,7 @@ def matrix(items, rules, household, evaluations):
     ordered = [(key(c, r), r, household.names(r["people"])) for c in CATEGORIES for r in rules.get(c, ())]
     rows = []
     counts = {}
+    failures = set()
     identities = set()
     compared = {}
     local_decisive = unresolved = 0
@@ -191,6 +192,14 @@ def matrix(items, rules, household, evaluations):
                 info = pair_info(name, CONTEXT.get(), rid, data, rid in specs, allowed=allowed)
                 coverage = info["coverage"]
                 counts[coverage] = counts.get(coverage, 0) + 1
+                if coverage == "failed":
+                    # Only the current pair's claim can supply a diagnostic. Never
+                    # forward arbitrary stored errors or claims from another context.
+                    from .rule_analysis_jobs import FAILURE_MESSAGES
+                    _, job = data["pair_jobs"][name, CONTEXT.get(), rid]
+                    claim = data["requests"].get(knowledge.rule_claim(job, name))
+                    if claim and claim[0] == job and claim[2] in FAILURE_MESSAGES.values():
+                        failures.add(claim[2])
                 if decisions and all(knowledge.normalize(t) in decisions for t in rule["terms"]):
                     info = dict(coverage=coverage, decision="User decision takes precedence")
                 decisive = (check.get("presence") == "confirmed" or check.get("state") == "verified_compatible"
@@ -213,7 +222,7 @@ def matrix(items, rules, household, evaluations):
                       option.get("label", "") if len(group["options"]) > 1 else "")
     total = sum(counts.values())
     eligible = total - counts.get("local_only", 0)
-    return dict(rows=rows, counts=counts, checked=now, rules=len(ordered),
+    return dict(rows=rows, counts=counts, failures=sorted(failures), checked=now, rules=len(ordered),
                 occurrences=len(rows), unique_ingredients=len(identities), eligible_pairs=eligible,
                 local_decisive=local_decisive, unresolved=unresolved,
                 ai_remaining=eligible - counts.get("assessed", 0),
