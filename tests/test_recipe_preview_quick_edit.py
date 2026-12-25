@@ -1410,11 +1410,16 @@ def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
             if (request.url().startsWith(base + '/api/recipe/')) requests.push(request.url());
         });
 
-        // Quick Edit shares the same thirteen commands and separate help controls.
+        // Both columns must preserve the same group boundaries, even when a label wraps.
         await trigger.click();
         const layout = await menu.boundingBox();
-        assert.equal(await menu.getByRole('menuitem').count(), 13);
-        assert.equal(await menu.locator('[data-ai-help]').count(), 13);
+        const orderByGroup = ['infer','recipe','ingredients','description','steps','|','food_assessment','|','report','settings'];
+        assert.deepEqual(await menu.locator('[role=menu] > *').evaluateAll(nodes =>
+            nodes.map(n => n.dataset.aiTool || n.getAttribute('role') === 'separator' && '|')), orderByGroup);
+        assert.deepEqual(await menu.locator('[role=group] > *').evaluateAll(nodes =>
+            nodes.map(n => n.dataset.aiHelp || n.classList.contains('recipe-ai-divider') && '|')), orderByGroup);
+        assert.equal(await menu.getByRole('menuitem',{name:'Food Rule Assessment',exact:true}).count(),1);
+        assert.equal(await action('food_assessment').locator('small').innerText(),'Check ingredients against your rules');
         await help('infer').hover();
         await panel.waitFor();
         assert.equal(await panel.getAttribute('role'), 'tooltip');
@@ -1448,13 +1453,14 @@ def test_ai_tool_help_is_independent_of_recipe_actions(monkeypatch, tmp_path):
 
         for (const [id, effect] of Object.entries({
             infer:'Updates draft', recipe:'Updates draft', ingredients:'Updates draft',
-            description:'Review first', steps:'Review first', report:'Read only', settings:'Settings only',
+            description:'Review first', steps:'Review first', food_assessment:'Read only', report:'Read only', settings:'Settings only',
         })) {
             await help(id).click();
-            assert.equal(await panel.locator('#recipeAiHelpTitle').innerText(), await action(id).innerText());
+            assert.equal(await panel.locator('#recipeAiHelpTitle').innerText(),
+                await action(id).locator('span:not([aria-hidden])').innerText());
             assert.equal(await panel.locator('.ai-help-impact').innerText(), effect);
             const kinds = await impact.evaluateAll(nodes => [...new Set(nodes.map(n => n.dataset.aiImpact))]);
-            if (['settings','report'].includes(id)) {
+            if (['settings','report','food_assessment'].includes(id)) {
                 assert.deepEqual(kinds, []);
                 assert(await panel.locator('.ai-help-targets').isHidden());
             } else {
@@ -1559,7 +1565,7 @@ def test_preview_ai_tools_share_draft_and_restore_on_cancel(monkeypatch, tmp_pat
         await page.setViewportSize({width:390, height:844});
         const editing = () => preview.evaluate(el => el.classList.contains('is-quick-editing'));
         await trigger.press('ArrowDown');
-        assert.equal(await menu.getByRole('menuitem').count(), 13);
+        assert.equal(await menu.getByRole('menuitem').count(), 8);
         assert.equal(await item('steps').innerText(), 'Auto-Fill Step Details');
         await page.keyboard.press('End');
         assert(await item('settings').evaluate(el => el === document.activeElement));

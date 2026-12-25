@@ -60,9 +60,9 @@ function recipeAiToolExplanation(action, scope) {
         };
     case "food_assessment":
         return {
-            impact: "Read only", usage: "No AI usage on open",
-            summary: "Review ingredients against the active rules for your Shopping for selection.",
-            detail: "Inspect comparisons, explore alternatives or recheck locally. New AI checks require confirmation.",
+            impact: "Read only", usage: "Opening this tool does not use your AI allowance.",
+            summary: "Review ingredients against your active dietary rules. View potential conflicts, compare ingredients, run AI assessments, and refresh existing results.",
+            detail: "Running new AI assessments may use your AI allowance and requires confirmation.",
         };
     case "report":
         return {
@@ -282,7 +282,8 @@ function initRecipeAiToolHelp(menu) {
             dismiss();
             inspect(item.dataset.aiTool);
             activeAction = item;
-            hint.textContent = [navigationHint, ...Array.from(targets.childNodes, node => node.textContent)].join(". ");
+            hint.textContent = [item.querySelector("small")?.textContent, navigationHint,
+                ...Array.from(targets.childNodes, node => node.textContent)].filter(Boolean).join(". ");
             item.setAttribute("aria-describedby", hint.id);
         };
         item.addEventListener("focus", () => {

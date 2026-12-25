@@ -43,6 +43,80 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
     const button = (root,n)=>root.getByRole('button',{name:n,exact:true});
     const matrix = button(modal,'Comparison Matrix');
     const path = '/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview';
+    async function checkAssessmentEntry(fromEditor=false) {
+        const trigger = button(page,'AI Tools');
+        const menu = page.locator('#recipeEditAiToolsMenu');
+        const entry = menu.getByRole('menuitem',{name:'Food Rule Assessment',exact:true});
+        const about = button(menu,'About Food Rule Assessment');
+        const help = page.locator('#recipeAiToolHelp');
+        const before = reads;
+        const fits = el=>{
+            const r = el.getBoundingClientRect();
+            return r.left>=0 && r.top>=0 && r.right<=document.documentElement.clientWidth && r.bottom<=innerHeight &&
+                el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1;
+        };
+        for (const [width,height] of [[1920,1080],[1440,900],[1366,768],[390,844],[320,844]]) {
+            await page.setViewportSize({width,height});
+            for (const mode of ['dark','light']) {
+                await page.evaluate(mode=>window.aiPantryTheme.setPreference(mode),mode);
+                await page.evaluate(()=>document.fonts.ready);
+                await trigger.click();
+                await menu.waitFor();
+                assert.equal(await entry.count(),1);
+                assert.equal(await menu.getByRole('separator').count(),2);
+                assert(await menu.evaluate(fits),'Menu bounds '+width);
+                const label = await entry.locator('span:not([aria-hidden])').boundingBox();
+                const sub = await entry.locator('small').boundingBox();
+                const info = await about.boundingBox();
+                assert(Math.abs(label.x-sub.x)<1 && sub.y>=label.y+label.height && sub.x+sub.width<=info.x);
+                assert(Math.abs(info.y+info.height/2-(label.y+sub.y+sub.height)/2)<2);
+                await page.keyboard.press('End');
+                await page.keyboard.press('ArrowUp');
+                await page.keyboard.press('ArrowUp');
+                assert(await entry.evaluate(el=>document.activeElement===el));
+                assert.match(await menu.locator('#recipeAiHelpHint').textContent(),/Check ingredients against your rules/);
+                if (width===1440 || width===390 || width===320) {
+                    const name = (fromEditor?'editor-tools-':'tools-')+width+'-'+mode;
+                    await screenshot(name);
+                    if (!fromEditor && width===1440 && process.env.RECIPE_SCREENSHOTS)
+                        await menu.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/menu-'+mode+'.png'});
+                }
+                if (width===1440 && mode==='dark') {
+                    await about.hover();
+                    await help.waitFor();
+                    assert.equal(await help.getAttribute('role'),'tooltip');
+                    await screenshot(fromEditor?'editor-tools-hover':'tools-hover');
+                }
+                await about.click();
+                assert.equal(await help.getAttribute('role'),'dialog');
+                assert.equal(await help.locator('strong').first().innerText(),'Food Rule Assessment');
+                assert.match(await help.innerText(),/Review ingredients against your active dietary rules/);
+                assert.match(await help.innerText(),/Opening this tool does not use your AI allowance/);
+                assert.match(await help.innerText(),/requires confirmation/);
+                assert(await help.evaluate(fits),'Help bounds '+width);
+                assert.equal(await modal.count(),0);
+                if (!fromEditor && (width===390 || width===320)) await screenshot('tools-help-'+width+'-'+mode);
+                await page.keyboard.press('Escape');
+                assert(await help.isHidden() && await menu.isVisible());
+                await page.keyboard.press('Escape');
+                assert(await menu.isHidden() && await trigger.evaluate(el=>document.activeElement===el));
+            }
+        }
+        assert.equal(reads,before);
+        await page.setViewportSize({width:1440,height:900});
+        await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
+        await trigger.click();
+        if (fromEditor) await entry.press('Enter');
+        else await entry.locator('small').click();
+        await modal.waitFor();
+        assert(await menu.isHidden());
+        assert.match(await modal.locator('.fra-info').innerText(),/170 of 170/);
+        assert.equal(await modal.locator('.fra-nav button').count(),3);
+        await screenshot(fromEditor?'editor-tools-assessment':'tools-assessment');
+        await button(modal,'Close assessment').click();
+        if (!fromEditor) assert.equal(reads,before);
+        assert.equal(ai,0);
+    }
     async function checkActionHelp() {
         const tips = modal.locator('[role=tooltip]:visible');
         const options = modal.locator('.fra-more-actions > summary');
@@ -92,7 +166,13 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         const tab = await phone.newPage();
         tab.on('pageerror',error=>errors.push(error.message));
         await tab.goto(base+path);
-        await tab.locator('.food-review-toggle').tap();
+        await tab.locator('.food-review-toggle').waitFor();
+        await button(tab,'AI Tools').tap();
+        await button(tab,'About Food Rule Assessment').tap();
+        const help = tab.locator('#recipeAiToolHelp');
+        await button(help,'Close help').tap();
+        assert.equal(ai,0);
+        await tab.getByRole('menuitem',{name:'Food Rule Assessment',exact:true}).tap();
         const dialog = tab.locator('dialog.fra[open]');
         const touchTip = dialog.locator('[role=tooltip]:visible');
         await dialog.waitFor();
@@ -191,6 +271,10 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         assert.match(await page.title(),/Recipe Preview|Papas a la Huanca/);
         await clean();
         assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
+        await checkAssessmentEntry();
+        await button(page.locator('.recipe-preview-heading'),'Back to Editor').click();
+        await page.locator('#recipeEditForm #recipeEditAiToolsButton').waitFor();
+        await checkAssessmentEntry(true);
         const badge=Number(await shield.locator('.food-review-count').innerText());
         assert(badge>0 && badge<10);
         assert.equal(await page.locator('.fra-row-action.actionable').count(),badge);

@@ -22,6 +22,7 @@ function initRecipeEditAiTools() {
             ["report", "chart", "AI Quality Report"],
             ["settings", "settings", "Advanced AI Settings"],
         ];
+        const groupStarts = new Set(["food_assessment", "report"]);
         preview.setAttribute("aria-label", "Preview Recipe");
         preview.insertAdjacentHTML("beforebegin", `
             <div class="recipe-edit-section-menu-wrap recipe-edit-ai-tools">
@@ -32,20 +33,22 @@ function initRecipeEditAiTools() {
                     <span class="recipe-preview-action-label">AI Tools</span>
                     ${recipeEditSvgIcon("chevron-down")}
                 </button>
-                <div id="recipeEditAiToolsMenu" class="recipe-edit-row-menu recipe-edit-section-menu" hidden>
+                <div id="recipeEditAiToolsMenu" class="recipe-edit-row-menu recipe-edit-section-menu" hidden
+                     style="--ai-menu-rows: ${tools.length + groupStarts.size}">
                     <div id="recipeAiToolActions" role="menu" aria-labelledby="recipeEditAiToolsButton"
                          aria-describedby="recipeAiHelpHint">
                         ${tools.map(([action, icon, label]) => `
-                            ${action === "report" ? '<div role="separator"></div>' : ''}
+                            ${groupStarts.has(action) ? '<div role="separator"></div>' : ''}
                             <button type="button" role="menuitem" tabindex="-1" data-ai-tool="${action}">
                                 ${recipeEditSvgIcon(icon)}
                                 <span${action === "description" ? " data-recipe-description-ai-label" : ""}>${label}</span>
+                                ${action === "food_assessment" ? '<small aria-hidden="true">Check ingredients against your rules</small>' : ''}
                             </button>
                         `).join("")}
                     </div>
                     <div role="group" aria-label="AI tool help">
                         ${tools.map(([action, , label]) => `
-                            ${action === "report" ? '<div class="recipe-ai-divider"></div>' : ''}
+                            ${groupStarts.has(action) ? '<div class="recipe-ai-divider"></div>' : ''}
                             <button type="button" tabindex="-1" data-ai-help="${action}" data-label="${label}"
                                     aria-label="About ${label}" aria-controls="recipeAiToolHelp"
                                     aria-haspopup="dialog" aria-expanded="false">
