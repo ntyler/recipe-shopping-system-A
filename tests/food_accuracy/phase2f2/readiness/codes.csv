@@ -1,0 +1,48 @@
+stage,code,meaning,field,stop,observed_in_tests
+transport,TIMEOUT,Timed out before usable response,none,True,1
+transport,CONNECTION,Connection failed,none,True,1
+transport,HTTP_ERROR,Non-successful service response,none,True,1
+transport,REQUEST_ERROR,Other failed request,none,True,1
+identity,MODEL,Returned snapshot differs or is absent,none,True,1
+identity,TIER,Reported service tier is not default or is absent,none,True,2
+usage,NO_USAGE,Usage object absent,none,True,1
+usage,TOKEN_TYPE,"Missing or non-integer input, output, cached or total count",none,True,3
+usage,TOKEN_RANGE,"Negative count, empty input, impossible cache count or context overflow",none,True,5
+usage,TOKEN_TOTAL,Input plus output differs from total,none,True,1
+usage,OUTPUT_LIMIT,Completion token count exceeds cap,none,True,1
+completion,CHOICES,Expected exactly one choice,none,False,2
+completion,REFUSED,Explicit refusal,none,False,2
+completion,TRUNCATED,Length finish,none,False,1
+completion,INCOMPLETE,Other non-stop finish or missing message,none,False,1
+json,CONTENT_TYPE,Message content is not text,none,False,1
+json,JSON_INVALID,Invalid JSON text,none,False,1
+json,JSON_DUPLICATE,Repeated object property at any depth,none,False,2
+json,JSON_NONFINITE,Non-standard numeric literal,none,False,1
+schema,ROOT_SHAPE,Root must have checks only,none,False,5
+schema,CHECKS_TYPE,Checks must be an array,none,False,1
+coverage,CHECKS_EMPTY,No checks supplied,none,False,2
+coverage,CHECKS_MISSING,Too few entries for requested pairs,none,False,1
+coverage,CHECKS_EXTRA,More entries than requested,none,False,2
+schema,PAIR_TYPE,Entry is not an object,none,False,1
+schema,PAIR_MISSING,First absent property in the frozen field order,ingredient or rule or finding or reason or verify,False,5
+schema,PAIR_EXTRA,Unexpected property,none,False,1
+pair,INDEX_TYPE,Expected an exact Python integer,ingredient or rule,False,63
+pair,INDEX_RANGE,Index outside zero-based input range,ingredient or rule,False,21
+pair,DUPLICATE_PAIR,Resolved pair repeated at correct cardinality,none,False,2
+pair,FINDING_ENUM,Finding outside allowed vocabulary,finding,False,63
+text,TEXT_TYPE,Explanation is not a string,reason or verify,False,49
+text,TEXT_LENGTH,Field exceeds 260 characters before trimming,reason or verify,False,52
+text,UNSAFE_SLASH,First unsafe match is a forward slash,reason or verify,False,41
+text,UNSAFE_PATTERN,Another unsafe pattern matched first,reason or verify,False,22
+text,WHITESPACE_ONLY,Nonempty string becomes blank,reason or verify,False,50
+text,CLAIM_PATTERN,Prohibited claim phrase,reason or verify,False,62
+text,MISSING_EXPLANATION,Required reason or verification field is empty,reason or verify,False,35
+text,NEGATIVE_WITH_TEXT,No-indication response carries text,reason or verify,False,8
+accepted,OK,Accepted without rewriting,none,False,382
+accepted,TRIMMED,Outer whitespace removed on a retained field,none,False,1
+accepted,UNKNOWN_TEMPLATE,Explicit unknown receives the standard template,none,False,30
+accepted,GENERIC_TO_UNKNOWN,Generic reason downgraded to template unknown,none,False,10
+stop,UNCLASSIFIED,Unmapped exception or state,none,True,1
+stop,DISAGREEMENT,Original and shadow paths disagree,none,True,1
+stop,PRIVACY,Event outside closed privacy contract,none,True,1
+stop,DIAGNOSTIC_LOSS,Observer failed or event absent,none,True,1
