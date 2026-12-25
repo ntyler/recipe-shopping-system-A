@@ -230,7 +230,10 @@ class Projection:
         if iid in self.ids:
             raise ValueError("Duplicate ingredient identifier")
         self.ids.add(iid)
-        row.update(id=iid, normalized=name, quantity=item.get("quantity"), unit=item.get("unit"))
+        # Join the existing composition report by name AND formulation. Two
+        # products can share a display name but have different user decisions.
+        row.update(id=iid, normalized=name, decision_scope=ai.decision_scope(item),
+                   quantity=item.get("quantity"), unit=item.get("unit"))
         if name in self.data.get("requests", {}):
             row["composition_state"] = ai.status(name, self.data)[0]
         if len(row["checks"]) != len(self.columns):

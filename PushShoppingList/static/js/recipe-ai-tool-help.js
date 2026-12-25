@@ -58,41 +58,11 @@ function recipeAiToolExplanation(action, scope) {
             summary: "Suggests sections, times, temperatures and links to ingredients and equipment.",
             detail: "Fills gaps by default. Review before applying. Instruction text stays intact.",
         };
-    case "recheck":
+    case "food_assessment":
         return {
-            impact: "Read only", usage: "No new AI usage",
-            summary: "Check ingredients and alternatives against your selected profiles.",
-            detail: "Uses local rules and existing evidence. See Food Review under Ingredients.",
-        };
-    case "analyze":
-        return {
-            impact: "Review first", usage,
-            summary: "Check ingredient composition and eligible rules with AI.",
-            detail: "Reuses current assessments. You confirm before sending new checks. Custom terms require permission.",
-        };
-    case "refresh_rules":
-        return {
-            impact: "Review first", usage: "Uses your AI allowance",
-            summary: "Run fresh AI checks even when saved results exist.",
-            detail: "Asks for confirmation. Your recipe and verified decisions stay intact.",
-        };
-    case "food_report":
-        return {
-            impact: "Read only", usage: "No new AI usage",
-            summary: "See local results, AI coverage and evidence for every ingredient and rule.",
-            detail: "Includes alternatives and checks that need verification.",
-        };
-    case "food_settings":
-        return {
-            impact: "Settings only", usage: "No new AI usage",
-            summary: "Manage automatic checks, data sharing and daily limits.",
-            detail: "Opening settings makes no changes.",
-        };
-    case "alternatives":
-        return {
-            impact: "Review first", usage,
-            summary: "Find potential ingredient replacements based on your active food rules.",
-            detail: "Suggestions require your approval and may use your AI allowance. Choose a flagged ingredient before requesting AI suggestions.",
+            impact: "Read only", usage: "No AI usage on open",
+            summary: "Review ingredients against the active rules for your Shopping for selection.",
+            detail: "Inspect comparisons, explore alternatives or recheck locally. New AI checks require confirmation.",
         };
     case "report":
         return {

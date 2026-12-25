@@ -60452,7 +60452,7 @@ function scheduleEditorFoodReview() {
     editorReviewRequest?.abort();
     if (!document.getElementById('recipeEditForm') || document.body.classList.contains('recipe-preview-active')) return;
     editorReviewTimer = setTimeout(() => checkEditorFoodReview().catch(() => {
-        setRecipeEditStatus('Food rules unavailable. Recheck Food Rules to retry.', true);
+        setRecipeEditStatus('Food rules unavailable. Open Food Rule Assessment and choose Recheck.', true);
     }), 180);
 }
 

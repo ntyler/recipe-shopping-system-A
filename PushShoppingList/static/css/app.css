@@ -64824,37 +64824,7 @@ body.recipe-edit-standalone-page :is(
 .ingredient-ai-progress { white-space: pre-line; overflow-wrap: anywhere; }
 .ingredient-ai-progress:empty { display: none; }
 .ingredient-ai-review input[type=number] { width: 6em; max-width: 40%; min-width: 0; }
-dialog.rule-matrix {
-    min-width: 0; width: min(880px, calc(100vw - 24px)); max-width: calc(100vw - 24px);
-    max-height: 85dvh; box-sizing: border-box; padding: 0 clamp(14px, 3vw, 26px) 18px;
-    font-size: 14px; line-height: 1.5; color: var(--app-text); background: var(--app-surface);
-    border: 1px solid var(--app-border); border-radius: 14px; overflow: auto; overflow-wrap: anywhere;
-    margin: auto; overscroll-behavior: contain; box-shadow: 0 15px 56px #0004;
-}
-.rule-matrix::backdrop { background: #07131dcc; }
-.rule-matrix header {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    position: sticky; top: 0; z-index: 1; background: var(--app-surface); padding: 16px 0 8px;
-    font-size: clamp(17px, 2vw, 21px);
-}
-.rule-matrix header button { font-size: 14px; }
-.rule-matrix .rule-matrix-stats { padding: 12px; border-radius: 8px; background: var(--app-primary-soft); margin: 14px 0; }
-.rule-matrix .rule-cell[data-state=potential_conflict] b:first-child,
-.rule-matrix .rule-cell[data-state=cross_contact] b:first-child { color: var(--app-text); }
-.rule-matrix .rule-cell b { font-weight: 600; }
-.rule-matrix details[open] > summary { color: var(--app-primary); }
-@media (min-width: 730px) {
-    .rule-matrix .rule-matrix-stats { grid-template-columns: repeat(6,minmax(0,1fr)); }
-    .rule-matrix .rule-cell { grid-template-columns: 1fr 1.25fr 1.5fr; column-gap: 20px; }
-}
-.rule-matrix summary { padding-block: 8px; cursor: pointer; font-weight: 600; }
-.rule-matrix small, .ingredient-ai-review small { display: block; color: var(--app-muted); font-size: 12px; }
-.rule-matrix details { border-top: 1px solid var(--app-border); margin-top: 5px; }
-.rule-matrix-stats { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin: 6px 0 10px; }
-.rule-matrix-stats strong { font-size: 17px; }
-.rule-cell { display: grid; grid-template-columns: minmax(0,1fr); padding: 9px 0; row-gap: 2px; }
-.rule-cell + .rule-cell { border-top: 1px dashed var(--app-border); }
-.rule-matrix summary:focus-visible { outline: 2px solid var(--app-primary); outline-offset: 1px; }
+.ingredient-ai-review small { display: block; color: var(--app-muted); font-size: 12px; }
 .ingredient-ai-bulk {
     position: fixed; bottom: 12vh; inset-inline-start: 50%; transform: translateX(-50%); z-index: 10000;
     border-radius: 10px; padding: 12px; box-shadow: 0 4px 20px #0003;

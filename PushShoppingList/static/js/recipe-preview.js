@@ -728,16 +728,11 @@ function bindRecipePreviewAiTools(state) {
     };
 }
 
-async function reviewRecipeFoodRules(action) {
+async function reviewRecipeFoodRules() {
     if (!integratedRecipePreview) await openIntegratedRecipePreview();
     const state = integratedRecipePreview;
     if (!state?.aiTools?.ready()) return;
-    if (state.quick) return state.quick.foodReview.recheck(action);
-    // Entering Quick Edit already requests a review of the current draft.
-    const {startQuickEdit} = await import('./recipe-preview-edit.js');
-    if (state !== integratedRecipePreview || state.quick) return;
-    await startQuickEdit(state);
-    if (state === integratedRecipePreview && state.projectionReady) state.quick?.foodReview.show(action);
+    state.foodReview?.show();
 }
 
 async function openIntegratedRecipePreview({history = true} = {}) {
@@ -911,19 +906,13 @@ async function openIntegratedRecipePreview({history = true} = {}) {
         const {createFoodReview} = await import('./recipe-preview-review.js');
         if (integratedRecipePreview !== state) return;
         state.reviewController = new AbortController();
-        state.openFoodReview = previewUrl.searchParams.get('food_review') === '1';
         state.foodReview = createFoodReview(state, state.reviewController.signal);
     }
     await Promise.all([refreshIntegratedRecipePreview(), refreshRecipePreviewMeals(state)]);
     if (previewUrl.searchParams.get("food_review") === "1" && integratedRecipePreview === state && state.projectionReady) {
         previewUrl.searchParams.delete("food_review");
         window.history.replaceState(window.history.state, "", previewUrl);
-        const {startQuickEdit} = await import('./recipe-preview-edit.js');
-        if (integratedRecipePreview === state && !state.quick) {
-            delete state.openFoodReview;
-            state.options.combine_ingredients = false;
-            await startQuickEdit(state);
-        }
+        state.foodReview?.show();
     }
     if (previewUrl.searchParams.get("plan_discovery") === "1" && integratedRecipePreview === state) {
         previewUrl.searchParams.delete("plan_discovery");
@@ -994,7 +983,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         // Keep the displayed mode and print options consistent until this request wins.
         const payload = recipePreviewRequest(state);
         if (!state.pdfInitialized) payload.use_saved_pdf_settings = true;
-        if (state.foodReview && !state.openFoodReview && !updateNutrition) {
+        if (state.foodReview && !updateNutrition) {
             state.foodReview.beforeProjection();
             payload.include_food_review = true;
         }
@@ -1016,7 +1005,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         // reader may have kept scrolling during a save or preview request.
         restoreReading = state.beginQuickRender?.() || state.captureReading?.();
         state.model = data.recipe;
-        if (!state.openFoodReview) state.foodReview?.receive(data.food_review);
+        state.foodReview?.receive(data.food_review);
         state.publication = data.pdf_publication;
         if (state.publication?.settings) {
             if (!state.pdfInitialized) Object.assign(state.options, data.options);
@@ -1131,7 +1120,7 @@ function renderIntegratedRecipePreview(state) {
     setRecipeFavoriteButtonState(state.page.querySelector('[data-recipe-favorite]'), favorite);
     syncRecipePreviewOptions();
     if (state.quick) state.quick.decorate();
-    else if (!state.openFoodReview) state.foodReview?.decorate(state.page.querySelector('.recipe-preview-ingredients'));
+    else state.foodReview?.decorate(state.page.querySelector('.recipe-preview-ingredients'));
     globalThis.recipePreviewSources?.decorate(state);
     bindRecipePreviewChecklist(state.page, state);
     return revealChoice;

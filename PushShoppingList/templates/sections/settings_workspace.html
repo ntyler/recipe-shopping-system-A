@@ -352,6 +352,9 @@
                      class="settings-panel settings-panel-flush"
                      data-settings-panel="rules-automation"
                      hidden>
+                {% if not is_guest_demo %}
+                <section class="app-card" data-ingredient-ai-settings aria-label="Food Rule Assessment Settings"></section>
+                {% endif %}
                 <div id="rulesCard"
                      class="app-card lazy-section-placeholder"
                      data-lazy-section="rules"

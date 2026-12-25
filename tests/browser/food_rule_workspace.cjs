@@ -8,17 +8,22 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
     const page = await context.newPage();
     const errors = [];
     let views=0, ai=0, reads=0;
-    const screenshot = async name=>{
-        if (process.env.RECIPE_SCREENSHOTS) await page.screenshot({animations:'disabled',path:process.env.RECIPE_SCREENSHOTS+'/'+name+'.png'});
+    const screenshot = async (name,tab=page)=>{
+        if (process.env.RECIPE_SCREENSHOTS) await tab.screenshot({animations:'disabled',path:process.env.RECIPE_SCREENSHOTS+'/'+name+'.png'});
     };
     page.setDefaultTimeout(8000);
+    page.on('response',r=>{if(r.status()>=400) errors.push(new URL(r.url()).pathname+' '+r.status());});
     page.on('pageerror', e=>errors.push(e.message));
     page.on('console', m=>{if(m.type()==='error') errors.push(m.text().slice(0,110));});
     await context.addCookies([{...cookie,url:base}]);
-    await context.route('**/*', route=>{
+    const offline = route=>{
         const {origin,pathname} = new URL(route.request().url());
         if (origin!==base || pathname==='/static/js/firebase-auth.js')
             return route.fulfill({contentType:'text/javascript',body:''});
+        // The settings shell also asks for favorite state for demo cards
+        // absent from the temporary account's recipe catalog.
+        if (pathname==='/api/recipe_favorite' && route.request().method()==='GET')
+            return route.fulfill({json:{ok:true,favorite:false}});
         if (pathname==='/api/device-status') return route.fulfill({json:{ok:true}});
         if (pathname==='/api/recipe_preview') reads++;
         if (pathname==='/api/food_rules/assessments' && route.request().method()==='POST') {
@@ -29,22 +34,143 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
             }
         }
         return route.continue();
-    });
+    };
+    await context.route('**/*',offline);
     const shield = page.locator('.food-review-toggle');
+    const clean = async ()=>assert.equal(await page.locator('.food-review-bar,.recipe-preview-ingredients .ingredient-ai-review,.rule-matrix,.food-review-icon,.food-shopping-icon').count(),0);
+    page.on('console',m=>{ if (m.type()==='warning') errors.push(m.text().slice(0,120)); });
     const modal = page.locator('dialog.fra[open]');
     const button = (root,n)=>root.getByRole('button',{name:n,exact:true});
     const matrix = button(modal,'Comparison Matrix');
     const path = '/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview';
+    async function checkActionHelp() {
+        const tips = modal.locator('[role=tooltip]:visible');
+        const options = modal.locator('.fra-more-actions > summary');
+        const startReads = reads;
+        const actions = [
+            ['↻ Recheck','No AI usage',/all active rules/],
+            ['Analyze with AI','Uses your AI allowance as needed',/missing or outdated/],
+            ['Reassess all with AI','Uses your AI allowance',/all eligible rule checks/],
+            ['Refresh ingredient composition','Uses your AI allowance',/additives and allergens/],
+        ];
+        await page.setViewportSize({width:1440,height:900});
+        await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
+        for (const [i,[label,usage,description]] of actions.entries()) {
+            if (i===2) await options.click();
+            const action = button(modal,label);
+            await action.hover();
+            assert.equal(await tips.count(),0);
+            await tips.waitFor();
+            assert.equal(await action.getAttribute('aria-describedby'),await tips.getAttribute('id'));
+            assert.equal(await tips.locator('.fra-usage').innerText(),usage);
+            assert.match(await tips.innerText(),description);
+            if (i===1 || i===2) await screenshot(i===1?'14-analyze-help':'15-reassess-help');
+            if (i===0) {
+                await tips.hover();
+                await page.mouse.move(0,0);
+                await tips.waitFor({state:'hidden'});
+            } else await page.keyboard.press('Escape');
+            assert.equal(await tips.count(),0);
+            assert(await modal.isVisible());
+            assert.equal(await modal.locator('.fra-menu').isVisible(),i>=2);
+        }
+        await page.mouse.move(0,0);
+        await page.keyboard.press('Escape');
+        await options.focus();
+        await page.keyboard.press('Shift+Tab');
+        await tips.waitFor();
+        assert.match(await tips.innerText(),/missing or outdated/);
+        await page.keyboard.press('Tab');
+        assert.equal(await tips.count(),0);
+        assert.equal(reads,startReads);
+        assert.equal(ai,0);
+
+        // Tapping help must never run its adjacent action or dismiss the menu.
+        const phone = await browser.newContext({hasTouch:true,viewport:{width:390,height:844},reducedMotion:'reduce'});
+        await phone.route('**/*',offline);
+        await phone.addCookies([{...cookie,url:base}]);
+        const tab = await phone.newPage();
+        tab.on('pageerror',error=>errors.push(error.message));
+        await tab.goto(base+path);
+        await tab.locator('.food-review-toggle').tap();
+        const dialog = tab.locator('dialog.fra[open]');
+        const touchTip = dialog.locator('[role=tooltip]:visible');
+        await dialog.waitFor();
+        const before = reads;
+        for (const [width,mode] of [[390,'light'],[320,'dark']]) {
+            await tab.setViewportSize({width,height:844});
+            await tab.evaluate(mode=>window.aiPantryTheme.setPreference(mode),mode);
+            const toolbar = dialog.locator('.fra-actions');
+            const primary = await toolbar.locator('.fra-recheck').boundingBox();
+            const more = await toolbar.locator('.fra-more-actions > summary').boundingBox();
+            assert(Math.abs(primary.y-more.y)<2,'Assessment actions should fit on one row');
+            for (const [i,[label,usage]] of actions.entries()) {
+                if (i===2) await dialog.locator('.fra-more-actions > summary').tap();
+                const info = button(dialog,'About '+label.replace(/^↻ /,''));
+                await info.tap();
+                await touchTip.waitFor();
+                assert.equal(await info.getAttribute('aria-expanded'),'true');
+                assert.equal(await touchTip.locator('.fra-usage').innerText(),usage);
+                const r = await touchTip.boundingBox();
+                assert(r.x>=0 && r.x+r.width<=width && r.y>=0 && r.y+r.height<=844);
+                assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+                if (width===390 && i===3) await screenshot('16-composition-help',tab);
+                if (width===320 && i===0) await screenshot('17-recheck-help',tab);
+                await info.tap();
+                assert.equal(await touchTip.count(),0);
+                assert.equal(await info.getAttribute('aria-expanded'),'false');
+            }
+            await dialog.locator('.fra-more-actions > summary').tap();
+        }
+        assert.equal(reads,before);
+        assert.equal(ai,0);
+        await phone.close();
+        await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
+        await page.setViewportSize({width:1920,height:1080});
+    }
     try {
         await page.setViewportSize({width:1920,height:1080});
         await page.goto(base+path);
         if (retry) {
             await shield.waitFor({timeout:25000});
-            page.once('dialog',d=>d.accept());
-            await page.locator('#recipeEditAiToolsButton').click();
-            await page.locator('#recipeEditAiToolsMenu').getByRole('menuitem',{name:'Reassess Food Rules with AI',exact:true}).click();
-            await page.locator('.food-review-toggle[aria-label*="8 of 9"]').waitFor({timeout:20000});
             await shield.click();
+            await modal.waitFor();
+            await checkActionHelp();
+            await modal.locator('.fra-more-actions > summary').click();
+            await screenshot('12-advanced');
+            await page.setViewportSize({width:390,height:844});
+            const mobileMenu = await modal.locator('.fra-menu').boundingBox();
+            assert(mobileMenu.x>=0 && mobileMenu.x+mobileMenu.width<=390 && mobileMenu.y+mobileMenu.height<=844);
+            await screenshot('13-mobile-options');
+            await page.setViewportSize({width:1920,height:1080});
+            // Closing the workspace during a usage estimate revokes the
+            // pending prompt, even if the same workspace is reopened.
+            let release, started, prompted=false;
+            const held = new Promise(resolve=>{release=resolve;});
+            const arrived = new Promise(resolve=>{started=resolve;});
+            await page.route('**/api/food_rules/assessments',async route=>{
+                assert.equal(route.request().postDataJSON().action,'preflight');
+                const response = await route.fetch();
+                started();
+                await held;
+                await route.fulfill({response});
+            },{times:1});
+            const dismiss = d=>{prompted=true;return d.dismiss();};
+            page.on('dialog',dismiss);
+            await button(modal,'Reassess all with AI').click();
+            await arrived;
+            await button(modal,'Close assessment').click();
+            await shield.click();
+            release();
+            await modal.locator('.ingredient-ai-progress[aria-busy=false]').waitFor({state:'attached'});
+            page.off('dialog',dismiss);
+            assert.equal(prompted,false);
+            assert.equal(ai,0);
+            await modal.locator('.fra-more-actions > summary').click();
+            page.once('dialog',d=>d.accept());
+            await button(modal,'Reassess all with AI').click();
+            await page.locator('.food-review-toggle[aria-label*="8 of 9"]').waitFor({timeout:20000});
+            await modal.locator('.fra-notice').waitFor();
             assert.match(await modal.locator('.fra-info').innerText(),/8 of 9/);
             assert.match(await modal.locator('.fra-notice').innerText(),/disallowed slash/);
             let confirmed=0;
@@ -54,7 +180,7 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
                 await d.accept();
             });
             await button(modal,'Retry incomplete checks').click();
-            await modal.waitFor({state:'detached',timeout:16000});
+            await modal.locator('.fra-info').filter({hasText:'9 of 9'}).waitFor({timeout:16000});
             await page.locator('.food-review-toggle[aria-label*="9 of 9"]').waitFor();
             assert.equal(ai,4);
             process.stdout.write(JSON.stringify({errors,confirmed}));
@@ -63,6 +189,8 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         assert.equal(new URL(page.url()).pathname,'/recipe/edit');
         await shield.locator('.food-review-count').waitFor({timeout:25000});
         assert.match(await page.title(),/Recipe Preview|Papas a la Huanca/);
+        await clean();
+        assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
         const badge=Number(await shield.locator('.food-review-count').innerText());
         assert(badge>0 && badge<10);
         assert.equal(await page.locator('.fra-row-action.actionable').count(),badge);
@@ -157,6 +285,8 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         assert(hit.some(([,cls])=>String(cls).includes('fra-row-action')),JSON.stringify(hit));
         await page.locator('.fra-row-action.actionable').first().click();
         await modal.locator('.fra-detail').waitFor();
+        assert(await modal.getByText('Ask about this ingredient').count());
+        assert(await modal.locator('.fra-composition').count());
         await button(modal,'Close assessment').click();
         for (const mode of ['detailed','combined']) {
             await page.locator('[data-ingredient-view="'+mode+'"]').click();
@@ -166,6 +296,29 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         await modal.getByText('↻  Recheck').click();
         await modal.locator('.fra-overview-row').first().waitFor();
         await button(modal,'Close assessment').click();
+        await page.locator('#recipeEditAiToolsButton').click();
+        await page.locator('#recipeEditAiToolsMenu').getByRole('menuitem',{name:'Food Rule Assessment',exact:true}).click();
+        await modal.waitFor();
+        await modal.locator('.fra-more-actions > summary').click();
+        await screenshot('08-actions');
+        assert.match(await modal.locator('.fra-menu').innerText(),/eligible rule checks/);
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        await button(page.locator('.recipe-preview-heading'),'Quick Edit').click();
+        await page.locator('.is-quick-editing .fra-row-action').first().waitFor();
+        await clean();
+        await page.locator('[data-ingredient-view="detailed"]').click();
+        await page.locator('.fra-row-action.actionable').first().evaluate(n=>n.scrollIntoView({block:'center'}));
+        await page.setViewportSize({width:1920,height:1080});
+        await page.locator('.recipe-preview-ingredients h2').first().evaluate(n=>n.scrollIntoView({block:'start'}));
+        await page.evaluate(()=>document.querySelector('#appContent').scrollBy(0,-130));
+        await page.mouse.move(0,0);
+        await screenshot('09-quick-edit');
+        if (process.env.RECIPE_SCREENSHOTS) await page.locator('.recipe-preview-ingredients').screenshot({path:process.env.RECIPE_SCREENSHOTS+'/10-ingredients.png'});
+        await button(page.locator('.recipe-preview-heading'),'Cancel').click();
+        await page.locator('.is-quick-editing').waitFor({state:'detached'});
+        await shield.waitFor();
+        await clean();
         // Simulate two changes to shopping scope while the first response is
         // still in flight. Use only the temporary server's synthetic recipe.
         let resolveFirst, started, sequence=0;
@@ -191,10 +344,12 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         assert.equal(await modal.count(),0);
         assert.equal(await page.locator('.fra-row-action').count(),0);
         await first;
+        await shield.click();
+        assert.equal(await modal.count(),0);
         await change();
         await page.locator('.food-review-toggle[aria-label*="Temporary selection 2"]').waitFor();
         resolveFirst();
-        await shield.click();
+        await modal.waitFor();
         assert.match(await modal.locator('.fra-info').innerText(),/167 of 170/);
         assert.match(await modal.locator('.fra-notice').innerText(),/3 checks require retry/);
         assert.equal(await shield.locator('.food-review-count').textContent(),String(badge));
@@ -208,6 +363,13 @@ const {retry,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         const added = page.waitForResponse(r=>r.url().endsWith('/api/recipe_preview/shopping-list'));
         await shopping.click();
         assert.equal((await added).status(),200);
+        await clean();
+        await page.goto(base+'/?assessment_settings=1#rulesCard');
+        const settings=page.locator('[data-ingredient-ai-settings] .fra-settings');
+        await settings.waitFor();
+        await settings.locator('details summary').click();
+        await settings.evaluate(n=>n.scrollIntoView({block:'center'}));
+        await screenshot('11-settings');
         assert.equal(ai,0);
         assert.deepEqual(errors,[]);
         process.stdout.write(JSON.stringify({views,errors}));

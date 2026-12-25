@@ -53,7 +53,78 @@
     .fra-context, .fra-info, .fra-muted, .fra small, .fra .fra-pref { color: var(--app-muted); font-size: 13px; }
     .fra-context strong { font-size: 15px; color: var(--app-text); }
     .fra-actions { flex-shrink: 0; }
-    .fra-actions button:first-child { color: var(--fra-green); border-color: currentColor; }
+    .fra-actions .fra-analyze { border-color: var(--app-border-strong); }
+    .fra-more-actions { position: relative; }
+    .fra-more-actions > summary {
+        display: grid; place-items: center; list-style: none; color: var(--app-text);
+        width: 38px; height: 38px; border: 1px solid var(--app-border); border-radius: var(--app-radius-md);
+        letter-spacing: 2px; cursor: pointer;
+    }
+    .fra-more-actions > summary::-webkit-details-marker { display:none; }
+    .fra-more-actions[open] > summary { background: var(--app-surface-muted); }
+    .fra-menu {
+        position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; width: min(335px, 79vw);
+        display: grid; gap: 9px; padding: 18px; border-radius: 12px; background: var(--app-surface);
+        border: 1px solid var(--app-border-strong); box-shadow: var(--app-shadow-md); max-height: 64dvh; overflow: auto;
+    }
+    .fra-menu a { color: var(--fra-green); font-weight: 600; padding: 6px 0; }
+    .fra-menu button { text-align: left; }
+    .fra .fra-detail-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0; }
+    .fra .fra-detail-tools .fq-trigger { color: var(--fra-green); max-width: 100%; width: auto; }
+    .fra-composition { margin: 14px 0; overflow-wrap: anywhere; }
+    .fra-composition summary { cursor: pointer; color: var(--fra-green); font-weight: 600; }
+    .fra-composition div { margin: 6px 0; }
+    .fra-composition button { margin: 5px; }
+    .fra .fra-coverage { display: block; margin-top: 5px; }
+    .fra .ingredient-ai-progress { flex-shrink: 0; padding: 8px var(--pad); max-height: 18dvh; overflow: auto; }
+    .fra:has([aria-busy=true]) :is(.fra-analyze,.fra-menu button,.fra-notice button) { opacity: .55; pointer-events:none; }
+    .fra-unavailable { max-width: min(440px,90vw); color:var(--app-text); background:var(--app-surface);
+        border:1px solid var(--app-border); border-radius:14px; padding:20px; }
+    .fra-unavailable button { margin-right: 10px; }
+    [data-ingredient-ai-settings] .fra-settings { font-size:14px; margin: 0; padding: 10px 16px; }
+    [data-ingredient-ai-settings] .fra-settings > summary { color: var(--app-text); }
+    [data-ingredient-ai-settings] .fra-settings > summary span { float: right; font-size:12px; color: var(--app-primary-hover); }
+    .fra-settings p { color: var(--app-muted); line-height:1.55; max-width: 82ch; }
+    .fra-settings details { margin: 12px 0; }
+    .fra-settings label { padding: 4px 0; }
+    [data-ingredient-ai-settings] .fra-settings button.secondary {
+        width:auto; min-height:38px; color:var(--app-primary-hover); background:var(--app-primary-soft);
+        border: 1px solid currentColor; border-radius:var(--app-radius-md); padding:6px 14px; cursor:pointer;
+    }
+    [data-ingredient-ai-settings] .fra-settings input[type=number] {
+        color:var(--app-text); background:var(--app-surface); border:1px solid var(--app-border-strong);
+        border-radius:var(--app-radius-md); min-height:34px; padding:4px 8px;
+    }
+
+    .fra-actions .fra-recheck { color: var(--fra-green); border-color: currentColor; }
+    .fra-command { display: flex; min-width: 0; }
+    .fra-menu .fra-command > button:first-child { flex: 1; }
+    .fra .fra-help-trigger { display: none; }
+    .fra-action-tip {
+        position: absolute; z-index: 10; display: grid; gap: 6px;
+        width: min(318px, 100% - 20px); padding: 14px 16px;
+        border: 1px solid var(--app-border-strong); border-radius: 10px;
+        background: var(--app-surface); color: var(--app-muted);
+        box-shadow: var(--app-shadow-md); font-size: 13px; line-height: 1.45;
+    }
+    .fra-action-tip strong { color: var(--app-text); font-size: 14px; }
+    .fra-usage { display: flex; align-items: center; gap: 7px; margin-top: 3px; font-weight: 600; }
+    .fra-usage::before {
+        content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor;
+    }
+    .fra-usage.free { color: var(--fra-green); }
+    .fra-usage.partial { color: var(--fra-amber); }
+    .fra-usage.fresh { color: light-dark(#a84000, #ffa673); }
+    @media (any-pointer: coarse), (hover: none), (max-width: 660px) {
+        .fra-command > button:first-child { border-radius: var(--app-radius-md) 0 0 var(--app-radius-md); }
+        .fra .fra-help-trigger {
+            display: grid; place-items: center; padding: 0; width: 36px; flex-shrink: 0;
+            border-left: 0; border-radius: 0 var(--app-radius-md) var(--app-radius-md) 0;
+            color: var(--app-muted);
+        }
+        .fra .fra-help-trigger svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; }
+        .fra .fra-help-trigger[aria-expanded=true] { background: var(--app-surface-muted); color: var(--fra-green); }
+    }
     .fra .fra-close { font: 400 26px/1 system-ui; padding: 0; width: 36px; border-color: transparent; }
     .fra-info { padding: 0 var(--pad) 12px; gap: 4px 22px; }
     .fra-info time { margin-left: auto; }
@@ -149,7 +220,16 @@
         .fra h2 { font-size: 17px; }
         .fra-context { display: grid; gap: 1px; font-size: 12px; }
         .fra-context strong { font-size: 13px; }
-        .fra-actions { gap: 2px; }
+        .fra-actions { gap: 6px; }
+        .fra-head:has(.fra-analyze) { flex-wrap:wrap; }
+        .fra-head:has(.fra-analyze) .fra-title { padding-right:44px; width:100%; }
+        .fra-head:has(.fra-analyze) .fra-close { position:absolute; right:12px; top:10px; }
+        .fra-head:has(.fra-analyze) .fra-actions { margin-top:6px; width:100%; }
+        .fra-head:has(.fra-analyze) .fra-more-actions { margin-left:auto; }
+        .fra-more-actions > summary { height:42px; width:42px; }
+        .fra-actions .fra-menu { max-height:60dvh; }
+        .fra-head:not(:has(.fra-analyze)) .fra-menu { right:-36px; }
+
         .fra :is(button,select,input) { min-height: 42px; }
         .fra-actions button { padding-inline: 6px; }
         .fra-info { font-size: 12px; display: grid; }
@@ -170,6 +250,10 @@
         .fra-table tr > th:first-child { width: 116px; }
         .fra-table th, .fra-table td { width: 99px; }
         .fra-row-action { min-width: 34px; }
+    }
+    @media (max-width: 345px) {
+        .fra-actions { gap: 4px; }
+        .fra-actions > .fra-command > button:first-child { padding-inline: 4px; font-size: 12px; }
     }
 }
 @media print { .fra, .fra-row-action, .fra-tech { display: none !important; } }

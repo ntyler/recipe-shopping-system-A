@@ -599,7 +599,6 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
         const id = group.requirement_id;
         (state.expandedChoices ??= new Set()).add(id);
         if (state.options.combine_ingredients && !state.quick.detailedForChoice) state.quick.detailedForChoice = id;
-        foodReview.reveal(id);
         return () => {
             globalThis.recipeEditHistory?.confirmChoice(created);
             revealRecipeChoice(page, id);

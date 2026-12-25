@@ -53,7 +53,7 @@ const recipeAiImpact = (() => {
         const previewOnly = action === "infer" && recipeInferPreviewEnabled();
         const add = (key, kind, label = labels[key]) => targets.push({key, kind: previewOnly ? "preview" : kind, label});
         const result = {targets, draft: true};
-        if (["settings", "report", "recheck", "alternatives", "analyze", "refresh_rules", "food_report", "food_settings"].includes(action)) return result;
+        if (["settings", "report", "food_assessment"].includes(action)) return result;
         if (action === "description") {
             add("description", "review");
             return result;

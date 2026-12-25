@@ -8,7 +8,7 @@ const statuses = {
     pending:['Pending','…','gray'], processing:['Processing','↻','blue'],
     retry_required:['Retry required','↻','gray'], failed:['Check failed','!','gray']
 };
-const attention = c => ['confirmed_conflict','possible_conflict'].includes(c.status);
+export const attention = c => ['confirmed_conflict','possible_conflict'].includes(c.status);
 const incomplete = c => c.processing !== 'completed';
 const pref = c => c.category === 'prefer';
 const unique = values => [...new Set(values.filter(Boolean))];
@@ -56,10 +56,6 @@ export function assessShield(shield, hint, matrix) {
     const icon = {conflict:'shield-x',review:'shield-alert',clear:'shield-check'}[kind] || 'shield';
     shield.dataset.status = kind;
     shield.dataset.icon = icon;
-    shield.removeAttribute('data-local-only');
-    shield.removeAttribute('aria-expanded');
-    shield.removeAttribute('aria-controls');
-    shield.setAttribute('aria-haspopup','dialog');
     shield.innerHTML = recipeEditSvgIcon(icon);
     if (affected) shield.append(el('b','food-review-count',affected));
     if (failed || composition || busy) shield.append(el('span','fra-tech',failed || composition ? '↻' : '…'));
@@ -98,14 +94,26 @@ function metrics(cells) {
     }
     return grid;
 }
+const coverage = {
+    assessed:'AI assessed', off:'AI off', local_only:'Local only', missing:'Not assessed by AI',
+    stale:'Expired', failed:'Unavailable', unavailable:'Unavailable', pending:'Pending'
+};
 function cellInfo(c) {
     const card = el('article','fra-card');
     const h = el('div','fra-card-title');
     h.append(el('strong','',c.label),el('small','',c.category),marker(c.status));
     if (incomplete(c)) h.append(marker(c.processing));
     card.append(h,el('p','',c.explanation));
-    const evidence = unique([c.evidence, !c.generic && c.chain?.join(' → ')]);
-    card.append(el('div','fra-muted',c.method+' · '+evidence.filter(v => !c.explanation.includes(v)).join(' · ')));
+    const evidence = unique([c.evidence, !c.generic && c.chain?.join(' → '), c.provenance,
+        c.excluded_by_precaution && 'Excluded by precaution. Check the current label.']);
+    card.append(el('div','fra-muted',[c.method,...evidence.filter(v=>!c.explanation.includes(v))].join(' · ')));
+    const ai = c.ai;
+    if (ai) {
+        const date = ai.checked && new Date(ai.checked*1000).toLocaleString();
+        card.append(el('small','fra-coverage',[coverage[ai.coverage],date,ai.decision ||
+            (ai.reason && !c.explanation.includes(ai.reason) && 'Unverified AI suggestion · '+ai.reason)]
+            .filter(Boolean).join(' · ')));
+    }
     for (const value of unique(c.verification)) card.append(el('p','fra-verify',value));
     return card;
 }
@@ -123,7 +131,114 @@ function select(label, choices) {
     return input;
 }
 
-export function openAssessment({matrix, title, focus, recheck, retry, analyze, origin, review, settings}) {
+const actionHelp = {
+    recheck: ['Apply all active rules using saved results and ingredient information.', 'free', 'No AI usage'],
+    analyze: ['Reuse current results. Ask AI to fill in missing or outdated checks for eligible rules.',
+        'partial', 'Uses your AI allowance as needed'],
+    reassess: ['Run all eligible rule checks again, even if the results are current. Also refresh ingredient composition where needed.',
+        'fresh', 'Uses your AI allowance'],
+    composition: ['Ask AI what ingredients may contain, including additives and allergens. This skips individual AI rule checks.',
+        'fresh', 'Uses your AI allowance'],
+};
+
+// Keep the tooltip outside the scrolling options menu, inside the modal.
+function assessmentTooltips(box) {
+    let current, timer;
+    function hide() {
+        clearTimeout(timer);
+        if (!current) return;
+        current.tip.hidden = true;
+        current.info.setAttribute('aria-expanded','false');
+        current = null;
+    }
+    function show(group, tip, info, pinned=false) {
+        hide();
+        if (!box.open || !group.getClientRects().length) return;
+        current = {tip,info,pinned};
+        info.setAttribute('aria-expanded','true');
+        tip.hidden = false;
+        const anchor = group.getBoundingClientRect();
+        const bounds = box.getBoundingClientRect();
+        const x = anchor.left - bounds.left - box.clientLeft;
+        const y = anchor.top - bounds.top - box.clientTop;
+        const gap = 8, w = tip.offsetWidth, h = tip.offsetHeight;
+        const beside = group.closest('.fra-menu') && x > w + 36;
+        const top = beside ? y + (anchor.height-h)/2 :
+            y + anchor.height + h + gap*2 <= box.clientHeight ? y + anchor.height + gap : y - h - gap;
+        const left = beside ? x - w - 26 : x + (anchor.width-w)/2;
+        tip.style.left = Math.max(gap,Math.min(left,box.clientWidth-w-gap))+'px';
+        tip.style.top = Math.max(gap,Math.min(top,box.clientHeight-h-gap))+'px';
+    }
+    // Repeated Escape presses can produce a non-cancelable dialog cancel
+    // event. Handle the key before the browser attempts to close the dialog.
+    box.addEventListener('keydown',event=>{
+        if (event.key==='Escape' && current) {
+            event.preventDefault();
+            hide();
+        }
+    });
+    box.addEventListener('cancel',event=>{
+        if (current) event.preventDefault();
+        hide();
+    });
+    box.addEventListener('click',event=>{
+        if (!event.target.closest('.fra-help-trigger')) hide();
+    },true);
+    box.addEventListener('scroll',hide,true);
+    window.addEventListener('resize',hide);
+    box.addEventListener('close',()=>{
+        hide();
+        window.removeEventListener('resize',hide);
+    },{once:true});
+
+    return (action,key)=>{
+        const [description,usage,label] = actionHelp[key];
+        const title = action.textContent.replace(/^↻\s*/, '');
+        const group = el('span','fra-command');
+        const tip = el('div','fra-action-tip');
+        tip.id = 'fra-help-'+key;
+        tip.setAttribute('role','tooltip');
+        tip.hidden = true;
+        const heading = el('strong','',title);
+        heading.setAttribute('aria-hidden','true');
+        tip.append(heading,el('span','',description),el('span','fra-usage '+usage,label));
+        box.append(tip);
+        action.setAttribute('aria-describedby',tip.id);
+
+        // A separate tap target lets touch users read help without starting work.
+        const info = btn('',()=>{
+            if (current?.tip===tip && current.pinned) hide();
+            else show(group,tip,info,true);
+        },'fra-help-trigger');
+        info.innerHTML = recipeEditSvgIcon('info');
+        info.setAttribute('aria-label','About '+title);
+        info.setAttribute('aria-controls',tip.id);
+        info.setAttribute('aria-expanded','false');
+        info.setAttribute('aria-describedby',tip.id);
+        group.append(action,info);
+        action.addEventListener('focus',()=>{
+            if (action.matches(':focus-visible')) show(group,tip,info);
+        });
+        group.addEventListener('focusout',hide);
+        group.onpointerenter = event=>{
+            if (event.pointerType!=='mouse' || current?.pinned) return;
+            clearTimeout(timer);
+            if (current?.tip!==tip) timer = setTimeout(()=>show(group,tip,info),400);
+        };
+        group.onpointerleave = tip.onpointerleave = event=>{
+            if (event.pointerType!=='mouse' || current?.pinned || action.matches(':focus-visible')) return;
+            clearTimeout(timer);
+            timer = setTimeout(hide,160);
+        };
+        tip.onpointerenter = ()=>clearTimeout(timer);
+        return group;
+    };
+}
+
+export function openAssessment({actions, title, focus, recheck, origin, question, edit, reminders}) {
+    const {report,message} = actions;
+    const {matrix,enabled,eligible,ingredients} = report;
+    const alternatives = matrix.rows.filter(r=>r.alternative || r.nested);
     const rows = matrix.rows.filter(r => !r.nested && !r.alternative);
     const all = rows.flatMap(r => r.checks);
     const {states,affected,total} = matrix.summary;
@@ -136,11 +251,49 @@ export function openAssessment({matrix, title, focus, recheck, retry, analyze, o
     const sub = el('div','fra-context');
     sub.append(el('strong','',title),el('span','','Shopping for · '+matrix.scope));
     titleBlock.append(h,sub);
-    const actions = el('div','fra-actions');
+    const controls = el('div','fra-actions');
     const close = btn('×',() => box.close(),'fra-close');
     close.setAttribute('aria-label','Close assessment');
-    actions.append(btn('↻  Recheck',()=>{ box.close(); recheck(); }),close);
-    head.append(titleBlock,actions);
+    const withHelp = assessmentTooltips(box);
+    const local = btn('↻  Recheck',()=>{box.close();recheck();},'fra-recheck');
+    controls.append(withHelp(local,'recheck'));
+    const canAnalyze = enabled && eligible && ingredients.length;
+    if (canAnalyze) controls.append(withHelp(btn('Analyze with AI',()=>actions.analyze(),'fra-analyze'),'analyze'));
+    const more = el('details','fra-more-actions');
+    const toggle = el('summary','','•••');
+    toggle.setAttribute('aria-label','More assessment options');
+    toggle.title='More assessment options';
+    const menu = el('div','fra-menu');
+    menu.append(el('strong','','AI coverage'),el('small','',
+        (matrix.counts.assessed||0)+' of '+matrix.eligible_pairs+' eligible rule checks · '+eligible+
+        (eligible===1?' eligible rule':' eligible rules')),
+        el('small','',ingredients.filter(i=>i.state==='complete').length+' of '+ingredients.length+
+            ' ingredient compositions assessed by AI'),
+        el('small','','Includes alternatives and components. Local checks cover all active rules.'));
+    const breakdown = Object.entries(matrix.counts).filter(([,n])=>n)
+        .map(([key,n])=>n+' '+coverage[key]).join(' · ');
+    if (breakdown) menu.append(el('small','',breakdown));
+    const option = (name,run,help)=>{
+        const action = btn(name,()=>{
+            more.open=false;
+            toggle.focus({preventScroll:true});
+            run();
+        });
+        menu.append(help ? withHelp(action,help) : action);
+    };
+    if (enabled && ingredients.length) {
+        if (eligible) option('Reassess all with AI',actions.refreshRules,'reassess');
+        if (actions.hasMissing) option('Check missing composition',actions.missingComposition);
+        option('Refresh ingredient composition',actions.refreshComposition,'composition');
+    } else if (!enabled) menu.append(el('small','','AI is off. Local checks remain available.'));
+    menu.append(window.ingredientAssessments.settingsLink());
+    more.append(toggle,menu);
+    box.addEventListener('click',event=>{ if (!more.contains(event.target)) more.open=false; });
+    more.addEventListener('focusout',event=>{
+        if (event.relatedTarget && !more.contains(event.relatedTarget)) more.open=false;
+    });
+    controls.append(more,close);
+    head.append(titleBlock,controls);
     const info = el('div','fra-info');
     const time = new Date(matrix.checked*1000);
     info.append(el('span','',rows.length+' ingredients · '+matrix.rules+' active rules · '+total+' checks'),
@@ -157,28 +310,16 @@ export function openAssessment({matrix, title, focus, recheck, retry, analyze, o
     const failed = (states.retry_required||0)+(states.failed||0);
     if (failed) {
         tech.append(el('strong','',failed+' checks require retry'),el('span','',matrix.failures.join(' ') || 'Some technical checks are unavailable.'));
-        if (retry) tech.append(btn('Retry incomplete checks',async event=>{
-            const b = event.currentTarget;
-            b.disabled = true;
-            b.textContent = 'Reviewing usage…';
-            try { await retry(); }
-            catch { tech.append(el('span','','Retry failed. Review AI settings and check again.')); }
-            finally { b.disabled=false; b.textContent='Retry incomplete checks'; }
-        }));
-        else tech.append(el('span','','AI is off. Local evidence is still shown.'));
+        if (canAnalyze) tech.append(btn('Retry incomplete checks',()=>actions.analyze(true)));
+        else tech.append(el('span','',enabled ? 'Review AI eligibility in settings.' : 'AI is off. Local evidence is still shown.'));
     }
     if (states.processing) tech.append(el('span','',states.processing+' AI checks in progress'));
-    if (matrix.summary.composition_failed) {
-        tech.append(el('span','',matrix.summary.composition_failed+' separate composition checks incomplete.'),
-            btn('Composition settings',()=>{box.close();settings();}));
-    }
-    if (states.pending) {
-        tech.append(el('span','',states.pending+' checks awaiting AI review'));
-        if (analyze) tech.append(btn('Review AI usage',()=>{box.close(); analyze();}));
-    }
+    if (matrix.summary.composition_failed) tech.append(el('span','',
+        matrix.summary.composition_failed+' composition checks incomplete. See More assessment options.'));
+    if (states.pending) tech.append(el('span','',states.pending+' checks awaiting AI review'));
     for (const issue of matrix.configuration_conflicts) tech.append(el('span','',issue));
     tech.hidden = !tech.childElementCount;
-    box.append(head,info,tech,nav,main,detail);
+    box.append(head,info,tech,message,nav,main,detail);
     let previous, back, active;
     function showDetail(row,cell) {
         previous = document.activeElement;
@@ -187,7 +328,22 @@ export function openAssessment({matrix, title, focus, recheck, retry, analyze, o
         back = btn('‹  Back to '+(active || 'overview'), goBack,'fra-link');
         const complete = row.checks.filter(c=>!incomplete(c)).length;
         detail.replaceChildren(back,el('h3','',name(row)),el('div','fra-muted',
-            [qty(row), complete+' of '+row.checks.length+' checks completed'].filter(Boolean).join(' · ')));
+            [row.alternative && 'Alternative',row.nested && row.path,qty(row),
+                complete+' of '+row.checks.length+' checks completed'].filter(Boolean).join(' · ')));
+        const tools = el('div','fra-detail-tools');
+        if (row.position) {
+            tools.append(question(row),btn('Edit & explore alternatives',()=>{box.close();edit(row);}));
+        }
+        const composition = ingredients.find(i=>i.name===row.normalized && i.decision_scope===row.decision_scope);
+        if (tools.childElementCount) detail.append(tools);
+        if (composition) {
+            const item = actions.composition(composition);
+            item.className = 'fra-composition';
+            item.querySelector('summary').prepend('Ingredient composition · ');
+            detail.append(item);
+        }
+        const shopping = unique(reminders(row).map(c=>c.label));
+        if (shopping.length) detail.append(el('p','fra-verify','When shopping · '+shopping.join(', ')));
         if (cell) {
             detail.append(cellInfo(cell),btn('View all checks for this ingredient',()=>{
                 const target = previous;
@@ -215,8 +371,10 @@ export function openAssessment({matrix, title, focus, recheck, retry, analyze, o
     }
     function overview() {
         const intro = el('div','fra-overview-title');
-        intro.append(el('strong','',affected+' of '+rows.length+' ingredients require review'),
-            btn('Food Review tools ›',()=>{box.close();review();},'fra-link'));
+        intro.append(el('strong','',affected+' of '+rows.length+' ingredients require review'));
+        const unknown = matrix.summary.statuses.insufficient_information;
+        if (unknown) intro.append(btn(unknown+' checks need more information ›',
+            ()=>nav.lastChild.click(),'fra-link'));
         const grid = el('div','fra-overview');
         const headings = el('div','fra-overview-head');
         for (const title of ['Ingredient','Avoidance assessment','Potential concerns','Preferences','']) headings.append(el('span','',title));
@@ -233,8 +391,17 @@ export function openAssessment({matrix, title, focus, recheck, retry, analyze, o
         }
         main.append(metrics(all),intro,grid);
         if (!matrix.rules) main.append(el('p','fra-empty','No active food rules for this selection.'));
-        if (matrix.summary.statuses.insufficient_information) main.append(el('p','fra-muted',
-            matrix.summary.statuses.insufficient_information+' checks have insufficient information. See Verification Details.'));
+        if (alternatives.length) {
+            const group = el('details','fra-group fra-alternatives');
+            group.append(el('summary','','Alternatives & components ('+alternatives.length+')'));
+            for (const r of alternatives) {
+                const line = btn('',()=>showDetail(r),'fra-issue');
+                line.append(marker(worst(r.checks)),[r.path,name(r),r.alternative?'Alternative':'Component']
+                    .filter(Boolean).join(' · '));
+                group.append(line);
+            }
+            main.append(group);
+        }
     }
     function comparison() {
         const tools = el('div','fra-filters');
@@ -360,7 +527,10 @@ export function openAssessment({matrix, title, focus, recheck, retry, analyze, o
             }
             if (!body.childElementCount) body.append(el('p','fra-empty','No checks require this action.'));
         }
-        main.append(filter,body);
+        const controls = el('div','fra-detail-tools');
+        controls.append(filter);
+        if (rows.length) controls.append(question());
+        main.append(controls,body);
         filter.onchange=draw;
         draw();
     }
@@ -376,7 +546,11 @@ export function openAssessment({matrix, title, focus, recheck, retry, analyze, o
         nav.append(tab);
     }
     box.onkeydown = e=>{ e.stopPropagation(); };
-    box.oncancel = e=>{ if (!detail.hidden) { e.preventDefault(); goBack(); } };
+    box.oncancel = e=>{
+        if (e.defaultPrevented) return;
+        if (more.open) { e.preventDefault(); more.open=false; toggle.focus(); }
+        else if (!detail.hidden) { e.preventDefault(); goBack(); }
+    };
     box.onclose = ()=>{
         box.remove();
         if (origin?.isConnected && !document.querySelector('.fra[open]')) origin.focus({preventScroll:true});

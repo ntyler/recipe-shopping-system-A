@@ -65,6 +65,20 @@ def preview(client, items=None):
     return response.json["food_review"]["assessment"]["matrix"]
 
 
+def test_same_name_product_decisions_match_only_their_composition(reference):
+    products = [dict(ingredient="sample blend", sku=sku) for sku in ("alpha", "beta", "alpha")]
+    result = reference.post("/api/recipe_preview", json=dict(url=URL, include_food_review=True,
+                            recipe={"ingredients": products}))
+    assert result.status_code == 200
+    report = result.json["food_review"]["assessment"]
+    rows = report["matrix"]["rows"]
+    assert [row["decision_scope"] for row in rows] == [knowledge.decision_scope(item) for item in products]
+    assert rows[0]["decision_scope"] != rows[1]["decision_scope"]
+    for row in rows:
+        assert sum(i["name"] == row["normalized"] and i["decision_scope"] == row["decision_scope"]
+                   for i in report["ingredients"]) == 1
+
+
 def test_reference_matrix(reference):
     matrix = preview(reference)
     assert matrix["summary"]["ingredients"] == 10 and matrix["rules"] == 17

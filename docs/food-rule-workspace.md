@@ -1,8 +1,18 @@
 # Food Rule Assessment in Recipe Preview
 
-Open the shield beside **Ingredients**. The overview counts the selected recipe's ingredient occurrences. A combined line can represent several contributions. Expand a bundle to inspect its source rows. Alternatives and nested composition remain available in Food Review tools. The shield counts a row once if it has at least one confirmed or possible concern. Preferences, technical errors and undetermined composition do not add to that badge.
+Open the shield beside **Ingredients** or choose **AI Tools → Food Rule Assessment**. Recipe Preview and Quick Edit share one assessment. The ingredient list stays in place. Click a row's status to go directly to its checks. Opening the assessment reads the current preview without starting an AI check.
 
-**Recheck** rebuilds the local projection. It reads the current Shopping for selection and the draft without submitting work to a provider. **Retry incomplete checks** uses the existing confirmation and allowance controls when AI is enabled. **Reassess Food Rules with AI** remains the explicit full refresh action. The AI coverage report counts only AI-eligible comparisons and may include alternatives or nested components. That denominator differs from the selected recipe's matrix.
+| Goal | Where to go |
+| --- | --- |
+| See which ingredients need attention | **Overview**. The shield counts each selected ingredient occurrence once if it has a confirmed or possible concern. Preferences, technical failures and uncertain composition have separate indicators. |
+| Compare a rule across ingredients | **Comparison Matrix**. Filter by status, rule type, ingredient or rule and select a cell for its evidence. |
+| Inspect an alternative or a nested ingredient | **Overview → Alternatives & components**. Expand a bundle in the preview to see each contribution. |
+| Check a label or ask a question | Open an ingredient's details for composition, decisions, shopping reminders and ingredient questions. **Verification Details** includes the recipe-wide question action. |
+| Change a choice | Open the ingredient's details and choose **Edit & explore alternatives**. Only this step enters Quick Edit. |
+| Update the current draft with local evidence | **Recheck** uses the current Shopping for selection and saved evidence. It makes no provider request. |
+| Request new AI results | **Analyze with AI** uses the existing plan for missing or expired checks. **Retry incomplete checks** targets failed checks. Both require preflight and confirmation. |
+| Check coverage or request a full refresh | Open **More assessment options** (•••). **Reassess all with AI** and the composition actions retain separate confirmations. Coverage can include alternatives and nested components. The matrix counts selected ingredients against all active rules. |
+| Manage account preferences | **Settings → Rules & Automation → Food Rule Assessment Settings**. The link in the assessment opens Settings in a separate tab so the draft stays open. |
 
 ## Diagnosis
 
@@ -86,7 +96,7 @@ The provider branch was exercised with a mock. The preview and assessment tests 
 
 1. In **Settings → Rules & Automation**, compare **Shopping for**, **Applies to** and **Activation**. Active means independent or linked to an enabled dietary profile, with manual pauses and recipient exclusions removed. The selected people must intersect the remaining recipients.
 2. In **Recipe Preview → Ingredients → shield → Comparison Matrix**, reset the view filters to see every selected row and active rule record. An independent local finding can exist without an AI entry.
-3. Open **AI Tools → Food Rules AI Settings** to read the AI state and **Include custom food terms**. No change, save or analysis is needed. **AI Tools → Food Rules Analysis Report** distinguishes local-only, off, missing, pending, assessed, expired and unavailable coverage. The local-only label does not disclose which test rejected a particular term.
+3. Open **Food Rule Assessment Settings** under **Rules & Automation** to read the AI state and **Include custom food terms**. No change, save or analysis is needed. In Recipe Preview, **Food Rule Assessment → More assessment options** distinguishes local-only, off, missing, pending, assessed, expired and unavailable coverage. Individual checks show coverage in their details. The local-only label does not disclose which test rejected a particular term.
 
 The server groups AI work by category and normalized, distinct, sorted matching terms. A rule must have terms. Every alternative must be gluten, a mapped allergen topic, or a permitted custom term with custom sharing enabled. Custom terms must be 2–60 characters, at most five words, using word characters, spaces, apostrophes, ampersands or number signs. The filter rejects nutrient-quantity patterns. Longer lists of alternatives use batches. A single ineligible alternative keeps the whole rule local.
 

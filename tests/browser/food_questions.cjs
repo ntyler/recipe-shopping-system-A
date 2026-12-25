@@ -60,7 +60,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
     const button = (root,name) => root.getByRole('button',{name,exact:true});
     const dialog = page.locator('.fq-dialog[open]');
     const row = page.locator('li[data-preview-requirement-id]').filter({hasText:'Huancaína sauce'}).first();
-    const bar = page.locator('#recipeFoodReview');
+    const bar = page.locator('dialog.fra[open]');
     const fit = async () => assert(await dialog.evaluate(d => [...d.querySelectorAll('.fq-view,fieldset,.fq-questions,.fq-options,.fq-rule,.fq-primary,.fq-actions')]
         .every(e=>e.scrollWidth <= e.clientWidth+1)));
     const checks = dialog.locator('.fq-options input');
@@ -637,23 +637,20 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         }
         if (mixed) {
             await page.locator('.food-review-toggle').click();
-            const cards = bar.locator('[data-finding]');
-            const three = cards.first(), conflict = cards.last();
+            const cards = bar.locator('.fra-overview-row');
+            await cards.first().waitFor();
             assert.equal(await cards.count(),2);
-            assert.equal(await three.locator('.food-check-chips .fq-chip').count(),3);
-            assert.equal(await three.locator('.food-check-chips button').count(),0);
-            await button(three,'View 3 dietary checks').click();
-            assert.equal(await three.locator('.food-check-row:visible').count(),3);
-            await button(three,'Hide 3 dietary checks').click();
-            const warning = await conflict.locator(':scope > .food-conflict').innerText();
-            for (const name of ['Ginger','Garlic','Onion','Cumin']) assert(warning.includes(name),warning);
-            assert.equal(await conflict.locator('.food-check-chips .fq-chip').count(),3);
-            assert(await button(conflict,'+2 more').isVisible());
-            await button(conflict,'View 5 dietary checks').click();
-            assert.equal(await conflict.locator('.food-check-row .food-conflict').count(),4);
-            assert.equal(await conflict.locator('.food-check-row').filter({hasText:'Verify'}).count(),1);
-            assert.match(await conflict.innerText(),/Formulation varies/);
-            assert.match(await conflict.innerText(),/Matched/);
+            const conflict = bar.locator('.fra-detail');
+            await cards.first().click();
+            const confirmed = conflict.locator('.fra-card .fra-mark[title="Confirmed conflict"]');
+            assert.equal(await confirmed.count(),3);
+            await conflict.locator('.fra-link').first().click();
+            const warning = await cards.last().locator('.fra-concerns').innerText();
+            for (const name of ['ginger','garlic','onion','cumin']) assert(warning.toLowerCase().includes(name),warning);
+            await cards.last().click();
+            assert.equal(await confirmed.count(),4);
+            assert.equal(await conflict.locator('.fra-card').count(),5);
+            assert.match(await conflict.innerText(),/Citric acid/i);
             await button(conflict,'Ask about this ingredient').click();
             await button(dialog,'View all dietary concerns').click();
             const statuses = dialog.locator('.fq-rule-status');
@@ -893,36 +890,21 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             await button(dialog,'Close').click();
             assert.equal(await snapshot(),original);
             if (!await bar.isVisible()) await page.locator('.food-review-toggle').click();
-            const finding = name => bar.locator('[data-finding]').filter({has:page.getByText(name,{exact:true})});
+            const finding = name => bar.locator('.fra-overview-row').filter({hasText:name});
             const cubes = finding('Bouillon cubes'), sauce = finding('Crema de Huancaína sauce');
-            const view = card => button(card,'View 16 dietary checks');
-            const hide = card => button(card,'Hide 16 dietary checks');
-            const captureCards = async (name, target) => {
-                await page.mouse.move(1,1);
-                assert(await bar.evaluate(el => [el,...el.querySelectorAll('[data-finding],.food-check-details')]
+            const detail = bar.locator('.fra-detail');
+            const back = detail.locator('.fra-link').first();
+            const fitWorkspace = async () => assert(await bar.evaluate(el =>
+                [el,...el.querySelectorAll('.fra-detail,.fra-card,.fra-overview-row')]
                     .every(n => n.scrollWidth <= n.clientWidth+1)));
-                if (process.env.RECIPE_SCREENSHOTS) {
-                    // Keep the sticky toolbar clear of the captured card.
-                    await target.evaluate(el => {
-                        el.scrollIntoView({block:'start',behavior:'instant'});
-                        document.getElementById('appContent').scrollTop -=
-                            document.querySelector('.recipe-preview-heading').offsetHeight + 12;
-                    });
-                    await target.screenshot({path:process.env.RECIPE_SCREENSHOTS+'/review-'+name+'.png',animations:'disabled'});
-                }
-            };
+            await cubes.waitFor();
             assert.match(await page.title(),/Papas/);
-            assert.deepEqual(await bar.locator('.food-review-counts b').allTextContents(),['0','0','2','0']);
             for (const card of [cubes,sauce]) {
-                assert.equal(await view(card).getAttribute('aria-expanded'),'false');
-                assert.deepEqual(await card.locator('.fq-chip').allTextContents(),['Composition needs verification']);
                 assert.equal(await card.locator('input').count(),0);
-                assert.equal(await card.locator('.food-check-row:visible').count(),0);
-                assert.doesNotMatch(await card.innerText(), /Citric acid|Gluten|Nitrates/i);
-                assert.equal(await view(card).getAttribute('aria-controls'),
-                    await card.locator('.food-check-details').getAttribute('id'));
-                assert.equal((await card.innerText()).match(/Formulation varies/g)?.length,1);
+                assert.match(await card.innerText(), /Possible conflict/i);
+                assert.doesNotMatch(await card.innerText(), /Private note|Nitrates/i);
             }
+            assert.equal(await bar.locator('.fra-card').count(),0);
             const activity = [];
             const track = request => {
                 // The global notification timer runs independently of these interactions.
@@ -934,50 +916,42 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
             const pdf = page.locator('.recipe-pdf-indicator').first();
             const pdfStatus = await pdf.textContent();
             await page.setViewportSize({width:1920,height:1080});
-            await captureCards('collapsed',bar.locator('.food-review-findings'));
-            await view(cubes).click();
-            assert(await hide(cubes).evaluate(n => n === document.activeElement));
-            assert.equal(await cubes.locator('.food-check-row:visible').count(),16);
-            assert.deepEqual(await cubes.locator('.food-check-row > div').evaluateAll(
-                rows => rows.map(row => row.firstChild.textContent)),titles);
-            assert.equal((await cubes.innerText()).match(/Formulation varies/g)?.length,1);
-            assert.match(await cubes.innerText(),/chicken broth \+ Bouillon cubes → Bouillon cubes/);
-            assert(await view(sauce).isVisible());
-            await captureCards('expanded',cubes);
-            await view(sauce).press('Enter');
-            assert.equal(await bar.locator('.food-check-row:visible').count(),32);
-            await hide(cubes).press('Space');
-            assert(await view(cubes).isVisible() && await hide(sauce).isVisible());
-            await button(bar,'Flagged only').click();
-            assert(await view(cubes).isVisible() && await hide(sauce).isVisible());
-            await button(bar,'Flagged only').click();
-            await hide(sauce).click();
-            for (const width of [820,390,320]) {
+            for (const width of [1920,820,390,320]) {
                 await page.setViewportSize({width,height:844});
                 await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
-                await captureCards('collapsed-'+width,bar.locator('.food-review-findings'));
-                await view(cubes).click();
-                assert.equal(await cubes.locator('.food-check-row:visible').count(),16);
-                if (process.env.RECIPE_SCREENSHOTS) await page.setViewportSize({width,height:1300});
-                await captureCards('expanded-'+width,cubes);
-                await hide(cubes).click();
+                await fitWorkspace();
+                await cubes.press('Enter');
+                assert(await back.evaluate(n => n === document.activeElement));
+                const detailTitles = await detail.locator('.fra-card-title strong').allTextContents();
+                // The assessment keeps all authored rules. The question
+                // selector combines duplicate terms into one topic.
+                assert.equal(titles.length,16);
+                assert.equal(detailTitles.length,17);
+                assert(detailTitles.some(label=>/gluten/i.test(label)));
+                assert(detailTitles.some(label=>/iodine/i.test(label)));
+                assert.match(await detail.locator('h3').innerText(),/Bouillon cubes/);
+                await fitWorkspace();
+                await back.click();
+                assert(await cubes.evaluate(n => n === document.activeElement));
             }
-            await view(sauce).click();
+            await sauce.click();
             page.off('request',track);
             assert.deepEqual(activity,[]);
             assert.equal(await pdf.textContent(),pdfStatus);
             assert.equal(await snapshot(),original);
-            await button(sauce,'Ask about this ingredient').click();
+            await button(detail,'Ask about this ingredient').click();
             await dialog.getByText('3 selected').waitFor();
             assert.match(await primary.innerText(),/Crema de Huancaína sauce/i);
             assert.doesNotMatch(await primary.innerText(),/bouillon/i);
             assert(!('bundle' in (await shared()).ingredients[0]));
             await button(dialog,'Close').click();
-            assert(await hide(sauce).isVisible() && await view(cubes).isVisible());
+            assert(await back.isVisible());
+            await back.click();
             await page.setViewportSize({width:390,height:844});
             await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
             await page.evaluate(()=>speechSynthesis.load());
-            await button(finding('Bouillon cubes'),'Ask about this ingredient').click();
+            await cubes.click();
+            await button(detail,'Ask about this ingredient').click();
             await dialog.getByText('3 selected').waitFor();
             assert.match(await primary.innerText(),/bouillon cubes/i);
             await capture('checks-mobile');
@@ -1074,10 +1048,11 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         assert.equal(await snapshot(), original);
         await page.setViewportSize({width:1440,height:900});
         await button(page.locator('.recipe-preview-heading'),'Quick Edit').click();
-        await row.locator('.quick-row-tools .food-review-icon + .fq-trigger').waitFor();
+        await row.locator('.quick-row-tools .fq-trigger').waitFor();
         await row.scrollIntoViewIfNeeded();
         await shot('controls');
-        await row.locator('.food-review-icon').click();
+        await row.locator('.fra-row-action').click();
+        await button(bar,'Edit & explore alternatives').click();
         const editor = page.locator('dialog.quick-ingredient[open]');
         await editor.locator('[name=ingredient]').fill('Teriyaki sauce');
         await editor.locator('.fq-trigger').click();
@@ -1104,6 +1079,7 @@ const {master,many,mixed,sizes,languages,scanner,phone,...cookie} = JSON.parse(r
         await page.locator('.food-review-toggle[data-status=conflict]').waitFor();
         assert.equal(await snapshot(), original);
         if (!await bar.isVisible()) await page.locator('.food-review-toggle').click();
+        await button(bar,'Verification Details').click();
         await button(bar,'Generate questions for this recipe').click();
         assert(!await dialog.getByLabel('Include alternatives').isChecked());
         await dialog.getByLabel('Include alternatives').check();
