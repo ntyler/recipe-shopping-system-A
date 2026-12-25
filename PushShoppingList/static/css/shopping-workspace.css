@@ -347,6 +347,10 @@
         body.app-shell-body.recipe-preview-active .app-shell[data-app-layout]:not([data-product]) { --app-toolbar-height:56px; }
         body.app-shell-body .app-shell[data-app-layout] .app-topbar { flex-wrap:wrap; gap:4px; padding:6px 8px; }
         body.app-shell-body [data-app-header] .app-header-search { order:10; flex:1 0 100%; margin:0; }
+        /* The administrator badge is absolutely positioned beside the second row. */
+        body.app-shell-body [data-app-header]:has(.pt-badge:not([hidden])) .app-header-search {
+            box-sizing:border-box; padding-right:48px;
+        }
         body.app-shell-body .app-topbar .app-toolbar-actions { margin-left:auto; gap:3px; }
         body.app-shell-body .app-topbar :is(.shop-cart,.shop-location,.shop-menu,#notificationBell,.app-account-button,.app-toolbar-primary,.pp-trigger,.pt-badge) {
             display:inline-flex; padding:0; width:38px; height:40px; min-height:40px; min-width:0; gap:3px;

@@ -67,7 +67,12 @@ const ctx={console,window,document,URL,AbortController,Set,
  fetch:async(url,options={})=>{const call={url:new URL(String(url),window.location.origin),options};requests.push(call);return respond(call);},
 };
 vm.createContext(ctx);const source=fs.readFileSync(process.argv[1],'utf8');
-vm.runInContext(source.slice(source.indexOf('const GLOBAL_APP_SEARCH_DEBOUNCE_MS'),source.indexOf('function recipeBrowseCards')),ctx);
+// Stop at the search initializer's closing brace, independent of the next feature in app.js.
+const start=source.indexOf('const GLOBAL_APP_SEARCH_DEBOUNCE_MS');
+const init=source.indexOf('function initGlobalAppSearch()',start);
+const end=source.indexOf('\n}',init);
+assert(start>=0 && init>start && end>init);
+vm.runInContext(source.slice(start,end+2),ctx);
 const ok=data=>({ok:true,json:async()=>({ok:true,...data})});
 const fail=error=>({ok:false,json:async()=>({ok:false,error})});
 const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);return {promise,resolve};};

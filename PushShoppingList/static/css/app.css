@@ -31030,7 +31030,16 @@ img[data-deferred-src] {
     position: relative;
     display: block;
     width: min(100%, var(--app-search-preferred-width, 540px));
+    border-radius: 24px;
     margin: 0;
+}
+
+/* Keep the field palette independent of the current page and the results panel. */
+html[data-app-resolved-theme="dark"] .app-global-search > :is(input, .app-global-search-icon, .app-global-search-shortcut) {
+    --app-surface-soft: #0b2333;
+    --app-border-strong: #49697f;
+    --app-text: #f4f7fa;
+    --app-muted: #bbcede;
 }
 
 .app-global-search-icon {
@@ -31044,16 +31053,19 @@ img[data-deferred-src] {
 }
 
 .app-global-search input {
+    --app-input-bg: var(--app-surface-soft);
+    --app-border: var(--app-border-strong);
     width: 100%;
-    min-height: var(--app-control-height);
+    min-height: 44px;
     margin: 0;
     padding: 0 82px 0 46px;
+    text-overflow: ellipsis;
     border: 1px solid var(--app-border);
-    border-radius: var(--app-radius-md);
-    background: var(--app-surface);
+    border-radius: inherit;
+    background: var(--app-input-bg);
     color: var(--app-text);
     font-family: inherit;
-    font-size: 14px;
+    font-size: 16px;
     font-weight: 700;
     outline: none;
     box-shadow: 0 1px 0 rgba(8, 22, 43, 0.02);
@@ -31110,6 +31122,13 @@ img[data-deferred-src] {
 
 .app-global-search-dropdown[hidden] {
     display: none;
+}
+
+/* A narrow toolbar can leave less room than the result icon and labels need. */
+@media (min-width: 768px) {
+    .app-global-search-dropdown {
+        min-width: 320px;
+    }
 }
 
 .app-global-search-scope-toolbar {
@@ -36263,11 +36282,6 @@ img[data-deferred-src] {
         justify-content: center;
     }
 
-    .app-global-search input[type="search"] {
-        font-size: 16px;
-        text-overflow: ellipsis;
-    }
-
     .app-global-search input::placeholder {
         font-size: 14px;
         font-weight: 500;
@@ -36332,6 +36346,11 @@ img[data-deferred-src] {
 
     .app-global-search {
         width: 100%;
+    }
+
+    .app-global-search-icon svg {
+        width: 19px;
+        height: 19px;
     }
 
     .app-global-search-dropdown {
@@ -36658,9 +36677,6 @@ img[data-deferred-src] {
     }
 
     .app-global-search input {
-        min-height: 44px;
-        border-radius: 9px;
-        font-size: 15px;
         font-weight: 450;
         line-height: 1.4;
     }

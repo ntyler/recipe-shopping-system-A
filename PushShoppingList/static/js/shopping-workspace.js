@@ -99,6 +99,8 @@
         const nav = find('[data-app-mobile-nav-drawer]:not([hidden])');
         if ((!drawer && !nav) || find('dialog[open], [data-profile-menu-panel]:not([hidden]), .reading-more[aria-expanded=true], .reading-shortcuts[open]')) return;
         if (e.key==='Escape' && drawer) {
+            // Let the search combobox dismiss its own popup before closing the drawer.
+            if (e.target.closest('[data-global-search-form]')?.querySelector('[data-app-global-search][aria-expanded=true]')) return;
             e.preventDefault();
             e.stopImmediatePropagation();
             close();

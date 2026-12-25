@@ -658,7 +658,7 @@ def test_shared_header_global_search_is_one_accessible_combobox():
 def test_global_search_client_debounces_groups_and_supports_keyboard_navigation():
     script = (ROOT / "PushShoppingList/static/js/app.js").read_text(encoding="utf-8")
     start = script.index("const GLOBAL_APP_SEARCH_DEBOUNCE_MS")
-    end = script.index("function recipeBrowseCards", start)
+    end = script.index("\n}", script.index("function initGlobalAppSearch()", start)) + 2
     search_script = script[start:end]
 
     assert "GLOBAL_APP_SEARCH_DEBOUNCE_MS = 250" in search_script
@@ -762,6 +762,28 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         assert.equal(target.hash, '#recipe-preview');
         assert.equal(target.searchParams.get('url'), url);
         const search = page.locator('[data-app-global-search]');
+        // The toolbar changes width with the surrounding controls. Compare
+        // the field itself and each adornment's distance from its own edge.
+        const searchStyle = () => search.evaluate(input => {
+            const css = getComputedStyle(input);
+            const placeholder = getComputedStyle(input, '::placeholder');
+            const field = input.getBoundingClientRect();
+            const icon = input.form.querySelector('.app-global-search-icon');
+            const shortcut = input.form.querySelector('.app-global-search-shortcut');
+            return {
+                height: field.height, radius: css.borderRadius, background: css.backgroundColor,
+                border: css.borderTop, color: css.color, padding: css.padding, font: css.font,
+                placeholder: [placeholder.color, placeholder.fontSize, placeholder.fontWeight],
+                icon: [getComputedStyle(icon).color, icon.getBoundingClientRect().left - field.left],
+                shortcut: [getComputedStyle(shortcut).color, field.right - shortcut.getBoundingClientRect().right],
+            };
+        });
+        await page.evaluate(() => window.aiPantryTheme.setPreference('dark'));
+        const baseline = await searchStyle();
+        assert.equal(baseline.height, 44);
+        assert.equal(baseline.radius, '24px');
+        assert.equal(baseline.background, 'rgb(11, 35, 51)');
+        assert.equal(baseline.placeholder[1], '16px');
         await search.fill('Tomato Soup');
         const result = page.locator('[data-global-search-result]').filter({hasText:'Tomato Soup'}).first();
         assert.equal(new URL(await result.getAttribute('href'), base).href, target.href);
@@ -777,11 +799,13 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         const ready = () => preview.locator('.recipe-preview-card[aria-busy=false] h1').filter({hasText:'Tomato Soup'}).waitFor();
         await ready();
         assert(await editor.isHidden());
+        assert.deepEqual(await searchStyle(), baseline, 'Recipe Preview search');
         assert(await preview.getByRole('button', {name:'Quick Edit'}).isVisible());
         assert.equal(await page.locator('#appContent').evaluate(el => el.scrollTop), 0);
         await preview.getByRole('button', {name:'Back to Editor'}).click();
         await page.waitForURL(u => u.hash === '#recipe-editor');
         assert(await editor.isVisible());
+        assert.deepEqual(await searchStyle(), baseline, 'Editor search');
         await page.setViewportSize({width:390, height:844});
         await search.fill('Tomato Soup');
         await result.waitFor();
@@ -795,6 +819,13 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         assert(await preview.locator('.recipe-preview-options').isHidden());
         assert.equal(await page.locator('#appContent').evaluate(el => el.scrollTop), 0);
         assert(await preview.locator('.recipe-preview-card h1').evaluate(el => el.getBoundingClientRect().top < innerHeight));
+        await page.setViewportSize({width:1280, height:720});
+        await page.goto(base + '/#appPageHeader');
+        await page.locator('#appPageHeader').waitFor();
+        assert.deepEqual(await searchStyle(), baseline, 'Home search');
+        await page.locator('.app-sidebar a[href="#recipesPage"]').click();
+        await page.locator('#recipesPage').waitFor();
+        assert.deepEqual(await searchStyle(), baseline, 'Recipes search');
         console.log(JSON.stringify(errors));
     } finally { await browser.close(); }
 })().catch(e => {console.error(e); process.exit(1);});
