@@ -105,7 +105,8 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
     for (const r of rows) choices[r.id] = (r.alternative ? 'Alternative · ' : '')+
         r.ingredient + (r.path ? ' · '+r.path : '')+' · row '+((r.position || r.parent_position)[0]+1)+'.'+((r.position || r.parent_position)[2]+1);
     const pages = [], groups = [];
-    let chunkSize, busy=false, stage=0, records=[], serial=0, replacing, response, proposals;
+    let busy=false, stage=0, records=[], serial=0, replacing, response, proposals;
+    let chunkSize, previousServer=false, setupError='';
     const setMessage = (text,error=false)=>{
         notice.textContent = text;
         notice.classList.toggle('is-error',error);
@@ -146,6 +147,27 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
             busy = body.inert = footer.inert = false;
             modal.setAttribute('aria-busy','false');
         }
+    }
+    async function loadChecks() {
+        try {
+            const data=await request('list');
+            // A long-running server may serve updated JS while still using the original
+            // ten-photo API. That API requires explicit text and findings for every panel.
+            const previous=data.vision_chunk_size===undefined;
+            const size=previous ? 10 : data.vision_chunk_size;
+            if (!Array.isArray(data.records) || !Number.isSafeInteger(size) || size<1)
+                throw Error('Scanner settings are unavailable. Check the running app version.');
+            previousServer=previous;
+            chunkSize=size;
+            records=data.records;
+            setupError='';
+        } catch (error) {
+            if (signal.aborted) return;
+            setupError=error.message;
+            chunkSize=undefined;
+            previousServer=false;
+        }
+        draw();
     }
     function finish() {
         modal.close();
@@ -360,10 +382,10 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
         }
     }
     async function organize(ai) {
+        if (ai && !chunkSize) throw Error('Retry loading scanner settings before reading photos.');
         await stagePhotos();
         const fresh = pages.filter(p=>!p.duplicate && !p.job);
         if (ai && fresh.length) {
-            if (!Number.isInteger(chunkSize) || chunkSize<1) throw Error('Reopen the scanner or review manually.');
             const previous=groups.filter(g=>!g.manual && !g.edited && !g.skip && members(g).length);
             for (let i=0;i<fresh.length;i+=chunkSize) {
                 const part=fresh.slice(i,i+chunkSize);
@@ -463,7 +485,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
     }
     function reviewPage(p) {
         const ref={id:p.id,job:p.job};
-        if (p.source && p.text===p.source.panels[0].text &&
+        if (!previousServer && p.source && p.text===p.source.panels[0].text &&
             JSON.stringify(p.findings)===JSON.stringify(p.source.findings.map(f=>({...f,accepted:true}))))
             return {...ref,unchanged:true};
         return {...ref,text:p.text,findings:p.findings};
@@ -495,6 +517,15 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
         setMessage('');
         const cancel=button('Cancel',()=>modal.close());
         if (stage===0) {
+            const needsUpdate=previousServer && pages.length>chunkSize;
+            if (setupError || needsUpdate) {
+                const warning=el('div','','pkg-flag');
+                warning.setAttribute('role','alert');
+                warning.append(el('p',setupError ||
+                    'This server is still running the previous scanner. Restart AI Pantry and retry here to process all the photos.'),
+                    button('Retry connection',()=>run(loadChecks,'Loading scanner settings…')));
+                body.append(warning);
+            }
             if (replacing) body.append(el('p','Replacing '+replacing.title+' after confirmation.'),button('Cancel replacement',()=>{replacing=null;draw();}));
             const hero = el('section','','pkg-intake');
             hero.append(el('h3',pages.length+(pages.length===1?' photo':' photos')),el('p',
@@ -509,7 +540,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
             const requests=chunkSize ? Math.ceil(unread/chunkSize) : 0;
             const estimate=requests>1?' Up to '+requests+' requests for this scan.':'';
             body.append(tick('Send these package photos for AI reading. Uses my AI allowance.'+estimate,
-                false,v=>analyze.disabled=!v));
+                false,v=>analyze.disabled=!v || !chunkSize || needsUpdate));
             if (pages.some(p=>p.error))
                 body.append(el('p','Retry reads only failed or new photos. Existing readings stay in this batch.','pkg-flag'));
             if (records.length) body.append(history());
@@ -559,10 +590,5 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
     document.body.append(modal);
     draw();
     modal.showModal();
-    run(async()=>{
-        const data=await request('list');
-        records=data.records;
-        chunkSize=data.vision_chunk_size;
-        draw();
-    },'Loading private checks…');
+    run(loadChecks,'Loading private checks…');
 }

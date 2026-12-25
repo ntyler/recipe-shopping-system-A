@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const base = process.argv[2];
-const {cookie,files,large} = JSON.parse(fs.readFileSync(0,'utf8'));
+const {cookie,files,large,previous,retrySetup} = JSON.parse(fs.readFileSync(0,'utf8'));
 (async()=>{
     const browser=await chromium.launch({channel:'chrome'});
     const page=await browser.newPage({viewport:{width:1366,height:768},reducedMotion:'reduce'});
@@ -43,33 +43,72 @@ const {cookie,files,large} = JSON.parse(fs.readFileSync(0,'utf8'));
         await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
         const preview=page.locator('#recipePreviewPage');
         await btn(preview,'Bulk scan').waitFor();
-        if (large) {
+        if (large || previous || retrySetup) {
+            if (retrySetup) {
+                let first=true;
+                await page.route('**/api/food_rules/questions',route=>{
+                    const req=route.request();
+                    if (first && req.headers()['content-type']?.includes('application/json') &&
+                        req.postDataJSON().action==='package_list') {
+                        first=false;
+                        return route.fulfill({status:503,json:{error:'Temporary service failure'}});
+                    }
+                    return route.fallback();
+                });
+            }
+            const submissions=[];
+            if (previous) page.on('request',req=>{
+                if (req.url().endsWith('/api/food_rules/questions') && req.headers()['content-type']?.includes('application/json')) {
+                    const data=req.postDataJSON();
+                    if (['package_review','package_apply'].includes(data.action)) submissions.push(data.products);
+                }
+            });
             await btn(preview,'Bulk scan').click();
             await ready();
             const chooser=page.waitForEvent('filechooser');
             await btn(scan,'Upload photos').click();
             await (await chooser).setFiles(files.map((file,i)=>({name:'panel'+i+'.png',mimeType:'image/png',buffer:Buffer.from(file,'base64')})));
-            await scan.locator('.pkg-tile').nth(22).waitFor();
-            await shot('bulk-23');
-            assert.match(await scan.innerText(),/23 photos/);
-            assert.match(await scan.innerText(),/3 requests/);
+            await scan.locator('.pkg-tile').nth(files.length-1).waitFor();
+            if (retrySetup) {
+                assert.match(await scan.getByRole('alert').innerText(),/Temporary service failure/);
+                // Chrome logs the intentionally injected 503 as a console resource error.
+                assert.match(errors.shift() || '',/^Failed to load resource: .*503 /);
+                await scan.getByLabel(/Send these/).check();
+                assert(await btn(scan,'Read with AI').isDisabled());
+                await btn(scan,'Retry connection').click();
+                await ready();
+                assert.equal(await scan.locator('.pkg-tile').count(),files.length);
+                assert.equal(await scan.getByRole('alert').count(),0);
+            }
+            if (large) {
+                await shot('bulk-23');
+                assert.match(await scan.innerText(),/23 photos/);
+                assert.match(await scan.innerText(),/3 requests/);
+            }
             const read=async()=>{
                 await scan.getByLabel(/Send these/).check();
                 await btn(scan,'Read with AI').click();
                 await page.locator('.pkg-dialog[aria-busy=false]').waitFor({timeout:60000});
             };
-            await read();
-            assert.match(await scan.locator('.pkg-message').innerText(),/Completed readings are kept/);
+            if (large) {
+                await read();
+                assert.match(await scan.locator('.pkg-message').innerText(),/Completed readings are kept/);
+            }
             await read();
             assert.equal(await scan.locator('.pkg-product').count(),1,await scan.locator('.pkg-message').innerText());
-            assert.equal(await scan.locator('.pkg-panels img').count(),23);
+            assert.equal(await scan.locator('.pkg-panels img').count(),files.length);
             await btn(scan,'Check against rules').click();
             await ready();
-            assert.equal(await scan.locator('.pkg-result a').count(),23,await scan.locator('.pkg-message').innerText());
+            assert.equal(await scan.locator('.pkg-result a').count(),files.length,await scan.locator('.pkg-message').innerText());
             await scan.getByLabel(/I checked/).check();
             await btn(scan,'Apply & recheck').click();
             await assessment.locator('.pkg-count').first().waitFor();
             assert.equal(await assessment.locator('.pkg-count').count(),1);
+            if (previous) {
+                assert.equal(submissions.length,2);
+                for (const [product] of submissions)
+                    assert(product.pages.every(p=>p.text && p.findings.length && !p.unchanged));
+            }
             assert.deepEqual(errors,[]);
             console.log(JSON.stringify({errors}));
             return;

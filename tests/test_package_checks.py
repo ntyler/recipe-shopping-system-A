@@ -470,3 +470,22 @@ def test_bulk_more_than_hundred_panels_and_ten_products(packages):
     assert len(save(k,request)["findings"][0]["citations"]) == 90
     assert len(matrix(k)["rows"][0]["products"])==16
     assert not k.events
+
+
+@pytest.mark.parametrize("previous", [True, False], ids=["previous-server", "retry-setup"])
+def test_four_photos_with_previous_scanner_server(packages, monkeypatch, previous):
+    """A long-running server can serve fresh JS alongside the previous package API."""
+    k = packages
+    k.groups = [1]*4
+    catalog = package_reviews._catalog
+    def previous_catalog(*args):
+        return {"records": catalog(*args)["records"]}
+    if previous:
+        monkeypatch.setattr(package_reviews, "_catalog", previous_catalog)
+    cookie = k.client.get_cookie(k.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "package_checks.cjs"
+    response = run_browser(k.app, f"require({json.dumps(str(script.resolve()))})", dict(
+        cookie=dict(name=cookie.key, value=cookie.value), previous=previous, retrySetup=not previous,
+        files=[panel_fixture(i,1) for i in range(4)]))
+    assert response == {"errors":[]}
+    assert k.events == [4]
