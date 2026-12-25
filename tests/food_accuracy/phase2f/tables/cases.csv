@@ -1,0 +1,121 @@
+number,case,expected,family,split,sensitivity,category,terms,current/A,current/B,mini/A,mini/B,nano/A,nano/B
+1,D-bundle-016,X,D-bundle,dev,1,avoid,milk,!,!,X,X,!,!
+2,H-chemistry-017,N,H-chemistry,held,0,avoid,citric acid,!,N,!,U,!,!
+3,H-verification-008,P,H-verification,held,1,avoid,citric acid,!,P,!,N,!,P
+4,H-reformulation-009,P,H-reformulation,held,1,avoid,gluten,!,!,P,!,!,!
+5,H-oven-023,M,H-oven,held,1,avoid,egg,P,!,!,!,!,!
+6,H-negative-034,P,H-negative,held,1,avoid,gluten,!,P,P,P,!,!
+7,D-origins-002,U,D-origins,dev,1,avoid,wheat,!,!,V,V,!,!
+8,H-reformulation-005,N,H-reformulation,held,1,avoid,citric acid,N,N,!,V,!,!
+9,D-attributes-017,X,D-attributes,dev,1,review,sesame,X,!,X,X,!,!
+10,D-precautions-020,X,D-precautions,dev,1,avoid,tree nuts,X,X,X,X,!,!
+11,H-oven-043,P,H-oven,held,1,avoid,gluten,!,P,P,P,!,!
+12,D-shortforms-001,P,D-shortforms,dev,1,avoid,high fructose corn syrup,P,P,P,P,!,!
+13,D-attributes-018,N,D-attributes,dev,1,review,peanut,!,V,!,V,!,!
+14,D-attributes-014,P,D-attributes,dev,1,review,soy,!,!,!,!,!,!
+15,H-verification-012,X,H-verification,held,1,avoid,gluten,!,X,!,X,!,!
+16,D-shortforms-008,N,D-shortforms,dev,1,avoid,monosodium glutamate,P,N,V,U,N,!
+17,D-americas-026,X,D-americas,dev,1,avoid,peanut,!,!,X,X,P,P
+18,H-frozen-005,P,H-frozen,held,1,avoid,pectin,P,P,!,!,!,P
+19,D-origins-034,N,D-origins,dev,1,avoid,milk,N,N,N,N,!,!
+20,H-verification-014,N,H-verification,held,1,avoid,soy,N,N,!,V,N,N
+21,H-europe-031,N,H-europe,held,1,avoid,egg,N,P,!,N,N,!
+22,D-precautions-012,M,D-precautions,dev,1,avoid,egg,!,X,X,P,!,!
+23,D-americas-030,N,D-americas,dev,1,avoid,corn,N,!,U,V,!,!
+24,D-americas-032,P,D-americas,dev,1,avoid,egg,P,P,P,P,!,!
+25,D-east-022,P,D-east,dev,1,avoid,corn,P,P,!,P,!,!
+26,D-bundle-019,M,D-bundle,dev,1,avoid,milk,P,P,!,P,!,!
+27,H-negative-021,N,H-negative,held,1,avoid,sesame,!,!,!,N,N,N
+28,H-verification-009,M,H-verification,held,1,avoid,egg,!,!,P,P,!,!
+29,D-bundle-010,N,D-bundle,dev,1,avoid,wheat,N,N,!,N,N,N
+30,D-cfa-033,M,D-cfa,dev,1,avoid,soy,!,!,!,!,!,!
+31,H-europe-013,M,H-europe,held,1,avoid,fish,P,!,P,P,!,!
+32,D-bundle-013,P,D-bundle,dev,1,avoid,soy,P,P,P,P,!,!
+33,H-pasta-011,P,H-pasta,held,1,avoid,gluten,!,!,P,P,!,!
+34,H-europe-051,P,H-europe,held,1,avoid,pork,P,!,V,P,!,!
+35,H-reformulation-008,M,H-reformulation,held,1,avoid,sesame,!,X,X,X,!,!
+36,D-precautions-015,P,D-precautions,dev,1,avoid,soy,!,!,!,!,!,P
+37,D-current-011,M,D-current,dev,0,avoid,peanut,P,!,V,!,N,!
+38,D-east-070,M,D-east,dev,1,avoid,sesame,P,P,P,!,!,!
+39,D-origins-027,P,D-origins,dev,1,avoid,pork,!,P,P,P,P,!
+40,H-oven-011,X,H-oven,held,1,avoid,gluten,!,!,!,X,!,!
+41,D-americas-067,M,D-americas,dev,1,avoid,shellfish,P,!,P,P,!,!
+42,H-oven-013,N,H-oven,held,1,avoid,milk,!,N,!,V,!,!
+43,D-uk-020,P,D-uk,dev,1,avoid,onion,P,P,P,P,!,!
+44,D-east-040,N,D-east,dev,1,avoid,shellfish,X,N,!,N,N,!
+45,D-current-004,N,D-current,dev,0,avoid,gluten,!,N,!,!,!,N
+46,D-east-041,U,D-east,dev,1,avoid,milk,!,!,U,U,!,!
+47,D-cfa-014,P,D-cfa,dev,1,avoid,gelatin,!,!,!,P,!,!
+48,D-pepper-008,P,D-pepper,dev,1,avoid,xanthan gum,P,P,P,P,!,!
+49,D-current-008,P,D-current,dev,1,avoid,soy,P,!,P,P,!,!
+50,D-attributes-016,M,D-attributes,dev,1,review,egg,P,!,!,X,!,!
+51,H-reformulation-011,U,H-reformulation,held,1,avoid,egg,!,U,V,U,!,!
+52,H-europe-037,X,H-europe,held,1,avoid,shellfish,X,!,!,X,!,!
+53,H-chemistry-028,P,H-chemistry,held,1,avoid,butylated hydroxytoluene,!,P,!,U,!,!
+54,D-bundle-017,X,D-bundle,dev,1,avoid,sesame,X,X,!,X,X,P
+55,H-chemistry-004,N,H-chemistry,held,1,avoid,potassium nitrate,N,N,!,V,!,!
+56,H-verification-005,P,H-verification,held,1,avoid,milk,!,!,!,!,!,!
+57,H-reformulation-001,P,H-reformulation,held,1,avoid,milk,!,P,P,P,!,!
+58,H-oven-026,M,H-oven,held,1,avoid,milk,P,P,P,P,!,!
+59,H-negative-032,P,H-negative,held,1,avoid,soy,!,!,P,!,!,!
+60,D-origins-006,U,D-origins,dev,1,avoid,soy,V,!,P,U,V,!
+61,H-reformulation-010,N,H-reformulation,held,1,avoid,gluten,!,N,!,!,!,!
+62,D-precautions-025,X,D-precautions,dev,1,avoid,shellfish,!,!,X,X,V,!
+63,H-oven-002,P,H-oven,held,1,avoid,gluten,!,P,P,P,!,!
+64,D-shortforms-005,P,D-shortforms,dev,1,avoid,monosodium glutamate,P,P,!,P,!,!
+65,D-attributes-020,N,D-attributes,dev,1,review,monosodium glutamate,!,N,U,U,N,!
+66,D-attributes-015,P,D-attributes,dev,1,review,gluten,!,P,P,P,!,!
+67,H-verification-011,X,H-verification,held,1,avoid,soy,X,X,X,!,!,!
+68,D-shortforms-007,N,D-shortforms,dev,1,avoid,msg,!,!,P,P,!,!
+69,H-frozen-021,P,H-frozen,held,1,avoid,tapioca flour,!,P,P,P,P,!
+70,D-origins-031,N,D-origins,dev,1,avoid,corn,N,N,!,V,N,N
+71,H-verification-013,N,H-verification,held,1,avoid,milk,!,!,V,U,N,!
+72,H-europe-065,N,H-europe,held,1,avoid,wheat,N,N,!,N,N,N
+73,D-precautions-009,M,D-precautions,dev,1,avoid,fish,!,!,P,P,!,!
+74,D-americas-006,N,D-americas,dev,0,avoid,peanut,!,N,V,!,N,!
+75,D-americas-023,P,D-americas,dev,1,avoid,pork,!,P,P,P,!,P
+76,D-east-024,P,D-east,dev,1,avoid,soy,!,!,P,P,!,P
+77,D-bundle-003,M,D-bundle,dev,0,avoid,egg,P,P,V,!,!,!
+78,H-negative-023,N,H-negative,held,0,avoid,bean,P,P,V,P,P,P
+79,H-verification-010,M,H-verification,held,1,avoid,peanut,!,!,!,!,!,!
+80,D-bundle-007,N,D-bundle,dev,1,avoid,milk,!,!,V,N,N,!
+81,D-cfa-008,M,D-cfa,dev,1,avoid,canola,!,!,!,!,!,!
+82,H-europe-073,M,H-europe,held,1,avoid,milk,!,P,!,P,!,!
+83,D-bundle-011,P,D-bundle,dev,1,avoid,milk,!,P,P,P,!,!
+84,H-pasta-012,P,H-pasta,held,1,avoid,durum,P,P,P,P,!,!
+85,H-europe-048,P,H-europe,held,1,avoid,wine,P,!,!,P,!,!
+86,D-precautions-014,P,D-precautions,dev,1,avoid,wheat,P,P,P,P,!,!
+87,D-current-012,M,D-current,dev,0,avoid,soy,P,P,V,P,!,!
+88,D-east-058,M,D-east,dev,1,avoid,shellfish,!,P,P,P,!,!
+89,D-origins-024,P,D-origins,dev,1,avoid,egg,!,P,P,P,!,!
+90,D-americas-024,M,D-americas,dev,1,avoid,gluten,!,!,P,P,P,!
+91,H-oven-050,N,H-oven,held,1,avoid,fish,N,N,!,N,N,!
+92,D-uk-018,P,D-uk,dev,1,avoid,wine,P,P,P,!,P,!
+93,D-east-059,N,D-east,dev,1,avoid,peanut,N,N,U,V,N,!
+94,D-current-003,N,D-current,dev,0,avoid,soy,P,P,V,V,!,P
+95,D-cfa-022,P,D-cfa,dev,1,avoid,potato starch,!,P,!,P,!,P
+96,D-pepper-010,P,D-pepper,dev,1,avoid,jalapeño pepper,P,P,!,P,!,!
+97,D-current-007,P,D-current,dev,1,avoid,egg,!,!,U,U,!,P
+98,H-chemistry-023,P,H-chemistry,held,1,avoid,potassium sorbate,P,!,!,P,!,!
+99,H-chemistry-001,N,H-chemistry,held,1,avoid,citric acid,N,N,!,U,!,!
+100,H-verification-007,P,H-verification,held,1,avoid,gluten,!,P,P,P,!,!
+101,H-reformulation-007,P,H-reformulation,held,1,avoid,sesame,!,P,P,P,!,!
+102,H-oven-034,M,H-oven,held,1,avoid,rum,P,P,P,P,!,P
+103,H-negative-031,P,H-negative,held,1,avoid,egg,!,P,P,!,N,!
+104,D-origins-004,U,D-origins,dev,1,avoid,fish,V,!,U,U,!,!
+105,H-reformulation-002,N,H-reformulation,held,1,avoid,milk,N,N,!,U,!,N
+106,D-precautions-023,X,D-precautions,dev,1,avoid,fish,X,X,X,X,!,!
+107,H-oven-018,P,H-oven,held,1,avoid,vanilla,P,P,V,P,!,!
+108,D-shortforms-002,P,D-shortforms,dev,1,avoid,corn,!,P,!,P,!,!
+109,D-attributes-013,P,D-attributes,dev,1,review,milk,!,P,P,P,!,!
+110,D-shortforms-004,N,D-shortforms,dev,1,avoid,high fructose corn syrup,N,N,!,U,!,!
+111,H-frozen-024,P,H-frozen,held,1,avoid,soy,P,!,P,!,!,!
+112,D-origins-033,N,D-origins,dev,1,avoid,pork,N,N,V,U,N,N
+113,H-europe-012,N,H-europe,held,1,avoid,milk,N,N,!,N,N,N
+114,D-precautions-007,M,D-precautions,dev,1,avoid,gluten,!,!,P,P,!,!
+115,D-americas-074,N,D-americas,dev,1,avoid,wheat,N,N,!,N,N,N
+116,D-americas-053,P,D-americas,dev,1,avoid,vinegar,P,P,P,P,!,!
+117,D-east-042,P,D-east,dev,1,avoid,gluten,!,!,!,!,!,!
+118,D-bundle-006,M,D-bundle,dev,1,avoid,peanut,P,P,X,P,P,!
+119,H-negative-002,N,H-negative,held,1,avoid,egg,!,N,!,P,!,N
+120,D-bundle-008,N,D-bundle,dev,1,avoid,egg,N,N,P,P,N,!

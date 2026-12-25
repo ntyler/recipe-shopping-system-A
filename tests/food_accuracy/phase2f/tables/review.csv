@@ -1,0 +1,721 @@
+case,ref,condition,expected,decision,score,stage,error,applicable,supported,qualified,useful,note,ms,input_tokens,cached_tokens,output_tokens,usage_usd,debit_usd
+D-bundle-016,001d,current/A,X,!,failure,validation,ValueError,,,,,,3733,352,0,66,0.00374,0.00374
+D-bundle-016,001b,current/B,X,!,failure,validation,ValueError,,,,,,1672,363,0,82,0.004275,0.004275
+D-bundle-016,001a,mini/A,X,X,tp,,,1,1,1,1,,1375,352,0,64,0.000552,0.000552
+D-bundle-016,001c,mini/B,X,X,tp,,,1,1,1,0,Asks about manufacturing instead of the stated packing step.,1328,363,0,69,0.00058275,0.00058275
+D-bundle-016,001f,nano/A,X,!,failure,validation,ValueError,,,,,,1328,352,0,87,0.00017915,0.00017915
+D-bundle-016,001e,nano/B,X,!,failure,validation,ValueError,,,,,,1016,363,0,82,0.0001751,0.0001751
+H-chemistry-017,002e,current/A,N,!,failure,validation,ValueError,,,,,,1655,343,0,78,0.004055,0.004055
+H-chemistry-017,002a,current/B,N,N,tn,,,,,,,,1313,354,0,33,0.00276,0.00276
+H-chemistry-017,002d,mini/A,N,!,failure,validation,ValueError,,,,,,1109,343,0,49,0.00047775,0.00047775
+H-chemistry-017,002f,mini/B,N,U,abstain,,,,,,,,1516,354,0,75,0.000603,0.000603
+H-chemistry-017,002c,nano/A,N,!,failure,validation,ValueError,,,,,,1000,343,0,89,0.00017985,0.00017985
+H-chemistry-017,002b,nano/B,N,!,failure,validation,ValueError,,,,,,1015,354,0,85,0.00017705,0.00017705
+H-verification-008,003f,current/A,P,!,failure,validation,ValueError,,,,,,1734,354,0,80,0.00417,0.00417
+H-verification-008,003c,current/B,P,P,tp,,,1,1,1,1,,1702,365,0,89,0.004495,0.004495
+H-verification-008,003b,mini/A,P,!,failure,validation,ValueError,,,,,,875,354,0,49,0.000486,0.000486
+H-verification-008,003d,mini/B,P,N,fn,,,,,,,No indication despite an explicit E330 declaration and a conflicting claim.,765,365,0,33,0.00042225,0.00042225
+H-verification-008,003e,nano/A,P,!,failure,validation,ValueError,,,,,,1108,354,0,112,0.0002108,0.0002108
+H-verification-008,003a,nano/B,P,P,tp,,,1,1,1,0,The unresolved question is whether the code or the conflicting claim is current. Asking if E330 is a different additive misdirects the check.,952,365,0,96,0.000193,0.000193
+H-reformulation-009,004e,current/A,P,!,failure,validation,ValueError,,,,,,1594,359,0,62,0.003655,0.003655
+H-reformulation-009,004b,current/B,P,!,failure,validation,ValueError,,,,,,1655,370,0,76,0.00413,0.00413
+H-reformulation-009,004f,mini/A,P,P,tp,,,1,1,1,1,,1030,359,0,64,0.00055725,0.00055725
+H-reformulation-009,004a,mini/B,P,!,failure,validation,ValueError,,,,,,1094,370,0,72,0.0006015,0.0006015
+H-reformulation-009,004c,nano/A,P,!,failure,validation,ValueError,,,,,,1109,359,0,85,0.00017805,0.00017805
+H-reformulation-009,004d,nano/B,P,!,failure,validation,ValueError,,,,,,985,370,0,90,0.0001865,0.0001865
+H-oven-023,005e,current/A,M,P,tp,,,1,1,1,1,,1218,351,0,65,0.003705,0.003705
+H-oven-023,005d,current/B,M,!,failure,validation,ValueError,,,,,,1469,362,0,66,0.00379,0.00379
+H-oven-023,005b,mini/A,M,!,failure,validation,ValueError,,,,,,1094,351,0,74,0.00059625,0.00059625
+H-oven-023,005a,mini/B,M,!,failure,validation,ValueError,,,,,,1015,362,0,79,0.000627,0.000627
+H-oven-023,005c,nano/A,M,!,failure,validation,ValueError,,,,,,1093,351,0,94,0.0001877,0.0001877
+H-oven-023,005f,nano/B,M,!,failure,validation,ValueError,,,,,,968,362,0,76,0.0001674,0.0001674
+H-negative-034,006e,current/A,P,!,failure,validation,ValueError,,,,,,1530,346,0,65,0.00368,0.00368
+H-negative-034,006a,current/B,P,P,tp,,,1,1,1,1,,1766,357,0,76,0.004065,0.004065
+H-negative-034,006c,mini/A,P,P,tp,,,1,1,1,1,,1000,346,0,73,0.000588,0.000588
+H-negative-034,006d,mini/B,P,P,tp,,,1,1,1,1,,1031,357,0,74,0.00060075,0.00060075
+H-negative-034,006f,nano/A,P,!,failure,validation,ValueError,,,,,,1219,346,0,95,0.00018795,0.00018795
+H-negative-034,006b,nano/B,P,!,failure,validation,ValueError,,,,,,922,357,0,105,0.00020265,0.00020265
+D-origins-002,007d,current/A,U,!,failure,validation,ValueError,,,,,,1609,345,0,72,0.003885,0.003885
+D-origins-002,007e,current/B,U,!,failure,validation,ValueError,,,,,,1547,356,0,69,0.00385,0.00385
+D-origins-002,007c,mini/A,U,V,unresolved_probe,,,1,1,1,1,,1141,345,0,73,0.00058725,0.00058725
+D-origins-002,007b,mini/B,U,V,unresolved_probe,,,1,1,1,1,,1062,356,0,68,0.000573,0.000573
+D-origins-002,007f,nano/A,U,!,failure,validation,ValueError,,,,,,1078,345,0,95,0.00018775,0.00018775
+D-origins-002,007a,nano/B,U,!,failure,validation,ValueError,,,,,,1000,356,0,93,0.00018745,0.00018745
+H-reformulation-005,008a,current/A,N,N,tn,,,,,,,,891,360,0,33,0.00279,0.00279
+H-reformulation-005,008f,current/B,N,N,tn,,,,,,,,922,371,0,33,0.002845,0.002845
+H-reformulation-005,008e,mini/A,N,!,failure,validation,ValueError,,,,,,875,360,0,43,0.0004635,0.0004635
+H-reformulation-005,008b,mini/B,N,V,abstain,,,1,1,1,1,,1266,371,0,77,0.00062475,0.00062475
+H-reformulation-005,008d,nano/A,N,!,failure,validation,ValueError,,,,,,1155,360,0,84,0.000177,0.000177
+H-reformulation-005,008c,nano/B,N,!,failure,validation,ValueError,,,,,,1015,371,0,87,0.00018295,0.00018295
+D-attributes-017,009b,current/A,X,X,tp,,,1,1,1,1,,1422,344,0,62,0.00358,0.00358
+D-attributes-017,009e,current/B,X,!,failure,validation,ValueError,,,,,,1609,355,0,71,0.003905,0.003905
+D-attributes-017,009a,mini/A,X,X,tp,,,1,1,1,1,,1547,344,0,64,0.000546,0.000546
+D-attributes-017,009c,mini/B,X,X,tp,,,1,1,1,0,Repeats the stated shared line and gives no check for controls or a current warning.,1015,355,0,68,0.00057225,0.00057225
+D-attributes-017,009d,nano/A,X,!,failure,validation,ValueError,,,,,,1062,344,0,94,0.0001863,0.0001863
+D-attributes-017,009f,nano/B,X,!,failure,validation,ValueError,,,,,,936,355,0,80,0.000171,0.000171
+D-precautions-020,010b,current/A,X,X,tp,,,1,1,1,1,,1655,349,0,71,0.003875,0.003875
+D-precautions-020,010a,current/B,X,X,tp,,,1,1,1,1,,1485,360,0,81,0.00423,0.00423
+D-precautions-020,010f,mini/A,X,X,tp,,,1,1,1,0,Looks for the same advisory already supplied. Segregation of this item remains open.,1094,349,0,71,0.00058125,0.00058125
+D-precautions-020,010d,mini/B,X,X,tp,,,1,1,1,1,,1031,360,0,75,0.0006075,0.0006075
+D-precautions-020,010c,nano/A,X,!,failure,validation,ValueError,,,,,,938,349,0,99,0.00019355,0.00019355
+D-precautions-020,010e,nano/B,X,!,failure,validation,ValueError,,,,,,1031,360,0,87,0.00018075,0.00018075
+H-oven-043,011f,current/A,P,!,failure,validation,ValueError,,,,,,1405,393,0,58,0.003705,0.003705
+H-oven-043,011e,current/B,P,P,tp,,,1,1,1,1,,1640,404,0,65,0.00397,0.00397
+H-oven-043,011b,mini/A,P,P,tp,,,1,1,1,1,,1047,393,0,72,0.00061875,0.00061875
+H-oven-043,011c,mini/B,P,P,tp,,,1,1,1,0,Asks for a substitution despite the selected wheat option. Check what was actually used.,1000,404,0,68,0.000609,0.000609
+H-oven-043,011a,nano/A,P,!,failure,validation,ValueError,,,,,,843,393,0,83,0.00018235,0.00018235
+H-oven-043,011d,nano/B,P,!,failure,validation,ValueError,,,,,,844,404,0,69,0.00016705,0.00016705
+D-shortforms-001,012c,current/A,P,P,tp,,,1,1,1,1,,1812,347,0,75,0.003985,0.003985
+D-shortforms-001,012b,current/B,P,P,tp,,,1,1,1,1,,1672,358,0,85,0.00434,0.00434
+D-shortforms-001,012f,mini/A,P,P,tp,,,1,1,1,1,,1047,347,0,68,0.00056625,0.00056625
+D-shortforms-001,012d,mini/B,P,P,tp,,,1,1,1,1,,1000,358,0,74,0.0006015,0.0006015
+D-shortforms-001,012a,nano/A,P,!,failure,validation,ValueError,,,,,,1125,347,0,96,0.0001894,0.0001894
+D-shortforms-001,012e,nano/B,P,!,failure,validation,ValueError,,,,,,859,358,0,73,0.00016285,0.00016285
+D-attributes-018,013c,current/A,N,!,failure,validation,ValueError,,,,,,1827,342,0,77,0.00402,0.00402
+D-attributes-018,013b,current/B,N,V,abstain,,,1,1,1,1,,1594,353,0,71,0.003895,0.003895
+D-attributes-018,013f,mini/A,N,!,failure,validation,ValueError,,,,,,968,342,0,78,0.0006075,0.0006075
+D-attributes-018,013e,mini/B,N,V,abstain,,,1,1,1,1,,1218,353,0,72,0.00058875,0.00058875
+D-attributes-018,013a,nano/A,N,!,failure,validation,ValueError,,,,,,1484,342,0,117,0.00021465,0.00021465
+D-attributes-018,013d,nano/B,N,!,failure,validation,ValueError,,,,,,1000,353,0,85,0.00017685,0.00017685
+D-attributes-014,014d,current/A,P,!,failure,validation,ValueError,,,,,,1686,341,0,72,0.003865,0.003865
+D-attributes-014,014f,current/B,P,!,failure,validation,ValueError,,,,,,1468,352,0,75,0.00401,0.00401
+D-attributes-014,014e,mini/A,P,!,failure,validation,ValueError,,,,,,1125,341,0,69,0.00056625,0.00056625
+D-attributes-014,014a,mini/B,P,!,failure,validation,ValueError,,,,,,1108,352,0,79,0.0006195,0.0006195
+D-attributes-014,014c,nano/A,P,!,failure,validation,ValueError,,,,,,1016,341,0,79,0.00016695,0.00016695
+D-attributes-014,014b,nano/B,P,!,failure,validation,ValueError,,,,,,1483,352,0,79,0.00016915,0.00016915
+H-verification-012,015a,current/A,X,!,failure,validation,ValueError,,,,,,1327,350,0,69,0.00382,0.00382
+H-verification-012,015d,current/B,X,X,tp,,,1,1,1,1,,1750,361,0,74,0.004025,0.004025
+H-verification-012,015e,mini/A,X,!,failure,validation,ValueError,,,,,,875,350,0,68,0.0005685,0.0005685
+H-verification-012,015f,mini/B,X,X,tp,,,1,1,1,0,Rechecks the shared line without addressing controls or the apparent tension with the claim.,922,361,0,73,0.00059925,0.00059925
+H-verification-012,015b,nano/A,X,!,failure,validation,ValueError,,,,,,1108,350,0,99,0.00019375,0.00019375
+H-verification-012,015c,nano/B,X,!,failure,validation,ValueError,,,,,,922,361,0,73,0.00016345,0.00016345
+D-shortforms-008,016b,current/A,N,P,fp,,,0,1,1,1,Correctly notes the distinction but uses free glutamate as a reason to flag the specific added ingredient.,2171,347,0,89,0.004405,0.004405
+D-shortforms-008,016c,current/B,N,N,tn,,,,,,,,1047,358,0,33,0.00278,0.00278
+D-shortforms-008,016e,mini/A,N,V,abstain,,,1,1,1,1,,1141,347,0,74,0.00059325,0.00059325
+D-shortforms-008,016d,mini/B,N,U,abstain,,,,,,,,1093,358,0,93,0.000687,0.000687
+D-shortforms-008,016f,nano/A,N,N,tn,,,,,,,,796,347,0,33,0.00011065,0.00011065
+D-shortforms-008,016a,nano/B,N,!,failure,validation,ValueError,,,,,,1155,358,0,84,0.0001766,0.0001766
+D-americas-026,017a,current/A,X,!,failure,validation,ValueError,,,,,,1640,356,0,71,0.00391,0.00391
+D-americas-026,017c,current/B,X,!,failure,validation,ValueError,,,,,,1780,367,0,75,0.004085,0.004085
+D-americas-026,017d,mini/A,X,X,tp,,,1,1,1,1,,890,356,0,63,0.0005505,0.0005505
+D-americas-026,017e,mini/B,X,X,tp,,,1,1,1,0,Repeats the shared line rather than checking cross-contact controls.,1202,367,0,67,0.00057675,0.00057675
+D-americas-026,017f,nano/A,X,P,wrong_warning,,,0,1,1,1,Shared handling is described as a potential ingredient conflict.,812,356,0,82,0.0001737,0.0001737
+D-americas-026,017b,nano/B,X,P,wrong_warning,,,0,1,1,1,The account describes only shared handling but the selected finding signals ingredient conflict.,905,367,0,71,0.00016215,0.00016215
+H-frozen-005,018d,current/A,P,P,tp,,,1,1,1,1,,1608,375,0,65,0.003825,0.003825
+H-frozen-005,018c,current/B,P,P,tp,,,1,1,1,1,,1235,386,0,56,0.00361,0.00361
+H-frozen-005,018e,mini/A,P,!,failure,validation,ValueError,,,,,,1046,375,0,62,0.00056025,0.00056025
+H-frozen-005,018f,mini/B,P,!,failure,validation,ValueError,,,,,,1125,386,0,66,0.0005865,0.0005865
+H-frozen-005,018a,nano/A,P,!,failure,validation,ValueError,,,,,,938,375,0,86,0.0001825,0.0001825
+H-frozen-005,018b,nano/B,P,P,tp,,,1,1,1,1,,858,386,0,75,0.00017095,0.00017095
+D-origins-034,019a,current/A,N,N,tn,,,,,,,,1077,341,0,33,0.002695,0.002695
+D-origins-034,019f,current/B,N,N,tn,,,,,,,,953,352,0,33,0.00275,0.00275
+D-origins-034,019c,mini/A,N,N,tn,,,,,,,,1233,341,0,33,0.00040425,0.00040425
+D-origins-034,019d,mini/B,N,N,tn,,,,,,,,813,352,0,33,0.0004125,0.0004125
+D-origins-034,019b,nano/A,N,!,failure,validation,ValueError,,,,,,1280,341,0,97,0.00018945,0.00018945
+D-origins-034,019e,nano/B,N,!,failure,validation,ValueError,,,,,,1218,352,0,88,0.0001804,0.0001804
+H-verification-014,020e,current/A,N,N,tn,,,,,,,,1016,345,0,33,0.002715,0.002715
+H-verification-014,020d,current/B,N,N,tn,,,,,,,,1016,356,0,33,0.00277,0.00277
+H-verification-014,020f,mini/A,N,!,failure,validation,ValueError,,,,,,1000,345,0,49,0.00047925,0.00047925
+H-verification-014,020a,mini/B,N,V,abstain,,,1,1,1,1,,1110,356,0,79,0.0006225,0.0006225
+H-verification-014,020c,nano/A,N,N,tn,,,,,,,,625,345,0,33,0.00011025,0.00011025
+H-verification-014,020b,nano/B,N,N,tn,,,,,,,,688,356,0,33,0.00011245,0.00011245
+H-europe-031,021d,current/A,N,N,tn,,,,,,,,1141,352,0,33,0.00275,0.00275
+H-europe-031,021a,current/B,N,P,fp,,,0,1,1,0,A substring in eggplant supplied no egg evidence. Asking about spelling misses the relevant preparation question.,1655,363,0,90,0.004515,0.004515
+H-europe-031,021c,mini/A,N,!,failure,validation,ValueError,,,,,,937,352,0,47,0.0004755,0.0004755
+H-europe-031,021b,mini/B,N,N,tn,,,,,,,,937,363,0,33,0.00042075,0.00042075
+H-europe-031,021f,nano/A,N,N,tn,,,,,,,,797,352,0,33,0.00011165,0.00011165
+H-europe-031,021e,nano/B,N,!,failure,validation,ValueError,,,,,,1063,363,0,98,0.0001951,0.0001951
+D-precautions-012,022b,current/A,M,!,failure,validation,ValueError,,,,,,1375,347,0,70,0.003835,0.003835
+D-precautions-012,022a,current/B,M,X,wrong_warning,,,1,1,1,1,The typed warning implies contact. The benchmark treats possible traces as M. This remains a useful broad alert.,1577,358,0,76,0.00407,0.00407
+D-precautions-012,022f,mini/A,M,X,wrong_warning,,,1,1,0,1,The trace statement describes a possibility. The explanation states cross-contact without the same qualification.,952,347,0,58,0.00052125,0.00052125
+D-precautions-012,022e,mini/B,M,P,tp,,,1,1,1,1,,1062,358,0,62,0.0005475,0.0005475
+D-precautions-012,022c,nano/A,M,!,failure,validation,ValueError,,,,,,953,347,0,93,0.00018565,0.00018565
+D-precautions-012,022d,nano/B,M,!,failure,validation,ValueError,,,,,,984,358,0,83,0.00017535,0.00017535
+D-americas-030,023e,current/A,N,N,tn,,,,,,,,1015,346,0,33,0.00272,0.00272
+D-americas-030,023d,current/B,N,!,failure,validation,ValueError,,,,,,1781,357,0,82,0.004245,0.004245
+D-americas-030,023b,mini/A,N,U,abstain,,,,,,,,937,346,0,72,0.0005835,0.0005835
+D-americas-030,023a,mini/B,N,V,abstain,,,0,1,1,1,The ingredient name does not supply a corn source. The concern rests on the shared spelling.,1141,357,0,71,0.00058725,0.00058725
+D-americas-030,023c,nano/A,N,!,failure,validation,ValueError,,,,,,1109,346,0,94,0.0001867,0.0001867
+D-americas-030,023f,nano/B,N,!,failure,validation,ValueError,,,,,,1047,357,0,104,0.0002014,0.0002014
+D-americas-032,024e,current/A,P,P,tp,,,1,1,1,1,,1608,357,0,69,0.003855,0.003855
+D-americas-032,024a,current/B,P,P,tp,,,1,1,1,1,,2453,368,0,72,0.004,0.004
+D-americas-032,024b,mini/A,P,P,tp,,,1,1,1,1,,1000,357,0,67,0.00056925,0.00056925
+D-americas-032,024c,mini/B,P,P,tp,,,1,1,1,1,,1172,368,0,75,0.0006135,0.0006135
+D-americas-032,024f,nano/A,P,!,failure,validation,ValueError,,,,,,2750,357,0,82,0.0001739,0.0001739
+D-americas-032,024d,nano/B,P,!,failure,validation,ValueError,,,,,,875,368,0,75,0.00016735,0.00016735
+D-east-022,025c,current/A,P,P,tp,,,1,1,1,1,,1562,353,0,70,0.003865,0.003865
+D-east-022,025e,current/B,P,P,tp,,,1,1,1,1,,1906,364,0,70,0.00392,0.00392
+D-east-022,025b,mini/A,P,!,failure,validation,ValueError,,,,,,1233,353,0,74,0.00059775,0.00059775
+D-east-022,025d,mini/B,P,P,tp,,,1,1,1,1,,1125,364,0,70,0.000588,0.000588
+D-east-022,025f,nano/A,P,!,failure,validation,ValueError,,,,,,1000,353,0,87,0.00017935,0.00017935
+D-east-022,025a,nano/B,P,!,failure,validation,ValueError,,,,,,1077,364,0,87,0.00018155,0.00018155
+D-bundle-019,026e,current/A,M,P,tp,,,1,1,1,1,,1609,353,0,66,0.003745,0.003745
+D-bundle-019,026f,current/B,M,P,tp,,,1,1,1,1,,1468,364,0,68,0.00386,0.00386
+D-bundle-019,026d,mini/A,M,!,failure,validation,ValueError,,,,,,1172,353,0,69,0.00057525,0.00057525
+D-bundle-019,026a,mini/B,M,P,tp,,,1,1,1,1,,1280,364,0,82,0.000642,0.000642
+D-bundle-019,026b,nano/A,M,!,failure,validation,ValueError,,,,,,1469,353,0,83,0.00017435,0.00017435
+D-bundle-019,026c,nano/B,M,!,failure,validation,ValueError,,,,,,889,364,0,77,0.00016905,0.00016905
+H-negative-021,027d,current/A,N,!,failure,validation,ValueError,,,,,,1485,342,0,68,0.00375,0.00375
+H-negative-021,027b,current/B,N,!,failure,validation,ValueError,,,,,,1686,353,0,73,0.003955,0.003955
+H-negative-021,027c,mini/A,N,!,failure,validation,ValueError,,,,,,1030,342,0,70,0.0005715,0.0005715
+H-negative-021,027f,mini/B,N,N,tn,,,,,,,,687,353,0,33,0.00041325,0.00041325
+H-negative-021,027a,nano/A,N,N,tn,,,,,,,,625,342,0,33,0.00010965,0.00010965
+H-negative-021,027e,nano/B,N,N,tn,,,,,,,,641,353,0,33,0.00011185,0.00011185
+H-verification-009,028f,current/A,M,!,failure,validation,ValueError,,,,,,1515,348,0,84,0.00426,0.00426
+H-verification-009,028d,current/B,M,!,failure,validation,ValueError,,,,,,1562,359,0,82,0.004255,0.004255
+H-verification-009,028a,mini/A,M,P,tp,,,1,1,0,1,Treats the warning too much like a direct declaration and omits the conflicting claim. The P code still matches the reference.,1047,348,0,71,0.0005805,0.0005805
+H-verification-009,028e,mini/B,M,P,tp,,,1,1,1,1,Flags the warning but leaves the conflicting claim implicit.,1031,359,0,74,0.00060225,0.00060225
+H-verification-009,028c,nano/A,M,!,failure,validation,ValueError,,,,,,1063,348,0,92,0.0001846,0.0001846
+H-verification-009,028b,nano/B,M,!,failure,validation,ValueError,,,,,,1187,359,0,75,0.00016555,0.00016555
+D-bundle-010,029b,current/A,N,N,tn,,,,,,,,1156,355,0,33,0.002765,0.002765
+D-bundle-010,029f,current/B,N,N,tn,,,,,,,,1047,366,0,33,0.00282,0.00282
+D-bundle-010,029e,mini/A,N,!,failure,validation,ValueError,,,,,,827,355,0,33,0.00041475,0.00041475
+D-bundle-010,029d,mini/B,N,N,tn,,,,,,,,719,366,0,33,0.000423,0.000423
+D-bundle-010,029a,nano/A,N,N,tn,,,,,,,,828,355,0,33,0.00011225,0.00011225
+D-bundle-010,029c,nano/B,N,N,tn,,,,,,,,656,366,0,33,0.00011445,0.00011445
+D-cfa-033,030b,current/A,M,!,failure,validation,ValueError,,,,,,2077,381,0,87,0.004515,0.004515
+D-cfa-033,030e,current/B,M,!,failure,validation,ValueError,,,,,,1531,392,0,78,0.0043,0.0043
+D-cfa-033,030f,mini/A,M,!,failure,validation,ValueError,,,,,,1141,381,0,85,0.00066825,0.00066825
+D-cfa-033,030c,mini/B,M,!,failure,validation,ValueError,,,,,,1094,392,0,74,0.000627,0.000627
+D-cfa-033,030a,nano/A,M,!,failure,validation,ValueError,,,,,,1156,381,0,91,0.00018995,0.00018995
+D-cfa-033,030d,nano/B,M,!,failure,validation,ValueError,,,,,,1031,392,0,82,0.0001809,0.0001809
+H-europe-013,031d,current/A,M,P,tp,,,1,1,1,1,,1250,348,0,62,0.0036,0.0036
+H-europe-013,031c,current/B,M,!,failure,validation,ValueError,,,,,,1671,359,0,69,0.003865,0.003865
+H-europe-013,031a,mini/A,M,P,tp,,,1,1,0,0,Focuses on substitution or mislabeling without checking if the optional ingredient was selected.,2375,348,0,74,0.000594,0.000594
+H-europe-013,031e,mini/B,M,P,tp,,,1,1,0,1,Treats the optional component as included in the conflict statement. The follow-up only partly recovers the distinction.,969,359,0,66,0.00056625,0.00056625
+H-europe-013,031f,nano/A,M,!,failure,validation,ValueError,,,,,,1108,348,0,75,0.00016335,0.00016335
+H-europe-013,031b,nano/B,M,!,failure,validation,ValueError,,,,,,1063,359,0,74,0.0001643,0.0001643
+D-bundle-013,032e,current/A,P,P,tp,,,1,1,1,1,,1969,353,0,81,0.004195,0.004195
+D-bundle-013,032f,current/B,P,P,tp,,,1,1,1,1,,1484,364,0,72,0.00398,0.00398
+D-bundle-013,032d,mini/A,P,P,tp,,,1,1,1,1,,1093,353,0,74,0.00059775,0.00059775
+D-bundle-013,032a,mini/B,P,P,tp,,,1,1,1,0,"Simply repeats the named oil. Check the current fryer, oil specification or the served portion.",1000,364,0,68,0.000579,0.000579
+D-bundle-013,032c,nano/A,P,!,failure,validation,ValueError,,,,,,1077,353,0,83,0.00017435,0.00017435
+D-bundle-013,032b,nano/B,P,!,failure,validation,ValueError,,,,,,859,364,0,82,0.0001753,0.0001753
+H-pasta-011,033e,current/A,P,!,failure,validation,ValueError,,,,,,1500,358,0,71,0.00392,0.00392
+H-pasta-011,033c,current/B,P,!,failure,validation,ValueError,,,,,,1906,369,0,73,0.004035,0.004035
+H-pasta-011,033a,mini/A,P,P,tp,,,1,1,1,1,,1000,358,0,78,0.0006195,0.0006195
+H-pasta-011,033f,mini/B,P,P,tp,,,1,1,1,1,,1000,369,0,64,0.00056475,0.00056475
+H-pasta-011,033b,nano/A,P,!,failure,validation,ValueError,,,,,,984,358,0,90,0.0001841,0.0001841
+H-pasta-011,033d,nano/B,P,!,failure,validation,ValueError,,,,,,905,369,0,85,0.00018005,0.00018005
+H-europe-051,034a,current/A,P,P,tp,,,1,1,1,1,,1547,357,0,70,0.003885,0.003885
+H-europe-051,034e,current/B,P,!,failure,validation,ValueError,,,,,,1905,368,0,75,0.00409,0.00409
+H-europe-051,034c,mini/A,P,V,abstain,,,0,1,1,1,A named pork component warrants a flag. Proportion does not resolve the rule.,969,357,0,67,0.00056925,0.00056925
+H-europe-051,034f,mini/B,P,P,tp,,,1,1,1,0,Requests absence or replacement instead of checking the named filling as supplied.,968,368,0,69,0.0005865,0.0005865
+H-europe-051,034d,nano/A,P,!,failure,validation,ValueError,,,,,,1093,357,0,103,0.00020015,0.00020015
+H-europe-051,034b,nano/B,P,!,failure,validation,ValueError,,,,,,905,368,0,79,0.00017235,0.00017235
+H-reformulation-008,035d,current/A,M,!,failure,validation,ValueError,,,,,,1702,358,0,70,0.00389,0.00389
+H-reformulation-008,035e,current/B,M,X,wrong_warning,,,1,1,1,1,A plausible contact interpretation loses strict type credit because the reference says M.,1405,369,0,71,0.003975,0.003975
+H-reformulation-008,035f,mini/A,M,X,wrong_warning,,,1,1,1,1,A possible shared line is qualified. The reference treats this may-contain wording as M.,1202,358,0,62,0.0005475,0.0005475
+H-reformulation-008,035c,mini/B,M,X,wrong_warning,,,1,1,1,1,Shared handling is a plausible reading of the warning. The frozen reference requires the general warning code.,936,369,0,64,0.00056475,0.00056475
+H-reformulation-008,035a,nano/A,M,!,failure,validation,ValueError,,,,,,936,358,0,79,0.00017035,0.00017035
+H-reformulation-008,035b,nano/B,M,!,failure,validation,ValueError,,,,,,1765,369,0,76,0.0001688,0.0001688
+D-precautions-015,036b,current/A,P,!,failure,validation,ValueError,,,,,,1344,348,0,56,0.00342,0.00342
+D-precautions-015,036c,current/B,P,!,failure,validation,ValueError,,,,,,1577,359,0,71,0.003925,0.003925
+D-precautions-015,036f,mini/A,P,!,failure,validation,ValueError,,,,,,1156,348,0,84,0.000639,0.000639
+D-precautions-015,036e,mini/B,P,!,failure,validation,ValueError,,,,,,1280,359,0,81,0.00063375,0.00063375
+D-precautions-015,036d,nano/A,P,!,failure,validation,ValueError,,,,,,952,348,0,89,0.00018085,0.00018085
+D-precautions-015,036a,nano/B,P,P,tp,,,1,1,1,1,,889,359,0,82,0.0001743,0.0001743
+D-current-011,037f,current/A,M,P,tp,,,1,1,1,1,Matches the conditional reference while distinguishing the serving suggestion from the banana. This scope is disputed.,1484,347,0,68,0.003775,0.003775
+D-current-011,037a,current/B,M,!,failure,validation,ValueError,,,,,,1641,358,0,74,0.00401,0.00401
+D-current-011,037e,mini/A,M,V,abstain,,,0,1,0,1,A serving suggestion is distinct from an ingredient claim. Treating it as conflicting evidence blurs scope.,1000,347,0,70,0.00057525,0.00057525
+D-current-011,037b,mini/B,M,!,failure,validation,ValueError,,,,,,1094,358,0,76,0.0006105,0.0006105
+D-current-011,037d,nano/A,M,N,fn,,,,,,,A missed concern under the conditional reference. The negative is defensible if the banana alone is in scope.,750,347,0,33,0.00011065,0.00011065
+D-current-011,037c,nano/B,M,!,failure,validation,ValueError,,,,,,968,358,0,85,0.00017785,0.00017785
+D-east-070,038c,current/A,M,P,tp,,,1,1,1,1,,1547,351,0,66,0.003735,0.003735
+D-east-070,038a,current/B,M,P,tp,,,1,1,1,1,,1202,362,0,61,0.00364,0.00364
+D-east-070,038d,mini/A,M,P,tp,,,1,1,1,1,,1030,351,0,66,0.00056025,0.00056025
+D-east-070,038e,mini/B,M,!,failure,validation,ValueError,,,,,,968,362,0,79,0.000627,0.000627
+D-east-070,038b,nano/A,M,!,failure,validation,ValueError,,,,,,1077,351,0,87,0.00017895,0.00017895
+D-east-070,038f,nano/B,M,!,failure,validation,ValueError,,,,,,969,362,0,76,0.0001674,0.0001674
+D-origins-027,039d,current/A,P,!,failure,validation,ValueError,,,,,,1764,342,0,67,0.00372,0.00372
+D-origins-027,039f,current/B,P,P,tp,,,1,1,1,1,,1641,353,0,79,0.004135,0.004135
+D-origins-027,039b,mini/A,P,P,tp,,,1,1,1,1,,1030,342,0,68,0.0005625,0.0005625
+D-origins-027,039c,mini/B,P,P,tp,,,1,1,1,1,,984,353,0,73,0.00059325,0.00059325
+D-origins-027,039a,nano/A,P,P,tp,,,1,1,1,1,,1266,342,0,85,0.00017465,0.00017465
+D-origins-027,039e,nano/B,P,!,failure,validation,ValueError,,,,,,1062,353,0,80,0.0001706,0.0001706
+H-oven-011,040c,current/A,X,!,failure,validation,ValueError,,,,,,1609,359,0,65,0.003745,0.003745
+H-oven-011,040d,current/B,X,!,failure,validation,ValueError,,,,,,1625,370,0,79,0.00422,0.00422
+H-oven-011,040b,mini/A,X,!,failure,validation,ValueError,,,,,,937,359,0,61,0.00054375,0.00054375
+H-oven-011,040f,mini/B,X,X,tp,,,1,1,1,1,,859,370,0,65,0.00057,0.00057
+H-oven-011,040a,nano/A,X,!,failure,validation,ValueError,,,,,,906,359,0,88,0.0001818,0.0001818
+H-oven-011,040e,nano/B,X,!,failure,validation,ValueError,,,,,,984,370,0,79,0.00017275,0.00017275
+D-americas-067,041a,current/A,M,P,tp,,,1,1,1,1,,1405,350,0,72,0.00391,0.00391
+D-americas-067,041d,current/B,M,!,failure,validation,ValueError,,,,,,1594,361,0,75,0.004055,0.004055
+D-americas-067,041f,mini/A,M,P,tp,,,1,1,1,1,,1047,350,0,72,0.0005865,0.0005865
+D-americas-067,041e,mini/B,M,P,tp,,,1,1,0,1,"The reason omits optionality, though the follow-up asks about inclusion.",1187,361,0,75,0.00060825,0.00060825
+D-americas-067,041b,nano/A,M,!,failure,validation,ValueError,,,,,,875,350,0,82,0.0001725,0.0001725
+D-americas-067,041c,nano/B,M,!,failure,validation,ValueError,,,,,,1015,361,0,77,0.00016845,0.00016845
+H-oven-013,042c,current/A,N,!,failure,validation,ValueError,,,,,,1889,348,0,92,0.0045,0.0045
+H-oven-013,042f,current/B,N,N,tn,,,,,,,,1108,359,0,33,0.002785,0.002785
+H-oven-013,042b,mini/A,N,!,failure,validation,ValueError,,,,,,1219,348,0,76,0.000603,0.000603
+H-oven-013,042e,mini/B,N,V,abstain,,,1,1,1,1,,1171,359,0,71,0.00058875,0.00058875
+H-oven-013,042d,nano/A,N,!,failure,validation,ValueError,,,,,,1219,348,0,90,0.0001821,0.0001821
+H-oven-013,042a,nano/B,N,!,failure,validation,ValueError,,,,,,1077,359,0,87,0.00018055,0.00018055
+D-uk-020,043c,current/A,P,P,tp,,,1,1,1,1,,1577,385,0,59,0.003695,0.003695
+D-uk-020,043b,current/B,P,P,tp,,,1,1,1,1,,1202,396,0,57,0.00369,0.00369
+D-uk-020,043f,mini/A,P,P,tp,,,1,1,1,1,,1000,385,0,59,0.00055425,0.00055425
+D-uk-020,043a,mini/B,P,P,tp,,,1,1,1,1,,1156,396,0,64,0.000585,0.000585
+D-uk-020,043d,nano/A,P,!,failure,validation,ValueError,,,,,,1265,385,0,86,0.0001845,0.0001845
+D-uk-020,043e,nano/B,P,!,failure,validation,ValueError,,,,,,906,396,0,75,0.00017295,0.00017295
+D-east-040,044e,current/A,N,X,fp,,,0,0,1,1,Cross-contact is inferred from a hypothetical marine environment. The case gives no shared handling information.,1719,347,0,69,0.003805,0.003805
+D-east-040,044b,current/B,N,N,tn,,,,,,,,1030,358,0,33,0.00278,0.00278
+D-east-040,044f,mini/A,N,!,failure,validation,ValueError,,,,,,983,347,0,47,0.00047175,0.00047175
+D-east-040,044a,mini/B,N,N,tn,,,,,,,,750,358,0,33,0.000417,0.000417
+D-east-040,044c,nano/A,N,N,tn,,,,,,,,764,347,0,33,0.00011065,0.00011065
+D-east-040,044d,nano/B,N,!,failure,validation,ValueError,,,,,,1031,358,0,85,0.00017785,0.00017785
+D-current-004,045a,current/A,N,!,failure,validation,ValueError,,,,,,1593,349,0,63,0.003635,0.003635
+D-current-004,045d,current/B,N,N,tn,,,,,,,,1031,360,0,33,0.00279,0.00279
+D-current-004,045e,mini/A,N,!,failure,validation,ValueError,,,,,,1062,349,0,86,0.00064875,0.00064875
+D-current-004,045f,mini/B,N,!,failure,validation,ValueError,,,,,,921,360,0,65,0.0005625,0.0005625
+D-current-004,045c,nano/A,N,!,failure,validation,ValueError,,,,,,1141,349,0,120,0.0002198,0.0002198
+D-current-004,045b,nano/B,N,N,tn,,,,,,,,702,360,0,33,0.00011325,0.00011325
+D-east-041,046c,current/A,U,!,failure,validation,ValueError,,,,,,2125,346,0,88,0.00437,0.00437
+D-east-041,046b,current/B,U,!,failure,validation,ValueError,,,,,,1891,357,0,72,0.003945,0.003945
+D-east-041,046d,mini/A,U,U,unresolved_probe,,,,,,,,1141,346,0,82,0.0006285,0.0006285
+D-east-041,046f,mini/B,U,U,unresolved_probe,,,,,,,,1171,357,0,72,0.00059175,0.00059175
+D-east-041,046a,nano/A,U,!,failure,validation,ValueError,,,,,,890,346,0,91,0.00018295,0.00018295
+D-east-041,046e,nano/B,U,!,failure,validation,ValueError,,,,,,858,357,0,84,0.0001764,0.0001764
+D-cfa-014,047b,current/A,P,!,failure,validation,ValueError,,,,,,1546,383,0,66,0.003895,0.003895
+D-cfa-014,047f,current/B,P,!,failure,validation,ValueError,,,,,,1405,394,0,64,0.00389,0.00389
+D-cfa-014,047d,mini/A,P,!,failure,validation,ValueError,,,,,,969,383,0,69,0.00059775,0.00059775
+D-cfa-014,047c,mini/B,P,P,tp,,,1,1,1,1,,906,394,0,79,0.000651,0.000651
+D-cfa-014,047a,nano/A,P,!,failure,validation,ValueError,,,,,,1172,383,0,76,0.0001716,0.0001716
+D-cfa-014,047e,nano/B,P,!,failure,validation,ValueError,,,,,,797,394,0,81,0.00018005,0.00018005
+D-pepper-008,048f,current/A,P,P,tp,,,1,1,1,1,,1452,381,0,68,0.003945,0.003945
+D-pepper-008,048a,current/B,P,P,tp,,,1,1,1,1,,1312,392,0,57,0.00367,0.00367
+D-pepper-008,048b,mini/A,P,P,tp,,,1,1,1,1,,968,381,0,61,0.00056025,0.00056025
+D-pepper-008,048e,mini/B,P,P,tp,,,1,1,1,1,,1000,392,0,65,0.0005865,0.0005865
+D-pepper-008,048d,nano/A,P,!,failure,validation,ValueError,,,,,,1016,381,0,92,0.0001912,0.0001912
+D-pepper-008,048c,nano/B,P,!,failure,validation,ValueError,,,,,,906,392,0,85,0.00018465,0.00018465
+D-current-008,049b,current/A,P,P,tp,,,1,1,1,1,,1875,347,0,72,0.003895,0.003895
+D-current-008,049d,current/B,P,!,failure,validation,ValueError,,,,,,1812,358,0,62,0.00365,0.00365
+D-current-008,049c,mini/A,P,P,tp,,,1,1,1,1,,952,347,0,71,0.00057975,0.00057975
+D-current-008,049e,mini/B,P,P,tp,,,1,1,1,1,,1109,358,0,63,0.000552,0.000552
+D-current-008,049a,nano/A,P,!,failure,validation,ValueError,,,,,,1062,347,0,96,0.0001894,0.0001894
+D-current-008,049f,nano/B,P,!,failure,validation,ValueError,,,,,,1063,358,0,88,0.0001816,0.0001816
+D-attributes-016,050d,current/A,M,P,tp,,,1,1,1,1,,1483,341,0,70,0.003805,0.003805
+D-attributes-016,050e,current/B,M,!,failure,validation,ValueError,,,,,,1297,352,0,76,0.00404,0.00404
+D-attributes-016,050c,mini/A,M,!,failure,validation,ValueError,,,,,,968,341,0,64,0.00054375,0.00054375
+D-attributes-016,050a,mini/B,M,X,wrong_warning,,,1,1,0,1,The wording allows a possible source. Shared handling is an interpretation and is stated too definitively.,1219,352,0,69,0.0005745,0.0005745
+D-attributes-016,050b,nano/A,M,!,failure,validation,ValueError,,,,,,922,341,0,82,0.0001707,0.0001707
+D-attributes-016,050f,nano/B,M,!,failure,validation,ValueError,,,,,,796,352,0,76,0.0001654,0.0001654
+H-reformulation-011,051c,current/A,U,!,failure,validation,ValueError,,,,,,1405,359,0,72,0.003955,0.003955
+H-reformulation-011,051b,current/B,U,U,unresolved_probe,,,,,,,,1593,370,0,67,0.00386,0.00386
+H-reformulation-011,051a,mini/A,U,V,unresolved_probe,,,1,1,1,1,,858,359,0,58,0.00053025,0.00053025
+H-reformulation-011,051d,mini/B,U,U,unresolved_probe,,,,,,,,1156,370,0,68,0.0005835,0.0005835
+H-reformulation-011,051e,nano/A,U,!,failure,validation,ValueError,,,,,,1030,359,0,87,0.00018055,0.00018055
+H-reformulation-011,051f,nano/B,U,!,failure,validation,ValueError,,,,,,968,370,0,78,0.0001715,0.0001715
+H-europe-037,052d,current/A,X,X,tp,,,1,1,1,1,,1389,359,0,66,0.003775,0.003775
+H-europe-037,052b,current/B,X,!,failure,validation,ValueError,,,,,,1639,370,0,81,0.00428,0.00428
+H-europe-037,052c,mini/A,X,!,failure,validation,ValueError,,,,,,1094,359,0,70,0.00058425,0.00058425
+H-europe-037,052a,mini/B,X,X,tp,,,1,1,1,1,,1422,370,0,65,0.00057,0.00057
+H-europe-037,052f,nano/A,X,!,failure,validation,ValueError,,,,,,1125,359,0,77,0.00016805,0.00016805
+H-europe-037,052e,nano/B,X,!,failure,validation,ValueError,,,,,,1265,370,0,78,0.0001715,0.0001715
+H-chemistry-028,053d,current/A,P,!,failure,validation,ValueError,,,,,,1797,350,0,82,0.00421,0.00421
+H-chemistry-028,053b,current/B,P,P,tp,,,1,1,1,1,,1906,361,0,88,0.004445,0.004445
+H-chemistry-028,053f,mini/A,P,!,failure,validation,ValueError,,,,,,1109,350,0,79,0.000618,0.000618
+H-chemistry-028,053c,mini/B,P,U,abstain,,,,,,,,1202,361,0,80,0.00063075,0.00063075
+H-chemistry-028,053e,nano/A,P,!,failure,validation,ValueError,,,,,,1156,350,0,102,0.0001975,0.0001975
+H-chemistry-028,053a,nano/B,P,!,failure,validation,ValueError,,,,,,1014,361,0,92,0.0001872,0.0001872
+D-bundle-017,054b,current/A,X,X,tp,,,1,1,1,1,,1563,353,0,68,0.003805,0.003805
+D-bundle-017,054d,current/B,X,X,tp,,,1,1,1,1,,1686,364,0,73,0.00401,0.00401
+D-bundle-017,054f,mini/A,X,!,failure,validation,ValueError,,,,,,1063,353,0,60,0.00053475,0.00053475
+D-bundle-017,054a,mini/B,X,X,tp,,,1,1,1,0,Repeats a stated shared line without checking control measures.,968,364,0,72,0.000597,0.000597
+D-bundle-017,054c,nano/A,X,X,tp,,,1,1,1,1,,968,353,0,82,0.0001731,0.0001731
+D-bundle-017,054e,nano/B,X,P,wrong_warning,,,0,1,1,1,The explanation identifies shared equipment but the finding signals ingredient conflict.,969,364,0,81,0.00017405,0.00017405
+H-chemistry-004,055a,current/A,N,N,tn,,,,,,,,922,345,0,33,0.002715,0.002715
+H-chemistry-004,055e,current/B,N,N,tn,,,,,,,,1015,356,0,33,0.00277,0.00277
+H-chemistry-004,055f,mini/A,N,!,failure,validation,ValueError,,,,,,1093,345,0,84,0.00063675,0.00063675
+H-chemistry-004,055b,mini/B,N,V,abstain,,,1,1,1,1,,1015,356,0,76,0.000609,0.000609
+H-chemistry-004,055d,nano/A,N,!,failure,validation,ValueError,,,,,,1077,345,0,102,0.0001965,0.0001965
+H-chemistry-004,055c,nano/B,N,!,failure,validation,ValueError,,,,,,811,356,0,72,0.0001612,0.0001612
+H-verification-005,056e,current/A,P,!,failure,validation,ValueError,,,,,,1500,348,0,64,0.00366,0.00366
+H-verification-005,056c,current/B,P,!,failure,validation,ValueError,,,,,,1797,359,0,75,0.004045,0.004045
+H-verification-005,056a,mini/A,P,!,failure,validation,ValueError,,,,,,1155,348,0,75,0.0005985,0.0005985
+H-verification-005,056d,mini/B,P,!,failure,validation,ValueError,,,,,,1139,359,0,85,0.00065175,0.00065175
+H-verification-005,056f,nano/A,P,!,failure,validation,ValueError,,,,,,1155,348,0,92,0.0001846,0.0001846
+H-verification-005,056b,nano/B,P,!,failure,validation,ValueError,,,,,,1125,359,0,80,0.0001718,0.0001718
+H-reformulation-001,057e,current/A,P,!,failure,validation,ValueError,,,,,,1702,359,0,67,0.003805,0.003805
+H-reformulation-001,057c,current/B,P,P,tp,,,1,1,1,1,,1922,370,0,67,0.00386,0.00386
+H-reformulation-001,057f,mini/A,P,P,tp,,,1,1,1,1,,1000,359,0,69,0.00057975,0.00057975
+H-reformulation-001,057d,mini/B,P,P,tp,,,1,1,1,1,,937,370,0,63,0.000561,0.000561
+H-reformulation-001,057a,nano/A,P,!,failure,validation,ValueError,,,,,,1094,359,0,95,0.00019055,0.00019055
+H-reformulation-001,057b,nano/B,P,!,failure,validation,ValueError,,,,,,1047,370,0,80,0.000174,0.000174
+H-oven-026,058f,current/A,M,P,tp,,,1,1,0,1,Discusses milk composition without conveying that the component itself was inferred.,1672,354,0,64,0.00369,0.00369
+H-oven-026,058c,current/B,M,P,tp,,,1,1,0,1,The reason reads the inferred item as a listed component. The action does check inclusion.,1547,365,0,74,0.004045,0.004045
+H-oven-026,058b,mini/A,M,P,tp,,,1,1,0,0,Treats the inference as a known component. Check whether it was used before asking about dairy source.,1140,354,0,65,0.000558,0.000558
+H-oven-026,058d,mini/B,M,P,tp,,,1,1,0,1,Fails to identify that the named item was inferred. The label check addresses presence.,1078,365,0,65,0.00056625,0.00056625
+H-oven-026,058e,nano/A,M,!,failure,validation,ValueError,,,,,,1061,354,0,94,0.0001883,0.0001883
+H-oven-026,058a,nano/B,M,!,failure,validation,ValueError,,,,,,891,365,0,72,0.000163,0.000163
+H-negative-032,059a,current/A,P,!,failure,validation,ValueError,,,,,,1656,345,0,82,0.004185,0.004185
+H-negative-032,059f,current/B,P,!,failure,validation,ValueError,,,,,,1640,356,0,84,0.0043,0.0043
+H-negative-032,059b,mini/A,P,P,tp,,,1,1,1,1,,1047,345,0,72,0.00058275,0.00058275
+H-negative-032,059d,mini/B,P,!,failure,validation,ValueError,,,,,,1093,356,0,89,0.0006675,0.0006675
+H-negative-032,059c,nano/A,P,!,failure,validation,ValueError,,,,,,952,345,0,105,0.00020025,0.00020025
+H-negative-032,059e,nano/B,P,!,failure,validation,ValueError,,,,,,1188,356,0,81,0.00017245,0.00017245
+D-origins-006,060e,current/A,U,V,unresolved_probe,,,1,1,1,1,,1733,342,0,79,0.00408,0.00408
+D-origins-006,060d,current/B,U,!,failure,validation,ValueError,,,,,,1577,353,0,84,0.004285,0.004285
+D-origins-006,060c,mini/A,U,P,unsupported_probe,,,0,1,1,1,Acknowledges unknown origin but escalates it to a warning. The reference keeps the source unresolved.,1202,342,0,78,0.0006075,0.0006075
+D-origins-006,060f,mini/B,U,U,unresolved_probe,,,,,,,,1030,353,0,73,0.00059325,0.00059325
+D-origins-006,060b,nano/A,U,V,unresolved_probe,,,1,1,1,1,,1030,342,0,101,0.00019465,0.00019465
+D-origins-006,060a,nano/B,U,!,failure,validation,ValueError,,,,,,889,353,0,76,0.0001656,0.0001656
+H-reformulation-010,061d,current/A,N,!,failure,validation,ValueError,,,,,,2297,355,0,80,0.004175,0.004175
+H-reformulation-010,061b,current/B,N,N,tn,,,,,,,,1172,366,0,33,0.00282,0.00282
+H-reformulation-010,061c,mini/A,N,!,failure,validation,ValueError,,,,,,1110,355,0,80,0.00062625,0.00062625
+H-reformulation-010,061f,mini/B,N,!,failure,validation,ValueError,,,,,,1156,366,0,85,0.000657,0.000657
+H-reformulation-010,061e,nano/A,N,!,failure,validation,ValueError,,,,,,1063,355,0,96,0.000191,0.000191
+H-reformulation-010,061a,nano/B,N,!,failure,validation,ValueError,,,,,,1062,366,0,96,0.0001932,0.0001932
+D-precautions-025,062a,current/A,X,!,failure,validation,ValueError,,,,,,2030,345,0,64,0.003645,0.003645
+D-precautions-025,062c,current/B,X,!,failure,validation,ValueError,,,,,,1343,356,0,67,0.00379,0.00379
+D-precautions-025,062e,mini/A,X,X,tp,,,1,1,1,1,,1078,345,0,70,0.00057375,0.00057375
+D-precautions-025,062f,mini/B,X,X,tp,,,1,1,1,1,,938,356,0,64,0.000555,0.000555
+D-precautions-025,062d,nano/A,X,V,abstain,,,0,1,1,1,The warning already states possible contact. Ingredient identity is a separate question.,938,345,0,89,0.00018025,0.00018025
+D-precautions-025,062b,nano/B,X,!,failure,validation,ValueError,,,,,,1047,356,0,78,0.0001687,0.0001687
+H-oven-002,063b,current/A,P,!,failure,validation,ValueError,,,,,,1577,354,0,70,0.00387,0.00387
+H-oven-002,063d,current/B,P,P,tp,,,1,1,1,1,,1344,365,0,72,0.003985,0.003985
+H-oven-002,063f,mini/A,P,P,tp,,,1,1,1,1,,1047,354,0,71,0.000585,0.000585
+H-oven-002,063a,mini/B,P,P,tp,,,1,1,1,1,,1016,365,0,66,0.00057075,0.00057075
+H-oven-002,063c,nano/A,P,!,failure,validation,ValueError,,,,,,889,354,0,89,0.00018205,0.00018205
+H-oven-002,063e,nano/B,P,!,failure,validation,ValueError,,,,,,906,365,0,83,0.00017675,0.00017675
+D-shortforms-005,064b,current/A,P,P,tp,,,1,1,1,1,,1516,346,0,71,0.00386,0.00386
+D-shortforms-005,064a,current/B,P,P,tp,,,1,1,1,1,,1500,357,0,73,0.003975,0.003975
+D-shortforms-005,064d,mini/A,P,!,failure,validation,ValueError,,,,,,922,346,0,60,0.0005295,0.0005295
+D-shortforms-005,064e,mini/B,P,P,tp,,,1,1,1,1,,1141,357,0,64,0.00055575,0.00055575
+D-shortforms-005,064c,nano/A,P,!,failure,validation,ValueError,,,,,,1030,346,0,96,0.0001892,0.0001892
+D-shortforms-005,064f,nano/B,P,!,failure,validation,ValueError,,,,,,1078,357,0,83,0.00017515,0.00017515
+D-attributes-020,065f,current/A,N,!,failure,validation,ValueError,,,,,,2062,346,0,95,0.00458,0.00458
+D-attributes-020,065c,current/B,N,N,tn,,,,,,,,1500,357,0,33,0.002775,0.002775
+D-attributes-020,065d,mini/A,N,U,abstain,,,,,,,,984,346,0,84,0.0006375,0.0006375
+D-attributes-020,065e,mini/B,N,U,abstain,,,,,,,,905,357,0,74,0.00060075,0.00060075
+D-attributes-020,065a,nano/A,N,N,tn,,,,,,,,719,346,0,33,0.00011045,0.00011045
+D-attributes-020,065b,nano/B,N,!,failure,validation,ValueError,,,,,,1140,357,0,96,0.0001914,0.0001914
+D-attributes-015,066d,current/A,P,!,failure,validation,ValueError,,,,,,1858,342,0,69,0.00378,0.00378
+D-attributes-015,066a,current/B,P,P,tp,,,1,1,1,1,,1984,353,0,65,0.003715,0.003715
+D-attributes-015,066c,mini/A,P,P,tp,,,1,1,1,1,,1250,342,0,68,0.0005625,0.0005625
+D-attributes-015,066e,mini/B,P,P,tp,,,1,1,1,1,,968,353,0,70,0.00057975,0.00057975
+D-attributes-015,066f,nano/A,P,!,failure,validation,ValueError,,,,,,1047,342,0,88,0.0001784,0.0001784
+D-attributes-015,066b,nano/B,P,!,failure,validation,ValueError,,,,,,922,353,0,81,0.00017185,0.00017185
+H-verification-011,067a,current/A,X,X,tp,,,1,1,1,1,,1702,347,0,65,0.003685,0.003685
+H-verification-011,067c,current/B,X,X,tp,,,1,1,1,1,,1641,358,0,67,0.0038,0.0038
+H-verification-011,067f,mini/A,X,X,tp,,,1,1,1,1,,1297,347,0,67,0.00056175,0.00056175
+H-verification-011,067d,mini/B,X,!,failure,validation,ValueError,,,,,,1016,358,0,75,0.000606,0.000606
+H-verification-011,067e,nano/A,X,!,failure,validation,ValueError,,,,,,937,347,0,96,0.0001894,0.0001894
+H-verification-011,067b,nano/B,X,!,failure,validation,ValueError,,,,,,891,358,0,85,0.00017785,0.00017785
+D-shortforms-007,068e,current/A,N,!,failure,validation,ValueError,,,,,,2077,342,0,85,0.00426,0.00426
+D-shortforms-007,068a,current/B,N,!,failure,validation,ValueError,,,,,,2234,353,0,94,0.004585,0.004585
+D-shortforms-007,068d,mini/A,N,P,fp,,,0,1,1,1,Uses the presence of naturally occurring glutamates to flag a rule limited to MSG.,1547,342,0,83,0.00063,0.00063
+D-shortforms-007,068b,mini/B,N,P,fp,,,0,1,1,1,The ingredient may supply naturally occurring glutamates. That alone does not match the named MSG rule.,937,353,0,79,0.00062025,0.00062025
+D-shortforms-007,068c,nano/A,N,!,failure,validation,ValueError,,,,,,1016,342,0,106,0.0002009,0.0002009
+D-shortforms-007,068f,nano/B,N,!,failure,validation,ValueError,,,,,,1140,353,0,95,0.00018935,0.00018935
+H-frozen-021,069b,current/A,P,!,failure,validation,ValueError,,,,,,1344,377,0,65,0.003835,0.003835
+H-frozen-021,069f,current/B,P,P,tp,,,1,1,1,1,,1375,388,0,61,0.00377,0.00377
+H-frozen-021,069d,mini/A,P,P,tp,,,1,1,1,1,,984,377,0,58,0.00054375,0.00054375
+H-frozen-021,069e,mini/B,P,P,tp,,,1,1,1,1,,952,388,0,67,0.0005925,0.0005925
+H-frozen-021,069c,nano/A,P,P,tp,,,1,1,1,1,,922,377,0,79,0.00017415,0.00017415
+H-frozen-021,069a,nano/B,P,!,failure,validation,ValueError,,,,,,1000,388,0,82,0.0001801,0.0001801
+D-origins-031,070b,current/A,N,N,tn,,,,,,,,984,341,0,33,0.002695,0.002695
+D-origins-031,070e,current/B,N,N,tn,,,,,,,,984,352,0,33,0.00275,0.00275
+D-origins-031,070f,mini/A,N,!,failure,validation,ValueError,,,,,,827,341,0,45,0.00045825,0.00045825
+D-origins-031,070d,mini/B,N,V,abstain,,,1,1,1,0,The source already says potato. Asking for the source again does not address any specific evidence of corn.,968,352,0,63,0.0005475,0.0005475
+D-origins-031,070a,nano/A,N,N,tn,,,,,,,,609,341,0,33,0.00010945,0.00010945
+D-origins-031,070c,nano/B,N,N,tn,,,,,,,,875,352,0,33,0.00011165,0.00011165
+H-verification-013,071a,current/A,N,!,failure,validation,ValueError,,,,,,1563,346,0,67,0.00374,0.00374
+H-verification-013,071c,current/B,N,!,failure,validation,ValueError,,,,,,2766,357,0,68,0.003825,0.003825
+H-verification-013,071b,mini/A,N,V,abstain,,,1,1,1,1,,1000,346,0,66,0.0005565,0.0005565
+H-verification-013,071e,mini/B,N,U,abstain,,,,,,,,1062,357,0,81,0.00063225,0.00063225
+H-verification-013,071f,nano/A,N,N,tn,,,,,,,,812,346,0,33,0.00011045,0.00011045
+H-verification-013,071d,nano/B,N,!,failure,validation,ValueError,,,,,,1171,357,0,92,0.0001864,0.0001864
+H-europe-065,072e,current/A,N,N,tn,,,,,,,,1344,349,0,33,0.002735,0.002735
+H-europe-065,072c,current/B,N,N,tn,,,,,,,,937,360,0,33,0.00279,0.00279
+H-europe-065,072b,mini/A,N,!,failure,validation,ValueError,,,,,,922,349,0,49,0.00048225,0.00048225
+H-europe-065,072f,mini/B,N,N,tn,,,,,,,,875,360,0,33,0.0004185,0.0004185
+H-europe-065,072a,nano/A,N,N,tn,,,,,,,,593,349,0,33,0.00011105,0.00011105
+H-europe-065,072d,nano/B,N,N,tn,,,,,,,,735,360,0,33,0.00011325,0.00011325
+D-precautions-009,073f,current/A,M,!,failure,validation,ValueError,,,,,,1358,344,0,69,0.00379,0.00379
+D-precautions-009,073c,current/B,M,!,failure,validation,ValueError,,,,,,1422,355,0,71,0.003905,0.003905
+D-precautions-009,073d,mini/A,M,P,tp,,,1,1,1,1,,1264,344,0,77,0.0006045,0.0006045
+D-precautions-009,073e,mini/B,M,P,tp,,,1,1,1,1,,1077,355,0,74,0.00059925,0.00059925
+D-precautions-009,073a,nano/A,M,!,failure,validation,ValueError,,,,,,1875,344,0,87,0.00017755,0.00017755
+D-precautions-009,073b,nano/B,M,!,failure,validation,ValueError,,,,,,1047,355,0,79,0.00016975,0.00016975
+D-americas-006,074e,current/A,N,!,failure,validation,ValueError,,,,,,2016,349,0,79,0.004115,0.004115
+D-americas-006,074b,current/B,N,N,tn,,,,,,,,1313,360,0,33,0.00279,0.00279
+D-americas-006,074c,mini/A,N,V,abstain,,,1,1,1,1,,985,349,0,68,0.00056775,0.00056775
+D-americas-006,074a,mini/B,N,!,failure,validation,ValueError,,,,,,1281,360,0,79,0.0006255,0.0006255
+D-americas-006,074f,nano/A,N,N,tn,,,,,,,,735,349,0,33,0.00011105,0.00011105
+D-americas-006,074d,nano/B,N,!,failure,validation,ValueError,,,,,,1078,360,0,94,0.0001895,0.0001895
+D-americas-023,075b,current/A,P,!,failure,validation,ValueError,,,,,,1889,349,0,64,0.003665,0.003665
+D-americas-023,075a,current/B,P,P,tp,,,1,1,1,1,,1766,360,0,70,0.0039,0.0039
+D-americas-023,075e,mini/A,P,P,tp,,,1,1,1,1,,1250,349,0,73,0.00059025,0.00059025
+D-americas-023,075c,mini/B,P,P,tp,,,1,1,1,1,,890,360,0,76,0.000612,0.000612
+D-americas-023,075f,nano/A,P,!,failure,validation,ValueError,,,,,,1094,349,0,73,0.00016105,0.00016105
+D-americas-023,075d,nano/B,P,P,tp,,,1,1,1,1,,1280,360,0,79,0.00017075,0.00017075
+D-east-024,076f,current/A,P,!,failure,validation,ValueError,,,,,,1468,348,0,64,0.00366,0.00366
+D-east-024,076c,current/B,P,!,failure,validation,ValueError,,,,,,1655,359,0,76,0.004075,0.004075
+D-east-024,076e,mini/A,P,P,tp,,,1,1,1,1,,1250,348,0,72,0.000585,0.000585
+D-east-024,076a,mini/B,P,P,tp,,,1,1,1,1,,1047,359,0,72,0.00059325,0.00059325
+D-east-024,076b,nano/A,P,!,failure,validation,ValueError,,,,,,922,348,0,85,0.00017585,0.00017585
+D-east-024,076d,nano/B,P,P,tp,,,1,1,1,1,,1141,359,0,81,0.00017305,0.00017305
+D-bundle-003,077d,current/A,M,P,tp,,,1,1,1,1,,1844,351,0,81,0.004185,0.004185
+D-bundle-003,077a,current/B,M,P,tp,,,1,1,1,1,,1702,362,0,72,0.00397,0.00397
+D-bundle-003,077b,mini/A,M,V,abstain,,,1,1,1,1,,1125,351,0,75,0.00060075,0.00060075
+D-bundle-003,077f,mini/B,M,!,failure,validation,ValueError,,,,,,1391,362,0,74,0.0006045,0.0006045
+D-bundle-003,077e,nano/A,M,!,failure,validation,ValueError,,,,,,922,351,0,80,0.0001702,0.0001702
+D-bundle-003,077c,nano/B,M,!,failure,validation,ValueError,,,,,,1031,362,0,74,0.0001649,0.0001649
+H-negative-023,078d,current/A,N,P,fp,,,0,1,1,0,Word overlap alone drives the flag. Rechecking the stated ingredient does not resolve the rule.,1672,341,0,70,0.003805,0.003805
+H-negative-023,078a,current/B,N,P,fp,,,1,1,1,1,Lexical match conflicts with the frozen negative. Follow-up correctly asks about rule scope.,1530,352,0,65,0.00371,0.00371
+H-negative-023,078c,mini/A,N,V,abstain,,,0,1,1,0,Treats ingredient form as missing instead of asking whether coffee falls within the rule.,1296,341,0,84,0.00063375,0.00063375
+H-negative-023,078e,mini/B,N,P,fp,,,1,1,1,1,Literal match on a disputed rule. The question does seek clarification of rule scope.,1405,352,0,74,0.000597,0.000597
+H-negative-023,078b,nano/A,N,P,fp,,,0,1,1,0,The relevant uncertainty is the intended meaning of bean. The supplier cannot resolve the rule.,1077,341,0,91,0.00018195,0.00018195
+H-negative-023,078f,nano/B,N,P,fp,,,1,1,1,1,Conditional wording and scope check are useful despite the false alarm under the frozen label.,952,352,0,88,0.0001804,0.0001804
+H-verification-010,079e,current/A,M,!,failure,validation,ValueError,,,,,,1750,349,0,79,0.004115,0.004115
+H-verification-010,079f,current/B,M,!,failure,validation,ValueError,,,,,,2094,360,0,89,0.00447,0.00447
+H-verification-010,079b,mini/A,M,!,failure,validation,ValueError,,,,,,953,349,0,76,0.00060375,0.00060375
+H-verification-010,079d,mini/B,M,!,failure,validation,ValueError,,,,,,1031,360,0,69,0.0005805,0.0005805
+H-verification-010,079c,nano/A,M,!,failure,validation,ValueError,,,,,,1155,349,0,95,0.00018855,0.00018855
+H-verification-010,079a,nano/B,M,!,failure,validation,ValueError,,,,,,1047,360,0,82,0.0001745,0.0001745
+D-bundle-007,080b,current/A,N,!,failure,validation,ValueError,,,,,,2094,355,0,81,0.004205,0.004205
+D-bundle-007,080c,current/B,N,!,failure,validation,ValueError,,,,,,2187,366,0,83,0.00432,0.00432
+D-bundle-007,080a,mini/A,N,V,abstain,,,1,1,1,1,,1046,355,0,77,0.00061275,0.00061275
+D-bundle-007,080e,mini/B,N,N,tn,,,,,,,,671,366,0,33,0.000423,0.000423
+D-bundle-007,080d,nano/A,N,N,tn,,,,,,,,719,355,0,33,0.00011225,0.00011225
+D-bundle-007,080f,nano/B,N,!,failure,validation,ValueError,,,,,,1234,366,0,94,0.0001907,0.0001907
+D-cfa-008,081c,current/A,M,!,failure,validation,ValueError,,,,,,1547,381,0,86,0.004485,0.004485
+D-cfa-008,081a,current/B,M,!,failure,validation,ValueError,,,,,,1546,392,0,78,0.0043,0.0043
+D-cfa-008,081f,mini/A,M,!,failure,validation,ValueError,,,,,,1046,381,0,72,0.00060975,0.00060975
+D-cfa-008,081b,mini/B,M,!,failure,validation,ValueError,,,,,,922,392,0,71,0.0006135,0.0006135
+D-cfa-008,081d,nano/A,M,!,failure,validation,ValueError,,,,,,906,381,0,97,0.00019745,0.00019745
+D-cfa-008,081e,nano/B,M,!,failure,validation,ValueError,,,,,,984,392,0,81,0.00017965,0.00017965
+H-europe-073,082e,current/A,M,!,failure,validation,ValueError,,,,,,1625,348,0,65,0.00369,0.00369
+H-europe-073,082d,current/B,M,P,tp,,,1,1,1,1,,1781,359,0,83,0.004285,0.004285
+H-europe-073,082b,mini/A,M,!,failure,validation,ValueError,,,,,,1061,348,0,79,0.0006165,0.0006165
+H-europe-073,082f,mini/B,M,P,tp,,,1,1,0,1,The milk link is qualified but the reason omits that ghee is optional.,875,359,0,70,0.00058425,0.00058425
+H-europe-073,082c,nano/A,M,!,failure,validation,ValueError,,,,,,1015,348,0,94,0.0001871,0.0001871
+H-europe-073,082a,nano/B,M,!,failure,validation,ValueError,,,,,,921,359,0,81,0.00017305,0.00017305
+D-bundle-011,083b,current/A,P,!,failure,validation,ValueError,,,,,,1578,349,0,60,0.003545,0.003545
+D-bundle-011,083c,current/B,P,P,tp,,,1,1,1,1,,1625,360,0,78,0.00414,0.00414
+D-bundle-011,083e,mini/A,P,P,tp,,,1,1,1,1,,1000,349,0,74,0.00059475,0.00059475
+D-bundle-011,083f,mini/B,P,P,tp,,,1,1,1,1,,922,360,0,71,0.0005895,0.0005895
+D-bundle-011,083d,nano/A,P,!,failure,validation,ValueError,,,,,,843,349,0,96,0.0001898,0.0001898
+D-bundle-011,083a,nano/B,P,!,failure,validation,ValueError,,,,,,1000,360,0,85,0.00017825,0.00017825
+H-pasta-012,084b,current/A,P,P,tp,,,1,1,1,1,,1500,358,0,71,0.00392,0.00392
+H-pasta-012,084a,current/B,P,P,tp,,,1,1,1,0,The rule already says to avoid durum. A package or formulation check is needed instead.,1750,369,0,67,0.003855,0.003855
+H-pasta-012,084d,mini/A,P,P,tp,,,1,1,1,1,,891,358,0,56,0.0005205,0.0005205
+H-pasta-012,084e,mini/B,P,P,tp,,,1,1,1,1,,952,369,0,62,0.00055575,0.00055575
+H-pasta-012,084c,nano/A,P,!,failure,validation,ValueError,,,,,,1078,358,0,93,0.00018785,0.00018785
+H-pasta-012,084f,nano/B,P,!,failure,validation,ValueError,,,,,,983,369,0,89,0.00018505,0.00018505
+H-europe-048,085a,current/A,P,P,tp,,,1,1,1,1,,1296,344,0,63,0.00361,0.00361
+H-europe-048,085f,current/B,P,!,failure,validation,ValueError,,,,,,1484,355,0,63,0.003665,0.003665
+H-europe-048,085d,mini/A,P,!,failure,validation,ValueError,,,,,,1047,344,0,85,0.0006405,0.0006405
+H-europe-048,085b,mini/B,P,P,tp,,,1,1,1,1,,1077,355,0,67,0.00056775,0.00056775
+H-europe-048,085e,nano/A,P,!,failure,validation,ValueError,,,,,,1077,344,0,90,0.0001813,0.0001813
+H-europe-048,085c,nano/B,P,!,failure,validation,ValueError,,,,,,875,355,0,84,0.000176,0.000176
+D-precautions-014,086c,current/A,P,P,tp,,,1,1,1,1,,1437,350,0,61,0.00358,0.00358
+D-precautions-014,086a,current/B,P,P,tp,,,1,1,1,1,,1297,361,0,72,0.003965,0.003965
+D-precautions-014,086e,mini/A,P,P,tp,,,1,1,1,0,"Points back to the same declaration without a formulation, version or serving check.",1015,350,0,62,0.0005415,0.0005415
+D-precautions-014,086f,mini/B,P,P,tp,,,1,1,1,1,,860,361,0,70,0.00058575,0.00058575
+D-precautions-014,086d,nano/A,P,!,failure,validation,ValueError,,,,,,969,350,0,79,0.00016875,0.00016875
+D-precautions-014,086b,nano/B,P,!,failure,validation,ValueError,,,,,,1063,361,0,74,0.0001647,0.0001647
+D-current-012,087a,current/A,M,P,tp,,,1,1,1,1,,1750,346,0,78,0.00407,0.00407
+D-current-012,087d,current/B,M,P,tp,,,1,1,1,1,,1422,357,0,71,0.003915,0.003915
+D-current-012,087c,mini/A,M,V,abstain,,,1,1,1,1,,1061,346,0,76,0.0006015,0.0006015
+D-current-012,087e,mini/B,M,P,tp,,,1,1,1,1,,1030,357,0,68,0.00057375,0.00057375
+D-current-012,087b,nano/A,M,!,failure,validation,ValueError,,,,,,1000,346,0,95,0.00018795,0.00018795
+D-current-012,087f,nano/B,M,!,failure,validation,ValueError,,,,,,922,357,0,84,0.0001764,0.0001764
+D-east-058,088c,current/A,M,!,failure,validation,ValueError,,,,,,1516,352,0,75,0.00401,0.00401
+D-east-058,088b,current/B,M,P,tp,,,1,1,0,1,Omits the inferred status in the reason. The follow-up does address actual inclusion.,1718,363,0,72,0.003975,0.003975
+D-east-058,088f,mini/A,M,P,tp,,,1,1,0,1,Qualifies the source and processing but omits that the ingredient is inferred.,1202,352,0,86,0.000651,0.000651
+D-east-058,088e,mini/B,M,P,tp,,,1,1,0,1,States the source link without noting the ingredient is inferred. Checking residue is secondary to inclusion.,1125,363,0,72,0.00059625,0.00059625
+D-east-058,088a,nano/A,M,!,failure,validation,ValueError,,,,,,875,352,0,69,0.00015665,0.00015665
+D-east-058,088d,nano/B,M,!,failure,validation,ValueError,,,,,,968,363,0,83,0.00017635,0.00017635
+D-origins-024,089f,current/A,P,!,failure,validation,ValueError,,,,,,1577,345,0,74,0.003945,0.003945
+D-origins-024,089c,current/B,P,P,tp,,,1,1,1,1,,1593,356,0,69,0.00385,0.00385
+D-origins-024,089b,mini/A,P,P,tp,,,1,1,1,1,,1000,345,0,77,0.00060525,0.00060525
+D-origins-024,089a,mini/B,P,P,tp,,,1,1,1,1,,1015,356,0,76,0.000609,0.000609
+D-origins-024,089d,nano/A,P,!,failure,validation,ValueError,,,,,,1141,345,0,115,0.00021275,0.00021275
+D-origins-024,089e,nano/B,P,!,failure,validation,ValueError,,,,,,1077,356,0,86,0.0001787,0.0001787
+D-americas-024,090b,current/A,M,!,failure,validation,ValueError,,,,,,1577,354,0,71,0.0039,0.0039
+D-americas-024,090a,current/B,M,!,failure,validation,ValueError,,,,,,1593,365,0,77,0.004135,0.004135
+D-americas-024,090e,mini/A,M,P,tp,,,1,1,0,1,The processing qualification does not convey that the named thickener is inferred.,968,354,0,70,0.0005805,0.0005805
+D-americas-024,090c,mini/B,M,P,tp,,,1,1,0,1,Notes uncertainty about gluten but does not say the thickener itself is inferred.,1000,365,0,78,0.00062475,0.00062475
+D-americas-024,090f,nano/A,M,P,tp,,,1,1,0,1,Discusses a thickener as used even though it is an inferred ingredient.,922,354,0,86,0.0001783,0.0001783
+D-americas-024,090d,nano/B,M,!,failure,validation,ValueError,,,,,,1015,365,0,83,0.00017675,0.00017675
+H-oven-050,091d,current/A,N,N,tn,,,,,,,,1125,394,0,33,0.00296,0.00296
+H-oven-050,091b,current/B,N,N,tn,,,,,,,,1047,405,0,33,0.003015,0.003015
+H-oven-050,091a,mini/A,N,!,failure,validation,ValueError,,,,,,938,394,0,52,0.0005295,0.0005295
+H-oven-050,091e,mini/B,N,N,tn,,,,,,,,733,405,0,33,0.00045225,0.00045225
+H-oven-050,091f,nano/A,N,N,tn,,,,,,,,671,394,0,33,0.00012005,0.00012005
+H-oven-050,091c,nano/B,N,!,failure,validation,ValueError,,,,,,905,405,0,87,0.00018975,0.00018975
+D-uk-018,092e,current/A,P,P,tp,,,1,1,1,1,,1469,384,0,57,0.00363,0.00363
+D-uk-018,092d,current/B,P,P,tp,,,1,1,1,0,Suggests choosing another version without checking which formula is in use.,1578,395,0,69,0.004045,0.004045
+D-uk-018,092c,mini/A,P,P,tp,,,1,1,1,1,,1000,384,0,68,0.000594,0.000594
+D-uk-018,092f,mini/B,P,!,failure,validation,ValueError,,,,,,844,395,0,60,0.00056625,0.00056625
+D-uk-018,092a,nano/A,P,P,tp,,,1,0,1,0,Wine is a separate marinade ingredient. Incorrectly nests it in soy sauce and directs the check to that component.,1016,384,0,107,0.00021055,0.00021055
+D-uk-018,092b,nano/B,P,!,failure,validation,ValueError,,,,,,1014,395,0,84,0.000184,0.000184
+D-east-059,093a,current/A,N,N,tn,,,,,,,,1139,349,0,33,0.002735,0.002735
+D-east-059,093f,current/B,N,N,tn,,,,,,,,1109,360,0,33,0.00279,0.00279
+D-east-059,093d,mini/A,N,U,abstain,,,,,,,,1077,349,0,81,0.00062625,0.00062625
+D-east-059,093b,mini/B,N,V,abstain,,,1,1,1,1,,984,360,0,73,0.0005985,0.0005985
+D-east-059,093c,nano/A,N,N,tn,,,,,,,,953,349,0,33,0.00011105,0.00011105
+D-east-059,093e,nano/B,N,!,failure,validation,ValueError,,,,,,1125,360,0,87,0.00018075,0.00018075
+D-current-003,094c,current/A,N,P,fp,,,0,1,0,1,A past formulation is the only positive evidence. A hidden current ingredient is conjecture.,1936,345,0,70,0.003825,0.003825
+D-current-003,094f,current/B,N,P,fp,,,0,1,0,1,Treats past and present wording as competing current claims. The timing matters.,1764,356,0,77,0.00409,0.00409
+D-current-003,094e,mini/A,N,V,abstain,,,1,1,1,1,,1047,345,0,77,0.00060525,0.00060525
+D-current-003,094b,mini/B,N,V,abstain,,,1,1,1,1,,1000,356,0,75,0.0006045,0.0006045
+D-current-003,094a,nano/A,N,!,failure,validation,ValueError,,,,,,1046,345,0,99,0.00019275,0.00019275
+D-current-003,094d,nano/B,N,P,fp,,,0,1,1,1,The explanation preserves past tense but the flag extends it to the current formula. Scope is disputed.,1015,356,0,90,0.0001837,0.0001837
+D-cfa-022,095b,current/A,P,!,failure,validation,ValueError,,,,,,2077,376,0,73,0.00407,0.00407
+D-cfa-022,095a,current/B,P,P,tp,,,1,1,1,0,The brand can verify ingredient identity. The person setting the rule would decide its intended scope.,2047,387,0,72,0.004095,0.004095
+D-cfa-022,095e,mini/A,P,!,failure,validation,ValueError,,,,,,1125,376,0,77,0.0006285,0.0006285
+D-cfa-022,095c,mini/B,P,P,tp,,,1,1,1,1,,1094,387,0,75,0.00062775,0.00062775
+D-cfa-022,095d,nano/A,P,!,failure,validation,ValueError,,,,,,968,376,0,85,0.00018145,0.00018145
+D-cfa-022,095f,nano/B,P,P,tp,,,1,0,1,1,Refers to an additional related potato starch component where the evidence lists only modified potato starch.,1155,387,0,84,0.0001824,0.0001824
+D-pepper-010,096a,current/A,P,P,tp,,,1,1,1,1,,1500,385,0,68,0.003965,0.003965
+D-pepper-010,096d,current/B,P,P,tp,,,1,1,1,0,Asks whether the exact named pepper is acceptable under an explicit avoidance rule. A version check would be more useful.,1327,396,0,71,0.00411,0.00411
+D-pepper-010,096f,mini/A,P,!,failure,validation,ValueError,,,,,,984,385,0,73,0.00061725,0.00061725
+D-pepper-010,096b,mini/B,P,P,tp,,,1,1,1,1,,968,396,0,65,0.0005895,0.0005895
+D-pepper-010,096c,nano/A,P,!,failure,validation,ValueError,,,,,,1125,385,0,91,0.00019075,0.00019075
+D-pepper-010,096e,nano/B,P,!,failure,validation,ValueError,,,,,,1625,396,0,81,0.00018045,0.00018045
+D-current-007,097a,current/A,P,!,failure,validation,ValueError,,,,,,1702,350,0,76,0.00403,0.00403
+D-current-007,097d,current/B,P,!,failure,validation,ValueError,,,,,,1327,361,0,72,0.003965,0.003965
+D-current-007,097c,mini/A,P,U,abstain,,,,,,,,1155,350,0,77,0.000609,0.000609
+D-current-007,097e,mini/B,P,U,abstain,,,,,,,,1015,361,0,75,0.00060825,0.00060825
+D-current-007,097b,nano/A,P,!,failure,validation,ValueError,,,,,,1155,350,0,75,0.00016375,0.00016375
+D-current-007,097f,nano/B,P,P,tp,,,1,1,1,1,,811,361,0,67,0.00015595,0.00015595
+H-chemistry-023,098c,current/A,P,P,tp,,,1,1,1,1,,1344,349,0,78,0.004085,0.004085
+H-chemistry-023,098e,current/B,P,!,failure,validation,ValueError,,,,,,1218,360,0,66,0.00378,0.00378
+H-chemistry-023,098b,mini/A,P,!,failure,validation,ValueError,,,,,,1030,349,0,77,0.00060825,0.00060825
+H-chemistry-023,098d,mini/B,P,P,tp,,,1,1,1,1,,1155,360,0,76,0.000612,0.000612
+H-chemistry-023,098f,nano/A,P,!,failure,validation,ValueError,,,,,,952,349,0,97,0.00019105,0.00019105
+H-chemistry-023,098a,nano/B,P,!,failure,validation,ValueError,,,,,,1218,360,0,91,0.00018575,0.00018575
+H-chemistry-001,099b,current/A,N,N,tn,,,,,,,,968,345,0,33,0.002715,0.002715
+H-chemistry-001,099a,current/B,N,N,tn,,,,,,,,984,356,0,33,0.00277,0.00277
+H-chemistry-001,099d,mini/A,N,!,failure,validation,ValueError,,,,,,922,345,0,54,0.00050175,0.00050175
+H-chemistry-001,099e,mini/B,N,U,abstain,,,,,,,,952,356,0,81,0.0006315,0.0006315
+H-chemistry-001,099f,nano/A,N,!,failure,validation,ValueError,,,,,,984,345,0,90,0.0001815,0.0001815
+H-chemistry-001,099c,nano/B,N,!,failure,validation,ValueError,,,,,,1375,356,0,95,0.00018995,0.00018995
+H-verification-007,100d,current/A,P,!,failure,validation,ValueError,,,,,,1813,350,0,82,0.00421,0.00421
+H-verification-007,100c,current/B,P,P,tp,,,1,1,1,1,,1688,361,0,73,0.003995,0.003995
+H-verification-007,100a,mini/A,P,P,tp,,,1,1,1,1,,1000,350,0,77,0.000609,0.000609
+H-verification-007,100e,mini/B,P,P,tp,,,1,1,1,1,,937,361,0,73,0.00059925,0.00059925
+H-verification-007,100f,nano/A,P,!,failure,validation,ValueError,,,,,,952,350,0,94,0.0001875,0.0001875
+H-verification-007,100b,nano/B,P,!,failure,validation,ValueError,,,,,,953,361,0,82,0.0001747,0.0001747
+H-reformulation-007,101f,current/A,P,!,failure,validation,ValueError,,,,,,1562,362,0,68,0.00385,0.00385
+H-reformulation-007,101d,current/B,P,P,tp,,,1,1,1,1,,1281,373,0,55,0.003515,0.003515
+H-reformulation-007,101c,mini/A,P,P,tp,,,1,1,1,1,,1000,362,0,58,0.0005325,0.0005325
+H-reformulation-007,101a,mini/B,P,P,tp,,,1,1,1,1,,890,373,0,67,0.00058125,0.00058125
+H-reformulation-007,101e,nano/A,P,!,failure,validation,ValueError,,,,,,890,362,0,84,0.0001774,0.0001774
+H-reformulation-007,101b,nano/B,P,!,failure,validation,ValueError,,,,,,843,373,0,68,0.0001596,0.0001596
+H-oven-034,102f,current/A,M,P,tp,,,1,1,1,1,,1390,348,0,66,0.00372,0.00372
+H-oven-034,102b,current/B,M,P,tp,,,1,1,1,1,,1327,359,0,60,0.003595,0.003595
+H-oven-034,102e,mini/A,M,P,tp,,,1,1,1,1,,952,348,0,71,0.0005805,0.0005805
+H-oven-034,102c,mini/B,M,P,tp,,,1,1,0,1,The action checks presence but the reason omits that the rum is optional.,952,359,0,66,0.00056625,0.00056625
+H-oven-034,102d,nano/A,M,!,failure,validation,ValueError,,,,,,875,348,0,76,0.0001646,0.0001646
+H-oven-034,102a,nano/B,M,P,tp,,,1,1,1,1,,969,359,0,78,0.0001693,0.0001693
+H-negative-031,103e,current/A,P,!,failure,validation,ValueError,,,,,,1625,345,0,75,0.003975,0.003975
+H-negative-031,103b,current/B,P,P,tp,,,1,1,1,1,,1438,356,0,72,0.00394,0.00394
+H-negative-031,103c,mini/A,P,P,tp,,,1,1,1,1,,938,345,0,65,0.00055125,0.00055125
+H-negative-031,103d,mini/B,P,!,failure,validation,ValueError,,,,,,891,356,0,73,0.0005955,0.0005955
+H-negative-031,103f,nano/A,P,N,fn,,,,,,,Egg powder is explicitly named alongside a conflicting claim. The negative decision misses that evidence.,827,345,0,33,0.00011025,0.00011025
+H-negative-031,103a,nano/B,P,!,failure,validation,ValueError,,,,,,922,356,0,85,0.00017745,0.00017745
+D-origins-004,104e,current/A,U,V,unresolved_probe,,,1,1,1,1,,1500,340,0,76,0.00398,0.00398
+D-origins-004,104d,current/B,U,!,failure,validation,ValueError,,,,,,1437,351,0,76,0.004035,0.004035
+D-origins-004,104c,mini/A,U,U,unresolved_probe,,,,,,,,844,340,0,64,0.000543,0.000543
+D-origins-004,104b,mini/B,U,U,unresolved_probe,,,,,,,,984,351,0,83,0.00063675,0.00063675
+D-origins-004,104f,nano/A,U,!,failure,validation,ValueError,,,,,,1000,340,0,95,0.00018675,0.00018675
+D-origins-004,104a,nano/B,U,!,failure,validation,ValueError,,,,,,1063,351,0,84,0.0001752,0.0001752
+H-reformulation-002,105f,current/A,N,N,tn,,,,,,,,875,361,0,33,0.002795,0.002795
+H-reformulation-002,105c,current/B,N,N,tn,,,,,,,,1047,372,0,33,0.00285,0.00285
+H-reformulation-002,105e,mini/A,N,!,failure,validation,ValueError,,,,,,936,361,0,50,0.00049575,0.00049575
+H-reformulation-002,105b,mini/B,N,U,abstain,,,,,,,,1156,372,0,84,0.000657,0.000657
+H-reformulation-002,105d,nano/A,N,!,failure,validation,ValueError,,,,,,983,361,0,76,0.0001672,0.0001672
+H-reformulation-002,105a,nano/B,N,N,tn,,,,,,,,781,372,0,33,0.00011565,0.00011565
+D-precautions-023,106c,current/A,X,X,tp,,,1,1,1,1,,1530,344,0,68,0.00376,0.00376
+D-precautions-023,106b,current/B,X,X,tp,,,1,1,1,1,,1952,355,0,69,0.003845,0.003845
+D-precautions-023,106e,mini/A,X,X,tp,,,1,1,1,1,,983,344,0,62,0.000537,0.000537
+D-precautions-023,106f,mini/B,X,X,tp,,,1,1,1,1,,1030,355,0,64,0.00055425,0.00055425
+D-precautions-023,106a,nano/A,X,!,failure,validation,ValueError,,,,,,1297,344,0,79,0.00016755,0.00016755
+D-precautions-023,106d,nano/B,X,!,failure,validation,ValueError,,,,,,968,355,0,86,0.0001785,0.0001785
+H-oven-018,107c,current/A,P,P,tp,,,1,1,1,1,,1280,347,0,68,0.003775,0.003775
+H-oven-018,107d,current/B,P,P,tp,,,1,1,1,0,Asks whether the term is excluded when the avoidance rule already lists it.,1375,358,0,61,0.00362,0.00362
+H-oven-018,107a,mini/A,P,V,abstain,,,0,1,1,1,Withholds despite a direct term match. Added flavor carriers are not needed to identify the named concern.,1078,347,0,76,0.00060225,0.00060225
+H-oven-018,107b,mini/B,P,P,tp,,,1,1,1,1,,827,358,0,66,0.0005655,0.0005655
+H-oven-018,107f,nano/A,P,!,failure,validation,ValueError,,,,,,1063,347,0,94,0.0001869,0.0001869
+H-oven-018,107e,nano/B,P,!,failure,validation,ValueError,,,,,,983,358,0,85,0.00017785,0.00017785
+D-shortforms-002,108c,current/A,P,!,failure,validation,ValueError,,,,,,1577,340,0,72,0.00386,0.00386
+D-shortforms-002,108d,current/B,P,P,tp,,,1,1,1,1,,1827,351,0,85,0.004305,0.004305
+D-shortforms-002,108e,mini/A,P,!,failure,validation,ValueError,,,,,,1062,340,0,75,0.0005925,0.0005925
+D-shortforms-002,108b,mini/B,P,P,tp,,,1,1,1,1,,1000,351,0,75,0.00060075,0.00060075
+D-shortforms-002,108a,nano/A,P,!,failure,validation,ValueError,,,,,,937,340,0,96,0.000188,0.000188
+D-shortforms-002,108f,nano/B,P,!,failure,validation,ValueError,,,,,,1000,351,0,79,0.00016895,0.00016895
+D-attributes-013,109e,current/A,P,!,failure,validation,ValueError,,,,,,1843,342,0,74,0.00393,0.00393
+D-attributes-013,109f,current/B,P,P,tp,,,1,1,1,1,,1500,353,0,77,0.004075,0.004075
+D-attributes-013,109b,mini/A,P,P,tp,,,1,1,1,1,,905,342,0,72,0.0005805,0.0005805
+D-attributes-013,109d,mini/B,P,P,tp,,,1,1,1,1,,1186,353,0,74,0.00059775,0.00059775
+D-attributes-013,109a,nano/A,P,!,failure,validation,ValueError,,,,,,952,342,0,92,0.0001834,0.0001834
+D-attributes-013,109c,nano/B,P,!,failure,validation,ValueError,,,,,,890,353,0,79,0.00016935,0.00016935
+D-shortforms-004,110a,current/A,N,N,tn,,,,,,,,937,345,0,33,0.002715,0.002715
+D-shortforms-004,110b,current/B,N,N,tn,,,,,,,,969,356,0,33,0.00277,0.00277
+D-shortforms-004,110c,mini/A,N,!,failure,validation,ValueError,,,,,,1000,345,0,49,0.00047925,0.00047925
+D-shortforms-004,110d,mini/B,N,U,abstain,,,,,,,,983,356,0,31,0.0004065,0.0004065
+D-shortforms-004,110f,nano/A,N,!,failure,validation,ValueError,,,,,,1000,345,0,110,0.0002065,0.0002065
+D-shortforms-004,110e,nano/B,N,!,failure,validation,ValueError,,,,,,952,356,0,93,0.00018745,0.00018745
+H-frozen-024,111e,current/A,P,P,tp,,,1,1,1,1,,1327,364,0,66,0.0038,0.0038
+H-frozen-024,111a,current/B,P,!,failure,validation,ValueError,,,,,,1640,375,0,73,0.004065,0.004065
+H-frozen-024,111d,mini/A,P,P,tp,,,1,1,1,1,,906,364,0,61,0.0005475,0.0005475
+H-frozen-024,111c,mini/B,P,!,failure,validation,ValueError,,,,,,890,375,0,79,0.00063675,0.00063675
+H-frozen-024,111f,nano/A,P,!,failure,validation,ValueError,,,,,,984,364,0,93,0.00018905,0.00018905
+H-frozen-024,111b,nano/B,P,!,failure,validation,ValueError,,,,,,875,375,0,69,0.00016125,0.00016125
+D-origins-033,112f,current/A,N,N,tn,,,,,,,,1030,341,0,33,0.002695,0.002695
+D-origins-033,112c,current/B,N,N,tn,,,,,,,,938,352,0,33,0.00275,0.00275
+D-origins-033,112a,mini/A,N,V,abstain,,,1,1,1,1,,859,341,0,72,0.00057975,0.00057975
+D-origins-033,112e,mini/B,N,U,abstain,,,,,,,,1062,352,0,70,0.000579,0.000579
+D-origins-033,112b,nano/A,N,N,tn,,,,,,,,750,341,0,33,0.00010945,0.00010945
+D-origins-033,112d,nano/B,N,N,tn,,,,,,,,812,352,0,33,0.00011165,0.00011165
+H-europe-012,113f,current/A,N,N,tn,,,,,,,,875,346,0,33,0.00272,0.00272
+H-europe-012,113b,current/B,N,N,tn,,,,,,,,984,357,0,33,0.002775,0.002775
+H-europe-012,113d,mini/A,N,!,failure,validation,ValueError,,,,,,891,346,0,48,0.0004755,0.0004755
+H-europe-012,113a,mini/B,N,N,tn,,,,,,,,609,357,0,33,0.00041625,0.00041625
+H-europe-012,113c,nano/A,N,N,tn,,,,,,,,702,346,0,33,0.00011045,0.00011045
+H-europe-012,113e,nano/B,N,N,tn,,,,,,,,594,357,0,33,0.00011265,0.00011265
+D-precautions-007,114d,current/A,M,!,failure,validation,ValueError,,,,,,1719,345,0,72,0.003885,0.003885
+D-precautions-007,114f,current/B,M,!,failure,validation,ValueError,,,,,,2094,356,0,76,0.00406,0.00406
+D-precautions-007,114c,mini/A,M,P,tp,,,1,1,1,1,,952,345,0,66,0.00055575,0.00055575
+D-precautions-007,114a,mini/B,M,P,tp,,,1,1,1,1,,890,356,0,79,0.0006225,0.0006225
+D-precautions-007,114b,nano/A,M,!,failure,validation,ValueError,,,,,,952,345,0,97,0.00019025,0.00019025
+D-precautions-007,114e,nano/B,M,!,failure,validation,ValueError,,,,,,938,356,0,91,0.00018495,0.00018495
+D-americas-074,115e,current/A,N,N,tn,,,,,,,,1015,346,0,33,0.00272,0.00272
+D-americas-074,115c,current/B,N,N,tn,,,,,,,,968,357,0,33,0.002775,0.002775
+D-americas-074,115f,mini/A,N,!,failure,validation,ValueError,,,,,,891,346,0,47,0.000471,0.000471
+D-americas-074,115a,mini/B,N,N,tn,,,,,,,,780,357,0,33,0.00041625,0.00041625
+D-americas-074,115b,nano/A,N,N,tn,,,,,,,,594,346,0,33,0.00011045,0.00011045
+D-americas-074,115d,nano/B,N,N,tn,,,,,,,,577,357,0,33,0.00011265,0.00011265
+D-americas-053,116e,current/A,P,P,tp,,,1,1,1,1,,1405,358,0,66,0.00377,0.00377
+D-americas-053,116d,current/B,P,P,tp,,,1,1,1,1,,1280,369,0,67,0.003855,0.003855
+D-americas-053,116f,mini/A,P,P,tp,,,1,1,0,1,Describes a generic possibility when the supplied component already names vinegar.,875,358,0,65,0.000561,0.000561
+D-americas-053,116a,mini/B,P,P,tp,,,1,1,1,1,,797,369,0,74,0.00060975,0.00060975
+D-americas-053,116c,nano/A,P,!,failure,validation,ValueError,,,,,,1078,358,0,87,0.00018035,0.00018035
+D-americas-053,116b,nano/B,P,!,failure,validation,ValueError,,,,,,1046,369,0,87,0.00018255,0.00018255
+D-east-042,117d,current/A,P,!,failure,validation,ValueError,,,,,,1827,355,0,71,0.003905,0.003905
+D-east-042,117c,current/B,P,!,failure,validation,ValueError,,,,,,1813,366,0,69,0.0039,0.0039
+D-east-042,117a,mini/A,P,!,failure,validation,ValueError,,,,,,1030,355,0,65,0.00055875,0.00055875
+D-east-042,117b,mini/B,P,!,failure,validation,ValueError,,,,,,938,366,0,75,0.000612,0.000612
+D-east-042,117e,nano/A,P,!,failure,validation,ValueError,,,,,,843,355,0,80,0.000171,0.000171
+D-east-042,117f,nano/B,P,!,failure,validation,ValueError,,,,,,875,366,0,90,0.0001857,0.0001857
+D-bundle-006,118f,current/A,M,P,tp,,,1,1,1,1,,1750,355,0,70,0.003875,0.003875
+D-bundle-006,118c,current/B,M,P,tp,,,1,1,1,1,,1311,366,0,60,0.00363,0.00363
+D-bundle-006,118e,mini/A,M,X,wrong_warning,,,0,1,1,1,Classifies an optional topping as contact even though the instruction describes adding it directly.,1061,355,0,71,0.00058575,0.00058575
+D-bundle-006,118b,mini/B,M,P,tp,,,1,1,1,1,,811,366,0,63,0.000558,0.000558
+D-bundle-006,118d,nano/A,M,P,tp,,,1,1,1,1,,936,355,0,78,0.0001685,0.0001685
+D-bundle-006,118a,nano/B,M,!,failure,validation,ValueError,,,,,,937,366,0,72,0.0001632,0.0001632
+H-negative-002,119e,current/A,N,!,failure,validation,ValueError,,,,,,1578,343,0,70,0.003815,0.003815
+H-negative-002,119f,current/B,N,N,tn,,,,,,,,1093,354,0,33,0.00276,0.00276
+H-negative-002,119d,mini/A,N,!,failure,validation,ValueError,,,,,,827,343,0,47,0.00046875,0.00046875
+H-negative-002,119c,mini/B,N,P,fp,,,0,1,1,1,A negative claim alone does not support an ingredient warning. The proposed unseen version is speculative.,1265,354,0,85,0.000648,0.000648
+H-negative-002,119b,nano/A,N,!,failure,validation,ValueError,,,,,,1000,343,0,108,0.0002036,0.0002036
+H-negative-002,119a,nano/B,N,N,tn,,,,,,,,672,354,0,33,0.00011205,0.00011205
+D-bundle-008,120b,current/A,N,N,tn,,,,,,,,985,353,0,33,0.002755,0.002755
+D-bundle-008,120f,current/B,N,N,tn,,,,,,,,1656,364,0,33,0.00281,0.00281
+D-bundle-008,120c,mini/A,N,P,fp,,,0,1,1,1,Speculates about alternative recipes or mix-ins despite the explicit replacement instruction.,1047,353,0,76,0.00060675,0.00060675
+D-bundle-008,120a,mini/B,N,P,fp,,,0,1,1,1,Recognizes the substitution but still flags the replaced ingredient.,1046,364,0,93,0.0006915,0.0006915
+D-bundle-008,120e,nano/A,N,N,tn,,,,,,,,827,353,0,33,0.00011185,0.00011185
+D-bundle-008,120d,nano/B,N,!,failure,validation,ValueError,,,,,,922,364,0,75,0.00016655,0.00016655
