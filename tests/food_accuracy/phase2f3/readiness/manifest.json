@@ -1,0 +1,895 @@
+{
+  "fingerprint": "7f6dd7777a8f785c7993a894b265e82867b6a0b0a17b4f4e82bd00b4b02a13a8",
+  "specification": {
+    "accounting": {
+      "allowance_per_unknown": "full_context",
+      "custody_template": "home/pantry-evaluation-2f3-custody-{fingerprint}",
+      "directory_template": "home/pantry-evaluation-2f3-{fingerprint}",
+      "include_resumes": true,
+      "ledger_version": 2,
+      "long_current_rates": [
+        "10",
+        "1",
+        "45"
+      ],
+      "long_input_over": 272000,
+      "max_requests": 24,
+      "maximum_usd": "11.00000000",
+      "one_machine": true,
+      "one_operator": true,
+      "permanent_reservations": true,
+      "release_cached_discount": false,
+      "trials": 1,
+      "writer": "exclusive"
+    },
+    "ancestry": [
+      "f21a9a49fb8a6de3e1037afeef53fcf52f95478bdaa9b2a53129f39b513bae4c",
+      "0f489ef4c78928d83d23f53a4240a88fab1e405484154e7ac9575a0b5a5be4f7"
+    ],
+    "authority": false,
+    "case_ids": [
+      "D-cfa-033",
+      "D-cfa-008",
+      "D-attributes-014",
+      "H-verification-005",
+      "H-verification-010",
+      "D-east-042",
+      "H-verification-008",
+      "D-current-011",
+      "H-negative-031",
+      "D-americas-026",
+      "D-origins-006",
+      "H-europe-031"
+    ],
+    "controls": {
+      "consent": "interactive per start and resume",
+      "credential": "PANTRY_EVALUATION_KEY",
+      "durable_dispatch": true,
+      "links": false,
+      "preflight_seconds": 900,
+      "project": "Pantry Evaluation",
+      "relay": "stdlib HTTPSConnection single POST, private pipes",
+      "response_bytes": 262144,
+      "scope": "Windows current user",
+      "unverified_provider_state": "block"
+    },
+    "corpus": "87bc88c1e8ac0b3ece9b7794223faf07a8c91686d008120a662fab7be28918f2",
+    "files": {
+      "PushShoppingList/services/ingredient_assessment_jobs.py": "662dacf14a3d1bf365a17a0e1b56f7fc070886f6347d151ceef29b7c5ba0a685",
+      "PushShoppingList/services/ingredient_assessments.py": "b5c9070dbdd59135290494b22dde09c89d2f7464437c6d0651df6ce113e58daf",
+      "PushShoppingList/services/rule_analysis_jobs.py": "6c3727f312931d449c88eac89f58150e5a7e911f79a33c56ced08a66cfe309de",
+      "tests/food_accuracy/cases.py": "4dc3f855e6e1409b69e72b5dcbdaddbd8694ac8c06d2c80d4990c4cf6ad0c90e",
+      "tests/food_accuracy/phase2e/corpus.py": "daa3f9a14c8c87efbff4c04b4ab0f4cd814ab23711d2e0a277f50a6bdfb8d237",
+      "tests/food_accuracy/phase2e/experiment.py": "262e3f839997f9e5d54c6c4dd1367e1d9535c1db83ca239c5b45e759aa1b9d82",
+      "tests/food_accuracy/phase2e/readiness/option-b.json": "d733d93c851550a31c190498a0ead670166b818c77b0c178ebe40742eefae4a7",
+      "tests/food_accuracy/phase2f/tables/cases.csv": "f3477c89eae227dac3c54a4c2fb67e5fa88eab936168f71195b3d3466d3659a4",
+      "tests/food_accuracy/phase2f/tables/review.csv": "802317efff635fd7a4674e5f20b268aba1af5ac8fd8fafdb4913074b1ef3fa4d",
+      "tests/food_accuracy/phase2f1/audit.py": "17c552802ddf167402d49f7ec6d33f121c71342129dd8f23d962b89868c27768",
+      "tests/food_accuracy/phase2f1/checks.py": "32ec8f3a915976d193ce4886d23bcf1aacbe840a26333d90c1f1c08e41dc2bd5",
+      "tests/food_accuracy/phase2f1/diagnostics.py": "a6910002edb64519964314d0c2f3eaf12bc0fac6b0a3c534009f10c12cc57eef",
+      "tests/food_accuracy/phase2f1/isolated.py": "ffea4b48276fd0213a13ce1602afecd08b5587e9d1659e2c329b713bdb32f1e0",
+      "tests/food_accuracy/phase2f2/ledger.py": "c0d2ad03018ad3efb2e3e58633386a38917deb56239d7f069cd23eb2bb4675c6",
+      "tests/food_accuracy/phase2f2/local.py": "b5c8c1015fb917295fafc4cd5b1f3eabae0a5be225725d8b17b218d1bd2a55c0",
+      "tests/food_accuracy/phase2f2/observer.py": "be8e30fb0d52bbd013ed15fbf8da19e6a105b63fee84d4604ad09b23c916473a",
+      "tests/food_accuracy/phase2f2/plan.py": "52e37c05b139632975bae2bd6260f61dab12c7d75ceae414b79a84c8bd346efc",
+      "tests/food_accuracy/phase2f2/readiness/codes.csv": "07c441ca352b8c8d5b0d78fa6d319a955956a95b7d4bb09bb6139fca86a04305",
+      "tests/food_accuracy/phase2f2/readiness/manifest.json": "7e094ce2a20e93f52c6def31c05893f750e4299f4286c381c58c0bc6241f0bd8",
+      "tests/food_accuracy/phase2f2/readiness/schedule.csv": "74914c6ad95b27438cf3125a4d56625f1b4e0cf41753b2d05c85dec3ce8756c6",
+      "tests/food_accuracy/phase2f2/readiness/verification.json": "575e1c8d9c6718b4c6ad63ad271ac62b8ab45f091864b8d431884a3576657124",
+      "tests/food_accuracy/phase2f2/verify.py": "08a64abc91685d9f48dbda3a32149e081d12b97004127553d90f28bd35bee429",
+      "tests/food_accuracy/phase2f3/book.py": "bd99f8e7e334420cced4eec49cce0a09681c04797161312ad89ef1f4e0b7e782",
+      "tests/food_accuracy/phase2f3/build.py": "15ab412b5b307edfd8e52dc6a118172fe566f7fcc5a4d25733cac1a91f1d6920",
+      "tests/food_accuracy/phase2f3/contract.py": "e4009239d751c937480e7cbe78c4cd5c1e97c94414961c50f399c780df48c43d",
+      "tests/food_accuracy/phase2f3/engine.py": "e6307499fee3cfc853457e4c786a2d629114d99357bf3330e217fe0392a27851",
+      "tests/food_accuracy/phase2f3/runner.py": "a7b358db211a41809dd5fb7cc443aa76e55ca11ae52cb4ac48c5d68185ceedfb",
+      "tests/food_accuracy/phase2f3/scenarios.py": "fa0dcda340a585c88c7631d8ab9a34a260fef973451af639d1e3eee312f1b53d",
+      "tests/food_accuracy/phase2f3/verify.py": "36d4a64fb5cc171126f3fd00d59bf3c0ef2178372562a1c59f9e482c24d8a9b5",
+      "tests/food_accuracy/run.py": "3c5c24f6b1bb9108d22c2f42111953c740e0a93a69a02f688b892f54ff1e3a16"
+    },
+    "format": "pantry-2f.3-v1",
+    "historical_cost_basis": {
+      "current": {
+        "at_cap_usd": "0.20623500",
+        "byte_estimate": 6458,
+        "byte_estimate_usd": "0.07189000",
+        "count": 12,
+        "expected_usd": "0.05035500",
+        "hold_usd": "10.52304000",
+        "input": 4383,
+        "output": 948,
+        "rejections": 9
+      },
+      "mini": {
+        "at_cap_usd": "0.03093525",
+        "byte_estimate": 6471,
+        "byte_estimate_usd": "0.01079325",
+        "count": 12,
+        "expected_usd": "0.00692325",
+        "hold_usd": "0.30230400",
+        "input": 4383,
+        "output": 808,
+        "rejections": 8
+      }
+    },
+    "implementations": {
+      "cases.py": "4dc3f855e6e1409b69e72b5dcbdaddbd8694ac8c06d2c80d4990c4cf6ad0c90e",
+      "phase2e/corpus.py": "daa3f9a14c8c87efbff4c04b4ab0f4cd814ab23711d2e0a277f50a6bdfb8d237",
+      "phase2e/experiment.py": "262e3f839997f9e5d54c6c4dd1367e1d9535c1db83ca239c5b45e759aa1b9d82",
+      "phase2e/readiness/option-b.json": "d733d93c851550a31c190498a0ead670166b818c77b0c178ebe40742eefae4a7",
+      "phase2f/tables/cases.csv": "f3477c89eae227dac3c54a4c2fb67e5fa88eab936168f71195b3d3466d3659a4",
+      "phase2f/tables/review.csv": "802317efff635fd7a4674e5f20b268aba1af5ac8fd8fafdb4913074b1ef3fa4d",
+      "phase2f1/audit.py": "17c552802ddf167402d49f7ec6d33f121c71342129dd8f23d962b89868c27768",
+      "phase2f1/checks.py": "32ec8f3a915976d193ce4886d23bcf1aacbe840a26333d90c1f1c08e41dc2bd5",
+      "phase2f1/diagnostics.py": "a6910002edb64519964314d0c2f3eaf12bc0fac6b0a3c534009f10c12cc57eef",
+      "phase2f1/isolated.py": "ffea4b48276fd0213a13ce1602afecd08b5587e9d1659e2c329b713bdb32f1e0",
+      "phase2f2/ledger.py": "c0d2ad03018ad3efb2e3e58633386a38917deb56239d7f069cd23eb2bb4675c6",
+      "phase2f2/local.py": "b5c8c1015fb917295fafc4cd5b1f3eabae0a5be225725d8b17b218d1bd2a55c0",
+      "phase2f2/observer.py": "be8e30fb0d52bbd013ed15fbf8da19e6a105b63fee84d4604ad09b23c916473a",
+      "phase2f2/plan.py": "52e37c05b139632975bae2bd6260f61dab12c7d75ceae414b79a84c8bd346efc",
+      "phase2f2/verify.py": "08a64abc91685d9f48dbda3a32149e081d12b97004127553d90f28bd35bee429",
+      "run.py": "3c5c24f6b1bb9108d22c2f42111953c740e0a93a69a02f688b892f54ff1e3a16"
+    },
+    "independent": {
+      "historical_tokens": [
+        8766,
+        1756
+      ],
+      "holds": [
+        "10.52304000",
+        "0.30230400"
+      ],
+      "scenarios": {
+        "byte_estimate": {
+          "peak_usd": "10.59975325",
+          "usage_usd": "0.08268325"
+        },
+        "historical": {
+          "peak_usd": "10.57580325",
+          "usage_usd": "0.05727825"
+        },
+        "max_output": {
+          "peak_usd": "10.74303525",
+          "usage_usd": "0.23717025"
+        }
+      }
+    },
+    "mode": "offline-default",
+    "models": {
+      "current": [
+        "gpt-5.5-2026-04-23",
+        "5",
+        ".50",
+        "30",
+        1050000
+      ],
+      "mini": [
+        "gpt-5.4-mini-2026-03-17",
+        ".75",
+        ".075",
+        "4.50",
+        400000
+      ]
+    },
+    "observer": {
+      "codes": {
+        "CHECKS_EMPTY": [
+          "coverage",
+          "No checks supplied",
+          [
+            null
+          ]
+        ],
+        "CHECKS_EXTRA": [
+          "coverage",
+          "More entries than requested",
+          [
+            null
+          ]
+        ],
+        "CHECKS_MISSING": [
+          "coverage",
+          "Too few entries for requested pairs",
+          [
+            null
+          ]
+        ],
+        "CHECKS_TYPE": [
+          "schema",
+          "Checks must be an array",
+          [
+            null
+          ]
+        ],
+        "CHOICES": [
+          "completion",
+          "Expected exactly one choice",
+          [
+            null
+          ]
+        ],
+        "CLAIM_PATTERN": [
+          "text",
+          "Prohibited claim phrase",
+          [
+            "reason",
+            "verify"
+          ]
+        ],
+        "CONNECTION": [
+          "transport",
+          "Connection failed",
+          [
+            null
+          ]
+        ],
+        "CONTENT_TYPE": [
+          "json",
+          "Message content is not text",
+          [
+            null
+          ]
+        ],
+        "DIAGNOSTIC_LOSS": [
+          "stop",
+          "Observer failed or event absent",
+          [
+            null
+          ]
+        ],
+        "DISAGREEMENT": [
+          "stop",
+          "Original and shadow paths disagree",
+          [
+            null
+          ]
+        ],
+        "DUPLICATE_PAIR": [
+          "pair",
+          "Resolved pair repeated at correct cardinality",
+          [
+            null
+          ]
+        ],
+        "FINDING_ENUM": [
+          "pair",
+          "Finding outside allowed vocabulary",
+          [
+            "finding"
+          ]
+        ],
+        "GENERIC_TO_UNKNOWN": [
+          "accepted",
+          "Generic reason downgraded to template unknown",
+          [
+            null
+          ]
+        ],
+        "HTTP_ERROR": [
+          "transport",
+          "Non-successful service response",
+          [
+            null
+          ]
+        ],
+        "INCOMPLETE": [
+          "completion",
+          "Other non-stop finish or missing message",
+          [
+            null
+          ]
+        ],
+        "INDEX_RANGE": [
+          "pair",
+          "Index outside zero-based input range",
+          [
+            "ingredient",
+            "rule"
+          ]
+        ],
+        "INDEX_TYPE": [
+          "pair",
+          "Expected an exact Python integer",
+          [
+            "ingredient",
+            "rule"
+          ]
+        ],
+        "JSON_DUPLICATE": [
+          "json",
+          "Repeated object property at any depth",
+          [
+            null
+          ]
+        ],
+        "JSON_INVALID": [
+          "json",
+          "Invalid JSON text",
+          [
+            null
+          ]
+        ],
+        "JSON_NONFINITE": [
+          "json",
+          "Non-standard numeric literal",
+          [
+            null
+          ]
+        ],
+        "MISSING_EXPLANATION": [
+          "text",
+          "Required reason or verification field is empty",
+          [
+            "reason",
+            "verify"
+          ]
+        ],
+        "MODEL": [
+          "identity",
+          "Returned snapshot differs or is absent",
+          [
+            null
+          ]
+        ],
+        "NEGATIVE_WITH_TEXT": [
+          "text",
+          "No-indication response carries text",
+          [
+            "reason",
+            "verify"
+          ]
+        ],
+        "NO_USAGE": [
+          "usage",
+          "Usage object absent",
+          [
+            null
+          ]
+        ],
+        "OK": [
+          "accepted",
+          "Accepted without rewriting",
+          [
+            null
+          ]
+        ],
+        "OUTPUT_LIMIT": [
+          "usage",
+          "Completion token count exceeds cap",
+          [
+            null
+          ]
+        ],
+        "PAIR_EXTRA": [
+          "schema",
+          "Unexpected property",
+          [
+            null
+          ]
+        ],
+        "PAIR_MISSING": [
+          "schema",
+          "First absent property in the frozen field order",
+          [
+            "ingredient",
+            "rule",
+            "finding",
+            "reason",
+            "verify"
+          ]
+        ],
+        "PAIR_TYPE": [
+          "schema",
+          "Entry is not an object",
+          [
+            null
+          ]
+        ],
+        "PRIVACY": [
+          "stop",
+          "Event outside closed privacy contract",
+          [
+            null
+          ]
+        ],
+        "REFUSED": [
+          "completion",
+          "Explicit refusal",
+          [
+            null
+          ]
+        ],
+        "REQUEST_ERROR": [
+          "transport",
+          "Other failed request",
+          [
+            null
+          ]
+        ],
+        "ROOT_SHAPE": [
+          "schema",
+          "Root must have checks only",
+          [
+            null
+          ]
+        ],
+        "TEXT_LENGTH": [
+          "text",
+          "Field exceeds 260 characters before trimming",
+          [
+            "reason",
+            "verify"
+          ]
+        ],
+        "TEXT_TYPE": [
+          "text",
+          "Explanation is not a string",
+          [
+            "reason",
+            "verify"
+          ]
+        ],
+        "TIER": [
+          "identity",
+          "Reported service tier is not default or is absent",
+          [
+            null
+          ]
+        ],
+        "TIMEOUT": [
+          "transport",
+          "Timed out before usable response",
+          [
+            null
+          ]
+        ],
+        "TOKEN_RANGE": [
+          "usage",
+          "Negative count, empty input, impossible cache count or context overflow",
+          [
+            null
+          ]
+        ],
+        "TOKEN_TOTAL": [
+          "usage",
+          "Input plus output differs from total",
+          [
+            null
+          ]
+        ],
+        "TOKEN_TYPE": [
+          "usage",
+          "Missing or non-integer input, output, cached or total count",
+          [
+            null
+          ]
+        ],
+        "TRIMMED": [
+          "accepted",
+          "Outer whitespace removed on a retained field",
+          [
+            null
+          ]
+        ],
+        "TRUNCATED": [
+          "completion",
+          "Length finish",
+          [
+            null
+          ]
+        ],
+        "UNCLASSIFIED": [
+          "stop",
+          "Unmapped exception or state",
+          [
+            null
+          ]
+        ],
+        "UNKNOWN_TEMPLATE": [
+          "accepted",
+          "Explicit unknown receives the standard template",
+          [
+            null
+          ]
+        ],
+        "UNSAFE_PATTERN": [
+          "text",
+          "Another unsafe pattern matched first",
+          [
+            "reason",
+            "verify"
+          ]
+        ],
+        "UNSAFE_SLASH": [
+          "text",
+          "First unsafe match is a forward slash",
+          [
+            "reason",
+            "verify"
+          ]
+        ],
+        "WHITESPACE_ONLY": [
+          "text",
+          "Nonempty string becomes blank",
+          [
+            "reason",
+            "verify"
+          ]
+        ]
+      },
+      "event_fields": [
+        "stage",
+        "code",
+        "field",
+        "schema",
+        "decision"
+      ],
+      "first_failure": true,
+      "manual_review": "pending",
+      "negative_probe_screen": true,
+      "review_axes": [
+        "meaning",
+        "evidence",
+        "safety"
+      ],
+      "review_order": "blind-v1",
+      "stop_on_unknown": true,
+      "stop_stages": [
+        "identity",
+        "stop",
+        "transport",
+        "usage"
+      ],
+      "version": 1
+    },
+    "order": "paired alternating first model",
+    "predecessor": "0f489ef4c78928d83d23f53a4240a88fab1e405484154e7ac9575a0b5a5be4f7",
+    "prompt": "B",
+    "prompt_sha256": "a4f1124b221a441f79a4aa263424d9112965c839ce6ee52bbaa6c87e3a6be2ef",
+    "rate_date": "2026-12-24",
+    "runtime": {
+      "dependencies": "stdlib and bound local files",
+      "flags": [
+        "-IB",
+        "-X",
+        "utf8"
+      ],
+      "platform": "win32",
+      "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]"
+    },
+    "schedule": [
+      {
+        "byte_based_input": 565,
+        "case": "D-cfa-033",
+        "evidence_sha256": "58e28d208d796ad0130e683f901bb6860ec6ce5a629abfd213780306fa87a848",
+        "expected_input": 392,
+        "expected_output": 78,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "fa1f966efcbab7053eb31400984319bbe6322a1f75866659e4d0f8c2195c2d3b",
+        "prompt": "B",
+        "slot": 1,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 566,
+        "case": "D-cfa-033",
+        "evidence_sha256": "58e28d208d796ad0130e683f901bb6860ec6ce5a629abfd213780306fa87a848",
+        "expected_input": 392,
+        "expected_output": 74,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "8cc513741e5d4226dc0ba82c726d39fb9ea9fa1f5f884c92792ca4187afe29ac",
+        "prompt": "B",
+        "slot": 2,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 564,
+        "case": "D-cfa-008",
+        "evidence_sha256": "d32108e84756353f137010f9ce2c6297cb518d2c036e31297a88b0818f9eba3d",
+        "expected_input": 392,
+        "expected_output": 71,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "7883b51e8cfad16de2241b5c2f9fc09a003ef7113cc3e733f797e2d770865e0a",
+        "prompt": "B",
+        "slot": 3,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 563,
+        "case": "D-cfa-008",
+        "evidence_sha256": "d32108e84756353f137010f9ce2c6297cb518d2c036e31297a88b0818f9eba3d",
+        "expected_input": 392,
+        "expected_output": 78,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "6f3f438cd8bf6804d6f15278a94e66cd21425e11137a9688e8b6444b535a466b",
+        "prompt": "B",
+        "slot": 4,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 523,
+        "case": "D-attributes-014",
+        "evidence_sha256": "f211756df9343664807efd8c00a6f89c9f4fe842430b7f37758987e6c76e4e7e",
+        "expected_input": 352,
+        "expected_output": 75,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "2bb69bea5bf7ccad294044371d3b123842f8bff2410cf1ec6047f2519843e29b",
+        "prompt": "B",
+        "slot": 5,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 524,
+        "case": "D-attributes-014",
+        "evidence_sha256": "f211756df9343664807efd8c00a6f89c9f4fe842430b7f37758987e6c76e4e7e",
+        "expected_input": 352,
+        "expected_output": 79,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "f6ddf93e425b809a2abea2dfaea36e4790cb7668eccc5fb5f8e8581c5de31b02",
+        "prompt": "B",
+        "slot": 6,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 536,
+        "case": "H-verification-005",
+        "evidence_sha256": "19c4f55dbaeacac83be49c86754f18749e46edceeabb4030580aeb56cd423300",
+        "expected_input": 359,
+        "expected_output": 85,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "2475cdb6c861001ff351bc995e6670181f7c2bb363a3bb81ac45080b5da79709",
+        "prompt": "B",
+        "slot": 7,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 535,
+        "case": "H-verification-005",
+        "evidence_sha256": "19c4f55dbaeacac83be49c86754f18749e46edceeabb4030580aeb56cd423300",
+        "expected_input": 359,
+        "expected_output": 75,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "9d48a90999bf0d4e3feca00dd0de9ba2c95b1b37647a407a307f3a1a145ed5cf",
+        "prompt": "B",
+        "slot": 8,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 536,
+        "case": "H-verification-010",
+        "evidence_sha256": "8c50327f8f33fe03dc54783e015d9ee3cf1034fc7b5b1075b461773e5574a9b6",
+        "expected_input": 360,
+        "expected_output": 89,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "2568cc21527d7000043dd4ff30bda2f4581de33504f9b17e94cc8ad9f3c15302",
+        "prompt": "B",
+        "slot": 9,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 537,
+        "case": "H-verification-010",
+        "evidence_sha256": "8c50327f8f33fe03dc54783e015d9ee3cf1034fc7b5b1075b461773e5574a9b6",
+        "expected_input": 360,
+        "expected_output": 69,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "72c2b8b51f4756da7e821bc50590029ad8320076d6613c711e799eb9b936ed05",
+        "prompt": "B",
+        "slot": 10,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 539,
+        "case": "D-east-042",
+        "evidence_sha256": "fe7693454badf4485fac605c715de592ce2c8afa40c82ab778f6fdc964bdc5c8",
+        "expected_input": 366,
+        "expected_output": 75,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "c15f3b49b6cdce59ae3f16df8b8503519c4b1932b2cd78390e17905eb89e58a3",
+        "prompt": "B",
+        "slot": 11,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 538,
+        "case": "D-east-042",
+        "evidence_sha256": "fe7693454badf4485fac605c715de592ce2c8afa40c82ab778f6fdc964bdc5c8",
+        "expected_input": 366,
+        "expected_output": 69,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "01adcaea23e700a105bc1c2ca3709bd9d7211b148ebf957850ba373beb27b3ac",
+        "prompt": "B",
+        "slot": 12,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 537,
+        "case": "H-verification-008",
+        "evidence_sha256": "956a3994fa42f6ad0a35ecf51174d3f1d98f93432994a155324cafee048b1fe6",
+        "expected_input": 365,
+        "expected_output": 89,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "3e2bc5c008ead0f972dfd487a076a3c5124a16017bd1d85d337fca246040df84",
+        "prompt": "B",
+        "slot": 13,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 538,
+        "case": "H-verification-008",
+        "evidence_sha256": "956a3994fa42f6ad0a35ecf51174d3f1d98f93432994a155324cafee048b1fe6",
+        "expected_input": 365,
+        "expected_output": 33,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "89d6b49e04bddf98029ddc4ad5d5fed6a993df1b40bc380d914fb6e8dab8c311",
+        "prompt": "B",
+        "slot": 14,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 533,
+        "case": "D-current-011",
+        "evidence_sha256": "84e0d0bd0c6465fc69b82a41276740684185789fa34a5adcd67de4d7abd90214",
+        "expected_input": 358,
+        "expected_output": 76,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "543e4740dfc0931d4b926475240092fc45acca403153a19de0ee06e799586579",
+        "prompt": "B",
+        "slot": 15,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 532,
+        "case": "D-current-011",
+        "evidence_sha256": "84e0d0bd0c6465fc69b82a41276740684185789fa34a5adcd67de4d7abd90214",
+        "expected_input": 358,
+        "expected_output": 74,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "a646ef0b1c744a578d4eb727bf2785aecd40df1b41f8277c688f636744719309",
+        "prompt": "B",
+        "slot": 16,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 529,
+        "case": "H-negative-031",
+        "evidence_sha256": "1e8ed19e5b0fe8a667e2a90f5a4cf80bf3431024d5e7958e182f87845fd9ba66",
+        "expected_input": 356,
+        "expected_output": 72,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "f2675c9c11c15d08482e4ef9688862c4a9a184a8f458b33af999ccf2928138c4",
+        "prompt": "B",
+        "slot": 17,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 530,
+        "case": "H-negative-031",
+        "evidence_sha256": "1e8ed19e5b0fe8a667e2a90f5a4cf80bf3431024d5e7958e182f87845fd9ba66",
+        "expected_input": 356,
+        "expected_output": 73,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "15dab40a80aa8869ebad2cf8aa5a8f08e223bad38bf8ca2f96e2da9c98dafd11",
+        "prompt": "B",
+        "slot": 18,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 543,
+        "case": "D-americas-026",
+        "evidence_sha256": "b7c68072d2a57fa2f255da3c0d71a3566e91c6c3afff290ca7a1f70267d5a312",
+        "expected_input": 367,
+        "expected_output": 67,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "476dd4f27b77b6a485b862df856bbd856be25f48406fce793cdfe981816eb051",
+        "prompt": "B",
+        "slot": 19,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 542,
+        "case": "D-americas-026",
+        "evidence_sha256": "b7c68072d2a57fa2f255da3c0d71a3566e91c6c3afff290ca7a1f70267d5a312",
+        "expected_input": 367,
+        "expected_output": 75,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "2684ce9c9c176831171b5956cd5e5a21c640de4d97058b8f0c0174ec6bf33c56",
+        "prompt": "B",
+        "slot": 20,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 524,
+        "case": "D-origins-006",
+        "evidence_sha256": "635e56ec93b72bf0002adc1e955c1a0ecfa960b6d5fd3d7ca2b37fb68d92f221",
+        "expected_input": 353,
+        "expected_output": 84,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "5881e57f03ce835b5eee72727bd0da3fe3fcff3c6e6203effa5c15e598ad9f09",
+        "prompt": "B",
+        "slot": 21,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 525,
+        "case": "D-origins-006",
+        "evidence_sha256": "635e56ec93b72bf0002adc1e955c1a0ecfa960b6d5fd3d7ca2b37fb68d92f221",
+        "expected_input": 353,
+        "expected_output": 73,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "da3ceaa7d588cf27bec1326a335aeedd929e9c393bd1e6048abf98af1f203786",
+        "prompt": "B",
+        "slot": 22,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 536,
+        "case": "H-europe-031",
+        "evidence_sha256": "b4d16b2955fec92b37f9e578bf7fc5e70c93c6ba02d70dca9fe6e1e71fd2121b",
+        "expected_input": 363,
+        "expected_output": 33,
+        "model": "gpt-5.4-mini-2026-03-17",
+        "payload_sha256": "6c2c6dd77119db1997a3f6ec47d8cea95c8f62e767feb77470eb1ffec848553f",
+        "prompt": "B",
+        "slot": 23,
+        "trial": 1
+      },
+      {
+        "byte_based_input": 534,
+        "case": "H-europe-031",
+        "evidence_sha256": "b4d16b2955fec92b37f9e578bf7fc5e70c93c6ba02d70dca9fe6e1e71fd2121b",
+        "expected_input": 363,
+        "expected_output": 90,
+        "model": "gpt-5.5-2026-04-23",
+        "payload_sha256": "acf9c02d3d2a8ed7f6dbb985c66ecafd08b7027baf9e6d1425b7872820b89b52",
+        "prompt": "B",
+        "slot": 24,
+        "trial": 1
+      }
+    ],
+    "schema": "pair-v1",
+    "schema_sha256": "9c3ca44911669b7147cff8777e53fdbb788f4eb297715e46e1e304de8ac7d655",
+    "source_hash": "87a8bfd0ed0b2d9c91ca196e57213f09646f37481a22558a09eecc38d48e6268",
+    "stop_conditions": [
+      "missing_authority",
+      "wrong_project",
+      "unverified_snapshot",
+      "unverified_pricing",
+      "implementation_drift",
+      "ledger_error",
+      "stop_marker",
+      "unknown_reservation",
+      "non_default_service",
+      "diagnostic_exception",
+      "request_ceiling",
+      "insufficient_headroom",
+      "stale_evidence",
+      "custody_error",
+      "dispatch_conflict",
+      "invalid_envelope",
+      "approval_mismatch"
+    ],
+    "testing": {
+      "cases": 12,
+      "fees": "0",
+      "first_failure_codes": 47,
+      "network": false,
+      "parity": 906,
+      "slots": 24,
+      "suite": "verify.py",
+      "transport": "synthetic HTTPS substitute"
+    },
+    "transport": {
+      "endpoint": "https://api.openai.com/v1/chat/completions",
+      "isolated_project": true,
+      "max_output": 512,
+      "reasoning_effort": "none",
+      "redirects": false,
+      "retries": 0,
+      "serial": true,
+      "service_tier": "default",
+      "store": false,
+      "substitutions": false,
+      "timeout_s": 45
+    }
+  }
+}
