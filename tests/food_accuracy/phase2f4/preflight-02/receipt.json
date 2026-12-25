@@ -1,0 +1,126 @@
+{
+  "phase": "2F.4.1",
+  "preflight": "02",
+  "date_utc": "2026-12-25",
+  "local_observation_utc": "2026-12-25T02:05:12Z",
+  "decision": "NO-GO",
+  "mandate": "verification_only",
+  "manifest_fingerprint": "7f6dd7777a8f785c7993a894b265e82867b6a0b0a17b4f4e82bd00b4b02a13a8",
+  "limits": {
+    "provider_requests_total": 24,
+    "usd_total": "11.00000000",
+    "includes_resumes": true,
+    "reset": false
+  },
+  "this_review": {
+    "provider_api_requests": 0,
+    "provider_spend_usd": "0.00",
+    "live_entry": false,
+    "reservations": 0,
+    "operator_answers": 0,
+    "credential_access": false,
+    "clipboard_access": false,
+    "settings_changed": false,
+    "account_authenticated_views": false,
+    "full_suite_rerun": false,
+    "manifest_regenerated": false
+  },
+  "verified": {
+    "preflight_01_check_exit": 0,
+    "bound_files": 30,
+    "ordered_payloads": 24,
+    "evidence_digests": 12,
+    "models": {
+      "gpt-5.5-2026-04-23": 12,
+      "gpt-5.4-mini-2026-03-17": 12
+    },
+    "existing_documents_checked_for_project_id": 16,
+    "project_id_found_in_documents": false,
+    "public_specifications": "match",
+    "public_standard_rates": "match",
+    "local_journal": "absent_at_observation",
+    "local_custody_directory": "absent_at_observation"
+  },
+  "retained_prior_evidence": {
+    "offline_control_checks": 290,
+    "validator_comparisons": 906,
+    "validator_mismatches": 0,
+    "source": "../../phase2f3/readiness/verification.json"
+  },
+  "evidence_needed": {
+    "A": "project_identity_owner_and_operators",
+    "B": "active_credential_permissions_and_continuous_assignment",
+    "C": "project_snapshot_access_and_effective_limits",
+    "D": "account_specific_terms_routing_no_extras_and_available_capacity",
+    "E": "exclusive_custody_and_reconciled_start_history"
+  },
+  "operator_fields": [
+    {
+      "position": 1,
+      "field": "permission",
+      "status": "deferred_verification_only",
+      "entered": false
+    },
+    {
+      "position": 2,
+      "field": "project",
+      "status": "unknown",
+      "entered": false
+    },
+    {
+      "position": 3,
+      "field": "name",
+      "status": "historical_only",
+      "entered": false
+    },
+    {
+      "position": 4,
+      "field": "binding",
+      "status": "unknown",
+      "entered": false
+    },
+    {
+      "position": 5,
+      "field": "access",
+      "status": "public_only",
+      "entered": false
+    },
+    {
+      "position": 6,
+      "field": "rates",
+      "status": "public_only",
+      "entered": false
+    },
+    {
+      "position": 7,
+      "field": "custody",
+      "status": "incomplete",
+      "entered": false
+    },
+    {
+      "position": 8,
+      "field": "controls",
+      "status": "implementation_only",
+      "entered": false
+    }
+  ],
+  "public_sources": [
+    "https://developers.openai.com/api/docs/models/gpt-5.5.md",
+    "https://developers.openai.com/api/docs/models/gpt-5.4-mini.md",
+    "https://developers.openai.com/api/docs/pricing.md",
+    "https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform",
+    "https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs",
+    "https://developers.openai.com/api/docs/guides/rate-limits.md",
+    "https://developers.openai.com/api/docs/guides/spend-limits.md",
+    "https://developers.openai.com/api/docs/guides/rbac.md",
+    "https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform",
+    "https://help.openai.com/en/articles/9038389-updating-billing-information-tax-id-and-vat-id"
+  ],
+  "integrity": {
+    "method": "SHA-256 of Python json.dumps(sorted((str(path), hashlib.sha256(path.read_bytes()).hexdigest()) for path in files)) encoded in UTF-8. Paths are Windows paths relative to repository root. Excludes __pycache__.",
+    "phase2f3_scope": "tests/food_accuracy/phase2f3 tree plus docs/food-rule-assessment-phase-2f-3.md",
+    "phase2f3": "95925b5ec5b717df436a3b90da4b9e8d12ba82f7df94fc5a966e827399f0119d",
+    "preflight_01_scope": "tests/food_accuracy/phase2f4/preflight-01 tree",
+    "preflight_01": "0bb9dd04e0c48a0b4544203604a37fbc1a30a2e190cb30e71b7601ed58e7c764"
+  }
+}
