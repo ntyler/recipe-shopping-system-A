@@ -1,0 +1,30 @@
+{
+  "checks": 114,
+  "combinations": 336,
+  "manifest": "f21a9a49fb8a6de3e1037afeef53fcf52f95478bdaa9b2a53129f39b513bae4c",
+  "normalized_pairs_checked": 364,
+  "packets": "ec637a114a500fe10c09b956dce98046f082534a3cd21f8753bc68a33fa55521",
+  "privacy_sentinels": 3,
+  "rejected": 356,
+  "rejected_output_range": [
+    33,
+    120
+  ],
+  "schema_shaped_rejections": 48,
+  "six_valid": [
+    "H-negative-023",
+    "D-origins-033"
+  ],
+  "source_hash": "87a8bfd0ed0b2d9c91ca196e57213f09646f37481a22558a09eecc38d48e6268",
+  "synthetic_attempt_checks": 97,
+  "total_usd": "1.07610490",
+  "validated_attempts": 720,
+  "zero_valid": [
+    "D-attributes-014",
+    "D-cfa-033",
+    "H-verification-005",
+    "H-verification-010",
+    "D-cfa-008",
+    "D-east-042"
+  ]
+}

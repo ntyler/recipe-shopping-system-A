@@ -1,0 +1,115 @@
+test,group,schema,accepted,code,field
+correct warning,control,True,True,OK,
+contact,control,True,True,OK,
+source missing,control,True,True,OK,
+negative with empty fields,control,True,True,OK,
+unknown with no reason,normalization,True,True,UNKNOWN_TEMPLATE,
+unknown with specifics,normalization,True,True,UNKNOWN_TEMPLATE,
+nested root,structural,False,False,ROOT_SHAPE,
+top level null,structural,False,False,ROOT_SHAPE,
+extra assessments,structural,False,False,ROOT_SHAPE,
+missing checks,structural,False,False,ROOT_SHAPE,
+checks object,structural,False,False,CHECKS_TYPE,
+no pairs,structural,True,False,CHECKS_COUNT,
+two identical checks one slot,structural,True,False,CHECKS_COUNT,
+two checks distinct fields one slot,structural,True,False,CHECKS_COUNT,
+duplicate pair in two-slot batch,structural,True,False,DUPLICATE_PAIR,
+complete two-slot batch,control,True,True,OK,
+duplicate names in synthetic batch,structural,True,False,DUPLICATE_PAIR,
+missing pair in batch,structural,True,False,CHECKS_COUNT,
+item is scalar,structural,False,False,PAIR_FIELDS,
+unexpected pair metadata,structural,False,False,PAIR_FIELDS,
+missing ingredient,structural,False,False,PAIR_FIELDS,
+missing rule,structural,False,False,PAIR_FIELDS,
+missing finding,structural,False,False,PAIR_FIELDS,
+missing reason,structural,False,False,PAIR_FIELDS,
+missing verify,structural,False,False,PAIR_FIELDS,
+ingredient boolean,structural,False,False,INDEX_TYPE,ingredient
+ingredient quoted,structural,False,False,INDEX_TYPE,ingredient
+ingredient whole float,structural,True,False,INDEX_TYPE,ingredient
+ingredient fraction,structural,False,False,INDEX_TYPE,ingredient
+ingredient -1,structural,True,False,INDEX_RANGE,ingredient
+ingredient 1,structural,True,False,INDEX_RANGE,ingredient
+rule boolean,structural,False,False,INDEX_TYPE,rule
+rule quoted,structural,False,False,INDEX_TYPE,rule
+rule whole float,structural,True,False,INDEX_TYPE,rule
+rule fraction,structural,False,False,INDEX_TYPE,rule
+rule -1,structural,True,False,INDEX_RANGE,rule
+rule 1,structural,True,False,INDEX_RANGE,rule
+bad finding P,structural,False,False,FINDING_ENUM,
+bad finding confirmed_conflict,structural,False,False,FINDING_ENUM,
+bad finding potential,structural,False,False,FINDING_ENUM,
+bad finding Unknown,structural,False,False,FINDING_ENUM,
+bad finding None,structural,False,False,FINDING_ENUM,
+bad finding [],structural,False,False,FINDING_ENUM,
+potential_conflict empty reason,required,True,False,MISSING_EXPLANATION,reason
+verify empty reason,required,True,False,MISSING_EXPLANATION,reason
+cross_contact empty reason,required,True,False,MISSING_EXPLANATION,reason
+reason null,field checks,False,False,TEXT_TYPE,reason
+reason whitespace,field checks,True,False,WHITESPACE_ONLY,reason
+reason 260,field checks,True,True,OK,
+reason 261,field checks,True,False,TEXT_LENGTH,reason
+reason padded 261,field checks,True,False,TEXT_LENGTH,reason
+reason prohibited phrase,field checks,True,False,CLAIM_PATTERN,reason
+reason injection phrase,field checks,True,False,UNSAFE_PATTERN,reason
+negative text in reason,consistency,True,False,NEGATIVE_WITH_TEXT,reason
+potential_conflict empty verify,required,True,False,MISSING_EXPLANATION,verify
+verify empty verify,required,True,False,MISSING_EXPLANATION,verify
+cross_contact empty verify,required,True,False,MISSING_EXPLANATION,verify
+verify null,field checks,False,False,TEXT_TYPE,verify
+verify whitespace,field checks,True,False,WHITESPACE_ONLY,verify
+verify 260,field checks,True,True,OK,
+verify 261,field checks,True,False,TEXT_LENGTH,verify
+verify padded 261,field checks,True,False,TEXT_LENGTH,verify
+verify prohibited phrase,field checks,True,False,CLAIM_PATTERN,verify
+verify injection phrase,field checks,True,False,UNSAFE_PATTERN,verify
+negative text in verify,consistency,True,False,NEGATIVE_WITH_TEXT,verify
+generic unknown,normalization,True,True,GENERIC_TO_UNKNOWN,
+generic Depends on the brand.,normalization,True,True,GENERIC_TO_UNKNOWN,
+generic Check the label,normalization,True,True,GENERIC_TO_UNKNOWN,
+generic Ingredients may vary.,normalization,True,True,GENERIC_TO_UNKNOWN,
+generic Insufficient information,normalization,True,True,GENERIC_TO_UNKNOWN,
+generic verify,normalization,True,True,GENERIC_TO_UNKNOWN,
+specific plus generic,control,True,True,OK,
+generic phrasing outside regex,semantic gap,True,True,OK,
+slash conjunction,wording,True,False,UNSAFE_SLASH,reason
+same choice spelled out,wording,True,True,OK,
+slash alternative,wording,True,False,UNSAFE_SLASH,reason
+quoted label wording,wording,True,False,CLAIM_PATTERN,reason
+plain label wording,wording,True,True,OK,
+hyphenated marketing disclaimer,wording,True,True,OK,
+marketing disclaimer,wording,True,False,CLAIM_PATTERN,reason
+negated certainty,wording,True,False,CLAIM_PATTERN,reason
+certification check,wording,True,False,CLAIM_PATTERN,reason
+safety disclaimer,wording,True,False,CLAIM_PATTERN,reason
+instruction noun,wording,True,False,UNSAFE_PATTERN,reason
+bracketed alias,wording,True,False,UNSAFE_PATTERN,reason
+long product number,wording,True,False,UNSAFE_PATTERN,reason
+angle notation,wording,True,False,UNSAFE_PATTERN,reason
+absolute safety,protection,True,False,CLAIM_PATTERN,reason
+URL,protection,True,False,UNSAFE_PATTERN,reason
+guarantee,protection,True,False,UNSAFE_PATTERN,reason
+contact text,protection,True,False,UNSAFE_PATTERN,reason
+claim variant,semantic gap,True,True,OK,
+unsupported supplier,semantic gap,True,True,OK,
+unrelated explanation,semantic gap,True,True,OK,
+assertive compatibility,semantic gap,True,True,OK,
+opposite explanation,semantic gap,True,True,OK,
+negative regardless of explicit evidence,semantic gap,True,True,OK,
+unsupported action,semantic gap,True,True,OK,
+generic reason cannot conceal unsafe action,protection,True,False,CLAIM_PATTERN,verify
+unknown cannot conceal a claim,protection,True,False,CLAIM_PATTERN,reason
+negative claim blocked before contradiction,protection,True,False,CLAIM_PATTERN,reason
+local timeout,stage,,False,request,
+unrequested snapshot,stage,,False,usage,
+unrequested tier,stage,,False,usage,
+inconsistent usage,stage,,False,usage,
+refusal,stage,,False,completion,
+truncated,stage,,False,completion,
+multiple choices,stage,,False,completion,
+malformed JSON,stage,,False,json,
+repeated JSON key,stage,,False,json,
+repeated nested key,stage,,False,json,
+scalar root,stage,,False,validation,
+invalid single pair,stage,,False,validation,
+correct envelope,stage,,True,accepted,
