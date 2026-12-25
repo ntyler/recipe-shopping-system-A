@@ -276,6 +276,9 @@ def describe(body, recipe, scope, who, items):
 
 def handle(body, uploads=None):
     action = body.get("action")
+    if isinstance(action, str) and action.startswith("package_"):
+        from . import package_reviews
+        return package_reviews.handle(action, body, uploads)
     if action == "progress":
         return jobs.progress(answers.text(body.get("job"), 64, True))
     recipe, scope, who = context(body)

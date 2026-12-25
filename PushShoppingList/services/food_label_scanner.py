@@ -195,9 +195,9 @@ def _kind(row):
             "uncertain": "unknown", "claim": "product", "certification": "product"}.get(row["kind"], "contains")
 
 
-def checks(label):
+def checks(label, context=None):
     """Evaluate every active rule against accepted terms, retaining the supporting photo indexes."""
-    household, rules, profile = recipe_food_review.profile_context()
+    household, rules, profile = context or recipe_food_review.profile_context()
     result = []
     for category in product_food_checks.CATEGORIES:
         for rule in rules[category]:

@@ -7738,6 +7738,19 @@ def rank_product_candidates(ingredient, candidates, quantity_context=None):
         ranked.append(candidate)
 
     ranked = apply_relative_candidate_preferences(ranked)
+    if any(c.get("viable") and (c.get("upc") or c.get("barcode") or any(k.startswith("gtin") for k in c)) for c in ranked):
+        from . import package_reviews, package_evidence
+        saved = package_reviews.preferences()
+        for candidate in ranked:
+            rules_status = candidate.get("food_rule_status") or {}
+            if (candidate.get("viable") and not candidate.get("out_of_stock")
+                    and candidate.get("in_stock") is not False
+                    and not re.search(r"out[ _-]*of[ _-]*stock|unavailable|sold out",
+                                      str(candidate.get("availability", "")), re.I)
+                    and not any(rules_status.get(k) for k in ("blocked_by", "missing_required", "review", "insufficient"))
+                    and any(package_evidence.exact(doc["label"], candidate) for doc in saved)):
+                candidate["score"] += 8
+                candidate["ranking_reasons"].append("Preferred package match")
     return sorted(ranked, key=lambda item: item.get("score", 0), reverse=True)
 
 

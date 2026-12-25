@@ -104,6 +104,18 @@ function cellInfo(c) {
     h.append(el('strong','',c.label),el('small','',c.category),marker(c.status));
     if (incomplete(c)) h.append(marker(c.processing));
     card.append(h,el('p','',c.explanation));
+    if (c.original_status && c.original_status!==c.status)
+        card.append(el('small','fra-muted','Original assessment · '+c.original_explanation));
+    for (const result of c.package_findings || []) {
+        card.append(el('strong','',result.product),marker(result.status),el('p','',result.reason));
+        for (const citation of result.citations) {
+            const link = el('a','fra-link','“'+citation.quote+'” · View photo');
+            link.href = '/api/food_rules/labels/'+encodeURIComponent(citation.photo);
+            link.target = '_blank';
+            link.rel = 'noopener';
+            card.append(link);
+        }
+    }
     const evidence = unique([c.evidence, !c.generic && c.chain?.join(' → '), c.provenance,
         c.excluded_by_precaution && 'Excluded by precaution. Check the current label.']);
     card.append(el('div','fra-muted',[c.method,...evidence.filter(v=>!c.explanation.includes(v))].join(' · ')));
@@ -235,7 +247,7 @@ function assessmentTooltips(box) {
     };
 }
 
-export function openAssessment({actions, title, focus, recheck, origin, question, edit, reminders}) {
+export function openAssessment({actions, title, focus, recheck, origin, question, edit, reminders, productScan}) {
     const {report,message} = actions;
     const {matrix,enabled,eligible,ingredients} = report;
     const alternatives = matrix.rows.filter(r=>r.alternative || r.nested);
@@ -257,6 +269,33 @@ export function openAssessment({actions, title, focus, recheck, origin, question
     const withHelp = assessmentTooltips(box);
     const local = btn('↻  Recheck',()=>{box.close();recheck();},'fra-recheck');
     controls.append(withHelp(local,'recheck'));
+    const scan = productScan && matrix.product_version && matrix.rows.some(r=>r.position);
+    function scanner(row) {
+        const button = btn(row ? 'Check product' : 'Scan products', async () => {
+            try {
+                const {openScanner} = await import('./package-scanner.js');
+                if (box.open) openScanner({box, matrix, row, button, ...productScan,
+                    refresh:async ()=>{
+                        const scroll = main.scrollTop;
+                        const label = button.getAttribute('aria-label');
+                        box.close();
+                        const next = await recheck();
+                        if (!next?.open) return;
+                        const list = next.querySelector('.fra-main');
+                        if (list) list.scrollTop=scroll;
+                        const buttons = [...next.querySelectorAll('.pkg-launch')];
+                        const target = buttons.find(b=>b.getAttribute('aria-label')===label);
+                        if (target?.getClientRects().length) target.focus({preventScroll:true});
+                    }});
+            } catch {
+                message.textContent = 'Product scanner unavailable. Refresh and try again.';
+            }
+        }, 'pkg-launch');
+        button.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12H2V7Z"/><circle cx="12" cy="12" r="4"/></svg>');
+        if (row) button.setAttribute('aria-label','Check product for '+name(row));
+        return button;
+    }
+    if (scan) controls.append(scanner(null));
     const canAnalyze = enabled && eligible && ingredients.length;
     if (canAnalyze) controls.append(withHelp(btn('Analyze with AI',()=>actions.analyze(),'fra-analyze'),'analyze'));
     const more = el('details','fra-more-actions');
@@ -331,6 +370,7 @@ export function openAssessment({actions, title, focus, recheck, origin, question
             [row.alternative && 'Alternative',row.nested && row.path,qty(row),
                 complete+' of '+row.checks.length+' checks completed'].filter(Boolean).join(' · ')));
         const tools = el('div','fra-detail-tools');
+        if (scan && (row.position || row.package_parent)) tools.append(scanner(row));
         if (row.position) {
             tools.append(question(row),btn('Edit & explore alternatives',()=>{box.close();edit(row);}));
         }
@@ -387,7 +427,13 @@ export function openAssessment({actions, title, focus, recheck, origin, question
             const preferences = r.checks.filter(pref).map(c=>c.label+' · '+statuses[c.status][0].replace('Preference ',''));
             line.append(nameBlock,marker(worst(r.checks)),el('span','fra-concerns',concerns.join(', ')),
                 el('span','fra-pref',preferences.join(' · ')||'—'),el('span','fra-link','Details  ›'));
-            grid.append(line);
+            if (r.products) nameBlock.append(el('small','pkg-count',r.products.join(' · ')),el('small','fra-muted',r.product_summary));
+            if (scan && r.position) {
+                grid.classList.add('pkg-enabled');
+                const wrapper = el('div','pkg-row');
+                wrapper.append(line,scanner(r));
+                grid.append(wrapper);
+            } else grid.append(line);
         }
         main.append(metrics(all),intro,grid);
         if (!matrix.rules) main.append(el('p','fra-empty','No active food rules for this selection.'));
@@ -398,7 +444,11 @@ export function openAssessment({actions, title, focus, recheck, origin, question
                 const line = btn('',()=>showDetail(r),'fra-issue');
                 line.append(marker(worst(r.checks)),[r.path,name(r),r.alternative?'Alternative':'Component']
                     .filter(Boolean).join(' · '));
-                group.append(line);
+                if (scan && (r.position || r.package_parent)) {
+                    const wrapper=el('div','pkg-row');
+                    wrapper.append(line,scanner(r));
+                    group.append(wrapper);
+                } else group.append(line);
             }
             main.append(group);
         }
@@ -524,6 +574,17 @@ export function openAssessment({actions, title, focus, recheck, origin, question
                     list.append(group);
                 }
                 if (list.childElementCount) body.append(el('h3','',label),list);
+            }
+            const reviewed = matrix.rows.filter(r=>r.products?.length);
+            if (!filter.value && reviewed.length) {
+                const products = el('div','fra-verifications');
+                for (const row of reviewed) {
+                    const card = el('article','fra-card');
+                    card.append(btn(name(row)+'  ›',()=>showDetail(row),'fra-link'),
+                        el('p','',row.products.join(' · ')),el('p','fra-muted',row.product_summary));
+                    products.append(card);
+                }
+                body.append(el('h3','','Reviewed products'),products);
             }
             if (!body.childElementCount) body.append(el('p','fra-empty','No checks require this action.'));
         }

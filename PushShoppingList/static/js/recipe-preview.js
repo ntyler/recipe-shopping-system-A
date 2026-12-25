@@ -980,6 +980,7 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         if (state.foodReview && !updateNutrition) {
             state.foodReview.beforeProjection();
             payload.include_food_review = true;
+            payload.product_session = state.foodReview.productSession;
         }
         if (nutritionMode) payload.options.nutrition_mode = nutritionMode;
         const response = await fetch('/api/recipe_preview', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload), signal: state.abort.signal});

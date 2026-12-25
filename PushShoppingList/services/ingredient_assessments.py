@@ -219,6 +219,11 @@ def write(*, initialize=True):
                     fingerprint TEXT PRIMARY KEY, job TEXT UNIQUE, started INTEGER, request TEXT, result TEXT);
                 CREATE TABLE IF NOT EXISTS label_photos(
                     id TEXT PRIMARY KEY, binding TEXT NOT NULL, touched INTEGER, jpeg BLOB NOT NULL);
+                CREATE TABLE IF NOT EXISTS package_reviews(
+                    id TEXT PRIMARY KEY, created INTEGER, document TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS package_uses(
+                    session TEXT, target TEXT, review TEXT, touched INTEGER,
+                    PRIMARY KEY(session,target,review));
                 CREATE TABLE IF NOT EXISTS label_links(
                     answer TEXT, photo TEXT, PRIMARY KEY(answer, photo));
                 CREATE TABLE IF NOT EXISTS question_languages(restaurant TEXT PRIMARY KEY, language TEXT NOT NULL);

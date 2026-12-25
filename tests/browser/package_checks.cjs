@@ -1,0 +1,166 @@
+const {chromium} = require(process.argv[1]);
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const base = process.argv[2];
+const {cookie,files} = JSON.parse(fs.readFileSync(0,'utf8'));
+(async()=>{
+    const browser=await chromium.launch({channel:'chrome'});
+    const page=await browser.newPage({viewport:{width:1366,height:768},reducedMotion:'reduce'});
+    const errors=[];
+    const output=process.env.RECIPE_SCREENSHOTS;
+    page.setDefaultTimeout(14000);
+    await page.context().addCookies([{...cookie,url:base}]);
+    await page.route('**/*',r=>{
+        const url=new URL(r.request().url());
+        if (url.origin!==base || url.pathname.endsWith('/firebase-auth.js'))
+            return r.fulfill({contentType:'text/javascript',body:''});
+        if (url.pathname==='/api/device-status') return r.fulfill({json:{ok:true}});
+        return r.continue();
+    });
+    page.on('pageerror',error=>errors.push(error.stack));
+    page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text());});
+    const assessment=page.locator('dialog.fra[open]');
+    const scan=page.locator('dialog.pkg-dialog[open]');
+    const btn=(root,name)=>root.getByRole('button',{name,exact:true});
+    const ready=async()=>{await page.locator('.pkg-dialog[aria-busy=false]').waitFor();};
+    const shot=async name=>{
+        if(output)await page.screenshot({path:path.join(output,name+'.png'),animations:'disabled'});
+    };
+    async function verify(name) {
+        for(const [width,height] of [[1920,1080],[1366,768],[768,1024],[390,844],[320,568]]){
+            await page.setViewportSize({width,height});
+            await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+            await shot(name+'-'+width);
+            const bad=await page.evaluate(()=>[...document.querySelectorAll('dialog[open],.pkg-body,.pkg-tile,.pkg-product,.pkg-result,.pkg-row,.fra-actions,.fra-main')]
+                .filter(n=>n.clientWidth && n.scrollWidth>n.clientWidth+2).map(n=>[n.className,n.clientWidth,n.scrollWidth]));
+            assert.deepEqual(bad,[],name+' '+width+' '+JSON.stringify(bad));
+        }
+        await page.setViewportSize({width:1366,height:768});
+    }
+    try {
+        await page.goto(base+'/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview');
+        await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
+        await page.locator('.food-review-toggle').first().click();
+        await btn(assessment,'Scan products').waitFor();
+        await verify('assessment');
+        await btn(assessment,'Check product for Chicken broth').click();
+        await ready();
+        await shot('individual');
+        const file=(photo,i)=>({name:'panel'+i+'.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});
+        async function capture(index){
+            const event=page.waitForEvent('filechooser');
+            await btn(scan,'Take photo').click();
+            const chooser=await event;
+            assert.equal(await chooser.element().getAttribute('capture'),'environment');
+            await chooser.setFiles(file(files[index],index));
+            await ready();
+        }
+        await capture(0);
+        await capture(3);
+        assert.equal(await scan.locator('.pkg-tile').count(),2);
+        await btn(scan,'Rotate').last().click();
+        await btn(scan,'Remove').last().click();
+        await btn(scan,'Review manually').click();
+        await ready();
+        assert(await scan.getByLabel('Recipe ingredient').inputValue());
+        await scan.getByLabel('Product name').fill('Chicken broth');
+        await scan.getByLabel('Reviewed label text').fill('Contains wheat');
+        await btn(scan,'＋ Add finding').click();
+        await scan.locator('.pkg-fact select').selectOption('contains');
+        await scan.getByLabel('Term',{exact:true}).fill('wheat');
+        await scan.getByLabel('Exact quote',{exact:true}).fill('Contains wheat');
+        await btn(scan,'Check against rules').click();
+        await ready();
+        assert.equal(await scan.locator('.confirmed_conflict').count(),1);
+        await shot('manual');
+
+        await page.keyboard.press('Escape');
+        await scan.waitFor({state:'hidden'});
+        await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Check product for Chicken broth');
+        assert.equal(await assessment.locator('.pkg-count').count(),0);
+        await btn(assessment,'Scan products').click();
+        await ready();
+        const chooser=page.waitForEvent('filechooser');
+        await btn(scan,'Upload photos').click();
+        await (await chooser).setFiles(files.map((file,i)=>({name:'panel'+i+'.png',mimeType:'image/png',buffer:Buffer.from(file,'base64')})));
+        await scan.locator('.pkg-tile').nth(9).waitFor();
+        await verify('photos');
+        await scan.getByLabel(/Send these/).check();
+        await btn(scan,'Read with AI').click();
+        await ready();
+        assert.equal(await scan.locator('.pkg-product').count(),3,await scan.locator('.pkg-message').innerText());
+        assert.equal(await scan.locator('.pkg-tile').count(),10);
+        assert.equal(await scan.locator('.pkg-tile').filter({hasText:'Duplicate'}).count(),1);
+        await verify('grouping');
+        await page.setViewportSize({width:320,height:568});
+        await scan.locator('.pkg-product').first().evaluate(n=>n.scrollIntoView({block:'start'}));
+        await shot('phone-match');
+        await page.setViewportSize({width:1366,height:768});
+        const panel=scan.getByLabel('Photo 4 belongs to');
+        const prior=await panel.inputValue();
+        await panel.selectOption('new');
+        assert.equal(await scan.locator('.pkg-product').count(),4);
+        await panel.selectOption(prior);
+        assert.equal(await scan.locator('.pkg-product').count(),3);
+        const originalPhotos=await scan.locator('.pkg-product').first().locator('details a').evaluateAll(nodes=>nodes.map(a=>a.href));
+        const target=scan.getByLabel('Recipe ingredient').first();
+        const current=await target.inputValue();
+        assert(current);
+        await target.selectOption({index:2});
+        assert.notEqual(await target.inputValue(),current);
+        await shot('wrong-match');
+        await target.selectOption(current);
+        await scan.locator('.pkg-product').first().evaluate(n=>n.scrollIntoView({block:'start'}));
+        await shot('corrected');
+        await btn(scan,'Check against rules').click();
+        await ready();
+        assert(await btn(scan,'Apply & recheck').isDisabled(),await scan.locator('.pkg-message').innerText());
+        assert(await scan.locator('.confirmed_conflict').count()>0);
+        const quotes=scan.locator('.pkg-result a');
+        const links=await quotes.evaluateAll(nodes=>nodes.map(a=>a.href));
+        assert.equal(links.length,3);
+        const refs=await scan.locator('.pkg-product').first().getByRole('link').evaluateAll(nodes=>nodes.map(a=>a.href));
+        assert.deepEqual(refs,links);
+        assert.deepEqual(links,originalPhotos);
+        for(const url of links){
+            const result=await page.request.get(url);
+            assert.equal(result.status(),200);
+            assert.equal(result.headers()['content-type'],'image/jpeg');
+        }
+        await verify('evidence');
+        await page.evaluate(()=>window.aiPantryTheme.setPreference('light'));
+        await shot('light-review');
+        await page.setViewportSize({width:390,height:844});
+        await shot('phone-light-review');
+        await quotes.first().scrollIntoViewIfNeeded();
+        await shot('phone-quote');
+        await scan.getByLabel(/I checked/).check();
+        await btn(scan,'Apply & recheck').click();
+        await scan.waitFor({state:'hidden'});
+        await assessment.locator('.pkg-count').first().waitFor();
+        await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
+        await verify('updated');
+        await btn(assessment,'Verification Details').click();
+        await assessment.getByText('Reviewed products',{exact:true}).waitFor();
+        await btn(assessment,'Comparison Matrix').click();
+        await shot('matrix');
+        await btn(assessment,'Overview').click();
+        await assessment.locator('.fra-overview-row').first().click();
+        await assessment.locator('.fra-detail .pkg-launch').click();
+        await ready();
+        await scan.locator('.pkg-library').waitFor();
+        await scan.locator('.pkg-library > summary').click();
+        await scan.locator('.pkg-library > details > summary').first().click();
+        await shot('history');
+        await btn(scan,'Remove from assessment').first().click();
+        await scan.waitFor({state:'hidden'});
+        await page.waitForFunction(()=>document.querySelectorAll('dialog.fra[open] .pkg-count').length===2);
+        assert.deepEqual(errors,[]);
+        console.log(JSON.stringify({errors}));
+    } catch(e) {
+        await shot('issue');
+        console.error(e,errors,await page.locator('dialog[open]').last().innerText({timeout:900}).then(t=>t.slice(0,740)).catch(()=>'no dialog'));
+        process.exitCode=1;
+    } finally { await browser.close(); }
+})();

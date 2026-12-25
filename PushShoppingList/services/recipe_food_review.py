@@ -166,20 +166,28 @@ def _summary(recipe, rules, *, include_alternatives):
                 marker="Food rule review: " + "; ".join(labels) if labels else "")
 
 
-def preview(groups, context="", *, url=""):
+def preview(groups, context="", *, url="", product_session=None, profiles=None, package_items=None):
     with rule_analysis.using(context):
-        return _preview(groups, url)
+        profiles = profiles or profile_context(by_record=True)
+        if product_session:
+            package_items = {}
+        result = _preview(groups, url, profiles, package_items)
+        if product_session and result.get("assessment"):
+            from . import package_reviews
+            package_reviews.project(result, package_items, url, product_session, profiles)
+        return result
 
 
-def _preview(groups, url=""):
-    household, rules, label = profile_context(by_record=True)
+def _preview(groups, url="", profiles=None, package_items=None):
+    household, rules, label = profiles or profile_context(by_record=True)
     assessment = ingredient_assessments.report(groups, rules)
     # The report and the inline decorations describe the same projection. Reuse each
     # comparison only within this request, including source-specific user answers.
     evaluations = {}
     if assessment:
         assessment["matrix"] = dict(rule_analysis.matrix(
-            groups, rules, household, evaluations, recipe_id=food_answers.fingerprint(url)), scope=label)
+            groups, rules, household, evaluations, recipe_id=food_answers.fingerprint(url),
+            package_items=package_items), scope=label)
     return dict(scope=label, profile_key=food_answers.fingerprint(household.selection),
                 configuration_conflicts=product_food_checks.configuration_conflicts(rules, household),
                 has_active_rules=any(rules.values()), assessment=assessment, groups=[

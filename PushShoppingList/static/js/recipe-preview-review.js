@@ -47,6 +47,8 @@ function reviewEntries(groups, data) {
 
 export function createFoodReview(state, signal) {
     const {page} = state;
+    const productSession = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        b=>b.toString(16).padStart(2,'0')).join('');
     let contexts = new WeakMap();
     let section, list, scope, recipient, actions, workspace, pending, debounce;
     let entries = [], projecting = false, dirty = false, stale = false, detailed = false;
@@ -116,6 +118,7 @@ export function createFoodReview(state, signal) {
         }
         workspace = openAssessment({
             actions, title:state.model.title, focus, origin, edit,
+            productScan:{session:productSession, preview:()=>recipePreviewRequest(state)},
             reminders:row=>entries.find(e=>e.assessed===row)?.row.checks.filter(c=>c.shopping) || [],
             question:row=>ask(row && entries.find(e=>e.assessed===row),
                 row ? 'Ask about this ingredient' : 'Generate questions for this recipe'),
@@ -264,7 +267,7 @@ export function createFoodReview(state, signal) {
         try {
             const response = await fetch('/api/recipe_preview', {
                 method:'POST', headers:{'Content-Type':'application/json'}, signal:request.signal,
-                body:JSON.stringify({...recipePreviewRequest(state), include_food_review:true}),
+                body:JSON.stringify({...recipePreviewRequest(state), include_food_review:true, product_session:productSession}),
             });
             const data = await response.json();
             if (request.signal.aborted) return;
@@ -281,6 +284,7 @@ export function createFoodReview(state, signal) {
         restore?.();
         if (open && !workspace?.open) show();
         else if (!workspace?.open && previous>=0) (entries[previous]?.icon || shield).focus({preventScroll:true});
+        return workspace;
     }
     function rulesChanged() {
         workspace?.close();
@@ -453,7 +457,7 @@ export function createFoodReview(state, signal) {
         decorateChoices(ul);
         if (openWhenReady) show();
     }
-    return {decorate, receive, beforeProjection, failedProjection, recheck, show,
+    return {decorate, receive, beforeProjection, failedProjection, recheck, show, productSession,
         get detailed() { return detailed; },
         resetView() { detailed = false; },
         context:source => contexts.get(source)};

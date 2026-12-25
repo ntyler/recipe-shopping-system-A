@@ -1493,7 +1493,7 @@ def food_questions_route():
             if not request.content_length or request.content_length > 25 * 1024 * 1024:
                 return jsonify(error="Choose up to 24 MB of photos per product."), 413
             body = json.loads(request.form.get("payload", "{}"))
-            if not isinstance(body, dict) or body.get("action") != "label":
+            if not isinstance(body, dict) or body.get("action") not in ("label", "package_stage"):
                 return jsonify(error="Choose label photos to analyze."), 400
             uploads = request.files.getlist("photos")
         else:
@@ -4996,7 +4996,8 @@ def api_recipe_preview_route():
                 answers = recipe_food_review.food_answers
                 with answers.for_recipe(saved, url=url, culinary=result["recipe"]) as context:
                     result["food_review"] = recipe_food_review.preview(
-                        result["recipe"]["ingredient_groups"], context, url=url)
+                        result["recipe"]["ingredient_groups"], context, url=url,
+                        product_session=payload.get("product_session"))
                 result["food_review"]["recipient"] = recipient(saved, url)
             except (ValueError, KeyError, TypeError, OSError):
                 result["food_review"] = {"error": "Couldn’t check food rules. Check your profile and try again."}

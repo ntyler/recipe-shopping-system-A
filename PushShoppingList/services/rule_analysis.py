@@ -147,7 +147,7 @@ def reconcile(check, rule, values):
                      chain=(name, row["reason"], row["verify"]), generic=finding == "unknown")
 
 
-def matrix(items, rules, household, evaluations, *, recipe_id=None):
+def matrix(items, rules, household, evaluations, *, recipe_id=None, package_items=None):
     """Local comparison and AI coverage are independent, including for unflagged items."""
     from .product_food_checks import evaluate_product, CATEGORIES, configuration_conflicts
     from .ingredient_relationships import child_groups, qualification
@@ -217,6 +217,8 @@ def matrix(items, rules, household, evaluations, *, recipe_id=None):
             row = dict(ingredient=display, alternative=alternative, path=path, checks=cells)
             if recipe_id is not None:
                 projection.decorate(row, item, position, name)
+                if package_items is not None:
+                    package_items[row["id"]] = item
             rows.append(row)
         for selected, label, child in child_groups(item):
             qualifier = qualification(item)
