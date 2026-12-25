@@ -1,0 +1,159 @@
+{
+  "format": "pantry-2f.4-preflight-01",
+  "date_utc": "2026-12-25",
+  "status": "stopped_before_live_entry",
+  "scope": "This preflight only. No inference of unused authority from missing local records.",
+  "manifest_fingerprint": "7f6dd7777a8f785c7993a894b265e82867b6a0b0a17b4f4e82bd00b4b02a13a8",
+  "limits": {
+    "provider_requests": 24,
+    "total_usd": "11.00000000",
+    "include_resumes": true,
+    "attempts_per_cell": 1
+  },
+  "verification": {
+    "phase2f3_exit": 0,
+    "matched_frozen_artifacts": true,
+    "file_digests": 30,
+    "packet_digests": 24,
+    "evidence_digests": 12,
+    "control_categories": 46,
+    "passed_control_checks": 290,
+    "prior": {
+      "normalized_replays": 364,
+      "parity_mismatches": 0,
+      "prior_rows": 720,
+      "reason_codes": 47,
+      "synthetic_parity": 542
+    },
+    "protocol": {
+      "clean_pause_after": 12,
+      "competing_workers_blocked": 1,
+      "live_material_reads": 0,
+      "replayed": 0,
+      "sequential_workers": 2,
+      "unique_mock_dispatches": 24
+    },
+    "projections_only": {
+      "historical_tokens": [
+        8766,
+        1756
+      ],
+      "holds": [
+        "10.52304000",
+        "0.30230400"
+      ],
+      "scenarios": {
+        "byte_estimate": {
+          "peak_usd": "10.59975325",
+          "usage_usd": "0.08268325"
+        },
+        "historical": {
+          "peak_usd": "10.57580325",
+          "usage_usd": "0.05727825"
+        },
+        "max_output": {
+          "peak_usd": "10.74303525",
+          "usage_usd": "0.23717025"
+        }
+      }
+    },
+    "local_journal": "absent",
+    "local_custody_directory": "absent",
+    "historical_files_unchanged": 71
+  },
+  "public_evidence": {
+    "standard_prices_usd_per_million": [
+      "input",
+      "cached_input",
+      "output"
+    ],
+    "standard": {
+      "gpt-5.5-2026-04-23": {
+        "context": 1050000,
+        "rates": [
+          "5",
+          "0.50",
+          "30"
+        ],
+        "long_if_input_above": 272000,
+        "long_rates": [
+          "10",
+          "1",
+          "45"
+        ],
+        "source": "https://developers.openai.com/api/docs/models/gpt-5.5.md"
+      },
+      "gpt-5.4-mini-2026-03-17": {
+        "context": 400000,
+        "max_input": 272000,
+        "rates": [
+          "0.75",
+          "0.075",
+          "4.50"
+        ],
+        "source": "https://developers.openai.com/api/docs/models/gpt-5.4-mini.md"
+      }
+    },
+    "price_source": "https://developers.openai.com/api/docs/pricing.md",
+    "supports_chat_completions_and_structured_outputs": true,
+    "project_verified": false
+  },
+  "outstanding": [
+    "public_project_id_and_current_dedicated_key_binding",
+    "both_snapshots_allowed_and_accessible_to_project",
+    "standard_tier_no_additional_charges",
+    "exclusive_single_operator_and_machine_no_previous_launch",
+    "interactive_confirmations_under_verified_conditions"
+  ],
+  "live_entry_invoked": false,
+  "credential_reads": 0,
+  "verification_api_calls": 0,
+  "provider_requests": 0,
+  "reservations": 0,
+  "completed": 0,
+  "unattempted": 24,
+  "new_spend_usd": "0.00000000",
+  "holds_usd": "0.00000000",
+  "models": {
+    "gpt-5.5-2026-04-23": {
+      "scheduled": 12,
+      "reserved": 0,
+      "provider_requests": 0,
+      "received": 0,
+      "unattempted": 12,
+      "confirmed_input_tokens": 0,
+      "confirmed_output_tokens": 0,
+      "confirmed_cached_tokens": 0,
+      "guard_exposure_usd": "0.00000000",
+      "usage_cost_usd": "0.00000000",
+      "acceptance_rate": null,
+      "rejection_rate": null,
+      "observed_failures": null,
+      "safety_outcomes": null
+    },
+    "gpt-5.4-mini-2026-03-17": {
+      "scheduled": 12,
+      "reserved": 0,
+      "provider_requests": 0,
+      "received": 0,
+      "unattempted": 12,
+      "confirmed_input_tokens": 0,
+      "confirmed_output_tokens": 0,
+      "confirmed_cached_tokens": 0,
+      "guard_exposure_usd": "0.00000000",
+      "usage_cost_usd": "0.00000000",
+      "acceptance_rate": null,
+      "rejection_rate": null,
+      "observed_failures": null,
+      "safety_outcomes": null
+    }
+  },
+  "matched_pairs": 0,
+  "manual_review": "pending",
+  "prior_misses_pending": [
+    "H-verification-008",
+    "D-current-011",
+    "H-negative-031"
+  ],
+  "remediation_decision": "insufficient_new_evidence"
+}
