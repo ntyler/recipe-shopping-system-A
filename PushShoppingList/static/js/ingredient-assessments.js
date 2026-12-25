@@ -173,12 +173,13 @@ window.ingredientAssessments = (() => {
                         const rule = element('div'), result = element('div'), analysis = element('div');
                         const inferred = check.source === 'Unverified AI rule analysis';
                         rule.append(element('strong',check.label),element('small',check.category + ' · ' + check.profiles));
-                        result.append(element('b',label));
+                        const status = check.status?.replaceAll('_',' ');
+                        result.append(element('b',status ? status.charAt(0).toUpperCase()+status.slice(1) : label));
                         const evidence = inferred ? check.source :
                             [check.chain?.join(' → ') || check.source,check.provenance,
                                 check.excluded_by_precaution && 'Excluded by precaution. Check the current label.']
                                 .filter(Boolean).join(' · ');
-                        result.append(element('small',evidence));
+                        result.append(element('small',check.explanation || evidence));
                         analysis.append(element('b',[coverageLabels[ai.coverage],
                             ai.checked && new Date(ai.checked*1000).toLocaleDateString()].filter(Boolean).join(' · ')));
                         const reason = ai.decision || [!inferred && findings[ai.finding],ai.reason,ai.verify].filter(Boolean).join(' · ');
@@ -210,12 +211,19 @@ window.ingredientAssessments = (() => {
             report.term_batches + ' AI requests per ingredient batch.' : '';
     }
     const pageSize = 600;
+    function selectionFor(operation, names, report) {
+        const plan = report.matrix?.plan;
+        if (operation === 'analyze' && plan)
+            return Object.fromEntries(names.filter(n => Object.hasOwn(plan,n)).map(n => [n,plan[n]]));
+    }
+
     async function estimateUsage(operation, names, report) {
         const totals = {};
         let cost = 0, limits;
         for (let i=0; i<names.length; i+=pageSize) {
             const {estimate} = await request({action:'preflight', operation, names:names.slice(i,i+pageSize),
-                context:report.context, scope_token:report.scope_token});
+                context:report.context, scope_token:report.scope_token,
+                selection:selectionFor(operation,names.slice(i,i+pageSize),report)});
             if (!estimate) throw Error('Usage preview unavailable. Reopen Food Review.');
             limits = estimate;
             for (const field of ['ingredients','total_pairs','eligible_pairs','current_pairs','pending_pairs',
@@ -229,7 +237,8 @@ window.ingredientAssessments = (() => {
         const n = totals.provider_requests;
         const lines = [totals.ingredients + ' distinct names · ' + limits.active_rules + ' active rules'];
         if (['analyze','refresh_rules'].includes(operation)) {
-            lines.push(totals.total_pairs + ' comparisons · ' + totals.eligible_pairs + ' AI eligible',
+            lines.push(totals.total_pairs + ' comparisons · ' + totals.eligible_pairs +
+                (operation==='analyze' && report.matrix?.plan ? ' selected for AI' : ' AI eligible'),
                 totals.current_pairs + ' current · ' + totals.pending_pairs + ' pending · ' +
                 totals.missing_pairs + ' missing, expired or incomplete');
         } else {
@@ -248,14 +257,16 @@ window.ingredientAssessments = (() => {
         lines.push('Estimates can change before processing.');
         return lines.join('\n');
     }
-    async function submitBatches(action, names, report, message) {
+    async function submitBatches(action, names, report, message, valid=()=>true) {
         const manual = action !== 'check';
         const totals = {reused:0, deferred:0, ineligible:0, jobs:0};
         // Await each page before admitting another. Cancellation or failure stops
         // new work, and the user can later request just the remaining checks.
         for (let i=0; i<names.length; i+=pageSize) {
+            if (!valid()) break;
             const data = await request({action,names:names.slice(i,i+pageSize),context:report.context,
-                confirm_usage:manual,scope_token:report.scope_token});
+                confirm_usage:manual,scope_token:report.scope_token,
+                selection:selectionFor(action,names.slice(i,i+pageSize),report)});
             totals.jobs += data.jobs.length;
             totals.reused += data.scheduling?.reused_pairs || 0;
             totals.deferred += data.scheduling?.deferred || 0;
@@ -318,7 +329,11 @@ window.ingredientAssessments = (() => {
         let analyze, reassess;
         async function run(action, requested, source=report) {
             const ruleCheck = ['analyze','refresh_rules'].includes(action);
-            if (!requested.length) { message.textContent = 'No ingredients to check.'; return; }
+            if (!requested.length) {
+                message.textContent = ruleCheck ? 'No eligible unresolved checks. Local evidence and saved results remain available.' :
+                    'No ingredients to check.';
+                return;
+            }
             const manual = action !== 'check';
             const prompt = ruleCheck ?
                 (action === 'analyze' ? 'Analyze missing or expired checks' : 'Replace current AI assessments with fresh checks') +
@@ -340,7 +355,7 @@ window.ingredientAssessments = (() => {
                 }
                 message.textContent = '';
             }
-            const totals = await submitBatches(action,requested,source,message);
+            const totals = await submitBatches(action,requested,source,message,valid);
             if (totals.jobs) refresh();
         }
         const about = element('div', report.enabled ?
@@ -386,7 +401,19 @@ window.ingredientAssessments = (() => {
         }
         {
             if (report.enabled && matrix && names.length) {
-                analyze = button('Analyze Food Rules with AI', () => run('analyze', names),message);
+                const plan = report.matrix?.plan;
+                analyze = button('Analyze Food Rules with AI', () => run('analyze',
+                    plan ? names.filter(n => Object.hasOwn(plan,n)) : names),message);
+                panel.retryChecks = () => {
+                    const retry = Object.create(null);
+                    for (const row of report.matrix.rows) {
+                        const keys = row.checks.filter(c => ['retry_required','failed'].includes(c.processing))
+                            .map(c => report.matrix.columns.find(col => col.id === c.rule_id).key);
+                        if (keys.length) retry[row.normalized] = [...new Set([...(retry[row.normalized] || []),...keys])];
+                    }
+                    return run('analyze', names.filter(n => Object.hasOwn(retry,n)),
+                        {...report,matrix:{...report.matrix,plan:retry}});
+                };
                 reassess = button('Reassess Food Rules with AI', () => run('refresh_rules', names),message);
                 analyze.disabled = reassess.disabled = !report.eligible;
                 content.append(analyze, reassess, element('small',report.eligible +

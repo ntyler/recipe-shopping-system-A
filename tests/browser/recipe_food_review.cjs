@@ -356,7 +356,9 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             });
             await tool('Analyze Food Rules with AI');
             const estimate = await prompt;
-            assert.match(estimate.message(), /9 comparisons · 9 AI eligible/);
+            // Two formulation questions for each compound. The plain item
+            // and undeclared preference require no model inference.
+            assert.match(estimate.message(), /6 comparisons · 4 selected for AI/);
             assert.match(estimate.message(), /Estimated new AI requests: 1/);
             assert.deepEqual(requests,['preflight']);
             const message = bar.locator('.ingredient-ai-progress').filter({hasText:'Estimated new AI requests'});
@@ -372,7 +374,7 @@ const {scenario,...cookie} = JSON.parse(require('node:fs').readFileSync(0,'utf8'
             await page.evaluate(() => window.aiPantryTheme.setPreference('dark'));
             page.once('dialog',d=>d.accept());
             await tool('Analyze Food Rules with AI');
-            await bar.getByText(/AI 9 of 9/).waitFor();
+            await bar.getByText(/AI 4 of 9/).waitFor();
             await tool('Food Rules Analysis Report');
             await report.locator('details > summary').first().click();
             await report.locator('.rule-cell').first().waitFor();

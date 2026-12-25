@@ -53383,7 +53383,9 @@ function handleRecipeIngredientThumbnailError(image) {
 
 function recipeIngredientComposition(item) {
     const fields = ['sub_ingredients','subingredients','components','ingredients','ingredient_groups','composition_status',
-        'brand','upc','gtin','barcode','product_id','sku','formulation','formulation_version'];
+        'brand','upc','gtin','barcode','product_id','sku','formulation','formulation_version',
+        'ingredient_statement','ingredients_text','allergen_statement','allergens','may_contain',
+        'certifications','is_organic','linked_recipe_url','subrecipe_url','selected_product'];
     return Object.fromEntries(fields.filter(key => item[key] != null).map(key => [key,item[key]]));
 }
 

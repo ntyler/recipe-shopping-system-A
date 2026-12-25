@@ -8,7 +8,7 @@ import time
 
 from . import allergen_mapping, ingredient_assessments as knowledge
 
-VERSION = 1
+VERSION = 2
 CONTEXT = ContextVar("food_context", default="")
 SWAP = ContextVar("food_swap", default=None)
 # Never copy free-form recipe notes, menu text or profile details into a job.
@@ -147,7 +147,7 @@ def reconcile(check, rule, values):
                      chain=(name, row["reason"], row["verify"]), generic=finding == "unknown")
 
 
-def matrix(items, rules, household, evaluations):
+def matrix(items, rules, household, evaluations, *, recipe_id=None):
     """Local comparison and AI coverage are independent, including for unflagged items."""
     from .product_food_checks import evaluate_product, CATEGORIES, configuration_conflicts
     from .ingredient_relationships import child_groups, qualification
@@ -164,7 +164,11 @@ def matrix(items, rules, household, evaluations):
     local_decisive = unresolved = 0
     now = int(time.time())
 
-    def visit(item, alternative, path, depth=0):
+    if recipe_id is not None:
+        from .assessment_matrix import Projection
+        projection = Projection(recipe_id, rules, household, data)
+
+    def visit(item, alternative, path, depth=0, position=None):
         nonlocal local_decisive, unresolved
         if depth >= 24:
             return
@@ -179,8 +183,11 @@ def matrix(items, rules, household, evaluations):
             # Match the entire input including notes, label evidence and selected children.
             signature = json.dumps(item, sort_keys=True, ensure_ascii=False)
             if signature not in compared:
-                compared[signature] = evaluate_product({"ingredients": [item]}, rules)
+                compared[signature] = (projection.evaluate(item) if recipe_id is not None else
+                                       evaluate_product({"ingredients": [item]}, rules))
             result = compared[signature]
+            if len(result["checks"]) != len(ordered):
+                raise ValueError("Unexpected local rule coverage")
             if not depth:
                 evaluations[id(item)] = result
             cells = []
@@ -207,7 +214,10 @@ def matrix(items, rules, household, evaluations):
                 local_decisive += int(decisive)
                 unresolved += int(not decisive and check["outcome"] in ("review", "unknown", "missing"))
                 cells.append(dict(check, profiles=profiles, ai=info))
-            rows.append(dict(ingredient=display, alternative=alternative, path=path, checks=cells))
+            row = dict(ingredient=display, alternative=alternative, path=path, checks=cells)
+            if recipe_id is not None:
+                projection.decorate(row, item, position, name)
+            rows.append(row)
         for selected, label, child in child_groups(item):
             qualifier = qualification(item)
             if qualifier and isinstance(child, (dict, str)):
@@ -215,14 +225,23 @@ def matrix(items, rules, household, evaluations):
                 child["inferred" if qualifier == "Inferred ingredient" else "optional"] = True
             visit(child, alternative or not selected, " → ".join(filter(None, (path, display, label))), depth+1)
 
-    for group in items:
+    for index, group in enumerate(items):
+        selected = group.get("selected_option_id", group["options"][0]["id"])
+        if recipe_id is not None and sum(option["id"] == selected for option in group["options"]) != 1:
+            raise ValueError("Invalid assessment selection")
         for option in group["options"]:
-            for item in option["items"]:
-                visit(item, option["id"] != group.get("selected_option_id", group["options"][0]["id"]),
-                      option.get("label", "") if len(group["options"]) > 1 else "")
+            for component, item in enumerate(option["items"]):
+                before = len(rows)
+                visit(item, option["id"] != selected,
+                      option.get("label", "") if len(group["options"]) > 1 else "",
+                      position=(index, group.get("requirement_id", index), option["id"], component))
+                if recipe_id is not None and (len(rows) == before or
+                        rows[before].get("position") != [index, option["id"], component]):
+                    raise ValueError("Missing assessment row")
     total = sum(counts.values())
     eligible = total - counts.get("local_only", 0)
     return dict(rows=rows, counts=counts, failures=sorted(failures), checked=now, rules=len(ordered),
+                **(projection.finish(rows) if recipe_id is not None else {}),
                 occurrences=len(rows), unique_ingredients=len(identities), eligible_pairs=eligible,
                 local_decisive=local_decisive, unresolved=unresolved,
                 ai_remaining=eligible - counts.get("assessed", 0),

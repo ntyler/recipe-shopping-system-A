@@ -1,4 +1,5 @@
 import {dialog} from './recipe-preview-edit-controls.js';
+import {assessShield, openAssessment, rowAction} from './food-rule-workspace.js';
 
 // Food review belongs to a projection, never to a saved recipe or PDF.
 function node(tag, text, className) {
@@ -243,11 +244,25 @@ export function createFoodReview(state, signal) {
     const matches = entry => !filter || filter === 'all' || filter === entry.kind;
     const visible = () => flags.filter(matches);
 
-    // The shield only discloses the existing review. It never refreshes the
-    // projection, changes recipe preferences, or records an editing action.
+    let workspace;
+    function openWorkspace(focus, origin=shield) {
+        const matrix = assessment?.matrix;
+        if (dirty || pending || projecting) return;
+        if (stale || !matrix?.summary) return setExpanded(!expanded);
+        if (workspace?.open) workspace.close();
+        workspace = openAssessment({
+            matrix, title:state.model.title, focus, origin, review:()=>show('review'),
+            retry:assessmentPanel?.retryChecks, settings:()=>show('food_settings'),
+            analyze:assessment.enabled ? ()=>show('analyze') : null,
+            recheck:async ()=>{
+                await recheck();
+                if (!signal.aborted && !dirty && !stale && !pending && !projecting) openWorkspace();
+            }
+        });
+    }
     const shield = button('', () => {
         hint.hidden = true;
-        setExpanded(!expanded);
+        openWorkspace();
     });
     shield.className = 'food-review-toggle';
     shield.setAttribute('aria-controls', 'recipeFoodReview');
@@ -331,12 +346,14 @@ export function createFoodReview(state, signal) {
             else shield.append(node('b', String(flags.length), 'food-review-count'));
         } else badge?.remove();
         hint.textContent = [...details, action].join('\n');
+        if (currentResults && matrix?.summary) assessShield(shield,hint,matrix);
         bar.hidden = !expanded;
         bar.setAttribute('aria-busy', String(busy));
         bar.querySelector('.food-review-title > span').textContent = busy ? 'Checking…' : scope || 'Not checked';
     }
 
     function beforeProjection() {
+        if (workspace?.open) workspace.close();
         pending?.abort();
         pending = null;
         clearTimeout(debounce);
@@ -347,12 +364,17 @@ export function createFoodReview(state, signal) {
 
     function receive(data) {
         projecting = false;
+        if (dirty || signal.aborted) return;
         const rows = reviewEntries(state.model.ingredient_groups, data);
         stale = !rows;
         // An old projection may now point at different ingredients. Keep only
         // its summary, never attach its warnings to new or reordered rows.
         entries = rows || [];
-        if (!rows) return;
+        if (!rows) {
+            assessment = null;
+            flags = shopping = [];
+            return;
+        }
         scope = data.scope;
         assessment = data.assessment;
         recipient = data.recipient;
@@ -427,6 +449,21 @@ export function createFoodReview(state, signal) {
     }
 
     function rulesChanged() {
+        if (workspace?.open) workspace.close();
+        assessment = null;
+        assessmentPanel = {open:assessmentPanel?.open};
+        scope = recipient = null;
+        contexts = new WeakMap();
+        entries = flags = shopping = configurationConflicts = [];
+        checkedAt = null;
+        if (bar) {
+            const title = node('div','','food-review-title');
+            title.append(node('span'));
+            bar.replaceChildren(title,node('div','','food-review-status'));
+        }
+        section?.querySelectorAll('.fra-row-action,.food-review-reason,.food-review-icon,.food-shopping-icon,.fq-trigger,.food-choice-warning,.food-verified')
+            .forEach(el=>el.remove());
+        section?.querySelectorAll('[data-food-status]').forEach(el=>delete el.dataset.foodStatus);
         page.ownerDocument.querySelectorAll('dialog.quick-ingredient[open], dialog.quick-choices[open]')
             .forEach(editor => editor.dispatchEvent(new Event('ruleschanged')));
         pending?.abort();
@@ -442,7 +479,7 @@ export function createFoodReview(state, signal) {
     }
     window.addEventListener('pantry-food-rules', rulesChanged, {signal});
     window.addEventListener('storage', event => {
-        if (event.key === 'ingredient-master-data-version') rulesChanged();
+        if (['ingredient-master-data-version','pantry-food-rules-version'].includes(event.key)) rulesChanged();
     }, {signal});
     signal.addEventListener('abort', () => {
         beforeProjection();
@@ -830,7 +867,7 @@ export function createFoodReview(state, signal) {
         list = rows;
         contexts = new WeakMap();
         dismiss();
-        section.querySelectorAll('.food-review-bar,.food-review-icon,.food-shopping-icon,.food-review-reason,.food-choice-warning,.food-verified,.fq-trigger')
+        section.querySelectorAll('.food-review-bar,.food-review-icon,.food-shopping-icon,.food-review-reason,.food-choice-warning,.food-verified,.fq-trigger,.fra-row-action')
             .forEach(el => el.remove());
         section.querySelectorAll('[data-food-status]').forEach(el => delete el.dataset.foodStatus);
         const ul = section.querySelector(':scope > ul');
@@ -852,6 +889,8 @@ export function createFoodReview(state, signal) {
             entry.line = entry.icon = null;
             return [JSON.stringify([entry.group.requirement_id, entry.option.id, entry.component]), entry];
         }));
+        const byPosition = new Map((assessment?.matrix?.rows || []).filter(r=>r.position)
+            .map(r=>[JSON.stringify(r.position),r]));
         // Match the actual component, even when several sources share a total.
         for (const line of ul.querySelectorAll('li[data-preview-requirement-id]')) {
             const {previewRequirementId, previewOptionId, previewComponent} = line.dataset;
@@ -865,6 +904,28 @@ export function createFoodReview(state, signal) {
             if (assessment) ctx.ask = read => ask(entry, 'Ask about this ingredient', read);
             if (pencil) contexts.set(line.dataset.quickKind === 'component' ? line : list[index], ctx);
             const question = assessment && (row.has_answers || kind !== 'clear' && kind !== 'shopping') ? ask(entry) : null;
+            const assessed = byPosition.get(JSON.stringify([index,entry.option.id,entry.component]));
+            if (assessed && assessed.checks.length) {
+                const action = rowAction(assessed,openWorkspace);
+                const text = line.querySelector('.recipe-task-text > span:nth-child(2), .recipe-preview-option-text > span:nth-child(2)');
+                const note = text?.querySelector('.recipe-ingredient-note');
+                if (note && !action.classList.contains('actionable')) note.before(action);
+                else (text || line).append(action);
+                entry.icon = action;
+                if (assessed.checks.some(c=>c.status==='confirmed_conflict')) line.dataset.foodStatus='conflict';
+                else if (assessed.checks.some(c=>c.status==='possible_conflict')) line.dataset.foodStatus='review';
+                if (pencil) {
+                    entry.open = ai => {
+                        ctx.focus = true;
+                        ctx.ai = ai;
+                        pencil.click();
+                        ctx.focus = ctx.ai = false;
+                    };
+                } else {
+                    if (question) line.append(question);
+                    continue;
+                }
+            }
             if (kind === 'clear') {
                 if (question) {
                     if (pencil) pencil.before(question);
@@ -876,7 +937,7 @@ export function createFoodReview(state, signal) {
                 }
                 continue;
             }
-            if (kind !== 'shopping') {
+            if (!assessed && kind !== 'shopping') {
                 line.dataset.foodStatus = kind === 'alternative' && row.status === 'clear' ? 'review' : row.status;
                 const caption = node('small', kind === 'alternative' && row.status === 'clear'
                     ? 'Nested alternative needs review' : reviewExplanation(entry),'food-review-reason');

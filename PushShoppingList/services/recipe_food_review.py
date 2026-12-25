@@ -6,10 +6,10 @@ from .personal_profiles import Household, EVERYONE
 from . import ingredient_assessments, food_answers, rule_analysis
 
 
-def profile_context():
+def profile_context(*, by_record=False):
     household = Household(food_profiles_service.read_document())
     rules = {key: [] for key in product_food_checks.CATEGORIES}
-    for rule in household.merged():
+    for rule in household.merged(by_record=by_record):
         rules[rule["category"]].append(rule)
     label = ("Entire Household" if household.selection == [EVERYONE]
              else household.names(household.selection))
@@ -166,19 +166,20 @@ def _summary(recipe, rules, *, include_alternatives):
                 marker="Food rule review: " + "; ".join(labels) if labels else "")
 
 
-def preview(groups, context=""):
+def preview(groups, context="", *, url=""):
     with rule_analysis.using(context):
-        return _preview(groups)
+        return _preview(groups, url)
 
 
-def _preview(groups):
-    household, rules, label = profile_context()
+def _preview(groups, url=""):
+    household, rules, label = profile_context(by_record=True)
     assessment = ingredient_assessments.report(groups, rules)
     # The report and the inline decorations describe the same projection. Reuse each
     # comparison only within this request, including source-specific user answers.
     evaluations = {}
     if assessment:
-        assessment["matrix"] = dict(rule_analysis.matrix(groups, rules, household, evaluations), scope=label)
+        assessment["matrix"] = dict(rule_analysis.matrix(
+            groups, rules, household, evaluations, recipe_id=food_answers.fingerprint(url)), scope=label)
     return dict(scope=label, profile_key=food_answers.fingerprint(household.selection),
                 configuration_conflicts=product_food_checks.configuration_conflicts(rules, household),
                 has_active_rules=any(rules.values()), assessment=assessment, groups=[

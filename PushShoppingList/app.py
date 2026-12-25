@@ -489,6 +489,7 @@ def create_app(config=None):
             "current_user": viewer,
             "plan_tester": plan_tester,
             "assessments_js_version": static_asset_version("js/ingredient-assessments.js"),
+            "food_workspace_version": static_asset_version("css/food-rule-workspace.css"),
             "plan_test_js_version": static_asset_version("js/plan-testing.js"),
             "plan_test_css_version": static_asset_version("css/plan-testing.css"),
             "interface_preferences": preferences.bootstrap,

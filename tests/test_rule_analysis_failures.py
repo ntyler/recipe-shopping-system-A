@@ -28,7 +28,7 @@ class OfflineRules(unittest.TestCase):
             "food_rules_service": Record(load_food_rules=lambda: {}),
             "food_answers": Record(),
             "dietary_preferences": Record(HEALTH=(), classify=lambda _: None),
-            "ingredient_relationships": Record(CHILD_FIELDS=(), catalog=lambda: ({}, {}),
+            "ingredient_relationships": Record(CHILD_FIELDS=(), DECLARATIONS=(), catalog=lambda: ({}, {}),
                                                child_groups=lambda item: (), qualification=lambda item: ""),
             "product_food_checks": Record(CATEGORIES=["test"], configuration_conflicts=lambda *_: [],
                                          evaluate_product=lambda *_: dict(checks=[dict(outcome="unknown")])),
@@ -58,6 +58,10 @@ class OfflineRules(unittest.TestCase):
 
 class RuleValidation(OfflineRules):
     """Pure synthetic checks. No job, assessment, database, or client."""
+
+    def test_retry_reduces_single_rule_batch(self):
+        batches = list(self.worker.batches(self.names, ["r"], {"r": {"terms": ["sample"]}}, retry=True))
+        self.assertEqual([len(names) for names, _ in batches], [6, 6])
 
     def validate_last(self, last):
         return self.worker.validate({"checks": self.checks[:-1] + [last]}, self.names, ["r"], False)
@@ -257,21 +261,48 @@ class AnalysisFailures(OfflineRules):
         self.choice.finish_reason = "private-marker"
         self.check_failure("unreadable", '{"private-marker":true}')
 
+    def check_partial(self, expected, valid, complete, composition=12):
+        self.choice.message.content = json.dumps(dict(checks=self.checks, assessments=self.rows))
+        self.run_worker()
+        self.calls.assert_called_once()
+        self.service.complete_job.assert_not_called()
+        self.service.fail_job.assert_called_once()
+        _, error, counts = self.service.fail_job.call_args.args
+        self.assertIn(expected, error)
+        self.assertNotIn("private-marker", error + str(self.logger.mock_calls))
+        self.assertEqual(counts, dict(assessed=complete, provider_requests=1))
+        self.assertEqual(self.coverage(), +Counter(assessed=valid, failed=12-valid))
+        with self.jobs.knowledge.read() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM assessments").fetchone()[0], composition)
+            self.assertEqual(db.execute("SELECT count(*) FROM analysis_requests").fetchone()[0], 12-valid)
+
     def test_missing_check(self):
         self.checks.pop()
-        self.check_failure("coverage")
+        self.check_partial("coverage", 11, 11)
 
     def test_duplicate_check(self):
         self.checks[-1] = self.checks[0]
-        self.check_failure("coverage")
+        self.check_partial("coverage", 10, 10)
 
     def test_one_contradictory_check(self):
         self.checks[-1]["reason"] = "private-marker"
-        self.check_failure("rule check")
+        self.check_partial("rule check", 11, 11)
+
+    def test_out_of_range_identifier_is_not_reassigned(self):
+        self.checks[-1]["ingredient"] = 12
+        self.check_partial("index", 11, 11)
+
+    def test_invalid_sibling_in_same_row(self):
+        more = [dict(c, rule=1) for c in self.checks]
+        more[1]["finding"] = "unsafe"
+        pairs, _ = self.worker._independent_results({"checks": self.checks + more}, self.names, ["a", "b"], False)
+        self.assertEqual(len(pairs), 23)
+        self.assertNotIn((self.names[1], "b"), pairs)
+        self.assertIn((self.names[1], "a"), pairs)
 
     def test_one_invalid_composition(self):
         self.rows[-1]["explanation"] = "private-marker guaranteed"
-        self.check_failure("composition")
+        self.check_partial("composition", 12, 11, composition=11)
 
     def test_refusal(self):
         # Even parseable content is not usable alongside an explicit refusal.

@@ -11,7 +11,10 @@ from . import food_answers, ingredient_terms
 normalize = allergens.normalize
 CHILD_FIELDS = ("sub_ingredients", "subingredients", "ingredients", "components", "ingredient_groups")
 COMPOSITION_FIELDS = (*CHILD_FIELDS, "composition_status")
-EVIDENCE_FIELDS = (*COMPOSITION_FIELDS, "brand", *ai.PRODUCT_FIELDS)
+DECLARATIONS = ("ingredients_text", "ingredient_statement", "allergen_statement", "allergens",
+                "may_contain", "certifications", "is_organic", "linked_recipe_url", "subrecipe_url",
+                "selected_product")
+EVIDENCE_FIELDS = (*COMPOSITION_FIELDS, "brand", *ai.PRODUCT_FIELDS, *DECLARATIONS)
 KINDS = {"contains", "derived_from", "may_contain", "cross_contact", "naturally_free_from",
          "verified_free_from", "unknown"}
 # Highest confidence of presence wins across paths, ingredients and sources.
@@ -252,6 +255,11 @@ def text_evidence(value, target, topic, literal, *, prose=False, ingredient=True
         clause = re.split(r"\b(?:separately from|instead of|in place of)\b", clause)[0]
         if re.search(r"\bsubstitute\b", clause):
             clause = re.split(r"\bfor\b", clause, maxsplit=1)[0]
+        for english, names in ingredient_terms.TRANSLATIONS.items():
+            for phrase in names:
+                if phrase in clause:
+                    clause = re.sub(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", english, clause)
+        clause = re.sub(r"\b(?:sin|sans) ", "without ", clause)
         if target == "gluten":
             hit = strongest(gluten_evidence(clause))
         elif topic:
@@ -260,6 +268,10 @@ def text_evidence(value, target, topic, literal, *, prose=False, ingredient=True
                                      (match.term.title(), ("May contain " if match.possible else "Matches ") + target.title()))
         else:
             hit = literal(clause, target) and Evidence(target, "confirmed_conflict", (f"Matched “{target}”",))
+            if not hit and target in ("hydrogenated oil", "hydrogenated oils"):
+                oil = re.search(r"\bhydrogenated (?:(?:vegetable|palm|soybean|cottonseed|canola) )?oils?\b", clause)
+                if oil and literal(clause, oil[0]) and not re.search(r"\bnon (?:partially )?$", clause[:oil.start()]):
+                    hit = Evidence(target, "confirmed_conflict", (oil[0],))
             if not hit and ingredient and not prose:
                 alias = ingredient_terms.additive(clause, target, literal)
                 if alias:
@@ -312,6 +324,16 @@ def assess(item, term, literal, *, parents=(), depth=0, visited=None, coverage=T
     topic = allergens.topic(target)
     for text in texts:
         hits.extend(text_evidence(text, target, topic, literal, ingredient=ingredient))
+    for field in ("ingredients_text", "ingredient_statement", "allergen_statement", "allergens", "may_contain"):
+        values = item.get(field)
+        for value in values if isinstance(values, list) else [values]:
+            if not isinstance(value, str) or not value:
+                continue
+            for hit in text_evidence(normalize(value), target, topic, literal):
+                caution = field == "may_contain"
+                hits.append(replace(hit, provenance="Product label · " + field.replace("_", " "),
+                                    state="potential_conflict" if caution else hit.state,
+                                    warning=hit.warning or caution, chain=(name, field.replace("_", " "), *hit.chain)))
     missing = ingredient and ingredient_terms.missing_detail(key, topic or target)
     if missing and not any(item.get(k) for k in CHILD_FIELDS):
         hits.append(Evidence(term, "unknown", (name, missing, "Check the full label or ask the maker"),

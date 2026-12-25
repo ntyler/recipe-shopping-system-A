@@ -13,6 +13,7 @@
     {% if not app_public_auth|default(false) %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/ingredient-choices.css', v=app_css_version) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-preview.css', v=recipe_preview_css_version|default(app_css_version)) }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/food-rule-workspace.css', v=food_workspace_version|default(app_css_version)) }}">
     {% endif %}
     {% block app_styles %}{% endblock %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/light-mode.css', v=app_css_version) }}">

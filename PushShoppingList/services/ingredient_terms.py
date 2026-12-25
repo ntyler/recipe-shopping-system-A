@@ -31,8 +31,43 @@ CODES.update({name.replace("ph", "f"): code for name, code in CODES.items() if "
 CODE = re.compile(r"\be ?(\d{3})\b")
 # Equivalence of label names only (FDA HFCS and MSG Q&A). Never promote
 # a common precursor or another glutamate salt to an exact custom restriction.
-SHORT_NAMES = {"hfcs": "high fructose corn syrup", "msg": "monosodium glutamate"}
+SHORT_NAMES = {"hfcs": "high fructose corn syrup", "msg": "monosodium glutamate",
+               "bha": "butylated hydroxyanisole", "bht": "butylated hydroxytoluene"}
 SHORT_NAMES.update({v: k for k, v in SHORT_NAMES.items()})
+
+# Whole label phrases only. A possible formulation is never a declaration.
+TRANSLATIONS = {
+    "wheat flour": ("harina de trigo", "farine de blé"),
+    "sesame": ("sésamo", "ajonjolí", "sesamo"),
+    "monosodium glutamate": ("glutamato monosódico", "glutamato monosodico"),
+    "citric acid": ("ácido cítrico", "acido citrico"),
+    "corn syrup": ("jarabe de maíz", "jarabe de maiz"),
+}
+FORMULATIONS = (
+    (r"\b(?:bouillon|stock cubes?|caldo en cubos?)\b", (
+        ("monosodium glutamate", "a flavor enhancer"),
+        ("hydrogenated oil", "a processed fat binder"),
+        ("gluten", "wheat-based starch or seasoning"))),
+    (r"\b(?:crema(?! de\b)|sour cream|pepper paste|pasta de aj[ií])\b", (
+        ("citric acid", "an added acidity regulator"),)),
+    (r"\bhuanca[ií]na\b", (("gluten", "wheat-based crackers used for thickening"),)),
+)
+
+
+def formulation(name, terms, literal):
+    for pattern, entries in FORMULATIONS:
+        if not re.search(pattern, name):
+            continue
+        for substance, detail in entries:
+            equivalents = {substance, SHORT_NAMES.get(substance)}
+            if substance == "hydrogenated oil":
+                equivalents.add("hydrogenated oils")
+            if (equivalents.intersection(terms) and not re.search(
+                    r"\b(?:free from|no(?: added)?|without|non) (?:" +
+                    "|".join(re.escape(v) for v in equivalents if v) + r")\b", name
+            ) and not any(literal(name, v) or v + " free" in name for v in equivalents if v)
+                    and not ("gluten" == substance and "sin gluten" in name)):
+                yield substance, detail
 
 
 def additive(text, term, literal):

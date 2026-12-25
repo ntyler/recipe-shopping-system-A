@@ -1571,13 +1571,14 @@ def food_assessments():
                     raise ValueError("Choose a manual analysis action.")
                 estimate = assessment_jobs.preflight(
                     names, rules, force=operation in ("refresh_rules", "reassess"), context=context,
-                    analyze=operation in ("analyze", "refresh_rules"))
+                    analyze=operation in ("analyze", "refresh_rules"), selection=body.get("selection"))
                 response = jsonify(ok=True, estimate=estimate)
                 response.cache_control.no_store = True
                 return response
             jobs = assessment_jobs.schedule(names, rules, force=action in ("refresh_rules", "reassess"),
                                              manual=manual, context=context,
-                                             analyze=action in ("analyze", "refresh_rules"), stats=scheduling)
+                                             analyze=action in ("analyze", "refresh_rules"), stats=scheduling,
+                                             selection=body.get("selection"))
         report = knowledge.report(names, rules)
         response = jsonify(ok=True, assessment=report, jobs=jobs, pending=knowledge.pending_jobs(), scheduling=scheduling)
         response.cache_control.no_store = True
@@ -4992,7 +4993,8 @@ def api_recipe_preview_route():
                 saved = load_recipe_output_metadata(url) or {}
                 answers = recipe_food_review.food_answers
                 with answers.for_recipe(saved, url=url, culinary=result["recipe"]) as context:
-                    result["food_review"] = recipe_food_review.preview(result["recipe"]["ingredient_groups"], context)
+                    result["food_review"] = recipe_food_review.preview(
+                        result["recipe"]["ingredient_groups"], context, url=url)
                 result["food_review"]["recipient"] = recipient(saved, url)
             except (ValueError, KeyError, TypeError, OSError):
                 result["food_review"] = {"error": "Couldn’t check food rules. Check your profile and try again."}

@@ -73,7 +73,7 @@ def for_url(url, *, culinary=None, draft=""):
 
 def identity(item):
     """Ignore serving changes. Different products, preparations or components need fresh evidence."""
-    from .ingredient_relationships import child_groups
+    from .ingredient_relationships import child_groups, DECLARATIONS
 
     def composition(value, depth):
         if isinstance(value, str):
@@ -85,6 +85,9 @@ def identity(item):
         product = knowledge.product_fields(value)
         if product:
             parts.append(product)
+        declarations = {k: value[k] for k in DECLARATIONS if k in value}
+        if declarations:
+            parts.append(declarations)
         return parts
     return fingerprint(composition(item, 0))
 

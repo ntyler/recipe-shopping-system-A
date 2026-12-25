@@ -92,7 +92,7 @@ class Household:
                 yield dict(owner=owner, id=rid, category=key, **rule, active=rid in enabled,
                            recipients=recipients, everyone=assigned == [EVERYONE], excluded=excluded)
 
-    def merged(self, people=None, list_id=None):
+    def merged(self, people=None, list_id=None, *, by_record=False):
         chosen = self.expand(people or self.state["lists"].get(list_id) or self.selection)
         chosen = [OWNER if p == self.planner_id else p for p in chosen]
         grouped = {}
@@ -100,8 +100,10 @@ class Household:
             matched = [i for i in chosen if i in row["recipients"]]
             if not row["active"] or not matched:
                 continue
-            key = row["category"], _terms(row)
-            entry = grouped.setdefault(key, dict(category=key[0], label=row["label"],
+            # A shared assignment is still one record. Preview needs a distinct
+            # column for separately authored records even with identical terms.
+            key = (row["owner"], row["id"]) if by_record else (row["category"], _terms(row))
+            entry = grouped.setdefault(key, dict(category=row["category"], label=row["label"],
                                                 terms=row["terms"], sources=[], people=[]))
             entry["sources"].append({"owner": row["owner"], "id": row["id"], "label": row["label"],
                                      "people": matched})

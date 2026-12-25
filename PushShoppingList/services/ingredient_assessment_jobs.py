@@ -436,7 +436,7 @@ def _measure_requests(stats, groups, terms, specs, context, retry, model):
         )
 
 
-def preflight(names, rules, *, force=False, analyze=False, context=""):
+def preflight(names, rules, *, force=False, analyze=False, context="", selection=None):
     """Read-only preview. Admission and worker authorization are checked again on submit."""
     data = knowledge.snapshot()
     names = list(dict.fromkeys(names))
@@ -446,13 +446,14 @@ def preflight(names, rules, *, force=False, analyze=False, context=""):
                  current_pairs=0, composition_queued=0, composition_pending=0, composition_current=0,
                  cost_at_output_limit_usd=None, batch_size=knowledge.BATCH,
                  queue_limit=jobs.queued_limit_per_owner_type(), model=data.get("model"))
-    schedule(names, rules, manual=True, force=force, analyze=analyze, context=context, stats=stats, preview=True)
+    schedule(names, rules, manual=True, force=force, analyze=analyze, context=context,
+             stats=stats, preview=True, selection=selection)
     stats["missing_pairs"] = stats["eligible_pairs"] - stats["current_pairs"] - stats["pending_pairs"]
     return stats
 
 
 def schedule(names, rules, *, force=False, manual=False, analyze=False, context="", only_keys=None,
-             stats=None, preview=False):
+             stats=None, preview=False, selection=None):
     """Reserve reusable composition once and rule work per name, context and rule."""
     from . import entitlement_service as access, food_answers
 
@@ -476,6 +477,18 @@ def schedule(names, rules, *, force=False, manual=False, analyze=False, context=
         stats["eligible_pairs"] = len(allowed) * len(keys)
     if only_keys is not None:
         keys.intersection_update(only_keys)
+    # An optional preview selection can only narrow the server-authorized set.
+    # Omission preserves the existing automatic and explicit full-review paths.
+    if selection is not None:
+        if (not manual or not analyze or force or not isinstance(selection, dict)
+                or not set(selection) <= set(names)
+                or any(not isinstance(v, list) or len(v) > len(keys)
+                       or any(not isinstance(k, str) or k not in keys for k in v)
+                       for v in selection.values())):
+            raise ValueError("Invalid rule selection")
+        allowed = [n for n in allowed if selection.get(n)]
+        if preview:
+            stats["eligible_pairs"] = sum(len(set(selection[n])) for n in allowed)
     if not allowed or (analyze and not keys):
         return []
     context = rule_analysis.culinary_context({"context": context})
@@ -484,10 +497,11 @@ def schedule(names, rules, *, force=False, manual=False, analyze=False, context=
     if not force and all(
         knowledge.status(name, data, () if analyze else terms)[0] in ("complete", "local")
         and not (keys & data["analysis_requests"].get((name, context), set()))
-        and not rule_analysis.missing(name, context, keys, data)
+        and not rule_analysis.missing(name, context, selection[name] if selection is not None else keys, data)
         for name in allowed
     ):
-        stats["reused_pairs"] = len(allowed) * len(keys)
+        stats["reused_pairs"] = (sum(len(set(selection[n])) for n in allowed)
+                                 if selection is not None else len(allowed) * len(keys))
         if preview:
             stats.update(current_pairs=stats["reused_pairs"], composition_current=sum(
                 knowledge.status(n, data, () if analyze else terms)[0] == "complete" for n in allowed))
@@ -546,7 +560,7 @@ def schedule(names, rules, *, force=False, manual=False, analyze=False, context=
                     )
                 } if has_pairs else {}
                 failed_keys = set().union(*(old for _, _, old in retry))
-                for rid in keys:
+                for rid in (set(selection[name]) if selection is not None else keys):
                     active = pending.get((name, context, rid))
                     if preview and not active and present.get(rid) and rid not in failed_keys:
                         stats["current_pairs"] += 1

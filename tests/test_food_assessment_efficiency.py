@@ -272,11 +272,56 @@ def test_bad_reply_fails_once_without_automatic_retry(matrix, monkeypatch, fault
     with matrix.app.test_request_context("/"):
         session["user_id"] = "user-a"
         assert not jobs.schedule(["bouillon cubes"], matrix.rules, context="peruvian", analyze=True)
-        assert not knowledge.snapshot()["pairs"]
+        valid = {"duplicate": 1, "missing": 2}.get(fault, 0)
+        assert len(knowledge.snapshot()["pairs"]) == valid
     assert attempts == [1]
     monkeypatch.setattr(jobs, "throttled_chat_completion", original)
     run(matrix, names=["Bouillon cubes"])
+    assert len(matrix.calls[-1]["rules"]) == 3 - valid
     assert preview(matrix)["assessment"]["matrix"]["counts"] == {"assessed": 3, "missing": 6}
+
+
+def test_preview_pair_selection_only_narrows_admitted_work(matrix):
+    enable(matrix, custom=True)
+    report = preview(matrix)["assessment"]
+    selection = report["matrix"]["plan"]
+    assert "potatoes" not in selection
+    assert "bouillon cubes" in selection
+    one = {"bouillon cubes": selection["bouillon cubes"][:1]}
+    params = dict(names=list(one), context=report["context"], scope_token=report["scope_token"], selection=one)
+    estimate = post(matrix, "preflight", operation="analyze", **params)["estimate"]
+    assert estimate["queued_pairs"] == estimate["eligible_pairs"] == 1 and not matrix.calls
+    post(matrix, "analyze", confirm_usage=True, **params)
+    assert len(matrix.calls) == 1 and len(matrix.calls[0]["rules"]) == 1
+    assert not post(matrix, "analyze", confirm_usage=True, **params)["jobs"]
+    assert matrix.client.post(API, json=dict(params, action="analyze", confirm_usage=True,
+                              selection={"bouillon cubes":["unknown"]})).status_code == 400
+
+
+def test_workspace_retry_browser(matrix, monkeypatch):
+    """One bad cell, a fresh projection, then an explicitly confirmed single-cell retry."""
+    enable(matrix, custom=True)
+    original = jobs.throttled_chat_completion
+
+    def invalid_sibling(*args, **kwargs):
+        response = original(*args, **kwargs)
+        if len(matrix.calls) > 1:
+            return response
+        message = response.choices[0].message
+        body = json.loads(message.content)
+        body["checks"][0].update(finding="potential_conflict", reason="invalid/text", verify="Check ingredient.")
+        message.content = json.dumps(body)
+        return response
+
+    monkeypatch.setattr(jobs, "throttled_chat_completion", invalid_sibling)
+    cookie = matrix.client.get_cookie(matrix.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).with_name("browser") / "food_rule_workspace.cjs"
+    result = run_browser(matrix.app, f"require({json.dumps(str(script.resolve()))})",
+                         {"name": cookie.key, "value": cookie.value, "retry": True})
+    assert result == {"errors": [], "confirmed": 1}
+    assert len(matrix.calls) == 2
+    assert len(matrix.calls[-1]["ingredients"]) == len(matrix.calls[-1]["rules"]) == 1
+    assert matrix.calls[0]["culinary_context"] == matrix.calls[1]["culinary_context"]
 
 
 def test_no_full_history_scans_between_batches(matrix, monkeypatch):

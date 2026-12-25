@@ -108,7 +108,7 @@ def decision_scope(item):
     from . import food_answers, ingredient_relationships
     if not isinstance(item, dict):
         return ""
-    if (product_fields(item) or item.get("brand")
+    if (product_fields(item) or item.get("brand") or any(k in item for k in ingredient_relationships.DECLARATIONS)
             or any(item.get(k) for k in ingredient_relationships.CHILD_FIELDS)):
         return food_answers.fingerprint([food_answers.identity(item), normalize(str(item.get("brand") or ""))])
     return ""
