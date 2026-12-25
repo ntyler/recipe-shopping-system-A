@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const base = process.argv[2];
-const {cookie,files} = JSON.parse(fs.readFileSync(0,'utf8'));
+const {cookie,files,large} = JSON.parse(fs.readFileSync(0,'utf8'));
 (async()=>{
     const browser=await chromium.launch({channel:'chrome'});
     const page=await browser.newPage({viewport:{width:1366,height:768},reducedMotion:'reduce'});
@@ -41,6 +41,85 @@ const {cookie,files} = JSON.parse(fs.readFileSync(0,'utf8'));
     try {
         await page.goto(base+'/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview');
         await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
+        const preview=page.locator('#recipePreviewPage');
+        await btn(preview,'Bulk scan').waitFor();
+        if (large) {
+            await btn(preview,'Bulk scan').click();
+            await ready();
+            const chooser=page.waitForEvent('filechooser');
+            await btn(scan,'Upload photos').click();
+            await (await chooser).setFiles(files.map((file,i)=>({name:'panel'+i+'.png',mimeType:'image/png',buffer:Buffer.from(file,'base64')})));
+            await scan.locator('.pkg-tile').nth(22).waitFor();
+            await shot('bulk-23');
+            assert.match(await scan.innerText(),/23 photos/);
+            assert.match(await scan.innerText(),/3 requests/);
+            const read=async()=>{
+                await scan.getByLabel(/Send these/).check();
+                await btn(scan,'Read with AI').click();
+                await page.locator('.pkg-dialog[aria-busy=false]').waitFor({timeout:60000});
+            };
+            await read();
+            assert.match(await scan.locator('.pkg-message').innerText(),/Completed readings are kept/);
+            await read();
+            assert.equal(await scan.locator('.pkg-product').count(),1,await scan.locator('.pkg-message').innerText());
+            assert.equal(await scan.locator('.pkg-panels img').count(),23);
+            await btn(scan,'Check against rules').click();
+            await ready();
+            assert.equal(await scan.locator('.pkg-result a').count(),23,await scan.locator('.pkg-message').innerText());
+            await scan.getByLabel(/I checked/).check();
+            await btn(scan,'Apply & recheck').click();
+            await assessment.locator('.pkg-count').first().waitFor();
+            assert.equal(await assessment.locator('.pkg-count').count(),1);
+            assert.deepEqual(errors,[]);
+            console.log(JSON.stringify({errors}));
+            return;
+        }
+        const scale=preview.locator('[data-preview-scale="2"]');
+        await scale.click();
+        await preview.locator('[data-preview-scale="2"][aria-pressed=true]').waitFor();
+        await page.waitForFunction(()=>document.querySelector('#recipePreviewPage .recipe-preview-card')?.getAttribute('aria-busy')!=='true');
+        const positions={};
+        async function measure(mode) {
+            for(const [width,height] of [[1920,1080],[1366,768],[768,1024],[390,844],[320,568]]) {
+                await page.setViewportSize({width,height});
+                await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+                await shot('toolbar-'+mode+'-'+width);
+                positions[width] ||= {};
+                positions[width][mode]=await page.evaluate(()=>{
+                    const res={};
+                    for(const selector of ['.recipe-preview-actions','[data-preview-action=back]','.reading-edit-slot',
+                        '[data-recipe-history]','#recipeEditAiToolsButton','[data-preview-action=options]',
+                        '.recipe-pdf-control','[data-preview-action=print]','.recipe-preview-card']) {
+                        const n=document.querySelector('#recipePreviewPage '+selector);
+                        if (!n?.getClientRects().length) continue;
+                        const {x,y,width}=n.getBoundingClientRect();
+                        res[selector]=[x,y,width].map(Math.round);
+                    }
+                    return res;
+                });
+            }
+            await page.setViewportSize({width:1366,height:768});
+        }
+        await measure('initial');
+        await btn(preview,'Quick Edit').click();
+        await preview.locator('.quick-banner').waitFor();
+        assert.match(await preview.locator('.quick-banner').innerText(), /PDF at 2×/);
+        await measure('editing');
+        await btn(preview.locator('.recipe-preview-actions'),'Cancel').click();
+        await preview.locator('.quick-banner').waitFor({state:'detached'});
+        await measure('cancel');
+        assert.equal(await scale.getAttribute('aria-pressed'),'true');
+        if (output) fs.writeFileSync(path.join(output,'positions.json'),JSON.stringify(positions,null,2));
+        for(const [width,states] of Object.entries(positions)) {
+            assert.deepEqual(states.editing,states.initial,'Edit at '+width);
+            assert.deepEqual(states.cancel,states.initial,'Cancel at '+width);
+        }
+        await btn(preview,'Bulk scan').click();
+        await ready();
+        await page.keyboard.press('Escape');
+        await scan.waitFor({state:'hidden'});
+        await page.keyboard.press('Escape');
+        await assessment.waitFor({state:'hidden'});
         await page.locator('.food-review-toggle').first().click();
         await btn(assessment,'Scan products').waitFor();
         await verify('assessment');

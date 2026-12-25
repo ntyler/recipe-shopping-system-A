@@ -922,7 +922,7 @@ export async function startQuickEdit(state, initialChange = null, historyLabel) 
     function decorate() {
         const card = page.querySelector('.recipe-preview-card');
         const one = selector => card.querySelector(selector);
-        banner.textContent = 'Quick Edit · Original quantities (1×)'
+        banner.textContent = 'Original quantities (1×)'
             + (previousScale === 1 ? '' : ' · PDF at ' + Number(previousScale.toPrecision(5)) + '×')
             + (earlierEdits ? ' · Save Changes includes your earlier editor draft.' : '')
             + (images.size ? ` · ${images.size} pending image change${images.size > 1 ? 's' : ''}` : '');

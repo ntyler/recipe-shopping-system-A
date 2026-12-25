@@ -163,7 +163,7 @@ def _catalog(session, targets, context):
             continue
         result.append(dict(doc, id=uid, title=title(doc), applied=uses[uid], expired=answers.expired(doc),
                            findings=evidence.checks(doc, context), revision=fingerprint(doc)))
-    return dict(records=result)
+    return dict(records=result, vision_chunk_size=photos.VISION_CHUNK_SIZE)
 
 
 def _existing(action, body, session, targets, context):
@@ -201,18 +201,18 @@ def _existing(action, body, session, targets, context):
 def _batch(body, session, targets, context, version, save):
     scope = photos.binding(session, body)
     drafts = body.get("products")
-    if not isinstance(drafts, list) or not 1 <= len(drafts) <= photos.MAX_PHOTOS:
+    if not isinstance(drafts, list) or not drafts:
         raise ValueError("Choose at least one matched product.")
     keys = [page["id"] for p in drafts for page in p["pages"]]
     with knowledge.write() as db:
         photos.verify(db, scope, keys)
-    result, staged = [], []
+    result, staged, readings = [], [], {}
     for draft in drafts:
         target = draft["target"]
         if target not in targets or not draft["pages"]:
             raise ValueError("Select an ingredient for each included package.")
         key, item, row = targets[target]
-        doc = evidence.assemble(draft, scope)
+        doc = evidence.assemble(draft, scope, readings)
         label = doc["label"]
         mode = draft.get("mode")
         if mode not in ("once", "remember", "preferred"):
@@ -267,6 +267,8 @@ def _batch(body, session, targets, context, version, save):
         photos.verify(db, scope, keys)
         purge(db)
         docs = _stored(db)
+        assigned = {photo for prior in docs.values() for photo in prior["photos"]}
+        saved_codes = {evidence.barcode(d["label"]) for d in docs.values() if d["mode"] != "once"}
         for key, uid, doc, replace in staged:
             if uid in docs:
                 if docs[uid] != doc:
@@ -279,12 +281,16 @@ def _batch(body, session, targets, context, version, save):
                     raise ValueError("The original scan changed. Review it again.")
                 _delete(db, replace["id"])
                 del docs[replace["id"]]
-            if any(set(doc["photos"]).intersection(d["photos"]) for d in docs.values()):
+                if prior["mode"] != "once":
+                    saved_codes.discard(evidence.barcode(prior["label"]))
+            if assigned.intersection(doc["photos"]):
                 raise ValueError("A photo is already attached. Review the existing scan.")
-            if doc["mode"] != "once" and any(
-                    d["mode"] != "once" and evidence.barcode(d["label"]) == evidence.barcode(doc["label"])
-                    for d in docs.values()):
-                raise ValueError("Barcode already saved. Use Rescan & replace on the saved product.")
+            assigned.update(doc["photos"])
+            if doc["mode"] != "once":
+                code = evidence.barcode(doc["label"])
+                if code in saved_codes:
+                    raise ValueError("Barcode already saved. Use Rescan & replace on the saved product.")
+                saved_codes.add(code)
             _save(db, session, key, uid, doc)
             docs[uid] = doc
     return dict(saved=True)
@@ -316,7 +322,7 @@ def handle(action, body, uploads):
             return _catalog(session, targets, context)
         if action == "package_match":
             rows = [row for _, _, row in targets.values() if not row["alternative"]]
-            return dict(matches=[photos.suggest(label, rows) for label in body["labels"][:10]])
+            return dict(matches=[photos.suggest(label, rows) for label in body["labels"]])
         if action in ("package_review", "package_apply"):
             return _batch(body, session, targets, context, version, action == "package_apply")
         return _existing(action, body, session, targets, context)

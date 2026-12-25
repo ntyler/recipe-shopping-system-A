@@ -247,6 +247,8 @@ function assessmentTooltips(box) {
     };
 }
 
+export const packageCameraIcon = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12H2V7Z"/><circle cx="12" cy="12" r="4"/></svg>';
+
 export function openAssessment({actions, title, focus, recheck, origin, question, edit, reminders, productScan}) {
     const {report,message} = actions;
     const {matrix,enabled,eligible,ingredients} = report;
@@ -291,11 +293,12 @@ export function openAssessment({actions, title, focus, recheck, origin, question
                 message.textContent = 'Product scanner unavailable. Refresh and try again.';
             }
         }, 'pkg-launch');
-        button.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12H2V7Z"/><circle cx="12" cy="12" r="4"/></svg>');
+        button.insertAdjacentHTML('afterbegin',packageCameraIcon);
         if (row) button.setAttribute('aria-label','Check product for '+name(row));
         return button;
     }
-    if (scan) controls.append(scanner(null));
+    const bulkScan = scan && scanner(null);
+    if (bulkScan) controls.append(bulkScan);
     const canAnalyze = enabled && eligible && ingredients.length;
     if (canAnalyze) controls.append(withHelp(btn('Analyze with AI',()=>actions.analyze(),'fra-analyze'),'analyze'));
     const more = el('details','fra-more-actions');
@@ -619,7 +622,8 @@ export function openAssessment({actions, title, focus, recheck, origin, question
     document.body.append(box);
     nav.firstChild.click();
     box.showModal();
-    if (focus) showDetail(focus);
+    if (bulkScan && productScan.scanNow) bulkScan.click();
+    else if (focus) showDetail(focus);
     else nav.firstChild.focus({preventScroll:true});
     return box;
 }

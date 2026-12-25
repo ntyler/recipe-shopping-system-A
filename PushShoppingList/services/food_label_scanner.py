@@ -11,6 +11,7 @@ from . import ingredient_relationships, nutrition_photo_service as media, produc
 from .ingredient_assessment_jobs import _object
 
 MAX_PHOTOS = 6
+FINDINGS_LIMIT = 160
 MAX_BYTES = 10 * 1024 * 1024
 PRODUCT_FIELDS = ("brand", "name", "variant", "manufacturer", "size", "barcode", "language")
 KINDS = ("ingredient", "subingredient", "additive", "contains", "may_contain", "equipment",
@@ -43,7 +44,7 @@ panel is legible with no missing or ambiguous text. Otherwise use partial or unr
 describe any glare, blur, missing panels or needed retakes in guidance, no links or advice."""
 
 
-def validate(label, count, *, reviewed=False):
+def validate(label, count, *, reviewed=False, per_panel=False):
     if not isinstance(label, dict) or set(label) != set(SCHEMA["required"]) or label["quality"] not in QUALITY:
         raise ValueError("Check the label details.")
     for name in PRODUCT_FIELDS:
@@ -58,7 +59,7 @@ def validate(label, count, *, reviewed=False):
         for field in panel:
             panel[field] = answers.text(panel[field], 10000)
     rows = label["findings"]
-    if not isinstance(rows, list) or len(rows) > 160:
+    if not isinstance(rows, list) or len(rows) > FINDINGS_LIMIT * (count if per_panel else 1):
         raise ValueError("Check the number of ingredients.")
     for row in rows:
         expected = {"kind", "parent", "value", "quote", "photo"}

@@ -36,7 +36,7 @@ def exact(label, item):
                     for prefix in ("", brand) for suffix in ("", label["variant"])}
 
 
-def assemble(draft, scope):
+def assemble(draft, scope, readings):
     """Reconstruct photo references on the server. Only the original reading can certify coverage."""
     label = {key: text(draft.get(key, ""), 180) for key in scanner.PRODUCT_FIELDS}
     if not label["name"]:
@@ -47,8 +47,14 @@ def assemble(draft, scope):
     for number, page in enumerate(draft["pages"], 1):
         key = page["id"]
         photos.append(key)
-        source = original(page.get("job"), scope, key)
+        source = original(page.get("job"), scope, key, readings)
         originals.append(source)
+        # The client need not resend unedited OCR or duplicate the full text on confirmation.
+        if page.get("unchanged") is True:
+            if not source:
+                raise ValueError("Review this label again before applying it.")
+            page = dict(text=source["panels"][0]["text"],
+                        findings=[dict(f, accepted=True) for f in source["findings"]])
         panel = text(page["text"], 10000)
         panels.append(dict(text=panel, english=source["panels"][0]["english"] if source else ""))
         if source:
@@ -65,7 +71,7 @@ def assemble(draft, scope):
                 uncertain = True
         else:
             uncertain = True
-        if not isinstance(page["findings"], list):
+        if not isinstance(page["findings"], list) or len(page["findings"]) > scanner.FINDINGS_LIMIT:
             raise ValueError("Check the findings for each panel.")
         included = set()
         for finding in page["findings"]:
@@ -88,7 +94,7 @@ def assemble(draft, scope):
         raise ValueError("Enter readable package text or retake the photo.")
     label.update(panels=panels, findings=findings, quality="complete" if complete and not uncertain else "partial",
                  guidance="" if complete and not uncertain else "Check the full ingredient and allergen panels.")
-    scanner.validate(label, len(photos), reviewed=True)
+    scanner.validate(label, len(photos), reviewed=True, per_panel=True)
     return dict(label=label, photos=photos, originals=originals)
 
 

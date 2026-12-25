@@ -105,7 +105,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
     for (const r of rows) choices[r.id] = (r.alternative ? 'Alternative · ' : '')+
         r.ingredient + (r.path ? ' · '+r.path : '')+' · row '+((r.position || r.parent_position)[0]+1)+'.'+((r.position || r.parent_position)[2]+1);
     const pages = [], groups = [];
-    let busy=false, stage=0, records=[], serial=0, replacing, response, proposals;
+    let chunkSize, busy=false, stage=0, records=[], serial=0, replacing, response, proposals;
     const setMessage = (text,error=false)=>{
         notice.textContent = text;
         notice.classList.toggle('is-error',error);
@@ -215,7 +215,6 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
         input.onchange=()=>run(async()=>{
             const selected = Array.from(input.files);
             if (!selected.length) return;
-            if (pages.length+selected.length-(replace?1:0)>10) throw Error('Choose up to ten photos. Your current photos are unchanged.');
             if (replace) await remove(replace);
             for (const file of selected) pages.push({file,src:URL.createObjectURL(file),rotation:0});
             draw();
@@ -238,6 +237,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
     function thumbnail(p,i,editable) {
         const tile = el('article','','pkg-tile');
         const image = el('img');
+        image.loading='lazy';
         image.src = p.src;
         image.alt = 'Package photo '+(i+1);
         image.style.transform='rotate('+p.rotation+'deg)';
@@ -263,6 +263,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
                 const old=p.group;
                 p.group=v==='new'?newGroup():groups.find(g=>String(g.number)===v);
                 for (const g of [p.group,old].filter(Boolean)) {
+                    g.edited=true;
                     g.warn=true;
                     g.reason='Photos changed. Check the package identity and ingredient again.';
                     if (!g.name && p.source) for (const key in identity) g[key]=p.source[key];
@@ -295,41 +296,87 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
             throw Error('Some photos need attention. Retake or remove them, or retry. Valid photos are kept.');
         }
     }
-    async function organize(ai) {
-        await stagePhotos();
-        const fresh = pages.filter(p=>!p.duplicate && !p.job);
-        if (ai && fresh.length) {
-            setMessage('Reading '+fresh.length+' photos and matching packages…');
-            let task = await request('extract',{photos:fresh.map(p=>p.id), consent:true});
-            const job=task.job;
-            for (let i=0;task.status!=='completed';i++) {
-                if (i>180 || !['pending','queued','running','started','processing'].includes(task.status))
-                    throw Error(task.error || 'Reading unavailable. Retry or review manually.');
-                await new Promise(resolve=>setTimeout(resolve,1000));
-                task=await request('progress',{job});
-            }
-            const byGroup = new Map();
-            for (const reading of task.result.pages) {
-                const p = fresh.find(f=>f.id===reading.id);
-                if (!reading.label) { p.error=reading.error; continue; }
-                p.job=job;
-                p.source=reading.label;
-                p.text=p.source.panels[0].text;
-                p.findings=p.source.findings.map(f=>({...f,accepted:true}));
-                delete p.error;
-                if (!reading.group || ['mixed','conflicting'].includes(p.source.quality)) continue;
-                if (!byGroup.has(reading.group)) byGroup.set(reading.group,newGroup());
-                p.group=byGroup.get(reading.group);
-                for (const key in identity) p.group[key] ||= p.source[key];
-            }
-            const candidates = [...byGroup.values()];
-            const report=await request('match',{labels:candidates});
-            candidates.forEach((g,i)=>{
+    // Model group numbers are local to a request. Only reconcile distinct reads
+    // when the package identity agrees and the complete panels do not disagree.
+    function samePackage(a,b) {
+        const normal = v=>(v || '').trim().toLowerCase().replace(/\s+/g,' ');
+        const code = v=>(v || '').replace(/[\s-]/g,'');
+        if (a.barcode && b.barcode && code(a.barcode)!==code(b.barcode)) return false;
+        for (const k of ['name','brand','size','variant'])
+            if (a[k] && b[k] && normal(a[k])!==normal(b[k])) return false;
+        const identified = (code(a.barcode) && code(a.barcode)===code(b.barcode)) ||
+            (a.brand && a.name && b.brand && b.name && normal(a.variant)===normal(b.variant) &&
+             normal(a.size)===normal(b.size) && (a.variant || a.size));
+        if (!identified) return false;
+        const lists = new Set(pages.filter(p=>(p.group===a || p.group===b) && p.source?.quality==='complete')
+            .map(p=>p.source.findings.filter(f=>['ingredient','subingredient','additive'].includes(f.kind))
+                .map(f=>normal(f.value)).join('|')).filter(Boolean));
+        return lists.size<=1;
+    }
+    async function readPart(part, previous) {
+        let task=await request('extract',{photos:part.map(p=>p.id),consent:true});
+        const job=task.job;
+        for (let i=0;task.status!=='completed';i++) {
+            if (i>180 || !['pending','queued','running','started','processing'].includes(task.status))
+                throw Error(task.error || 'Reading unavailable. Retry or review manually.');
+            await new Promise(resolve=>setTimeout(resolve,1000));
+            task=await request('progress',{job});
+        }
+        const local = new Map();
+        for (const reading of task.result.pages) {
+            const p = part.find(f=>f.id===reading.id);
+            if (!reading.label) { p.error=reading.error; continue; }
+            p.job=job;
+            p.source=reading.label;
+            p.text=p.source.panels[0].text;
+            p.findings=p.source.findings.map(f=>({...f,accepted:true}));
+            delete p.error;
+            delete p.group;
+            if (!reading.group || ['mixed','conflicting'].includes(p.source.quality)) continue;
+            if (!local.has(reading.group)) local.set(reading.group,newGroup());
+            p.group=local.get(reading.group);
+            for (const key in identity) p.group[key] ||= p.source[key];
+        }
+        const candidates=[...local.values()];
+        const added=[];
+        for (const g of candidates) {
+            const matches=previous.filter(other=>samePackage(g,other));
+            const match=matches.length===1 && matches[0];
+            if (match && candidates.filter(other=>samePackage(other,match)).length===1) {
+                for (const p of members(g)) p.group=match;
+                for (const key in identity) match[key] ||= g[key];
+                groups.splice(groups.indexOf(g),1);
+            } else added.push(g);
+        }
+        previous.push(...added);
+        if (added.length) {
+            const report=await request('match',{labels:added.map(({name,variant})=>({name,variant}))});
+            added.forEach((g,i)=>{
                 const match=report.matches[i];
                 g.target=row?.id || match.row;
                 g.warn=!match.row || (row && row.id!==match.row);
                 g.reason=g.warn?'Check this match. '+(match.row?'Suggested '+choices[match.row]+'. ':'')+match.reason:match.reason;
             });
+        }
+    }
+    async function organize(ai) {
+        await stagePhotos();
+        const fresh = pages.filter(p=>!p.duplicate && !p.job);
+        if (ai && fresh.length) {
+            if (!Number.isInteger(chunkSize) || chunkSize<1) throw Error('Reopen the scanner or review manually.');
+            const previous=groups.filter(g=>!g.manual && !g.edited && !g.skip && members(g).length);
+            for (let i=0;i<fresh.length;i+=chunkSize) {
+                const part=fresh.slice(i,i+chunkSize);
+                setMessage('Reading photos '+(i+1)+'–'+(i+part.length)+' of '+fresh.length+'…');
+                try {
+                    await readPart(part,previous);
+                } catch(error) {
+                    if (signal.aborted) return;
+                    for (const p of part) if (!p.job) p.error='Reading incomplete';
+                    draw();
+                    throw Error(error.message+' Completed readings are kept. Retry unread photos or review manually.');
+                }
+            }
         }
         for (const p of pages) {
             if (p.duplicate || p.job) continue;
@@ -387,6 +434,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
         for (const p of photos) {
             const panel = link(p.id,'');
             const img=el('img');
+            img.loading='lazy';
             img.src=photoURL(p.id);
             img.alt='View photo '+(pages.indexOf(p)+1);
             panel.append(img);
@@ -396,6 +444,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
         const grid = el('div','','pkg-fields');
         const reason = el('p',g.reason,g.warn?'pkg-flag':'pkg-hint');
         const target = field('Recipe ingredient',g.target,v=>{
+            g.edited=true;
             g.target=v;
             g.reason='Manual match. Verify this package belongs to the selected ingredient.';
             reason.textContent=g.reason;
@@ -405,12 +454,19 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
         card.append(grid,reason);
         const identityFields = el('div','','pkg-identity');
         for (const [key,label] of Object.entries(identity))
-            identityFields.append(field(label,g[key],v=>{g[key]=v;head.firstChild.textContent=groupName(g);}));
+            identityFields.append(field(label,g[key],v=>{g.edited=true;g[key]=v;head.firstChild.textContent=groupName(g);}));
         card.append(identityFields);
         card.append(el('small','Only remember an exact product with a confirmed barcode and brand. Check the variant and package size.'));
         for (const p of photos) card.append(editor(p));
         card.append(tick('Skip this product',g.skip,v=>g.skip=v));
         return card;
+    }
+    function reviewPage(p) {
+        const ref={id:p.id,job:p.job};
+        if (p.source && p.text===p.source.panels[0].text &&
+            JSON.stringify(p.findings)===JSON.stringify(p.source.findings.map(f=>({...f,accepted:true}))))
+            return {...ref,unchanged:true};
+        return {...ref,text:p.text,findings:p.findings};
     }
     async function compare() {
         const included = groups.filter(g=>members(g).length && !g.skip);
@@ -419,7 +475,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
         if (replacing && included.length!==1) throw Error('Include only one replacement product.');
         proposals=included.map(g=>({
             ...Object.fromEntries(Object.keys(identity).map(k=>[k,g[k] || ''])),
-            mode:g.mode, target:g.target, pages:members(g).map(p=>({id:p.id,job:p.job,text:p.text,findings:p.findings})),
+            mode:g.mode, target:g.target, pages:members(g).map(reviewPage),
             replace:replacing && {id:replacing.id,revision:replacing.revision}
         }));
         response=await request('review',{products:proposals});
@@ -441,7 +497,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
         if (stage===0) {
             if (replacing) body.append(el('p','Replacing '+replacing.title+' after confirmation.'),button('Cancel replacement',()=>{replacing=null;draw();}));
             const hero = el('section','','pkg-intake');
-            hero.append(el('h3',pages.length+' / 10 photos'),el('p',
+            hero.append(el('h3',pages.length+(pages.length===1?' photo':' photos')),el('p',
                 'Photograph the front, ingredients and allergen warnings. Different packages can be in any order.'));
             const actions = el('div','','pkg-actions');
             actions.append(button('Take photo',()=>picker(true),'pkg-primary'),button('Upload photos',()=>picker()));
@@ -449,7 +505,11 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
             body.append(hero,gallery(true));
             const analyze = button('Read with AI',()=>run(()=>organize(true)),'pkg-primary');
             analyze.disabled=true;
-            body.append(tick('Send these package photos for AI reading. Uses my AI allowance.',false,v=>analyze.disabled=!v));
+            const unread=pages.filter(p=>!p.job && !p.duplicate).length;
+            const requests=chunkSize ? Math.ceil(unread/chunkSize) : 0;
+            const estimate=requests>1?' Up to '+requests+' requests for this scan.':'';
+            body.append(tick('Send these package photos for AI reading. Uses my AI allowance.'+estimate,
+                false,v=>analyze.disabled=!v));
             if (pages.some(p=>p.error))
                 body.append(el('p','Retry reads only failed or new photos. Existing readings stay in this batch.','pkg-flag'));
             if (records.length) body.append(history());
@@ -502,6 +562,7 @@ export function openScanner({box, matrix, row, button:origin, session, preview, 
     run(async()=>{
         const data=await request('list');
         records=data.records;
-        if (records.length) draw();
+        chunkSize=data.vision_chunk_size;
+        draw();
     },'Loading private checks…');
 }

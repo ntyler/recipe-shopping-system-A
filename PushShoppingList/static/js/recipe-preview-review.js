@@ -1,4 +1,4 @@
-import {attention, assessShield, openAssessment, rowAction} from './food-rule-workspace.js';
+import {attention, assessShield, openAssessment, packageCameraIcon, rowAction} from './food-rule-workspace.js';
 
 // Food review belongs to a projection, never to a saved recipe or PDF.
 function node(tag, text, className) {
@@ -89,7 +89,7 @@ export function createFoodReview(state, signal) {
         entry.context.focus = false;
     }
 
-    function show(focus, origin=shield) {
+    function show(focus, origin=shield, scanNow=false) {
         if (signal.aborted) return;
         if (dirty || pending || projecting) {
             // A shield click during a refresh should open the new projection.
@@ -118,7 +118,7 @@ export function createFoodReview(state, signal) {
         }
         workspace = openAssessment({
             actions, title:state.model.title, focus, origin, edit,
-            productScan:{session:productSession, preview:()=>recipePreviewRequest(state)},
+            productScan:{session:productSession, preview:()=>recipePreviewRequest(state), scanNow},
             reminders:row=>entries.find(e=>e.assessed===row)?.row.checks.filter(c=>c.shopping) || [],
             question:row=>ask(row && entries.find(e=>e.assessed===row),
                 row ? 'Ask about this ingredient' : 'Generate questions for this recipe'),
@@ -150,7 +150,12 @@ export function createFoodReview(state, signal) {
     const groups = node('div');
     const details = button('View details', () => show(null,details));
     details.setAttribute('aria-haspopup','dialog');
-    summary.append(caption,groups,details);
+    const bulk = button('Bulk scan', () => show(null,bulk,true));
+    bulk.className = 'reading-quick reading-bulk';
+    bulk.insertAdjacentHTML('afterbegin',packageCameraIcon);
+    bulk.setAttribute('aria-haspopup','dialog');
+    bulk.hidden = true;
+    summary.append(caption,groups,bulk,details);
 
     function summarize(matrix) {
         // A refresh can take several frames. Reserve the previous summary's
@@ -160,6 +165,8 @@ export function createFoodReview(state, signal) {
         } else summary.style.removeProperty('min-height');
         groups.replaceChildren();
         summary.dataset.status = shield.dataset.status;
+        bulk.disabled = !matrix;
+        if (matrix) bulk.hidden = !matrix.product_version || !matrix.rows.some(r=>r.position);
         if (!matrix) {
             caption.textContent = hint.textContent;
             details.disabled = !!(projecting || pending || dirty);

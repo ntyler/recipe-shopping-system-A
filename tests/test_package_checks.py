@@ -52,6 +52,8 @@ def packages(kitchen, monkeypatch, tmp_path):
         assert not request.get("store") and "Avoid wheat" not in str(content)
         n = len(content)//2
         k.events.append(n)
+        if getattr(k, "fail_request", 0) == len(k.events):
+            raise TimeoutError()
         pages = [dict(number=i+1, group=g, label=k.make(g)) for i, g in enumerate(k.groups[:n])]
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(dict(photos=pages))))])
     monkeypatch.setattr(jobs, "throttled_chat_completion", respond)
@@ -115,8 +117,8 @@ def test_package_session(packages):
     assert k.events == [1]
 
 
-def panel_fixture(index):
-    group = GROUPS[index]
+def panel_fixture(index, group=None):
+    group = GROUPS[index] if group is None else group
     product = label(group)
     paper = ["#dce1e7", "#fff3cf", "#d3eee3", "#f7dfce"][group]
     ink = ["#455260", "#734300", "#174a40", "#783613"][group]
@@ -171,7 +173,7 @@ def test_batch_sizes(packages, groups):
     keys = [stage(k,i)["id"] for i in range(len(groups))]
     assert stage(k)["duplicate"]
     if len(groups)==10:
-        stage(k, 11, 400)
+        assert stage(k, 11)["id"] not in keys
     call(k, "package_extract", status=400, **ctx, photos=keys, consent=False)
     call(k, "package_extract", status=400, **ctx, photos=keys+keys[:1], consent=True)
     job, pages = read_batch(k, ctx, keys)
@@ -432,3 +434,39 @@ def test_replace_evidence_and_check_identity(packages):
     assert latest["id"]!=record["id"]
     assert matrix(k)["rows"][0]["checks"][0]["status"]=="possible_conflict"
     assert k.client.get("/api/food_rules/labels/"+record["photos"][0]).status_code==404
+
+
+def test_large_scan_browser(packages):
+    k = packages
+    k.groups = [1]*10
+    k.fail_request = 2
+    cookie = k.client.get_cookie(k.app.config["SESSION_COOKIE_NAME"])
+    script = Path(__file__).parent / "browser" / "package_checks.cjs"
+    response = run_browser(k.app, f"require({json.dumps(str(script.resolve()))})", dict(
+        cookie=dict(name=cookie.key, value=cookie.value), large=True,
+        files=[panel_fixture(i, 1) for i in range(23)]))
+    assert response == {"errors":[]}
+    assert k.events == [10, 10, 10, 3]
+
+
+def test_bulk_more_than_hundred_panels_and_ten_products(packages):
+    k = packages
+    ctx = args(k)
+    def manual(i):
+        photo = picture((i*2, 90, 210))
+        upload = k.client.post(API, data={"payload":json.dumps(dict(ctx, action="package_stage")),
+                                         "photos":(io.BytesIO(photo),"p.png")})
+        assert upload.status_code == 200, upload.json
+        return dict(id=upload.json["id"],text="Ingredients: salt, wheat",
+                    findings=[dict(value=t,kind="ingredient",quote=t,accepted=True) for t in ("salt","wheat")])
+    pages=[manual(i) for i in range(105)]
+    assert len({p["id"] for p in pages}) == len(pages)
+    target = matrix(k)["rows"][0]["id"]
+    products=[dict(name="Chicken broth",mode="once",target=target,pages=pages[:90])]
+    products.extend(dict(name="Chicken broth",mode="once",target=target,pages=[page]) for page in pages[90:])
+    matches=call(k,"package_match",**ctx,labels=[dict(name=p["name"],variant="") for p in products])["matches"]
+    assert [m["row"] for m in matches] == [target]*16
+    request=dict(ctx,products=products)
+    assert len(save(k,request)["findings"][0]["citations"]) == 90
+    assert len(matrix(k)["rows"][0]["products"])==16
+    assert not k.events

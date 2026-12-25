@@ -143,7 +143,10 @@ function createRecipeReading(state, content) {
             action.onclick = () => { shortcuts.open = false; };
             shortcuts.querySelector('div').append(action);
         }
-        edit.after(shortcuts);
+        // Both modes share one flex item, so switching controls cannot reflow the toolbar.
+        const editSlot = make('div','reading-edit-slot');
+        edit.before(editSlot);
+        editSlot.append(edit,shortcuts);
     }
     function quickButton(label,selector) {
         const button = make('button','reading-quick');
