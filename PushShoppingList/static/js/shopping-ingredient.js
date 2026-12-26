@@ -111,6 +111,10 @@ export async function openCorrection({data,source,problem,target,latest,send,dra
         }
         if (draft && draft.revision!==data.revision) error('The recipe changed since this draft. Check these values before saving.');
         box.oninput=()=>{
+            if (save.dataset.state==='failed') {
+                delete save.dataset.state;
+                save.textContent='Save ingredient';
+            }
             drafts[key]={fields:values(),revision:data.revision};
             get('[role=alert]').hidden=true;
             persist();
@@ -131,12 +135,17 @@ export async function openCorrection({data,source,problem,target,latest,send,dra
             busy(true);
             save.disabled=true;
             page.inert=true;
+            save.dataset.state='saving';
+            save.setAttribute('aria-busy','true');
             save.textContent='Saving…';
             let result;
             try {
                 result=await send('correct',{revision:data.revision,ref:item.ref,fields:values()});
                 delete drafts[key];
                 persist();
+                save.dataset.state='saved';
+                save.removeAttribute('aria-busy');
+                save.textContent='✓ Saved';
                 invalidateRecipeEditorCache(target.url);
                 const recipe=await fetchRecipeEditorData(target.url,{useCache:false});
                 if (integratedRecipePreview!==state) return;
@@ -156,7 +165,9 @@ export async function openCorrection({data,source,problem,target,latest,send,dra
                 busy(false);
                 page.inert=false;
                 save.disabled=!!result;
-                save.textContent=result?'Saved':'Save ingredient';
+                save.removeAttribute('aria-busy');
+                save.dataset.state=result?'saved':'failed';
+                save.textContent=result?'✓ Saved':'Retry save';
                 if (result) await saved(result);
             }
         };

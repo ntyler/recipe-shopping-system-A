@@ -58,6 +58,9 @@ def test_recipe_source_reasons_preserve_requirements_and_valid_counts():
 
 
 def test_known_mixed_units_and_forms_do_not_mark_recipes_missing():
+    counts = summary("Tortilla", "2 each", "1 cup")
+    assert counts["combination"] == "Mixed units · each and cups"
+    assert counts["totals"] == ["2", "1 cup"]
     cilantro = summary("Cilantro", "2 sprigs", "¼ cup", "¼ cup", "¼ cup")
     assert cilantro["combination"] == "Mixed units · sprigs and cups"
     assert cilantro["totals"] == ["2 sprigs", "3/4 cup"]

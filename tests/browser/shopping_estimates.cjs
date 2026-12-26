@@ -8,6 +8,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     page.on('response',r=>{if (r.status()>=400) errors.push(r.status()+' '+r.url());});
     const drawer = '#shopCart', full='#sectionView', saved='#mealPlanShoppingListsDialog';
     const editor = page.locator('#shoppingReview[open]');
+    if (estimates==='units') return require('./shopping_units.cjs')({page,click,editor,snap});
     if (estimates==='dock') return require('./shopping_correction.cjs')({page,loc,click,snap,paint,errors,output,editor});
     const button = (root,n) => page.locator(root+' .st-estimate').filter({hasText:'('+n+')'});
     const item = (root,name) => page.locator(root+' .st-group').filter({has:page.locator('.st-toggle[aria-label^="'+name+',"]')}).first();

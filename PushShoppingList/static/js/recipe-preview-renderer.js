@@ -70,6 +70,7 @@ function recipePreviewIngredientTaskKey(url, requirementId, optionId, index) {
 function recipeChoiceAmount(item) {
     const quantity = String(item.quantity ?? '').trim();
     const unit = String(item.unit || '').trim();
+    if (/^each$/i.test(unit)) return quantity;
     if (!quantity) return unit;
     const forms = {
         cup:'cups', tablespoon:'tablespoons', teaspoon:'teaspoons', pint:'pints', quart:'quarts',
@@ -145,7 +146,7 @@ function recipePreviewMeasure(item) {
     let name = String(item.ingredient || '').trim();
     const size = String(item.size || '').trim();
     const toTaste = /^to taste$/i.test(quantity);
-    const count = /^(?:pieces?|each|count)$/i.test(item.unit || '') && size;
+    const count = /^each$/i.test(item.unit || '') || (/^(?:pieces?|count)$/i.test(item.unit || '') && size);
     let amount = count ? quantity : recipeChoiceAmount(item);
     if (toTaste) {
         amount = '';
@@ -155,11 +156,11 @@ function recipePreviewMeasure(item) {
         if (count) amount = [quantity, size].filter(Boolean).join(' ');
         else name = size + ' ' + name;
     }
-    // Inflect only explicit sized counts. Leave mass measurements, product
+    // Inflect only explicit counts. Leave mass measurements, product
     // names containing numbers, and nouns already in the plural alone.
     if (count && Number(quantity) > 1 && /^[a-z ]+$/i.test(name) && !/s$/i.test(name)) {
         if (/[^aeiou]y$/i.test(name)) name = name.slice(0,-1) + 'ies';
-        else name += /(?:x|z|ch|sh|[dt]o)$/i.test(name) ? 'es' : 's';
+        else name += /(?:x|z|ch|sh|tomato|potato)$/i.test(name) ? 'es' : 's';
     }
     const seen = new Set([quantity, name].map(text => text.toLowerCase()));
     const notes = [item.preparation, item.notes].map(v => String(v || '').trim()).filter(value => {

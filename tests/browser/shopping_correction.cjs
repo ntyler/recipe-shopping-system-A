@@ -53,9 +53,25 @@ module.exports=async({page,loc,click,snap,paint,editor})=>{
     await garlic.locator('a[data-source]').first().click();
     await page.waitForFunction(()=>document.querySelector('.st-correction [name=amount]')?.value==='1/4');
     assert.equal(await garlic.locator('input').inputValue(),'2 bulbs');
-    await page.route(endpoint,route=>route.fulfill({json:{ok:false,error:'Save interrupted'}}),{times:1});
-    await box.locator('[data-correct]').click();
+    const save=box.locator('[data-correct]');
+    const initialWidth=(await save.boundingBox()).width;
+    let release;
+    const hold=new Promise(resolve=>{release=resolve;});
+    await page.route(endpoint,async route=>{
+        await hold;
+        await route.fulfill({json:{ok:false,error:'Save interrupted'}});
+    },{times:1});
+    await save.click();
+    await box.locator('[data-state=saving]').waitFor();
+    await snap('ingredient-saving');
+    assert.deepEqual(await save.evaluate(el=>{
+        const style=getComputedStyle(el);
+        return [style.backgroundColor,style.color,style.opacity,el.getBoundingClientRect().width];
+    }),['rgb(7, 85, 62)','rgb(255, 255, 255)','1',initialWidth]);
+    release();
     await box.getByText('Save interrupted').waitFor();
+    assert.equal(await save.getAttribute('data-state'),'failed');
+    assert.equal((await save.boundingBox()).width,initialWidth);
     assert.equal(await box.locator('[name=unit]').inputValue(),'cup');
     let interrupted=false;
     await page.route(endpoint,route=>{

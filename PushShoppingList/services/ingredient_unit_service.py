@@ -221,6 +221,7 @@ CANONICAL_UNITS = (
     ("weight_gram", "gram", "weight"),
     ("weight_kilogram", "kilogram", "weight"),
     ("count_piece", "piece", "count_package"),
+    ("count_each", "each", "count_package"),
     ("count_clove", "clove", "count_package"),
     ("count_slice", "slice", "count_package"),
     ("count_link", "link", "count_package"),
@@ -273,6 +274,7 @@ _EXPLICIT_ALIASES = {
     "quart": ("qt", "quart", "quarts"),
     "gallon": ("gal", "gallon", "gallons"),
     "piece": ("pc", "pcs", "piece", "pieces"),
+    "each": ("each",),
     "package": ("pkg", "pkgs", "package", "packages"),
     "packet": ("pkt", "pkts", "packet", "packets"),
     "can": ("can", "cans"),
@@ -697,6 +699,8 @@ def normalize_recipe_unit_fields(recipe_data, *, log_unrecognized=True):
 
 def display_unit(value, quantity=None):
     """Pluralize a canonical unit for rendering without changing storage."""
+    if _unit_key(value) == "each":
+        return ""
     unit = canonical_unit(value)
     if not unit:
         return _clean_phrase(value)

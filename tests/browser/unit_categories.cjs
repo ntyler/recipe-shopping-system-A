@@ -34,7 +34,7 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
 
         await page.goto(base + '/admin/master-data/units');
         assert.equal(await page.title(), 'Units'); assert(page.url().endsWith('/admin/master-data/units'));
-        assert.equal(await page.locator('[data-unit-master-row]').count(), 35);
+        assert.equal(await page.locator('[data-unit-master-row]').count(), 36);
         await row.locator('[data-unit-row-activate="name"]').click();
         await name.fill('measuring teaspoon');
         await name.evaluate(e => { window.categoryDraftNode = e; });

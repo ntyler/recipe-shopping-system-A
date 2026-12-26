@@ -401,7 +401,52 @@
     #recipePreviewPage .st-correction input { width:100%; display:block; margin-top:4px; }
     #recipePreviewPage .st-correction :focus-visible { outline:2px solid var(--shop-accent); outline-offset:2px; }
     #recipePreviewPage .st-correction input:invalid { border-color:var(--shop-warning); }
-    #recipePreviewPage .st-correction [data-correct] { background:var(--shop-fill); color:#03231b; }
+    #recipePreviewPage .st-correction button[data-correct] {
+        display:inline-flex; justify-content:center; align-items:center; gap:7px; min-width:9.5rem;
+        border-color:transparent; background:var(--shop-fill); color:#03231b; opacity:1;
+    }
+    #recipePreviewPage .st-correction button[data-correct]:enabled:hover { background:#39f7b5; color:#031f17; }
+    #recipePreviewPage .st-correction button[data-state="saving"],
+    #shoppingReview .st-unit-review[aria-busy] [data-unit-apply] {
+        background:#07553e; color:#fff; border-color:#15845f; cursor:progress; opacity:1;
+    }
+    #recipePreviewPage .st-correction button[data-state="saving"]::before {
+        content:''; width:12px; height:12px; border:2px solid #a4ffdb; border-right-color:transparent;
+        border-radius:50%; animation:shop-unit-spin .8s linear infinite;
+    }
+    @keyframes shop-unit-spin { to { transform:rotate(360deg); } }
+    @media (prefers-reduced-motion:reduce) {
+        #recipePreviewPage .st-correction button[data-state="saving"]::before { animation:none; }
+    }
+    #recipePreviewPage .st-correction button[data-state="saved"] { background:#064633; color:#82ffd0; border-color:#11936d; }
+    #recipePreviewPage .st-correction button[data-state="failed"] { background:#572128; color:#ffd5da; border-color:#c26673; }
+    #shopCart button.st-fix-units, [data-st-list] button.st-fix-units, #shoppingReview header [data-edit="units"] {
+        background:transparent; border:0; padding:4px 0; color:var(--shop-accent);
+        cursor:pointer; font-size:.92rem; font-weight:600; min-height:30px; text-align:left;
+    }
+    #shoppingReview .st-unit-scope { display:flex; margin-top:12px; gap:6px; }
+    #shoppingReview .st-unit-scope button { flex:1; padding-inline:6px; font-size:.93rem; }
+    #shoppingReview .st-unit-scope button[aria-pressed=true] { background:var(--shop-fill); color:#03231b; border-color:transparent; }
+    #shoppingReview .st-unit-review .st-cards { padding:12px var(--st-pad); }
+    #shoppingReview .st-unit-review details { border:var(--shop-line); border-radius:10px; margin-block:10px; overflow:hidden; }
+    #shoppingReview .st-unit-review details p { padding:0 12px 12px; }
+    #shoppingReview .st-unit-review summary { cursor:pointer; padding:12px; font-weight:650; color:var(--shop-warning); }
+    #shoppingReview .st-unit-review summary b { float:right; font-variant-numeric:tabular-nums; }
+    #shoppingReview .st-unit-review [data-kind="safe"] summary,
+    #shoppingReview .st-unit-review [data-unit-undo] { color:var(--shop-accent); }
+    #shoppingReview .st-unit-review label {
+        display:flex; align-items:center; margin:0; padding:10px; gap:9px; border-top:var(--shop-line); overflow-wrap:anywhere;
+    }
+    #shoppingReview .st-unit-review label:has(input) { cursor:pointer; }
+    #shoppingReview .st-unit-review label:has(input:checked) { background:var(--app-primary-soft); }
+    #shoppingReview .st-unit-review input { margin:0; padding:0; width:17px; min-height:17px; height:17px; flex:none; accent-color:var(--shop-accent); }
+    #shoppingReview .st-unit-review label small { display:block; font-weight:400; margin-top:3px; color:var(--app-muted); font-size:.88rem; }
+    #shoppingReview .st-unit-review label b { margin-left:auto; font-size:.9rem; text-align:right; max-width:38%; flex:none; }
+    #shoppingReview .st-unit-review label:has(input:checked) b { color:var(--shop-accent); }
+    #shoppingReview .st-unit-review [data-unit-apply] { background:var(--shop-fill); color:#03231b; flex:1; }
+    #shoppingReview .st-unit-review [data-unit-apply]:disabled { background:var(--app-primary-soft); color:var(--app-muted); opacity:1; }
+    #shoppingReview .st-unit-review [data-unit-undo] { width:100%; margin-bottom:6px; }
+    #shoppingReview .st-unit-review .st-unit-note { margin:0; }
     @media (min-width:1340px) {
         #recipePreviewPage .st-correction [data-return] { display:none; }
     }

@@ -78,6 +78,31 @@ def unit_named(registry, name):
     return next(unit for unit in registry["units"] if unit["name"] == name)
 
 
+@pytest.mark.parametrize("custom_alias", [False, True])
+def test_each_upgrade_preserves_existing_registry(unit_registry_app, custom_alias):
+    from PushShoppingList.services.ingredient_count_service import classify
+
+    with unit_registry_app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        master_data.ensure_workspace_unit_registry()
+        with master_data.recipe_master_connection() as connection:
+            connection.execute("DELETE FROM workspace_units WHERE user_id='user-a' AND id='count_each'")
+            connection.execute("UPDATE workspace_unit_registry_seeds SET seed_version='canonical_units_v1' "
+                               "WHERE user_id='user-a'")
+            connection.execute("UPDATE workspace_units SET sort_order=999 WHERE user_id='user-a' AND id='count_piece'")
+            if custom_alias:
+                connection.execute("UPDATE workspace_unit_aliases SET alias='each', normalized_alias='each' "
+                                   "WHERE user_id='user-a' AND normalized_alias='pc'")
+        preview = master_data.read_workspace_unit_registry("user-a")
+        assert preview["aliases"]["each"] == ("piece" if custom_alias else "each")
+        assert classify(dict(ingredient="onion", quantity="1")) == ("review" if custom_alias else "safe")
+        upgraded = master_data.ensure_workspace_unit_registry()
+        assert [row["id"] for row in upgraded["units"]] == [row["id"] for row in preview["units"]]
+        assert unit_named(upgraded, "piece")["sort_order"] == 999
+        assert upgraded["aliases"] == preview["aliases"]
+        assert master_data.ensure_workspace_unit_registry() == upgraded
+
+
 def test_create_unit_with_multiple_aliases_persists_and_reaches_editor_menu(
     unit_registry_app,
 ):
@@ -439,13 +464,14 @@ def test_units_page_exposes_accessible_inline_editor_and_import_offer(
         "/api/master-data/units/suggest"
     )
     assert soup.select_one("[data-unit-master-import]") is not None
-    assert soup.select_one("[data-unit-master-total-count]").get_text(strip=True) == "35"
+    assert expected["count_each"]["name"] == "each"
+    assert soup.select_one("[data-unit-master-total-count]").get_text(strip=True) == str(len(expected))
     assert soup.select_one("[data-unit-master-count-label]").get_text(" ", strip=True) == (
-        "Showing 35 of 35 Units."
+        f"Showing {len(expected)} of {len(expected)} Units."
     )
     assert soup.select_one(".unit-master-stats") is None
     assert soup.select_one(".unit-master-add-footer") is not None
-    assert len(soup.select("[data-unit-row-save]")) == 35
+    assert len(soup.select("[data-unit-row-save]")) == len(expected)
 
     assert all(button.get("aria-controls") == "unitMasterInlineEditor"
                and button.get("aria-expanded") == "false"
@@ -453,7 +479,7 @@ def test_units_page_exposes_accessible_inline_editor_and_import_offer(
                and button.get("aria-label") == button.get("title") == "Manage aliases"
                and not button.has_attr("disabled")
                for button in soup.select("[data-unit-row-alias]"))
-    assert len(soup.select('[data-unit-row-alias="add"]')) == 35
+    assert len(soup.select('[data-unit-row-alias="add"]')) == len(expected)
     assert not soup.select('[data-unit-row-alias="suggest"]')
     for row in soup.select('[data-unit-master-row]'):
         if not row.select('.unit-master-aliases code'):
@@ -630,7 +656,7 @@ def test_unit_inline_editor_uses_compact_registry_styles():
     assert "width: 24px;" in alias_button_rules
     assert ".unit-master-page--registry-v2 .unit-master-category-list" in css
     assert "grid-template-columns: minmax(0, 1fr);" in css
-    assert ".unit-master-page--registry-v2 .unit-master-alias-popover[hidden]" in css
+    assert ":is(.unit-master-page--registry-v2, .master-data-inline-page) .unit-master-alias-popover[hidden] { display: none !important; }" in css
     assert ".unit-master-page--registry-v2 .unit-master-add-footer" in css
 
 

@@ -212,7 +212,7 @@ def test_units_page_renders_the_persistent_registry_and_unit_editor(
     soup = BeautifulSoup(response.get_data(as_text=True), "html.parser")
     assert soup.title.get_text(strip=True) == "Units"
     assert soup.select_one("[data-unit-master-page]") is not None
-    assert soup.select_one("h1#unitsTitle").get_text(strip=True) == "Units (35)"
+    assert soup.select_one("h1#unitsTitle").get_text(strip=True) == f"Units ({len(master_data.canonical_unit_options())})"
     assert soup.select_one("[data-unit-master-add-button]") is not None
     assert soup.select_one("[data-unit-master-dialog]") is None
     assert soup.select_one("form#unitMasterInlineEditor[data-unit-master-form]") is not None
@@ -240,7 +240,8 @@ def test_units_page_renders_the_persistent_registry_and_unit_editor(
     assert 'LEGACY_CUSTOM_UNITS_KEY = "recipeIngredientCustomUnits"' in units_script
     assert "legacyUnitNames" in units_script
     assert 'window.masterEditor.listen(window, "focus", refreshUsageCounts)' in units_script
-    assert "const saveUnit = async event =>" in units_script
+    assert "const saveRow = async id =>" in units_script
+    assert "saveRow(save.closest('[data-unit-master-row]').dataset.unitId)" in units_script
     assert "updateRegistry(result.registry)" in units_script
     assert 'unit.seeded ? "Built-in" : "User-created"' in units_script
     assert "data-unit-master-search" in response.get_data(as_text=True)

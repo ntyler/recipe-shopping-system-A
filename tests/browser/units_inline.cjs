@@ -45,7 +45,7 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
         assert.equal(height, 68);
         releaseScript(); await navigation; await page.evaluate(() => document.fonts.ready);
         assert.equal((await a().boundingBox()).height, height);
-        assert.equal(await page.locator('[data-unit-master-row]').count(), 35);
+        assert.equal(await page.locator('[data-unit-master-row]').count(), 36);
         await screenshot('units-click-rest.png');
 
         // The exact reported failure: click the displayed teaspoon, type, cancel.
@@ -176,7 +176,7 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
         const draft = page.locator('[data-unit-new-draft]');
         await name(draft).fill('test scoop'); await selectCategory(category(draft), 'volume');
         await save(draft).click(); await draft.waitFor({ state: 'detached' });
-        assert.equal(await page.locator('[data-unit-master-row]').count(), 36);
+        assert.equal(await page.locator('[data-unit-master-row]').count(), 37);
         assert.deepEqual(errors, []);
         console.log('PASS real click/focus/typing, category menu, all seeded rows, Enter/Space/Tab/Escape, Save/Cancel, single-row guard, conflicts, aliases/AI, category order/counts, saved references, refresh, reorder, mobile, cached static template recovery, Add Unit, console');
     } finally { await browser.close(); }

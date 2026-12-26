@@ -11030,6 +11030,9 @@ def normalize_extracted_ingredient_fields(json_data, source_text="", *, preserve
         or json_data.get("source_notes")
         or [],
     )
+    if not preserve_blank_units:
+        from .ingredient_count_service import normalize_import_counts
+        normalize_import_counts(json_data)
 
 
 def normalize_extracted_recipe_identity(json_data):

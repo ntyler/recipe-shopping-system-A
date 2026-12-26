@@ -33,8 +33,13 @@ def _identity(row):
     return _ALIASES.get(name, name), forms, size
 
 
-def _count_name(name, quantity):
+def _count_name(name, quantity, unit=""):
     """Inflect simple counts only. Leave product labels and mass measures alone."""
+    if unit == "each" and " " in name:
+        prefix, _, noun = name.rpartition(" ")
+        return prefix + " " + _count_name(noun, quantity)
+    if unit and unit != "each":
+        return name
     if quantity is None or quantity <= 1 or not name.isascii() or not name.isalpha() or name.lower().endswith("s"):
         return name
     if re.search(r"[^aeiou]y$", name, re.I):
@@ -63,6 +68,8 @@ def _optional(row):
 
 
 def _format_unit(unit, amount):
+    if unit == "each":
+        return ""
     return unit if not unit or amount <= 1 else display_unit(unit, format_fraction(amount))
 
 
@@ -87,7 +94,7 @@ def combined_ingredients(rows):
         name = row["ingredient"]
         optional = _optional(row)
         group["sources"].append({"index": index, "optional": optional,
-                                 "ingredient": name if unit else _count_name(name, quantity)})
+                                 "ingredient": _count_name(name, quantity, unit)})
         if quantity is not None:
             amounts = group["amounts"]
             kind = "optional" if optional else "required"
@@ -110,8 +117,7 @@ def combined_ingredients(rows):
             unit, ratio = _display_measure(group["unit"], total, len(sources) > 1)
             amount = total / ratio
             item.update(quantity=format_fraction(amount), unit=_format_unit(unit, amount))
-            if not unit:
-                item["ingredient"] = _count_name(item["ingredient"], amount)
+            item["ingredient"] = _count_name(item["ingredient"], amount, unit)
             if len(amounts) == 2:
                 item.update(required_amount=_amount(amounts["required"] / ratio, unit),
                             optional_amount=_amount(amounts["optional"] / ratio, unit))

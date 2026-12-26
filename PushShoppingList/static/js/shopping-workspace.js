@@ -314,7 +314,8 @@
         const store=place();
         const controls = needsHint && !state.cartLoaded
             ? '<small role="status" data-quantity-status>Loading quantities…</small>'
-            : state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active,state.rows) : '';
+            : state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active,state.rows)
+            : '<button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button>';
         preserve(cart,heading('Shopping list','shopping-cart')+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
             <select data-shop="list" aria-label="Active shopping list">${state.lists.map(l=>`<option value="${escape(l.id)}" ${l.id===state.active?'selected':''}>${escape(l.name)}</option>`).join('')}</select>
             ${controls||''}

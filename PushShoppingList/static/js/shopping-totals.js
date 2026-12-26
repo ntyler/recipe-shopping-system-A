@@ -23,7 +23,8 @@
             ${['Combined','Detailed'].map(text => `<button type="button" data-st-mode="${text.toLowerCase()}"
             aria-pressed="${mode(list)===text.toLowerCase()}">${text}</button>`).join('')}</div>
             <button type="button" class="st-estimate" data-estimate="bulk" aria-controls="shoppingReview" ${count?'':'hidden'}>
-            ${sparkle}<span>Estimate missing quantities (${count})</span></button></div>`;
+            ${sparkle}<span>Estimate missing quantities (${count})</span></button>
+            <button type="button" class="st-fix-units" data-estimate="units" aria-controls="shoppingReview">Fix missing units</button></div>`;
     }
     function references(primary) {
         const links = (primary?.references||[]).filter(ref=>ref.url.startsWith('https://')).map(ref=>

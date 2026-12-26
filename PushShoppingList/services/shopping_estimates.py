@@ -150,6 +150,13 @@ def handle(viewer, body):
         raise ValueError("Choose a shopping list.")
     if body.get("action") == "apply":
         return _apply(viewer, list_id, body.get("changes"))
+    if body.get("action") in ("unit_review", "unit_apply", "unit_undo"):
+        from . import shopping_unit_cleanup
+        document = plans.load_shopping_plans()
+        if list_id != "current" and not any(row["id"] == list_id for row in document["lists"]):
+            raise plans.ShoppingPlanError("This shopping list is unavailable.", 404)
+        rows = None if body.get("scope") == "library" else _rows(list_id, document)
+        return shopping_unit_cleanup.handle(viewer, body, rows)
     if body.get("action") == "review":
         # Restoring a dock never requests suggestions or modifies the active list.
         return {"rows": [_public(row) for row in _rows(list_id, plans.load_shopping_plans()).values()]}

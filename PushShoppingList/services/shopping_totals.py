@@ -217,7 +217,7 @@ def _combination_reason(totals):
     if len(families) > 1:
         units = list(dict.fromkeys(units[0] for _, units in totals.values()))
         if len(units) == 2:
-            return "Mixed units · " + " and ".join(display_unit(u, 2) for u in units)
+            return "Mixed units · " + " and ".join("each" if u == "each" else display_unit(u, 2) for u in units)
         return "Mixed units"
     if len({attrs for attrs, _, _ in totals}) > 1:
         return "Different product forms or sizes"

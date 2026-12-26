@@ -1959,7 +1959,7 @@ def ensure_recipe_master_schema(connection=None):
     connection.execute("CREATE INDEX IF NOT EXISTS idx_recipe_equipment_equipment ON recipe_equipment(equipment_id)")
 
 
-UNIT_REGISTRY_SEED_VERSION = "canonical_units_v1"
+UNIT_REGISTRY_SEED_VERSION = "canonical_units_v2"
 UNIT_REGISTRY_CATEGORY_KEYS = frozenset(key for key, _label in UNIT_REGISTRY_CATEGORIES)
 
 
@@ -2080,6 +2080,19 @@ def _workspace_unit_registry_payload_from_connection(connection, user_id):
         aliases[unit_registry_key(name)] = name
         for alias in unit_aliases:
             aliases[unit_registry_key(alias)] = name
+
+    # A read-only import or preview can see a v1 workspace before its first
+    # registry write. Expose the same count unit that the write will append.
+    if ("each" not in aliases and not any(u["id"] == "count_each" for u in units)
+            and recipe_master_table_exists(connection, "workspace_unit_registry_seeds")
+            and connection.execute(
+                "SELECT 1 FROM workspace_unit_registry_seeds WHERE user_id=? AND seed_version='canonical_units_v1'",
+                (user_id,),
+            ).fetchone()):
+        each = next(u for u in canonical_unit_options() if u["id"] == "count_each")
+        units.append(dict(each, seeded=True, custom=False, aliases=[], updated_at="",
+                          sort_order=units[-1]["sort_order"] + 1))
+        aliases["each"] = "each"
 
     return {
         "units": units,
@@ -2375,11 +2388,22 @@ def _seed_workspace_unit_registry(connection, user_id):
         "SELECT seed_version FROM workspace_unit_registry_seeds WHERE user_id = ?",
         (user_id,),
     ).fetchone()
-    if marker:
+    if marker and marker["seed_version"] != "canonical_units_v1":
         return False
 
     timestamp = utc_now_iso()
     for unit in canonical_unit_options():
+        if marker:
+            # Upgrade in place without restoring old deleted/renamed units,
+            # overriding an existing alias, or changing the workspace order.
+            if unit["id"] != "count_each" or connection.execute(
+                "SELECT 1 FROM workspace_unit_aliases WHERE user_id=? AND normalized_alias='each'",
+                (user_id,),
+            ).fetchone():
+                continue
+            unit = dict(unit, sort_order=connection.execute(
+                "SELECT COALESCE(MAX(sort_order),0)+1 FROM workspace_units WHERE user_id=?", (user_id,)
+            ).fetchone()[0])
         connection.execute(
             """
             INSERT OR IGNORE INTO workspace_units (
@@ -2399,6 +2423,10 @@ def _seed_workspace_unit_registry(connection, user_id):
             ),
         )
 
+    if marker:
+        connection.execute("UPDATE workspace_unit_registry_seeds SET seed_version=? WHERE user_id=?",
+                           (UNIT_REGISTRY_SEED_VERSION, user_id))
+        return True
     unit_id_by_name = {unit["name"]: unit["id"] for unit in canonical_unit_options()}
     for alias, canonical_name in canonical_unit_aliases().items():
         if unit_registry_key(alias) == unit_registry_key(canonical_name):

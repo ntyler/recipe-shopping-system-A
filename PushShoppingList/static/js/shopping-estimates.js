@@ -35,7 +35,7 @@
         if (!session) return;
         const {draft,rows}=session;
         const cards=dialog.querySelector('.st-cards');
-        if (!cards || session.restoring) return;
+        if (!cards || session.restoring || session.units) return;
         draft.scroll=cards.scrollTop;
         draft.open=cards.querySelector('.st-disclosure[aria-expanded=true]')?.closest('section').dataset.editId || '';
         draft.order=rows.map(r=>r.id);
@@ -401,6 +401,7 @@
           <header>
             <div class="st-navigation">${trigger('back','← Shopping list')}${trigger('close','×','aria-label="Close panel"')}</div>
             <h2 id="st-title">${bulk?sparkle+'Estimate missing quantities':clear?'Clear shopping total?':'Set shopping quantity'}</h2>
+            ${bulk?trigger('units','Fix missing units'):''}
             ${clear?'<p>Restore the calculated amount for this item.</p>':''}
             <div role="status"></div><div role="alert" hidden></div>
           </header>
@@ -475,7 +476,7 @@
         const serial=++s.serial;
         try {
             const {rows}=await api({action:'review',list:s.list},AbortSignal.timeout(30000));
-            if (s!==session || serial!==s.serial) return;
+            if (s!==session || serial!==s.serial || s.units) return;
             if (s.rows.length) remember();
             const next=freshRows(s,rows);
             if (s.mode!=='bulk' && !next.length) return close();
@@ -521,7 +522,7 @@
         try {
             const versions=Object.fromEntries(s.rows.filter(unresolved).map(r=>[r.id,r.version]));
             const data=await api({action:apply?'apply':'suggest',list:s.list,...(apply?{changes}:{versions})},s.controller.signal);
-            if (session!==s) return;
+            if (session!==s || s.units) return;
             if (apply) {
                 s.saving=false;
                 update(s.list,data.rows);
@@ -555,7 +556,7 @@
             message(data.warning,!!data.warning);
             remember();
         } catch(error) {
-            if (session!==s) return;
+            if (session!==s || s.units) return;
             status('');
             message(error.message,error.code===409?'refresh':!apply);
             const invalid=sectionFor(error.id);
@@ -606,8 +607,42 @@
     function resume() {
         if (!session) return false;
         if (dialog.hidden) window.shoppingWorkspace.review(true);
-        dialog.querySelector('[data-edit=back]')?.focus();
+        dialog.querySelector('[data-edit=back], [data-unit-back]')?.focus();
         return true;
+    }
+    async function openUnits(s) {
+        if (s.saving || s.units) return;
+        if (s.mode==='bulk') remember();
+        s.units=true;
+        s.selection=null;
+        ++s.serial;
+        s.controller?.abort();
+        persist();
+        dialog.innerHTML='<form><header><div class="st-navigation">'+trigger('back','← Shopping list')+
+            trigger('close','×','aria-label="Close panel"')+'</div><h2 id="st-title">Fix missing units</h2>'+
+            '<div role="alert" hidden></div></header></form>';
+        try {
+            const {reviewUnits}=await import('./shopping-unit-review.js');
+            if (session!==s) return;
+            const saved=cache.lists[listKey(s.list)];
+            reviewUnits({
+                dialog, esc, api, list:s.list, saved, persist,
+                estimates:s.mode==='bulk', busy:value=>{s.saving=value;},
+                async refresh() {
+                    const {rows}=await api({action:'review',list:s.list},AbortSignal.timeout(30000));
+                    if (session===s) update(s.list,rows);
+                },
+                back() {
+                    if (s.mode!=='bulk') return close();
+                    s.units=false;
+                    mount(s,s.rows);
+                    dialog.querySelector('[data-edit=units]').focus();
+                    reload(s);
+                }
+            });
+        } catch (error) {
+            message('Could not load the unit review. Reopen the panel to retry.');
+        }
     }
     function start(list,mode,rows,opener,restoring=false) {
         const origin=opener?.closest('#shopCart')?'cart':opener?.closest('dialog')?'plan':'page';
@@ -626,6 +661,7 @@
         const s=session={list,mode,rows,draft,opener,origin:draft.origin,serial:0,item:cache.active.item,restoring};
         opener?.closest('dialog[open]')?.close();
         window.shoppingWorkspace.review(true);
+        if (mode==='units') return openUnits(s);
         mount(s,rows);
         if (restoring) {
             status('Restoring quantities…');
@@ -644,7 +680,7 @@
             // Header-only refreshes lack contributions. A complete cart
             // projection can revalidate the pinned queue without an AI call.
             const s=session;
-            if (!s || s.busy || s.saving || s.restoring || s.refreshSaved || s.list!==list || s.mode!=='bulk') return;
+            if (!s || s.units || s.busy || s.saving || s.restoring || s.refreshSaved || s.list!==list || s.mode!=='bulk') return;
             const next=freshRows(s,rows.filter(row=>row.quantity_id && row.primary));
             if (s.rows.length===next.length && next.every((row,i)=>row.id===s.rows[i].id &&
                 row.version===s.rows[i].version && (row.version || row.primary.display===s.rows[i].primary.display))) return;
@@ -679,6 +715,7 @@
         if (session) return resume();
         const root=opener.closest('[data-st-list]');
         const mode=opener.dataset.estimate;
+        if (mode==='units') return start(root.dataset.stList,mode,[],opener);
         const rows=mode==='bulk'?rowsOf(root).filter(unresolved):[read(opener.closest('.st-group').querySelector('[data-quantity-info]'))];
         if (rows.length) start(root.dataset.stList,mode,rows,opener);
     });
@@ -710,6 +747,7 @@
         if (!button || !session) return;
         const action=button.dataset.edit;
         if (action==='back'||action==='cancel'||action==='close') close(action!=='close',action==='cancel');
+        else if (action==='units') openUnits(session);
         else if (action==='retry') request(session,'retry');
         else if (action==='refresh') reload(session,session.refreshSaved);
         else if (action==='next') {
@@ -724,13 +762,14 @@
         }
     });
     dialog.addEventListener('input',event=>{
+        if (session?.units) return;
         event.target.removeAttribute('aria-invalid');
         selection(event.target.closest('section'));
         remember();
     });
     dialog.addEventListener('submit',event=>{
         event.preventDefault();
-        if (!session || session.busy || session.saving) return;
+        if (!session || session.units || session.busy || session.saving) return;
         const invalid=dialog.querySelector('input:invalid');
         if (invalid) {
             reveal(invalid.closest('section'));

@@ -172,7 +172,7 @@ def test_old_database_category_migration_is_idempotent_and_read_compatible(unit_
     before = master.read_workspace_unit_registry('user-a')
     before_other = master.read_workspace_unit_registry('user-b')
     assert master.recipe_master_db_path().read_bytes() == database_before_read
-    assert len(before['units']) == 35
+    assert len(before['units']) == len(master.canonical_unit_options())
     assert before['categories'][0]['key'] == 'volume'
     master.ensure_workspace_unit_registry('user-a')
     first = master.read_workspace_unit_registry('user-a')

@@ -39,7 +39,7 @@ const artifacts = process.env.AI_PANTRY_BROWSER_ARTIFACTS;
         await page.goto(base + '/admin/master-data/units');
         await page.evaluate(() => document.fonts.ready);
         assert.equal(await page.title(), 'Units'); assert(page.url().endsWith('/admin/master-data/units'));
-        assert.equal(await page.locator('[data-unit-master-row]').count(), 35);
+        assert.equal(await page.locator('[data-unit-master-row]').count(), 36);
         assert.equal(await page.locator('vite-error-overlay, nextjs-portal').count(), 0);
         assert.equal(await page.locator('.unit-master-inline-editor, .unit-master-ai-assist, [data-unit-master-name]').count(), 0);
         const original = await registry();

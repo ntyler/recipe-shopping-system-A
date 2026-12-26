@@ -322,11 +322,12 @@ def test_update_repeated_bundle_component_only():
     assert updated["options"][0]["items"][1]["preparation"] == "minced"
 
 
-def test_shopping_correction_browser(shop, correction_recipes):
+@pytest.mark.parametrize("scenario", ["dock", "units"])
+def test_shopping_correction_browser(shop, correction_recipes, scenario):
     cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
     result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
-                         dict(cookie=dict(name=cookie.key,value=cookie.value), estimates="dock"))
+                         dict(cookie=dict(name=cookie.key,value=cookie.value), estimates=scenario))
     assert result == {"errors":[]}
 
 
@@ -379,4 +380,77 @@ def test_shopping_recipe_sources_browser(shop, monkeypatch):
     result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
                          dict(cookie=dict(name=cookie.key,value=cookie.value), estimates="sources"))
     assert result == {"errors":[]}
+
+
+def test_bulk_unit_review_scope_undo_and_no_ai(shop, correction_recipes, monkeypatch):
+    from PushShoppingList.services import recipe_edit_service as editor, recipe_url_service
+    from test_shopping_workspace import URL
+    monkeypatch.setattr(ai, "suggest", lambda *args: pytest.fail("No suggestions during bulk cleanup"))
+    headers = {"X-CSRF-Token": shop.client.get(API + "&view=cart").json["csrf"]}
+
+    def post(action, scope="list", status=200, **kwargs):
+        response = shop.client.post(ENDPOINT, json=dict(action="unit_" + action, scope=scope, list="current", **kwargs),
+                                    headers=headers)
+        assert response.status_code == status, response.json
+        return response.json
+
+    orphan = "https://example.com/library-only"
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        editor.save_recipe_output(orphan, dict(source_url=orphan, recipe_title="Library only",
+            ingredients=[dict(ingredient="Onion", quantity="1"), dict(ingredient="Oil", quantity="2")]))
+        recipe_url_service.save_recipe_urls(recipe_url_service.load_recipe_urls() + [orphan])
+        original = editor.load_recipe_output(URL)
+    preview = post("review")
+    safe = [item for item in preview["items"] if item["kind"] == "safe"]
+    assert len(safe) == 5 and all(item["name"] == "Tomato" for item in safe), preview["items"]
+    assert [item["name"] for item in preview["items"] if item["kind"] == "conflict"] == ["Garlic"]
+    library = post("review", scope="library")
+    assert {r["name"]: r["kind"] for r in library["items"] if r["url"] == orphan} == {"Onion":"safe","Oil":"review"}
+    item = next(item for item in safe if item["url"] == URL)
+    selection = [item["id"]]
+    post("apply", token=preview["token"], selected=selection, scope="library", status=409)
+    post("apply", token=preview["token"], selected=["unreviewed"], status=400)
+    assert shop.client.post(ENDPOINT, json=dict(action="unit_apply", list="current", scope="list")).status_code == 403
+    result = post("apply", token=preview["token"], selected=selection)
+    assert result["count"] == 1 and result["undo"] and not result["warning"], result
+    assert post("apply", token=preview["token"], selected=selection)["count"] == 0
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        corrected = editor.load_recipe_output(URL)["ingredients"]
+        assert corrected[0]["unit"] == "each" and corrected[0]["preparation"] == "diced"
+        assert corrected[1]["unit"] == "cup"
+        assert not editor.load_recipe_output(orphan)["ingredients"][0].get("unit")
+    assert len([r for r in post("review")["items"] if r["kind"] == "safe"]) == 4
+    rows = shop.client.post(ENDPOINT, json=dict(action="review", list="current"), headers=headers).json["rows"]
+    tomato = next(r for r in rows if r["name"].lower() == "tomato")
+    assert sum(s.get("note") == "Unit unspecified" for s in tomato["sources"]) == 4
+    assert all(not s.get("note") for s in tomato["sources"] if s["url"] == URL)
+    reverted = post("undo", token=result["undo"])
+    assert reverted["count"] == 1, reverted
+    assert post("undo", token=result["undo"])["count"] == 0
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        after = editor.load_recipe_output(URL)["ingredients"]
+        assert not after[0].get("unit") and not after[0].get("base_unit")
+        assert after[0]["quantity"] == original["ingredients"][0]["quantity"]
+    selected = [r["id"] for r in library["items"] if r["url"] == orphan and r["kind"] == "safe"]
+    applied = post("apply", scope="library", token=library["token"], selected=selected)
+    assert applied["count"] == 1
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        saved = editor.load_recipe_output(orphan)
+        assert saved["ingredients"][0]["unit"] == "each"
+        assert not saved["ingredients"][1].get("unit")
+        editor.save_recipe_output(orphan, dict(saved, _editor_version="a subsequent edit"))
+    assert post("undo", scope="library", token=applied["undo"])["count"] == 0
+
+    batch = post("review")
+    ids = [r["id"] for r in batch["items"] if r["kind"] == "safe"]
+    result = post("apply", token=batch["token"], selected=ids)
+    assert result["count"] == 5 and len(result["changed"]) == 5
+    assert not result["failed"] and not result["warning"]
+    assert not any(r["kind"] == "safe" for r in post("review")["items"])
+    assert post("undo", token=result["undo"])["count"] == 5
+    assert sum(r["kind"] == "safe" for r in post("review")["items"]) == 5
 

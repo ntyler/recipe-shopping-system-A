@@ -649,3 +649,56 @@ def test_static_unit_registry_exposes_fixed_category_headers():
         "Count & Package",
         "Small Amounts & Optional",
     ]
+
+
+@pytest.mark.parametrize("name,quantity", [
+    ("onion", "1"), ("tomatoes", "2"), ("egg", "3"), ("lemon", "½"), ("red onion", "1/2")
+])
+def test_import_uses_each_only_for_clear_counts(name, quantity):
+    item = dict(ingredient=name, quantity=quantity, unit="", preparation="chopped",
+                original_text=f"{quantity} {name}, chopped")
+    recipe = {"ingredients": [item]}
+    normalize_extracted_ingredient_fields(recipe)
+    assert item["unit"] == item["base_unit"] == "each"
+    assert item["unit_id"] == "count_each" and not item["unit_review_required"]
+    assert item["quantity"] == ("1/2" if quantity == "½" else quantity)
+    assert item["preparation"] == "chopped"
+    normalize_extracted_ingredient_fields(recipe)
+    assert item["unit"] == "each" and display_unit(item["unit"], quantity) == ""
+
+
+def test_count_import_protects_ambiguous_units_and_deliberately_blank_editor_values():
+    items = [dict(ingredient=n, quantity="1") for n in ("flour", "oil", "salt", "milk", "garlic", "onion powder")]
+    items.extend([dict(ingredient="onion", quantity=""), dict(ingredient="lemon", quantity="1-2"),
+                  dict(ingredient="onion", quantity="1", unit="cup"),
+                  dict(ingredient="garlic", quantity="2", unit="cloves"),
+                  dict(ingredient="tomatoes", quantity="1", original_text="1 cup tomatoes"),
+                  dict(ingredient="tomatoes", quantity="1", unit="cup tablespoon"),
+                  dict(ingredient="tomatoes", quantity="1", unit="to taste")])
+    normalize_extracted_ingredient_fields(dict(ingredients=items))
+    assert not any(item.get("unit") == "each" for item in items)
+    assert items[8]["unit"] == "cup" and items[9]["unit"] == "clove"
+    item = dict(ingredient="onion", quantity="1", unit="")
+    normalize_extracted_ingredient_fields(dict(ingredients=[item]), preserve_blank_units=True)
+    assert not item["unit"]
+
+
+def test_count_units_follow_bundle_components_and_leave_summary_alone():
+    from PushShoppingList.services.ingredient_count_service import normalize_import_counts
+    from PushShoppingList.services.recipe_ingredient_totals import combined_ingredients
+    parent = dict(ingredient="onion", quantity="1", substitutions=[
+        dict(option_type="original", alternative_id="mix", components=[
+            dict(ingredient="onion", quantity="2"), dict(ingredient="garlic", quantity="1", unit="clove")]),
+        dict(alternative_id="other", ingredient="egg", quantity="1")
+    ])
+    normalize_import_counts(dict(ingredients=[parent]))
+    assert not parent.get("unit")
+    components = parent["substitutions"][0]["components"]
+    assert [p["unit"] for p in components] == ["each", "clove"]
+    assert parent["substitutions"][1]["unit"] == "each"
+    total, = combined_ingredients([components[0], dict(ingredient="onion", quantity="1", unit="each")])
+    assert (total["quantity"], total["unit"], total["ingredient"]) == ("3", "", "onions")
+    red, unknown = combined_ingredients([dict(ingredient="red onion", quantity="2", unit="each"),
+                                         dict(ingredient="red onion", quantity="1", unit="")])
+    assert (red["quantity"], red["unit"], red["ingredient"]) == ("2", "", "red onions")
+    assert unknown["quantity"] == "1"
