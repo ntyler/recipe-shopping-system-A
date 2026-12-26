@@ -79,6 +79,12 @@ def test_add_preview_persists_draft_bundle_and_scale_only_on_shopping_instance(p
     projected = {row["name"]: row for row in rows}
     assert projected["unsalted butter"]["totals"] == ["1 cup"]
     assert projected["egg"]["totals"] == ["6"]
+    # The selected bundle also contains a beaten egg with no quantity.
+    assert projected["egg"]["primary"]["display"] == "6"
+    assert projected["egg"]["primary"]["status"] == "partial"
+    assert projected["egg"]["sources"][1]["preparation"] == "beaten"
+    assert projected["unsalted butter"]["primary"]["display"] == "1 cup"
+    assert projected["cumin"]["primary"]["status"] == "review"
     assert projected["cumin"]["qualification"] == "Amount unspecified"
     assert projected["paprika"]["sources"][0]["label"] == "Unsaved recipe title"
     assert record == load_records()[saved["source_url"]]

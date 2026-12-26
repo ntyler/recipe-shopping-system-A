@@ -13,21 +13,40 @@
             aria-pressed="${mode(list)===text.toLowerCase()}">${text}</button>`).join('')}</div>`;
     }
     function breakdown(row, list) {
+        // Native retail package labels already contain the purchased count.
+        if (!row.primary && !row.totals?.length && !row.qualification && !row.sources?.length && !row.amount) {
+            return {amount:'', details:''};
+        }
         const id = JSON.stringify([row.section, row.name, row.ids]);
         const open = exceptions.get(list)?.get(id) ?? (mode(list)==='detailed');
-        const lines = (row.totals||[]).map(t=>`<b>${esc(t)}</b>`).join('');
-        const amounts = `<span class="st-lines">${lines}${row.qualification?`<em>${esc(row.qualification)}</em>`:''}</span>`;
-        if (!row.sources?.length) return {amount:lines || row.qualification ? amounts : '', details:''};
+        // Older summaries have subtotals only. Don't promote the first one
+        // to a complete shopping quantity when others are present.
+        const totals = row.totals || [];
+        const legacy = totals.length > 1 ? '' : (totals[0] || row.amount);
+        const {display,status,explanation} = row.primary || {
+            display:legacy || 'Review',
+            status:!legacy ? 'review' : row.qualification ? 'partial' : 'exact',
+            explanation:row.qualification
+        };
+        const warning = '<span class="st-warning" aria-hidden="true">⚠</span>';
+        const state = {partial:'Incomplete quantity', estimated:'Estimated quantity'}[status];
+        const label = [row.name,state,display,'quantity details'].filter(Boolean).join(', ');
+        const amounts = `<span class="st-lines">${status==='review'?warning:''}<b>${esc(display)}</b>${status==='partial'?warning:''}</span>`;
+        if (!row.sources?.length && !totals.length && !explanation) return {amount:amounts, details:''};
         const amount = `<button type="button" class="st-toggle" aria-expanded="${open}" data-st-id="${esc(id)}"
-            aria-label="${esc([row.name,...(row.totals||[]),row.qualification,'quantity details'].filter(Boolean).join(', '))}">${amounts}</button>`;
-        const details = `<ul class="st-sources" ${open?'':'hidden'}>${row.sources.map(source=>{
+            aria-label="${esc(label)}">${amounts}</button>`;
+        const subtotals = totals.length > 1 ? `<div class="st-basis">${totals.map(esc).join(' + ')}</div>` : '';
+        const reason = explanation ? `<div class="st-basis">${esc(explanation)}</div>` : '';
+        const details = `<div class="st-sources" ${open?'':'hidden'}>${subtotals}${reason}<ul>${(row.sources||[]).map(source=>{
             const label = esc(source.label);
             const target = new URLSearchParams({viewer_user_id:viewer,url:source.url});
             const link = source.url ? `<a href="/recipe/edit?${esc(target)}#recipe-preview">${label}</a>` : label;
             const original = source.ingredient && source.ingredient.toLowerCase()!==row.name.toLowerCase();
+            const notes = [source.size,source.package_size,source.preparation,source.variant,
+                source.purchase && 'Buy as '+source.purchase].filter(Boolean).join(' · ');
             return `<li><span>${link}${original?`<small>${esc(source.ingredient)}</small>`:''}</span>
-                <span>${esc(source.quantity)}${source.note?`<em>${esc(source.note)}</em>`:''}</span></li>`;
-        }).join('')}</ul>`;
+                <span>${esc(source.quantity)}${notes?`<small>${esc(notes)}</small>`:''}${source.note?`<em>${esc(source.note)}</em>`:''}</span></li>`;
+        }).join('')}</ul></div>`;
         return {amount, details};
     }
     function expand(button, open) {

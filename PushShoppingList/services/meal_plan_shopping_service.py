@@ -208,9 +208,10 @@ def _source_requirements(kind, record, meals, state):
                 "value": str(scaled if scaled is not None else ""),
                 "unit": str(unit or ""),
                 "quantity": f"{scaled if scaled is not None else ''} {unit or ''}".strip(),
-                "variant": ", ".join(str(part) for part in (
-                    ingredient.get("package_size") or ingredient.get("size"), ingredient.get("preparation")
-                ) if part),
+                "size": str(ingredient.get("size") or ""),
+                "package_size": str(ingredient.get("package_size") or ""),
+                "preparation": str(ingredient.get("preparation") or ""),
+                "purchasable_item": mapping["purchasable_item"],
             })
             if display:
                 row["quantities"].append(display)

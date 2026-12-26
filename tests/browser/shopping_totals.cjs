@@ -22,15 +22,30 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await loc('#shopCart [data-st-mode=combined][aria-pressed=true]').waitFor();
     audit.drawer = await loc(cart).innerText();
     const initial = await lines(cart);
-    assert.deepEqual(initial.slice(0,2),['7','5 cloves\n10 g']);
-    assert.match(initial[2],/14 1\/2 fl oz\s+Plus an unspecified amount/);
+    const buttons = page.locator('#shopCart .st-toggle');
+    const primary = await buttons.locator('.st-lines b').allInnerTexts();
+    assert.deepEqual(primary.slice(0,3),['7','≈ 1 bulb','14½ fl oz']);
+    assert.equal(primary[4],'5');
+    assert.match(await buttons.nth(1).getAttribute('aria-label'),/Estimated quantity/);
+    assert.match(await buttons.nth(2).getAttribute('aria-label'),/Incomplete quantity/);
+    assert.equal(await buttons.nth(2).locator('.st-warning').count(),1);
+    assert.ok(await buttons.evaluateAll(nodes=>nodes.every(b=>b.querySelectorAll('b').length===1 &&
+        b.querySelector('b').innerText.trim() && !b.innerText.match(/sliced|juiced|unspecified|\+/i))));
     assert.equal(initial.length,11);
     assert.equal(await page.locator('#shopCart .st-sources:visible').count(),0);
     await snap('drawer');
-    const garlic = page.locator('#shopCart .st-toggle').nth(1);
+    const lemon = buttons.nth(4);
+    await lemon.press('Space');
+    const lemonRows = page.locator('#shopCart .st-sources:visible li span:last-child');
+    assert.deepEqual((await lemonRows.allInnerTexts()).map(s=>s.replace(/\s+/g,' ')),
+        ['2 juiced and zested','1 sliced','2 juiced and strained']);
+    await lemon.press('Enter');
+    const garlic = buttons.nth(1);
     await garlic.focus();
     await page.keyboard.press('Enter');
     assert.equal(await page.locator('#shopCart .st-sources:visible li').count(),3);
+    assert.match(await loc('#shopCart .st-sources:visible').innerText(),/5 cloves.*10 g/);
+    assert.match(await loc('#shopCart .st-sources:visible').innerText(),/rounded up to whole bulbs/);
     assert.match(await loc('#shopCart .st-sources:visible a').getAttribute('href'),/viewer_user_id=user-a/);
     await snap('expanded');
     for (const [width,height] of [[1366,768],[1340,850],[1339,850],[390,844]]) {
@@ -91,11 +106,14 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await loc('#shopCart [data-shop=list]').selectOption('second');
     await loc('#shopCart [data-st-list=second] .st-toggle').waitFor();
     assert.equal((await lines(cart))[0],'7');
+    assert.equal(await buttons.nth(1).locator('b').innerText(),'Review');
+    assert.equal(await buttons.nth(1).locator('.st-warning').count(),1);
     assert.match(await loc(cart).innerText(),/Partly checked/);
     await change(cart,'detailed');
     await click('#shopCart [data-shop=full]');
     await loc(saved+' [data-st-mode=detailed][aria-pressed=true]').waitFor();
     assert.equal((await lines(saved))[0],'7');
+    assert.match(await loc(saved).innerText(),/to taste/);
     const checks = page.locator(saved+' .st-members input');
     assert.equal(await checks.count(),2);
     assert.equal(await checks.first().isChecked(),true);
@@ -109,6 +127,16 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await loc('#shopCart [data-st-list=current] [data-st-mode=combined][aria-pressed=true]').waitFor();
     await first(cart).waitFor();
     assert.equal((await lines(cart))[0],'9');
+
+    const edited = await lines(cart);
+    await page.goto(audit.url);
+    await loc('.reading-bulk').waitFor();
+    await click('.shop-cart');
+    await first(cart).waitFor();
+    assert.deepEqual(await lines(cart),edited);
+    await click('#shopCart [data-shop=full]');
+    await first(full).waitFor();
+    assert.deepEqual(await lines(full),edited);
 
     // Simulate a server still running the previous backend after the JS update.
     // The header has names only. A failed cart request must remain retryable.

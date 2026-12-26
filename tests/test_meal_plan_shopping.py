@@ -275,12 +275,35 @@ def test_current_product_quantities_use_ledger_without_duplicate_recipe_scale(is
     assert context["milk"]["display"] == "6 cup"
     projected = full_list_rows(["flour", "milk"], {})
     assert projected[0]["totals"] == ["5 cups"]
+    assert projected[0]["primary"] == {"status": "exact", "display": "5 cups"}
     assert len(projected[0]["sources"]) == 2
     assert projected[1]["totals"] == ["6 cups"]
     assert sum(source.get("meal_plan_source_id") is not None for source in context["flour"]["sources"]) == 1
     monkeypatch.setattr(products, "load_item_state", lambda: {"flour": {"manual_qty": "1/2 cup"}})
     assert products.load_item_quantity_context(["flour"])["flour"]["display"] == "3 1/2 cup"
-    assert full_list_rows(["flour"], {})[0]["totals"] == ["3 1/2 cups"]
+    overridden = full_list_rows(["flour"], {})[0]
+    assert overridden["totals"] == ["3 1/2 cups"]
+    assert overridden["primary"]["display"] == "3½ cups"
+
+
+def test_saved_plan_scales_whole_counts_once_and_keeps_product_sizes(isolated_shopping):
+    batch, _ = seed_batch(ingredient_data={"ingredients": [
+        {"ingredient": "lemon", "quantity": "2", "preparation": "sliced"},
+        {"ingredient": "lemon", "quantity": "1", "preparation": "juiced and zested"},
+        {"ingredient": "onion", "quantity": "1", "size": "large", "preparation": "sliced"},
+        {"ingredient": "onion", "quantity": "1", "size": "medium", "preparation": "chopped"},
+    ]})
+    review = service.review_meal_plan_shopping({"batch_ids": [batch["id"]]})
+    saved = add_review(review, new_list_name="Produce")["list"]
+    before = service.SHOPPING_PLAN_FILE.read_bytes()
+    rows = service.shopping_plan_detail(saved["id"], include_groups=True)["groups"]
+    lemon, onion = sorted(rows, key=lambda row: row["name"])
+    assert lemon["primary"] == {"status": "exact", "display": "9"}
+    assert [(s["quantity"], s["preparation"]) for s in lemon["sources"]] == [
+        ("6", "sliced"), ("3", "juiced and zested")]
+    assert onion["primary"]["status"] == "review"
+    assert [s["size"] for s in onion["sources"]] == ["large", "medium"]
+    assert service.SHOPPING_PLAN_FILE.read_bytes() == before
 
 
 def test_shopping_details_preserve_individual_scaled_plan_parts(isolated_shopping):
@@ -294,6 +317,7 @@ def test_shopping_details_preserve_individual_scaled_plan_parts(isolated_shoppin
     detail = service.shopping_plan_detail(saved["id"], include_groups=True)
     row = detail["groups"][0]
     assert row["totals"] == ["6 tbsp"]
+    assert row["primary"]["status"] == "partial"
     assert row["qualification"] == "Plus an unspecified amount"
     assert len(row["sources"]) == 3
     assert all(source["label"] == "Soup" for source in row["sources"])

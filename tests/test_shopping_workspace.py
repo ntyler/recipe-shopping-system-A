@@ -207,7 +207,7 @@ def test_shopping_totals_browser(shop):
         ])
         for key, qty in [
             ("large onion", "2"), ("large onions", "5"), ("red onion", "1 medium"), ("medium onion", "1"),
-            ("lemon", "3 + 2 lemons"), ("green onions", "2 bunches"), ("olive oil", "2 tablespoons"), ("butter", "100 g"),
+            ("green onions", "2 bunches"), ("olive oil", "2 tablespoons"), ("butter", "100 g"),
         ]:
             save_item_manual_qty(key, qty)
         doc = plans.load_shopping_plans()
@@ -220,6 +220,9 @@ def test_shopping_totals_browser(shop):
         for i, (label, amounts) in enumerate(data):
             items = [dict(name=n, id=n.lower(), quantity=q, amount_unspecified=not q)
                      for n, q in zip(["Garlic", "Lemon juice", "Crema"], amounts)]
+            count, prep = [("2", "juiced and zested"), ("1", "sliced"), ("2", "juiced and strained")][i]
+            items.append(dict(name="Lemon", id="lemon", quantity=count, quantity_parts=[
+                dict(ingredient="Lemon", value=count, unit="", quantity=count, preparation=prep)]))
             contributions.append(dict(id=f"meal:{i}", recipe_name=label, recipe_url=f"https://example.com/dish{i}",
                                       servings=4, items=items))
         doc["lists"].append(dict(id="current", name="Current shopping list", checked={}, contributions=contributions))

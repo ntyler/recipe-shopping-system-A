@@ -2,12 +2,14 @@
 import re
 from fractions import Fraction
 
-from .ingredient_unit_service import SIZE_VALUES, canonical_unit, display_unit, normalize_fraction_text
+from .ingredient_unit_service import (SIZE_VALUES, UNICODE_FRACTION_REPLACEMENTS, canonical_unit,
+                                      display_unit, normalize_fraction_text)
 from .purchase_mapping_service import normalize_item_key as key, purchase_mapping_for_item
 from .recipe_extract_service import singularize_shopping_ingredient
 from .recipe_ingredient_totals import _MEASURES, _UNITS
 from .recipe_quantity_service import format_fraction, parse_quantity_fraction
 from .shopping_list_service import is_section_header
+from .shopping_yields import estimate, same_product
 
 
 def identity(name):
@@ -61,6 +63,66 @@ _COUNT = {"each", "ea", "whole", "piece", "pieces", "pcs", "pc"}
 _SHORT = {"teaspoon": "tsp", "tablespoon": "tbsp", "fluid ounce": "fl oz",
           "gram": "g", "kilogram": "kg", "milliliter": "ml", "liter": "L",
           "pound": "lb", "ounce": "oz"}
+_GLYPHS = {v: k for k, v in UNICODE_FRACTION_REPLACEMENTS.items()}
+_BASE_UNITS = {family: unit for unit, (family, ratio) in _UNITS.items() if ratio == 1}
+_HOME_ACTION = re.compile(
+    r"(?:(?:finely|roughly|coarsely|thinly|thickly) )?"
+    r"(?:minced|chopped|diced|sliced(?: into (?:thin )?rings)?|juiced|zested|strained|chilled)"
+)
+
+
+def _compact(value):
+    match = re.match(r"^(?:(\d+) )?(\d+/\d+)\b", value)
+    if match and match[2] in _GLYPHS:
+        return (match[1] or "") + _GLYPHS[match[2]] + value[match.end():]
+    return value
+
+
+def _attributes(source, detail, product):
+    """Keep product attributes distinct even on older rows with just 'variant'."""
+    for field in ("size", "package_size", "preparation", "variant"):
+        if source.get(field):
+            detail[field] = str(source[field]).strip()
+    prep = key(detail.get("preparation") or detail.get("variant")).rstrip(".")
+    opaque = key(detail.get("variant")) if detail.get("preparation") else ""
+    if prep and not all(_HOME_ACTION.fullmatch(s) for s in re.split(r",\s*| and ", prep)):
+        # A purchased form or an ambiguous legacy label is never a yield hint.
+        opaque = ", ".join(filter(None, (opaque, prep)))
+        prep = ""
+    if prep == "chilled":
+        prep = ""
+    original = identity(detail["ingredient"])
+    purchase = source.get("purchasable_item") or source.get("purchase_group")
+    if purchase and not same_product(identity(purchase), product):
+        # Standard buy-as hints (e.g. lemons for juice) don't change the
+        # measured ingredient. An explicit change in purchase form can.
+        default = purchase_mapping_for_item(product)["purchasable_item"]
+        if identity(purchase) != identity(default):
+            detail["purchase"] = purchase
+    attributes = ("" if same_product(original, product) else original,
+                  key(detail.get("size")), key(detail.get("package_size")), opaque, key(detail.get("purchase")))
+    return attributes, prep
+
+
+def _primary(product, totals, partial):
+    if len(totals) == 1:
+        (_, family, _), (amount, units) = next(iter(totals.items()))
+        value = _compact(_format(family, amount, units))
+        if partial:
+            return dict(status="partial", display=value,
+                        explanation="Incomplete quantity. Only the known amounts are included.")
+        return dict(status="exact", display=value)
+    if totals and not partial and not any(any(attrs) for attrs, _, _ in totals):
+        requirements = [(_BASE_UNITS.get(family, family), prep, amount)
+                        for (_, family, prep), (amount, _) in totals.items()]
+        suggestion = estimate(product, requirements)
+        if suggestion:
+            return suggestion
+    reason = ("These amounts or product forms cannot be combined reliably." if totals
+              else "No usable quantity. Check the amount and unit for each source.")
+    if partial and totals:
+        reason += " Some amounts are also incomplete."
+    return dict(status="review", display="Review", explanation=reason)
 
 
 def _unit(text, name):
@@ -129,15 +191,19 @@ def _originals(sources):
         if not source.get("parts"):
             yield source
             continue
+        ref = source.get("ref") or source.get("meal_plan_source_id")
         for index, part in enumerate(source["parts"]):
-            ref = source.get("ref") or source.get("meal_plan_source_id")
-            yield dict(source, **part, ref=(ref, index), amount_unspecified=False)
+            # Do not copy an aggregate amount into an individual part.
+            yield {**source, "quantity": "", "amount_unspecified": False, **part,
+                   "ref": (ref, index) if ref else None}
 
 
 def summarize(name, sources):
     """Combine only compatible measurements and retain every contributing line."""
     details, parsed, seen = [], [], set()
-    partial = False
+    sources = list(sources)
+    partial = any(s.get("amount_unspecified") for s in sources)
+    product = identity(name)
     for source in _originals(sources):
         ref = source.get("ref") or source.get("meal_plan_source_id")
         if ref:
@@ -146,9 +212,12 @@ def summarize(name, sources):
                 continue
             seen.add(token)
         raw = str(source.get("quantity") or "").strip()
+        if not raw and "value" in source:
+            raw = f"{source.get('value') or ''} {source.get('unit') or ''}".strip()
         detail = dict(label=source.get("label") or "Unknown source", quantity=raw,
                       ingredient=source.get("ingredient") or name, url=source.get("url") or "")
         details.append(detail)
+        attributes, prep = _attributes(source, detail, product)
         if source.get("amount_unspecified"):
             detail["note"] = "Amount partly unspecified" if raw else "Amount unspecified"
         if "value" in source:
@@ -161,15 +230,18 @@ def summarize(name, sources):
             if not pair:
                 detail["note"] = "Check amount or unit" if part else "Amount unspecified"
                 continue
-            variant = source.get("variant", "")
-            if identity(detail["ingredient"]) != identity(name):
-                variant = ", ".join(filter(None, [detail["ingredient"], variant]))
-            parsed.append((*pair, variant, detail))
+            amount, unit = pair
+            if unit in ("", "each"):
+                # An explicitly named portion is a count of that portion.
+                portion = re.search(r"\b(slice|clove)s?$", key(detail["ingredient"]))
+                if portion:
+                    unit = portion[1]
+            parsed.append((amount, unit, attributes, prep, detail))
         partial |= "note" in detail
 
     totals = {}
-    has_measure = any(unit and unit != "each" for _, unit, _, _ in parsed)
-    for amount, unit, variant, detail in parsed:
+    has_measure = any(unit and unit != "each" for _, unit, *_ in parsed)
+    for amount, unit, attributes, prep, detail in parsed:
         if not unit:
             if has_measure or not _countable(detail["ingredient"]):
                 partial = True
@@ -177,16 +249,24 @@ def summarize(name, sources):
                 continue
             unit = "each"
         family, ratio = _UNITS.get(unit, (unit, 1))
-        bucket = totals.setdefault((variant, family), [Fraction(), []])
+        # Cutting changes volume per piece. It doesn't change how many
+        # whole items, cloves or grams the shopper needs.
+        if unit in ("each", "clove", "gram", "kilogram", "ounce", "pound") or unit in SIZE_VALUES:
+            prep = ""
+        elif prep == "finely minced":
+            prep = "minced"
+        bucket = totals.setdefault((attributes, family, prep), [Fraction(), []])
         bucket[0] += amount * ratio
         bucket[1].append(unit)
 
     lines = []
-    for (variant, family), (amount, units) in totals.items():
+    for (attributes, family, prep), (amount, units) in totals.items():
+        variant = ", ".join(filter(None, (*attributes, prep)))
         value = _format(family, amount, units)
         lines.append(f"{value} · {variant}" if variant else value)
-    result = dict(totals=lines, sources=details)
-    if lines:
+    primary = _primary(product, totals, partial)
+    result = dict(totals=lines, sources=details, primary=primary)
+    if len(lines) == 1:
         result["amount"] = lines[0]
     if partial or not lines:
         result["qualification"] = "Plus an unspecified amount" if lines else "Amount unspecified"

@@ -257,7 +257,7 @@
     }
     function cartQuantity(row) {
         if (row.id || !state.cartLoaded) return null;
-        if (window.ShoppingTotals && (row.totals?.length || row.qualification || row.sources?.length)) {
+        if (window.ShoppingTotals && (row.primary || row.totals?.length || row.qualification || row.sources?.length)) {
             return window.ShoppingTotals.breakdown(row,state.active);
         }
         // A browser may get the new static files while the server still sends

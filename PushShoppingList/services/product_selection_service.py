@@ -478,10 +478,8 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
                     source["ref"] = (normalize_recipe_url_key(source["url"]), index)
                 if structured:
                     source.update(value=value, unit=unit)
-                source["variant"] = ", ".join(filter(None, (
-                    clean_text(ingredient.get("package_size") or ingredient.get("size")),
-                    clean_text(ingredient.get("preparation")),
-                )))
+                for field in ("size", "package_size", "preparation"):
+                    source[field] = clean_text(ingredient.get(field))
 
     for item_key, state in item_state.items():
         normalized_key = normalize_item_key(item_key)
