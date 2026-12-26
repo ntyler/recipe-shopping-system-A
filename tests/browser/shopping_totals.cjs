@@ -109,6 +109,26 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await loc('#shopCart [data-st-list=current] [data-st-mode=combined][aria-pressed=true]').waitFor();
     await first(cart).waitFor();
     assert.equal((await lines(cart))[0],'9');
+
+    // Simulate a server still running the previous backend after the JS update.
+    // The header has names only. A failed cart request must remain retryable.
+    await page.keyboard.press('Escape');
+    await page.reload();
+    await loc('#shopCart [data-quantity-status]').waitFor({state:'attached'});
+    let attempts = 0;
+    await page.route('**/api/shopping/workspace?*',async route=>{
+        if (new URL(route.request().url()).searchParams.get('view')!=='cart') return route.fallback();
+        if (!attempts++) return route.fulfill({json:{ok:false,error:'Test retry'}});
+        const data = await (await route.fetch()).json();
+        data.rows = [{name:'Lemon juice',amount:'1 cup'}, {name:'Lemon',amount:'3 + 2 lemons'},
+            {name:'Garlic',amount:'<b>2</b> cloves'}, {name:'Mint'}];
+        return route.fulfill({json:data});
+    });
+    await click('.shop-cart');
+    await click('#shopCart [data-quantity-status] [data-shop=retry]');
+    await loc('#shopCart .st-lines').waitFor();
+    assert.deepEqual(await lines(cart),['1 cup','3 + 2 lemons','<b>2</b> cloves','Amount unspecified']);
+    assert.equal(await page.locator('#shopCart .st-toggle, #shopCart .st-switch').count(),0);
     if (output) fs.writeFileSync(path.join(output,'audit.json'),JSON.stringify(audit,null,2));
 };
 

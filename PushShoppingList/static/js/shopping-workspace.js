@@ -172,6 +172,8 @@
         }
         const data = await res.json();
         if (!res.ok || !data.ok || data.viewer!==viewer) throw Error(data.error || 'Unable to open shopping data.');
+        // Header refreshes intentionally omit recipe quantities.
+        if (data.rows) data.cartLoaded = view==='cart';
         return data;
     }
     function preserve(container,html) {
@@ -194,7 +196,7 @@
     }
     function display(data, force=false) {
         const changed = data.revision!==state?.revision;
-        const rowsChanged = !changed && JSON.stringify(data.rows)!==JSON.stringify(state?.rows);
+        const rowsChanged = !changed && (data.cartLoaded!==state?.cartLoaded || JSON.stringify(data.rows)!==JSON.stringify(state?.rows));
         state=data;
         const n = state.rows.filter(r=>!checkedState(r).checked).length;
         cartButton.querySelector('span').textContent=n>99?'99+':String(n);
@@ -208,12 +210,15 @@
     async function refresh() {
         if (busy) return;
         const id = ++generation;
+        const pending = cart.querySelector('[data-quantity-status]');
+        if (drawer===cart && pending) pending.textContent='Loading quantities…';
         try {
             const data=await api(drawer===cart?'cart':'');
             if (generation===id) display(data);
         } catch (error) {
             if (generation!==id) return;
             if (!state) cart.innerHTML=heading('Shopping list')+'<div class="shop-controls">Unable to load your list.'+btn('retry','Retry')+'</div>';
+            else if (pending) pending.innerHTML='Could not load quantities. '+btn('retry','Retry');
             if (drawer===cart) message(error.message);
         }
     }
@@ -223,6 +228,9 @@
         generation++;
         try {
             const data=await api(drawer===cart?'cart':'',body);
+            // Older servers return a header-only response to a successful write.
+            if (data.cartLoaded && data.active==='current' && data.rows.some(r=>!r.id) &&
+                !data.rows.some(r=>r.totals || r.amount!=null)) data.cartLoaded=false;
             display(data);
             channel?.postMessage('changed');
             if (body.action==='quantity' && data.active==='current')
@@ -234,6 +242,7 @@
             return false;
         } finally {
             busy=false;
+            if (drawer===cart && state && !state.cartLoaded) refresh();
         }
     }
     const methodName = (m=state.method) => m==='pickup'?'Pickup':'Delivery';
@@ -245,6 +254,18 @@
         const attrs = `data-id="${escape(id)}"`;
         return `<div class="shop-step">${btn('minus','−',attrs+' aria-label="Decrease '+escape(name)+'" '+(!id&&n===1?'disabled':''))}
             <output>${n}</output>${btn('plus','+',attrs+' aria-label="Increase '+escape(name)+'" '+(n>=9999?'disabled':''))}</div>`;
+    }
+    function cartQuantity(row) {
+        if (row.id || !state.cartLoaded) return null;
+        if (window.ShoppingTotals && (row.totals?.length || row.qualification || row.sources?.length)) {
+            return window.ShoppingTotals.breakdown(row,state.active);
+        }
+        // A browser may get the new static files while the server still sends
+        // a single formatted amount. Preserve it without guessing source rows.
+        const values = row.totals?.length ? row.totals : [row.amount];
+        const lines = values.filter(value=>value!=null && String(value).trim()).map(value=>`<b>${escape(value)}</b>`).join('');
+        const note = row.qualification || (lines?'':'Amount unspecified');
+        return {amount:`<span class="st-lines">${lines}${note?`<em>${escape(note)}</em>`:''}</span>`};
     }
     function drawCart() {
         const totals = new Map();
@@ -268,7 +289,7 @@
                 else excluded++;
             }
             const metadata=[row.variant,row.size,row.label,status.checked?'Checked':status.mixed?'Partly checked':null].filter(Boolean);
-            const summary = row.id ? null : window.ShoppingTotals.breakdown(row,state.active);
+            const summary = cartQuantity(row);
             return header+`<div class="shop-line st-group${row.id?' shop-package':''}">${image?img(image):''}<div>
                 <div class="shop-line-name">${product?btn('product',row.name,'class="shop-link" data-id="'+product.id+'"'):'<strong>'+escape(row.name)+'</strong>'}
                 ${summary?.amount||''}</div>${summary?.details||''}
@@ -281,9 +302,12 @@
         const estimate = totals.size ? (excluded?'Partial estimate':'Estimated total') :
             excluded?'No prices available yet':rows?'All items checked':'Your list is empty';
         const store=place();
+        const controls = needsHint && !state.cartLoaded
+            ? '<small role="status" data-quantity-status>Loading quantities…</small>'
+            : state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active) : '';
         preserve(cart,heading('Shopping list','shopping-cart')+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
             <select data-shop="list" aria-label="Active shopping list">${state.lists.map(l=>`<option value="${escape(l.id)}" ${l.id===state.active?'selected':''}>${escape(l.name)}</option>`).join('')}</select>
-            ${window.ShoppingTotals.switcher(state.active)}
+            ${controls||''}
             <button type="button" data-shop="location" class="shop-link shop-place" aria-haspopup="dialog">
                 ${icon('map-pin')}<span>${escape(state.home)} · ${methodName()}${store?'<small>'+escape([store.label,store.address].filter(Boolean).join(' · '))+'</small>':''}</span>
                 <b>${store?'Change':'Choose store'}${icon('chevron-right')}</b></button></div>
