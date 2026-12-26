@@ -53,6 +53,29 @@ data-is-guest-demo="{{ 'true' if is_guest_demo else 'false' }}"
 
 {% block app_content_attributes %}aria-label="Recipe editor"{% endblock %}
 
+{% block app_body_start %}
+<script data-recipe-entry>
+// Mount the requested preview in one layout pass. Keep navigation available
+// on slow connections even when the recipe service has not answered yet.
+if (["", "#recipe-preview"].includes(location.hash)) {
+    const notice = document.createElement("div");
+    notice.className = "recipe-opening";
+    notice.setAttribute("role", "status");
+    notice.textContent = "Opening recipe…";
+    document.body.append(notice);
+    document.body.classList.add("opening-recipe");
+    const release = () => {
+        clearTimeout(timer);
+        document.body.classList.remove("opening-recipe");
+        notice.remove();
+        delete window.releaseRecipeEntry;
+    };
+    const timer = setTimeout(release, 900);
+    window.releaseRecipeEntry = release;
+}
+</script>
+{% endblock %}
+
 {% block app_styles %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-editor.bundle.css') }}">
 {% endblock %}
@@ -103,8 +126,10 @@ window.addEventListener("DOMContentLoaded", () => {
         const { scrollToFoodReview, scrollToIngredient, scrollToSection, activateFoodReview, inferMissingDetails } = pendingOptions;
         pendingOptions.openPreview = ["", "#recipe-preview"].includes(window.location.hash)
             && !(scrollToFoodReview || scrollToIngredient || scrollToSection || activateFoodReview || inferMissingDetails);
+        if (!pendingOptions.openPreview) window.releaseRecipeEntry?.();
         const preferences = pendingOptions.openPreview && window.initialRecipeRequest?.preferences;
         openRecipeEditor({ dataset: { recipeUrl } }, pendingOptions).then(loaded => {
+            if (!loaded) window.releaseRecipeEntry?.();
             syncRecipeEditCompactSummary();
             if (typeof openRecipeIngredientUsageTarget === "function") {
                 openRecipeIngredientUsageTarget(window.location.hash);

@@ -2,7 +2,8 @@
 const assert = require('node:assert/strict');
 
 module.exports = async ({page,loc,click,paint}) => {
-    const timings = {};
+    await page.waitForFunction(() => window.recipePaint > 0);
+    const timings = {firstRecipePaint: await page.evaluate(() => Math.round(window.recipePaint))};
     async function time(name, task) {
         const start = performance.now();
         await task();
@@ -36,10 +37,27 @@ module.exports = async ({page,loc,click,paint}) => {
     });
     await bottle.click();
     assert.equal(await unit.inputValue(), 'bottle');
+    // Keep the end-to-end automation time, and separately measure the actual
+    // click to a painted, server-confirmed shopping refresh without polling lag.
+    await form.locator('[data-correct]').evaluate(button => {
+        button.addEventListener('click', () => {
+            const start = performance.now();
+            const status = document.querySelector('#shoppingReview');
+            new MutationObserver((_, observer) => {
+                if (!status.querySelector('[role=status]')?.textContent.includes('Shopping quantities refreshed')) return;
+                observer.disconnect();
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    window.savePaint = performance.now() - start;
+                }));
+            }).observe(status, {childList:true, subtree:true, characterData:true});
+        }, {once:true, capture:true});
+    });
     await time('save', async () => {
         await form.locator('[data-correct]').click();
         await dock.getByText(/Shopping quantities refreshed/).waitFor();
     });
+    await page.waitForFunction(() => window.savePaint > 0);
+    timings.savePaint = await page.evaluate(() => Math.round(window.savePaint));
     await time('next', async () => {
         await dock.locator('[data-edit=next]').click();
         await unit.waitFor();

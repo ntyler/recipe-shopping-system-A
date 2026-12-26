@@ -23,7 +23,11 @@ def test_shared_appearance_bootstrap_is_loaded_before_css_on_every_app_layout_pa
     include = '{% include "includes/public_theme_head.html" %}'
     assert layout.count(include) == 1
     assert layout.index(include) < layout.index('filename=\'css/app.css\'')
-    for stylesheet in ("light-mode.css", "light-mode-recipes.css", "light-mode-reference.css"):
+    from PushShoppingList.services.static_asset_service import RECIPE_BUNDLES
+    assert RECIPE_BUNDLES["css/recipe-display.bundle.css"][:3] == (
+        "light-mode", "light-mode-recipes", "light-mode-reference",
+    )
+    for stylesheet in ("light-mode.css", "recipe-display.bundle.css"):
         link = f"filename='css/{stylesheet}'"
         assert layout.index(include) < layout.index(link)
         assert layout.index("{% block app_styles %}") < layout.index(link)

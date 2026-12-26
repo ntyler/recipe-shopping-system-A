@@ -17,6 +17,13 @@ MAX_COMPRESS_SIZE = 4 * 1024 * 1024
 # Fixed, public resources only. Keep relative URLs in the original directory
 # and preserve the order of classic scripts and the stylesheet cascade.
 RECIPE_BUNDLES = {
+    "js/shopping.bundle.js": ("notifications", "shopping-totals", "shopping-estimates", "shopping-workspace"),
+    "js/app-catalogs.bundle.js": (
+        "store-sections/StoreSectionColorMap", "store-sections/StoreSectionBadge",
+        "store-sections/StoreSectionDisplay", "store-sections/StoreSectionEditor",
+        "currency-data", "country-territory-catalog",
+    ),
+    "js/ingredient-tools.bundle.js": ("editor-utils", "ingredient-assessments", "food-label-scanner", "food-questions"),
     "css/recipe-preview.bundle.css": (
         "ingredient-choices", "recipe-preview", "food-rule-workspace", "package-scanner",
     ),
@@ -24,12 +31,12 @@ RECIPE_BUNDLES = {
         "recipe-edit-summary", "recipe-edit-sources", "recipe-preview-sources", "recipe-edit-cover-dialog",
     ),
     "css/recipe-display.bundle.css": (
-        "light-mode-recipes", "light-mode-reference", "recipe-discovery",
+        "light-mode", "light-mode-recipes", "light-mode-reference", "recipe-discovery",
         "food-questions", "food-label-scanner",
     ),
     "js/recipe-preview.bundle.js": (
         "ingredient-choices", "meal-plan-schedule", "meal-plan-panel", "meal-plan-shopping",
-        "planner-views", "recipe-preview-renderer", "recipe-reading", "recipe-preview",
+        "planner-views", "recipe-preview-renderer", "recipe-reading", "recipe-preview", "recipe-edit-guard",
     ),
     "js/recipe-editor.bundle.js": (
         "recipe-ai-impact", "recipe-edit-summary", "recipe-ai-tool-help", "recipe-edit-sections",
@@ -126,10 +133,17 @@ def warm_startup_resources(app):
         for name in RECIPE_BUNDLES:
             _bundle(name)
         # Avoid compressing the flag sprite on the first recipe that uses it.
-        for name in ("css/app.css", "js/app.js", "vendor/flag-icons/flags-4x3.svg"):
+        for name in (
+            "css/app.css", "js/app.js", "vendor/flag-icons/flags-4x3.svg",
+            "css/recipe-reading.css", "css/shopping-workspace.css", "js/recipe-discovery.js",
+            "js/recipe-preview-review.js", "js/food-rule-workspace.js", "js/package-scanner.js",
+        ):
             asset = _asset(name)
             if asset:
                 _compressed(asset[0], asset[2])
+        # Parse the packaged symbols once, before the first tagged recipe.
+        from .recipe_preview_service import preview_flag_symbols
+        preview_flag_symbols()
 
 
 def public_asset_response():

@@ -148,7 +148,7 @@ export async function openCorrection({data,source,problem,target,latest,send,dra
                 if (integratedRecipePreview!==state) return;
                 state.quick.leave({replacing:true});
                 globalThis.recipeEditGuard.accepted(editor,recipe);
-                populateRecipeEditor(recipe,target.url,{correctedIndex:item.index});
+                populateRecipeEditor(recipe,target.url,{correctedIndex:item.index,deferIngredientControls:true});
                 state.draft=recipePreviewDraft();
                 state.selections=undefined;
                 await refreshIntegratedRecipePreview({statusMessage:'Ingredient saved.'});

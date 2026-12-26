@@ -193,6 +193,10 @@ def stable_identifier(prefix, *values):
 
 def requirement_id(item, index=0):
     item = canonical_ingredient_option_aliases(item) if isinstance(item, dict) else {}
+    return _canonical_requirement_id(item, index)
+
+
+def _canonical_requirement_id(item, index):
     return clean_text(
         item.get("ingredient_requirement_id")
         or item.get("recipe_ingredient_id")
@@ -214,6 +218,10 @@ def original_option_id(item, index=0):
 
 def substitution_rows(item):
     item = canonical_ingredient_option_aliases(item) if isinstance(item, dict) else {}
+    return _substitution_rows(item)
+
+
+def _substitution_rows(item):
     value = next((
         candidate
         for candidate in (item.get(field) for field in SUBSTITUTION_FIELDS)
@@ -323,11 +331,14 @@ def alternative_option_type(rows):
 
 def grouped_substitution_rows(item, index=0):
     item = canonical_ingredient_option_aliases(item) if isinstance(item, dict) else {}
-    parent_id = requirement_id(item, index)
+    return _grouped_substitution_rows(item, _canonical_requirement_id(item, index))
+
+
+def _grouped_substitution_rows(item, parent_id):
     groups = []
     by_id = {}
 
-    for row_index, source_row in enumerate(substitution_rows(item)):
+    for row_index, source_row in enumerate(_substitution_rows(item)):
         row = deepcopy(source_row)
         group_id = clean_text(
             row.get("alternative_id")
@@ -437,9 +448,10 @@ def option_item(item, *, nested=False):
 def ingredient_requirement(item, index=0):
     item = item if isinstance(item, dict) else {"ingredient": item}
     item = canonical_ingredient_option_aliases(item)
-    req_id = requirement_id(item, index)
-    original_id = original_option_id(item, index)
-    groups = grouped_substitution_rows(item, index)
+    # All three lookups read the same detached, alias-normalized row.
+    req_id = _canonical_requirement_id(item, index)
+    original_id = f"original:{req_id}"
+    groups = _grouped_substitution_rows(item, req_id)
     explicit_original_group = next(
         (group for group in groups if group["option_type"] == "original"),
         None,
@@ -604,14 +616,14 @@ def migrate_ingredient_requirement(item, index=0):
         return item
 
     migrated = canonical_ingredient_option_aliases(item)
-    req_id = requirement_id(migrated, index)
+    req_id = _canonical_requirement_id(migrated, index)
     migrated["recipe_ingredient_id"] = clean_text(
         migrated.get("recipe_ingredient_id")
     ) or req_id
     migrated["source_text"] = clean_text(
         migrated.get("source_text") or migrated.get("original_text")
     )
-    groups = grouped_substitution_rows(migrated, index)
+    groups = _grouped_substitution_rows(migrated, req_id)
     flat_rows = []
     for group_index, group in enumerate(groups):
         for component_index, row in enumerate(group["rows"]):

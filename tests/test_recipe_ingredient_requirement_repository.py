@@ -666,6 +666,39 @@ def test_malformed_legacy_alternatives_are_reported_preserved_and_backfilled(
     assert exported[0]["substitutions"] == malformed_values
 
 
+def test_shopping_batch_preserves_option_order_scope_and_json_fallback(monkeypatch, tmp_path):
+    db_path = configure_isolated_repository(monkeypatch, tmp_path)
+    urls = [f"https://example.test/recipe/{n}" for n in range(5)]
+    keys = [master_data.recipe_id_for_url(url) for url in urls]
+    for index, url in enumerate(urls):
+        recipe = dict(repository_round_trip_recipe(), source_url=url)
+        if index == 1:
+            recipe["ingredients"] = []
+        repository.save_recipe_ingredient_requirements(
+            url, recipe, user_id="user-b" if index == 4 else "user-a", sync_compatibility=False,
+        )
+    expected = repository.load_legacy_ingredients_from_sql(urls[0], "user-a")
+    assert expected and len(expected) == 3
+    with sqlite3.connect(db_path) as db:
+        db.execute("UPDATE recipe_ingredient_requirement_sync SET requirement_count = 99 WHERE recipe_id = ?",
+                   (keys[2],))
+        db.execute("DELETE FROM recipe_ingredient_options WHERE requirement_id IN "
+                   "(SELECT id FROM recipe_ingredient_requirements WHERE recipe_id = ?)", (keys[3],))
+    statements = []
+    connect = sqlite3.connect
+
+    def traced(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    # Missing rows fall back to JSON. An explicit empty list must stay empty.
+    batch = repository.shopping_ingredients_by_recipe(keys + [f"missing-{n}" for n in range(82)], "user-a")
+    assert batch == {keys[0]: expected, keys[1]: []}
+    assert len([s for s in statements if s.lstrip().upper().startswith("SELECT")]) <= 5
+
+
 def test_same_recipe_and_stable_ids_are_isolated_per_user(monkeypatch, tmp_path):
     configure_isolated_repository(monkeypatch, tmp_path)
     recipe_url = "https://example.test/shared-requirement/"

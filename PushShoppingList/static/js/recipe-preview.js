@@ -910,13 +910,16 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
     });
     state.disposeOptions = bindRecipePreviewOptions(content, state);
     syncPdfSettingsButton(state);
-    if (!quick) requestAnimationFrame(() => {
+    function focusPreview() {
         if (integratedRecipePreview !== state) return;
-        content.scrollTop = 0;
-        document.querySelector('[data-app-main-shell]')?.scrollTo(0, 0);
+        if (!initialOpen) {
+            content.scrollTop = 0;
+            document.querySelector('[data-app-main-shell]')?.scrollTo(0, 0);
+        }
         if (document.activeElement === document.body || document.activeElement === state.trigger)
             page.querySelector('[data-preview-action="back"]').focus({preventScroll: true});
-    });
+    }
+    if (!quick && !initialOpen) requestAnimationFrame(focusPreview);
     globalThis.recipeEditGuard?.render();
     state.pdfPreferences = bindRecipePdfPreferences(state, preferences);
     if (state.pdfPreferences) {
@@ -943,7 +946,14 @@ async function openIntegratedRecipePreview({history = true, quick = false, prefe
         await startQuickEdit(state);
         if (integratedRecipePreview === state) void refreshRecipePreviewMeals(state);
     } else {
-        await Promise.all([refreshIntegratedRecipePreview(), refreshRecipePreviewMeals(state)]);
+        const projection = refreshIntegratedRecipePreview();
+        // The draft is now hidden and the preview controls are mounted.
+        // Lay out navigation while the server calculates the ingredient totals.
+        if (initialOpen) {
+            window.releaseRecipeEntry?.();
+            if (!quick) requestAnimationFrame(focusPreview);
+        }
+        await Promise.all([projection, refreshRecipePreviewMeals(state)]);
     }
     if (previewUrl.searchParams.get("food_review") === "1" && integratedRecipePreview === state && state.projectionReady) {
         previewUrl.searchParams.delete("food_review");

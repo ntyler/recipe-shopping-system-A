@@ -1404,116 +1404,149 @@ def close_request_requirement_connection(_error=None):
             connection.close()
 
 
+def _read_requirement_groups(active_connection, user_id, recipe_ids):
+    """Fetch one bounded batch. Join by database row IDs, never by display name."""
+    placeholders = ",".join("?" for _ in recipe_ids)
+    counts = {
+        row["recipe_id"]: int(row["requirement_count"] or 0)
+        for row in active_connection.execute(
+            f"""SELECT recipe_id, requirement_count FROM recipe_ingredient_requirement_sync
+                 WHERE user_id = ? AND recipe_id IN ({placeholders})""",
+            (user_id, *recipe_ids),
+        )
+    }
+    if not counts:
+        return {}
+    placeholders = ",".join("?" for _ in counts)
+    parameters = (user_id, *counts)
+    requirement_rows = active_connection.execute(
+        f"""
+        SELECT *
+          FROM recipe_ingredient_requirements
+         WHERE user_id = ? AND recipe_id IN ({placeholders})
+         ORDER BY sort_order ASC, id ASC
+        """,
+        parameters,
+    ).fetchall()
+    option_rows = active_connection.execute(
+        f"""
+        SELECT o.*
+          FROM recipe_ingredient_options o
+          JOIN recipe_ingredient_requirements r ON r.id = o.requirement_id
+         WHERE r.user_id = ? AND r.recipe_id IN ({placeholders})
+         ORDER BY r.sort_order ASC, r.id ASC, o.sort_order ASC, o.id ASC
+        """,
+        parameters,
+    ).fetchall()
+    item_rows = active_connection.execute(
+        f"""
+        SELECT i.*, m.name AS master_name
+          FROM recipe_ingredient_option_items i
+          JOIN recipe_ingredient_options o ON o.id = i.option_id
+          JOIN recipe_ingredient_requirements r ON r.id = o.requirement_id
+          LEFT JOIN ingredients m
+            ON m.id = i.ingredient_id AND m.user_id = r.user_id
+         WHERE r.user_id = ? AND r.recipe_id IN ({placeholders})
+         ORDER BY r.sort_order ASC, r.id ASC, o.sort_order ASC, o.id ASC,
+                  i.sort_order ASC, i.id ASC
+        """,
+        parameters,
+    ).fetchall()
+
+    items_by_option = {}
+    for row in item_rows:
+        item = dict(row)
+        option_row_id = int(item.pop("option_id"))
+        item.pop("id", None)
+        item.pop("created_at", None)
+        item.pop("updated_at", None)
+        metadata = _json_object(item.pop("metadata_json", "{}"))
+        item["metadata"] = metadata
+        item["unit_review_required"] = bool(item.get("unit_review_required"))
+        item["unit_custom"] = bool(item.get("unit_custom"))
+        item["store_section_user_confirmed"] = bool(
+            item.get("store_section_user_confirmed")
+        )
+        item["optional"] = bool(item.get("optional"))
+        item["ingredient"] = clean_text(
+            item.get("raw_name")
+            or item.get("master_name")
+            or item.get("normalized_name")
+        )
+        items_by_option.setdefault(option_row_id, []).append(item)
+
+    options_by_requirement = {}
+    for row in option_rows:
+        option = dict(row)
+        option_row_id = int(option.pop("id"))
+        requirement_row_id = int(option.pop("requirement_id"))
+        option.pop("created_at", None)
+        option.pop("updated_at", None)
+        option["id"] = option.pop("option_id")
+        option["recipe_authored"] = bool(option.get("recipe_authored"))
+        option["metadata"] = _json_object(option.pop("metadata_json", "{}"))
+        option["items"] = items_by_option.get(option_row_id, [])
+        options_by_requirement.setdefault(requirement_row_id, []).append(option)
+
+    groups = {key: [] for key in counts}
+    for row in requirement_rows:
+        requirement = dict(row)
+        requirement_row_id = int(requirement.pop("id"))
+        requirement.pop("user_id", None)
+        recipe_id = requirement.pop("recipe_id")
+        requirement.pop("created_at", None)
+        requirement.pop("updated_at", None)
+        requirement["id"] = requirement.pop("requirement_id")
+        requirement["selection_required"] = bool(
+            requirement.get("selection_required")
+        )
+        requirement["metadata"] = _json_object(
+            requirement.pop("metadata_json", "{}")
+        )
+        requirement["options"] = options_by_requirement.get(
+            requirement_row_id,
+            [],
+        )
+        groups[recipe_id].append(requirement)
+    # A partial sync must fall back to the JSON output. An explicitly synced
+    # empty recipe, on the other hand, supersedes its previous ingredients.
+    return {
+        key: rows for key, rows in groups.items()
+        if len(rows) == counts[key] and all(row["options"] for row in rows)
+    }
+
+
+def _load_requirement_groups(connection, user_id, recipe_ids):
+    if connection is None or not master_data.recipe_master_table_exists(
+        connection, "recipe_ingredient_requirement_sync"
+    ):
+        return {}
+    groups = {}
+    for start in range(0, len(recipe_ids), 400):
+        groups.update(_read_requirement_groups(connection, user_id, recipe_ids[start:start + 400]))
+    return groups
+
+
 def load_recipe_ingredient_requirements(recipe_url, user_id=None, *, connection=None):
     """Load one user-scoped normalized hierarchy, or ``None`` if unsynced."""
     user_id = master_data.scoped_recipe_user_id(user_id)
     recipe_id = master_data.recipe_id_for_url(recipe_url)
     if not user_id or not recipe_id:
         return None
-
-    def load(active_connection):
-        status = recipe_requirement_sync_status(
-            recipe_url,
-            user_id,
-            connection=active_connection,
-        )
-        if status is None:
-            return None
-        requirement_rows = active_connection.execute(
-            """
-            SELECT *
-              FROM recipe_ingredient_requirements
-             WHERE user_id = ? AND recipe_id = ?
-             ORDER BY sort_order ASC, id ASC
-            """,
-            (user_id, recipe_id),
-        ).fetchall()
-        option_rows = active_connection.execute(
-            """
-            SELECT o.*
-              FROM recipe_ingredient_options o
-              JOIN recipe_ingredient_requirements r ON r.id = o.requirement_id
-             WHERE r.user_id = ? AND r.recipe_id = ?
-             ORDER BY r.sort_order ASC, r.id ASC, o.sort_order ASC, o.id ASC
-            """,
-            (user_id, recipe_id),
-        ).fetchall()
-        item_rows = active_connection.execute(
-            """
-            SELECT i.*, m.name AS master_name
-              FROM recipe_ingredient_option_items i
-              JOIN recipe_ingredient_options o ON o.id = i.option_id
-              JOIN recipe_ingredient_requirements r ON r.id = o.requirement_id
-              LEFT JOIN ingredients m
-                ON m.id = i.ingredient_id AND m.user_id = r.user_id
-             WHERE r.user_id = ? AND r.recipe_id = ?
-             ORDER BY r.sort_order ASC, r.id ASC, o.sort_order ASC, o.id ASC,
-                      i.sort_order ASC, i.id ASC
-            """,
-            (user_id, recipe_id),
-        ).fetchall()
-
-        items_by_option = {}
-        for row in item_rows:
-            item = dict(row)
-            option_row_id = int(item.pop("option_id"))
-            item.pop("id", None)
-            item.pop("created_at", None)
-            item.pop("updated_at", None)
-            metadata = _json_object(item.pop("metadata_json", "{}"))
-            item["metadata"] = metadata
-            item["unit_review_required"] = bool(item.get("unit_review_required"))
-            item["unit_custom"] = bool(item.get("unit_custom"))
-            item["store_section_user_confirmed"] = bool(
-                item.get("store_section_user_confirmed")
-            )
-            item["optional"] = bool(item.get("optional"))
-            item["ingredient"] = clean_text(
-                item.get("raw_name")
-                or item.get("master_name")
-                or item.get("normalized_name")
-            )
-            items_by_option.setdefault(option_row_id, []).append(item)
-
-        options_by_requirement = {}
-        for row in option_rows:
-            option = dict(row)
-            option_row_id = int(option.pop("id"))
-            requirement_row_id = int(option.pop("requirement_id"))
-            option.pop("created_at", None)
-            option.pop("updated_at", None)
-            option["id"] = option.pop("option_id")
-            option["recipe_authored"] = bool(option.get("recipe_authored"))
-            option["metadata"] = _json_object(option.pop("metadata_json", "{}"))
-            option["items"] = items_by_option.get(option_row_id, [])
-            options_by_requirement.setdefault(requirement_row_id, []).append(option)
-
-        requirements = []
-        for row in requirement_rows:
-            requirement = dict(row)
-            requirement_row_id = int(requirement.pop("id"))
-            requirement.pop("user_id", None)
-            requirement.pop("recipe_id", None)
-            requirement.pop("created_at", None)
-            requirement.pop("updated_at", None)
-            requirement["id"] = requirement.pop("requirement_id")
-            requirement["selection_required"] = bool(
-                requirement.get("selection_required")
-            )
-            requirement["metadata"] = _json_object(
-                requirement.pop("metadata_json", "{}")
-            )
-            requirement["options"] = options_by_requirement.get(
-                requirement_row_id,
-                [],
-            )
-            requirements.append(requirement)
-        return requirements
-
     if connection is not None:
-        return load(connection)
+        return _load_requirement_groups(connection, user_id, [recipe_id]).get(recipe_id)
     with _existing_requirement_connection() as managed_connection:
-        return load(managed_connection) if managed_connection is not None else None
+        return _load_requirement_groups(managed_connection, user_id, [recipe_id]).get(recipe_id)
+
+
+def shopping_ingredients_by_recipe(recipe_ids, user_id=None):
+    """Read live SQL ingredients for the current list, keyed by normalized recipe URL."""
+    user_id = master_data.scoped_recipe_user_id(user_id)
+    if not user_id or not recipe_ids:
+        return {}
+    with _existing_requirement_connection() as connection:
+        groups = _load_requirement_groups(connection, user_id, list(recipe_ids))
+    return {key: legacy_ingredients_from_requirements(rows) for key, rows in groups.items()}
 
 
 def load_legacy_ingredients_from_sql(recipe_url, user_id=None, *, connection=None):
@@ -1554,7 +1587,7 @@ def _readonly_sync_exists(user_id, recipe_id):
     connection = None
     try:
         connection = sqlite3.connect(
-            f"file:{db_path.as_posix()}?mode=ro",
+            f"{db_path.resolve().as_uri()}?mode=ro",
             uri=True,
             timeout=5,
         )

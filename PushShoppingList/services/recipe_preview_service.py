@@ -28,7 +28,7 @@ from PushShoppingList.services.ingredient_option_service import (
     IngredientOptionSelectionRequired,
     ingredient_requirements,
     normalize_selection_map,
-    resolve_ingredient_requirements,
+    resolve_prepared_requirements,
 )
 from PushShoppingList.services.recipe_quantity_service import (
     recipe_base_ingredient_quantity,
@@ -129,9 +129,10 @@ def preview_option_items(recipe, requirement_id, option, scale, type_registry=No
     return rows
 
 
-def resolve_preview_recipe(recipe, scale, selections=None, type_registry=None):
+def resolve_preview_recipe(recipe, scale, selections=None, type_registry=None, *, requirements=None):
     """Return resolved/scaled recipe data and the actual selection map, without writes."""
-    requirements = ingredient_requirements(recipe)
+    if requirements is None:
+        requirements = ingredient_requirements(recipe)
     requested = normalize_selection_map(selections)
     # An option can disappear while editing. In that case use the authored
     # default, not an arbitrary first alternative or an omitted requirement.
@@ -142,7 +143,7 @@ def resolve_preview_recipe(recipe, scale, selections=None, type_registry=None):
                for option in requirement["options"])
     }
     try:
-        resolution = resolve_ingredient_requirements(recipe, effective, require_all=True)
+        resolution = resolve_prepared_requirements(requirements, effective, require_all=True)
     except IngredientOptionSelectionRequired as exc:
         raise RecipePreviewError(
             "Choose a default option for each ingredient choice before previewing.",
@@ -155,7 +156,7 @@ def resolve_preview_recipe(recipe, scale, selections=None, type_registry=None):
         option_id = resolution["selected_options"][requirement["id"]]
         option = next(item for item in requirement["options"] if item["id"] == option_id)
         rows.extend(preview_option_items(recipe, requirement["id"], option, scale, type_registry))
-    resolved = deepcopy(recipe)
+    resolved = deepcopy({key: value for key, value in recipe.items() if key != "ingredients"})
     resolved["ingredients"] = rows
     resolved["servings"] = scale_servings(recipe_base_servings(recipe), scale)
     resolved["quantity"] = 1
@@ -185,8 +186,10 @@ def scaled_ingredient_heading(value, scale):
     return re.sub(pattern, replace, normalize_fraction_text(value), flags=re.I)
 
 
-def preview_ingredient_groups(recipe, rows, selected, scale, type_registry=None):
+def preview_ingredient_groups(recipe, rows, selected, scale, type_registry=None, *, requirements=None):
     """Keep authored requirement headings separate from the purchasable bundle."""
+    if requirements is None:
+        requirements = ingredient_requirements(recipe)
     by_requirement = {}
     for row in rows:
         by_requirement.setdefault(row["requirement_id"], []).append(row)
@@ -204,7 +207,7 @@ def preview_ingredient_groups(recipe, rows, selected, scale, type_registry=None)
                           "items": preview_option_items(recipe, requirement["id"], option, scale, type_registry)}
                          for option in requirement["options"]],
              "items": by_requirement.get(requirement["id"], [])}
-            for requirement in ingredient_requirements(recipe)]
+            for requirement in requirements]
 
 
 def _nutrition_source(recipe):
@@ -476,7 +479,12 @@ def project_recipe_preview(payload, url, saved, recipe):
     draft = payload.get("recipe")
     options = preview_options(payload.get("options"), recipe)
     type_registry = ingredient_type_service.ingredient_type_registry_payload()
-    resolved, selected = resolve_preview_recipe(recipe, options["scale"], payload.get("ingredient_option_selections"), type_registry)
+    # Selections, scaled rows and the option headings all refer to the same draft.
+    requirements = ingredient_requirements(recipe)
+    resolved, selected = resolve_preview_recipe(
+        recipe, options["scale"], payload.get("ingredient_option_selections"), type_registry,
+        requirements=requirements,
+    )
     nutrition, basis, nutrition_mode, nutrition_modes, nutrition_notice, source_mode, factor = preview_nutrition(
         recipe, options["scale"], options["nutrition_mode"]
     )
@@ -529,7 +537,10 @@ def project_recipe_preview(payload, url, saved, recipe):
         "ingredients": [{**row, "ingredient": text(row.get("ingredient")),
                          "preparation": text(row.get("preparation")), "notes": text(row.get("notes"))}
                         for row in resolved["ingredients"]],
-        "ingredient_groups": preview_ingredient_groups(recipe, resolved["ingredients"], selected, options["scale"], type_registry),
+        "ingredient_groups": preview_ingredient_groups(
+            recipe, resolved["ingredients"], selected, options["scale"], type_registry,
+            requirements=requirements,
+        ),
         "equipment": [{"id": text(row.get("equipment_row_id") or row.get("row_id") or row.get("id")) or str(index),
                        "name": row["equipment"]}
                       for index, row in enumerate(recipe_edit_service.normalize_equipment_records(recipe.get("equipment", [])), start=1)],

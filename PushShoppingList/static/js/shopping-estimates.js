@@ -265,6 +265,9 @@
         dialog.querySelector('button[type=submit]').disabled = !dialog.querySelector(selected);
     }
     function update(list, rows) {
+        // The workspace synchronously discards the hidden cart while the
+        // review owns the dock. Don't rebuild its entire list just to drop it.
+        window.dispatchEvent(new CustomEvent('shopping-quantities-applied',{detail:list}));
         const changes = new Map(rows.map(row=>[row.quantity_id,row]));
         document.querySelectorAll('[data-st-list]').forEach(root=>{
             if (root.dataset.stList!==list) return;
@@ -285,7 +288,6 @@
             }
             root.scrollTop = scroll;
         });
-        window.dispatchEvent(new CustomEvent('shopping-quantities-applied',{detail:list}));
     }
     async function jump(link) {
         const s=session;

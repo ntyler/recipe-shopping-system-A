@@ -9,6 +9,17 @@ const {cookie,totals,estimates,mealHtml}=JSON.parse(fs.readFileSync(0,'utf8'));
     const page=await browser.newPage({viewport:{width:1912,height:914},reducedMotion:'reduce'});
     const errors=[],output=process.env.RECIPE_SCREENSHOTS;
     page.setDefaultTimeout(26000);
+    if (estimates==='performance') {
+        await page.addInitScript(() => {
+            new MutationObserver((_, observer) => {
+                if (!document.querySelector('.recipe-preview-ingredients .recipe-task-row')) return;
+                observer.disconnect();
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    window.recipePaint = performance.now();
+                }));
+            }).observe(document, {childList:true, subtree:true});
+        });
+    }
     await page.context().addCookies([{...cookie,url:base}]);
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('**/*',r=>{

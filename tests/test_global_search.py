@@ -809,6 +809,10 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         const ready = () => preview.locator('.recipe-preview-card[aria-busy=false] h1').filter({hasText:'Tomato Soup'}).waitFor();
         await ready();
         assert(await editor.isHidden());
+        const cuisine = editor.locator('[data-recipe-edit-multiselect-field="cuisine"] [data-recipe-edit-multiselect-chips]');
+        assert(await cuisine.evaluate(el => el.hasAttribute('data-icons-pending')));
+        assert.equal(await page.evaluate(() => performance.getEntriesByType('resource')
+            .some(entry => entry.name.includes('flags-4x3.svg'))), false);
         const initialDraft = await page.evaluate(() => {
             const rows = recipeEditIngredientRows();
             if (!rows.length || !rows.every(row => row.pendingIngredientControls))
@@ -836,6 +840,8 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         await preview.getByRole('button', {name:'Back to Editor'}).click();
         await page.waitForURL(u => u.hash === '#recipe-editor');
         assert(await editor.isVisible());
+        assert.equal(await cuisine.evaluate(el => el.hasAttribute('data-icons-pending')), false);
+        assert(await cuisine.locator('svg.cuisine-category-flag-svg use').count() > 0);
         assert(await page.evaluate(() => recipeEditIngredientRows().every(row =>
             !row.pendingIngredientControls && row.querySelector('[data-recipe-ingredient-edit-panel]'))));
         assert.equal(await page.evaluate(() => recipeEditorCurrentSaveSnapshot()), initialDraft);

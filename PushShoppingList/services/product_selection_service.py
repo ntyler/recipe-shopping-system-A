@@ -42,6 +42,7 @@ from PushShoppingList.services.purchase_mapping_service import purchase_mapping_
 from PushShoppingList.services.purchase_mapping_service import purchase_mapping_for_recipe_ingredient
 from PushShoppingList.services.recipe_ingredient_service import load_recipe_ingredients
 from PushShoppingList.services.recipe_ingredient_requirement_service import recipe_data_with_sql_requirements
+from PushShoppingList.services.recipe_ingredient_requirement_service import shopping_ingredients_by_recipe
 from PushShoppingList.services.openai_model_service import supports_custom_temperature
 from PushShoppingList.services.recipe_quantity_service import effective_recipe_quantity
 from PushShoppingList.services.recipe_quantity_service import format_quantity_display
@@ -402,6 +403,8 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
         live_keys = {key for key in live_keys
                      if not isinstance(recipe_meta.get(key, {}).get("shopping_preview_recipe"), dict)}
         outputs = load_saved_recipe_outputs(live_keys)
+        for key, ingredients in shopping_ingredients_by_recipe(outputs.keys()).items():
+            outputs[key] = dict(outputs[key], ingredients=ingredients)
         choices = {}
         if outputs:
             for url, selected in load_recipe_selections()["recipes"].items():
@@ -528,7 +531,8 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
         if not snapshot:
             # Always read the current persisted requirements and choices before
             # consulting the cache. Neither timestamps nor a URL imply freshness.
-            recipe_data = recipe_data_with_sql_requirements(url, recipe_data)
+            if not for_shopping:
+                recipe_data = recipe_data_with_sql_requirements(url, recipe_data)
             selections = choices.get(key, {}) if for_shopping else load_recipe_option_selections(url)
         args = (recipe, meta, recipe_data, snapshot, selections)
         if for_shopping:

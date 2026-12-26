@@ -278,7 +278,9 @@ def test_recipe_editor_currency_catalog_and_dark_accessible_menu_are_config_driv
     assert 'currency.classification === "Currency"' in currency_data
     assert "function getCurrencyByNumericCode(input)" in currency_data
     assert "function searchCurrencies(query" in currency_data
-    assert layout.index("js/currency-data.js") < layout.index("js/app.js")
+    from PushShoppingList.services.static_asset_service import RECIPE_BUNDLES
+    assert "currency-data" in RECIPE_BUNDLES["js/app-catalogs.bundle.js"]
+    assert layout.index("js/app-catalogs.bundle.js") < layout.index("js/app.js")
     assert "RECIPE_EDIT_CURRENCY_CATALOG.spendableCurrencies" in script
     assert 'data-recipe-edit-currency-trigger' in template
     assert 'aria-label="Menu price currency, $ USD, US Dollar"' in template

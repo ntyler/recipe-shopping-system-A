@@ -25991,6 +25991,19 @@ function closeRecipeEditor(options = {}) {
 }
 
 function populateRecipeEditor(recipe, originalUrl, options = {}) {
+    // Field setters normally update the save button and history. During a
+    // synchronous load they'd compare partial rows against the previous recipe.
+    const form = document.getElementById("recipeEditForm");
+    if (!form || options.preserveSavedState) return fillRecipeEditor(recipe, originalUrl, options);
+    form.loadingSavedRecipe = true;
+    try {
+        fillRecipeEditor(recipe, originalUrl, options);
+    } finally {
+        delete form.loadingSavedRecipe;
+    }
+}
+
+function fillRecipeEditor(recipe, originalUrl, options) {
     clearRecipeIngredientScrollReserve(appMainScrollRegion());
     const form = document.getElementById("recipeEditForm");
     const preserveSavedState = options.preserveSavedState === true;
@@ -26138,6 +26151,7 @@ function populateRecipeEditor(recipe, originalUrl, options = {}) {
                 });
                 const replacement = addRecipeIngredientRow(recipe.ingredients[index], {
                     persistedIndex: index, deferChoiceInitialization: true,
+                    deferControls: options.deferIngredientControls,
                 });
                 replacement.recipeIngredientColumnViewCanonicalOrder = rows[index].recipeIngredientColumnViewCanonicalOrder;
                 rows[index].replaceWith(replacement);
@@ -26259,6 +26273,11 @@ function batchRecipeIngredientRows(list, appendRows) {
 // Preview and shopping corrections use the actual draft inputs, but don't
 // need the full editor's dialogs, drag handles, or alternate table views.
 function finishRecipeIngredientControls() {
+    const cuisine = recipeEditMultiselectParts("cuisine");
+    if (cuisine?.chips.hasAttribute("data-icons-pending")) renderRecipeEditMultiselect("cuisine");
+    if (document.getElementById("recipeEditHealthList")?.hasAttribute("data-health-pending")) {
+        updateRecipeEditorHealth();
+    }
     const list = document.getElementById("recipeEditIngredients");
     const pending = recipeEditIngredientRows().filter(row => row.pendingIngredientControls);
     if (!pending.length) return;
@@ -28737,6 +28756,10 @@ function removeRecipeEditMultiselectValue(kind, index) {
 function renderRecipeEditMultiselect(kind) {
     const parts = recipeEditMultiselectParts(kind);
     if (!parts) return;
+    // The preview has its own inline flag. Loading the full picker sprite for
+    // a hidden chip also makes the browser parse all of its unused symbols.
+    const deferIcons = kind === "cuisine" && !!parts.chips.closest("#recipeEditModal.is-loading-preview, #recipeEditModal[hidden]");
+    parts.chips.toggleAttribute("data-icons-pending", deferIcons);
     const values = recipeEditMultiselectValues(kind);
     const copy = recipeEditMultiselectCopy(kind);
     const aiInferred = recipeEditMultiselectSource(kind) === CATEGORY_SOURCE_AI_INFERRED;
@@ -28745,7 +28768,7 @@ function renderRecipeEditMultiselect(kind) {
         const chip = document.createElement("span");
         chip.className = "recipe-edit-tag-chip";
         if (aiInferred) chip.classList.add("is-ai-inferred");
-        if (kind === "cuisine") {
+        if (kind === "cuisine" && !deferIcons) {
             const visual = recipeEditCuisineIconVisual(recipeEditMultiselectIcon(kind, value));
             if (visual) chip.appendChild(visual);
         }
@@ -34542,6 +34565,8 @@ function applyRecipeEditIngredientColumnLayout() {
 }
 
 function refreshRecipeEditIngredientColumnLayout() {
+    if (document.getElementById("recipeEditModal")?.matches(".is-loading-preview, [hidden]")
+        && !recipeEditIngredientColumnMoveState && !recipeEditIngredientColumnResizeState) return;
     const tableScroll = document.querySelector("[data-recipe-edit-ingredient-table-scroll]");
     if (!tableScroll) return;
     const available = recipeEditIngredientColumnLayoutIsAvailable(tableScroll);
@@ -36221,9 +36246,11 @@ function setRecipeEditIngredientView(value, options = {}) {
     if (recipeEditIngredientView === "choices" && view !== "choices") {
         recipeEditIngredientRows().forEach(row => updateRecipeIngredientSummary(row));
     }
-    const scrollState = recipeEditIngredientViewScrollState();
+    // Setting up an unopened editor cannot move the reader. Avoid forcing
+    // layout of the entire application just to restore the same coordinates.
+    const scrollState = recipeEditorIsBehindPreview() ? null : recipeEditIngredientViewScrollState();
     const tablePanel = section.querySelector('[data-recipe-ingredient-view-panel="table"]');
-    if (view !== "table" && tablePanel && !tablePanel.hidden) {
+    if (scrollState && view !== "table" && tablePanel && !tablePanel.hidden) {
         const tableHeight = Math.ceil(tablePanel.getBoundingClientRect().height);
         if (tableHeight > 0) {
             section.style.setProperty(
@@ -36262,6 +36289,7 @@ function setRecipeEditIngredientView(value, options = {}) {
     }
 
     restoreRecipeEditIngredientViewScroll(scrollState);
+    if (!scrollState) return false;
     window.requestAnimationFrame(() => {
         if (view === "table") {
             refreshRecipeEditIngredientColumnLayout();
@@ -45652,11 +45680,15 @@ function recipeEditHealthChecks() {
 
 function updateRecipeEditorHealth() {
     const list = document.getElementById("recipeEditHealthList");
-    const checks = recipeEditHealthChecks();
-
-    if (!list) {
+    if (!list) return;
+    // This is the editor's completeness checklist. Preview food-rule checks
+    // have their own projection and still run on every recipe change.
+    if (list.closest("#recipeEditModal.is-loading-preview, #recipeEditModal[hidden]")) {
+        list.dataset.healthPending = "true";
         return;
     }
+    delete list.dataset.healthPending;
+    const checks = recipeEditHealthChecks();
 
     const visibleChecks = checks.filter(([label]) => label !== "Description");
     list.innerHTML = visibleChecks.map(([label, complete]) => {
@@ -47086,6 +47118,7 @@ function rememberRecipeEditorCoverImageAsSaved(form = document.getElementById("r
 }
 
 function updateRecipeEditorDirtyState(form = document.getElementById("recipeEditForm")) {
+    if (form?.loadingSavedRecipe) return false;
     if (typeof syncRecipeEditCompactSummary === "function") syncRecipeEditCompactSummary();
     if (!form || !recipeEditSavedFormSnapshots.has(form)) {
         return false;

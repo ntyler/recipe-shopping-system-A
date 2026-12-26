@@ -20,7 +20,9 @@ def read_text(relative_path):
 def test_shared_cuisine_icon_assets_load_before_the_main_application_script():
     layout = read_text("PushShoppingList/templates/layouts/app_layout.html")
 
-    catalog = "js/country-territory-catalog.js"
+    from PushShoppingList.services.static_asset_service import RECIPE_BUNDLES
+    catalog = "js/app-catalogs.bundle.js"
+    assert "country-territory-catalog" in RECIPE_BUNDLES[catalog]
     helper = "js/cuisine-icon-visuals.js"
     application = "js/app.js"
     assert catalog in layout
