@@ -247,6 +247,49 @@ def correction_recipes(shop, monkeypatch):
     return garlic
 
 
+def test_cart_reads_each_recipe_once_and_refreshes_on_next_request(shop, correction_recipes, monkeypatch):
+    from PushShoppingList.services import recipe_edit_service as editor, recipe_quantity_service as quantities
+    from PushShoppingList.services import product_selection_service as products
+
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        folder = Path(quantities.OUTPUT_FOLDER)
+        recipe = editor.load_recipe_output(correction_recipes)
+    reads = []
+    read_text = Path.read_text
+    selections = products.load_recipe_selections
+    selection_reads = []
+
+    def read(path, *args, **kwargs):
+        if path.parent == folder and path.suffix == ".json":
+            reads.append(path)
+        return read_text(path, *args, **kwargs)
+
+    def choices():
+        selection_reads.append(True)
+        return selections()
+
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(products, "load_recipe_selections", choices)
+
+    def garlic():
+        reads.clear()
+        selection_reads.clear()
+        rows = shop.client.get(API + "&view=cart").json["rows"]
+        row = next(r for r in rows if r["name"].lower() == "garlic")
+        assert len(row["sources"]) == 14
+        assert len(reads) == len(set(reads)) >= 13
+        assert len(selection_reads) == 1
+        return row["quantity_version"]
+
+    before = garlic()
+    with shop.app.test_request_context("/"):
+        session["user_id"] = "user-a"
+        recipe["ingredients"][2]["quantity"] = "7"
+        editor.save_recipe_output(correction_recipes, recipe)
+    assert garlic() != before
+
+
 def test_correct_only_the_selected_base_ingredient(shop, correction_recipes):
     from PushShoppingList.services import recipe_edit_service as editor
     snapshot = shop.client.get(API+"&view=cart").json

@@ -421,7 +421,31 @@ def load_saved_recipe_output(recipe_url):
 
 def load_saved_recipe_output_with_path(recipe_url):
     recipe_key = normalize_recipe_url_key(recipe_url)
+    for key, json_path, data in _saved_recipe_outputs():
+        if key == recipe_key:
+            return json_path, data
+    return None, {}
 
+
+def load_saved_recipe_outputs(recipe_keys):
+    """Read a batch of normalized source URLs in one account-local pass.
+
+    Match the first file just like the single-recipe reader. Keep the result
+    local to this calculation so later revision checks always read fresh data.
+    """
+    remaining = set(recipe_keys)
+    outputs = {}
+    if remaining:
+        for key, _, data in _saved_recipe_outputs():
+            if key in remaining:
+                outputs[key] = data
+                remaining.remove(key)
+                if not remaining:
+                    break
+    return outputs
+
+
+def _saved_recipe_outputs():
     for json_path in OUTPUT_FOLDER.glob("*.json"):
         if json_path.name == "sorted_ingredients.json":
             continue
@@ -431,10 +455,8 @@ def load_saved_recipe_output_with_path(recipe_url):
         except Exception:
             continue
 
-        if normalize_recipe_url_key(data.get("source_url", "")) == recipe_key:
-            return json_path, data
-
-    return None, {}
+        if isinstance(data, dict):
+            yield normalize_recipe_url_key(data.get("source_url", "")), json_path, data
 
 
 def ingredient_key(text):

@@ -262,14 +262,21 @@ def test_source_merge_excludes_same_recipe_baseline_but_preserves_other_recipe_a
 
 def test_current_product_quantities_use_ledger_without_duplicate_recipe_scale(isolated_shopping, monkeypatch):
     from PushShoppingList.services import product_selection_service as products
+    from PushShoppingList.services import recipe_quantity_service as quantities
     from PushShoppingList.services.shopping_workspace import full_list_rows
     batch, _ = seed_batch()
     add_review(service.review_meal_plan_shopping({"batch_ids": [batch["id"]]}), list_id="current")
     monkeypatch.setattr(products, "load_item_state", lambda: {})
     monkeypatch.setattr(products, "load_recipe_ingredients", lambda: {})
     monkeypatch.setattr(products, "recipe_url_rows", lambda: [{"url": "recipe://soup", "name": "Soup", "quantity": 1}, {"url": "recipe://cake", "name": "Cake", "quantity": 1}])
-    monkeypatch.setattr(products, "load_saved_recipe_output", lambda url: deepcopy(RECIPE) if url == "recipe://soup" else {"servings": 4, "ingredients": [{"ingredient": "flour", "quantity": 2, "unit": "cup"}]})
-    monkeypatch.setattr(products, "load_recipe_option_selections", lambda url: {})
+    # Exercise the single-product and bulk cart readers against the same recipes.
+    folder = isolated_shopping / "recipes"
+    folder.mkdir()
+    monkeypatch.setattr(quantities, "OUTPUT_FOLDER", folder)
+    monkeypatch.setattr(shopping, "SHOPPING_LIST_SELECTIONS_FILE", isolated_shopping / "choices.json")
+    cake = {"servings": 4, "ingredients": [{"ingredient": "flour", "quantity": 2, "unit": "cup"}]}
+    for name, recipe in (("soup", RECIPE), ("cake", cake)):
+        (folder / f"{name}.json").write_text(json.dumps(dict(recipe, source_url=f"recipe://{name}")), encoding="utf-8")
     context = products.load_item_quantity_context(["flour", "milk"])
     assert context["flour"]["display"] == "5 cup"
     assert context["milk"]["display"] == "6 cup"

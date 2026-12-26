@@ -26098,10 +26098,12 @@ function populateRecipeEditor(recipe, originalUrl, options = {}) {
         ingredientWrap.ingredientMasters = new Map();
         const hasIngredients = Boolean(recipe.ingredients && recipe.ingredients.length);
         if (hasIngredients) {
-            (recipe.ingredients || []).forEach((item, index) => {
-                addRecipeIngredientRow(item, {
-                    persistedIndex: index,
-                    deferChoiceInitialization: true,
+            batchRecipeIngredientRows(ingredientWrap, () => {
+                recipe.ingredients.forEach((item, index) => {
+                    addRecipeIngredientRow(item, {
+                        persistedIndex: index,
+                        deferChoiceInitialization: true,
+                    });
                 });
             });
             setRecipeIngredientsCollapsed(recipeIngredientsShouldStartCollapsed());
@@ -26189,6 +26191,19 @@ function replaceRecipeEditorInstructions(instructions) {
     if (!instructions?.length) addRecipeInstructionRow();
 }
 
+// Row setup touches store controls, substitutions and summaries. Wait until
+// every row exists before measuring the table or rebuilding the other views.
+function batchRecipeIngredientRows(list, appendRows) {
+    list.buildingIngredientRows = true;
+    try {
+        appendRows();
+        updateRecipeIngredientRowIndexes();
+    } finally {
+        delete list.buildingIngredientRows;
+    }
+    applyRecipeIngredientColumnView();
+}
+
 function replaceRecipeEditorIngredients(ingredients = []) {
     clearRecipeIngredientScrollReserve(appMainScrollRegion());
     const ingredientWrap = document.getElementById("recipeEditIngredients");
@@ -26201,17 +26216,18 @@ function replaceRecipeEditorIngredients(ingredients = []) {
     ingredientWrap.innerHTML = "";
     ingredientWrap.ingredientMasters = new Map();
     const hasIngredients = Boolean(Array.isArray(ingredients) && ingredients.length);
-    (hasIngredients ? ingredients : []).forEach(item => addRecipeIngredientRow(item, {
-        deferChoiceInitialization: true,
-    }));
-    if (!ingredientWrap.querySelector(".recipe-edit-ingredient-row")) {
+    if (!hasIngredients) {
         setRecipeIngredientsCollapsed(false);
         addEmptyRecipeIngredientRow();
     } else {
+        batchRecipeIngredientRows(ingredientWrap, () => {
+            ingredients.forEach(item => addRecipeIngredientRow(item, {
+                deferChoiceInitialization: true,
+            }));
+        });
         setRecipeIngredientsCollapsed(recipeIngredientsShouldStartCollapsed());
         restoreRecipeIngredientChoiceExpansionState(ingredientChoiceExpansionState);
     }
-    updateRecipeIngredientRowIndexes();
     updateRecipeEditorDirtyState();
     return true;
 }
@@ -33633,7 +33649,7 @@ function syncRecipeIngredientColumnViewReorderAvailability(rows) {
 
 function applyRecipeIngredientColumnView(options = {}) {
     const list = document.getElementById("recipeEditIngredients");
-    if (!list) return false;
+    if (!list || list.buildingIngredientRows) return false;
     const rows = recipeEditIngredientRows();
     const filters = [...recipeEditIngredientColumnView.filterKeys.entries()];
     clearRecipeIngredientColumnViewGroupHeaders(list);
@@ -54230,14 +54246,16 @@ function addRecipeIngredientRow(item = {}, options = {}) {
     applyRecipeScaleToIngredientRow(row, options.draftHost ? 1 : currentRecipeEditScaleMultiplier());
     bindRecipeEditDragAndDrop(row);
     updateRecipeIngredientFoodRuleWarning(row);
-    updateRecipeIngredientSummary(row);
+    updateRecipeIngredientSummary(row, {deferStructuralRefresh: Boolean(wrap.buildingIngredientRows)});
     if (options.draftHost) {
         initDeferredImages(row);
         return row;
     }
-    updateRecipeIngredientRowIndexes();
-    if (recipeEditIngredientColumnLayout) {
-        refreshRecipeEditIngredientColumnLayout();
+    if (!wrap.buildingIngredientRows) {
+        updateRecipeIngredientRowIndexes();
+        if (recipeEditIngredientColumnLayout) {
+            refreshRecipeEditIngredientColumnLayout();
+        }
     }
     initDeferredImages(row);
     refreshRecipeImageProviderSelectors(row);
@@ -54254,7 +54272,7 @@ function addRecipeIngredientRow(item = {}, options = {}) {
     } else {
         updateRecipeIngredientRowCollapseToggle(row);
     }
-    updateRecipeEditorDirtyState();
+    if (!wrap.buildingIngredientRows) updateRecipeEditorDirtyState();
     return row;
 }
 
@@ -57006,7 +57024,7 @@ function addRecipeIngredientDefaultComponent(button) {
     return false;
 }
 
-function updateRecipeIngredientSubstitutionState(row, control = null) {
+function updateRecipeIngredientSubstitutionState(row, control = null, {deferLayout = false} = {}) {
     if (!row) {
         return;
     }
@@ -57321,6 +57339,7 @@ function updateRecipeIngredientSubstitutionState(row, control = null) {
     }
     syncRecipeIngredientSelectedOptionToggles(row);
     syncRecipeIngredientModalOptions(row);
+    if (deferLayout || row.parentElement?.buildingIngredientRows) return;
     const tableScroll = row?.closest("[data-recipe-edit-ingredient-table-scroll]");
     if (
         recipeEditIngredientColumnLayout
@@ -57801,7 +57820,9 @@ function updateRecipeIngredientRowIndexes() {
             panel.dataset.recipeUrl = recipeEditorCurrentUrl();
         }
 
-        updateRecipeIngredientSubstitutionState(row);
+        // Quick Edit restores all rows together. Measuring the grid after
+        // every substitution forces a full layout between consecutive writes.
+        updateRecipeIngredientSubstitutionState(row, null, {deferLayout: index < rows.length - 1});
     });
 
     if (count) {

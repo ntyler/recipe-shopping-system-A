@@ -30,7 +30,7 @@ from PushShoppingList.services.food_rules_service import annotate_product_food_r
 from PushShoppingList.services.food_rules_service import shopping_rules as load_food_rules, term_matches
 from PushShoppingList.services.home_address_service import load_home_address
 from PushShoppingList.services.ingredient_option_service import ingredient_requirements
-from PushShoppingList.services.ingredient_option_service import resolve_ingredient_requirements
+from PushShoppingList.services.ingredient_option_service import resolve_prepared_requirements
 from PushShoppingList.services.item_state_service import load_item_state
 from PushShoppingList.services.item_state_service import save_item_store
 from PushShoppingList.services.job_runtime_context import model_value_for_env as job_model_value_for_env
@@ -46,6 +46,7 @@ from PushShoppingList.services.openai_model_service import supports_custom_tempe
 from PushShoppingList.services.recipe_quantity_service import effective_recipe_quantity
 from PushShoppingList.services.recipe_quantity_service import format_quantity_display
 from PushShoppingList.services.recipe_quantity_service import load_saved_recipe_output
+from PushShoppingList.services.recipe_quantity_service import load_saved_recipe_outputs
 from PushShoppingList.services.recipe_quantity_service import recipe_base_ingredient_quantity
 from PushShoppingList.services.recipe_quantity_service import recipe_base_ingredient_unit
 from PushShoppingList.services.recipe_quantity_service import scale_quantity
@@ -56,6 +57,7 @@ from PushShoppingList.services.recipe_url_service import recipe_url_rows
 from PushShoppingList.services.rules_display_service import load_rules_display
 from PushShoppingList.services.shopping_list_service import is_section_header, load_items
 from PushShoppingList.services.shopping_list_service import load_recipe_option_selections
+from PushShoppingList.services.shopping_list_service import load_recipe_selections
 from PushShoppingList.services.store_settings_service import load_store_settings
 from PushShoppingList.services.storage_service import active_user_id
 from PushShoppingList.services.storage_service import scoped_extractor_data_path
@@ -387,31 +389,49 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
     }
     quantity_sources = {}
     recipe_meta = load_recipe_ingredients()
+    recipes = recipe_url_rows()
     if for_shopping:
         from .ingredient_unit_service import normalize_fraction_text
         from .shopping_totals import identity
         requested = {identity(item) for item in items or []}
+        # The cart and the correction queue need the whole list. Read the
+        # recipe directory and shopping choices once per calculation.
+        live_keys = {normalize_recipe_url_key(row.get("url", "")) for row in recipes}
+        live_keys = {key for key in live_keys
+                     if not isinstance(recipe_meta.get(key, {}).get("shopping_preview_recipe"), dict)}
+        outputs = load_saved_recipe_outputs(live_keys)
+        choices = {}
+        if outputs:
+            for url, selected in load_recipe_selections()["recipes"].items():
+                choices.setdefault(normalize_recipe_url_key(url), selected if isinstance(selected, dict) else {})
 
-    for recipe in recipe_url_rows():
-        meta = recipe_meta.get(normalize_recipe_url_key(recipe.get("url", "")), {})
+    for recipe in recipes:
+        key = normalize_recipe_url_key(recipe.get("url", ""))
+        meta = recipe_meta.get(key, {})
         preview_snapshot = meta.get("shopping_preview_recipe")
         has_preview_snapshot = isinstance(preview_snapshot, dict)
-        recipe_data = preview_snapshot if has_preview_snapshot else load_saved_recipe_output(recipe.get("url", ""))
+        if has_preview_snapshot:
+            recipe_data = preview_snapshot
+        elif for_shopping:
+            recipe_data = outputs.get(key)
+        else:
+            recipe_data = load_saved_recipe_output(recipe.get("url", ""))
         if not recipe_data:
             continue
         targets = []
         if has_preview_snapshot:
             resolved_ingredients = recipe_data.get("ingredients", [])
+            requirements = []
         else:
             recipe_data = recipe_data_with_sql_requirements(recipe.get("url", ""), recipe_data)
-            selections = load_recipe_option_selections(recipe.get("url", ""))
-            resolution = resolve_ingredient_requirements(recipe_data, selections)
+            selections = choices.get(key, {}) if for_shopping else load_recipe_option_selections(recipe.get("url", ""))
+            requirements = ingredient_requirements(recipe_data)
+            resolution = resolve_prepared_requirements(requirements, selections)
             resolved_ingredients = resolution["items"]
         recipe_quantity = effective_recipe_quantity(recipe.get("quantity") or 1, recipe_data, meta)
 
         # Saved quantity maps cannot distinguish identical names in different
         # options, or a standard row from a component with the same name.
-        requirements = ingredient_requirements(recipe_data)
         if for_shopping and not has_preview_snapshot:
             # Match the resolver's flattened order before purchase grouping or scaling.
             for requirement in requirements:

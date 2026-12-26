@@ -561,12 +561,19 @@ def resolve_ingredient_requirements(
     *,
     require_all=False,
 ):
+    return resolve_prepared_requirements(
+        ingredient_requirements(recipe_or_ingredients), selections, require_all=require_all
+    )
+
+
+def resolve_prepared_requirements(requirements, selections=None, *, require_all=False):
+    """Resolve choices when the caller also needs the grouped requirements."""
     selections = normalize_selection_map(selections)
     selected_items = []
     selected_options = {}
     unresolved = []
 
-    for requirement in ingredient_requirements(recipe_or_ingredients):
+    for requirement in requirements:
         option_id = selections.get(requirement["id"]) or requirement["default_option_id"]
         if not requirement["selection_required"]:
             option_id = option_id or requirement["options"][0]["id"]
