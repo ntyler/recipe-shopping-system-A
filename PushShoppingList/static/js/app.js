@@ -37979,9 +37979,6 @@ function appendRecipeIngredientInlineSummaryControl(cell, fieldName, tagName = "
         store_section: "Store Section",
         section: "Type",
     }[fieldName]);
-    if (fieldName === "unit") {
-        control.setAttribute("list", "recipeIngredientUnitOptions");
-    }
     cell.appendChild(control);
     if (fieldName === "unit" || fieldName === "section") {
         const chevron = document.createElement("span");
@@ -39737,7 +39734,6 @@ function createRecipeIngredientModalSelectedOptionControl(
         : document.createElement("input");
     if (!useSelect) {
         control.type = "text";
-        if (fieldName === "unit") control.setAttribute("list", "recipeIngredientUnitOptions");
     }
     control.value = String(targetField?.value || options.value || "");
     control.className = [
@@ -40546,7 +40542,11 @@ function syncRecipeIngredientInlineEditor(row, scope = row, options = {}) {
             }
         }
 
-        control.value = source.value;
+        // A short alias can also be the start of a longer search. Keep the
+        // user's query intact until the combobox commits or loses focus.
+        if (fieldName !== "unit" || control.getAttribute("aria-expanded") !== "true") {
+            control.value = source.value;
+        }
         if (fieldName === "store_section") {
             const trigger = control.closest("[data-ingredient-store-summary]")
                 ?.querySelector("[data-recipe-ingredient-inline-store-section-trigger]");
@@ -45891,7 +45891,7 @@ const recipeAiReportEditor = (() => {
             input.name = key;
             input.defaultValue = values[key] || "";
             if (multiline) input.rows = 3;
-            if (key === "unit") input.setAttribute("list", ensureRecipeIngredientUnitOption().id);
+            if (key === "unit") bindRecipeIngredientUnitPickerTrigger(input);
             input.oninput = () => {
                 error.hidden = true;
                 input.removeAttribute("aria-invalid");
@@ -52320,91 +52320,11 @@ function bindRecipeIngredientTypeControls(scope) {
 }
 
 let recipeIngredientUnitRegistryCache = null;
-const RECIPE_INGREDIENT_CUSTOM_UNITS_KEY = "recipeIngredientCustomUnits";
-
-function recipeIngredientCustomUnitNames() {
-    try {
-        const values = JSON.parse(safeStorageGet(localStorage, RECIPE_INGREDIENT_CUSTOM_UNITS_KEY) || "[]");
-        const names = [];
-        const seen = new Set();
-        (Array.isArray(values) ? values : []).forEach(value => {
-            const name = String(value || "").trim().replace(/\s+/g, " ").slice(0, 40);
-            const key = recipeIngredientUnitKey(name);
-            if (name && !seen.has(key)) {
-                names.push(name);
-                seen.add(key);
-            }
-        });
-        return names;
-    } catch (error) {
-        console.warn("Unable to load custom ingredient units.", error);
-        return [];
-    }
-}
-
-function storeRecipeIngredientCustomUnitNames(values) {
-    const names = [];
-    const seen = new Set();
-    (Array.isArray(values) ? values : []).forEach(value => {
-        const name = String(value || "").trim().replace(/\s+/g, " ").slice(0, 40);
-        const key = recipeIngredientUnitKey(name);
-        if (name && !seen.has(key)) {
-            names.push(name);
-            seen.add(key);
-        }
-    });
-    safeStorageSet(localStorage, RECIPE_INGREDIENT_CUSTOM_UNITS_KEY, JSON.stringify(names));
-    recipeIngredientUnitRegistryCache = null;
-    ensureRecipeIngredientUnitOption();
-    return names;
-}
-
-function saveRecipeIngredientCustomUnitName(value) {
-    const name = String(value || "").trim().replace(/\s+/g, " ").slice(0, 40);
-    if (!name) {
-        return "";
-    }
-    const names = recipeIngredientCustomUnitNames();
-    const existing = names.find(item => recipeIngredientUnitKey(item) === recipeIngredientUnitKey(name));
-    if (existing) {
-        return existing;
-    }
-    storeRecipeIngredientCustomUnitNames([...names, name]);
-    return name;
-}
-
-function replaceRecipeIngredientCustomUnitName(previousValue, nextValue) {
-    const previousKey = recipeIngredientUnitKey(previousValue);
-    const names = recipeIngredientCustomUnitNames();
-    if (!previousKey || !names.some(name => recipeIngredientUnitKey(name) === previousKey)) {
-        return false;
-    }
-
-    const nextName = String(nextValue || "").trim().replace(/\s+/g, " ").slice(0, 40);
-    const registry = recipeIngredientUnitRegistry();
-    const matchedName = registry.aliases[recipeIngredientUnitKey(nextName)] || "";
-    const matchedUnit = registry.byName.get(String(matchedName).toLowerCase()) || null;
-    const canonicalNextName = matchedUnit && !matchedUnit.custom ? matchedUnit.name : "";
-    const replacement = canonicalNextName || nextName;
-    const nextNames = names
-        .filter(name => recipeIngredientUnitKey(name) !== previousKey)
-        .concat(nextName && !canonicalNextName ? [nextName] : []);
-    storeRecipeIngredientCustomUnitNames(nextNames);
-
-    document.querySelectorAll('.recipe-edit-ingredient-row [data-field="unit"]').forEach(input => {
-        if (recipeIngredientUnitKey(input.value) !== previousKey) {
-            return;
-        }
-        input.value = replacement;
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    return true;
-}
-
+// Standalone pantry and nutrition pages do not embed a recipe registry.
+let standaloneUnitRegistry = "";
 function recipeIngredientUnitRegistry() {
     const source = document.getElementById("ingredientUnitConfig");
-    const sourceText = source ? source.textContent : "";
+    const sourceText = source ? source.textContent : standaloneUnitRegistry;
     const signature = sourceText;
     if (recipeIngredientUnitRegistryCache && recipeIngredientUnitRegistryCache.signature === signature) {
         return recipeIngredientUnitRegistryCache;
@@ -52435,9 +52355,7 @@ let recipeIngredientUnitRegistryRefreshPromise = null;
 
 function refreshRecipeIngredientUnitRegistry() {
     const source = document.getElementById("ingredientUnitConfig");
-    if (!source || recipeIngredientUnitRegistryRefreshPromise) {
-        return recipeIngredientUnitRegistryRefreshPromise || Promise.resolve(false);
-    }
+    if (recipeIngredientUnitRegistryRefreshPromise) return recipeIngredientUnitRegistryRefreshPromise;
     recipeIngredientUnitRegistryRefreshPromise = fetch("/api/master-data/units", {
         headers: { "Accept": "application/json", "X-Requested-With": "fetch" },
     })
@@ -52445,15 +52363,11 @@ function refreshRecipeIngredientUnitRegistry() {
         .then(payload => {
             if (!payload?.ok || !payload.registry) return false;
             const nextText = JSON.stringify(payload.registry);
-            if (source.textContent === nextText) return false;
-            source.textContent = nextText;
+            if ((source ? source.textContent : standaloneUnitRegistry) === nextText) return false;
+            if (source) source.textContent = nextText;
+            else standaloneUnitRegistry = nextText;
             recipeIngredientUnitRegistryCache = null;
-            ensureRecipeIngredientUnitOption();
-            const menu = document.getElementById("recipeIngredientUnitMenu");
-            if (menu && !menu.hidden && menu.recipeEditAnchorButton) {
-                renderRecipeIngredientUnitMenu(menu, menu.recipeEditAnchorButton, { showAll: true });
-                positionRecipeEditPopupMenu(menu, menu.recipeEditAnchorButton);
-            }
+            document.dispatchEvent(new Event("ingredient-units-updated"));
             return true;
         })
         .catch(() => false)
@@ -52463,7 +52377,11 @@ function refreshRecipeIngredientUnitRegistry() {
     return recipeIngredientUnitRegistryRefreshPromise;
 }
 
-window.addEventListener("focus", refreshRecipeIngredientUnitRegistry);
+window.addEventListener("focus", () => {
+    if (document.querySelector("#ingredientUnitConfig, [data-unit-picker], [data-recipe-edit-unit-trigger]")) {
+        refreshRecipeIngredientUnitRegistry();
+    }
+});
 
 function recipeIngredientUnitKey(value) {
     return String(value || "")
@@ -52474,25 +52392,10 @@ function recipeIngredientUnitKey(value) {
         .replace(/\s+/g, " ");
 }
 
-function ensureRecipeIngredientUnitOption() {
-    let list = document.getElementById("recipeIngredientUnitOptions");
-    if (!list) {
-        list = document.createElement("datalist");
-        list.id = "recipeIngredientUnitOptions";
-        document.body.appendChild(list);
-    }
-
+function recipeIngredientUnitRecord(value) {
     const registry = recipeIngredientUnitRegistry();
-    const values = registry.units.map(unit => String(unit.name || "")).filter(Boolean);
-    if (list.dataset.registryValues !== values.join("|")) {
-        list.replaceChildren(...values.map(value => {
-            const option = document.createElement("option");
-            option.value = value;
-            return option;
-        }));
-        list.dataset.registryValues = values.join("|");
-    }
-    return list;
+    const name = registry.aliases[recipeIngredientUnitKey(value)] || String(value || "").trim();
+    return registry.byName.get(String(name).toLowerCase());
 }
 
 function recipeIngredientDirectField(row, fieldName) {
@@ -52510,10 +52413,8 @@ function canonicalizeRecipeIngredientUnitControl(input, options = {}) {
         return true;
     }
     const row = input.closest(".recipe-edit-ingredient-row");
-    const registry = recipeIngredientUnitRegistry();
     const raw = String(input.value || "").trim();
-    const canonicalName = registry.aliases[recipeIngredientUnitKey(raw)] || "";
-    const unit = registry.byName.get(String(canonicalName).toLowerCase()) || null;
+    const unit = recipeIngredientUnitRecord(raw);
     const unitId = row ? recipeIngredientDirectField(row, "unit_id") : null;
     const unitRaw = row ? recipeIngredientDirectField(row, "unit_raw") : null;
     const reviewRequired = row ? recipeIngredientDirectField(row, "unit_review_required") : null;
@@ -52528,9 +52429,7 @@ function canonicalizeRecipeIngredientUnitControl(input, options = {}) {
         && recipeIngredientUnitKey(reviewValue.value) === recipeIngredientUnitKey(raw)
     );
 
-    if (unitRaw && raw) {
-        unitRaw.value = raw;
-    }
+    if (unitRaw) unitRaw.value = raw;
     if (!raw) {
         input.setCustomValidity("");
         input.removeAttribute("aria-invalid");
@@ -52575,22 +52474,6 @@ function canonicalizeRecipeIngredientUnitControl(input, options = {}) {
         input.reportValidity();
     }
     return false;
-}
-
-function ensureRecipeIngredientUnitMenu() {
-    let menu = document.getElementById("recipeIngredientUnitMenu");
-    if (menu) {
-        return menu;
-    }
-
-    menu = document.createElement("div");
-    menu.id = "recipeIngredientUnitMenu";
-    menu.className = "recipe-edit-row-menu recipe-edit-unit-menu";
-    menu.setAttribute("role", "listbox");
-    menu.setAttribute("aria-label", "Ingredient units");
-    menu.hidden = true;
-    document.body.appendChild(menu);
-    return menu;
 }
 
 const RECIPE_EDIT_LISTBOX_TYPEAHEAD_RESET_MS = 700;
@@ -52679,293 +52562,18 @@ function moveRecipeEditListboxToTypeaheadMatch(event, menu) {
     return true;
 }
 
-function renderRecipeIngredientUnitMenu(menu, input, options = {}) {
-    if (!menu || !input) {
-        return;
-    }
-
-    const registry = recipeIngredientUnitRegistry();
-    const rawQuery = options.showAll ? "" : String(input.value || "").trim();
-    const query = recipeIngredientUnitKey(rawQuery);
-    const selectedName = registry.aliases[recipeIngredientUnitKey(input.value)] || "";
-    const units = registry.units.filter(unit => {
-        const name = String(unit.name || "");
-        return !query || recipeIngredientUnitKey(name).includes(query);
-    });
-    let optionIndex = 0;
-    const unitOptionMarkup = (unit, extraClass = "") => {
-        const index = optionIndex++;
-        const value = String(unit.name || "");
-        const selected = value
-            ? value.toLowerCase() === String(selectedName).toLowerCase()
-            : !String(input.value || "").trim();
-        const option = `
-            <button type="button"
-                    id="recipeIngredientUnitOption${index}"
-                    role="option"
-                    aria-selected="${selected ? "true" : "false"}"
-                    class="recipe-edit-unit-option${extraClass}${selected ? " is-selected" : ""}"
-                    data-unit-value="${escapeAttribute(value)}"
-                    onclick="return chooseRecipeIngredientUnit(this)">
-                <span>${escapeHtml(value || "No unit")}</span>
-                <span class="recipe-edit-unit-option-check" aria-hidden="true">${recipeEditSvgIcon("check")}</span>
-            </button>
-        `;
-        return option;
-    };
-    const noUnitMarkup = unitOptionMarkup(
-        { id: "", name: "", custom: false },
-        " recipe-edit-unit-no-unit-option",
-    );
-    const categoryMarkup = registry.categories.map((category, categoryIndex) => {
-        const categoryKey = String(category.key || "");
-        const categoryUnits = units.filter(unit => String(unit.category || "") === categoryKey);
-        if (!categoryUnits.length) return "";
-        const labelId = `recipeIngredientUnitCategory${categoryIndex}`;
-        return `
-            <div class="recipe-edit-menu-group recipe-edit-unit-category"
-                 role="group"
-                 aria-labelledby="${labelId}">
-                <div class="recipe-edit-menu-group-label recipe-edit-unit-category-label"
-                     id="${labelId}">${escapeHtml(category.label || categoryKey)}</div>
-                ${categoryUnits.map(unit => unitOptionMarkup(unit)).join("")}
-            </div>
-        `;
-    }).join("");
-
-    menu.innerHTML = `
-        <div class="recipe-edit-unit-menu-list" data-unit-menu-list>
-            ${noUnitMarkup}
-            ${categoryMarkup}
-            ${!units.length && query ? '<div class="recipe-edit-unit-empty">No matching units</div>' : ""}
-        </div>
-        <div class="recipe-edit-unit-menu-footer">
-            <button type="button"
-                    id="recipeIngredientUnitAddCustom"
-                    role="option"
-                    aria-selected="false"
-                    class="recipe-edit-unit-option recipe-edit-unit-add-option"
-                    data-unit-action="add-custom"
-                    onclick="return addRecipeIngredientCustomUnit(this)">
-                <span>${recipeEditSvgIcon("plus")} Add custom unit…</span>
-            </button>
-            <a href="${escapeAttribute(masterDataViewerUrl("/admin/master-data/units"))}"
-               target="_blank"
-               rel="noopener"
-               class="recipe-edit-unit-option recipe-edit-unit-manage-option"
-               aria-label="Manage Units in a new tab"
-               onclick="event.stopPropagation()">
-                <span>${recipeEditSvgIcon("edit")} Manage Units…</span>
-                ${recipeEditSvgIcon("arrow-right")}
-            </a>
-        </div>
-    `;
-
-    const menuOptions = recipeEditListboxOptions(menu);
-    const selectedIndex = menuOptions.findIndex(option => option.getAttribute("aria-selected") === "true");
-    setRecipeEditListboxActiveOption(menu, selectedIndex >= 0 ? selectedIndex : 0);
-}
-
-function openRecipeIngredientUnitPicker(input, options = {}) {
-    if (!input) {
-        return false;
-    }
-
-    const menu = ensureRecipeIngredientUnitMenu();
-    const alreadyOpen = !menu.hidden && menu.recipeEditAnchorButton === input;
-    if (!alreadyOpen) {
-        closeRecipeEditRowMenus();
-        menu.recipeEditAnchorButton = input;
-        menu.hidden = false;
-        input.setAttribute("aria-expanded", "true");
-    }
-    renderRecipeIngredientUnitMenu(menu, input, options);
-    positionRecipeEditPopupMenu(menu, input);
-    return true;
-}
-
-function chooseRecipeIngredientUnit(button) {
-    if (button && button.dataset.unitAction === "add-custom") {
-        return addRecipeIngredientCustomUnit(button);
-    }
-    if (button && button.dataset.unitAction === "edit-custom") {
-        return editRecipeIngredientCustomUnit(button);
-    }
-    if (button && button.dataset.unitAction === "delete-custom") {
-        return deleteRecipeIngredientCustomUnit(button);
-    }
-    const menu = button ? button.closest(".recipe-edit-unit-menu") : null;
-    const input = menu ? menu.recipeEditAnchorButton : null;
-    if (!input) {
-        return false;
-    }
-
-    input.value = button.dataset.unitValue || "";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-    closeRecipeEditRowMenus();
-    input.focus({ preventScroll: true });
-    return false;
-}
-
-function addRecipeIngredientCustomUnit(button) {
-    const menu = button ? button.closest(".recipe-edit-unit-menu") : null;
-    const input = menu ? menu.recipeEditAnchorButton : null;
-    if (!input) {
-        return false;
-    }
-    closeRecipeEditRowMenus();
-    window.open(masterDataViewerUrl("/admin/master-data/units"), "_blank", "noopener");
-    input.focus({ preventScroll: true });
-    return false;
-}
-
-function editRecipeIngredientCustomUnit(button) {
-    const menu = button ? button.closest(".recipe-edit-unit-menu") : null;
-    const input = menu ? menu.recipeEditAnchorButton : null;
-    const currentName = String(button && button.dataset.unitValue || "").trim();
-    if (!menu || !input || !currentName) {
-        return false;
-    }
-
-    const requested = window.prompt(
-        `Rename custom unit "${currentName}".`,
-        currentName,
-    );
-    if (requested === null) {
-        input.focus({ preventScroll: true });
-        return false;
-    }
-
-    const nextName = String(requested || "").trim().replace(/\s+/g, " ").slice(0, 40);
-    if (!nextName) {
-        input.focus({ preventScroll: true });
-        return false;
-    }
-
-    replaceRecipeIngredientCustomUnitName(currentName, nextName);
-    renderRecipeIngredientUnitMenu(menu, input, { showAll: true });
-    positionRecipeEditPopupMenu(menu, input);
-    input.focus({ preventScroll: true });
-    return false;
-}
-
-function deleteRecipeIngredientCustomUnit(button) {
-    const menu = button ? button.closest(".recipe-edit-unit-menu") : null;
-    const input = menu ? menu.recipeEditAnchorButton : null;
-    const currentName = String(button && button.dataset.unitValue || "").trim();
-    if (!menu || !input || !currentName) {
-        return false;
-    }
-    if (!window.confirm(
-        `Delete custom unit "${currentName}"? Open ingredient rows using it will be cleared.`,
-    )) {
-        input.focus({ preventScroll: true });
-        return false;
-    }
-
-    replaceRecipeIngredientCustomUnitName(currentName, "");
-    renderRecipeIngredientUnitMenu(menu, input, { showAll: true });
-    positionRecipeEditPopupMenu(menu, input);
-    input.focus({ preventScroll: true });
-    return false;
-}
-
-function handleRecipeIngredientUnitKeydown(event, input) {
-    if (!event || !input) {
-        return;
-    }
-
-    const menu = document.getElementById("recipeIngredientUnitMenu");
-    const isOpen = Boolean(menu && !menu.hidden && menu.recipeEditAnchorButton === input);
-    if (["ArrowDown", "ArrowUp"].includes(event.key)) {
-        event.preventDefault();
-        if (!isOpen) {
-            openRecipeIngredientUnitPicker(input, { showAll: true });
-            return;
-        }
-        const currentIndex = Number(menu.dataset.activeIndex || 0);
-        setRecipeEditListboxActiveOption(menu, currentIndex + (event.key === "ArrowDown" ? 1 : -1));
-        return;
-    }
-    if (!isOpen) {
-        return;
-    }
-    if (event.key === "Home" || event.key === "End") {
-        event.preventDefault();
-        const optionCount = recipeEditListboxOptions(menu).length;
-        setRecipeEditListboxActiveOption(menu, event.key === "Home" ? 0 : optionCount - 1);
-    } else if (event.key === "Enter") {
-        const activeOption = recipeEditListboxOptions(menu)[Number(menu.dataset.activeIndex || 0)];
-        if (activeOption) {
-            event.preventDefault();
-            chooseRecipeIngredientUnit(activeOption);
-        }
-    } else if (event.key === "Escape") {
-        event.preventDefault();
-        closeRecipeEditRowMenus();
-    } else if (event.key === "Tab") {
-        closeRecipeEditRowMenus();
-    }
-}
-
+// Also mark fields created before the shared module has finished loading.
 function bindRecipeIngredientUnitPickerTrigger(input) {
-    if (!input || input.dataset.recipeEditUnitPickerBound === "true") {
-        return;
-    }
-    input.dataset.recipeEditUnitPickerBound = "true";
-    input.setAttribute("role", "combobox");
-    input.setAttribute("aria-autocomplete", "list");
-    input.setAttribute("aria-haspopup", "listbox");
-    input.setAttribute("aria-controls", "recipeIngredientUnitMenu");
-    input.setAttribute("aria-expanded", "false");
-    input.removeAttribute("list");
-    input.dataset.recipeEditUnitTrigger = "true";
-    input.addEventListener("click", () => {
-        const menu = document.getElementById("recipeIngredientUnitMenu");
-        const wasOpen = Boolean(menu && !menu.hidden && menu.recipeEditAnchorButton === input);
-        openRecipeIngredientUnitPicker(input, { showAll: true });
-        if (!wasOpen && typeof input.select === "function") {
-            input.select();
-        }
-    });
-    input.addEventListener("keydown", event => handleRecipeIngredientUnitKeydown(event, input));
-    input.addEventListener("input", event => {
-        input.setCustomValidity("");
-        input.removeAttribute("aria-invalid");
-        let menu = document.getElementById("recipeIngredientUnitMenu");
-        const isOpen = Boolean(menu && !menu.hidden && menu.recipeEditAnchorButton === input);
-        if (!isOpen && event.isTrusted) {
-            openRecipeIngredientUnitPicker(input, { showAll: true });
-            menu = document.getElementById("recipeIngredientUnitMenu");
-        } else if (isOpen) {
-            renderRecipeIngredientUnitMenu(menu, input, { showAll: true });
-            positionRecipeEditPopupMenu(menu, input);
-        }
-        if (!menu || menu.hidden || menu.recipeEditAnchorButton !== input) {
-            return;
-        }
-        const match = recipeEditListboxMatch(menu, input.value);
-        if (match) {
-            setRecipeEditListboxActiveOption(menu, match.index);
-        }
-    });
+    input.dataset.unitPicker = "";
+    window.bindIngredientUnitPicker?.(input);
 }
 
 function bindRecipeIngredientUnitControls(scope) {
-    ensureRecipeIngredientUnitOption();
     scope.querySelectorAll('[data-field="unit"]').forEach(input => {
         if (input.dataset.unitControlBound === "true") {
             return;
         }
         input.dataset.unitControlBound = "true";
-        const row = input.closest(".recipe-edit-ingredient-row");
-        const customField = row ? recipeIngredientDirectField(row, "unit_custom") : null;
-        const savedAsCustom = customField && String(customField.value || "").toLowerCase() === "true";
-        const selectedValue = String(input.value || "").trim();
-        if (savedAsCustom && selectedValue) {
-            saveRecipeIngredientCustomUnitName(selectedValue);
-        }
         bindRecipeIngredientUnitPickerTrigger(input);
         input.addEventListener("change", () => canonicalizeRecipeIngredientUnitControl(input, { report: true }));
         input.addEventListener("blur", () => canonicalizeRecipeIngredientUnitControl(input));
@@ -53434,8 +53042,6 @@ function recipeIngredientSubstitutionOptionRowHtml(option = {}, index = 0, group
     const matchDetails = JSON.stringify(recipeIngredientMatchSnapshot(option));
     const ratio = recipeIngredientSubstitutionRatio(option);
     const optionType = recipeIngredientTypeValue(option);
-    ensureRecipeIngredientUnitOption();
-
     return `
         <div class="recipe-edit-substitution-option-row recipe-edit-ingredient-row${componentIndex ? " is-alternative-component" : " is-alternative-start"}"
              data-substitution-option-row
@@ -53502,7 +53108,7 @@ function recipeIngredientSubstitutionOptionRowHtml(option = {}, index = 0, group
             <input type="hidden" data-field="quantity_text" value="${escapeAttribute(option.quantity_text || "")}">
             <label class="recipe-edit-unit-label">
                 <span>Unit</span>
-                <input type="text" data-field="unit" list="recipeIngredientUnitOptions" value="${escapeAttribute(option.unit || "")}">
+                <input type="text" data-field="unit" value="${escapeAttribute(option.unit || "")}">
                 <span class="recipe-edit-unit-chevron" aria-hidden="true">${recipeEditSvgIcon("chevron-down")}</span>
             </label>
             <label class="recipe-edit-buy-as-label">
@@ -54309,7 +53915,6 @@ function addRecipeIngredientRow(item = {}, options = {}) {
         : substitutionOptions.length > 0;
     const ingredientType = recipeIngredientTypeValue(item);
     const recipeUrl = recipeEditorCurrentUrl();
-    ensureRecipeIngredientUnitOption();
     const ingredientImagePanelHtml = `
             <div class="recipe-edit-row-image-panel recipe-step-image-panel recipe-ingredient-image-panel${ingredientImageUrl ? "" : " recipe-image-empty"}"
                  data-ingredient-image-panel
@@ -54469,7 +54074,6 @@ function addRecipeIngredientRow(item = {}, options = {}) {
             <span>Unit</span>
             <input type="text"
                    data-field="unit"
-                   list="recipeIngredientUnitOptions"
                    value="${escapeAttribute(item.unit || "")}">
             <span class="recipe-edit-unit-chevron" aria-hidden="true">${recipeEditSvgIcon("chevron-down")}</span>
         </label>
@@ -58286,13 +57890,14 @@ function positionRecipeEditPopupMenu(menu, button) {
     const isIngredientOptionsMenu = menu.classList.contains("recipe-edit-ingredient-row-menu");
     const isAiTools = menu.id === "recipeEditAiToolsMenu";
     const alignMenuToAnchorStart = isAiTools || menu.matches(
-        ".recipe-edit-unit-menu, .recipe-edit-type-menu, .recipe-edit-image-change-actions"
+        ".recipe-edit-type-menu, .recipe-edit-image-change-actions"
     )
         || menu.classList.contains("recipe-edit-ingredient-column-view-menu")
         || menu.classList.contains("recipe-edit-ingredient-master-menu");
     const margin = isIngredientOptionsMenu ? 16 : 8;
     const gap = isIngredientOptionsMenu ? 10 : 6;
-    const dialog = button.closest(".recipe-edit-dialog, [data-recipe-ingredient-edit-panel][open], [data-recipe-edit-cover-dialog][open], dialog.preview-edit-dialog[open]");
+    const unitMenu = menu.classList.contains("quick-unit-menu");
+    const dialog = unitMenu ? button.closest("dialog[open]") : button.closest(".recipe-edit-dialog, [data-recipe-ingredient-edit-panel][open], [data-recipe-edit-cover-dialog][open], dialog.preview-edit-dialog[open]");
     const ingredientCard = isIngredientOptionsMenu
         ? button.closest(".recipe-edit-tabs-card")
         : null;
@@ -58300,6 +57905,7 @@ function positionRecipeEditPopupMenu(menu, button) {
 
     menu.classList.add("recipe-edit-floating-menu");
     portalRecipeEditPopupMenu(menu, button);
+    if (unitMenu && menu.showPopover && !menu.matches(":popover-open")) menu.showPopover();
     menu.style.left = "0px";
     menu.style.top = "0px";
     menu.style.right = "auto";
@@ -58322,8 +57928,6 @@ function positionRecipeEditPopupMenu(menu, button) {
         menu.style.maxWidth = `${Math.floor(availableWidth)}px`;
     } else if (menu.classList.contains("recipe-edit-cookbook-menu")) {
         menu.style.minWidth = `${Math.ceil(buttonRect.width)}px`;
-    } else if (menu.classList.contains("recipe-edit-unit-menu")) {
-        menu.style.minWidth = `${Math.max(240, Math.ceil(buttonRect.width))}px`;
     } else if (menu.classList.contains("recipe-edit-type-menu")) {
         menu.style.minWidth = `${Math.max(220, Math.ceil(buttonRect.width))}px`;
     } else if (menu.classList.contains("recipe-edit-store-section-menu")) {
@@ -58342,9 +57946,11 @@ function positionRecipeEditPopupMenu(menu, button) {
         const top = Math.max(viewport?.offsetTop || 0, topLimit ?? 0) + margin;
         const bottom = Math.min((viewport?.offsetTop || 0) + (viewport?.height || window.innerHeight),
             boundsLimit?.bottom ?? Infinity) - margin;
-        const above = buttonRect.top - gap - top;
+        const correction = unitMenu && button.closest(".st-correction");
+        const anchorTop = correction ? button.closest("label").getBoundingClientRect().top : buttonRect.top;
+        const above = anchorTop - gap - top;
         let below = bottom - buttonRect.bottom - gap;
-        if ((equipment || picker) && dialog) {
+        if ((equipment || picker) && dialog && button.closest(".quick-fields")) {
             const fields = button.closest(".quick-fields").getBoundingClientRect();
             if (buttonRect.bottom <= fields.top || buttonRect.top >= fields.bottom) {
                 if (picker) closeRecipeEditRowMenus();
@@ -58353,13 +57959,14 @@ function positionRecipeEditPopupMenu(menu, button) {
             }
             // Leave the dialog actions reachable whenever at least one option fits.
             const footer = dialog.querySelector(picker ? "footer" : "footer button");
-            const room = footer.getBoundingClientRect().top - buttonRect.bottom - 2 * gap;
+            const room = (footer?.getBoundingClientRect().top ?? bottom) - buttonRect.bottom - 2 * gap;
             if (room >= 105 || above >= 165) below = Math.min(below, room);
         }
-        const up = below < (equipment ? 165 : 200) && above > below;
+        // Keep Save ingredient and Cancel reachable in the inline correction.
+        const up = (correction && above >= 210) || (below < (equipment ? 165 : 200) && above > below);
         if (equipment) menu.classList.toggle("opens-up", up);
         menu.style.maxHeight = Math.max(0, Math.min(430, up ? above : below)) + "px";
-        const lookup = button.closest(picker ? ".quick-unit-lookup, .quick-picker-lookup" : ".quick-ingredient-lookup");
+        const lookup = button.closest(picker ? ".quick-unit-lookup, .quick-picker-lookup" : ".quick-ingredient-lookup") || button;
         const viewportLeft = viewport?.offsetLeft || 0;
         const left = Math.max(viewportLeft, boundsLimit?.left ?? 0) + margin;
         const right = Math.min(document.documentElement.clientWidth - margin,
@@ -58370,9 +57977,10 @@ function positionRecipeEditPopupMenu(menu, button) {
         menu.classList.toggle("is-short-viewport", (up ? above : below) < 165);
         menu.style.minWidth = "0";
         const bounds = menu.getBoundingClientRect();
-        const anchor = picker ? lookup.getBoundingClientRect().right - bounds.width : buttonRect.left;
+        const anchor = correction ? correction.getBoundingClientRect().left
+            : picker ? lookup.getBoundingClientRect().right - bounds.width : buttonRect.left;
         menu.style.left = Math.max(left, Math.min(anchor, right - bounds.width)) + "px";
-        menu.style.top = (up ? buttonRect.top - gap - bounds.height : buttonRect.bottom + gap) + "px";
+        menu.style.top = (up ? anchorTop - gap - bounds.height : buttonRect.bottom + gap) + "px";
         return;
     }
     if (isAiTools) {
@@ -58423,7 +58031,9 @@ function portalRecipeEditPopupMenu(menu, button) {
         ? button.closest("[data-recipe-ingredient-edit-panel][open], [data-recipe-edit-cover-dialog][open]")
             || button.closest("dialog.preview-edit-dialog[open]")
         : null;
-    const portalHost = ingredientDialog || document.body;
+    const portalHost = menu.classList.contains("quick-unit-menu")
+        ? button.closest("dialog[open]") || document.body
+        : ingredientDialog || document.body;
 
     if (menu.dataset.recipeEditPortaled === "1") {
         if (menu.parentNode !== portalHost) {
@@ -58982,7 +58592,7 @@ function closeRecipeEditRowMenus() {
         menu.dataset.activeIndex = "";
         delete menu.dataset.typeaheadBuffer;
         delete menu.recipeEditTypeaheadAt;
-        if (anchorButton && menu.matches(".recipe-edit-unit-menu, .recipe-edit-store-section-menu, .recipe-edit-ingredient-column-view-menu, .recipe-edit-type-menu, .recipe-edit-ingredient-master-menu")) {
+        if (anchorButton && menu.matches(".recipe-edit-store-section-menu, .recipe-edit-ingredient-column-view-menu, .recipe-edit-type-menu, .recipe-edit-ingredient-master-menu")) {
             anchorButton.setAttribute("aria-expanded", "false");
             anchorButton.removeAttribute("aria-activedescendant");
         }
@@ -64771,19 +64381,23 @@ function renderItemQtySources(container, sourcesJson, itemKey = "") {
         defaultUnitInput.type = "text";
         defaultUnitInput.value = source.default_unit || "";
         defaultUnitInput.placeholder = "unit";
+        defaultUnitInput.dataset.confirmUnit = "";
         defaultUnitInput.dataset.recipeUrl = source.url || "";
         defaultUnitInput.dataset.ingredientName = source.ingredient || "";
         defaultUnitInput.dataset.itemKey = itemKey;
         defaultUnitInput.setAttribute("aria-label", `${source.label || "Recipe"} default unit`);
+        bindRecipeIngredientUnitPickerTrigger(defaultUnitInput);
 
         [defaultQuantityInput, defaultUnitInput].forEach(input => {
             input.addEventListener("change", () => {
+                if (!defaultUnitInput.reportValidity()) return;
                 saveItemModalDefaultQuantity(defaultQuantityInput, defaultUnitInput);
             });
 
             input.addEventListener("keydown", event => {
                 if (event.key === "Enter") {
                     event.preventDefault();
+                    if (!defaultUnitInput.reportValidity()) return;
                     saveItemModalDefaultQuantity(defaultQuantityInput, defaultUnitInput);
                 }
             });

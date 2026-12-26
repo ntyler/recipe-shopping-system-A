@@ -984,6 +984,7 @@
         nameInput.value = item.name;
         quantityInput.value = editableNumber(item.quantity);
         unitInput.value = item.unit;
+        bindRecipeIngredientUnitPickerTrigger(unitInput);
         NUTRIENTS.forEach((key) => {
             const input = query(`[data-nutrient="${key}"]`, row);
             if (!input) {

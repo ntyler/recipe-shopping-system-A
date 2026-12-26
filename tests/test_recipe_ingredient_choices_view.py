@@ -358,6 +358,7 @@ const component = makeRow({ingredient: 'egg', quantity: '', base_quantity: '', u
 const source = makeRow({ingredient: 'butter', quantity: '1/2', unit: 'cup'});
 recipeChoiceContext = () => ({row: source, groups: [{rows: [component]}], optionIndex: 0, componentIndex: 0});
 function currentRecipeEditScaleMultiplier() { return 2; }
+function recipeIngredientUnitRecord(value) { return value === 'each' ? {id:'count_each'} : null; }
 function scaleQuantityForDisplay(value, multiplier) { return value ? String(Number(value) * multiplier) : ''; }
 function edit(field, value) {
     handleRecipeChoiceInput({target: {dataset: {choiceField: field}, value, hasAttribute: () => false}});
@@ -377,6 +378,8 @@ process.stdout.write(JSON.stringify({materialized, saved, cleared, source: field
     assert result["materialized"]["quantity"] == "6"
     assert result["saved"]["quantity"] == "3"
     assert result["saved"]["base_quantity"] == "3"
+    assert result["saved"]["unit_id"] == "count_each"
+    assert result["cleared"]["unit_id"] == ""
     assert result["saved"]["preparation"] == "beaten"
     assert result["saved"]["notes"] == "room temperature"
     assert result["cleared"]["quantity"] == ""

@@ -654,6 +654,7 @@
                 submit(item ? itemPath(item,"update") : "/pantry/items/add", values);
             };
             body.append(form);
+            bindRecipeIngredientUnitPickerTrigger(fields.unit);
             fields.ingredient_name.focus({preventScroll:true});
         }
 

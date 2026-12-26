@@ -42,17 +42,6 @@ function targetLine(state,item) {
     return line;
 }
 
-function suggestUnits(field) {
-    const list=document.createElement('datalist');
-    list.id='shoppingCorrectionUnits';
-    const units=recipeIngredientUnitRegistry().units.map(u=>u.name);
-    for (const name of new Set(['each',...units,...recipeIngredientCustomUnitNames()])) {
-        list.append(new Option(name,name));
-    }
-    field.setAttribute('list',list.id);
-    field.after(list);
-}
-
 export async function openCorrection({data,source,problem,target,latest,send,drafts,persist,ready,busy,cancel,saved}) {
     const state=await editorFor(target.url,latest);
     if (!latest()) return;
@@ -89,7 +78,7 @@ export async function openCorrection({data,source,problem,target,latest,send,dra
         box.innerHTML=`<strong></strong><p></p>
             <div class="st-fields">
                 <label>Amount<input name="amount" maxlength="60" required autocomplete="off"></label>
-                <label>Unit<input name="unit" placeholder="Choose unit" maxlength="60" required autocomplete="off"></label>
+                <label>Unit<input name="unit" placeholder="Choose unit" maxlength="60" required data-confirm-unit autocomplete="off"></label>
                 <label>Preparation<input name="preparation" maxlength="500" placeholder="Optional" autocomplete="off"></label>
             </div>
             <div role="alert" hidden></div>
@@ -103,7 +92,7 @@ export async function openCorrection({data,source,problem,target,latest,send,dra
             source.snapshot?'Saving replaces the shopping preview with the saved recipe.':''].filter(Boolean).join(' · ');
         const fields=Object.fromEntries([...box.querySelectorAll('input')].map(el=>[el.name,el]));
         for (const name in fields) fields[name].value=draft?.fields[name]??initial[name];
-        suggestUnits(fields.unit);
+        bindRecipeIngredientUnitPickerTrigger(fields.unit);
         const values=()=>Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));
         function error(text) {
             get('[role=alert]').textContent=text;

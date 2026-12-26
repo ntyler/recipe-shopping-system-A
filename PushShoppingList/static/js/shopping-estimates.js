@@ -224,7 +224,7 @@
             ${mode==='bulk'?offer(null):''}
             ${saved?`<p>${esc(primary.explanation)}</p>${references(primary)}`:''}
             <label hidden>Total to buy
-                <input type="text" autocomplete="off" maxlength="60" placeholder="e.g. 2 each or 1 1/2 cups"
+                <input type="text" data-unit-picker data-unit-amount autocomplete="off" maxlength="60" placeholder="e.g. 2 each or 1 1/2 cups"
                     value="${esc(entry)}" aria-label="${esc(row.name)} total to buy" disabled>
             </label></div></section>`;
     }

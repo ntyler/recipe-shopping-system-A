@@ -246,7 +246,8 @@ def test_recipe_image_card_matches_dark_mockup_without_changing_image_workflows(
     assert "template?.content.firstElementChild?.cloneNode(true)" in script
     assert 'actions.classList.add("recipe-edit-row-menu");' in script
     assert "positionRecipeEditPopupMenu(actions, button);" in script
-    assert '".recipe-edit-unit-menu, .recipe-edit-type-menu, .recipe-edit-image-change-actions"' in script
+    assert '".recipe-edit-type-menu, .recipe-edit-image-change-actions"' in script
+    assert 'menu.classList.contains("quick-unit-menu")' in script
     assert "restoreRecipeEditPopupMenu(actions);" in script
     assert "actions.remove();" in script
     assert 'button.setAttribute("aria-expanded", "false");' in script

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const base=process.argv[2];
-const {cookie,totals,estimates}=JSON.parse(fs.readFileSync(0,'utf8'));
+const {cookie,totals,estimates,mealHtml}=JSON.parse(fs.readFileSync(0,'utf8'));
 (async()=>{
     const browser=await chromium.launch({channel:'chrome'});
     const page=await browser.newPage({viewport:{width:1912,height:914},reducedMotion:'reduce'});
@@ -13,6 +13,7 @@ const {cookie,totals,estimates}=JSON.parse(fs.readFileSync(0,'utf8'));
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('**/*',r=>{
         const u=new URL(r.request().url());
+        if (mealHtml && u.pathname==='/test-log-meal') return r.fulfill({contentType:'text/html',body:mealHtml});
         // Match the single pre-staged synthetic scan in this isolated fixture.
         if (u.pathname==='/api/recipe_preview') {
             const body=r.request().postDataJSON();

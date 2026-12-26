@@ -11,6 +11,8 @@
     const content = find('#appContent');
     const cartButton = find('.shop-cart');
     const notice = find('#notificationPopover');
+    const review = find('#shoppingReview');
+    let parkedCorrection;
     const storeButton = find('.shop-location');
     let drawer, opener, origin, picked, activeImage, amount = 1;
     let state, busy, generation = 0, timer, scans = [], associations = [], alternatives;
@@ -34,6 +36,19 @@
         timer = setTimeout(()=>status.textContent='',5500);
     }
     function layout() {
+        // At narrow widths the drawer makes the recipe inert. Keep an active
+        // correction editable across a resize or zoom, just as on mobile entry.
+        if (drawer && drawer === review && innerWidth < 1340 && shell.hasAttribute('data-dock')) {
+            parkedCorrection = find('.st-correction');
+            if (parkedCorrection) {
+                review.removeAttribute('open');
+                return close(false);
+            }
+        }
+        if (!drawer && innerWidth >= 1340 && parkedCorrection?.isConnected) {
+            parkedCorrection = null;
+            return window.shoppingWorkspace.review(true);
+        }
         const wide = !mobile.matches;
         const dock = !!drawer && innerWidth>=1340;
         const manual = localStorage.getItem('ai-pantry-sidebar-collapsed');
@@ -80,6 +95,7 @@
         if (restore) opener.focus({preventScroll:true});
     }
     function toggle(panel,trigger) {
+        parkedCorrection = null;
         if (drawer === review && review.hasAttribute('open')) {
             if (panel===cart || panel===review) return window.shoppingReview.resume();
             // Notifications can borrow this column. The cart returns to the
@@ -125,7 +141,6 @@
     shell.append(notice);
     notice.classList.add('shop-drawer');
     const cart = element('aside','shop-ui shop-drawer',shell);
-    const review = find('#shoppingReview');
     cart.id = 'shopCart';
     cart.hidden = true;
     cart.setAttribute('aria-label','Shopping list');

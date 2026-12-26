@@ -8,6 +8,8 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
     const menu = document.createElement('div');
     menu.className = 'recipe-edit-row-menu recipe-edit-ingredient-master-menu quick-picker-menu quick-' + kind + '-menu';
     menu.hidden = true;
+    const unit = kind === 'unit';
+    if (unit) menu.popover = 'manual';
     menu.innerHTML = '<div class="recipe-edit-ingredient-master-heading"><strong></strong><span role="status"></span></div>'
         + '<div class="recipe-edit-ingredient-master-list" role="listbox"></div>';
     menu.querySelector('strong').textContent = title;
@@ -21,8 +23,12 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
     }
     box.append(menu);
     let matches, filtering, initial, cancelled;
-    menu.onPickerClose = field => onClose?.(field,cancelled,initial);
+    menu.onPickerClose = field => {
+        if (unit) menu.hidePopover?.();
+        onClose?.(field,cancelled,initial);
+    };
     function show(field, filter = false) {
+        if (field.disabled || field.readOnly || !field.isConnected) return;
         if (menu.hidden || menu.recipeEditAnchorButton !== field) {
             closeRecipeEditRowMenus();
             initial = field.value;
@@ -30,6 +36,10 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
         }
         filtering = filter;
         const result = options(field.value,filter,field);
+        if (!result) {
+            if (!menu.hidden) closeRecipeEditRowMenus();
+            return;
+        }
         matches = result.matches;
         status.textContent = result.status;
         list.innerHTML = matches.map((item, i) => optionHtml(item, list.id + '-' + i)).join('')
@@ -39,7 +49,9 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
         positionRecipeEditPopupMenu(menu, field);
         list.scrollTop = 0;
         clearRecipeEditListboxActiveOption(menu);
-        if (!menu.hidden && filter && matches.length) setRecipeEditListboxActiveOption(menu, 0);
+        if (!menu.hidden && filter && matches.length && result.highlightFirst !== false) {
+            setRecipeEditListboxActiveOption(menu, 0);
+        }
     }
     menu.onmousedown = event => event.preventDefault();
     list.onclick = event => {
@@ -55,9 +67,10 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
     box.addEventListener('focusin', event => {
         if (!menu.hidden && event.target !== menu.recipeEditAnchorButton && !menu.contains(event.target)) closeRecipeEditRowMenus();
     });
-    box.addEventListener('keydown', event => {
+    (unit ? window : box).addEventListener('keydown', event => {
         if (event.isComposing || menu.hidden) return;
         const field = menu.recipeEditAnchorButton;
+        if (event.target !== field && !menu.contains(event.target)) return;
         if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
@@ -71,6 +84,7 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
             field.focus({preventScroll:true});
         } else if (event.key === 'Enter' && event.target === field) {
             event.preventDefault();
+            if (unit) event.stopPropagation();
             const active = list.querySelector('.is-active');
             if (active) active.click();
             else closeRecipeEditRowMenus();
@@ -84,11 +98,18 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
     };
     window.visualViewport?.addEventListener('resize', reposition, {signal});
     window.visualViewport?.addEventListener('scroll', reposition, {signal});
-    box.addEventListener('close', () => controller.abort(), {once:true});
+    if (unit) {
+        box.addEventListener('close', event => {
+            if (!menu.hidden && event.target.contains(menu)) closeRecipeEditRowMenus();
+        }, true);
+    } else box.addEventListener('close', () => controller.abort(), {once:true});
 
     function bind(field) {
         field.dataset.quickPicker = kind;
-        field.closest('label').insertAdjacentHTML('beforeend', recipeEditSvgIcon('chevron-down'));
+        if (!unit || field.closest('.quick-unit-lookup')) {
+            field.closest('label').insertAdjacentHTML('beforeend', recipeEditSvgIcon('chevron-down'));
+        }
+        field.setAttribute('aria-haspopup','listbox');
         field.autocomplete = 'off';
         field.setAttribute('role', 'combobox');
         field.setAttribute('aria-autocomplete', 'list');
@@ -96,12 +117,14 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
         field.setAttribute('aria-controls', list.id);
         field.addEventListener('focus', () => {
             if (menu.recipeEditAnchorButton === field && !menu.hidden) return;
+            if (field.hasAttribute('data-unit-amount')) return;
             show(field);
             field.select();
         });
         field.addEventListener('click', () => {
             if (menu.hidden) {
                 show(field);
+                if (field.hasAttribute('data-unit-amount')) return;
                 // Let the browser finish placing the caret on a second click.
                 const current = field.value;
                 setTimeout(() => {
@@ -116,6 +139,7 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
             if (event.isComposing || !['ArrowUp','ArrowDown'].includes(event.key)) return;
             event.preventDefault();
             if (menu.hidden) show(field);
+            if (menu.hidden) return;
             const down = event.key === 'ArrowDown';
             const current = Number(menu.dataset.activeIndex);
             const last = recipeEditListboxOptions(menu).length - 1;

@@ -30,7 +30,7 @@ function readFields(form, draft) {
     const quantity = fields.quantity.value.trim();
     const unit = fields.unit.value.trim();
     if (item.quantity !== quantity) item.quantity_text = '';
-    if (item.unit !== unit) { item.unit_id = ''; item.unit_raw = unit; }
+    if (item.unit !== unit) { item.unit_id = recipeIngredientUnitRecord(unit)?.id || ''; item.unit_raw = unit; }
     Object.assign(item, {quantity, base_quantity:quantity, unit, base_unit:unit,
         preparation:fields.preparation.value.trim(), notes:fields.notes.value.trim()});
     if (fields.optional) {

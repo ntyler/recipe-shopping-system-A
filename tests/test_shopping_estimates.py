@@ -322,8 +322,32 @@ def test_update_repeated_bundle_component_only():
     assert updated["options"][0]["items"][1]["preparation"] == "minced"
 
 
-@pytest.mark.parametrize("scenario", ["dock", "units", "display"])
+@pytest.mark.parametrize("scenario", ["dock", "units", "display", "picker", "fields"])
 def test_shopping_correction_browser(shop, correction_recipes, scenario):
+    meal_html = None
+    if scenario == "fields":
+        # The log-meal template isn't routed in this build. Exercise it as a
+        # standalone page without a preloaded recipe or ingredient registry.
+        from flask import render_template
+        with shop.app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            shop.app.preprocess_request()
+            meal_html = render_template("nutrition_page.html", nutrition_mode="log-meal",
+                                        editing_meal={"food_items": [{"name": "Milk", "unit": "serving"}]},
+                                        today_date="2026-12-25", selected_date="2026-12-25", date_days=[])
+    if scenario == "picker":
+        from PushShoppingList.services import recipe_edit_service as editor, recipe_url_service
+        from test_shopping_workspace import URL, ingredients
+        with shop.app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            dish = editor.load_recipe_output(URL)
+            editor.save_recipe_output(URL, dict(dish, recipe_title="Inca Kola", ingredients=[
+                dict(ingredient="Lemon-lime soda", quantity="2", unit="", recipe_ingredient_id="soda",
+                     preparation="chilled"),
+            ]))
+            recipe_url_service.save_recipe_urls([URL])
+            ingredients.save_recipe_ingredients({URL: dict(name="Inca Kola", url=URL, ingredients=["Lemon-lime soda"])})
+            shopping.save_items(["Lemon-lime soda"])
     if scenario == "display":
         from PushShoppingList.services import recipe_edit_service as editor
         from test_shopping_workspace import URL
@@ -339,8 +363,13 @@ def test_shopping_correction_browser(shop, correction_recipes, scenario):
     cookie = shop.client.get_cookie(shop.app.config["SESSION_COOKIE_NAME"])
     script = Path(__file__).parent / "browser" / "shopping_workspace.cjs"
     result = run_browser(shop.app, f"require({json.dumps(str(script.resolve()))})",
-                         dict(cookie=dict(name=cookie.key,value=cookie.value), estimates=scenario))
+                         dict(cookie=dict(name=cookie.key,value=cookie.value), estimates=scenario, mealHtml=meal_html))
     assert result == {"errors":[]}
+    if scenario == "picker":
+        with shop.app.test_request_context("/"):
+            session["user_id"] = "user-a"
+            item, = editor.load_recipe_output(URL)["ingredients"]
+            assert (item["unit"], item["quantity"], item["preparation"]) == ("bottle", "2", "chilled")
 
 
 def test_shopping_recipe_sources_browser(shop, monkeypatch):

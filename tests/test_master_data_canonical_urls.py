@@ -1537,7 +1537,10 @@ def test_javascript_navigation_keeps_master_data_page_urls_userless():
         'masterDataViewerUrl("/admin/master-data/store-sections")'
         in app_script
     )
-    assert 'masterDataViewerUrl("/admin/master-data/units")' in app_script
+    units = Path("PushShoppingList/static/js/recipe-preview-unit.js").read_text(encoding="utf-8")
+    assert "const registryUrl = '/admin/master-data/units'" in units
+    assert "masterDataViewerUrl(registryUrl)" in units
+    assert "masterDataViewerUrl(registryUrl, {edit_unit_id:id})" in units
     assert 'href="/admin/master-data/store-sections"' not in app_script
     assert 'href="/admin/master-data/units"' not in app_script
     assert 'url.searchParams.set("viewer_user_id", viewerUserId)' in app_script

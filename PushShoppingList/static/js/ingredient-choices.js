@@ -259,6 +259,7 @@ function renderRecipeIngredientChoicesView() {
                     }).join('')}</div>${editing ? `<div class="recipe-choice-group-footer"><span>Leave unknown quantities blank.</span>${recipeChoiceButton('option-add', 'Add ' + kind, '+ Add ' + kind)}</div>` : ''}</article>`;
             }).join('') || '<p class="recipe-choices-empty">No choices yet. Use “Add choice group” or turn a standard ingredient into a choice.</p>'}</div></section>`;
 
+        panel.querySelectorAll('[data-choice-field="unit"]').forEach(bindRecipeIngredientUnitPickerTrigger);
         panel.onclick = handleRecipeChoiceAction;
         panel.oninput = handleRecipeChoiceInput;
         panel.onchange = handleRecipeChoiceSelection;
@@ -315,7 +316,7 @@ function handleRecipeChoiceInput(event) {
             recipeChoiceSetField(component, `base_${field}`, input.value);
             if (field === 'quantity') recipeChoiceSetField(component, 'quantity_text', '');
             else {
-                recipeChoiceSetField(component, 'unit_id', '');
+                recipeChoiceSetField(component, 'unit_id', recipeIngredientUnitRecord(input.value)?.id || '');
                 recipeChoiceSetField(component, 'unit_raw', input.value);
             }
             applyRecipeScaleToIngredientRow(component, currentRecipeEditScaleMultiplier());

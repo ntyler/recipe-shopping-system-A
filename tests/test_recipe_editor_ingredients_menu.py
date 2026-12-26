@@ -8923,7 +8923,9 @@ def test_recipe_editor_ingredient_modal_keeps_image_workflow_compact_and_portals
         script.index("function restoreRecipeEditPopupMenu")
     ]
     assert 'button.closest("[data-recipe-ingredient-edit-panel][open], [data-recipe-edit-cover-dialog][open]")' in portal
-    assert "const portalHost = ingredientDialog || document.body;" in portal
+    assert 'menu.classList.contains("quick-unit-menu")' in portal
+    assert 'button.closest("dialog[open]") || document.body' in portal
+    assert 'ingredientDialog || document.body' in portal
     assert "portalHost.appendChild(menu);" in portal
 
     modal_css = css[css.index("/* Ingredient editor v12:"):]
@@ -9656,7 +9658,8 @@ def test_recipe_editor_v7_separates_toolbar_options_actions_and_popover():
     assert "const popupWidth = Math.min(1080, availableWidth);" in position
     assert "buttonRect.left + menuWidth <= rightLimit" in position
     assert 'menu.matches(' in position
-    assert '".recipe-edit-unit-menu, .recipe-edit-type-menu, .recipe-edit-image-change-actions"' in position
+    assert '".recipe-edit-type-menu, .recipe-edit-image-change-actions"' in position
+    assert 'menu.classList.contains("quick-unit-menu")' in position
     assert "let left = alignMenuToAnchorStart ? buttonRect.left : buttonRect.right - menuWidth;" in position
     assert "left = Math.max(horizontalLeftLimit, Math.min(left, rightLimit - menuWidth));" in position
 
@@ -10706,7 +10709,7 @@ def test_recipe_editor_visible_ingredient_columns_are_inline_editors_with_read_s
     assert "appendRecipeIngredientInlineSummaryControl(summary, fieldName, tagName);" in organize
     assert 'control.className = "recipe-edit-ingredient-inline-control";' in inline_control_factory
     assert "control.dataset.recipeIngredientInlineField = fieldName;" in inline_control_factory
-    assert 'control.setAttribute("list", "recipeIngredientUnitOptions");' in inline_control_factory
+    assert 'recipeIngredientUnitOptions' not in inline_control_factory
     assert '"recipe-edit-unit-chevron recipe-edit-inline-picker-chevron"' in inline_control_factory
     assert "function recipeIngredientInlineEditorSourceRow(control, fallbackRow)" in script
     assert 'control?.closest("[data-substitution-option-row]")' in script
@@ -10720,8 +10723,9 @@ def test_recipe_editor_visible_ingredient_columns_are_inline_editors_with_read_s
     assert 'control.replaceChildren(...[...source.options].map(option => option.cloneNode(true)));' in script
     assert 'bindRecipeIngredientUnitPickerTrigger(control);' in binding
     assert "function bindRecipeIngredientUnitPickerTrigger(input)" in script
-    assert 'input.removeAttribute("list");' in script
-    assert 'openRecipeIngredientUnitPicker(input, { showAll: true })' in script
+    unit_picker = Path("PushShoppingList/static/js/recipe-preview-unit.js").read_text(encoding="utf-8")
+    assert "field.removeAttribute('list');" in unit_picker
+    assert "picker.bind(field);" in unit_picker
     assert "const source = trigger.recipeEditStoreSectionSelect;" in store_trigger_sync
     assert "trigger.disabled = Boolean(source?.disabled);" in store_trigger_sync
     assert '"aria-invalid", "data-recipe-edit-validation-invalid"' in store_trigger_sync
@@ -12655,7 +12659,7 @@ def test_recipe_editor_dropdowns_support_shared_keyboard_typeahead_search():
 
     matcher_start = script.index("function recipeEditListboxMatch(menu, value, startIndex = 0)")
     helper_start = script.index("function moveRecipeEditListboxToTypeaheadMatch(event, menu)")
-    helper_end = script.index("function renderRecipeIngredientUnitMenu", helper_start)
+    helper_end = script.index("function bindRecipeIngredientUnitPickerTrigger", helper_start)
     matcher = script[matcher_start:helper_start]
     helper = script[helper_start:helper_end]
     assert "candidate.text.startsWith(searchQuery)" in matcher
@@ -12680,21 +12684,14 @@ def test_recipe_editor_dropdowns_support_shared_keyboard_typeahead_search():
         assert open_call in handler
         assert "moveRecipeEditListboxToTypeaheadMatch(event, menu);" in handler
 
-    unit_handler_start = script.index("function handleRecipeIngredientUnitKeydown")
-    unit_handler = script[unit_handler_start:script.index("function bindRecipeIngredientUnitPickerTrigger", unit_handler_start)]
-    assert "recipeEditListboxTypeaheadKey(event)" not in unit_handler
-    assert "moveRecipeEditListboxToTypeaheadMatch(event, menu);" not in unit_handler
-
-    unit_bind_start = script.index("function bindRecipeIngredientUnitPickerTrigger(input)")
-    unit_bind = script[unit_bind_start:script.index("function bindRecipeIngredientUnitControls", unit_bind_start)]
-    assert "input.select();" in unit_bind
-    assert 'input.addEventListener("input", event =>' in unit_bind
-    assert "if (!isOpen && event.isTrusted)" in unit_bind
-    assert "openRecipeIngredientUnitPicker(input, { showAll: true });" in unit_bind
-    assert "renderRecipeIngredientUnitMenu(menu, input, { showAll: true });" in unit_bind
-    assert "if (!menu || menu.hidden || menu.recipeEditAnchorButton !== input)" in unit_bind
-    assert "const match = recipeEditListboxMatch(menu, input.value);" in unit_bind
-    assert "setRecipeEditListboxActiveOption(menu, match.index);" in unit_bind
+    picker = Path("PushShoppingList/static/js/recipe-preview-picker.js").read_text(encoding="utf-8")
+    assert "window.bindIngredientUnitPicker?.(input)" in script
+    assert "field.select();" in picker
+    assert "field.addEventListener('input', event =>" in picker
+    assert "if (event.isTrusted && !event.isComposing) show(field, true)" in picker
+    assert "setRecipeEditListboxActiveOption(menu, 0)" in picker
+    assert "setRecipeEditListboxActiveOption(menu, current" in picker
+    assert "moveRecipeEditListboxToTypeaheadMatch" not in picker
 
     close_start = script.index("function closeRecipeEditRowMenus()")
     close_end = script.index("function closeRecipeViewGenerateSubmenus", close_start)

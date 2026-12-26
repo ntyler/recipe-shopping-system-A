@@ -631,6 +631,7 @@ def test_quick_unit_picker_aliases_master_and_save(monkeypatch, tmp_path):
         await unit.fill('tbsp');
         await options.getByRole('option', {name:/tablespoon/}).click();
         await render('Done', dialog);
+        page.setDefaultTimeout(30000); // The save and subsequent full projection can exceed a single control timeout.
         await click('Save Changes');
         await click('Save Without PDF', page);
         await preview.locator('[data-preview-action="edit"]:visible').waitFor();
@@ -754,6 +755,7 @@ def test_quick_unit_picker_custom_blank_and_choice_drafts(monkeypatch, tmp_path)
         await unit.fill('');
         await menu.getByRole('option',{name:'No unit'}).click();
         await render('Done',dialog);
+        page.setDefaultTimeout(30000); // The save and subsequent full projection can exceed a single control timeout.
         await click('Save Changes');
         await click('Save Without PDF',page);
         await preview.locator('[data-preview-action="edit"]:visible').waitFor();

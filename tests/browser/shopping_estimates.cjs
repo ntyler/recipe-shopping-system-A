@@ -39,6 +39,7 @@ module.exports = async ({page,loc,click,snap,paint,errors,output,estimates})=>{
     }
     if (estimates==='units') return require('./shopping_units.cjs')({page,click,editor,snap});
     if (estimates==='dock') return require('./shopping_correction.cjs')({page,loc,click,snap,paint,errors,output,editor});
+    if (['picker','fields'].includes(estimates)) return require('./unit_picker.cjs')({page,click,snap,paint,editor,estimates});
     const button = (root,n) => page.locator(root+' .st-estimate').filter({hasText:'('+n+')'});
     const item = (root,name) => page.locator(root+' .st-group').filter({has:page.locator('.st-toggle[aria-label^="'+name+',"]')}).first();
     const amount = (root,name) => item(root,name).locator('.st-lines b');

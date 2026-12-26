@@ -30,7 +30,7 @@
     & h3 { font-size: 17px; }
     & p { font-size: 14px; color: var(--muted); font-weight: 450; }
     & svg { width: 18px; height: 18px; flex: none; }
-    & button, & .pw-body a {
+    & button:not(.recipe-edit-ingredient-master-option), & .pw-body a {
         display: inline-flex;
         align-items: center;
         justify-content: center;
