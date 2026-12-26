@@ -61,7 +61,12 @@ export async function openCorrection({data,source,problem,target,latest,send,dra
         requestAnimationFrame(()=>{
             if (!box.isConnected || !latest()) return;
             box.scrollIntoView({block:'center',behavior:'instant'});
-            field.focus({preventScroll:true});
+            // Jump directly to the problem without covering the new recipe
+            // with a list of every unit. Click, arrows and typing still search.
+            field.focusWithoutPicker = true;
+            try { field.focus({preventScroll:true}); }
+            finally { delete field.focusWithoutPicker; }
+            field.select?.();
         });
     };
     function edit(item) {

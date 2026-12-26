@@ -740,7 +740,7 @@ def test_recipe_search_opens_preview_before_showing_the_editor(monkeypatch, tmp_
 
     monkeypatch.setenv("SHOPPING_APP_DURABLE_DATA_BACKEND", "json")
     app, user_data = configured_app(monkeypatch, tmp_path)
-    url, _ = seed_search_recipe_output(user_data / "user-one", "tomato-soup", favorite=True,
+    url, _ = seed_search_recipe_output(user_data / "user-one", "tomato-soup", favorite=True, cuisine_tags=["Peruvian"],
                                        ingredients=[{"ingredient": "Tomato"}], instructions=[{"instruction": "Stir."}])
     with app.test_client() as client:
         sign_in(client, "user-one")
@@ -790,6 +790,14 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         let release;
         const loading = new Promise(resolve => release = resolve);
         await page.route('**/api/recipe?*', async route => {await loading; await route.continue();}, {times:1});
+        let releaseMatches, matchRequests = 0;
+        const matches = new Promise(resolve => releaseMatches = resolve);
+        await page.route('**/api/recipe_preview/related?*', async route => {
+            matchRequests++;
+            assert(route.request().postDataJSON().tags.includes('Peruvian'));
+            await matches;
+            await route.fulfill({json:{related:[]}});
+        });
         await result.click();
         await page.getByText('Loading recipe preview…', {exact:true}).waitFor();
         const editor = page.locator('#recipeEditModal');
@@ -801,6 +809,13 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         const ready = () => preview.locator('.recipe-preview-card[aria-busy=false] h1').filter({hasText:'Tomato Soup'}).waitFor();
         await ready();
         assert(await editor.isHidden());
+        const initialDraft = await page.evaluate(() => {
+            const rows = recipeEditIngredientRows();
+            if (!rows.length || !rows.every(row => row.pendingIngredientControls))
+                throw Error('Direct preview should defer full ingredient controls');
+            return recipeEditorCurrentSaveSnapshot();
+        });
+        assert(initialDraft);
         const loads = await page.evaluate(() => {
             const nav = performance.getEntriesByType('navigation')[0];
             return performance.getEntriesByType('resource')
@@ -812,9 +827,19 @@ const {cookie, url} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
         assert.deepEqual(await searchStyle(), baseline, 'Recipe Preview search');
         assert(await preview.getByRole('button', {name:'Quick Edit'}).isVisible());
         assert.equal(await page.locator('#appContent').evaluate(el => el.scrollTop), 0);
+        // The recipe must already be usable while recommendations are pending.
+        const recommendations = preview.locator('.reading-related');
+        await recommendations.scrollIntoViewIfNeeded();
+        releaseMatches();
+        await recommendations.getByText('No matching recipes in your library.').waitFor({timeout:5000});
+        assert.equal(matchRequests, 1);
         await preview.getByRole('button', {name:'Back to Editor'}).click();
         await page.waitForURL(u => u.hash === '#recipe-editor');
         assert(await editor.isVisible());
+        assert(await page.evaluate(() => recipeEditIngredientRows().every(row =>
+            !row.pendingIngredientControls && row.querySelector('[data-recipe-ingredient-edit-panel]'))));
+        assert.equal(await page.evaluate(() => recipeEditorCurrentSaveSnapshot()), initialDraft);
+        assert.equal(await page.evaluate(() => recipeEditorHasUnsavedChanges()), false);
         assert.deepEqual(await searchStyle(), baseline, 'Editor search');
         await page.setViewportSize({width:390, height:844});
         await search.fill('Tomato Soup');

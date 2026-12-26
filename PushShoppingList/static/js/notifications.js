@@ -199,7 +199,9 @@
         const focused = list.contains(document.activeElement) ? document.activeElement : null;
         const id = focused?.closest(".notice-row")?.dataset.noticeId;
         const batch = focused?.closest("details")?.dataset.batch;
-        const scroll = list.scrollTop;
+        // The initial header update has no rows to restore. Reading scrollTop
+        // here would force layout of the recipe being mounted at the same time.
+        const scroll = list.childElementCount ? list.scrollTop : 0;
         const rows = events.map(event => buildRow(event, box === center));
         if (!rows.length) {
             const empty = document.createElement("p");
@@ -211,7 +213,7 @@
             rows.push(empty);
         }
         list.replaceChildren(...(box===menu && events.length?drawerRows(events,rows,list,today):rows));
-        list.scrollTop=scroll;
+        if (scroll) list.scrollTop=scroll;
         if (id || batch) {
             const row = rows.find(el => el.dataset.noticeId === id);
             const group = [...list.querySelectorAll('details')].find(el=>el.dataset.batch===batch);

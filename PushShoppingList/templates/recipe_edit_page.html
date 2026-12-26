@@ -7,21 +7,39 @@
 {% set app_content_class = "recipe-edit-standalone-shell" %}
 
 {% block app_head %}
+<link rel="preload" as="style" href="{{ url_for('static', filename='css/app.css') }}">
 <link rel="preload" as="script" href="{{ url_for('static', filename='js/app.js', v=app_js_version) }}">
 {# Match the relative ES import, which has no bundle version query. #}
-<link rel="modulepreload" href="{{ url_for('static', filename='js/recipe-preview-review.js').split('?')[0] }}">
-<script data-recipe-url="{{ recipe_url }}">
+{% for module in ('food-rule-workspace', 'package-scanner', 'recipe-preview-unit', 'recipe-preview-picker', 'recipe-preview-edit-controls') %}
+<link rel="modulepreload" href="{{ url_for('static', filename='js/' ~ module ~ '.js').split('?')[0] }}">
+{% endfor %}
+<script data-recipe-url="{{ recipe_url }}"
+        {% if current_user and not is_guest_demo %}data-preferences-url="{{ url_for('account_bp.recipe_pdf_preferences_route', viewer_user_id=current_user.user_id) }}"{% endif %}>
 // Start the requested recipe alongside the editor assets. This response is
 // consumed once, on this page only. Later opens still check the server.
 {
-    const recipe = document.currentScript.dataset.recipeUrl;
+    const {recipeUrl: recipe, preferencesUrl: url} = document.currentScript.dataset;
     const review = new URLSearchParams(location.search).get("food_review") === "1";
     const endpoint = "/api/recipe?url=" + encodeURIComponent(recipe) + (review ? "&food_review=1" : "");
     window.initialRecipeRequest = {
         endpoint,
-        response: fetch(endpoint, {cache: "no-store", priority: "high"}).catch(() => null),
+        response: fetch(endpoint, {cache: "no-store", priority: "high"})
+            .then(async response => ({response, data:await response.json()})).catch(() => null),
     };
+    if (url && ["", "#recipe-preview"].includes(location.hash)) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4000);
+        const read = fetch(url, {cache:"no-store", signal:controller.signal})
+            .then(async response => ({response, result:await response.json().catch(() => null)}))
+            .catch(() => null).finally(() => clearTimeout(timer));
+        window.initialRecipeRequest.preferences = {url, read};
+    }
 }
+</script>
+{# Evaluate after the classic food questions script, before DOMContentLoaded. #}
+<script type="module">
+    import {createFoodReview} from {{ url_for('static', filename='js/recipe-preview-review.js').split('?')[0] | tojson }};
+    window.createRecipePreviewFoodReview = createFoodReview;
 </script>
 {% endblock %}
 
@@ -36,10 +54,7 @@ data-is-guest-demo="{{ 'true' if is_guest_demo else 'false' }}"
 {% block app_content_attributes %}aria-label="Recipe editor"{% endblock %}
 
 {% block app_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-edit-summary.css', v=editor_asset_version('css/recipe-edit-summary.css')) }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-edit-sources.css', v=editor_asset_version('css/recipe-edit-sources.css')) }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-preview-sources.css', v=editor_asset_version('css/recipe-preview-sources.css')) }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-edit-cover-dialog.css', v=app_css_version) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/recipe-editor.bundle.css') }}">
 {% endblock %}
 
 {% block app_content %}
@@ -69,15 +84,7 @@ data-is-guest-demo="{{ 'true' if is_guest_demo else 'false' }}"
     </footer>
 </dialog>
 <script id="recipeAiImpactContext" type="application/json">{{ recipe_ai_impact|tojson }}</script>
-<script src="{{ url_for('static', filename='js/recipe-ai-impact.js', v=editor_asset_version('js/recipe-ai-impact.js')) }}"></script>
-<script src="{{ url_for('static', filename='js/recipe-edit-summary.js', v=app_js_version) }}"></script>
-<script src="{{ url_for('static', filename='js/recipe-ai-tool-help.js', v=editor_asset_version('js/recipe-ai-tool-help.js')) }}"></script>
-<script src="{{ url_for('static', filename='js/recipe-edit-sections.js', v=editor_asset_version('js/recipe-edit-sections.js')) }}"></script>
-<script src="{{ url_for('static', filename='js/recipe-edit-sources.js', v=editor_asset_version('js/recipe-edit-sources.js')) }}"></script>
-<script src="{{ url_for('static', filename='js/recipe-preview-sources.js', v=editor_asset_version('js/recipe-preview-sources.js')) }}"></script>
-<script src="{{ url_for('static', filename='js/edit-history.js', v=editor_asset_version('js/edit-history.js')) }}"></script>
-<script src="{{ url_for('static', filename='js/recipe-edit-history.js', v=editor_asset_version('js/recipe-edit-history.js')) }}"></script>
-<script src="{{ url_for('static', filename='js/recipe-edit-cover-dialog.js', v=app_js_version) }}"></script>
+<script src="{{ url_for('static', filename='js/recipe-editor.bundle.js') }}"></script>
 <script>
 window.addEventListener("DOMContentLoaded", () => {
     const recipeUrl = document.body ? document.body.dataset.recipeEditUrl || "" : "";
@@ -96,6 +103,7 @@ window.addEventListener("DOMContentLoaded", () => {
         const { scrollToFoodReview, scrollToIngredient, scrollToSection, activateFoodReview, inferMissingDetails } = pendingOptions;
         pendingOptions.openPreview = ["", "#recipe-preview"].includes(window.location.hash)
             && !(scrollToFoodReview || scrollToIngredient || scrollToSection || activateFoodReview || inferMissingDetails);
+        const preferences = pendingOptions.openPreview && window.initialRecipeRequest?.preferences;
         openRecipeEditor({ dataset: { recipeUrl } }, pendingOptions).then(loaded => {
             syncRecipeEditCompactSummary();
             if (typeof openRecipeIngredientUsageTarget === "function") {
@@ -106,7 +114,7 @@ window.addEventListener("DOMContentLoaded", () => {
                 if (!window.history.state?.recipePreview) {
                     window.history.replaceState({...window.history.state, recipePreview: true, recipeEntry: true}, "", "#recipe-preview");
                 }
-                openIntegratedRecipePreview({history: false});
+                openIntegratedRecipePreview({history: false, preferences});
             }
         });
     }

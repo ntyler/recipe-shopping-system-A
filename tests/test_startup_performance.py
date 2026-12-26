@@ -62,6 +62,44 @@ def test_static_variants_and_browser_cache(rules_app, recipe_client):
     plain.close()
 
 
+def test_recipe_bundle_tracks_every_source_and_keeps_script_order(rules_app, tmp_path, monkeypatch):
+    from PushShoppingList.services.static_asset_service import RECIPE_BUNDLES
+
+    filename = "js/recipe-editor.bundle.js"
+    monkeypatch.setattr(rules_app, "static_folder", str(tmp_path))
+    (tmp_path / "js").mkdir()
+    sources = [tmp_path / "js" / f"{name}.js" for name in RECIPE_BUNDLES[filename]]
+    for source in sources:
+        source.write_bytes(source.name.encode())
+    client = rules_app.test_client()
+    with rules_app.test_request_context():
+        old = url_for("static", filename=filename)
+        expected = b"\n;\n".join(source.read_bytes() for source in sources)
+        assert client.get(old).data == expected
+        zipped = client.get(old, headers={"Accept-Encoding": "gzip"})
+        assert gzip.decompress(zipped.data) == expected
+        assert zipped.cache_control.immutable
+        assert client.get(old, headers={"Range": "bytes=0-9"}).data == expected[:10]
+        sources[1].write_bytes(b"updated")
+        new = url_for("static", filename=filename)
+        assert new != old
+        assert not client.get(old).cache_control.immutable
+        assert client.get(new).data == b"\n;\n".join(source.read_bytes() for source in sources)
+
+
+def test_related_lookup_requires_matching_viewer_and_excludes_current_recipe(recipe_client):
+    endpoint = "/api/recipe_preview/related?viewer_user_id="
+    payload = {"url": "https://example.com/dish0", "tags": ["Appetizer"]}
+    assert recipe_client.post(endpoint + "other", json=payload).status_code == 403
+    assert recipe_client.post(endpoint + "user-a", json={**payload, "tags": [{}]}).status_code == 400
+    response = recipe_client.post(endpoint + "user-a", json=payload)
+    assert response.status_code == 200
+    assert response.cache_control.private and response.cache_control.no_store
+    urls = {row["url"] for row in response.json["related"]}
+    assert urls
+    assert urls <= {f"https://example.com/dish{i}" for i in range(2, 14, 2)}
+
+
 def test_only_current_asset_urls_are_immutable(rules_app, tmp_path, monkeypatch):
     monkeypatch.setattr(rules_app, "static_folder", str(tmp_path))
     path = tmp_path / "js" / "demo.js"

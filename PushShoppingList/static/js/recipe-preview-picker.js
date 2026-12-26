@@ -31,7 +31,10 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
         if (field.disabled || field.readOnly || !field.isConnected) return;
         if (menu.hidden || menu.recipeEditAnchorButton !== field) {
             closeRecipeEditRowMenus();
-            initial = field.value;
+            // A shopping jump can focus the input before its first search.
+            // Escape should restore the value from before that keystroke.
+            initial = field.pickerInitial ?? field.value;
+            delete field.pickerInitial;
             cancelled = false;
         }
         filtering = filter;
@@ -117,6 +120,10 @@ export function createPreviewPicker(box, {kind,title,options,optionHtml,empty,fo
         field.setAttribute('aria-controls', list.id);
         field.addEventListener('focus', () => {
             if (menu.recipeEditAnchorButton === field && !menu.hidden) return;
+            if (field.focusWithoutPicker) {
+                field.pickerInitial = field.value;
+                return;
+            }
             if (field.hasAttribute('data-unit-amount')) return;
             show(field);
             field.select();

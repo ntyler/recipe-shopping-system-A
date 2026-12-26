@@ -237,8 +237,39 @@ function createRecipeReading(state, content) {
         for (const input of planning.querySelectorAll('input')) if (!input.reportValidity()) return false;
         return {date:planning.querySelector('input').value,meal:planning.querySelector('select').value,servings:portions.valueAsNumber};
     }
+    // Checking tags against the entire library shouldn't gate the recipe.
+    // Observe once per preview, even when Quick Edit moves the section.
+    function loadRelated(tags) {
+        const viewer = document.body.dataset.viewerUserId;
+        if (!viewer || !tags?.length) return related([]);
+        related(undefined);
+        async function load() {
+            try {
+                const response = await fetch('/api/recipe_preview/related?viewer_user_id=' + encodeURIComponent(viewer), {
+                    method:'POST', signal, headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({url:state.url, tags}),
+                });
+                const data = response.ok && await response.json();
+                if (!signal.aborted) related(Array.isArray(data?.related) ? data.related : null);
+            } catch {
+                if (!signal.aborted) related(null);
+            }
+        }
+        if (!window.IntersectionObserver) return void load();
+        const nearby = new IntersectionObserver(entries => {
+            if (!entries.some(entry => entry.isIntersecting)) return;
+            nearby.disconnect();
+            if (!signal.aborted) void load();
+        }, {rootMargin:'160px'});
+        nearby.observe(recommendations);
+        signal.addEventListener('abort', () => nearby.disconnect(), {once:true});
+    }
     function related(rows) {
         recommendations.innerHTML = `<div class="recipe-preview-section-heading"><h2>${icon('servings')}Related Recipes</h2></div>`;
+        if (rows === undefined) {
+            recommendations.append(make('p','recipe-preview-empty','Finding related recipes…'));
+            return;
+        }
         if (!rows?.length) {
             recommendations.append(make('p','recipe-preview-empty',rows === null ? 'Could not load related recipes.' :
                 'No matching recipes in your library.'));
@@ -417,7 +448,7 @@ function createRecipeReading(state, content) {
             }
         }
     }
-    return {layout,finish,sync,counts,nutrients,related,plan,dispose() {
+    return {layout,finish,sync,counts,nutrients,loadRelated,plan,dispose() {
         controller.abort();
         observer.disconnect();
         cancelAnimationFrame(frame);

@@ -24724,9 +24724,9 @@ async function fetchRecipeEditorDataFromServer(url) {
     const endpoint = `/api/recipe?url=${encodeURIComponent(url)}` + (localReview ? "&food_review=1" : "");
     const initial = window.initialRecipeRequest;
     delete window.initialRecipeRequest;
-    const earlyResponse = initial?.endpoint === endpoint ? await initial.response : null;
-    const response = earlyResponse || await fetch(endpoint, {cache: "no-store"});
-    const data = await response.json();
+    const early = initial?.endpoint === endpoint ? await initial.response : null;
+    const response = early ? early.response : await fetch(endpoint, {cache: "no-store"});
+    const data = early ? early.data : await response.json();
 
     if (!response.ok || !data.ok) {
         throw new Error((data && data.error) || "Unable to load recipe.");
@@ -25361,7 +25361,7 @@ async function openRecipeEditor(button, options = {}) {
             if (!previewLoading) await waitForNextPaint();
             recipe = await fetchRecipeEditorData(url);
         }
-        populateRecipeEditor(recipe, url);
+        populateRecipeEditor(recipe, url, {deferIngredientControls: Boolean(previewLoading)});
         requestAnimationFrame(updateRecipeEditStickyOffsets);
         setRecipeEditStatus("");
         if (shouldScrollToFoodReview) {
@@ -25404,7 +25404,10 @@ async function openRecipeEditor(button, options = {}) {
             previewLoading.remove();
             // The caller mounts the preview in its promise continuation. Keep
             // the full form out of layout while it captures the scroll position.
-            requestAnimationFrame(() => modal.classList.remove("is-loading-preview"));
+            requestAnimationFrame(() => {
+                modal.classList.remove("is-loading-preview");
+                if (!recipeEditorIsBehindPreview()) finishRecipeIngredientControls();
+            });
         }
     }
 }
@@ -26148,6 +26151,7 @@ function populateRecipeEditor(recipe, originalUrl, options = {}) {
                     addRecipeIngredientRow(item, {
                         persistedIndex: index,
                         deferChoiceInitialization: true,
+                        deferControls: options.deferIngredientControls,
                     });
                 });
             });
@@ -26247,7 +26251,23 @@ function batchRecipeIngredientRows(list, appendRows) {
     } finally {
         delete list.buildingIngredientRows;
     }
-    applyRecipeIngredientColumnView();
+    if (!recipeEditIngredientRows().some(row => row.pendingIngredientControls)) {
+        applyRecipeIngredientColumnView();
+    }
+}
+
+// Preview and shopping corrections use the actual draft inputs, but don't
+// need the full editor's dialogs, drag handles, or alternate table views.
+function finishRecipeIngredientControls() {
+    const list = document.getElementById("recipeEditIngredients");
+    const pending = recipeEditIngredientRows().filter(row => row.pendingIngredientControls);
+    if (!pending.length) return;
+    batchRecipeIngredientRows(list, () => {
+        for (const row of pending) {
+            delete row.pendingIngredientControls;
+            bindRecipeIngredientRow(row, list, {deferChoiceInitialization: true});
+        }
+    });
 }
 
 function replaceRecipeEditorIngredients(ingredients = []) {
@@ -30499,6 +30519,7 @@ function recipeEditIngredientTableBodyScroll(tableScroll = null) {
 }
 
 function syncRecipeEditIngredientTableHeaderScroll(tableScroll = null) {
+    if (recipeEditorIsBehindPreview()) return;
     const table = tableScroll || document.querySelector(
         "[data-recipe-edit-ingredient-table-scroll]"
     );
@@ -30532,9 +30553,10 @@ function orderRecipeEditIngredientColumnHeaders(order) {
 
 function captureRecipeEditIngredientColumnWidths() {
     const widths = {};
+    const hidden = recipeEditorIsBehindPreview();
     recipeEditIngredientColumnHeaders().forEach(header => {
         const key = header.dataset.ingredientColumn;
-        const measuredWidth = header.getBoundingClientRect().width;
+        const measuredWidth = hidden ? 0 : header.getBoundingClientRect().width;
         widths[key] = clampRecipeEditIngredientColumnWidth(
             key,
             measuredWidth > 0 ? measuredWidth : RECIPE_EDIT_INGREDIENT_COLUMNS[key]?.fallbackWidth,
@@ -46834,7 +46856,7 @@ function openRecipeEditorPdf(link, event) {
 
 function recipeEditorIsBehindPreview() {
     const modal = document.getElementById("recipeEditModal");
-    return modal && (modal.hidden || modal.classList.contains("is-loading-preview")
+    return modal && (modal.hidden || !modal.classList.contains("open") || modal.classList.contains("is-loading-preview")
         || document.body.classList.contains("recipe-preview-active"));
 }
 
@@ -46944,10 +46966,11 @@ function recipeEditorCurrentSaveSnapshot(form = document.getElementById("recipeE
         const payload = collectRecipeEditorPayload();
         // A choice edited inline and a rebuilt row put hidden controls in
         // different DOM orders. Keep them equivalent for dirty checks and history.
-        for (const item of payload.recipe.ingredients || []) {
-            if (!item.substitutions?.length) continue;
-            item.substitutions = item.substitutions.map(option =>
-                Object.fromEntries(Object.keys(option).sort().map(key => [key, option[key]])));
+        const ordered = item => Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));
+        for (const [index, item] of (payload.recipe.ingredients || []).entries()) {
+            if (item.substitutions?.length) item.substitutions = item.substitutions.map(ordered);
+            // Opening the full editor moves the same fields into dialog sections.
+            payload.recipe.ingredients[index] = ordered(item);
         }
         Object.assign(payload.recipe, globalThis.recipeSourceEditor?.payload());
         return JSON.stringify({
@@ -54288,6 +54311,18 @@ function addRecipeIngredientRow(item = {}, options = {}) {
         row.dataset.foodReviewState = ingredientTextReview.status || "";
     }
     wrap.appendChild(row);
+    // Choice groups need their full structure for selection and scaling.
+    if (options.deferControls && wrap.buildingIngredientRows && !substitutionOptions.length) {
+        applyRecipeScaleToIngredientRow(row, currentRecipeEditScaleMultiplier());
+        syncRecipeIngredientStoreSectionControl(recipeIngredientDirectField(row, "store_section"),
+            {refreshGroupedView:false});
+        row.pendingIngredientControls = true;
+        return row;
+    }
+    return bindRecipeIngredientRow(row, wrap, options);
+}
+
+function bindRecipeIngredientRow(row, wrap, options) {
     organizeRecipeEditIngredientRow(row);
     bindRecipeIngredientNameField(row);
     bindRecipeIngredientUnitControls(row);
@@ -57879,12 +57914,15 @@ function updateRecipeIngredientRowIndexes() {
 
         // Quick Edit restores all rows together. Measuring the grid after
         // every substitution forces a full layout between consecutive writes.
-        updateRecipeIngredientSubstitutionState(row, null, {deferLayout: index < rows.length - 1});
+        if (!row.pendingIngredientControls) {
+            updateRecipeIngredientSubstitutionState(row, null, {deferLayout: index < rows.length - 1});
+        }
     });
 
     if (count) {
         count.textContent = `(${rows.length})`;
     }
+    if (rows.some(row => row.pendingIngredientControls)) return;
     renderRecipeIngredientRecipeView();
     renderRecipeIngredientSmartView();
     if (typeof renderRecipeIngredientChoicesView === "function") renderRecipeIngredientChoicesView();

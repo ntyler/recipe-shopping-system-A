@@ -3825,7 +3825,6 @@ def edit_recipe_page_route():
         cookbook_view=recipe_edit_cookbook_view(),
         ingredient_unit_config=unit_registry_payload(),
         ingredient_type_config=ingredient_type_registry_payload(),
-        editor_asset_version=static_asset_version,
         app_css_version=static_asset_version("css/app.css"),
         app_js_version=static_asset_version("js/app.js"),
     )
@@ -4987,6 +4986,24 @@ def recipe_food_review_route():
         raise
     except (ValueError, TypeError, RecursionError):
         return jsonify(ok=False, error="Could not check this ingredient. Check its name and your profile."), 400
+
+
+@recipe_bp.post("/api/recipe_preview/related")
+def recipe_preview_related():
+    """Rank only this viewer's library, after the recipe itself is readable."""
+    from PushShoppingList.services.recipe_preview_service import related_previews
+
+    viewer = (current_public_user() or {}).get("user_id")
+    if not viewer or request.args.get("viewer_user_id") != viewer:
+        abort(403)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("url"), str):
+        abort(400)
+    tags = payload.get("tags")
+    if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+        abort(400)
+    matches = related_previews(payload["url"], {"tags": tags}, viewer)
+    return jsonify(related=matches), 200, {"Cache-Control": "private, no-store"}
 
 
 @recipe_bp.route("/api/recipe_preview", methods=["POST"])

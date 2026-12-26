@@ -14,6 +14,30 @@ TEXT_ASSETS = {".js", ".css", ".svg", ".json"}
 ASSET_EXTENSIONS = TEXT_ASSETS | {".png", ".jpg", ".jpeg", ".webp", ".woff2"}
 MAX_COMPRESS_SIZE = 4 * 1024 * 1024
 
+# Fixed, public resources only. Keep relative URLs in the original directory
+# and preserve the order of classic scripts and the stylesheet cascade.
+RECIPE_BUNDLES = {
+    "css/recipe-preview.bundle.css": (
+        "ingredient-choices", "recipe-preview", "food-rule-workspace", "package-scanner",
+    ),
+    "css/recipe-editor.bundle.css": (
+        "recipe-edit-summary", "recipe-edit-sources", "recipe-preview-sources", "recipe-edit-cover-dialog",
+    ),
+    "css/recipe-display.bundle.css": (
+        "light-mode-recipes", "light-mode-reference", "recipe-discovery",
+        "food-questions", "food-label-scanner",
+    ),
+    "js/recipe-preview.bundle.js": (
+        "ingredient-choices", "meal-plan-schedule", "meal-plan-panel", "meal-plan-shopping",
+        "planner-views", "recipe-preview-renderer", "recipe-reading", "recipe-preview",
+    ),
+    "js/recipe-editor.bundle.js": (
+        "recipe-ai-impact", "recipe-edit-summary", "recipe-ai-tool-help", "recipe-edit-sections",
+        "recipe-edit-sources", "recipe-preview-sources", "edit-history", "recipe-edit-history",
+        "recipe-edit-cover-dialog",
+    ),
+}
+
 
 def accepts_gzip():
     return request.accept_encodings.best_match(["gzip", "identity"]) == "gzip"
@@ -48,8 +72,31 @@ def _asset(filename):
         return None
 
 
+@lru_cache(maxsize=12)
+def _build_bundle(parts, is_script):
+    separator = b"\n;\n" if is_script else b"\n"
+    body = separator.join(path.read_bytes() for path, _ in parts)
+    version = sha256(body).hexdigest()[:24]
+    return version, body, gzip.compress(body, compresslevel=6, mtime=0)
+
+
+def _bundle(filename):
+    folder, extension = filename.split("/")[0], Path(filename).suffix
+    parts = []
+    for name in RECIPE_BUNDLES[filename]:
+        asset = _asset(f"{folder}/{name}{extension}")
+        if not asset:
+            raise FileNotFoundError(name)
+        path, _, fingerprint = asset
+        parts.append((path, fingerprint))
+    return _build_bundle(tuple(parts), extension == ".js")
+
+
 def version_asset_url(endpoint, values):
     if endpoint == "static":
+        if values.get("filename") in RECIPE_BUNDLES:
+            values["v"] = _bundle(values["filename"])[0]
+            return
         asset = _asset(values.get("filename"))
         if asset:
             # Many templates used the parent bundle's version for other files.
@@ -76,27 +123,38 @@ def warm_startup_resources(app):
             "recipe_edit_page.html", "includes/recipe_title.html", "sections/recipe_discovery.html",
         ):
             app.jinja_env.get_template(name)
-        for name in ("css/app.css", "js/app.js"):
+        for name in RECIPE_BUNDLES:
+            _bundle(name)
+        # Avoid compressing the flag sprite on the first recipe that uses it.
+        for name in ("css/app.css", "js/app.js", "vendor/flag-icons/flags-4x3.svg"):
             asset = _asset(name)
             if asset:
                 _compressed(asset[0], asset[2])
 
 
 def public_asset_response():
-    asset = _asset(request.view_args.get("filename"))
-    if not asset:
-        return None
-    path, stat, version = asset
-    compressible = path.suffix.lower() in TEXT_ASSETS and 1024 <= stat.st_size <= MAX_COMPRESS_SIZE
-    if compressible and accepts_gzip() and not request.headers.get("Range"):
-        body = _compressed(path, version)
-        response = send_file(
-            BytesIO(body), download_name=path.name, last_modified=stat.st_mtime,
-            etag=version + "-gzip", conditional=True,
-        )
-        response.headers["Content-Encoding"] = "gzip"
+    filename = request.view_args.get("filename")
+    if filename in RECIPE_BUNDLES:
+        version, plain, compressed = _bundle(filename)
+        compressible = True
+        zipped = accepts_gzip() and not request.headers.get("Range")
+        source = BytesIO(compressed if zipped else plain)
+        modified = None
     else:
-        response = send_file(path, etag=version, conditional=True)
+        asset = _asset(filename)
+        if not asset:
+            return None
+        path, stat, version = asset
+        compressible = path.suffix.lower() in TEXT_ASSETS and 1024 <= stat.st_size <= MAX_COMPRESS_SIZE
+        zipped = compressible and accepts_gzip() and not request.headers.get("Range")
+        source = BytesIO(_compressed(path, version)) if zipped else path
+        modified = stat.st_mtime
+    response = send_file(
+        source, download_name=Path(filename).name, last_modified=modified,
+        etag=version + ("-gzip" if zipped else ""), conditional=True,
+    )
+    if zipped:
+        response.headers["Content-Encoding"] = "gzip"
     if compressible:
         response.vary.add("Accept-Encoding")
     if request.args.get("v") == version:

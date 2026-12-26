@@ -49,10 +49,40 @@ function saveRecipePreviewPreferences(options, metadata = {}) {
     } catch (_) { /* The controls still work when browser storage is unavailable. */ }
 }
 
-function bindRecipePdfPreferences(state) {
+function recipePreviewPreferencesUrl() {
     const viewer = document.body.dataset.viewerUserId;
     if (!viewer || document.body.dataset.isGuestDemo === 'true') return null;
-    const url = '/api/account/recipe-pdf-preferences?viewer_user_id=' + encodeURIComponent(viewer);
+    return '/api/account/recipe-pdf-preferences?viewer_user_id=' + encodeURIComponent(viewer);
+}
+
+// Start the read alongside the recipe lookup. The result belongs only to this
+// navigation. All edits, retries and exports still use the live sync queue.
+function prepareRecipePreviewPreferences() {
+    const url = recipePreviewPreferencesUrl();
+    if (!url) return null;
+    const read = requestRecipePdfPreferences(url).catch(() => null);
+    return {url, read};
+}
+
+async function requestRecipePdfPreferences(url, changes, revision) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+        const response = await fetch(url, {
+            cache: 'no-store', signal: controller.signal,
+            ...(changes && {method: 'PATCH', keepalive: true, headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({revision, changes})}),
+        });
+        return {response, result:await response.json().catch(() => null)};
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function bindRecipePdfPreferences(state, prepared) {
+    const url = recipePreviewPreferencesUrl();
+    if (!url) return null;
+    let firstRead = prepared?.url === url ? prepared.read : null;
     const cached = cachedRecipePreviewPreferences();
     let revision = Number.isInteger(cached.revision) ? cached.revision : 0;
     // Never send defaults from a legacy snapshot as edits to the account.
@@ -64,38 +94,30 @@ function bindRecipePdfPreferences(state) {
     let queue = Promise.resolve();
 
     async function request(changes) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 4000);
-        try {
-            const response = await fetch(url, {
-                cache: 'no-store', signal: controller.signal,
-                ...(changes && {method: 'PATCH', keepalive: true, headers: {'Content-Type':'application/json'},
-                    body: JSON.stringify({revision, changes})}),
-            });
-            state.accountChanged = response.status === 401 || response.status === 403;
-            const result = await response.json();
-            if ((!response.ok && response.status !== 409) || !Number.isInteger(result.revision)
-                || !RECIPE_PREVIEW_SAVED_OPTIONS.every(key => typeof result.preferences?.[key] === 'boolean')) {
-                throw new Error('PDF preferences unavailable');
+        const operation = (!changes && firstRead) || requestRecipePdfPreferences(url, changes, revision);
+        firstRead = null;
+        const {response, result} = await operation || {};
+        if (!response) throw new Error('PDF preferences unavailable');
+        state.accountChanged = response.status === 401 || response.status === 403;
+        if ((!response.ok && response.status !== 409) || !Number.isInteger(result?.revision)
+            || !RECIPE_PREVIEW_SAVED_OPTIONS.every(key => typeof result.preferences?.[key] === 'boolean')) {
+            throw new Error('PDF preferences unavailable');
+        }
+        if (response.status === 409 || (!changes && revision !== result.revision)) {
+            pending.clear();
+        } else if (changes) {
+            for (const key of Object.keys(changes)) {
+                if (state.options[key] === changes[key]) pending.delete(key);
             }
-            if (response.status === 409 || (!changes && revision !== result.revision)) {
-                pending.clear();
-            } else if (changes) {
-                for (const key of Object.keys(changes)) {
-                    if (state.options[key] === changes[key]) pending.delete(key);
-                }
-            }
-            revision = result.revision;
-            for (const key of RECIPE_PREVIEW_SAVED_OPTIONS) {
-                if (!pending.has(key)) state.options[key] = result.preferences[key];
-            }
-            if (integratedRecipePreview === state) {
-                cache();
-                syncRecipePreviewOptions();
-                if (response.status === 409) recipePreviewStatus('PDF options changed elsewhere. Review the updated settings.');
-            }
-        } finally {
-            clearTimeout(timer);
+        }
+        revision = result.revision;
+        for (const key of RECIPE_PREVIEW_SAVED_OPTIONS) {
+            if (!pending.has(key)) state.options[key] = result.preferences[key];
+        }
+        if (integratedRecipePreview === state) {
+            cache();
+            syncRecipePreviewOptions();
+            if (response.status === 409) recipePreviewStatus('PDF options changed elsewhere. Review the updated settings.');
         }
     }
 
@@ -734,7 +756,7 @@ async function reviewRecipeFoodRules() {
     state.foodReview?.show();
 }
 
-async function openIntegratedRecipePreview({history = true, quick = false} = {}) {
+async function openIntegratedRecipePreview({history = true, quick = false, preferences = null, editModule = null} = {}) {
     if (integratedRecipePreview) return;
     const form = document.getElementById('recipeEditForm');
     if (recipeAiGenerationPending) return setRecipeEditStatus('Please wait for AI Tools to finish.', true);
@@ -749,6 +771,7 @@ async function openIntegratedRecipePreview({history = true, quick = false} = {})
     page.className = 'recipe-preview-page';
     page.setAttribute('aria-label', 'Recipe Preview');
     const content = document.getElementById('appContent');
+    const initialOpen = form.closest('.is-loading-preview') !== null;
     const hidden = [...content.children, document.getElementById('recipeEditModal')]
         .filter((node, index, nodes) => node && nodes.indexOf(node) === index)
         .map(node => ({node, hidden: node.hidden, inert: node.inert}));
@@ -757,8 +780,8 @@ async function openIntegratedRecipePreview({history = true, quick = false} = {})
         draft: recipePreviewDraft(collected),
         options: {scale: currentRecipeEditScaleMultiplier(), ...loadRecipePreviewPreferences(), text_size: 'normal', nutrition_mode: 'per_serving'},
         hidden, page, trigger: document.activeElement, title: document.title,
-        contentLabel: content.getAttribute('aria-label'), scroll: quick ? 0 : content.scrollTop,
-        shellScroll: quick ? 0 : document.querySelector('[data-app-main-shell]')?.scrollTop || 0,
+        contentLabel: content.getAttribute('aria-label'), scroll: initialOpen ? 0 : content.scrollTop,
+        shellScroll: initialOpen ? 0 : document.querySelector('[data-app-main-shell]')?.scrollTop || 0,
         requestId: 0, model: null,
     };
     hidden.forEach(({node}) => { node.hidden = true; node.inert = true; });
@@ -885,15 +908,17 @@ async function openIntegratedRecipePreview({history = true, quick = false} = {})
             page.querySelector(`[data-preview-rating="${next}"]`).focus();
         }
     });
-    if (!quick) content.scrollTop = 0;
     state.disposeOptions = bindRecipePreviewOptions(content, state);
     syncPdfSettingsButton(state);
-    if (!quick) {
+    if (!quick) requestAnimationFrame(() => {
+        if (integratedRecipePreview !== state) return;
+        content.scrollTop = 0;
         document.querySelector('[data-app-main-shell]')?.scrollTo(0, 0);
-        page.querySelector('[data-preview-action="back"]').focus({preventScroll: true});
-    }
+        if (document.activeElement === document.body || document.activeElement === state.trigger)
+            page.querySelector('[data-preview-action="back"]').focus({preventScroll: true});
+    });
     globalThis.recipeEditGuard?.render();
-    state.pdfPreferences = bindRecipePdfPreferences(state);
+    state.pdfPreferences = bindRecipePdfPreferences(state, preferences);
     if (state.pdfPreferences) {
         const inputs = page.querySelectorAll('[data-preview-option]');
         inputs.forEach(input => { input.disabled = true; });
@@ -905,14 +930,15 @@ async function openIntegratedRecipePreview({history = true, quick = false} = {})
     if (page.querySelector('[data-preview-action="edit"]')) {
         // Only the editable preview gets private profile checks. Share one review
         // throughout preview and Quick Edit, independent of the saved recipe.
-        const {createFoodReview} = await import('./recipe-preview-review.js');
+        const createFoodReview = window.createRecipePreviewFoodReview
+            || (await import('./recipe-preview-review.js')).createFoodReview;
         if (integratedRecipePreview !== state) return;
         state.reviewController = new AbortController();
         state.foodReview = createFoodReview(state, state.reviewController.signal);
     }
     if (quick && state.foodReview) {
         // A shopping correction starts at base scale. Render that draft once.
-        const {startQuickEdit} = await import('./recipe-preview-edit.js');
+        const {startQuickEdit} = await editModule || await import('./recipe-preview-edit.js');
         if (integratedRecipePreview !== state) return;
         await startQuickEdit(state);
         if (integratedRecipePreview === state) void refreshRecipePreviewMeals(state);
@@ -959,6 +985,7 @@ function closeIntegratedRecipePreview({history = true, replacing = false} = {}) 
     // A direct replacement keeps the hidden editor out of layout until the
     // next preview is mounted. Otherwise pushState can lay out both editors.
     if (!replacing) {
+        finishRecipeIngredientControls();
         document.body.classList.remove('recipe-preview-active');
         scheduleEditorFoodReview();
     }
@@ -1001,7 +1028,6 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
     try {
         // Keep the displayed mode and print options consistent until this request wins.
         const payload = recipePreviewRequest(state);
-        if (!state.model) payload.include_related = true;
         if (!state.pdfInitialized) payload.use_saved_pdf_settings = true;
         if (state.foodReview && !updateNutrition) {
             state.foodReview.beforeProjection();
@@ -1024,8 +1050,8 @@ async function refreshIntegratedRecipePreview({nutritionMode, statusMessage = ''
         }
         // Measure the current view only after the winning request arrives. The
         // reader may have kept scrolling during a save or preview request.
-        restoreReading = state.beginQuickRender?.() || state.captureReading?.();
-        if (!state.model) state.reading.related(data.related);
+        restoreReading = state.beginQuickRender?.() || (state.model && state.captureReading?.());
+        if (!state.model) state.reading.loadRelated(data.recipe.tags);
         state.model = data.recipe;
         state.foodReview?.receive(data.food_review);
         state.publication = data.pdf_publication;

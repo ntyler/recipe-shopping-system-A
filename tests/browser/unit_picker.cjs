@@ -77,6 +77,8 @@ module.exports = async ({page, click, snap, paint, editor, estimates}) => {
 
     assert.equal(await unit.getAttribute('role'), 'combobox');
     assert.equal(await unit.getAttribute('list'), null);
+    assert(await unit.evaluate(field => field === document.activeElement));
+    assert.equal(await menu.count(), 0, 'Jump to the ingredient without obscuring the recipe');
     await unit.fill('bo');
     assert.deepEqual(await menu.locator('[role=option] strong').allTextContents(), ['bottle','box']);
     assert.equal(await unit.evaluate(field=>field.validity.valid), false);

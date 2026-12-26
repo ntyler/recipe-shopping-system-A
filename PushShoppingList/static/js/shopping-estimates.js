@@ -306,6 +306,7 @@
         const active=editor && integratedRecipePreview;
         const inPlace=!here && active?.projectionReady && recipeEditorStandalonePageIsActive()
             && editor.dataset.recipeEditDirty!=='true' && !editor.dataset.staleRecipe;
+        const preferences=inPlace && prepareRecipePreviewPreferences();
         let located, context;
         if (!here) {
             // Fetch only the requested recipe. Never replace the current editor
@@ -360,7 +361,7 @@
                 recipeAiImpact.reset(context.impact);
                 const loaded=await openRecipeEditor({dataset:{recipeUrl:url}},{openPreview:true,shoppingEditor:context});
                 if (!loaded) return location.replace(link.href);
-                await openIntegratedRecipePreview({history:false,quick:true});
+                await openIntegratedRecipePreview({history:false,quick:true,preferences,editModule:s.editModule});
                 if (!integratedRecipePreview) return location.replace(link.href);
             } catch {
                 return location.replace(link.href);
@@ -387,7 +388,7 @@
         message('');
         status('Opening ingredient…');
         try {
-            const {openCorrection}=await import('./shopping-ingredient.js');
+            const {openCorrection}=await s.correctionModule || await import('./shopping-ingredient.js');
             const send=(action,values={})=>api({...target,action,list:s.list,...values},AbortSignal.timeout(30000));
             const data=located || await send('locate');
             if (!latest()) return;
@@ -731,6 +732,14 @@
         opener?.closest('dialog[open]')?.close();
         window.shoppingWorkspace.review(true);
         if (mode==='units') return openUnits(s);
+        if (document.body.dataset.recipeEditUrl) {
+            // Prepare code and the unit menu while the shopper chooses a
+            // source. Only a click can fetch the selected recipe or edit it.
+            s.editModule=import('./recipe-preview-edit.js').catch(() => null);
+            s.correctionModule=import('./shopping-ingredient.js').catch(() => null);
+            if (!recipeIngredientUnitRegistry().units.some(unit=>unit.recipe_count!=null))
+                refreshRecipeIngredientUnitRegistry();
+        }
         mount(s,rows);
         if (restoring) {
             status('Restoring quantities…');
