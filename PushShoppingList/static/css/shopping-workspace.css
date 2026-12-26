@@ -212,7 +212,59 @@
     [data-st-list] .st-switch button:focus-visible { outline:2px solid currentColor; outline-offset:-4px; }
     [data-st-list] .st-summary { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
     [data-st-list] :is(.st-summary,.st-sources,.st-lines,.item-text) { overflow-wrap:anywhere; min-width:0; }
-    [data-st-list] [data-st-amount], .st-summary > .st-toggle { margin-left:auto; }
+    [data-st-list] [data-st-amount], .st-summary > .st-quantity { margin-left:auto; }
+    [data-st-list] .st-actions { display:grid; gap:7px; min-width:0; }
+    #mealPlanShoppingListsDialog [data-st-list] .st-actions { margin-bottom:12px; }
+    #mealPlanShoppingListsDialog [data-st-list] .st-actions .st-switch { margin:0; }
+    [data-st-list] .st-quantity { display:flex; align-items:center; justify-content:flex-end; min-width:0; }
+    [data-st-list] .st-set, #shopCart .shop-line-name .st-set {
+        background:none; border:0; color:var(--app-text); width:auto; min-height:34px;
+        padding:2px 0; cursor:pointer; font-size:1rem;
+    }
+    [data-st-list] .st-set:hover { text-decoration:underline; }
+    [data-st-list] .st-set + .st-toggle, #shopCart .shop-line-name .st-set + .st-toggle { min-width:27px; padding-inline:8px; }
+    [data-st-list] .st-estimate, #shopCart .st-estimate, [data-st-list] .st-decision button {
+        display:flex; align-items:center; justify-content:center; gap:7px; min-height:36px;
+        padding:6px 10px; border:1px solid var(--shop-accent); background:transparent; color:var(--shop-accent);
+        border-radius:8px; font-size:.92rem; font-weight:600; cursor:pointer; width:auto;
+    }
+    [data-st-list] .st-estimate svg { width:17px; height:17px; flex:none; }
+    [data-st-list] .st-estimate:hover, #shopCart .st-estimate:hover { background:var(--app-primary-soft); }
+    [data-st-list] .st-estimate[hidden], #shopCart .st-estimate[hidden], dialog.st-editor [hidden] { display:none; }
+    .st-decision { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:5px 0; }
+    .st-decision strong { margin-right:auto; }
+    [data-st-list] .st-decision button { padding:3px 8px; min-height:30px; }
+    dialog.st-editor {
+        box-sizing:border-box; width:min(480px,calc(100vw - 24px)); max-width:none; color:var(--app-text);
+        background:var(--shop-panel); padding:0; border:var(--shop-line); border-radius:16px;
+        box-shadow:0 16px 48px #0005; margin:auto; font-size:1rem; overflow:hidden;
+    }
+    dialog.st-editor::backdrop { background:rgb(0 10 18 / 58%); }
+    dialog.st-editor form { display:grid; grid-template-rows:auto minmax(0,1fr) auto; margin:0; max-height:min(84dvh,750px); }
+    dialog.st-editor :is(header,footer) { padding:16px 20px; }
+    dialog.st-editor h2 { margin:0; font-size:1.22rem; color:var(--app-text); }
+    dialog.st-editor p, dialog.st-editor .st-known { color:var(--app-muted); font-size:.93rem; margin:6px 0 0; line-height:1.45; }
+    dialog.st-editor [role=status]:not(:empty),dialog.st-editor [role=alert] { margin-top:10px; font-size:.95rem; }
+    dialog.st-editor [role=alert] { color:var(--shop-warning); }
+    dialog.st-editor .st-cards { overflow-y:auto; overscroll-behavior:contain; padding:0 20px; border-block:var(--shop-line); }
+    dialog.st-editor section { padding:16px 0; overflow-wrap:anywhere; }
+    dialog.st-editor section + section { border-top:var(--shop-line); }
+    dialog.st-editor .st-product { display:flex; justify-content:space-between; gap:8px; }
+    dialog.st-editor .st-product b { color:var(--shop-accent); }
+    dialog.st-editor .st-options,dialog.st-editor footer { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    dialog.st-editor footer { justify-content:flex-end; }
+    dialog.st-editor :is(.st-options,label) { margin-top:12px; }
+    dialog.st-editor label { display:block; font-weight:600; font-size:.94rem; }
+    dialog.st-editor :is(button,input) {
+        min-height:38px; width:auto; padding:7px 12px; font:inherit; font-weight:600;
+        color:var(--app-text); background:transparent; border:var(--shop-line); border-radius:8px;
+    }
+    dialog.st-editor input { display:block; margin-top:6px; width:100%; box-sizing:border-box; font-size:1rem; }
+    dialog.st-editor button { cursor:pointer; }
+    dialog.st-editor button:is(:hover,[aria-pressed=true]):enabled { background:var(--app-primary-soft); color:var(--shop-accent); border-color:currentColor; }
+    dialog.st-editor button[type=submit] { color:#03231b; background:var(--shop-fill); }
+    dialog.st-editor button:disabled { opacity:.5; cursor:default; }
+    dialog.st-editor :focus-visible, [data-st-list] [data-estimate]:focus-visible { outline:2px solid var(--shop-accent); outline-offset:2px; }
     [data-st-list] .st-toggle, #shopCart .shop-line-name .st-toggle {
         display:flex; align-items:center; justify-content:flex-end; width:auto; min-width:0; min-height:34px;
         background:none; color:var(--app-text); border:0; border-radius:6px; padding:3px 5px;
@@ -230,7 +282,7 @@
     [data-st-list] .st-lines b { font-weight:600; }
     [data-st-list] .st-group em { display:block; color:var(--shop-warning); font-size:.85rem; font-weight:500; font-style:normal; }
     #shopCart .shop-line-name { align-items:center; overflow-wrap:anywhere; gap:7px; }
-    #shopCart .shop-line-name > :is(.st-lines,.st-toggle) { max-width:54%; flex:none; }
+    #shopCart .shop-line-name > :is(.st-lines,.st-quantity) { max-width:60%; flex:none; }
     #shopCart .shop-line:not(.shop-package) { padding:2px 0; }
     [data-st-list] :is(.st-sources,.st-members)[hidden], .st-group:has(.st-toggle[aria-expanded=false]) .st-members { display:none; }
     [data-st-list] .st-sources {
@@ -238,6 +290,8 @@
         border-radius:7px; font-size:.93rem; color:var(--app-text);
     }
     [data-st-list] .st-basis { padding:7px 0; border-bottom:var(--shop-line); line-height:1.45; }
+    .st-editor .st-references, [data-st-list] .st-references { margin-top:6px; font-size:.86rem; line-height:1.5; }
+    .st-editor .st-references a, [data-st-list] .st-references a { color:var(--shop-accent); text-decoration:underline; }
     [data-st-list] .st-sources ul { margin:0; padding:0; list-style:none; }
     [data-st-list] .st-sources li { display:flex; justify-content:space-between; gap:12px; padding:8px 0; line-height:1.45; }
     [data-st-list] .st-sources li span { min-width:0; }

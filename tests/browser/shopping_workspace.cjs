@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const base=process.argv[2];
-const {cookie,totals}=JSON.parse(fs.readFileSync(0,'utf8'));
+const {cookie,totals,estimates}=JSON.parse(fs.readFileSync(0,'utf8'));
 (async()=>{
     const browser=await chromium.launch({channel:'chrome'});
     const page=await browser.newPage({viewport:{width:1912,height:914},reducedMotion:'reduce'});
@@ -50,6 +50,11 @@ const {cookie,totals}=JSON.parse(fs.readFileSync(0,'utf8'));
         await page.goto(base+'/recipe/edit?viewer_user_id=user-a&url='+encodeURIComponent('https://example.com/dish0')+'#recipe-preview');
         await page.evaluate(()=>window.aiPantryTheme.setPreference('dark'));
         await loc('.reading-bulk').waitFor();
+        if (estimates) {
+            await require('./shopping_estimates.cjs')({page,loc,click,snap,paint,errors,output});
+            console.log(JSON.stringify({errors}));
+            return;
+        }
         if (totals) {
             await require('./shopping_totals.cjs')({page,loc,click,snap,paint,errors,output});
             console.log(JSON.stringify({errors}));
@@ -246,6 +251,6 @@ const {cookie,totals}=JSON.parse(fs.readFileSync(0,'utf8'));
         console.log(JSON.stringify({errors}));
     } catch(error) {
         await snap('failure');
-        throw Error(error.message+' '+JSON.stringify(errors));
+        throw Error(error.stack+' '+JSON.stringify(errors));
     } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exit(1);});

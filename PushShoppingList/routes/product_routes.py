@@ -72,6 +72,29 @@ def shopping_workspace():
     return jsonify(ok=True, csrf=management.csrf_token(), viewer=uid, **data), 200, {"Cache-Control": "private, no-store"}
 
 
+@product_bp.post("/api/shopping/estimates")
+def shopping_estimates():
+    from PushShoppingList.services import shopping_estimates as estimates, user_management_service as management
+    from PushShoppingList.services.storage_service import active_user_id
+    from PushShoppingList.services.meal_plan_shopping_service import ShoppingPlanError
+    from PushShoppingList.services.shopping_workspace import Changed
+    uid = active_user_id()
+    if not uid or request.args.get("viewer_user_id") != uid or not management.valid_token(request.headers.get("X-CSRF-Token")):
+        return jsonify(ok=False, error="Refresh the page to check your account."), 403
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(ok=False, error="Invalid shopping action."), 400
+    try:
+        data = estimates.handle(uid, body)
+    except Changed as error:
+        return jsonify(ok=False, error=str(error)), 409
+    except ShoppingPlanError as error:
+        return jsonify(ok=False, error=str(error)), error.status
+    except ValueError as error:
+        return jsonify(ok=False, error=str(error)), 400
+    return jsonify(ok=True, viewer=uid, list=body["list"], **data), 200, {"Cache-Control": "private, no-store"}
+
+
 @product_bp.route("/api/personal-profiles", methods=["GET", "POST"])
 def personal_profiles():
     from PushShoppingList.services import personal_profiles as people

@@ -212,6 +212,8 @@ def _source_requirements(kind, record, meals, state):
                 "package_size": str(ingredient.get("package_size") or ""),
                 "preparation": str(ingredient.get("preparation") or ""),
                 "purchasable_item": mapping["purchasable_item"],
+                "choice": [ingredient.get(k) for k in (
+                    "recipe_ingredient_id", "requirement_id", "option_id", "alternative_id")],
             })
             if display:
                 row["quantities"].append(display)
@@ -354,7 +356,8 @@ def list_shopping_plans():
 
 def shopping_plan_detail(list_id, *, include_groups=False):
     # The current list uses its existing full editor, including non-planner items.
-    record = next((row for row in load_shopping_plans()["lists"] if row["id"] == list_id), None)
+    document = load_shopping_plans()
+    record = next((row for row in document["lists"] if row["id"] == list_id), None)
     if record is None:
         raise ShoppingPlanError("That saved shopping list was not found.", 404)
     detail = _list_detail(record)
@@ -362,6 +365,8 @@ def shopping_plan_detail(list_id, *, include_groups=False):
         from .shopping_totals import saved_groups
         detail["groups"] = saved_groups([item for item in detail["items"] if item["sources"]],
                                         record.get("contributions", []))
+        from .shopping_estimates import project
+        project(detail["groups"], list_id, document)
     return detail
 
 

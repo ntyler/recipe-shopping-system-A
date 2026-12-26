@@ -7,10 +7,19 @@
     const mode = list => sessionStorage.getItem(key(list)) === 'detailed' ? 'detailed' : 'combined';
     const exceptions = new Map();
 
-    function switcher(list) {
-        return `<div class="st-switch" role="group" aria-label="Shopping quantities">
+    function switcher(list, rows) {
+        const count = rows.filter(row=>['partial','review'].includes(row.primary?.status)).length;
+        const sparkle = document.querySelector('#shopIcons')?.content.querySelector('[data-icon=sparkles]')?.innerHTML || '';
+        return `<div class="st-actions"><div class="st-switch" role="group" aria-label="Shopping quantities">
             ${['Combined','Detailed'].map(text => `<button type="button" data-st-mode="${text.toLowerCase()}"
-            aria-pressed="${mode(list)===text.toLowerCase()}">${text}</button>`).join('')}</div>`;
+            aria-pressed="${mode(list)===text.toLowerCase()}">${text}</button>`).join('')}</div>
+            <button type="button" class="st-estimate" data-estimate="bulk" aria-haspopup="dialog" ${count?'':'hidden'}>
+            ${sparkle}<span>Estimate missing quantities (${count})</span></button></div>`;
+    }
+    function references(primary) {
+        const links = (primary?.references||[]).filter(ref=>ref.url.startsWith('https://')).map(ref=>
+            `<a target="_blank" rel="noopener noreferrer" href="${esc(ref.url)}">${esc(ref.label)}</a>`);
+        return links.length ? `<div class="st-references">Sources · ${links.join(' · ')}</div>` : '';
     }
     function breakdown(row, list) {
         // Native retail package labels already contain the purchased count.
@@ -24,20 +33,31 @@
         const totals = row.totals || [];
         const legacy = totals.length > 1 ? '' : (totals[0] || row.amount);
         const {display,status,explanation} = row.primary || {
-            display:legacy || 'Review',
+            display:legacy || 'Set quantity',
             status:!legacy ? 'review' : row.qualification ? 'partial' : 'exact',
             explanation:row.qualification
         };
         const warning = '<span class="st-warning" aria-hidden="true">⚠</span>';
-        const state = {partial:'Incomplete quantity', estimated:'Estimated quantity'}[status];
+        const state = {partial:'Incomplete quantity', estimated:'Estimated quantity', accepted:'Accepted estimate',manual:'Manual total'}[status];
         const label = [row.name,state,display,'quantity details'].filter(Boolean).join(', ');
         const amounts = `<span class="st-lines">${status==='review'?warning:''}<b>${esc(display)}</b>${status==='partial'?warning:''}</span>`;
         if (!row.sources?.length && !totals.length && !explanation) return {amount:amounts, details:''};
-        const amount = `<button type="button" class="st-toggle" aria-expanded="${open}" data-st-id="${esc(id)}"
-            aria-label="${esc(label)}">${amounts}</button>`;
-        const subtotals = totals.length > 1 ? `<div class="st-basis">${totals.map(esc).join(' + ')}</div>` : '';
-        const reason = explanation ? `<div class="st-basis">${esc(explanation)}</div>` : '';
-        const details = `<div class="st-sources" ${open?'':'hidden'}>${subtotals}${reason}<ul>${(row.sources||[]).map(source=>{
+        const approved = status==='accepted' || status==='manual';
+        const edit = status==='review' && row.quantity_version;
+        const info = row.quantity_version ? esc(JSON.stringify({name:row.name,id:row.quantity_id,
+            version:row.quantity_version,primary:row.primary,totals,
+            unresolved:row.sources.filter(s=>s.note).map(s=>[s.quantity,s.note].filter(Boolean).join(' · '))})) : '';
+        const amount = `<span class="st-quantity" data-quantity-id="${esc(row.quantity_id)}" data-quantity-info="${info}">
+            ${edit?`<button type="button" class="st-set" data-estimate="edit" aria-haspopup="dialog" aria-label="Set quantity for ${esc(row.name)}">${amounts}</button>`:''}
+            <button type="button" class="st-toggle" aria-expanded="${open}" data-st-id="${esc(id)}"
+            aria-label="${esc(label)}">${edit?'':amounts}</button></span>`;
+        const subtotals = totals.length > 1 || (approved && totals.length) ? `<div class="st-basis">${totals.map(esc).join(' + ')}</div>` : '';
+        const tools = info ? `<div class="st-decision">
+            ${approved?`<strong>${status==='manual'?'Manual total':'Accepted estimate'}</strong>`:''}
+            <button type="button" data-estimate="edit" aria-haspopup="dialog">${approved?'Edit':'Set quantity'}</button>
+            ${approved?'<button type="button" data-estimate="clear">Clear</button>':''}</div>` : '';
+        const reason = explanation ? `<div class="st-basis">${esc(explanation)}${references(row.primary)}</div>` : '';
+        const details = `<div class="st-sources" ${open?'':'hidden'}>${tools}${subtotals}${reason}<ul>${(row.sources||[]).map(source=>{
             const label = esc(source.label);
             const target = new URLSearchParams({viewer_user_id:viewer,url:source.url});
             const link = source.url ? `<a href="/recipe/edit?${esc(target)}#recipe-preview">${label}</a>` : label;
@@ -91,8 +111,8 @@
         const root = document.getElementById('sectionView');
         if (!root?.hasAttribute('data-st-list') || root.dataset.stReady) return;
         root.dataset.stReady = '1';
-        root.querySelector('[data-st-switch]').innerHTML = switcher('current');
         const groups = root.querySelectorAll('[data-st-group]');
+        root.querySelector('[data-st-switch]').innerHTML = switcher('current',[...groups].map(g=>JSON.parse(g.dataset.stGroup)));
         document.querySelectorAll('[data-shopping-count]').forEach(el=>{el.textContent=groups.length;});
         groups.forEach(group=>{
             const row = JSON.parse(group.dataset.stGroup);
@@ -116,10 +136,10 @@
                 <small data-st-status>${row.mixed?'Partly checked':row.checked?'Checked':members.length+' entries'}</small>${amount}</div>
                 ${details}<div class="st-members">${controls}</div></div>`;
         }).join('');
-        return `<div data-st-list="${esc(list.id)}">${switcher(list.id)}<div class="meal-shopping-list-editor">
+        return `<div data-st-list="${esc(list.id)}">${switcher(list.id,list.groups)}<div class="meal-shopping-list-editor">
             ${packages+groups || '<p class="meal-shopping-empty">This list has no items.</p>'}</div></div>`;
     }
-    window.ShoppingTotals = {mountCurrent, switcher, breakdown, saved, status};
+    window.ShoppingTotals = {mountCurrent, switcher, breakdown, saved, status, esc, references};
     mountCurrent();
 })();
 

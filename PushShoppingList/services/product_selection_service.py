@@ -480,6 +480,8 @@ def load_item_quantity_context(items=None, *, for_shopping=False):
                     source.update(value=value, unit=unit)
                 for field in ("size", "package_size", "preparation"):
                     source[field] = clean_text(ingredient.get(field))
+                source["choice"] = tuple(ingredient.get(k) for k in (
+                    "recipe_ingredient_id", "requirement_id", "option_id", "alternative_id"))
 
     for item_key, state in item_state.items():
         normalized_key = normalize_item_key(item_key)

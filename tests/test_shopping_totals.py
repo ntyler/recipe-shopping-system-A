@@ -100,7 +100,7 @@ def test_explicit_purchase_form_and_legacy_missing_demand():
 ])
 def test_incompatible_products_or_measures_require_review(name, first, second):
     result = totals.summarize(name, [first, second])
-    assert result["primary"]["display"] == "Review"
+    assert result["primary"]["display"] == "Set quantity"
     assert len(result["totals"]) == len(result["sources"]) == 2
 
 

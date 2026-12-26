@@ -23,13 +23,13 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     audit.drawer = await loc(cart).innerText();
     const initial = await lines(cart);
     const buttons = page.locator('#shopCart .st-toggle');
-    const primary = await buttons.locator('.st-lines b').allInnerTexts();
+    const primary = await page.locator('#shopCart .st-quantity b').allInnerTexts();
     assert.deepEqual(primary.slice(0,3),['7','≈ 1 bulb','14½ fl oz']);
     assert.equal(primary[4],'5');
     assert.match(await buttons.nth(1).getAttribute('aria-label'),/Estimated quantity/);
     assert.match(await buttons.nth(2).getAttribute('aria-label'),/Incomplete quantity/);
     assert.equal(await buttons.nth(2).locator('.st-warning').count(),1);
-    assert.ok(await buttons.evaluateAll(nodes=>nodes.every(b=>b.querySelectorAll('b').length===1 &&
+    assert.ok(await page.locator('#shopCart .st-quantity').evaluateAll(nodes=>nodes.every(b=>b.querySelectorAll('b').length===1 &&
         b.querySelector('b').innerText.trim() && !b.innerText.match(/sliced|juiced|unspecified|\+/i))));
     assert.equal(initial.length,11);
     assert.equal(await page.locator('#shopCart .st-sources:visible').count(),0);
@@ -46,7 +46,7 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     assert.equal(await page.locator('#shopCart .st-sources:visible li').count(),3);
     assert.match(await loc('#shopCart .st-sources:visible').innerText(),/5 cloves.*10 g/);
     assert.match(await loc('#shopCart .st-sources:visible').innerText(),/rounded up to whole bulbs/);
-    assert.match(await loc('#shopCart .st-sources:visible a').getAttribute('href'),/viewer_user_id=user-a/);
+    assert.match(await loc('#shopCart .st-sources:visible li a').getAttribute('href'),/viewer_user_id=user-a/);
     await snap('expanded');
     for (const [width,height] of [[1366,768],[1340,850],[1339,850],[390,844]]) {
         await resize(width,height);
@@ -106,8 +106,8 @@ module.exports = async function shoppingTotals({page,loc,click,snap,paint,errors
     await loc('#shopCart [data-shop=list]').selectOption('second');
     await loc('#shopCart [data-st-list=second] .st-toggle').waitFor();
     assert.equal((await lines(cart))[0],'7');
-    assert.equal(await buttons.nth(1).locator('b').innerText(),'Review');
-    assert.equal(await buttons.nth(1).locator('.st-warning').count(),1);
+    assert.equal(await loc('#shopCart .st-set b').innerText(),'Set quantity');
+    assert.equal(await loc('#shopCart .st-set .st-warning').count(),1);
     assert.match(await loc(cart).innerText(),/Partly checked/);
     await change(cart,'detailed');
     await click('#shopCart [data-shop=full]');

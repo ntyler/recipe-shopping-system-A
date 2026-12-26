@@ -247,7 +247,7 @@ def current_rows(items, packages):
         yield row
 
 
-def include_current_amounts(rows):
+def include_current_amounts(rows, *, document=None, editing=False):
     """Assign each raw contribution once, even when distinct forms share a buy-as label."""
     names = [name for row in rows if not row.get("id") for name in row.get("members", [row["name"]])]
     if not names:
@@ -282,14 +282,17 @@ def include_current_amounts(rows):
         elif any(s.get("manual") for s in sources):
             sources = [s for s in sources if s.get("manual") or s.get("meal_plan_source_id")]
         row.update(shopping_totals.summarize(row["name"], sources))
+    from .shopping_estimates import project
+    project(rows, "current", document if document is not None else plans.load_shopping_plans(), editing=editing)
 
 
 def full_list_rows(items, item_state):
     """The same projection in the full editor, with native lines retained for actions."""
-    record = next((r for r in plans.load_shopping_plans()["lists"] if r["id"] == "current"), {})
+    document = plans.load_shopping_plans()
+    record = next((r for r in document["lists"] if r["id"] == "current"), {})
     packages = {package_line(p) for p in record.get("packages", {}).values()}
     rows = shopping_totals.current_groups([item for item in items if item not in packages], item_state)
-    include_current_amounts(rows)
+    include_current_amounts(rows, document=document)
     # The native package label already carries its purchased quantity.
     return [dict(name=name, members=[name]) for name in items if name in packages] + rows
 
@@ -358,6 +361,9 @@ def workspace(body=None, *, include_amounts=False):
                 item["checked"] = record.get("checked", {}).get(item["id"], False)
             rows.extend(shopping_totals.saved_groups(items_for_plan, record["contributions"],
                                                      include_amounts=include_amounts))
+            if include_amounts:
+                from .shopping_estimates import project
+                project(rows, active, doc)
         return dict(revision=revision(), lists=[dict(id=r["id"], name=r["name"]) for r in lists.values()],
                     active=active, home=home.get("label") or "Home", places=list(places.values()), location=place.get("id", ""), method=method,
                     offers=list(offers.values()), rows=rows)

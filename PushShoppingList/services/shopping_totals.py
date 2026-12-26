@@ -122,7 +122,7 @@ def _primary(product, totals, partial):
               else "No usable quantity. Check the amount and unit for each source.")
     if partial and totals:
         reason += " Some amounts are also incomplete."
-    return dict(status="review", display="Review", explanation=reason)
+    return dict(status="review", display="Set quantity", explanation=reason)
 
 
 def _unit(text, name):
@@ -222,6 +222,9 @@ def summarize(name, sources):
             detail["note"] = "Amount partly unspecified" if raw else "Amount unspecified"
         if "value" in source:
             parts = [(source["value"], source.get("unit") or "")]
+            exact = f"{source.get('value') or ''} {source.get('unit') or ''}".strip()
+            if exact != raw:
+                detail["requirement"] = exact
         else:
             # Legacy manual and plan records can already contain a sum.
             parts = [(part, "") for part in re.split(r"\s+\+\s+", raw)]
@@ -266,6 +269,14 @@ def summarize(name, sources):
         lines.append(f"{value} · {variant}" if variant else value)
     primary = _primary(product, totals, partial)
     result = dict(totals=lines, sources=details, primary=primary)
+    if primary["status"] in ("partial", "review"):
+        if any(s.get("amount_unspecified") for s in sources):
+            result["missing_demand"] = True
+        # Bind approvals to the original scaled requirements and private source
+        # identities. A name and a rounded display string aren't sufficient.
+        from .shopping_workspace import key as fingerprint
+        from .shopping_yields import YIELDS
+        result["quantity_basis"] = fingerprint(name, sources, lines, YIELDS.get(product))
     if len(lines) == 1:
         result["amount"] = lines[0]
     if partial or not lines:

@@ -304,7 +304,7 @@
         const store=place();
         const controls = needsHint && !state.cartLoaded
             ? '<small role="status" data-quantity-status>Loading quantities…</small>'
-            : state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active) : '';
+            : state.rows.some(row=>row.sources?.length) ? window.ShoppingTotals?.switcher(state.active,state.rows) : '';
         preserve(cart,heading('Shopping list','shopping-cart')+`<div class="shop-scroll" data-st-list="${escape(state.active)}"><div class="shop-controls">
             <select data-shop="list" aria-label="Active shopping list">${state.lists.map(l=>`<option value="${escape(l.id)}" ${l.id===state.active?'selected':''}>${escape(l.name)}</option>`).join('')}</select>
             ${controls||''}
@@ -651,6 +651,11 @@
         if (state?.active==='current' && event.target.matches('.item-check')) display(state,true);
     });
     if (channel) channel.onmessage=()=>refresh();
+    window.shoppingQuantityToken = async () => state?.csrf || (await api()).csrf;
+    window.addEventListener('shopping-quantities-applied',event=>{
+        if (state?.active===event.detail && state.cartLoaded) refresh();
+        channel?.postMessage('changed');
+    });
     window.addEventListener('focus',()=>{if (!busy) refresh();});
     document.addEventListener('visibilitychange',()=>{ if (!document.hidden) refresh(); });
     const watch=find('#shoppingListsPage');
